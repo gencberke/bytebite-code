@@ -129,20 +129,6 @@ impl Engine {
                     .items
                     .iter()
                     .find(|i| i.provider_reference.as_ref() == Some(&item_reference));
-                let subject = if !is_command && subject == "Provider-proposed file changes" {
-                    item.and_then(|i| i.work.as_ref())
-                        .map(|w| {
-                            w.changes
-                                .iter()
-                                .map(|c| c.path.clone())
-                                .collect::<Vec<_>>()
-                                .join("\n")
-                        })
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or(subject)
-                } else {
-                    subject
-                };
                 session.requests.push(ApprovalRequest {
                     id: id(),
                     turn_id: turn_id.into(),

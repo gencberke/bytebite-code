@@ -115,7 +115,7 @@ impl Engine {
             availability: None,
             selection: None,
             error: None,
-            runtime_mode: "workspace-write · on-request · user approvals".into(),
+            runtime_mode: descriptor.runtime_mode.clone(),
         });
         let mut snapshot = Snapshot {
             sequence: 0,
@@ -318,17 +318,18 @@ impl Engine {
                     if text.trim().is_empty() {
                         receipt.error = Some("Enter a message".into());
                     } else if !state.snapshot.sessions.is_empty() {
-                        receipt.error = Some(
-                            "Only the first message is supported in this walking skeleton".into(),
-                        );
+                        receipt.error =
+                            Some("Only the first message is supported in this slice".into());
                     } else if state.snapshot.setup.as_ref().is_some_and(|s| {
                         s.checking
                             || s.availability.is_none()
                             || s.selection.is_none()
                             || s.error.is_some()
                     }) {
-                        receipt.error =
-                            Some("Complete Codex setup before sending a message".into());
+                        receipt.error = Some(format!(
+                            "Complete {} setup before sending a message",
+                            self.0.context.provider
+                        ));
                     } else if !PathBuf::from(
                         state
                             .snapshot
@@ -362,7 +363,7 @@ impl Engine {
                             .setup
                             .as_ref()
                             .map(|s| s.runtime_mode.clone())
-                            .unwrap_or_else(|| "Scripted peer".into());
+                            .unwrap_or_else(|| self.0.provider.descriptor().runtime_mode);
                         let session_id = id();
                         let turn_id = id();
                         let timestamp = now();

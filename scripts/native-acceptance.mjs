@@ -134,7 +134,12 @@ try {
     const { runLiveAcceptance } = await import('../tests/native/codex-live.mjs')
     const directory = join(run, 'live')
     await mkdir(directory, { recursive: true })
-    await runLiveAcceptance({ service, binary, run: directory })
+    await runLiveAcceptance({
+      service,
+      binary,
+      run: directory,
+      only: process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : undefined
+    })
     results.push({ suite: 'live-codex', status: 'passed', results: 'live/results.json' })
   } else {
     if (!process.argv.includes('--codex')) {

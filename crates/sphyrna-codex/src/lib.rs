@@ -99,6 +99,7 @@ impl Provider for CodexProvider {
         ProviderDescriptor {
             name: "Codex".into(),
             requires_setup: true,
+            runtime_mode: "workspace-write · on-request · user approvals".into(),
         }
     }
     async fn inspect(&self, workspace: PathBuf) -> Result<ProviderAvailability, String> {
@@ -289,8 +290,13 @@ impl Provider for CodexProvider {
                     if let Some(id)=message.get("id") {
                         if !id.is_string() && !id.is_number(){return Err("Codex request id must be numeric or string".into());}
                         match approval::normalize(method,id.clone(),p) {
-                            Ok((approval,event))=>{
+                            Ok((approval,mut event))=>{
                                 if stopping {continue;}
+                                // A file-change approval names the files its Item already reported.
+                                if method=="item/fileChange/requestApproval"
+                                    && let ProviderEvent::Approval{subject,item_reference,..}=&mut event
+                                    && let Some(paths)=items.get(item_reference.as_str()).and_then(|item|item.2.as_ref()).map(|work|work.changes.iter().map(|c|c.path.clone()).collect::<Vec<_>>().join("\n")).filter(|paths|!paths.is_empty())
+                                {*subject=paths;}
                                 let key=serde_json::to_string(id).unwrap();
                                 if approvals.contains_key(&key){return Err("Codex reused a live request id".into());}
                                 approvals.insert(key,approval);let _=events.send(event);

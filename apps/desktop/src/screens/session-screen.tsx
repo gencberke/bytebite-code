@@ -159,7 +159,7 @@ export function SessionScreen() {
           <span>
             {context?.setupRequired
               ? 'Codex · Local history · Disk changes remain'
-              : 'Walking skeleton · Fake provider · Local history'}
+              : 'Scripted fake provider · Local history'}
           </span>
         </StatusBar>
       }

@@ -159,7 +159,7 @@ fn select(
             .find(|m| m.is_default)
             .or_else(|| availability.models.first()),
     }
-    .ok_or("Choose an available Codex model")?;
+    .ok_or_else(|| format!("Choose an available {provider} model"))?;
     let effort = effort.unwrap_or_else(|| choice.default_effort.clone());
     if !choice.efforts.contains(&effort) {
         return Err("Choose a supported reasoning effort".into());

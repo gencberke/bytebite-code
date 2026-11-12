@@ -50,6 +50,8 @@ pub enum ProviderControl {
 pub struct ProviderDescriptor {
     pub name: String,
     pub requires_setup: bool,
+    /// Permission policy the provider enforces, shown before submission and recorded on the Turn.
+    pub runtime_mode: String,
 }
 
 #[async_trait]
@@ -58,6 +60,7 @@ pub trait Provider: Send + Sync {
         ProviderDescriptor {
             name: "Scripted fake provider".into(),
             requires_setup: false,
+            runtime_mode: "Scripted peer".into(),
         }
     }
     async fn inspect(&self, _workspace: PathBuf) -> Result<ProviderAvailability, String> {

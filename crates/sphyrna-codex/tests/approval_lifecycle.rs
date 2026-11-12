@@ -459,6 +459,11 @@ async fn sqlite_answer_failure_preserves_pending_selection_and_never_sends_respo
     );
     let snapshot = restored.snapshot();
     assert_eq!(
+        snapshot.storage.as_ref().and_then(|s| s.error.as_deref()),
+        None,
+        "reopened store must be owned and readable"
+    );
+    assert_eq!(
         snapshot.sessions[0].requests[0].status,
         RequestStatus::Expired
     );
@@ -530,6 +535,11 @@ async fn accepted_unsubmitted_answer_is_durable_uncertain_and_never_replayed() {
         dir.path().join("store"),
     );
     let saved = restored.snapshot();
+    assert_eq!(
+        saved.storage.as_ref().and_then(|s| s.error.as_deref()),
+        None,
+        "reopened store must be owned and readable"
+    );
     let recovered = &saved.sessions[0].requests[0];
     assert_eq!(recovered.status, RequestStatus::Expired);
     assert!(recovered.uncertain);

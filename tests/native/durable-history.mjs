@@ -332,10 +332,14 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     await app.terminal('completed')
     const completed = (await saveStore(app, 'first-owner-store')).projection.sessions
     await app.close()
+    // A host that failed to reacquire ownership also leaves the store unchanged;
+    // only the absence of the storage error proves the lock was released.
     await app.open()
+    assert.equal(await app.browser.$('[data-slot="storage-error"]').isExisting(), false)
     assert.deepEqual((await saveStore(app, 'released-after-quit')).projection.sessions, completed)
     await crash(app)
     await app.open()
+    assert.equal(await app.browser.$('[data-slot="storage-error"]').isExisting(), false)
     assert.deepEqual((await saveStore(app, 'released-after-kill')).projection.sessions, completed)
     app.result.assertions.push(
       'Three real second hosts reject direct/symlink/hardlink store ownership while first Turn remains intact; lock releases after ordinary Quit and SIGKILL'
