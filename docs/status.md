@@ -8,17 +8,18 @@ Every session updates its track's row and adds a handoff entry before it ends. K
 
 | Track | Paths it owns | Now | Next | Open questions for the owner |
 | --- | --- | --- | --- | --- |
-| Engine | `crates/`, `apps/desktop/src-tauri/`, `docs/specs/` for engine domains, `docs/architecture.md` | First Codex and durable-history subset accepted. Independent review done; its mechanical fixes are applied and D-27 to D-30 accepted. | Write the package 1a spec (storage/contract foundation, minimal multi-Session) for owner agreement; no implementation assigned. | D-27's open point: make `events`/`effects` a real Item-level log or remove them. |
+| Engine | `crates/`, `apps/desktop/src-tauri/`, `docs/specs/` for engine domains, `docs/architecture.md` | Review fixes committed. Specs drafted for packages 1a, 1b and group 2, with implementation briefs for 1a and 1b and two investigation briefs. Nothing dispatched. | Owner answers the open questions; then package 1a is implemented from `session-foundation-brief.md` in a separate implementation session. | The open questions at the end of the three draft specs. |
 | UI | `apps/desktop/src/` except generated contract types, `docs/design/`, `docs/reference/orca-screens.md` | Palette focus-return fix and bounded fixture diagnostics accepted. Component observations passed; physical hover/Tab/context-menu acceptance remains unverified. | Establish a usable real native input surface, then finish the retained hover/focus debt; broader U2 remains separate. | Owner visual inspection; existing `/` commands and Keep awake decisions remain later. |
 
-Shared docs, edited by one session at a time: `AGENTS.md`, `docs/roadmap.md`, `docs/decisions.md`, `docs/glossary.md`, `docs/product.md`, `docs/status.md`, `docs/working-agreement.md`, `docs/testing.md`, `docs/walking-skeleton-brief.md`, `docs/first-codex-brief.md`, `docs/durable-history-brief.md`, `docs/ui-focus-brief.md`, `docs/independent-review-2026-11-12.md`, `docs/workflows/`, `docs/reference/t3code-inventory.md`.
+Shared docs, edited by one session at a time: `AGENTS.md`, `docs/roadmap.md`, `docs/decisions.md`, `docs/glossary.md`, `docs/product.md`, `docs/status.md`, `docs/working-agreement.md`, `docs/testing.md`, `docs/walking-skeleton-brief.md`, `docs/first-codex-brief.md`, `docs/durable-history-brief.md`, `docs/ui-focus-brief.md`, `docs/independent-review-2026-11-12.md`, `docs/session-foundation-brief.md`, `docs/session-continuation-brief.md`, `docs/m1-investigations.md`, `docs/workflows/`, `docs/reference/t3code-inventory.md`.
 
 ## Active package and coordination
 
-- **Package:** none active. Review fixes are uncommitted in the working tree with the documentation changes; no package is dispatched.
+- **Package:** none active. Next: package 1a, once `specs/session-foundation.md` is `agreed`.
 - **Ownership:** implementation chat is idle. Coordination completed scope/review and final checkpoints. The normal track ownership above resumes for future assignments; no competing writer is active.
+- **Repository note:** review fixes and the documentation set are committed on `codex/durable-history` after `7665f69`; no push or PR.
 - **Review boundary:** the UI correction is accepted, but full F1–F6 physical-input acceptance and owner visual inspection are open. Full step 5 also remains partial; resume/subsequent messages are not implemented.
-- **Planning:** `independent-review-2026-11-12.md` records the review. `roadmap.md` splits package 1 into 1a (foundation) and 1b (follow-up/resume) and adds two document-only investigations (Claude protocol, packaging). Next: the 1a spec.
+- **Planning:** `roadmap.md`, "Readiness to M1", lists each remaining package with its spec, brief and what must precede it. Groups 3 to 7 wait on evidence or owner answers and have no spec yet.
 
 ## Repository
 
@@ -29,9 +30,13 @@ Shared docs, edited by one session at a time: `AGENTS.md`, `docs/roadmap.md`, `d
 
 Newest first. Remove entries older than the last ten.
 
+- **2026-11-13, planning (specs and briefs to M1).**
+  - Owner approved removing the stored event log and effect intents (D-27) and asked for the plan and foreseeable specs to M1; implementation will run in a separate implementation session. Drafted `specs/session-foundation.md`, `specs/session-continuation.md`, `specs/projects-and-sessions.md`, their two briefs and `m1-investigations.md`; added "Readiness to M1" to the roadmap.
+  - No web research, model calls or product-code changes in this step. The specs stay `draft` until the owner answers their open questions.
+
 - **2026-11-12, independent review (findings applied).**
   - Reviewed completed work and the M1 plan; findings in `independent-review-2026-11-12.md`. Owner approved the recommendations: D-27 to D-30, package 1 split into 1a/1b, parallel Claude-protocol and packaging investigations.
-  - Applied mechanical fixes: provider-specific text and approval-subject composition moved out of the engine, H4 release assertion, reopen diagnostics in the headless approval tests, live `--case`, skeleton labels. Check results and the open cold-build flake are in `testing.md`, "Known evidence limits". No commit, push or PR.
+  - Applied and committed (`abb7cc9`, docs `6d6da60`) mechanical fixes: provider-specific text and approval-subject composition moved out of the engine, H4 release assertion, reopen diagnostics in the headless approval tests, live `--case`, skeleton labels. Check results and the open cold-build flake are in `testing.md`, "Known evidence limits". No push or PR.
 
 - **2026-11-12, coordination (documentation audit, M1 plan and review handoff).**
   - Reconciled stale architecture/UI/provider-protocol descriptions and package status headers against accepted specs/code; recorded the recommended M1 sequence. Owner accepted D-26: readable non-resumable old history, native resume for new Sessions. Implementation remains unassigned; migration/entry/failure details still need a spec after independent review.
@@ -67,7 +72,3 @@ Newest first. Remove entries older than the last ten.
   - R1 uses inherited macOS runtime ownership; R2 expires unsent selections; R3 preserves update hunk lines; R4 rediscovers the CLI on explicit retry. Fresh baseline, red/green, native/live build and preservation evidence are linked in `first-codex-brief.md`.
   - `pnpm check`, A1–A6/C1–C6 and real L1–L4 passed; live calls used the owner-selected `gpt-6-luna` / `medium`. An extra Codex Computer Use repeat failed at macOS capture, is unverified, and its test app was closed with owned work reaped.
   - Sources frozen for coordination re-review; original evidence preserved. No next slice, new agent/chat or implementation commit. Coordination owns subsequent review/commit dispatch under the overnight plan.
-
-- **2026-11-12, coordination (four Codex corrections authorized).**
-  - Independent aggregate/native checks passed, but review confirmed detached work surviving cleanup, unsent answers recorded as Resolved, update-diff line loss and stale CLI discovery on retry. Findings/evidence and acceptance are in `first-codex-brief.md`, R1–R4.
-  - Owner authorized the same implementation chat to correct and test them. Preserve the initial delivery and review probes with a separate correction baseline/patch. Coordination waits for the owner's completion notice before re-review; no next slice or commit.

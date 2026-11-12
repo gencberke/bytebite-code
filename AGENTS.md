@@ -9,7 +9,7 @@ This file is the entry point for every agent, in every harness and with every mo
 - **Docs:** product, glossary, architecture, decisions, roadmap, triaged T3 Code inventory, design style guide.
 - **UI:** the existing composite/fixture library plus a native Tauri session screen. The bounded first-Codex screen uses generated contracts and the real engine for workspace/model setup, streamed work and live approvals; other surfaces remain fixtures.
 - **Engine:** a Tokio engine with single-owner SQLite history for one Session/first Turn, completed Item persistence and truthful restart recovery; generated contracts, installed Codex 0.167.0 adapter and scripted peers. Durable-history evidence/review state is in `docs/durable-history-brief.md`; broader sessions, resume and Claude remain later work.
-- **Active package:** none. The overnight run reached a reviewed checkpoint: Codex corrections and durable history accepted; palette focus-return fix accepted, full physical hover/keyboard verification still open. An independent review followed (`docs/independent-review-2026-11-12.md`); the next step is the package 1a spec (`docs/roadmap.md`, "M1 delivery plan"). `docs/status.md` records the planning boundary and `docs/overnight-2026-11-12.md` the overnight report.
+- **Active package:** none. The overnight run reached a reviewed checkpoint: Codex corrections and durable history accepted; palette focus-return fix accepted, full physical hover/keyboard verification still open. An independent review followed (`docs/independent-review-2026-11-12.md`); specs and briefs for the next packages are drafted and wait for the owner's answers (`docs/roadmap.md`, "Readiness to M1"). `docs/status.md` records the planning boundary and `docs/overnight-2026-11-12.md` the overnight report.
 
 `docs/status.md` has the current focus of each track. Read it before starting.
 
@@ -34,6 +34,8 @@ This file is the entry point for every agent, in every harness and with every mo
 | Why something was decided                  | `docs/decisions.md`               |
 | Exact behavior of a domain                 | `docs/specs/`                     |
 | Last bounded implementation package        | `docs/ui-focus-brief.md`          |
+| Next implementation packages               | `docs/session-foundation-brief.md`, `docs/session-continuation-brief.md` |
+| Document-only investigations for M1        | `docs/m1-investigations.md`       |
 | Independent review findings (2026-11-12)   | `docs/independent-review-2026-11-12.md` |
 | Test priorities and acceptance evidence    | `docs/testing.md`                 |
 | Which T3 Code capabilities are kept        | `docs/reference/t3code-inventory.md` |

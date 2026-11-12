@@ -1,0 +1,125 @@
+# Session continuation
+
+Status: draft
+Source: D-24, D-26, D-28, D-29; inventory O1, O3, O6, O9, O10 (recovery only),
+O18, P1, P7 and S4; `session-foundation.md`, which this builds on. The installed
+`codex-cli 0.167.0` stable schema (generated 2026-11-12) has `thread/resume`,
+`thread/read`, `thread/fork`, `turn/steer` and `thread/revert`. Its runtime
+behavior is not yet recorded; the points marked **(verify)** are settled by the
+investigation in `../session-continuation-brief.md` before this spec is agreed.
+
+## Purpose
+
+Let a Session take further messages, and let it continue after Sphyrna restarts,
+by using the provider's own conversation. Codex only. It also covers the two
+Codex daily-use decisions that touch the same adapter loop: untested versions
+(D-28) and unsupported activity (D-29).
+
+It does not queue or steer a message while a Turn is active, change the model
+inside a Session, continue automatically after a restart, or rebuild a provider
+conversation from saved Items.
+
+## Entities
+
+| Entity | Identity and what changes here |
+| --- | --- |
+| Provider conversation reference | The provider's handle for a Session's conversation, stored with the Session together with the provider instance it belongs to. A reference, never an identity. Written once, when the provider confirms the conversation exists. |
+| Session | **Continuable** when it has a reference; otherwise readable only. Sessions from before this package, and a Session whose first Turn ended before the provider confirmed a conversation, have none and never gain one. |
+| Turn | A Session has Turns in order. Each records its own model selection and runtime mode. At most one is active. |
+| Provider runtime | Started for a Turn and released when that Turn settles. A follow-up starts a new runtime and resumes the conversation. See open question 1. |
+| Owned-runtime record | A durable note of a runtime this store's application run has started, enough for a later run to find and end it. Written before provider work can begin and removed when cleanup is confirmed. |
+| Version acknowledgement | The user's confirmation, for this application run, that an untested provider version may be used. |
+
+## States and transitions
+
+| State | Trigger | Result |
+| --- | --- | --- |
+| New Session, first message | Provider confirms the conversation | Store the reference with the Session before the Turn can be reported complete. The conversation is created as durable on the provider side, not ephemeral. |
+| Continuable Session, no active Turn | Send a message | Accept once, add a Turn with the user's message, start a runtime, resume the stored conversation with the same workspace, model selection and fixed runtime mode, verify what the provider says it enforces exactly as on a first Turn, then start the provider turn. |
+| Any Session, Turn active | Send a message | Refused with a visible reason. Stop remains available. |
+| Session without a reference | Send a message | Refused. The composer is read-only and says this Session cannot be continued; "New session" is offered. No provider is contacted. |
+| Follow-up starting | Provider or its sign-in is unavailable, or the workspace no longer exists | The workspace case is refused before a Turn is created. The others fail the new Turn with an actionable message; the user's message stays in history. See open question 3. |
+| Follow-up starting | The provider no longer has the conversation | The Turn fails and says the provider conversation is no longer available. No replacement conversation is started. The Session keeps its reference; a later attempt behaves the same way. |
+| Follow-up starting | The provider reports a different model, workspace or policy than requested | The Turn fails with the existing enforcement-conflict message. Work does not start in another mode. |
+| Follow-up active | Updates, approvals, Stop, terminal | As in `first-codex-turn.md`, for this Turn. Requests of earlier Turns stay settled. |
+| Turn settles | Any outcome | Release the runtime and remove its owned-runtime record once cleanup is confirmed. An interrupted or failed Turn does not stop the Session from being continued. |
+| Owned-runtime records exist | Launch | Before any work can start, end every recorded runtime and what it launched, then remove the records. Recovery of Turns and Requests is unchanged. Reading history does not wait on this. |
+| Provider version not in the tested list | Setup or a send | A visible warning names the version. Starting work is refused until the user acknowledges it; afterwards work proceeds for this application run and the warning stays visible. A failed handshake, missing sign-in or policy conflict still blocks. |
+| Active Turn | The provider reports activity the adapter does not model and that waits on nothing | Shown as a notice Item; the Turn continues. |
+| Active Turn | A request that blocks on an answer Sphyrna cannot give | Unchanged: explicit capability error and bounded cleanup. |
+| Active Turn | Command output grows past the bound | Keep the most recent part, show a marker with how much was dropped, continue. |
+
+After Quit or loss and relaunch, a continuable Session is read without the
+provider, as today. Continuing is always an explicit send.
+
+## Commands and events
+
+- Send a message to a Session: command id, Session id, text.
+- Acknowledge an untested provider version: command id, provider instance, version.
+- Session summaries say whether the Session is continuable and, if not, why.
+- Provider availability carries the detected version and whether it is in the tested list.
+
+The provider boundary gains: start with or without an existing conversation
+reference, a report of the confirmed reference, a report of the runtime's
+ownership token, and a way to end a runtime from its token alone.
+
+## Invariants
+
+1. A follow-up reaches the provider as a resume of the stored conversation followed by one provider turn. It never starts a new conversation, and never sends earlier Items as input.
+2. The reference is only ever used with the provider instance that produced it.
+3. A message is accepted once: a repeated command id returns its receipt and starts nothing, also across restart.
+4. Nothing is replayed. Resuming does not re-run earlier work, re-open or re-answer earlier Requests, or duplicate earlier Items in Sphyrna's history.
+5. At most one runtime works on a conversation. A runtime left by a lost application run is ended by the application before another can start for any Session of this store; runtimes that belong to another store or another application are never touched.
+6. A session-scoped approval is described by what it really lasts for **(verify)**. The label never promises a longer grant than the provider gives.
+7. An untested version is never used silently and never shown as verified. The acknowledgement does not outlive the application run.
+8. Non-blocking unsupported activity and oversized output never fail a Turn; a blocking unsupported request always does.
+9. All durability, ordering, isolation and ownership invariants of `session-foundation.md` and `durable-history.md` hold for every Turn.
+
+## Failure modes
+
+- **Loss between provider confirmation and the stored reference:** the Session is recovered without a reference and is not continuable. The provider's orphaned conversation is left alone.
+- **Loss during a follow-up:** the Turn is interrupted on recovery; the leftover runtime is ended at launch; the Session stays continuable. What the provider recorded for the cut-off turn is the provider's own state **(verify that resume works after it)**.
+- **Reaping fails:** work is refused with the reason and history stays readable; the record is kept for the next attempt.
+- **Provider history and Sphyrna history differ:** a Turn that failed before reaching the provider exists only in Sphyrna. That is stated in the failed Turn's message, not hidden.
+
+## Acceptance
+
+Deterministic cases use the actual app, the production Codex adapter and the
+scripted Codex peer, extended to keep conversations across runtimes.
+
+| Id | Scenario | Required evidence |
+| --- | --- | --- |
+| T1 | Follow-up | Second message in a Session: the peer sees a resume of the stored reference and one new turn, no new conversation. Two Turns shown in order with stable ids. |
+| T2 | Restart, then continue | Quit, relaunch with the provider removed: history readable, zero provider traffic. Restore the provider and send: one resume, no replay of earlier approvals or work. |
+| T3 | Not continuable | A migrated first-schema Session and a Session whose first Turn ended before confirmation: read-only composer with the explanation; a send command is refused with no provider traffic. |
+| T4 | Resume failures | Conversation missing, enforcement mismatch on resume, provider missing: a failed Turn with the specific message, the user's message kept, no replacement conversation in the peer's journal, and a later attempt possible. Missing workspace is refused before a Turn exists. |
+| T5 | Loss and reaping | Kill the host during a follow-up whose runtime has detached work. On relaunch the application itself ends that work before any send: its processes are gone, an unrelated sentinel and a runtime recorded by a different store are alive. Then a follow-up succeeds on one runtime. Fixture teardown is not counted as the evidence. |
+| T6 | Approvals across Turns | An approval in the second Turn resolves there only; the first Turn's settled and expired Requests are unchanged; a stale answer to them is refused. The session-scoped choice shows its verified lifetime. |
+| T7 | Untested version | Peer reports a version outside the list: warning shown, send refused, acknowledge, work proceeds with the warning still visible; after relaunch the warning asks again. A failed handshake still blocks. |
+| T8 | Unsupported activity and large output | Peer emits an unmodelled non-blocking Item and output past the bound: notice, truncation marker, completed Turn. The existing blocking-capability case still fails. |
+
+Headless tests add only what the UI cannot force: a duplicate send across
+restart, a send racing terminal settlement, and loss exactly between
+confirmation and the stored reference.
+
+Real provider, explicit and bounded:
+
+| Id | Scenario | Required evidence |
+| --- | --- | --- |
+| LT1 | Real follow-up after restart | A file-writing first Turn, Quit and relaunch, a second file-writing Turn. The trace shows a resume of the same conversation and both files are correct on disk. |
+| LT2 | Real loss | Kill the host during real work, relaunch, confirm the application ended the old runtime, continue successfully. |
+
+## Differences from the reference
+
+T3 Code keeps runtimes open and reuses them, supports queue and steer, and can
+inject history into a new provider conversation. This package releases the
+runtime per Turn, accepts a message only when the Session is idle, and never
+substitutes a new conversation.
+
+## Open questions
+
+1. **Runtime lifetime.** Recommendation: one runtime per Turn, released when the Turn settles, with every follow-up resuming. The restart path and the normal path are then the same code, and no idle provider process is left running. The cost is a start-up delay per message and, if the investigation confirms it, session-scoped approvals that last one Turn. Keeping an idle runtime is deferred to conversation controls (roadmap group 4).
+2. **Session-scoped approval when it would last one Turn.** Recommendation: keep the provider's option, relabel it with its real lifetime. Hiding a native option would change what the user can answer.
+3. **A follow-up that cannot start.** Recommendation: record it as a failed Turn, as a first message that fails to launch already is, so the user's text is not lost. The alternative is to refuse the command and leave no trace.
+4. **Remembering a version acknowledgement.** Recommendation: per application run. Remembering it needs a settings store, which arrives later, and asking again after a restart is cheap.
+5. **Sessions created between the foundation and this package.** They have no reference and stay read-only. Recommendation: accept that; there is nothing to resume.

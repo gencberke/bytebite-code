@@ -227,6 +227,8 @@ multiple Sessions remain separate later packages. Exact transactional boundaries
 and running-app acceptance live in `specs/durable-history.md`; completing this
 subset does not complete roadmap step 5.
 
+D-27 later removes the stored event log; the no-pruning rule continues to cover saved history and receipts.
+
 ## D-25: Engine-owned rusqlite store with one lifetime owner
 
 Status: accepted
@@ -280,10 +282,13 @@ from the start, using a default instance until P2 exists. The package also adds
 the minimal path to start and select a Session, because D-26 requires a new
 Session beside old history.
 
-Open, for the 1a spec: whether `events` becomes a real Item-level event log or is
-removed until something reads it, and the same question for the unread `effects`
-intents. Removing saved events needs the owner's explicit agreement, because D-24
-promises no pruning of persisted events.
+Owner approved on 2026-11-13: schema v2 does not carry the stored event log or
+the stored effect intents, because nothing reads them, and the migration drops
+the existing ones. Session history, Requests and command receipts are kept
+unchanged. This narrows D-24's "no pruning" to what is still stored: saved
+history and receipts are never pruned automatically. An event log returns when a
+capability needs to read one. A runtime record that a later run does read is
+introduced with resume (`specs/session-continuation.md`).
 
 ## D-28: Codex versions outside the tested list run with a visible warning
 

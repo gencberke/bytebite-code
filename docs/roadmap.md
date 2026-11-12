@@ -166,5 +166,24 @@ Neither item changes product code or blocks 1a.
   one author.
 - **CL2:** its window-close setting is delivered in M2 with CL7 and X20, not in M1.
 
-No implementation slice is assigned by this plan. The next step is the 1a spec
-and the owner's agreement on it.
+### Readiness to M1
+
+State on 2026-11-13. Implementation happens in a separate implementation session
+from the briefs; a package starts only from an `agreed` spec.
+
+| Order | Spec and brief | Before implementation can start |
+| --- | --- | --- |
+| 1a | `specs/session-foundation.md`, `session-foundation-brief.md` | Owner answers the spec's three open questions. |
+| 1b | `specs/session-continuation.md`, `session-continuation-brief.md` | 1a accepted; the brief's protocol investigation recorded; owner answers the open questions. |
+| A, B | `m1-investigations.md` | Nothing. Document-only; can run beside 1a. |
+| Installable app | Follows investigation B | Its findings and the owner's choice on code identity. Build it right after 1b. |
+| 2 | `specs/projects-and-sessions.md` | 1b accepted; owner answers the four open questions. A brief is written when 1b is in review. |
+| 3 | not written | Investigation A and the owner's choice of Claude path. Then a first-Claude-Turn spec modeled on `specs/first-codex-turn.md`, with continuation included from the start. Provider instances (P2) are specified separately, once a settings store has a home. |
+| 4 | not written | Both adapters accepted. Needs an investigation of shared permission modes (D-7) and of each provider's question, plan and steer protocol. Provider questions are specified first. |
+| 5 | not written | Group 2 accepted. Needs the D-8 answers: how a folder is detected as Git, the first baseline, and what happens to changes that existed before the Turn. |
+| 6 | not written | Group 5 accepted, and each provider's history rollback verified (Codex has a history-only revert in the 0.167.0 schema; Claude is unknown). Needs the dirty-workspace and partial-failure policy. |
+| 7 | not written | Independent small specs; a settings store is the shared prerequisite for titles' model setting, detail level and logs. |
+| 8 | no spec | Installable app available for physical input verification; both providers pass the combined flow. |
+
+Groups 3 to 7 are deliberately unspecified: each depends on evidence or on an
+owner answer that does not exist yet, and a spec written now would be guesswork.
