@@ -148,3 +148,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+
+## SQLite storage dependencies and interfaces
+
+- `crates/sphyrna-engine/` uses pinned rusqlite 0.41.1 (MIT) and its bundled libsqlite3-sys 0.39.1 / SQLite 3.54.1. Package license material remains with the dependencies; no rusqlite or SQLite implementation is copied into Sphyrna. Local primary API/source references were checked on 2026-11-12 for transactions, busy timeout, journaling and SQLite's POSIX lock-byte range.
+- Lifetime ownership independently calls libc's open-file-description locking API (`F_OFD_SETLK`) using the installed macOS SDK declarations and libc constants. No platform implementation is copied. The crash fixture independently uses Python's standard plist/subprocess interfaces to release only its own launchd jobs.

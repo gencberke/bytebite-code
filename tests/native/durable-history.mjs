@@ -1,0 +1,444 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdir, readFile, writeFile, rm, symlink, link } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { createHash } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
+import { CodexApp, until, jsonLines, alive } from './codex-app.mjs'
+
+const database = (app) => join(app.dataDir, 'history.sqlite3')
+function inspect(app) {
+  const db = new DatabaseSync(database(app), { readOnly: true })
+  try {
+    const projection = db.prepare('SELECT payload FROM projection WHERE id=1').get()
+    return {
+      projection: projection ? JSON.parse(projection.payload) : undefined,
+      events: db.prepare('SELECT * FROM events ORDER BY sequence').all(),
+      receipts: db.prepare('SELECT * FROM receipts ORDER BY rowid').all(),
+      effects: db.prepare('SELECT * FROM effects ORDER BY rowid').all(),
+      journal: db.prepare('PRAGMA journal_mode').get()
+    }
+  } finally {
+    db.close()
+  }
+}
+async function saveStore(app, name) {
+  const data = inspect(app)
+  await writeFile(join(app.output, `${name}.json`), JSON.stringify(data, null, 2))
+  return data
+}
+async function noNewProvider(app, before) {
+  assert.deepEqual(await app.records(), before, 'reading restored history must not launch or contact a provider')
+  assert.equal(await app.browser.$('[aria-label="Approval request"]').isExisting(), false)
+  assert.equal(await app.browser.$('button[aria-label="Stop the agent"]').isExisting(), false)
+  assert.equal(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
+  assert.match(
+    await app.browser.$('textarea[aria-label="Message"]').getAttribute('placeholder'),
+    /Only the first message/
+  )
+}
+async function crash(app) {
+  const { pid } = JSON.parse(await readFile(join(app.control, 'host.json'), 'utf8'))
+  assert.ok(pid > 1 && alive(pid))
+  app.result.forcedHostPids ??= []
+  app.result.forcedHostPids.push(pid)
+  // This PID comes from this launch's private control directory, not a name scan.
+  process.kill(pid, 'SIGKILL')
+  await until(() => !alive(pid), 'actual native host killed')
+  await app.service.cleanupWdioSession(app.browser)
+  app.browser = undefined
+  // History recovery does not imply OS crash cleanup. Release only launchd jobs
+  // whose private staged plist names this case's exact workspace and launcher.
+  const cleanup = JSON.parse(
+    execFileSync(
+      '/usr/bin/python3',
+      [
+        '-c',
+        `
+import pathlib,plistlib,subprocess,sys,os,json
+root=pathlib.Path(sys.argv[1]); workspace=sys.argv[2]; launcher=sys.argv[3]; jobs=[]
+for p in root.glob('sphyrna-runtime-*/job.plist'):
+ try:
+  value=plistlib.loads(p.read_bytes())
+  if value.get('WorkingDirectory')!=workspace or value.get('ProgramArguments',[None])[0]!=launcher:continue
+  label=value['Label']
+  if not label.startswith('dev.sphyrna.runtime.sphyrna-runtime-'):raise RuntimeError('unexpected fixture label')
+  target='gui/'+str(os.geteuid())+'/'+label
+  result=subprocess.run(['/bin/launchctl','bootout',target],capture_output=True,text=True,timeout=5)
+  probe=subprocess.run(['/bin/launchctl','print',target],capture_output=True,timeout=5)
+  if probe.returncode==0:raise RuntimeError('fixture launchd job survived cleanup')
+  jobs.append({'target':target,'bootout':result.returncode,'removed':True})
+ except FileNotFoundError:pass
+print(json.dumps(jobs))
+`,
+        tmpdir(),
+        app.workspace,
+        join(app.binary, '..', 'sphyrna-codex-launcher')
+      ],
+      { encoding: 'utf8' }
+    )
+  )
+  app.result.crashFixtureCleanup ??= []
+  app.result.crashFixtureCleanup.push(...cleanup)
+  await app.gone()
+}
+
+export async function runHistoryAcceptance({ service, binary, run, only, live = false }) {
+  await mkdir(run, { recursive: true })
+  const results = []
+  const scenario = async (id, script, body, prepare) => {
+    if ((only && only !== id) || live !== (id === 'H6')) return
+    const app = new CodexApp(service, binary, run, id, script, live)
+    try {
+      await prepare?.(app)
+      await app.run(body)
+    } finally {
+      results.push(app.result)
+      await writeFile(join(run, 'results.json'), JSON.stringify(results, null, 2))
+    }
+  }
+  await scenario('H1', 'approval-command', async (app) => {
+    await app.setup()
+    await app.send()
+    await app.approval()
+    await app.choose('Allow once')
+    await until(async () => await app.browser.$('[data-response-submitted="true"]').isExisting(), 'submitted approval')
+    await app.gate('resolution')
+    await app.terminal('completed')
+    const identity = await app.identity()
+    const text = await app.text()
+    const receipt = await app.browser.$('[data-slot="request-receipt"]').getText()
+    const before = await saveStore(app, 'completed-store')
+    assert.equal(before.projection.sessions[0].requests[0].status, 'resolved')
+    await app.close()
+    const records = await app.records()
+    // The restored projection must stand alone even when both inputs disappear.
+    await rm(app.workspace, { recursive: true })
+    app.executable = join(app.output, 'absent-codex')
+    await app.open()
+    assert.deepEqual(await app.identity(), identity)
+    assert.equal(await app.text(), text)
+    assert.equal(await app.browser.$('[data-slot="request-receipt"]').getText(), receipt)
+    assert.equal(await app.state(), 'completed')
+    await noNewProvider(app, records)
+    await app.browser.refresh()
+    await app.browser.$('[data-turn-status="completed"]').waitForExist()
+    assert.deepEqual(await app.identity(), identity)
+    assert.equal(await app.text(), text)
+    await noNewProvider(app, records)
+    await app.appearance('restored-history')
+    assert.deepEqual((await saveStore(app, 'restored-store')).projection.sessions, before.projection.sessions)
+    app.result.assertions.push(
+      'Completed messages/work/settled approval receipt preserve IDs, order, text, selection and outcome after Quit/relaunch/reload without CLI/workspace or provider contact'
+    )
+  })
+  await scenario('H2', 'history-crash', async (app) => {
+    await app.setup()
+    await app.send()
+    await until(
+      async () => (await app.text()).includes('UNFINISHED_SECRET_FRAGMENT_H2'),
+      'distinct completed and unfinished messages'
+    )
+    const before = await saveStore(app, 'before-crash-store')
+    const session = before.projection.sessions[0]
+    assert.equal(
+      session.items.find((i) => i.providerReference === 'assistant').text,
+      'Completed before application loss.'
+    )
+    assert.equal(session.items.find((i) => i.providerReference === 'unfinished-message').text, '')
+    const bytes = await readFile(database(app))
+    assert.equal(bytes.includes(Buffer.from('UNFINISHED_SECRET_FRAGMENT_H2')), false)
+    assert.equal(bytes.includes(Buffer.from('UNFINISHED_COMMAND_FRAGMENT_H2')), false)
+    assert.equal(JSON.stringify(before).includes('UNFINISHED_'), false)
+    await app.capture('before-forced-kill')
+    await crash(app)
+    const records = await app.records()
+    await app.open()
+    await app.terminal('interrupted')
+    assert.equal(await app.text(), 'Completed before application loss.')
+    assert.equal((await app.identity()).session, session.id)
+    assert.match(await app.browser.$('[role="alert"]').getText(), /Application lost/)
+    assert.match(await app.browser.$('[data-work-status="unknown"]').getText(), /Outcome unconfirmed/)
+    await noNewProvider(app, records)
+    const recovered = await saveStore(app, 'recovered-store')
+    assert.deepEqual(
+      recovered.projection.sessions[0].items.map((i) => i.id),
+      session.items.map((i) => i.id)
+    )
+    assert.ok(recovered.projection.sequence > before.projection.sequence)
+    const identity = await app.identity()
+    await app.close()
+    await app.open()
+    assert.deepEqual(await app.identity(), identity)
+    assert.equal(await app.text(), 'Completed before application loss.')
+    assert.deepEqual((await saveStore(app, 'second-relaunch-store')).projection.sessions, recovered.projection.sessions)
+    await noNewProvider(app, records)
+    app.result.assertions.push(
+      'SIGKILL of actual host preserves earlier completed message and user/IDs; unfinished message/output absent from SQLite bytes and every payload; recovery is truthful and idempotent'
+    )
+  })
+  for (const outcome of ['interrupted', 'completed'])
+    await scenario(`H2-terminal-${outcome}`, `history-terminal-${outcome}`, async (app) => {
+      await app.setup()
+      await app.send()
+      await until(
+        async () =>
+          (await jsonLines(join(app.control, 'peer.jsonl'))).some((r) => r.stage === 'terminal-history-ready'),
+        'completed Items before terminal snapshot'
+      )
+      await until(
+        async () =>
+          inspect(app).projection.sessions[0].items.find((i) => i.providerReference === 'completed-file')?.completed,
+        'completed Items committed before stale terminal entries'
+      )
+      const before = await saveStore(app, 'before-terminal-store')
+      const oldItems = before.projection.sessions[0].items
+      await app.gate('continue')
+      await app.terminal(outcome)
+      const terminal = await saveStore(app, 'terminal-store')
+      const identity = await app.identity()
+      const terminalBytesContainFragment = (await readFile(database(app))).includes(Buffer.from('UNFINISHED_TERMINAL_'))
+      await app.close()
+      const records = await app.records()
+      await app.open()
+      assert.equal(await app.state(), outcome)
+      assert.deepEqual(await app.identity(), identity)
+      await noNewProvider(app, records)
+      const restored = await saveStore(app, 'restored-terminal-store')
+      const items = restored.projection.sessions[0].items
+      const find = (reference) => items.find((i) => i.providerReference === reference)
+      const observed = {
+        priorItemsUnchanged: oldItems.every(
+          (old) => JSON.stringify(items.find((i) => i.id === old.id)) === JSON.stringify(old)
+        ),
+        unfinishedCommandComplete: find('unfinished-terminal-command').completed,
+        unfinishedCommandOutput: find('unfinished-terminal-command').work.output,
+        unfinishedFileComplete: find('unfinished-terminal-file').completed,
+        unfinishedFileDiff: find('unfinished-terminal-file').work.changes[0].diff,
+        terminalPayloadContainsFragment: JSON.stringify(terminal).includes('UNFINISHED_TERMINAL_'),
+        terminalBytesContainFragment,
+        restoredPayloadContainsFragment: JSON.stringify(restored).includes('UNFINISHED_TERMINAL_'),
+        finalMessage: find('terminal-final-message').text,
+        finalMessageComplete: find('terminal-final-message').completed,
+        confirmedCommand: find('terminal-confirmed-command').work,
+        confirmedFileComplete: find('terminal-confirmed-file').completed,
+        confirmedFileDiff: find('terminal-confirmed-file').work.changes[0].diff,
+        failedCommandComplete: find('terminal-failed-command').completed,
+        failedCommandStatus: find('terminal-failed-command').work.status,
+        failedCommandOutput: find('terminal-failed-command').work.output,
+        declinedFileComplete: find('terminal-declined-file').completed,
+        declinedFileStatus: find('terminal-declined-file').work.status
+      }
+      await writeFile(join(app.output, 'terminal-completion-observed.json'), JSON.stringify(observed, null, 2))
+      assert.deepEqual(observed, {
+        priorItemsUnchanged: true,
+        unfinishedCommandComplete: false,
+        unfinishedCommandOutput: '',
+        unfinishedFileComplete: false,
+        unfinishedFileDiff: '',
+        terminalPayloadContainsFragment: false,
+        terminalBytesContainFragment: false,
+        restoredPayloadContainsFragment: false,
+        finalMessage: 'Final terminal message.',
+        finalMessageComplete: true,
+        confirmedCommand: {
+          title: 'Read fixture.txt and write the requested file',
+          status: 'succeeded',
+          output: 'CONFIRMED_TERMINAL_OUTPUT',
+          changes: []
+        },
+        confirmedFileComplete: true,
+        confirmedFileDiff: 'confirmed terminal change\n',
+        failedCommandComplete: true,
+        failedCommandStatus: 'failed',
+        failedCommandOutput: 'CONFIRMED_TERMINAL_FAILURE',
+        declinedFileComplete: true,
+        declinedFileStatus: 'declined'
+      })
+      assert.match(await app.browser.$('[data-work-status="unknown"]').getText(), /Outcome unconfirmed/)
+      await app.capture('restored-terminal-completion')
+      app.result.assertions.push(
+        'Turn terminality does not complete in-progress command/file Items; SQL bytes/payloads omit unfinished fragments and stale entries cannot overwrite prior completed Items; final message and confirmed terminal work persist'
+      )
+    })
+  for (const selected of [false, true])
+    await scenario(selected ? 'H3-submitted' : 'H3-pending', 'approval-command', async (app) => {
+      await app.setup()
+      await app.send()
+      await app.approval()
+      if (selected) {
+        await app.choose('Allow once')
+        await until(
+          async () => await app.browser.$('[data-response-submitted="true"]').isExisting(),
+          'submitted unresolved answer before crash'
+        )
+      }
+      const before = await saveStore(app, 'before-crash-store')
+      const request = before.projection.sessions[0].requests[0]
+      assert.equal(request.responseSubmitted, selected)
+      await crash(app)
+      const records = await app.records()
+      await app.open()
+      await app.terminal('interrupted')
+      const recovered = (await saveStore(app, 'recovered-store')).projection.sessions[0].requests[0]
+      assert.equal(recovered.id, request.id)
+      assert.equal(recovered.status, 'expired')
+      assert.equal(recovered.uncertain, selected)
+      assert.equal(recovered.selectedOption, request.selectedOption)
+      assert.equal(recovered.responseSubmitted, selected)
+      const receipt = await app.browser.$('[data-slot="request-receipt"]').getText()
+      if (selected) assert.match(receipt, /unconfirmed/)
+      await noNewProvider(app, records)
+      await app.close()
+      await app.open()
+      assert.deepEqual((await saveStore(app, 'second-relaunch-store')).projection.sessions[0].requests[0], recovered)
+      await noNewProvider(app, records)
+      const answers = (await jsonLines(join(app.control, 'peer.jsonl'))).filter((r) => r.stage === 'answer')
+      assert.equal(answers.length, selected ? 1 : 0)
+      app.result.assertions.push(
+        'Actual host loss expires old Request, preserves selection/submission uncertainty, removes answer buttons, and never resends on either relaunch'
+      )
+    })
+  await scenario('H4', 'ordinary', async (app) => {
+    await app.setup()
+    await app.send()
+    await app.partial()
+    const identity = await app.identity()
+    for (const alias of ['direct', 'symlink', 'hardlink']) {
+      const second = new CodexApp(service, binary, run, `H4-second-${alias}`, 'ordinary')
+      second.port = 4446
+      second.dataDir = app.dataDir
+      if (alias !== 'direct') {
+        second.dataDir = join(app.output, `alias-${alias}`)
+        if (alias === 'symlink') await symlink(app.dataDir, second.dataDir)
+        else {
+          await mkdir(second.dataDir)
+          await link(database(app), database(second))
+        }
+      }
+      await second.run(async (other) => {
+        await other.browser.$('[data-slot="storage-error"]').waitForDisplayed()
+        assert.match(await other.browser.$('[data-slot="storage-error"]').getText(), /already open|cannot be locked/)
+        assert.ok((await other.browser.$('[data-slot="storage-error"]').getText()).includes('history.sqlite3'))
+        assert.equal(await other.browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
+        assert.equal((await other.records()).length, 0)
+        assert.deepEqual(await app.identity(), identity)
+        assert.equal(await app.state(), 'working')
+        await other.capture('ownership-error')
+      })
+    }
+    await app.gate('continue')
+    await app.terminal('completed')
+    const completed = (await saveStore(app, 'first-owner-store')).projection.sessions
+    await app.close()
+    await app.open()
+    assert.deepEqual((await saveStore(app, 'released-after-quit')).projection.sessions, completed)
+    await crash(app)
+    await app.open()
+    assert.deepEqual((await saveStore(app, 'released-after-kill')).projection.sessions, completed)
+    app.result.assertions.push(
+      'Three real second hosts reject direct/symlink/hardlink store ownership while first Turn remains intact; lock releases after ordinary Quit and SIGKILL'
+    )
+  })
+  for (const kind of ['corrupt', 'newer', 'unusable'])
+    await scenario(
+      `H5-${kind}`,
+      'ordinary',
+      async (app) => {
+        await app.browser.$('[data-slot="storage-error"]').waitForDisplayed()
+        const message = await app.browser.$('[data-slot="storage-error"]').getText()
+        assert.match(message, /History unavailable/)
+        assert.ok(message.includes('history.sqlite3'))
+        assert.equal(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
+        assert.equal((await app.records()).length, 0)
+        await app.capture('visible-storage-error')
+        if (kind !== 'unusable')
+          assert.equal(
+            createHash('sha256')
+              .update(await readFile(database(app)))
+              .digest('hex'),
+            app.result.beforeHash
+          )
+        else assert.equal(await readFile(app.dataDir, 'utf8'), 'keep unusable directory fixture')
+        app.result.assertions.push(
+          'Native startup error remains visible/read-only and preserves existing store bytes with zero provider work'
+        )
+      },
+      async (app) => {
+        await mkdir(app.output, { recursive: true })
+        if (kind === 'unusable') await writeFile(app.dataDir, 'keep unusable directory fixture')
+        else {
+          await mkdir(app.dataDir)
+          if (kind === 'corrupt') await writeFile(database(app), 'deliberately corrupt SQLite fixture\n')
+          else {
+            const db = new DatabaseSync(database(app))
+            db.exec('CREATE TABLE future(value); PRAGMA user_version=2;')
+            db.close()
+          }
+          app.result.beforeHash = createHash('sha256')
+            .update(await readFile(database(app)))
+            .digest('hex')
+        }
+      }
+    )
+  await scenario('H5-transaction', 'ordinary', async (app) => {
+    await app.setup()
+    const before = await saveStore(app, 'before-failed-transaction')
+    const db = new DatabaseSync(database(app))
+    db.exec(
+      "CREATE TRIGGER reject_effect BEFORE INSERT ON effects BEGIN SELECT RAISE(ABORT, 'native real SQLite failure'); END;"
+    )
+    db.close()
+    await app.browser.$('textarea[aria-label="Message"]').setValue('This message must never start a provider Turn')
+    await app.browser.$('button[aria-label="Send"]').click()
+    await app.browser.$('[data-slot="storage-error"]').waitForDisplayed()
+    assert.match(await app.browser.$('[data-slot="storage-error"]').getText(), /History write failed/)
+    assert.equal(await app.browser.$('[data-session-id]').isExisting(), false)
+    assert.equal(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
+    assert.deepEqual(await saveStore(app, 'after-failed-transaction'), before)
+    assert.equal(
+      (await app.records()).some(
+        (r) => r.direction === 'out' && ['thread/start', 'turn/start'].includes(r.message.method)
+      ),
+      false
+    )
+    await app.capture('transaction-rejected')
+    app.result.assertions.push(
+      'Real SQLite trigger aborts command after projection/event/receipt writes; all rows roll back and no provider thread/Turn effect escapes'
+    )
+  })
+  await scenario('H6', 'live', async (app) => {
+    await app.setup()
+    await app.send(
+      'Read fixture.txt in this disposable workspace. Create history-result.txt containing exactly "SPHYRNA H6: SPHYRNA fixture 42" followed by a newline. Use normal workspace tools. No subagents, external services or changes outside this fixture. Briefly report when finished.'
+    )
+    await app.terminal('completed')
+    const contents = await readFile(join(app.workspace, 'history-result.txt'), 'utf8')
+    assert.equal(contents, 'SPHYRNA H6: SPHYRNA fixture 42\n')
+    const identity = await app.identity()
+    const text = await app.text()
+    const saved = await saveStore(app, 'completed-live-store')
+    const selection = saved.projection.sessions[0].turns[0].modelSelection
+    assert.equal(selection.model, 'gpt-6-luna')
+    assert.equal(selection.effort, 'medium')
+    await app.close()
+    const records = await app.records()
+    assert.equal(records.filter((r) => r.direction === 'out' && r.message.method === 'turn/start').length, 1)
+    app.live = false
+    app.executable = join(app.output, 'absent-codex')
+    await app.open()
+    assert.deepEqual(await app.identity(), identity)
+    assert.equal(await app.text(), text)
+    assert.equal(await app.state(), 'completed')
+    assert.deepEqual((await saveStore(app, 'restored-live-store')).projection.sessions, saved.projection.sessions)
+    await noNewProvider(app, records)
+    await app.capture('restored-live-history')
+    app.result.actualLiveTurnCount = 1
+    app.result.fileEffects = { contents, path: join(app.workspace, 'history-result.txt') }
+    app.result.assertions.push(
+      'One actual gpt-6-luna/medium file-writing Turn survives Quit/relaunch with same history and zero additional provider calls'
+    )
+  })
+  assert.ok(results.length, `No history case selected: ${only}`)
+}

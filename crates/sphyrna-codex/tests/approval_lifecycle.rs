@@ -34,7 +34,11 @@ impl Harness {
             |path: &std::path::Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
         std::fs::write(&executable,format!("#!/bin/sh\nexport SPHYRNA_CODEX_SCENARIO='{scenario}'\nexport SPHYRNA_CODEX_CONTROL_DIR={}\nexec {} \"$@\"\n",quote(dir.path()),quote(&binary))).unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let engine = Engine::new(dir.path().into(), Arc::new(CodexProvider::new(executable)));
+        let engine = Engine::open(
+            dir.path().into(),
+            Arc::new(CodexProvider::new(executable)),
+            dir.path().join("store"),
+        );
         Self { engine, dir }
     }
     async fn wait(&self, predicate: impl Fn(&Snapshot) -> bool) -> Snapshot {
@@ -46,6 +50,7 @@ impl Harness {
             loop {
                 let e = subscription.events.recv().await.unwrap();
                 let s = Snapshot {
+                    storage: e.storage.clone(),
                     sequence: e.sequence,
                     sessions: e.session.into_iter().collect(),
                     setup: e.setup,
@@ -399,5 +404,152 @@ async fn provider_closure_expires_a_racing_unsent_selection() {
     assert!(
         !h.answer("late", &request.id, &request.options[0].id)
             .accepted
+    );
+}
+
+#[tokio::test]
+async fn sqlite_answer_failure_preserves_pending_selection_and_never_sends_response() {
+    let h = Harness::new("approval-command");
+    h.start().await;
+    let pending = h.wait(|s| !s.sessions[0].requests.is_empty()).await;
+    let request = &pending.sessions[0].requests[0];
+    let db = rusqlite::Connection::open(h.dir.path().join("store/history.sqlite3")).unwrap();
+    let rows = || {
+        ["projection", "events", "receipts", "effects"].map(|table| {
+            let mut query = db
+                .prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))
+                .unwrap();
+            let columns = query.column_count();
+            query
+                .query_map([], |r| {
+                    Ok((0..columns)
+                        .map(|i| format!("{:?}", r.get_ref(i).unwrap()))
+                        .collect::<Vec<_>>())
+                })
+                .unwrap()
+                .map(Result::unwrap)
+                .collect::<Vec<_>>()
+        })
+    };
+    let before = rows();
+    db.execute_batch("CREATE TRIGGER reject_effect BEFORE INSERT ON effects BEGIN SELECT RAISE(ABORT, 'injected answer transaction failure'); END;").unwrap();
+    let receipt = h.answer("failed-answer", &request.id, &request.options[0].id);
+    assert!(!receipt.accepted);
+    assert_eq!(
+        rows(),
+        before,
+        "projection/event/receipt/effect must roll back together"
+    );
+    assert_eq!(h.engine.snapshot().sessions, pending.sessions);
+    h.engine.shutdown().await;
+    let journal = std::fs::read_to_string(h.dir.path().join("peer.jsonl")).unwrap();
+    assert!(
+        !journal
+            .lines()
+            .any(|line| line.contains("\"stage\":\"answer\""))
+    );
+    db.execute_batch("DROP TRIGGER reject_effect").unwrap();
+    drop(db);
+    let Harness { engine, dir } = h;
+    drop(engine);
+    let restored = Engine::open(
+        dir.path().join("missing-workspace"),
+        Arc::new(CodexProvider::new(dir.path().join("missing-codex"))),
+        dir.path().join("store"),
+    );
+    let snapshot = restored.snapshot();
+    assert_eq!(
+        snapshot.sessions[0].requests[0].status,
+        RequestStatus::Expired
+    );
+    assert!(!snapshot.sessions[0].requests[0].uncertain);
+    assert!(
+        !restored
+            .dispatch(Command::AnswerRequest {
+                command_id: "stale-answer".into(),
+                session_id: snapshot.sessions[0].id.clone(),
+                request_id: request.id.clone(),
+                option_id: request.options[0].id.clone()
+            })
+            .accepted
+    );
+    assert!(
+        restored
+            .dispatch(Command::SubmitFirstMessage {
+                command_id: "submit".into(),
+                text: "duplicate after restart".into()
+            })
+            .accepted
+    );
+    assert_eq!(
+        journal
+            .lines()
+            .filter(|line| line.contains("\"stage\":\"turn-started\""))
+            .count(),
+        1
+    );
+    restored.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn accepted_unsubmitted_answer_is_durable_uncertain_and_never_replayed() {
+    let h = Harness::new("approval-command");
+    h.start().await;
+    let pending = h.wait(|s| !s.sessions[0].requests.is_empty()).await;
+    let request = &pending.sessions[0].requests[0];
+    // dispatch and the SQLite read are synchronous on this single executor
+    // thread. The real provider cannot consume Answer before this checkpoint.
+    let receipt = h.answer("selected-before-write", &request.id, &request.options[0].id);
+    assert!(receipt.accepted);
+    let db = rusqlite::Connection::open(h.dir.path().join("store/history.sqlite3")).unwrap();
+    let payload: String = db
+        .query_row("SELECT payload FROM projection", [], |r| r.get(0))
+        .unwrap();
+    let saved: serde_json::Value = serde_json::from_str(&payload).unwrap();
+    let saved_request = &saved["sessions"][0]["requests"][0];
+    assert_eq!(saved_request["selectedOption"], request.options[0].id);
+    assert_eq!(saved_request["responseSubmitted"], false);
+    let count: u32 = db.query_row("SELECT count(*) FROM receipts JOIN effects USING(command_id) WHERE command_id='selected-before-write'", [], |r| r.get(0)).unwrap();
+    assert_eq!(
+        count, 1,
+        "selection, accepted receipt and process-bound intent committed before any write"
+    );
+    drop(db);
+    h.engine.shutdown().await;
+    let journal = std::fs::read_to_string(h.dir.path().join("peer.jsonl")).unwrap();
+    assert!(
+        !journal
+            .lines()
+            .any(|line| line.contains("\"stage\":\"answer\""))
+    );
+    let Harness { engine, dir } = h;
+    drop(engine);
+    let restored = Engine::open(
+        dir.path().join("missing-workspace"),
+        Arc::new(CodexProvider::new(dir.path().join("missing-codex"))),
+        dir.path().join("store"),
+    );
+    let saved = restored.snapshot();
+    let recovered = &saved.sessions[0].requests[0];
+    assert_eq!(recovered.status, RequestStatus::Expired);
+    assert!(recovered.uncertain);
+    assert!(!recovered.response_submitted);
+    assert_eq!(
+        recovered.selected_option.as_deref(),
+        Some(request.options[0].id.as_str())
+    );
+    assert_eq!(
+        restored.dispatch(Command::AnswerRequest {
+            command_id: "selected-before-write".into(),
+            session_id: saved.sessions[0].id.clone(),
+            request_id: request.id.clone(),
+            option_id: request.options[0].id.clone()
+        }),
+        receipt
+    );
+    restored.shutdown().await;
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("peer.jsonl")).unwrap(),
+        journal
     );
 }

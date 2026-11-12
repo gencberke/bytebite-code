@@ -314,17 +314,17 @@ impl Provider for CodexProvider {
                             let reference=str_field(p,"itemId")?.to_string();let delta=str_field(p,"delta")?;
                             let item=items.entry(reference.clone()).or_insert((ItemKind::CommandExecution,String::new(),Some(WorkItem{title:"Command".into(),status:WorkStatus::Running,output:String::new(),changes:vec![]})));
                             if let Some(work)=&mut item.2 {work.output.push_str(delta);if work.output.len()>runtime::FRAME_LIMIT {return Err("Codex command output exceeds 8 MiB".into());}}
-                            let _=events.send(ProviderEvent::ItemUpdated{reference,item_kind:item.0,text:item.1.clone(),work:item.2.clone()});
+                            let _=events.send(ProviderEvent::ItemUpdated{completed:false,reference,item_kind:item.0,text:item.1.clone(),work:item.2.clone()});
                         },
                         "item/started"|"item/completed"=>{
                             let native=&p["item"];let reference=str_field(native,"id")?.to_string();
                             if let Some((kind,text,work))=normalize_item(native,items.get(&reference))? {
-                                items.insert(reference.clone(),(kind,text.clone(),work.clone()));let _=events.send(ProviderEvent::ItemUpdated{reference,item_kind:kind,text,work});
+                                items.insert(reference.clone(),(kind,text.clone(),work.clone()));let _=events.send(ProviderEvent::ItemUpdated{completed:method=="item/completed",reference,item_kind:kind,text,work});
                             }
                         },
                         "turn/completed"=>{
                             let turn=&p["turn"];if str_field(turn,"id")?!=turn_id{return Err("Codex terminal belongs to another Turn".into());}
-                            if let Some(final_items)=turn["items"].as_array(){for item in final_items {let reference=str_field(item,"id")?.to_string();if let Some((kind,text,work))=normalize_item(item,items.get(&reference))?{let _=events.send(ProviderEvent::ItemUpdated{reference,item_kind:kind,text,work});}}}
+                            if let Some(final_items)=turn["items"].as_array(){for item in final_items {let reference=str_field(item,"id")?.to_string();if let Some((kind,text,work))=normalize_item(item,items.get(&reference))?{let _=events.send(ProviderEvent::ItemUpdated{completed:terminal_item_completed(item),reference,item_kind:kind,text,work});}}}
                             let outcome=match str_field(turn,"status")?{"completed"=>Outcome::Completed,"interrupted"=>Outcome::Interrupted,"failed"=>Outcome::Failed{message:turn["error"]["message"].as_str().unwrap_or("Codex Turn failed").into()},other=>return Err(format!("Codex terminal has nonterminal status {other}"))};
                             terminal=Some(outcome);return Ok(());
                         },
@@ -342,6 +342,20 @@ impl Provider for CodexProvider {
             let _ = events.send(ProviderEvent::Terminal { outcome });
         }
         Ok(())
+    }
+}
+
+// A terminal Turn includes its current Items, which can still be in progress.
+// Messages retain the full terminal-payload fallback; native command/file work
+// needs its own terminal status. False also lets the engine reject a stale
+// unfinished update to an Item it already completed.
+fn terminal_item_completed(native: &Value) -> bool {
+    match native["type"].as_str() {
+        Some("commandExecution" | "fileChange") => matches!(
+            native["status"].as_str(),
+            Some("completed" | "failed" | "declined")
+        ),
+        _ => true,
     }
 }
 

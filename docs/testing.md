@@ -74,11 +74,13 @@ Run from the repository root:
 
 | Command | Checks |
 | --- | --- |
-| `pnpm check` | Rust format/clippy, UI format/lint, normal host compile without acceptance, generated-type freshness, engine integration and wire serialization, then native build + A1–A6 and C1–C6. The native build runs the UI typecheck and Vite production build, including the fixture gallery. |
-| `pnpm test:native` | Builds both external peers and the real Tauri binary, then drives A and C suites through the bundled frontend with embedded WebDriver. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
-| `pnpm test:engine` | Four generic fake lifecycle scenarios, five Codex process/approval ordering scenarios, one macOS detached-work cleanup regression and one contract wire test. |
+| `pnpm check` | Rust format/clippy, UI format/lint, normal host compile without acceptance, generated-type freshness, engine integration and wire serialization, then native build + A1–A6, C1–C6 and deterministic H1–H5. The native build runs the UI typecheck and Vite production build, including the fixture gallery. |
+| `pnpm test:native` | Builds both external peers and the real Tauri binary, then drives A, C and deterministic H suites through the bundled frontend with embedded WebDriver. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
+| `pnpm test:engine` | Real-process lifecycle/approval/discovery/ownership regressions, real SQLite rollback/restart invariants and contract wire serialization. |
 | `pnpm test:codex:native` | Build and run only C1–C6 with the production Codex adapter and external native-protocol peer. |
 | `pnpm test:codex:live` | Explicit L1–L4 against installed Codex and existing sign-in; bounded model calls in disposable folders. `--built` reuses the acceptance binary for a matched deterministic/live delivery. |
+| `pnpm test:native --history` | Only deterministic H1–H5; `--case H2` (or another exact H case id) focuses one case. |
+| `pnpm test:native --history --live --case H6` | One actual gpt-6-luna / medium file-writing Turn, Quit/relaunch and zero-replay trace. Explicit only; never part of `pnpm check`. |
 | `pnpm contracts` / `pnpm contracts:check` | Regenerate types / fail on stale committed output before checking frontend consumers. |
 | `pnpm lint` / `pnpm format:check` | Focused static checks. Formatting covers Rust and the new/touched UI package paths, not an unrelated bulk reformat of U1. |
 
@@ -87,7 +89,7 @@ Rust/Cargo 1.99.1 with rustfmt/clippy, Xcode, Node 26.9.0, pnpm 12.18.0,
 Tauri 2.12.5 / CLI 2.12.4, ts-rs 12.0.1, Tokio 1.54.1,
 `@wdio/tauri-service` and `tauri-plugin-wdio-webdriver` 1.5.1,
 WebdriverIO 9.31.9. Native capabilities report WebKit 605.1.15 and macOS.
-An interactive desktop and a free loopback port 4445 are required. The service
+An interactive desktop and a free loopback ports 4445 (main) and 4446 (H4 second host) are required. The service
 owns the launched application. Do not launch two acceptance runs concurrently.
 The root scripts add `~/.cargo/bin` only to child-command PATH.
 
@@ -105,14 +107,14 @@ build/WebDriver logs, per-scenario results/screenshots, and child PID/stage logs
 `artifacts/native/latest-run.txt` points to the latest attempt. Unrun scenarios
 remain `unverified` on a build/runner failure; failed setup is a nonzero command.
 `artifacts/check/<UTC-run-id>/` contains each aggregate step's log and result.
-Deterministic runs have separate `skeleton/` and `codex/` results; explicit live runs use `live/`. Codex condition bounds are 15s (45s passive setup, 180s live work), and owned-process checks are 10s. Each Codex result includes actual disk effects, visible state, native response correlation and owned PIDs. Model prose is never the file/permission oracle. All artifacts are ignored by Git. The initial native-tooling smoke is separately
+Deterministic runs have separate `skeleton/`, `codex/` and `history/` results; explicit live runs use `live/`. Codex condition bounds are 15s (45s passive setup, 180s live work), and owned-process checks are 10s. Each Codex result includes actual disk effects, visible state, native response correlation and owned PIDs. Model prose is never the file/permission oracle. All artifacts are ignored by Git. The initial native-tooling smoke is separately
 saved under `artifacts/native-smoke/` and is not counted as A1.
 
 Native terminal assertions require a displayed turn bar and the appropriate
 user-visible result prefix (Worked for / Interrupted after / Failed after), with
 elapsed time left variable. Failed alerts must be displayed. The gated Stop also
-checks visible Stopping text; A6 checks the displayed initial-message prompt after
-relaunch. Per-scenario result JSON records the observed visible text in addition
+checks visible Stopping text; A6 checks restored interrupted history after explicit Quit/relaunch, with the
+accepted user message retained and unfinished assistant text omitted (D-24). Per-scenario result JSON records the observed visible text in addition
 to engine-state diagnostics.
 
 The scenarios create temporary workspaces and gate only the external peer.
@@ -145,6 +147,44 @@ closure race and terminal/Stop/Quit reparenting while the adapter cannot observe
 the intermediate forks. The Codex launcher is built alongside the peers/host.
 Live fixture setup selects the owner's requested model/effort through the actual
 menu and rejects unavailable catalog values before submitting model work.
+
+## Durable-history acceptance
+
+`tests/native/durable-history.mjs` uses the same actual Tauri host, UI commands,
+SQLite store and external scripted Codex peer as the existing runner. Every
+scenario has an isolated `SPHYRNA_DATA_DIR` inside its disposable stage; that
+selector exists only in acceptance builds. The normal host resolves its own
+application-local directory. A6/C6 retain runtime-cleanup assertions and now
+expect restored interrupted history rather than an empty relaunch.
+
+H1 restores exact completed content/IDs/order/approval receipt after Quit,
+relaunch and renderer reload with both CLI/workspace missing. H2 completes one
+message then streams a distinct unfinished message/output; SIGKILL targets the
+actual private-fixture host PID. SQL payloads and database bytes must omit those
+fragments, recovery must preserve the completed Item, and a second relaunch must
+be identical. H3 crashes pending and submitted/unresolved Requests separately;
+expired receipts retain uncertainty and never offer or resend answers. H4 drives
+three real second hosts against direct, symlink and hardlink aliases and checks
+release after Quit and SIGKILL. H5 preserves corrupt/newer/unusable store bytes
+and uses a real SQLite trigger failure to roll back projection/event/receipt/
+effect writes before any thread/Turn can start. H6 explicitly selects the live
+catalog model/effort, verifies exact file output and reopens the saved Turn with
+zero additional provider traffic.
+
+Headless real-process checks force boundaries the UI cannot schedule precisely:
+accepted-but-not-yet-written response selection, duplicate receipt across restart,
+stale historical answer rejection, and actual SQLite failures during message,
+answer and completed-Item transactions. They inspect real rows and protocol logs;
+there is no mocked store or source-text assertion. Native cases remain the main
+proof of restart user flows.
+
+A killed host does not run its shutdown path. Crash-fixture teardown separately
+bootouts only the staged launchd jobs whose private plist matches that exact
+workspace and staged launcher, then verifies their known PIDs are gone. This is
+recorded as fixture cleanup, not application crash-containment proof. Residual
+transport sockets have no copyable payload: the archive preserves their relative
+names in `fixtures/transport-sockets.json`, all regular fixtures/SQL/traces, and
+only then removes the owned stage. No OS permission or security setting changes.
 
 ## Review and completion
 

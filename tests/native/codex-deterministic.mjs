@@ -311,11 +311,14 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       }
       assert.equal(await readFile(join(app.workspace, 'ordinary.txt'), 'utf8'), 'ordinary\n')
       await app.open()
-      assert.equal(await app.browser.$('[data-session-id]').isExisting(), false)
-      await app.capture('relaunch-empty')
+      assert.equal(await app.browser.$('[data-session-id]').isExisting(), true)
+      assert.equal(await app.state(), 'interrupted')
+      assert.equal(await app.text(), '')
+      assert.deepEqual((await app.identity()).session, app.result.initialIdentity.session)
+      await app.capture('relaunch-history')
       app.result.fileEffects = { priorWriteRetained: true }
       app.result.assertions.push(
-        'Explicit Quit cleaned reparented/double-forked work and separate process group; no delayed effect; unrelated sentinel survived; relaunch empty with prior disk write retained'
+        'Explicit Quit cleaned reparented/double-forked work and separate process group; no delayed effect; unrelated sentinel survived; relaunch restores interrupted history and omits unfinished text with prior disk write retained'
       )
     } finally {
       let emergencyKill = false

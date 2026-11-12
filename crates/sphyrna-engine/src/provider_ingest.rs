@@ -2,9 +2,11 @@ use super::*;
 impl Engine {
     pub(super) fn ingest(&self, turn_id: &str, event: ProviderEvent) {
         let mut state = self.0.state.lock().unwrap();
-        if state.closing {
+        if state.closing || Self::storage_failed(&state) {
             return;
         }
+        let before = state.snapshot.clone();
+        let terminal = matches!(&event, ProviderEvent::Terminal { .. });
         let Some(session) = state.snapshot.sessions.first_mut() else {
             return;
         };
@@ -21,7 +23,9 @@ impl Engine {
                     .iter_mut()
                     .find(|i| i.kind == ItemKind::AssistantMessage)
                 {
-                    item.text.push_str(&text);
+                    if !item.completed {
+                        item.text.push_str(&text);
+                    }
                 } else {
                     session.items.push(new_item(
                         &session.id,
@@ -31,6 +35,25 @@ impl Engine {
                         None,
                         None,
                     ));
+                }
+            }
+            ProviderEvent::TextCompleted { text } => {
+                if let Some(item) = session.items.iter_mut().find(|i| {
+                    i.kind == ItemKind::AssistantMessage && i.provider_reference.is_none()
+                }) {
+                    item.text = text;
+                    item.completed = true;
+                } else {
+                    let mut item = new_item(
+                        &session.id,
+                        turn_id,
+                        ItemKind::AssistantMessage,
+                        text,
+                        None,
+                        None,
+                    );
+                    item.completed = true;
+                    session.items.push(item);
                 }
             }
             ProviderEvent::ItemDelta {
@@ -43,7 +66,9 @@ impl Engine {
                     .iter_mut()
                     .find(|i| i.provider_reference.as_ref() == Some(&reference))
                 {
-                    item.text.push_str(&text);
+                    if !item.completed {
+                        item.text.push_str(&text);
+                    }
                 } else {
                     session.items.push(new_item(
                         &session.id,
@@ -56,6 +81,7 @@ impl Engine {
                 }
             }
             ProviderEvent::ItemUpdated {
+                completed,
                 reference,
                 item_kind,
                 text,
@@ -66,18 +92,18 @@ impl Engine {
                     .iter_mut()
                     .find(|i| i.provider_reference.as_ref() == Some(&reference))
                 {
+                    if item.completed && !completed {
+                        return;
+                    }
+                    item.completed |= completed;
                     item.kind = item_kind;
                     item.text = text;
                     item.work = work;
                 } else {
-                    session.items.push(new_item(
-                        &session.id,
-                        turn_id,
-                        item_kind,
-                        text,
-                        Some(reference),
-                        work,
-                    ));
+                    let mut item =
+                        new_item(&session.id, turn_id, item_kind, text, Some(reference), work);
+                    item.completed = completed;
+                    session.items.push(item);
                 }
             }
             ProviderEvent::Approval {
@@ -183,7 +209,7 @@ impl Engine {
                 }
             }
         }
-        self.publish(&mut state);
+        self.transition(&mut state, before, "provider", None, None, terminal);
     }
 }
 fn new_item(
@@ -195,6 +221,7 @@ fn new_item(
     work: Option<sphyrna_contracts::WorkItem>,
 ) -> Item {
     Item {
+        completed: false,
         id: id(),
         session_id: session_id.into(),
         turn_id: turn_id.into(),

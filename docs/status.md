@@ -8,25 +8,34 @@ Every session updates its track's row and adds a handoff entry before it ends. K
 
 | Track | Paths it owns | Now | Next | Open questions for the owner |
 | --- | --- | --- | --- | --- |
-| Engine | `crates/`, `apps/desktop/src-tauri/`, `docs/specs/` for engine domains, `docs/architecture.md` | First Codex and R1–R4 accepted, including concurrent discovery and generated-process staging. | Implement the agreed durable-history subset under `durable-history-brief.md`, then return for coordination review. | No new product decision; disposable test staging passed without OS permission changes. |
-| UI | `apps/desktop/src/` except generated contract types, `docs/design/`, `docs/reference/orca-screens.md` | Update hunks preserve literal lines/counts/numbers; native setup retry and Request receipt flows passed. Extra Codex Computer Use repeat is unverified due to capture failure. | Restore-history and storage-error presentation only within the assigned vertical slice; broader U2 stays separate. | Sphyrna's own `/` commands; Keep computer awake needs a capability outside the inventory (`reference/orca-screens.md`, answer 15). |
+| Engine | `crates/`, `apps/desktop/src-tauri/`, `docs/specs/` for engine domains, `docs/architecture.md` | Durable-history subset accepted after H-R1 correction: single-owner SQLite, completed Items, atomic command/effect boundary and truthful recovery. | Checkpoint the reviewed package; provider resume/subsequent messages need the next product plan. | No new product decision; broader step 5 remains partial. |
+| UI | `apps/desktop/src/` except generated contract types, `docs/design/`, `docs/reference/orca-screens.md` | Restored-history, expired/uncertain receipts and storage-error presentation delivered and native-verified in the vertical slice. Earlier extra CUA capture remains unverified. | Prepare the bounded existing hover/focus verification debt; broader U2 stays separate. | Sphyrna's own `/` commands; Keep computer awake needs a capability outside the inventory (`reference/orca-screens.md`, answer 15). |
 
 Shared docs, edited by one session at a time: `AGENTS.md`, `docs/roadmap.md`, `docs/decisions.md`, `docs/glossary.md`, `docs/product.md`, `docs/status.md`, `docs/working-agreement.md`, `docs/testing.md`, `docs/walking-skeleton-brief.md`, `docs/first-codex-brief.md`, `docs/durable-history-brief.md`, `docs/workflows/`, `docs/reference/t3code-inventory.md`.
 
 ## Active package and coordination
 
-- **Package:** durable history, the first bounded subset of step 5. Agreed spec: `specs/durable-history.md`; assignment: `durable-history-brief.md`. No provider resume, subsequent message or multi-Session work.
-- **Ownership:** implementation chat `01a1cc17-a905-77c0-b932-d75b70d17209` temporarily owns the connected engine/contracts/provider completion/shell/screen/test paths and directly relevant docs listed in the brief. No competing implementation writer. Coordination owns `overnight-2026-11-12.md`, scope and review; other shared docs are released to implementation for this package until delivery.
-- **Coordination:** explicit source/evidence review at every delivery, concise blocker/completion messages and no frequent polling. Local package commits remain coordination-owned after freeze and acceptance.
+- **Package:** durable-history H1–H6 and H-R1 accepted. Sources frozen for local checkpoint; no current implementation writer. The existing UI hover/focus debt is the next bounded reserve candidate.
+- **Ownership:** coordination owns acceptance/docs/checkpoint and next brief preparation. Implementation waits for the next assignment; no competing writer changes delivered paths.
+- **Coordination:** actual review remains mandatory. No provider resume, second message or multi-Session work is assigned; full step 5 remains incomplete.
 
 ## Repository
 
-- Reviewed baseline: `27b69fa` (`engine: checkpoint reviewed Codex desktop baseline`). It includes the existing foundation/UI plus accepted skeleton/Codex work. The implementation package creates `codex/durable-history` from the committed spec/brief before editing.
+- Reviewed baseline: `27b69fa` (`engine: checkpoint reviewed Codex desktop baseline`). It includes the existing foundation/UI plus accepted skeleton/Codex work. The reviewed durable-history package is on `codex/durable-history`, based on plan commit `0089911`; coordination is creating its accepted checkpoint.
 - The owner authorized local commits at meaningful reviewed package boundaries for the overnight run. Coordination owns staging/commits after source freeze; push/PR remain unauthorized. Keep the single implementation writer and recorded path ownership.
 
 ## Handoffs
 
 Newest first. Remove entries older than the last ten.
+
+- **2026-11-12, coordination (durable history accepted).**
+  - Inspected all 283 final source hashes, transaction/ownership/recovery paths and native/live evidence. Reproduced H-R1 in the actual app, then accepted its terminal-work correction after red/green native restart review. Final check and 26 A/C/H variants passed; H6 used two total Luna/medium Turns.
+  - Checkpoint next, then a separately scoped UI hover/focus reserve package if suitable. Resume/subsequent messages remain unassigned; review details are linked in `durable-history-brief.md`.
+
+- **2026-11-12, implementation (durable history delivered).**
+  - Single-owner SQLite, explicit Item completion, transactional command/receipt/effect boundary and truthful Quit/crash recovery are implemented. H1–H5, prior A/C regressions and combined checks passed; one actual H6 `gpt-6-luna` / `medium` Turn passed on the same binary with no replay.
+  - Source/build/store identities, rollback/crash/process evidence and limits are in `durable-history-brief.md`; separate 281-file baseline and delivery are under `artifacts/review/durable-history/`. Earlier evidence preserved; no OS permission changes.
+  - Sources frozen and ownership released for coordination review. No stage/commit/push/PR, new agent/chat or next package. Full step 5 remains partial.
 
 - **2026-11-12, coordination (durable-history assignment).**
   - Published the owner-approved completed-message and SQLite choices as D-24/D-25, precise recovery/transaction spec and H1–H6 acceptance. The same implementation chat receives connected ownership; no new chat or agent.
@@ -63,13 +72,3 @@ Newest first. Remove entries older than the last ten.
   - Both correction findings closed. The original race now passes 3/3 independent attempts; native A1–A6 passed independently again. Evidence is in `walking-skeleton-brief.md`, coordination acceptance.
   - Owner chose Codex app-server first and included file writing/approval flow (D-21, D-22). Exact permission and Request semantics still need agreement in the next spec.
   - Step 3 is done, step 4 is planning. Implementation is idle; no further work, commit or provider call has been dispatched.
-
-- **2026-11-11, implementation (review corrections delivered).**
-  - Fixed the closed-input Stop race in the adapter; added one real-process regression covering preserved completion and the bounded failure/shutdown paths. Pre-fix red and fixed green evidence is in `walking-skeleton-brief.md`.
-  - Strengthened displayed-result checks in existing native A1–A6. A separate CSS-only negative probe was rejected and rendering restored. Final `pnpm check` and all six ordinary native scenarios passed; no owned child remains.
-  - Separate before/after manifest and patch preserve the original skeleton evidence. Engine/screen production code and dependencies are unchanged. Step 3 remains in review; no new decision or provider work.
-
-- **2026-11-11, coordination (review corrections authorized).**
-  - Independent aggregate/native checks passed, but a real-process reproduction exposed lost completion/final text when Stop encounters closed provider input. Native terminal checks also need visible presentation assertions.
-  - The owner authorized the same implementation chat to deliver both fixes and verification; scope and acceptance are in the correction section of `walking-skeleton-brief.md`.
-  - Coordination will review the corrected delivery before planning step 4. Step 3 remains in review; no new product decision or commit is authorized.

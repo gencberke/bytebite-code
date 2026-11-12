@@ -101,6 +101,10 @@ async fn closed_input(script: &Script, scenario: &str) {
     })
     .await;
     if scenario == "closed-input-completion" {
+        emit(ProviderEvent::TextCompleted {
+            text: "The fake provider is streaming. Completed through the real engine.".into(),
+        })
+        .await;
         emit(ProviderEvent::Terminal {
             outcome: Outcome::Completed,
         })
@@ -173,6 +177,12 @@ async fn main() {
         } else {
             Outcome::Interrupted
         };
+        if scenario == "complete-on-stop" {
+            emit(ProviderEvent::TextCompleted {
+                text: "The fake provider is streaming.".into(),
+            })
+            .await;
+        }
         emit(ProviderEvent::Terminal { outcome }).await;
         // Deliberate late output proves terminal settlement does not append it.
         emit(ProviderEvent::Text {
@@ -209,6 +219,11 @@ async fn main() {
             _ => {
                 emit(ProviderEvent::Text {
                     text: " Completed through the real engine.".into(),
+                })
+                .await;
+                emit(ProviderEvent::TextCompleted {
+                    text: "The fake provider is streaming. Completed through the real engine."
+                        .into(),
                 })
                 .await;
                 emit(ProviderEvent::Terminal {

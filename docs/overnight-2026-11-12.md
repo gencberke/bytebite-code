@@ -240,3 +240,18 @@ mid-package. No automatic next-slice dispatch after the agreed cutoff.
   same implementation chat. Coordination releases the connected paths/shared docs
   listed in that brief, retains this plan and review, and will not change the
   worker's branch during implementation. H1–H6 are required; no automatic acceptance.
+
+- **04:49 Istanbul, durable-history review:** delivered H1–H6 and all 283 source
+  hashes inspected, including native crash/ownership/error screenshots and the
+  one Luna/medium H6 trace/file. A separate actual-native probe found H-R1: an
+  inProgress work Item in terminal Turn data is marked completed and its partial
+  output survives restart. Acceptance/commit held; same chat receives a narrow
+  correction with red/green native restart evidence, full check and one H6 rerun
+  because terminal normalization changes. Review lives in
+  `artifacts/review/durable-history-coordination/review.md`.
+
+- **05:01 Istanbul:** H-R1 correction reviewed and durable history accepted. All
+  283 final source hashes match; 26 deterministic native cases and full check pass.
+  One H6 normalization repeat also passes on the identical final build; total H6
+  usage is two Luna/medium Turns. Coordination owns checkpoint and the next bounded
+  reserve brief. No unresolved product decision; full step 5 remains partial.

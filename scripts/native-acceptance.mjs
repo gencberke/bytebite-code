@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, writeFile, copyFile, cp } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { stageProcesses, cleanupStage } from './process-staging.mjs'
+import { stageProcesses, cleanupStage, preserveFixtures } from './process-staging.mjs'
 
 if (!process.argv.includes('--runner')) {
   const run = resolve('artifacts/native', new Date().toISOString().replaceAll(':', '-'))
@@ -45,7 +45,7 @@ if (!process.argv.includes('--runner')) {
     await mkdir(stagedRun)
     await writeFile(join(run, 'staging.json'), JSON.stringify(stage, null, 2))
     console.log(
-      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'A1–A6 and C1–C6'} in native WebKit`
+      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'A1–A6 and C1–C6'} in native WebKit`
     )
     result = spawnSync(
       process.execPath,
@@ -56,6 +56,7 @@ if (!process.argv.includes('--runner')) {
         '--binary',
         join(stage.bin, 'sphyrna-desktop'),
         ...(process.argv.includes('--live') ? ['--live'] : process.argv.includes('--codex') ? ['--codex'] : []),
+        ...(process.argv.includes('--history') ? ['--history'] : []),
         ...(process.argv.includes('--case') ? ['--case', process.argv[process.argv.indexOf('--case') + 1]] : [])
       ],
       {
@@ -66,7 +67,7 @@ if (!process.argv.includes('--runner')) {
     )
     await cp(stagedRun, run, { recursive: true })
     await writeFile(join(run, 'webdriver.log'), `${result.stdout ?? ''}${result.stderr ?? ''}${result.error ?? ''}`)
-    await cp(stage.temporary, join(run, 'fixtures'), { recursive: true })
+    await preserveFixtures(stage, join(run, 'fixtures'))
   } catch (error) {
     failure = error
     throw error
@@ -103,7 +104,18 @@ await copyFile('apps/desktop/src-tauri/tauri.acceptance.conf.json', join(run, 't
 const service = await import('@wdio/tauri-service')
 const results = []
 try {
-  if (process.argv.includes('--live')) {
+  if (process.argv.includes('--history')) {
+    const { runHistoryAcceptance } = await import('../tests/native/durable-history.mjs')
+    const directory = join(run, 'history')
+    await runHistoryAcceptance({
+      service,
+      binary,
+      run: directory,
+      only: process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : undefined,
+      live: process.argv.includes('--live')
+    })
+    results.push({ suite: 'history', status: 'passed', results: 'history/results.json' })
+  } else if (process.argv.includes('--live')) {
     const { runLiveAcceptance } = await import('../tests/native/codex-live.mjs')
     const directory = join(run, 'live')
     await mkdir(directory, { recursive: true })
@@ -131,6 +143,11 @@ try {
       only: process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : undefined
     })
     results.push({ suite: 'codex', status: 'passed', results: 'codex/results.json' })
+    if (!process.argv.includes('--codex')) {
+      const { runHistoryAcceptance } = await import('../tests/native/durable-history.mjs')
+      await runHistoryAcceptance({ service, binary, run: join(run, 'history') })
+      results.push({ suite: 'history', status: 'passed', results: 'history/results.json' })
+    }
   }
   await writeFile(join(run, 'results.json'), JSON.stringify({ status: 'passed', suites: results }, null, 2))
 } catch (error) {

@@ -2,7 +2,46 @@
 
 Status: sketch for discussion. It fixes the shape and the boundaries; exact behavior is settled per domain in `specs/`. Terms are defined in `glossary.md`.
 
-Step 3 is complete under `specs/walking-skeleton.md` (D-17 to D-19). The bounded `specs/first-codex-turn.md` implementation (D-21 to D-23) is accepted after correction review; it adds verified Codex work and live approvals while keeping app state, events and receipts in memory until step 5. The transaction, persistence and restart guarantees below remain the durable-session target; the first agreed subset is `specs/durable-history.md` (D-24/D-25). Actual workspace file changes already persist independently of app history.
+Step 3 and the first Codex Turn are accepted under their specs (D-17 to D-23). The first bounded durable-history subset is implemented under `specs/durable-history.md` (D-24/D-25), pending coordination review. Broader session management, provider resume and checkpoints below remain targets. Workspace file changes persist independently of app history.
+
+## Current durable-history boundary
+
+`crates/sphyrna-engine/src/history_store.rs` owns pinned rusqlite 0.41.1 with
+bundled SQLite 3.54.1. One connection, serialized by the engine state lock, writes
+schema version 1: saved projection, ordered events, command receipts and
+process-bound effect intents. A command commits all four in one transaction
+before its provider effect or accepted receipt escapes. Provider observations
+commit the saved subset before publication; pure stream updates only publish
+live. Stored event sequences increase across commits/recovery; transient live
+sequences need not survive a process loss. Timestamps use integer milliseconds
+represented exactly across SQLite JSON, Rust and JavaScript.
+
+The host supplies `app_local_data_dir()/history.sqlite3`; normal builds have no
+test data-path override. The engine takes a nonblocking open-file-description
+lock on byte zero of the database inode for its lifetime, separate from SQLite's
+POSIX lock-byte range. Symlinks and hardlinks share ownership. macOS native
+acceptance proves normal/dead-owner release and both alias cases. Linux uses its
+corresponding OFD API but is not verified; other platforms report unsupported
+ownership rather than silently running without a lock. Do not rename/replace a
+live store externally. SQLite uses DELETE rollback journaling, FULL synchronous
+writes and a 250 ms busy timeout. This establishes application-process crash
+consistency, not an additional hardware power-loss guarantee.
+
+The saved projection excludes provider setup/authentication and clears unfinished
+message/reasoning text, command output and change-body fragments before any SQL
+serialization. Explicit Item completion carries full authoritative content.
+Requests retain offered targets/options, selected response and submission evidence;
+neither selection nor socket submission proves the work succeeded.
+
+Startup loads history without provider setup, then atomically interrupts active
+Turns, expires live Requests and retires dead-process effects. Settled receipts
+and IDs remain stable. No effect is replayed. Explicit Quit first awaits existing
+runtime cleanup, then saves interrupted/closed state without completing partial
+content. A SQLite error restores the pre-transition live state, exposes the store
+path/error, rejects new work and shuts down active runtimes best-effort. Corrupt,
+newer or unavailable stores are never replaced by an empty/in-memory fallback.
+`Engine::new` remains an explicit SQLite-memory constructor for focused integration
+fixtures; the native host always opens its file store.
 
 ## What we take from T3 Code
 

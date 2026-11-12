@@ -64,7 +64,8 @@ export async function runAcceptance({ service, binary, run, workspaceRoot }) {
           SPHYRNA_TEST_DRIVER: 'fake',
           SPHYRNA_SCENARIO: name,
           SPHYRNA_WORKSPACE: workspace,
-          SPHYRNA_CONTROL_DIR: control
+          SPHYRNA_CONTROL_DIR: control,
+          SPHYRNA_DATA_DIR: join(output, 'store')
         },
         captureBackendLogs: true,
         logDir: output
@@ -75,10 +76,7 @@ export async function runAcceptance({ service, binary, run, workspaceRoot }) {
       assert.match(origin, /^tauri:\/\/localhost|^https?:\/\/tauri\.localhost/)
       details.origin = origin
       details.capabilities = browser.capabilities
-      await until(
-        async () => !(await browser.$('textarea[aria-label="Message"]').getAttribute('readonly')),
-        'engine connection and editable composer'
-      )
+      await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
       return browser
     }
     const text = () => browser.$('[data-slot="assistant-message"] p').getText()
@@ -316,17 +314,17 @@ export async function runAcceptance({ service, binary, run, workspaceRoot }) {
     await test.quit()
     assert.equal(alive(pid), false)
     await test.start()
-    assert.equal((await test.browser.$$('[data-session-id]')).length, 0)
-    assert.equal((await test.browser.$$('[data-slot="user-message"]')).length, 0)
+    assert.equal((await test.browser.$$('[data-session-id]')).length, 1)
+    assert.equal((await test.browser.$$('[data-slot="user-message"]')).length, 1)
     assert.equal((await test.browser.$$('[data-slot="assistant-message"]')).length, 0)
-    const emptyState = test.browser.$('[data-slot="plain-notice"]')
-    await emptyState.waitForDisplayed({ timeout: 12000 })
-    assert.match(await emptyState.getText(), /^Send a first message\b/)
-    test.details.visibleRelaunchResult = { visible: true, text: await emptyState.getText() }
-    await test.capture('relaunch-empty')
+    assert.equal(await test.state(), 'interrupted')
+    assert.equal((await test.identity()).session, test.details.initialIdentity.session)
+    assert.match(await test.browser.$('[role="alert"]').getText(), /Application closed/)
+    test.details.visibleRelaunchResult = { visible: true, text: await test.browser.$('[role="alert"]').getText() }
+    await test.capture('relaunch-history')
     assert.equal((await journal(test.control)).filter((entry) => entry.stage === 'started').length, 1)
     test.details.assertions.push(
-      'UI explicit quit reaped live child; relaunch has no Session or messages and does not start a provider'
+      'UI explicit quit reaped live child; relaunch restores the same interrupted Session and user message, omits unfinished assistant text and starts no provider'
     )
     // Keep fixture inspection distinct from application acceptance.
     const origin = await test.browser.getUrl()

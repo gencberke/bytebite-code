@@ -123,11 +123,37 @@ fn main() {
             .unwrap_or(workspace)
     };
     // Test scenario selection and gates are deliberately unavailable to ordinary builds.
-    std::fs::create_dir_all(&workspace).expect("development workspace");
-    let engine = Engine::new(workspace, provider);
+    let _ = std::fs::create_dir_all(&workspace);
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(engine)
+        .setup(move |app| {
+            #[cfg(not(feature = "acceptance"))]
+            let directory = app.path().app_local_data_dir().map_err(|e| e.to_string());
+            #[cfg(feature = "acceptance")]
+            let directory = std::env::var_os("SPHYRNA_DATA_DIR")
+                .map(PathBuf::from)
+                .ok_or_else(|| {
+                    "Acceptance build requires an isolated SPHYRNA_DATA_DIR".to_string()
+                });
+            let engine = match directory {
+                Ok(directory) => Engine::open(workspace.clone(), provider.clone(), directory),
+                Err(error) => Engine::unavailable(
+                    workspace.clone(),
+                    provider.clone(),
+                    "Application local data directory".into(),
+                    error,
+                ),
+            };
+            app.manage(engine);
+            #[cfg(feature = "acceptance")]
+            if let Some(dir) = std::env::var_os("SPHYRNA_CONTROL_DIR") {
+                let _ = std::fs::write(
+                    PathBuf::from(dir).join("host.json"),
+                    format!("{{\"pid\":{}}}", std::process::id()),
+                );
+            }
+            Ok(())
+        })
         .manage(RendererConnection::default())
         .invoke_handler(tauri::generate_handler![
             dispatch,

@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { homedir } from 'node:os'
 import { cp, mkdir, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
-import { stageProcesses, cleanupStage } from './process-staging.mjs'
+import { stageProcesses, cleanupStage, preserveFixtures } from './process-staging.mjs'
 
 const env = { ...process.env, PATH: `${homedir()}/.cargo/bin:${process.env.PATH}` }
 const build = spawnSync('cargo', ['build', '-p', 'sphyrna-provider', '-p', 'sphyrna-codex', '--bins'], {
@@ -84,7 +84,7 @@ try {
   }
   await writeFile(join(logs, 'results.json'), JSON.stringify(results, null, 2))
   await cp(logs, output, { recursive: true })
-  await cp(stage.temporary, join(output, 'fixtures'), { recursive: true })
+  await preserveFixtures(stage, join(output, 'fixtures'))
 } catch (error) {
   failure = error
   throw error

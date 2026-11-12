@@ -8,7 +8,10 @@ sphyrna-contracts = { path = "../sphyrna-contracts" }
 sphyrna-provider = { path = "../sphyrna-provider" }
 tokio.workspace = true
 uuid.workspace = true
+libc = "0.2"
+serde.workspace = true
+serde_json.workspace = true
+rusqlite = { version = "=0.41.1", features = ["bundled"] }
 
 [dev-dependencies]
-serde_json.workspace = true
 tempfile = "3"

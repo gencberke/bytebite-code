@@ -14,11 +14,12 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
     );
     assert_eq!(
         serde_json::to_value(Snapshot {
+            storage: None,
             sequence: u32::MAX,
             sessions: vec![],
             setup: None
         })
         .unwrap(),
-        json!({"sequence": 4294967295_u32, "sessions": [], "setup":null})
+        json!({"storage":null, "sequence": 4294967295_u32, "sessions": [], "setup":null})
     );
 }

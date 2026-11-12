@@ -53,6 +53,7 @@ pub enum ItemKind {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Item {
+    pub completed: bool,
     pub id: String,
     pub session_id: String,
     pub turn_id: String,
@@ -77,7 +78,15 @@ pub struct Session {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+pub struct StorageState {
+    pub path: String,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pub storage: Option<StorageState>,
     // u32 is represented exactly by both JSON and JavaScript. No u64/bigint seam.
     pub sequence: u32,
     pub sessions: Vec<Session>,
@@ -87,6 +96,7 @@ pub struct Snapshot {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineEvent {
+    pub storage: Option<StorageState>,
     pub sequence: u32,
     pub session: Option<Session>,
     pub setup: Option<SetupState>,
@@ -201,6 +211,7 @@ pub struct FileChange {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkStatus {
+    Unconfirmed,
     Running,
     Succeeded,
     Failed,
@@ -257,6 +268,7 @@ pub struct ApprovalRequest {
 pub fn typescript() -> String {
     let config = ts_rs::Config::default();
     let declarations = [
+        StorageState::decl(&config),
         ModelInfo::decl(&config),
         ProviderAvailability::decl(&config),
         SetupState::decl(&config),

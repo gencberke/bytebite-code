@@ -8,8 +8,8 @@ This file is the entry point for every agent, in every harness and with every mo
 
 - **Docs:** product, glossary, architecture, decisions, roadmap, triaged T3 Code inventory, design style guide.
 - **UI:** the existing composite/fixture library plus a native Tauri session screen. The bounded first-Codex screen uses generated contracts and the real engine for workspace/model setup, streamed work and live approvals; other surfaces remain fixtures.
-- **Engine:** an in-memory Tokio engine, generated contracts, the installed Codex 0.167.0 app-server adapter, and separate scripted process peers. Deterministic/native and real-provider evidence is in `docs/first-codex-brief.md`; durable sessions and Claude remain later work.
-- **Active package:** first-Codex implementation and R1–R4 corrections are accepted after coordination source/evidence review. Final deterministic checks include the concurrent-discovery regression and disposable process staging for macOS acceptance. Real L1–L4 evidence remains on its recorded prior build; extra manual CUA capture remains unverified. Step 4 is done; the durable-history subset is assigned under `docs/durable-history-brief.md` (D-24/D-25). Step 5 remains partial; ownership is in `docs/status.md`.
+- **Engine:** a Tokio engine with single-owner SQLite history for one Session/first Turn, completed Item persistence and truthful restart recovery; generated contracts, installed Codex 0.167.0 adapter and scripted peers. Durable-history evidence/review state is in `docs/durable-history-brief.md`; broader sessions, resume and Claude remain later work.
+- **Active package:** durable history and H-R1 are accepted after independent source/native evidence review (`docs/durable-history-brief.md`). Step 5 remains partial: provider resume and subsequent messages are not implemented. The next bounded overnight candidate is existing UI hover/focus verification debt; exact ownership is in `docs/status.md`.
 
 `docs/status.md` has the current focus of each track. Read it before starting.
 
@@ -64,11 +64,12 @@ Run from the repo root (Node/pnpm, Rust with rustfmt/clippy, Xcode and an intera
 | Command | Does |
 | --- | --- |
 | `pnpm install` | Install the workspace dependencies using the root lockfile. |
-| `pnpm check` | Aggregate: format, Rust/UI lint, normal-host compile, generated contracts, engine integration + serialization test, UI typecheck/build and deterministic native A1–A6 plus C1–C6. Never runs live model calls. Fails on unavailable native prerequisites. |
-| `pnpm test:native` | Build the acceptance-only Tauri binary/bundled frontend and run A1–A6 and C1–C6 in its real WKWebView. Artifacts under `artifacts/native/`. |
+| `pnpm check` | Aggregate: format, Rust/UI lint, normal-host compile, generated contracts, engine integration + serialization test, UI typecheck/build and deterministic native A1–A6, C1–C6 and H1–H5. Never runs live model calls. Fails on unavailable native prerequisites. |
+| `pnpm test:native` | Build the acceptance-only Tauri binary/bundled frontend and run A1–A6, C1–C6 and H1–H5 in its real WKWebView. Artifacts under `artifacts/native/`. |
 | `pnpm test:engine` | Build external peers/launcher; run fake lifecycle and Codex ordering/overlapping-discovery regressions, macOS detached-work behavior and the contract wire test through staged same-byte executables. |
 | `pnpm test:codex:native` | Build/run C1–C6 through the production Codex adapter and scripted external peer. |
 | `pnpm test:codex:live` | Explicit bounded L1–L4 with installed Codex and existing sign-in. `--built` reuses the deterministic acceptance build. |
+| `pnpm test:native --history --live --case H6` | Explicit one-Turn live history persistence/relaunch with gpt-6-luna / medium; `--built` reuses the acceptance binary. |
 | `pnpm contracts` / `pnpm contracts:check` | Generate the TypeScript contracts / reject stale output. |
 | `pnpm dev` | Run the ordinary native app with installed Codex (0.167.0), workspace/model setup and no automation feature. |
 | `pnpm --dir apps/desktop fixtures` | Open the fixture gallery in a browser. |

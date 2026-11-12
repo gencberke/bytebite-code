@@ -1,6 +1,6 @@
 # Durable history
 
-Status: agreed (owner decisions of 2026-11-12; implementation pending)
+Status: implemented (coordination accepted H1–H6 and H-R1 correction on 2026-11-12; evidence and limits in `../durable-history-brief.md`).
 Source: D-14, D-24 and D-25; inventory O1/O3/O7/O18 and S1–S4 within the
 bounds below. T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`:
 `apps/server/src/orchestration-v2/EffectOutbox.ts`,
@@ -49,7 +49,9 @@ that the whole Turn has ended. The accepted user message is complete immediately
 For Codex, distinguish `item/completed` from `item/started` and deltas. A final
 message included in authoritative terminal data is complete. The scripted fake
 must expose equivalent completion evidence; an interrupted stream is not complete
-merely because the runtime closes.
+merely because the runtime closes. A terminal Turn payload does not complete work
+whose own native status is still nonterminal, and such an unfinished entry must
+not overwrite already confirmed Item content.
 
 - Live assistant/reasoning text and command-output fragments remain in memory.
   Preserve existing smooth streaming and renderer-reload behavior while the
@@ -166,3 +168,22 @@ No owner decision remains for this bounded slice. Provider resume and subsequent
 messages, retention policy, multi-Session behavior and broader crash containment
 remain later packages; discovery of a material new choice is a reported blocker,
 not permission to expand this assignment.
+
+## H-R1 clarification — terminal Item completion
+
+A `turn/completed.items` array contains the Turn's current Items; the Turn ending
+alone does not complete every Item. For commandExecution/fileChange entries,
+only their own known terminal native status (`completed`, `failed`, `declined`
+in the pinned Codex protocol) provides terminal-payload completion evidence.
+`inProgress`, missing or unrecognized status remains unfinished, so its output
+and diff bodies stay transient. An explicit `item/completed` event remains
+independent Item completion evidence. Preserve the full authoritative terminal
+message fallback already allowed above.
+
+A stale unfinished terminal entry must not overwrite a previously completed
+Item's content, outcome, id or order. Native H2-terminal-interrupted and
+H2-terminal-completed exercise both overall Turn outcomes, command/file work,
+prior completed Items and final-message/confirmed-work fallback. Their SQLite
+payloads and database bytes must omit the unfinished fragments before and after
+Quit/relaunch. H-R1 evidence and review state are appended to
+`../durable-history-brief.md`; original delivery evidence remains historical.

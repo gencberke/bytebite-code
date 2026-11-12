@@ -10,7 +10,7 @@ A spec is written only for a capability marked **keep** in `../reference/t3code-
 | ---- | ------ | ------ |
 | [Walking skeleton](walking-skeleton.md) | implemented | Step 3: in-memory Session/Turn lifecycle, streamed Items, fake provider process, Stop/failure, UI reconnection and actual-app acceptance. |
 | [First Codex Turn](first-codex-turn.md) | implemented | Step 4: one real Codex coding Turn, workspace-write/on-request, file operations, live approvals and deterministic plus real-provider native acceptance. Delivery and all four review corrections accepted, including the concurrent-discovery follow-up. |
-| [Durable history](durable-history.md) | agreed | First subset of step 5: completed-message storage, truthful crash recovery, ownership and non-destructive SQLite failure; no provider resume or subsequent message. |
+| [Durable history](durable-history.md) | implemented | First subset of step 5: completed-message storage, truthful crash recovery, ownership and non-destructive SQLite failure; no provider resume or subsequent message. |
 
 Status is one of: `draft` (being written), `agreed` (owner accepted, ready to implement), `implemented` (code and tests match).
 

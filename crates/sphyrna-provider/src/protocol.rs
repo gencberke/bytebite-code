@@ -14,6 +14,9 @@ pub enum ProviderEvent {
     Text {
         text: String,
     },
+    TextCompleted {
+        text: String,
+    },
     Terminal {
         outcome: Outcome,
     },
@@ -23,6 +26,8 @@ pub enum ProviderEvent {
         text: String,
     },
     ItemUpdated {
+        #[serde(default)]
+        completed: bool,
         reference: String,
         item_kind: ItemKind,
         text: String,

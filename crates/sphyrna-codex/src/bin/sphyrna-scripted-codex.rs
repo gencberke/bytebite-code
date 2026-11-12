@@ -122,6 +122,23 @@ async fn main() {
                         notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&workspace,"inProgress")})).await;
                         notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":"Codex peer is working."})).await;
                         notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("work","commandExecution",&workspace,"inProgress")})).await;
+                        if scenario == "history-crash" {
+                            let mut complete=item("assistant","agentMessage",&workspace,"completed");complete["text"]=json!("Completed before application loss.");
+                            notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":complete})).await;
+                            notify("item/started",json!({"threadId":thread,"turnId":turn,"item":{"id":"unfinished-message","type":"agentMessage","text":""}})).await;
+                            notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"unfinished-message","delta":"UNFINISHED_SECRET_FRAGMENT_H2"})).await;
+                            notify("item/commandExecution/outputDelta",json!({"threadId":thread,"turnId":turn,"itemId":"work","delta":"UNFINISHED_COMMAND_FRAGMENT_H2"})).await;
+                        }
+
+                        if scenario.starts_with("history-terminal-") {
+                            let mut complete=item("assistant","agentMessage",&workspace,"completed");complete["text"]=json!("Completed before terminal snapshot.");
+                            notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":complete})).await;
+                            let mut complete=item("work","commandExecution",&workspace,"completed");complete["aggregatedOutput"]=json!("CONFIRMED_BEFORE_TERMINAL");
+                            notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":complete})).await;
+                            let mut complete=item("completed-file","fileChange",&workspace,"completed");complete["changes"][0]["diff"]=json!("confirmed before terminal\n");
+                            notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":complete})).await;
+                            journal(&dir,"terminal-history-ready",json!({}));
+                        }
                         if scenario.starts_with("detached-") || scenario=="running" {
                             let script = "import os,sys,time\nfrom pathlib import Path\nd=Path(sys.argv[1])\nwhile not (d/'detach-now').exists():time.sleep(.005)\np=os.fork()\nif p==0:\n os.setsid();p=os.fork()\n if p:os._exit(0)\n for fd in (0,1,2):os.close(fd)\n (d/'detached.pid').write_text(str(os.getpid()))\n while not (d/'after-cleanup').exists():time.sleep(.005)\n (d/'after-cleanup.txt').write_text('escaped work ran after cleanup')\n time.sleep(120);os._exit(0)\nos.waitpid(p,0)\n";
                             let mut child=std::process::Command::new("/usr/bin/python3").args(["-c",script,dir.to_str().unwrap()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(std::fs::File::create(dir.join("detached-error.txt")).unwrap()).spawn().unwrap();
@@ -149,6 +166,22 @@ async fn main() {
                     if !dir.join("interrupt-terminal").exists(){continue;}
                     if scenario=="correlation" {notify("serverRequest/resolved",json!({"threadId":thread,"requestId":"7"})).await;}
                     notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"interrupted","error":null,"items":[]}})).await;active=false;journal(&dir,"terminal",json!("interrupted"));continue;
+                }
+                if scenario=="history-crash" { continue; }
+                if scenario.starts_with("history-terminal-") {
+                    if !dir.join("continue").exists(){continue;}
+                    let mut stale_command=item("work","commandExecution",&workspace,"inProgress");stale_command["aggregatedOutput"]=json!("UNFINISHED_TERMINAL_STALE_COMMAND");
+                    let mut stale_file=item("completed-file","fileChange",&workspace,"inProgress");stale_file["changes"][0]["diff"]=json!("UNFINISHED_TERMINAL_STALE_DIFF");
+                    let mut unfinished_command=item("unfinished-terminal-command","commandExecution",&workspace,"inProgress");unfinished_command["aggregatedOutput"]=json!("UNFINISHED_TERMINAL_NEW_COMMAND");
+                    let mut unfinished_file=item("unfinished-terminal-file","fileChange",&workspace,"inProgress");unfinished_file["changes"][0]["diff"]=json!("UNFINISHED_TERMINAL_NEW_DIFF");
+                    let mut final_message=item("terminal-final-message","agentMessage",&workspace,"completed");final_message["text"]=json!("Final terminal message.");
+                    let mut confirmed_command=item("terminal-confirmed-command","commandExecution",&workspace,"completed");confirmed_command["aggregatedOutput"]=json!("CONFIRMED_TERMINAL_OUTPUT");
+                    let mut confirmed_file=item("terminal-confirmed-file","fileChange",&workspace,"completed");confirmed_file["changes"][0]["diff"]=json!("confirmed terminal change\n");
+                    let mut failed_command=item("terminal-failed-command","commandExecution",&workspace,"failed");failed_command["aggregatedOutput"]=json!("CONFIRMED_TERMINAL_FAILURE");
+                    let declined_file=item("terminal-declined-file","fileChange",&workspace,"declined");
+                    let outcome=if scenario.ends_with("interrupted"){"interrupted"}else{"completed"};
+                    notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":outcome,"error":null,"items":[stale_command,stale_file,unfinished_command,unfinished_file,final_message,confirmed_command,confirmed_file,failed_command,declined_file]}})).await;
+                    active=false;journal(&dir,"terminal",json!(outcome));continue;
                 }
                 let requires_approval=!scenario.starts_with("detached-") && !matches!(scenario.as_str(),"ordinary"|"setup"|"running"|"closed-input");
                 if requires_approval && !approval_sent {

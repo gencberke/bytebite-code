@@ -32,7 +32,12 @@ export function connectEngine(onSnapshot: (snapshot: Snapshot) => void, onError:
         void connect()
         return
       }
-      snapshot = { sequence: event.sequence, sessions: event.session ? [event.session] : [], setup: event.setup }
+      snapshot = {
+        storage: event.storage,
+        sequence: event.sequence,
+        sessions: event.session ? [event.session] : [],
+        setup: event.setup
+      }
       onSnapshot(snapshot)
     }
     const channel = new Channel<ConnectionEvent>((message) => {

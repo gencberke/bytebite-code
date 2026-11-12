@@ -2,6 +2,8 @@
 
 Status: implemented (coordination accepted R1–R4 and the concurrent-discovery follow-up on 2026-11-12; evidence and platform/manual-capture limits in `../first-codex-brief.md`).
 
+The original in-memory lifetime/relaunch expectations below are historical. D-24/D-25 and `durable-history.md` supersede that boundary; current A6/C6 restore truthful interrupted history while retaining the original runtime-cleanup guarantees.
+
 Source: D-21 to D-23; the accepted walking-skeleton lifecycle; inventory O3, O6,
 O7 (live approvals only), O8 (one Codex runtime mode), P1, P3/P4 (bounded setup),
 P7 and X19. Protocol and T3 Code evidence is recorded in

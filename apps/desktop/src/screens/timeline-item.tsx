@@ -6,6 +6,7 @@ import { ToolRun } from '@/components/session-timeline/tool-run'
 import type { Item, WorkStatus } from '@/generated/contracts'
 import { assistantMessage, providerFileChange } from './timeline-mapping'
 const label: Record<WorkStatus | 'unknown', string> = {
+  unconfirmed: 'Outcome unconfirmed',
   running: 'Running',
   succeeded: 'Completed',
   failed: 'Failed',
@@ -15,7 +16,9 @@ const label: Record<WorkStatus | 'unknown', string> = {
 }
 export function TimelineItem({ item, active }: { item: Item; active: boolean }) {
   if (item.kind === 'assistantMessage')
-    return <AssistantMessage message={assistantMessage(item)} streaming={active} showControls={!active} />
+    return (
+      <AssistantMessage message={assistantMessage(item)} streaming={active && !item.completed} showControls={!active} />
+    )
   if (item.kind === 'reasoning') return <ReasoningRow reasoning={{ text: item.text, label: 'Reasoning' }} />
   const work = item.work
   if (!work) return <PlainNotice>{item.text}</PlainNotice>
@@ -28,7 +31,7 @@ export function TimelineItem({ item, active }: { item: Item; active: boolean }) 
         ))}
       </div>
     )
-  const status = !active && work.status === 'running' ? 'unknown' : work.status
+  const status = work.status === 'unconfirmed' || (!active && work.status === 'running') ? 'unknown' : work.status
   return (
     <div data-work-status={status}>
       <ToolRun

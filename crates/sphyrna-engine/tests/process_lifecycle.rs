@@ -27,7 +27,11 @@ impl Harness {
         provider.control_dir = Some(folder.path().into());
         modify(&mut provider);
         Self {
-            engine: Engine::new(folder.path().into(), Arc::new(provider)),
+            engine: Engine::open(
+                folder.path().into(),
+                Arc::new(provider),
+                folder.path().join("store"),
+            ),
             folder,
         }
     }
@@ -49,6 +53,7 @@ impl Harness {
             loop {
                 let event = subscription.events.recv().await.unwrap();
                 let snapshot = Snapshot {
+                    storage: event.storage.clone(),
                     sequence: event.sequence,
                     sessions: event.session.into_iter().collect(),
                     setup: event.setup,
@@ -97,6 +102,7 @@ async fn duplicate_delivery_and_snapshot_handoff_keep_one_ordered_history() {
             .unwrap();
         assert_eq!(event.sequence, reconstructed.sequence + 1);
         reconstructed = Snapshot {
+            storage: event.storage.clone(),
             sequence: event.sequence,
             sessions: event.session.into_iter().collect(),
             setup: event.setup,
@@ -159,7 +165,8 @@ async fn completion_racing_stop_wins_once_and_late_output_cannot_reopen_turn() {
             .accepted
     );
     h.engine.shutdown().await;
-    assert_eq!(h.engine.snapshot(), final_state);
+    assert_eq!(h.engine.snapshot().sessions, final_state.sessions);
+    assert!(h.engine.snapshot().sequence > final_state.sequence);
 }
 
 #[tokio::test]
@@ -343,4 +350,108 @@ async fn closed_input_preserves_pending_completion_and_bounds_failure_and_shutdo
             "The fake provider is streaming. Completed through the real engine."
         );
     }
+}
+
+#[tokio::test]
+async fn sqlite_failure_rolls_back_message_receipt_event_and_start_intent() {
+    let h = Harness::new("success", |_| {});
+    let db = rusqlite::Connection::open(h.folder.path().join("store/history.sqlite3")).unwrap();
+    db.execute_batch("CREATE TRIGGER reject_effect BEFORE INSERT ON effects BEGIN SELECT RAISE(ABORT, 'injected real SQLite failure'); END;").unwrap();
+    let receipt = h.submit("failed-write");
+    assert!(!receipt.accepted);
+    assert!(receipt.error.unwrap().contains("write failed"));
+    assert!(h.engine.snapshot().sessions.is_empty());
+    assert!(h.engine.snapshot().storage.unwrap().error.is_some());
+    for table in ["projection", "events", "receipts", "effects"] {
+        let count: u32 = db
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 0, "{table} escaped the failed transaction");
+    }
+    assert!(!h.folder.path().join("peer.jsonl").exists());
+    h.engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn recorded_duplicate_receipt_survives_restart_without_starting_again() {
+    let h = Harness::new("success", |_| {});
+    let receipt = h.submit("durable-duplicate");
+    assert!(receipt.accepted);
+    h.partial().await;
+    h.release("continue");
+    let completed = h.terminal().await;
+    h.engine.shutdown().await;
+    let Harness { engine, folder } = h;
+    drop(engine);
+    let provider = Arc::new(ProcessProvider::new(PathBuf::from("/missing/provider")));
+    let restored = Engine::open(
+        folder.path().join("missing-workspace"),
+        provider,
+        folder.path().join("store"),
+    );
+    assert_eq!(restored.snapshot().sessions, completed.sessions);
+    assert_eq!(
+        restored.dispatch(Command::SubmitFirstMessage {
+            command_id: "durable-duplicate".into(),
+            text: "different retry payload".into()
+        }),
+        receipt
+    );
+    let journal = std::fs::read_to_string(folder.path().join("peer.jsonl")).unwrap();
+    assert_eq!(
+        journal
+            .lines()
+            .filter(|line| line.contains("\"stage\":\"started\""))
+            .count(),
+        1
+    );
+    restored.shutdown().await;
+}
+
+#[tokio::test]
+async fn sqlite_completed_item_failure_withholds_saved_success_and_recovers_last_commit() {
+    let h = Harness::new("success", |_| {});
+    assert!(h.submit("provider-write-fault").accepted);
+    h.partial().await;
+    let db = rusqlite::Connection::open(h.folder.path().join("store/history.sqlite3")).unwrap();
+    db.execute_batch("CREATE TRIGGER reject_completion BEFORE UPDATE ON projection WHEN json_extract(NEW.payload, '$.sessions[0].items[1].completed')=1 BEGIN SELECT RAISE(ABORT, 'completed Item transaction failure'); END;").unwrap();
+    let mut subscription = h.engine.subscribe();
+    h.release("continue");
+    timeout(Duration::from_secs(5), async {
+        loop {
+            let event = subscription.events.recv().await.unwrap();
+            assert!(
+                !event.session.as_ref().unwrap().items[1].completed,
+                "unsaved completion was published"
+            );
+            if event.storage.as_ref().is_some_and(|s| s.error.is_some()) {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let payload: String = db
+        .query_row("SELECT payload FROM projection", [], |r| r.get(0))
+        .unwrap();
+    assert!(!payload.contains("Completed through"));
+    let saved: serde_json::Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(saved["sessions"][0]["turns"][0]["status"], "working");
+    assert_eq!(saved["sessions"][0]["items"][1]["text"], "");
+    h.engine.shutdown().await;
+    db.execute_batch("DROP TRIGGER reject_completion").unwrap();
+    drop(db);
+    let Harness { engine, folder } = h;
+    drop(engine);
+    let restored = Engine::open(
+        folder.path().into(),
+        Arc::new(ProcessProvider::new(PathBuf::from("/missing/provider"))),
+        folder.path().join("store"),
+    );
+    assert_eq!(
+        restored.snapshot().sessions[0].turns[0].status,
+        TurnStatus::Interrupted
+    );
+    assert!(restored.snapshot().sessions[0].items[1].text.is_empty());
+    restored.shutdown().await;
 }

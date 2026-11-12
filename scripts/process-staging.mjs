@@ -1,6 +1,6 @@
-import { copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { copyFile, cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { basename, join } from 'node:path'
+import { basename, join, relative } from 'node:path'
 import { tmpdir } from 'node:os'
 
 // launchd does not inherit the calling app's Documents-folder permission.
@@ -38,4 +38,22 @@ export async function stageProcesses(paths) {
 
 export async function cleanupStage(stage) {
   await rm(stage.root, { recursive: true, force: true })
+}
+
+// A deliberately killed host leaves transport socket inodes after its owned
+// job has been released. They have no copyable payload; retain their names and
+// every regular fixture before removing this stage.
+export async function preserveFixtures(stage, destination) {
+  const sockets = []
+  await cp(stage.temporary, destination, {
+    recursive: true,
+    filter: async (source) => {
+      if ((await lstat(source)).isSocket()) {
+        sockets.push(relative(stage.temporary, source))
+        return false
+      }
+      return true
+    }
+  })
+  await writeFile(join(destination, 'transport-sockets.json'), JSON.stringify(sockets.sort(), null, 2))
 }

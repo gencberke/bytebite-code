@@ -2,6 +2,8 @@
 
 Status: implemented (acceptance verified; coordination re-review accepted on 2026-11-11)
 
+The original in-memory lifetime/relaunch expectations below are historical. D-24/D-25 and `durable-history.md` supersede that boundary; current A6/C6 restore truthful interrupted history while retaining the original runtime-cleanup guarantees.
+
 Source: owner approval on 2026-11-11 of the coordinator's skeleton proposal and acceptance-first testing requirement (D-17 to D-20); existing `architecture.md` and inventory O1, O2, O3, O6, O18, P1 and CL2. Behavioral reference: T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `docs/orchestration-v2/feature-lifecycles.md` (turn completion and interruption) and `testing-strategy.md`. The checkout matched the pin when read. This spec records the approved limited slice, not the full scope of those inventory rows.
 
 ## Purpose

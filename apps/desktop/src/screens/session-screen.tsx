@@ -31,6 +31,7 @@ export function SessionScreen() {
   const [collapsed, setCollapsed] = useState(false)
   const [workspaceDraft, setWorkspaceDraft] = useState({ value: '', checked: true })
   const workspace = workspaceDraft.value
+  const storageError = snapshot?.storage?.error
   const setup = snapshot?.setup
   useEffect(() => {
     if (setup) setWorkspaceDraft((current) => (current.checked ? { value: setup.workspace, checked: true } : current))
@@ -116,15 +117,17 @@ export function SessionScreen() {
   }
   const unavailable = !snapshot
     ? 'Connecting to the engine…'
-    : sending
-      ? 'Sending…'
-      : setup && (!setup.selection || setup.checking || setup.error)
-        ? 'Complete provider setup before sending'
-        : setup && !workspaceDraft.checked
-          ? 'Check Codex for the selected workspace before sending'
-          : session
-            ? 'Only the first message is supported in this development slice'
-            : undefined
+    : storageError
+      ? 'History is unavailable'
+      : sending
+        ? 'Sending…'
+        : session
+          ? 'Only the first message is supported in this development slice'
+          : setup && (!setup.selection || setup.checking || setup.error)
+            ? 'Complete provider setup before sending'
+            : setup && !workspaceDraft.checked
+              ? 'Check Codex for the selected workspace before sending'
+              : undefined
 
   return (
     <AppShell
@@ -155,8 +158,8 @@ export function SessionScreen() {
         <StatusBar>
           <span>
             {context?.setupRequired
-              ? 'Codex · In-memory history · Disk changes remain'
-              : 'Walking skeleton · Fake provider · In-memory history'}
+              ? 'Codex · Local history · Disk changes remain'
+              : 'Walking skeleton · Fake provider · Local history'}
           </span>
         </StatusBar>
       }
@@ -164,7 +167,19 @@ export function SessionScreen() {
       <SessionView
         timeline={
           <>
-            {!session && setup ? (
+            <span data-engine-ready={snapshot ? 'true' : 'false'} />
+            {storageError ? (
+              <div data-slot="storage-error">
+                <TonedNotice
+                  notice={{
+                    tone: 'error',
+                    title: 'History unavailable',
+                    body: `${storageError} · ${snapshot?.storage?.path}`
+                  }}
+                />
+              </div>
+            ) : null}
+            {!storageError && !session && setup ? (
               <ProviderSetup
                 view={providerSetup(setup)}
                 workspace={workspace}
@@ -186,7 +201,7 @@ export function SessionScreen() {
             ) : null}
             {!session && !setup ? (
               <PlainNotice>
-                Send a first message to the scripted fake provider. History lasts until the app quits.
+                Send a first message to the scripted fake provider. Completed messages are saved locally.
               </PlainNotice>
             ) : null}
             {session && turn ? (
@@ -202,7 +217,7 @@ export function SessionScreen() {
                   bar={turnBar(turn, now)}
                   work={null}
                   answer={session.items
-                    .filter((item) => item.kind !== 'userMessage')
+                    .filter((item) => item.kind !== 'userMessage' && (item.completed || item.text || item.work))
                     .map((item) => (
                       <div key={item.id} data-item-id={item.id}>
                         <TimelineItem item={item} active={active} />
@@ -217,10 +232,24 @@ export function SessionScreen() {
                             <RequestReceipt receipt={requestReceipt(request)} />
                           </div>
                         ))}
+                      {!active &&
+                      session.items.some(
+                        (item) => !item.completed && (item.kind === 'assistantMessage' || item.kind === 'reasoning')
+                      ) ? (
+                        <PlainNotice>Unfinished message content was not saved.</PlainNotice>
+                      ) : null}
                       {turn.error ? (
-                        <TonedNotice notice={{ tone: 'error', title: 'Turn failed', body: turn.error }} />
+                        <TonedNotice
+                          notice={{
+                            tone: 'error',
+                            title: turn.status === 'interrupted' ? 'Turn interrupted' : 'Turn failed',
+                            body: turn.error
+                          }}
+                        />
                       ) : turn.status === 'interrupted' ? (
-                        <PlainNotice>Interrupted. Accepted text has been retained.</PlainNotice>
+                        <PlainNotice>
+                          Interrupted. Completed messages are saved; unfinished content is not saved.
+                        </PlainNotice>
                       ) : null}
                     </>
                   }
@@ -233,7 +262,7 @@ export function SessionScreen() {
           </>
         }
         dock={
-          session?.requests.some((request) => request.status === 'pending') ? (
+          !storageError && session?.requests.some((request) => request.status === 'pending') ? (
             <div className="flex max-h-96 flex-col gap-2 overflow-y-auto">
               {session.requests
                 .filter((request) => request.status === 'pending')
@@ -268,7 +297,7 @@ export function SessionScreen() {
             <Composer
               draft={draft}
               onDraftChange={setDraft}
-              turn={composerTurn(turn)}
+              turn={composerTurn(storageError ? undefined : turn)}
               sendMode="send"
               disabledReason={unavailable}
               readOnly={unavailable !== undefined}

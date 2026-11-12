@@ -54,15 +54,22 @@ export class CodexApp {
     this.output = join(root, id)
     this.control = join(this.output, 'peer')
     this.trace = join(this.output, 'trace')
+    this.dataDir = join(this.output, 'store')
     this.result = { id, scenario, live, status: 'unverified', assertions: [] }
   }
   async open() {
     await mkdir(this.control, { recursive: true })
     await mkdir(this.trace, { recursive: true })
-    this.workspace ??= await mkdtemp(join(tmpdir(), `sphyrna-${this.id}-`))
-    await mkdir(join(this.workspace, '.codex'), { recursive: true })
-    await writeFile(join(this.workspace, 'fixture.txt'), 'SPHYRNA fixture 42\n')
-    const env = { SPHYRNA_CODEX_TRACE_DIR: this.trace }
+    if (!this.workspace) {
+      this.workspace = await mkdtemp(join(tmpdir(), `sphyrna-${this.id}-`))
+      await mkdir(join(this.workspace, '.codex'), { recursive: true })
+      await writeFile(join(this.workspace, 'fixture.txt'), 'SPHYRNA fixture 42\n')
+    }
+    const env = {
+      SPHYRNA_CODEX_TRACE_DIR: this.trace,
+      SPHYRNA_DATA_DIR: this.dataDir,
+      SPHYRNA_CONTROL_DIR: this.control
+    }
     if (!this.live)
       Object.assign(env, {
         SPHYRNA_CODEX_EXECUTABLE: this.executable ?? this.scriptedExecutable,
@@ -77,15 +84,19 @@ export class CodexApp {
       await mkdir(join(this.discoveryRoot, 'home', '.local', 'bin'), { recursive: true })
     }
     this.browser = await this.service.startWdioSession(
-      this.service.createTauriCapabilities(this.binary, { driverProvider: 'embedded', startTimeout: 30000 }),
-      { env, captureBackendLogs: true, logDir: this.output }
+      this.service.createTauriCapabilities(this.binary, {
+        driverProvider: 'embedded',
+        embeddedPort: this.port ?? 4445,
+        startTimeout: 30000
+      }),
+      { env, embeddedPort: this.port ?? 4445, captureBackendLogs: true, logDir: this.output }
     )
     this.browser.options.connectionRetryCount = 0
     this.browser.options.connectionRetryTimeout = 5000
     this.result.origin = await this.browser.getUrl()
     assert.match(this.result.origin, /^tauri:\/\/localhost/)
     this.result.capabilities = this.browser.capabilities
-    await this.browser.$('[data-slot="provider-setup"]').waitForDisplayed({ timeout: 15000 })
+    await this.browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
   }
   async setup() {
     await this.browser.$('input[aria-label="Workspace path"]').setValue(this.workspace)
