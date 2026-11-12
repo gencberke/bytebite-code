@@ -23,22 +23,28 @@ export type ModelSelection = { provider: string, model: string, effort: string |
 
 export type TurnStatus = "working" | "stopping" | "completed" | "interrupted" | "failed";
 
-export type Turn = { id: string, sessionId: string, modelSelection: ModelSelection, runtimeMode: string, status: TurnStatus, error: string | null, startedAtMs: number, settledAtMs: number | null, };
+export type Turn = { position: number, id: string, sessionId: string, modelSelection: ModelSelection, runtimeMode: string, status: TurnStatus, error: string | null, startedAtMs: number, settledAtMs: number | null, };
 
 export type ItemKind = "userMessage" | "assistantMessage" | "reasoning" | "commandExecution" | "fileChange" | "tool" | "notice";
 
-export type Item = { completed: boolean, id: string, sessionId: string, turnId: string, kind: ItemKind, text: string, createdAtMs: number, providerReference: string | null, work: WorkItem | null, };
+export type Item = { position: number, completed: boolean, id: string, sessionId: string, turnId: string, kind: ItemKind, text: string, createdAtMs: number, providerReference: string | null, work: WorkItem | null, };
 
-export type Session = { id: string, title: string, workspace: string, provider: string, turns: Array<Turn>, items: Array<Item>, requests: Array<ApprovalRequest>, };
+export type Session = { providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, id: string, title: string, workspace: string, provider: string, turns: Array<Turn>, items: Array<Item>, requests: Array<ApprovalRequest>, };
 
-export type Snapshot = { storage: StorageState | null, sequence: number, sessions: Array<Session>, setup: SetupState | null, };
+export type Snapshot = { storage: StorageState | null, sequence: number, sessions: Array<SessionSummary>, setup: SetupState | null, };
 
-export type EngineEvent = { storage: StorageState | null, sequence: number, session: Session | null, setup: SetupState | null, };
+export type EngineEvent = { sequence: number, update: EntityUpdate, };
 
 export type ConnectionEvent = { "kind": "update", "event": EngineEvent } | { "kind": "resyncRequired" };
 
-export type Command = { "kind": "configure", commandId: string, workspace: string, model: string | null, effort: string | null, } | { "kind": "answerRequest", commandId: string, sessionId: string, requestId: string, optionId: string, } | { "kind": "submitFirstMessage", commandId: string, text: string, } | { "kind": "interrupt", commandId: string, sessionId: string, turnId: string, };
+export type Command = { "kind": "configure", commandId: string, workspace: string, model: string | null, effort: string | null, } | { "kind": "answerRequest", commandId: string, sessionId: string, requestId: string, optionId: string, } | { "kind": "startSession", commandId: string, text: string, } | { "kind": "interrupt", commandId: string, sessionId: string, turnId: string, };
 
 export type CommandReceipt = { commandId: string, accepted: boolean, sessionId: string | null, turnId: string | null, error: string | null, };
 
-export type DevelopmentContext = { workspace: string, provider: string, model: string, inMemory: boolean, setupRequired: boolean, };
+export type SessionSummary = { id: string, title: string, workspace: string, provider: string, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, latestTurnStatus: TurnStatus, latestModelSelection: ModelSelection, pendingRequests: number, };
+
+export type SessionDetail = { sequence: number, session: Session, };
+
+export type EntityUpdate = { "kind": "sessionChanged", session: SessionSummary, } | { "kind": "turnChanged", sessionId: string, turn: Turn, } | { "kind": "itemChanged", sessionId: string, item: Item, } | { "kind": "requestChanged", sessionId: string, request: ApprovalRequest, } | { "kind": "contentAppended", sessionId: string, itemId: string, field: ContentField, fragment: string, } | { "kind": "draftChanged", setup: SetupState | null, } | { "kind": "storageChanged", storage: StorageState, };
+
+export type ContentField = "text" | "output";

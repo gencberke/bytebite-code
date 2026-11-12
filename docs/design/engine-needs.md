@@ -1,6 +1,6 @@
 # What the UI needs from the engine
 
-Most UI surfaces are built ahead of the engine on fixture data. The bounded first-Codex screen now maps workspace/model/effort setup, first-message Session/Turn/work Items, live approvals/receipts, lifecycle/error states and reconnects from `crates/sphyrna-contracts/src/lib.rs` through generated types (`../first-codex-brief.md`). Saved completed Items, truthful restart recovery and storage-error presentation are also wired (`../durable-history-brief.md`); the broader needs below remain for later slices. This file lists, surface by surface, what each composite will need from the engine: the data it shows, the commands it sends and the states it can be in. The engine track reads it when it writes a spec or a contract; the UI track updates it when a surface changes.
+Most UI surfaces are built ahead of the engine on fixture data. The bounded first-Codex screen now maps workspace/model/effort setup, first-message Session/Turn/work Items, live approvals/receipts, lifecycle/error states and reconnects from `crates/sphyrna-contracts/src/lib.rs` through generated types (`../first-codex-brief.md`). Saved completed Items, truthful restart recovery and storage-error presentation are also wired (`../durable-history-brief.md`); Session foundation now wires the real newest-first Session list, per-row state/approval attention, New session draft, selection and ordered detail through entity updates (`../session-foundation-brief.md`); the broader needs below remain for later slices. This file lists, surface by surface, what each composite will need from the engine: the data it shows, the commands it sends and the states it can be in. The engine track reads it when it writes a spec or a contract; the UI track updates it when a surface changes.
 
 It is a list of needs, not a contract. Contracts are Rust types in the contracts crate and their TypeScript is generated (`../architecture.md`, "UI and engine seam"). Each surface's view types are in its `apps/desktop/src/components/<feature>/<feature>-view.ts`; a mapping module turns contracts into those view types (roadmap U3). The engine does not have to match the view types field by field. Formatting (relative times, sizes, "2m") stays on the UI side unless a row says otherwise.
 
@@ -18,8 +18,8 @@ Ids in brackets are rows in `../reference/t3code-inventory.md`. M1 to M3 are the
 
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
-| Session list | Per session: id, title, project, branch or worktree name, model, provider instance, last activity time, unread, child count, state. | Sidebar rows and activity cards. |
-| Session state | One of working, needs approval, needs answer, done, failed, error, delivery unconfirmed, idle. | Placeholder set until the session lifecycle spec; the activity view sorts by it. |
+| Session list | Per session: id, title, project, branch or worktree name, model, provider instance, last activity time, unread, child count, state. | Real sidebar summary/selection is wired; project/branch/unread/child management and activity cards remain later. |
+| Session state | One of working, needs approval, needs answer, done, failed, error, delivery unconfirmed, idle. | Working, needs approval, done, failed and idle are wired from the agreed lifecycle. Question/delivery states and activity sorting remain later. |
 | Card preview | One line: why the session needs the user, or the latest reply. | The engine or the mapping may cut it. |
 | Pinning, unread, rename, archive, delete | Commands. Delete optionally removes the session's worktree (G2). | Rename starts from the title the engine generated (X13). |
 | Projects | Id, name, color from the fixed project palette, initials. | Color and initials can be UI-derived if the engine has no field for them. |
@@ -80,7 +80,7 @@ Ids in brackets are rows in `../reference/t3code-inventory.md`. M1 to M3 are the
 | Projects and recent folders | For the picker; adding a project and choosing a folder use the system dialog (shell). | |
 | Provider instances | Id, provider, name when there are several, and why one cannot start a session now ("Not signed in"). | Installed Codex availability/auth/model catalog and native folder selection are wired for the first Turn. General instance/project management remains later work. |
 | Git checkout | For the chosen folder: whether it is Git, the checked-out branch, local branches, existing worktrees with name and branch. | Answer 19: a new worktree starts from a chosen branch. |
-| Start | A command carrying the folder or project, instance, workspace choice (checkout, new worktree from a branch, existing worktree) and the first message. | Answer 8: the first message creates the session. |
+| Start | A command carrying the folder or project, instance, workspace choice (checkout, new worktree from a branch, existing worktree) and the first message. | Wired: StartSession creates a Session/first Turn from the reusable draft. The draft retains workspace/selection; follow-up and project/worktree choices remain later. |
 
 ## Changes panel
 

@@ -8,6 +8,16 @@ bounds below. T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`:
 `apps/server/src/persistence/Sqlite.ts`, `apps/server/src/serverOwnership.ts`.
 Reference behavior is evidence, not a required Rust structure.
 
+## Store shape superseded by Session foundation
+
+`session-foundation.md` (D-27) replaces the one-Session limit, JSON projection,
+stored events/effect intents and whole-Session live updates with schema v2 entity
+rows, multiple Sessions, per-entity updates and content fragments. Its migration
+preserves this package's completed-Item, receipt, ownership and recovery guarantees.
+H5 now checks entity rows and receipts in one transaction. Launch shows the draft;
+history is opened explicitly from the list. The descriptions below retain the
+original package boundary and are historical where these shapes differ.
+
 ## Purpose and scope
 
 Keep the current Session and its first Turn readable after Sphyrna quits or

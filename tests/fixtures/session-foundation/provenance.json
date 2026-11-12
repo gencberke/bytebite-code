@@ -1,0 +1,16 @@
+{
+  "commit": "7665f69",
+  "method": "Old production engine and Codex adapter, external scripted peer; added capture-only integration test; no product source changes or live calls",
+  "fixtures": {
+    "completed": {
+      "databaseSha256": "45feea57d892992ef91ba10a8d34fa1345e6b74768a443e65cf8e26ab28f5b4d",
+      "sqlSha256": "e6026f83144251a96d387edd13cbe7a3f977cc7f5747f695d1e87d70e9edecf7",
+      "version": 1
+    },
+    "pending": {
+      "databaseSha256": "d78e73cbe3279106707d77eba979e06c007857ae1ac8aaba7ea59227092fe562",
+      "sqlSha256": "7cf360d8ba8940ad455cac64bba92faa8942ef6f3f9f08a6696f71411092cd9d",
+      "version": 1
+    }
+  }
+}

@@ -1,16 +1,15 @@
-import type { Session } from '@/generated/contracts'
+import type { SessionSummary } from '@/generated/contracts'
 import type { SessionRowView } from '@/components/session-list/session-list-view'
 
-export function sessionRow(session: Session): Omit<SessionRowView, 'project'> {
-  const turn = session.turns[0]!
-  const pending = session.requests.some((request) => request.status === 'pending')
+export function sessionRow(session: SessionSummary): Omit<SessionRowView, 'project'> {
+  const pending = session.pendingRequests > 0
   const state = pending
     ? 'needs-approval'
-    : turn.status === 'working' || turn.status === 'stopping'
+    : session.latestTurnStatus === 'working' || session.latestTurnStatus === 'stopping'
       ? 'working'
-      : turn.status === 'completed'
+      : session.latestTurnStatus === 'completed'
         ? 'done'
-        : turn.status === 'failed'
+        : session.latestTurnStatus === 'failed'
           ? 'failed'
           : 'idle'
   return {
@@ -19,7 +18,7 @@ export function sessionRow(session: Session): Omit<SessionRowView, 'project'> {
     state,
     timeLabel: '',
     childCount: 0,
-    model: turn.modelSelection.model,
+    model: session.latestModelSelection.model,
     provider: { name: session.provider, mark: session.provider === 'Codex' ? 'codex' : undefined }
   }
 }

@@ -122,6 +122,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       )
       if (type === 'command') await app.appearance('approval')
       await app.browser.refresh()
+      await app.selectSession()
       await app.approval()
       assert.deepEqual(await app.identity(), identity)
       await app.choose(type === 'permission' ? 'Allow for turn' : 'Allow once')
@@ -141,6 +142,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       assert.equal(await exists(join(app.workspace, 'approved.txt')), false)
       await app.capture('response-submitted')
       await app.browser.refresh()
+      await app.selectSession()
       await until(
         async () => await app.browser.$('[data-response-submitted="true"]').isExisting(),
         'response-in-flight restored after reload'
@@ -311,6 +313,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       }
       assert.equal(await readFile(join(app.workspace, 'ordinary.txt'), 'utf8'), 'ordinary\n')
       await app.open()
+      await app.selectSession()
       assert.equal(await app.browser.$('[data-session-id]').isExisting(), true)
       assert.equal(await app.state(), 'interrupted')
       assert.equal(await app.text(), '')

@@ -1,0 +1,303 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
+import { CodexApp, until, jsonLines } from './codex-app.mjs'
+import { inspect, crash } from './durable-history.mjs'
+
+const dbPath = (app) => join(app.dataDir, 'history.sqlite3')
+async function fixture(app, kind, conflict = false) {
+  await mkdir(app.dataDir, { recursive: true })
+  const db = new DatabaseSync(dbPath(app))
+  try {
+    db.exec(await readFile(`tests/fixtures/session-foundation/${kind}-v1.sql`, 'utf8'))
+    const projection = JSON.parse(db.prepare('SELECT payload FROM projection WHERE id=1').get().payload)
+    const receipts = db.prepare('SELECT * FROM receipts ORDER BY rowid').all()
+    if (conflict) db.exec('CREATE TABLE items (conflicting_column TEXT)')
+    return { projection, receipts }
+  } finally {
+    db.close()
+  }
+}
+async function save(app, name) {
+  const value = inspect(app)
+  await writeFile(join(app.output, `${name}.json`), JSON.stringify(value, null, 2))
+  return value
+}
+const session = (app, id) => inspect(app).history.sessions.find((s) => s.id === id)
+async function checkDetail(app, expected) {
+  await app.selectSession(expected.id)
+  const identity = await app.identity()
+  assert.equal(identity.turn, expected.turns[0].id)
+  assert.deepEqual(
+    identity.items,
+    expected.items
+      .filter((item) => item.kind === 'userMessage' || item.completed || item.text || item.work)
+      .map((item) => item.id)
+  )
+  assert.deepEqual(
+    identity.requests,
+    expected.requests.map((request) => request.id)
+  )
+  const text = await app.text()
+  for (const item of expected.items.filter((i) => i.kind === 'assistantMessage' && i.text))
+    assert.ok(text.includes(item.text))
+}
+async function peer(app) {
+  return jsonLines(join(app.control, 'peer.jsonl'))
+}
+async function starts(app) {
+  return (await peer(app)).filter((r) => r.stage === 'turn-started')
+}
+async function answers(app) {
+  return (await peer(app)).filter((r) => r.stage === 'answer')
+}
+async function pending(app, id) {
+  await until(() => session(app, id)?.requests.some((r) => r.status === 'pending'), `pending request for ${id}`)
+}
+
+export async function runFoundationAcceptance({ service, binary, run, only }) {
+  await mkdir(run, { recursive: true })
+  const results = []
+  const scenario = async (id, script, body, prepare) => {
+    if (only && only !== id && !(only === 'N1' && id.startsWith('N1-'))) return
+    const app = new CodexApp(service, binary, run, id, script)
+    try {
+      await prepare?.(app)
+      await app.run(body)
+    } finally {
+      results.push(app.result)
+      await writeFile(join(run, 'results.json'), JSON.stringify(results, null, 2))
+    }
+  }
+  for (const kind of ['completed', 'pending', 'failure']) {
+    await scenario(
+      `N1-${kind}`,
+      'ordinary',
+      async (app) => {
+        if (kind === 'failure') {
+          await app.browser.$('[data-slot="storage-error"]').waitForDisplayed()
+          assert.match(await app.browser.$('[data-slot="storage-error"]').getText(), /History unavailable/)
+          assert.deepEqual(await readFile(dbPath(app)), app.beforeBytes)
+          assert.equal((await app.records()).length, 0)
+          await app.capture('migration-failed')
+          app.result.assertions.push(
+            'Mid-migration SQLite failure preserves every original byte and shows a storage error'
+          )
+          return
+        }
+        const old = app.old.projection.sessions[0]
+        const migrated = await save(app, 'migrated')
+        assert.equal(migrated.schema, 2)
+        assert.deepEqual(migrated.receipts, app.old.receipts)
+        const actual = migrated.history.sessions[0]
+        assert.equal(actual.id, old.id)
+        assert.equal(actual.turns[0].id, old.turns[0].id)
+        if (kind === 'completed') {
+          assert.deepEqual(
+            actual.items,
+            old.items.map((item, position) => ({ ...item, position }))
+          )
+          assert.deepEqual(
+            actual.turns,
+            old.turns.map((turn, position) => ({ ...turn, position }))
+          )
+          assert.deepEqual(actual.requests, old.requests)
+          await checkDetail(app, actual)
+          assert.equal(await app.state(), 'completed')
+          assert.ok(await app.browser.$('[data-slot="request-receipt"]').isDisplayed())
+        } else {
+          const identityFields = (item) => ({ id: item.id, kind: item.kind, completed: item.completed })
+          assert.deepEqual(actual.items.map(identityFields), old.items.map(identityFields))
+          for (const item of actual.items.filter((entry) => !entry.completed)) {
+            assert.equal(item.text, '')
+            if (item.work) {
+              assert.equal(item.work.status, 'unconfirmed')
+              assert.equal(item.work.output, '')
+              assert.ok(item.work.changes.every((change) => !change.diff))
+            }
+          }
+          assert.ok(actual.items.some((item) => !item.completed && item.work?.status === 'unconfirmed'))
+          assert.equal(actual.turns[0].status, 'interrupted')
+          assert.equal(actual.requests[0].id, old.requests[0].id)
+          assert.equal(actual.requests[0].status, 'expired')
+          assert.equal(actual.requests[0].uncertain, false)
+          await checkDetail(app, actual)
+          await app.terminal('interrupted')
+          assert.equal(await app.browser.$('[aria-label="Approval request"]').isExisting(), false)
+        }
+        assert.equal((await app.records()).length, 0)
+        await app.capture('migrated-visible')
+        app.result.assertions.push(
+          'Genuine v1 projection and receipts migrate; visible history and recovery match the source without provider traffic'
+        )
+      },
+      async (app) => {
+        app.old = await fixture(app, kind === 'pending' ? 'pending' : 'completed', kind === 'failure')
+        if (kind === 'failure') app.beforeBytes = await readFile(dbPath(app))
+      }
+    )
+  }
+  await scenario(
+    'N2',
+    'ordinary',
+    async (app) => {
+      const old = inspect(app).history.sessions[0]
+      await app.setup()
+      await app.send('New session beside migrated history')
+      await app.partial()
+      const newer = (await app.identity()).session
+      await app.selectSession(old.id)
+      assert.equal(await app.state(), 'completed')
+      await app.selectSession(newer)
+      await app.gate('continue')
+      await app.terminal('completed')
+      const before = (await save(app, 'before-relaunch')).history.sessions
+      await app.close()
+      const traffic = await app.records()
+      await app.open()
+      assert.equal(await app.browser.$('[data-turn-status]').isExisting(), false)
+      assert.equal((await app.browser.$$('[data-session-row-id]')).length, 2)
+      for (const value of before) await checkDetail(app, value)
+      assert.deepEqual((await save(app, 'after-relaunch')).history.sessions, before)
+      assert.deepEqual(await app.records(), traffic)
+      app.result.assertions.push(
+        'A new Session works beside migrated history; both remain separately readable after relaunch'
+      )
+    },
+    async (app) => {
+      await fixture(app, 'completed')
+    }
+  )
+  await scenario(
+    'N3',
+    'approval-command',
+    async (app) => {
+      const old = inspect(app).history.sessions[0].id
+      await app.setup()
+      await app.send('Switch during streaming')
+      const active = (await app.identity()).session
+      await app.partial()
+      await app.selectSession(old)
+      await pending(app, active)
+      await until(
+        async () =>
+          (await app.browser.$(`[data-session-row-id="${active}"]`).getAttribute('data-session-state')) ===
+          'needs-approval',
+        'unselected row needs approval'
+      )
+      await app.browser.refresh()
+      await app.selectSession(active)
+      await app.approval()
+      const before = await app.identity()
+      assert.equal(new Set(before.items).size, before.items.length)
+      await app.selectSession(old)
+      await app.selectSession(active)
+      assert.deepEqual(await app.identity(), before)
+      await app.choose('Allow once')
+      await until(async () => (await answers(app)).length === 1, 'one peer answer')
+      await app.gate('resolution')
+      await app.terminal('completed')
+      assert.equal((await answers(app)).length, 1)
+      app.result.peerAnswers = await answers(app)
+      app.result.assertions.push(
+        'Switch and renderer reload preserve streamed items; unselected row signals approval and the correct runtime receives one answer'
+      )
+    },
+    async (app) => {
+      await fixture(app, 'completed')
+    }
+  )
+  await scenario('N4', 'approval-command', async (app) => {
+    const workspaceA = await realpath(app.workspace)
+    await app.setup()
+    await app.send('Workspace A')
+    const a = (await app.identity()).session
+    await app.approval()
+    await app.newSession()
+    const before = await starts(app)
+    await app.browser.$('textarea[aria-label="Message"]').setValue('Busy workspace must be rejected')
+    await app.browser.$('button[aria-label="Send"]').click()
+    await until(
+      async () => (await app.browser.$('[role="alert"]').getText()).includes(workspaceA),
+      'visible busy folder rejection'
+    )
+    assert.equal(inspect(app).history.sessions.length, 1)
+    assert.deepEqual(await starts(app), before)
+    const workspaceB = await realpath(await mkdtemp(join(tmpdir(), 'sphyrna-N4-second-')))
+    app.workspace = workspaceB
+    await app.setup()
+    await app.send('Workspace B')
+    const b = (await app.identity()).session
+    await app.approval()
+    await pending(app, a)
+    const started = await starts(app)
+    assert.equal(started.length, 2)
+    const pidA = started.find((r) => r.value.cwd === workspaceA)?.pid
+    const pidB = started.find((r) => r.value.cwd === workspaceB)?.pid
+    assert.ok(pidA && pidB && pidA !== pidB)
+    await app.choose('Allow once')
+    await until(async () => (await answers(app)).some((r) => r.pid === pidB), 'answer reached workspace B')
+    assert.equal((await answers(app)).filter((r) => r.pid === pidA).length, 0)
+    await app.selectSession(a)
+    await app.browser.$('button[aria-label="Stop the agent"]').click()
+    await app.gate('interrupt-terminal')
+    await app.terminal('interrupted')
+    await app.selectSession(b)
+    assert.equal(await app.state(), 'working')
+    await app.gate('resolution')
+    await app.terminal('completed')
+    assert.equal((await answers(app)).filter((r) => r.pid === pidB).length, 1)
+    assert.equal((await answers(app)).filter((r) => r.pid === pidA).length, 0)
+    app.result.peerCorrelation = { started, answers: await answers(app) }
+    app.result.assertions.push(
+      'Busy folder rejects a second start; concurrent workspaces keep approvals and Stop scoped to their own runtimes'
+    )
+  })
+  await scenario(
+    'N5',
+    'approval-command',
+    async (app) => {
+      const completed = inspect(app).history.sessions[0]
+      await app.setup()
+      await app.send('Active during host loss')
+      const active = (await app.identity()).session
+      await app.approval()
+      const before = await save(app, 'before-crash')
+      await crash(app)
+      const records = await app.records()
+      await app.open()
+      const recovered = await save(app, 'recovered')
+      assert.deepEqual(
+        recovered.history.sessions.find((s) => s.id === completed.id),
+        completed
+      )
+      assert.equal(recovered.history.sessions.find((s) => s.id === active).turns[0].status, 'interrupted')
+      assert.equal(recovered.history.sessions.find((s) => s.id === active).requests[0].status, 'expired')
+      assert.equal(before.history.sessions.find((s) => s.id === active).turns[0].status, 'working')
+      await checkDetail(
+        app,
+        recovered.history.sessions.find((s) => s.id === active)
+      )
+      await app.terminal('interrupted')
+      await checkDetail(app, completed)
+      await app.close()
+      await app.open()
+      assert.deepEqual((await save(app, 'second-relaunch')).history.sessions, recovered.history.sessions)
+      await checkDetail(app, completed)
+      await checkDetail(
+        app,
+        recovered.history.sessions.find((s) => s.id === active)
+      )
+      assert.deepEqual(await app.records(), records)
+      app.result.assertions.push(
+        'Host loss interrupts only the active Session; completed history is unchanged and recovery is idempotent'
+      )
+    },
+    async (app) => {
+      await fixture(app, 'completed')
+    }
+  )
+  assert.ok(results.length, `No foundation case selected: ${only}`)
+}

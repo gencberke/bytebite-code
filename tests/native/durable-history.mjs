@@ -8,15 +8,31 @@ import { DatabaseSync } from 'node:sqlite'
 import { CodexApp, until, jsonLines, alive } from './codex-app.mjs'
 
 const database = (app) => join(app.dataDir, 'history.sqlite3')
-function inspect(app) {
+export function inspect(app) {
   const db = new DatabaseSync(database(app), { readOnly: true })
   try {
-    const projection = db.prepare('SELECT payload FROM projection WHERE id=1').get()
+    const summaries = db
+      .prepare("SELECT id,payload FROM sessions ORDER BY json_extract(payload,'$.createdAtMs') DESC,rowid DESC")
+      .all()
+    const sessions = summaries.map((row) => ({
+      ...JSON.parse(row.payload),
+      turns: db
+        .prepare('SELECT payload FROM turns WHERE session_id=? ORDER BY position')
+        .all(row.id)
+        .map((r) => JSON.parse(r.payload)),
+      items: db
+        .prepare('SELECT payload FROM items WHERE session_id=? ORDER BY position')
+        .all(row.id)
+        .map((r) => JSON.parse(r.payload)),
+      requests: db
+        .prepare('SELECT payload FROM requests WHERE session_id=? ORDER BY rowid')
+        .all(row.id)
+        .map((r) => JSON.parse(r.payload))
+    }))
     return {
-      projection: projection ? JSON.parse(projection.payload) : undefined,
-      events: db.prepare('SELECT * FROM events ORDER BY sequence').all(),
+      history: { sequence: db.prepare('SELECT sequence FROM metadata').get().sequence, sessions },
       receipts: db.prepare('SELECT * FROM receipts ORDER BY rowid').all(),
-      effects: db.prepare('SELECT * FROM effects ORDER BY rowid').all(),
+      schema: db.prepare('PRAGMA user_version').get().user_version,
       journal: db.prepare('PRAGMA journal_mode').get()
     }
   } finally {
@@ -33,12 +49,9 @@ async function noNewProvider(app, before) {
   assert.equal(await app.browser.$('[aria-label="Approval request"]').isExisting(), false)
   assert.equal(await app.browser.$('button[aria-label="Stop the agent"]').isExisting(), false)
   assert.equal(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
-  assert.match(
-    await app.browser.$('textarea[aria-label="Message"]').getAttribute('placeholder'),
-    /Only the first message/
-  )
+  assert.match(await app.browser.$('textarea[aria-label="Message"]').getAttribute('placeholder'), /Follow-up messages/)
 }
-async function crash(app) {
+export async function crash(app) {
   const { pid } = JSON.parse(await readFile(join(app.control, 'host.json'), 'utf8'))
   assert.ok(pid > 1 && alive(pid))
   app.result.forcedHostPids ??= []
@@ -110,25 +123,27 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     const text = await app.text()
     const receipt = await app.browser.$('[data-slot="request-receipt"]').getText()
     const before = await saveStore(app, 'completed-store')
-    assert.equal(before.projection.sessions[0].requests[0].status, 'resolved')
+    assert.equal(before.history.sessions[0].requests[0].status, 'resolved')
     await app.close()
     const records = await app.records()
     // The restored projection must stand alone even when both inputs disappear.
     await rm(app.workspace, { recursive: true })
     app.executable = join(app.output, 'absent-codex')
     await app.open()
+    await app.selectSession()
     assert.deepEqual(await app.identity(), identity)
     assert.equal(await app.text(), text)
     assert.equal(await app.browser.$('[data-slot="request-receipt"]').getText(), receipt)
     assert.equal(await app.state(), 'completed')
     await noNewProvider(app, records)
     await app.browser.refresh()
+    await app.selectSession()
     await app.browser.$('[data-turn-status="completed"]').waitForExist()
     assert.deepEqual(await app.identity(), identity)
     assert.equal(await app.text(), text)
     await noNewProvider(app, records)
     await app.appearance('restored-history')
-    assert.deepEqual((await saveStore(app, 'restored-store')).projection.sessions, before.projection.sessions)
+    assert.deepEqual((await saveStore(app, 'restored-store')).history.sessions, before.history.sessions)
     app.result.assertions.push(
       'Completed messages/work/settled approval receipt preserve IDs, order, text, selection and outcome after Quit/relaunch/reload without CLI/workspace or provider contact'
     )
@@ -141,7 +156,7 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
       'distinct completed and unfinished messages'
     )
     const before = await saveStore(app, 'before-crash-store')
-    const session = before.projection.sessions[0]
+    const session = before.history.sessions[0]
     assert.equal(
       session.items.find((i) => i.providerReference === 'assistant').text,
       'Completed before application loss.'
@@ -155,6 +170,7 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     await crash(app)
     const records = await app.records()
     await app.open()
+    await app.selectSession()
     await app.terminal('interrupted')
     assert.equal(await app.text(), 'Completed before application loss.')
     assert.equal((await app.identity()).session, session.id)
@@ -163,16 +179,17 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     await noNewProvider(app, records)
     const recovered = await saveStore(app, 'recovered-store')
     assert.deepEqual(
-      recovered.projection.sessions[0].items.map((i) => i.id),
+      recovered.history.sessions[0].items.map((i) => i.id),
       session.items.map((i) => i.id)
     )
-    assert.ok(recovered.projection.sequence > before.projection.sequence)
+    assert.ok(recovered.history.sequence > before.history.sequence)
     const identity = await app.identity()
     await app.close()
     await app.open()
+    await app.selectSession()
     assert.deepEqual(await app.identity(), identity)
     assert.equal(await app.text(), 'Completed before application loss.')
-    assert.deepEqual((await saveStore(app, 'second-relaunch-store')).projection.sessions, recovered.projection.sessions)
+    assert.deepEqual((await saveStore(app, 'second-relaunch-store')).history.sessions, recovered.history.sessions)
     await noNewProvider(app, records)
     app.result.assertions.push(
       'SIGKILL of actual host preserves earlier completed message and user/IDs; unfinished message/output absent from SQLite bytes and every payload; recovery is truthful and idempotent'
@@ -189,11 +206,11 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
       )
       await until(
         async () =>
-          inspect(app).projection.sessions[0].items.find((i) => i.providerReference === 'completed-file')?.completed,
+          inspect(app).history.sessions[0].items.find((i) => i.providerReference === 'completed-file')?.completed,
         'completed Items committed before stale terminal entries'
       )
       const before = await saveStore(app, 'before-terminal-store')
-      const oldItems = before.projection.sessions[0].items
+      const oldItems = before.history.sessions[0].items
       await app.gate('continue')
       await app.terminal(outcome)
       const terminal = await saveStore(app, 'terminal-store')
@@ -202,11 +219,12 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
       await app.close()
       const records = await app.records()
       await app.open()
+      await app.selectSession()
       assert.equal(await app.state(), outcome)
       assert.deepEqual(await app.identity(), identity)
       await noNewProvider(app, records)
       const restored = await saveStore(app, 'restored-terminal-store')
-      const items = restored.projection.sessions[0].items
+      const items = restored.history.sessions[0].items
       const find = (reference) => items.find((i) => i.providerReference === reference)
       const observed = {
         priorItemsUnchanged: oldItems.every(
@@ -275,13 +293,14 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
         )
       }
       const before = await saveStore(app, 'before-crash-store')
-      const request = before.projection.sessions[0].requests[0]
+      const request = before.history.sessions[0].requests[0]
       assert.equal(request.responseSubmitted, selected)
       await crash(app)
       const records = await app.records()
       await app.open()
+      await app.selectSession()
       await app.terminal('interrupted')
-      const recovered = (await saveStore(app, 'recovered-store')).projection.sessions[0].requests[0]
+      const recovered = (await saveStore(app, 'recovered-store')).history.sessions[0].requests[0]
       assert.equal(recovered.id, request.id)
       assert.equal(recovered.status, 'expired')
       assert.equal(recovered.uncertain, selected)
@@ -292,7 +311,8 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
       await noNewProvider(app, records)
       await app.close()
       await app.open()
-      assert.deepEqual((await saveStore(app, 'second-relaunch-store')).projection.sessions[0].requests[0], recovered)
+      await app.selectSession()
+      assert.deepEqual((await saveStore(app, 'second-relaunch-store')).history.sessions[0].requests[0], recovered)
       await noNewProvider(app, records)
       const answers = (await jsonLines(join(app.control, 'peer.jsonl'))).filter((r) => r.stage === 'answer')
       assert.equal(answers.length, selected ? 1 : 0)
@@ -330,17 +350,19 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     }
     await app.gate('continue')
     await app.terminal('completed')
-    const completed = (await saveStore(app, 'first-owner-store')).projection.sessions
+    const completed = (await saveStore(app, 'first-owner-store')).history.sessions
     await app.close()
     // A host that failed to reacquire ownership also leaves the store unchanged;
     // only the absence of the storage error proves the lock was released.
     await app.open()
+    await app.selectSession()
     assert.equal(await app.browser.$('[data-slot="storage-error"]').isExisting(), false)
-    assert.deepEqual((await saveStore(app, 'released-after-quit')).projection.sessions, completed)
+    assert.deepEqual((await saveStore(app, 'released-after-quit')).history.sessions, completed)
     await crash(app)
     await app.open()
+    await app.selectSession()
     assert.equal(await app.browser.$('[data-slot="storage-error"]').isExisting(), false)
-    assert.deepEqual((await saveStore(app, 'released-after-kill')).projection.sessions, completed)
+    assert.deepEqual((await saveStore(app, 'released-after-kill')).history.sessions, completed)
     app.result.assertions.push(
       'Three real second hosts reject direct/symlink/hardlink store ownership while first Turn remains intact; lock releases after ordinary Quit and SIGKILL'
     )
@@ -377,7 +399,7 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
           if (kind === 'corrupt') await writeFile(database(app), 'deliberately corrupt SQLite fixture\n')
           else {
             const db = new DatabaseSync(database(app))
-            db.exec('CREATE TABLE future(value); PRAGMA user_version=2;')
+            db.exec('CREATE TABLE future(value); PRAGMA user_version=3;')
             db.close()
           }
           app.result.beforeHash = createHash('sha256')
@@ -391,7 +413,7 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     const before = await saveStore(app, 'before-failed-transaction')
     const db = new DatabaseSync(database(app))
     db.exec(
-      "CREATE TRIGGER reject_effect BEFORE INSERT ON effects BEGIN SELECT RAISE(ABORT, 'native real SQLite failure'); END;"
+      "CREATE TRIGGER reject_effect BEFORE INSERT ON receipts BEGIN SELECT RAISE(ABORT, 'native real SQLite failure'); END;"
     )
     db.close()
     await app.browser.$('textarea[aria-label="Message"]').setValue('This message must never start a provider Turn')
@@ -409,7 +431,7 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     )
     await app.capture('transaction-rejected')
     app.result.assertions.push(
-      'Real SQLite trigger aborts command after projection/event/receipt writes; all rows roll back and no provider thread/Turn effect escapes'
+      'Real SQLite trigger aborts command after entity row writes; all rows roll back and no provider thread/Turn effect escapes'
     )
   })
   await scenario('H6', 'live', async (app) => {
@@ -423,7 +445,7 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     const identity = await app.identity()
     const text = await app.text()
     const saved = await saveStore(app, 'completed-live-store')
-    const selection = saved.projection.sessions[0].turns[0].modelSelection
+    const selection = saved.history.sessions[0].turns[0].modelSelection
     assert.equal(selection.model, 'gpt-6-luna')
     assert.equal(selection.effort, 'medium')
     await app.close()
@@ -432,10 +454,11 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     app.live = false
     app.executable = join(app.output, 'absent-codex')
     await app.open()
+    await app.selectSession()
     assert.deepEqual(await app.identity(), identity)
     assert.equal(await app.text(), text)
     assert.equal(await app.state(), 'completed')
-    assert.deepEqual((await saveStore(app, 'restored-live-store')).projection.sessions, saved.projection.sessions)
+    assert.deepEqual((await saveStore(app, 'restored-live-store')).history.sessions, saved.history.sessions)
     await noNewProvider(app, records)
     await app.capture('restored-live-history')
     app.result.actualLiveTurnCount = 1

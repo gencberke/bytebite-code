@@ -2,7 +2,7 @@
 
 Steps are done in order. Each has an output and a condition for being done. Update the status column in the same change that completes a step.
 
-**Now:** steps 3 and 4 and the first durable-history subset of step 5 are accepted after independent review and corrections. Completed messages and truthful recovery are implemented; provider resume/subsequent messages remain the next unscheduled product slice. The overnight UI reserve corrected palette focus return and added honest fixture diagnostics; physical hover/keyboard acceptance remains open, as does broader U2. See `status.md` for assignments.
+**Now:** steps 3 and 4 and the first durable-history subset of step 5 are accepted after independent review and corrections. Completed messages and truthful recovery are implemented; package 1a (multi-Session storage/contracts/list foundation) is implemented and strict-reviewed with all required gates passed; 1b protocol investigation is next under overnight authorization. The overnight UI reserve corrected palette focus return and added honest fixture diagnostics; physical hover/keyboard acceptance remains open, as does broader U2. See `status.md` for assignments.
 
 The first release includes every capability marked Keep in the inventory and the Keep parts of Partial rows (D-13). Later rows and parts are not included; they are revisited after the first release. The first release is built in three milestones (D-16), listed at the end of this file.
 
@@ -173,8 +173,8 @@ from the briefs; a package starts only from an `agreed` spec.
 
 | Order | Spec and brief | Before implementation can start |
 | --- | --- | --- |
-| 1a | `specs/session-foundation.md` (agreed), `session-foundation-brief.md` | Nothing. Ready to implement. |
-| 1b | `specs/session-continuation.md`, `session-continuation-brief.md` | 1a accepted; the brief's protocol investigation recorded. The owner's answers are in the spec. |
+| 1a | `specs/session-foundation.md` (implemented), `session-foundation-brief.md` | Complete and strict-reviewed; all required deterministic/live gates passed. |
+| 1b | `specs/session-continuation.md`, `session-continuation-brief.md` | 1a complete. Protocol investigation next; overnight authorization permits agreement if findings fit existing owner decisions. |
 | A, B | `m1-investigations.md` | Nothing. Document-only; can run beside 1a. |
 | Installable app | Follows investigation B | Its findings and the owner's choice on code identity. Build it right after 1b. |
 | 2 | `specs/projects-and-sessions.md` (agreed) | 1b accepted. A brief is written when 1b is in review. |

@@ -1,6 +1,6 @@
 # Session foundation
 
-Status: agreed (owner, 2026-11-13)
+Status: implemented (2026-11-13; strict-reviewed, N1–N6 and retained A/C/H gates plus live H6/L2 passed; evidence in `../session-foundation-brief.md`)
 Source: D-24 to D-27 and D-30; inventory O1, O2 (start and list only), O18 and
 S1–S4; `durable-history.md`, which this spec extends and whose store shape it
 replaces. Findings 1–3 and 8 in `../independent-review-2026-11-12.md`. No new

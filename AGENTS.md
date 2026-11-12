@@ -7,9 +7,9 @@ This file is the entry point for every agent, in every harness and with every mo
 ## Current state
 
 - **Docs:** product, glossary, architecture, decisions, roadmap, triaged T3 Code inventory, design style guide.
-- **UI:** the existing composite/fixture library plus a native Tauri session screen. The bounded first-Codex screen uses generated contracts and the real engine for workspace/model setup, streamed work and live approvals; other surfaces remain fixtures.
-- **Engine:** a Tokio engine with single-owner SQLite history for one Session/first Turn, completed Item persistence and truthful restart recovery; generated contracts, installed Codex 0.167.0 adapter and scripted peers. Durable-history evidence/review state is in `docs/durable-history-brief.md`; broader sessions, resume and Claude remain later work.
-- **Active package:** none. The overnight run reached a reviewed checkpoint: Codex corrections and durable history accepted; palette focus-return fix accepted, full physical hover/keyboard verification still open. An independent review followed (`docs/independent-review-2026-11-12.md`); package 1a is specified, agreed and ready to implement; the following packages are drafted (`docs/roadmap.md`, "Readiness to M1"). `docs/status.md` records the planning boundary and `docs/overnight-2026-11-12.md` the overnight report.
+- **UI:** the composite/fixture library plus a native Tauri screen with real Session list/selection, reusable new-session setup, streamed work and live approvals. Follow-up remains 1b; broader surfaces remain fixtures.
+- **Engine:** a Tokio engine with single-owner SQLite schema v2 entity rows, atomic v1 migration, indexed multi-Session state and fragment updates. Completed Items and truthful recovery remain durable. Codex 0.167.0 and scripted peers are integrated; native resume and Claude remain later work.
+- **Active package:** 1a implemented, strict-reviewed and verified (`docs/session-foundation-brief.md`). Overnight owner authorization permits 1b protocol investigation next and implementation if findings match existing owner decisions; Group 2 follows its agreed spec and reviewed brief. New product decisions block the affected package. Claude/packaging investigations are not authorized. `docs/status.md` records ownership and current evidence.
 
 `docs/status.md` has the current focus of each track. Read it before starting.
 
@@ -67,8 +67,8 @@ Run from the repo root (Node/pnpm, Rust with rustfmt/clippy, Xcode and an intera
 | Command | Does |
 | --- | --- |
 | `pnpm install` | Install the workspace dependencies using the root lockfile. |
-| `pnpm check` | Aggregate: format, Rust/UI lint, normal-host compile, generated contracts, engine integration + serialization test, UI typecheck/build and deterministic native A1–A6, C1–C6 and H1–H5. Never runs live model calls. Fails on unavailable native prerequisites. |
-| `pnpm test:native` | Build the acceptance-only Tauri binary/bundled frontend and run A1–A6, C1–C6 and H1–H5 in its real WKWebView. Artifacts under `artifacts/native/`. |
+| `pnpm check` | Aggregate: format, Rust/UI lint, normal-host compile, generated contracts, engine integration + serialization test, UI typecheck/build and deterministic native A1–A6, C1–C6, H1–H5 and N1–N5. Never runs live model calls. Fails on unavailable native prerequisites. |
+| `pnpm test:native` | Build the acceptance-only Tauri binary/bundled frontend and run A1–A6, C1–C6, H1–H5 and N1–N5 in its real WKWebView. Artifacts under `artifacts/native/`. |
 | `pnpm test:engine` | Build external peers/launcher; run fake lifecycle and Codex ordering/overlapping-discovery regressions, macOS detached-work behavior and the contract wire test through staged same-byte executables. |
 | `pnpm test:codex:native` | Build/run C1–C6 through the production Codex adapter and scripted external peer. |
 | `pnpm test:codex:live` | Explicit bounded L1–L4 with installed Codex and existing sign-in. `--built` reuses the deterministic acceptance build. |

@@ -74,8 +74,8 @@ Run from the repository root:
 
 | Command | Checks |
 | --- | --- |
-| `pnpm check` | Rust format/clippy, UI format/lint, normal host compile without acceptance, generated-type freshness, engine integration and wire serialization, then native build + A1–A6, C1–C6 and deterministic H1–H5. The native build runs the UI typecheck and Vite production build, including the fixture gallery. |
-| `pnpm test:native` | Builds both external peers and the real Tauri binary, then drives A, C and deterministic H suites through the bundled frontend with embedded WebDriver. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
+| `pnpm check` | Rust format/clippy, UI format/lint, normal host compile without acceptance, generated-type freshness, engine integration and wire serialization, then native build + A1–A6, C1–C6 and deterministic H1–H5/N1–N5. The native build runs the UI typecheck and Vite production build, including the fixture gallery. |
+| `pnpm test:native` | Builds both external peers and the real Tauri binary, then drives A, C, deterministic H and foundation N suites through the bundled frontend with embedded WebDriver. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
 | `pnpm test:engine` | Real-process lifecycle/approval/discovery/ownership regressions, real SQLite rollback/restart invariants and contract wire serialization. |
 | `pnpm test:codex:native` | Build and run only C1–C6 with the production Codex adapter and external native-protocol peer. |
 | `pnpm test:codex:live` | Explicit L1–L4 against installed Codex and existing sign-in; bounded model calls in disposable folders. `--built` reuses the acceptance binary for a matched deterministic/live delivery. |
@@ -167,8 +167,7 @@ be identical. H3 crashes pending and submitted/unresolved Requests separately;
 expired receipts retain uncertainty and never offer or resend answers. H4 drives
 three real second hosts against direct, symlink and hardlink aliases and checks
 release after Quit and SIGKILL. H5 preserves corrupt/newer/unusable store bytes
-and uses a real SQLite trigger failure to roll back projection/event/receipt/
-effect writes before any thread/Turn can start. H6 explicitly selects the live
+and uses a real SQLite trigger failure to roll back entity/receipt writes before any thread/Turn can start. H6 explicitly selects the live
 catalog model/effort, verifies exact file output and reopens the saved Turn with
 zero additional provider traffic.
 
@@ -276,3 +275,29 @@ cleanup receipts and executable hashes are part of acceptance evidence.
   without a settle window.
 - A forced host kill leaves the launchd-owned runtime for the fixture to remove.
   Reaping it in the product is part of roadmap package 1b.
+
+## Session foundation acceptance
+
+`tests/native/session-foundation.mjs` adds N1–N5 to the default native/aggregate
+check. `pnpm test:native --foundation` focuses that suite; `--case N1` through
+`--case N5` focuses a case. N1 has completed/pending/failure variants. Existing
+relaunch/reload cases select a Session from the real sidebar before inspecting
+history. H5 uses a receipts trigger after entity writes and a schema greater than
+v2 for the newer-store rejection.
+
+Genuine v1 SQL stores and capture provenance are committed under
+`tests/fixtures/session-foundation/`. They came from the production engine and
+Codex adapter at `7665f69` with an external scripted peer. Migration rollback uses
+a real conflicting destination table after earlier DDL in the same transaction;
+the entire original file must remain byte-identical.
+
+N6 is a focused real-store engine test. It seeds 1,000 historical Items (2,048,000
+text bytes), then measures 300 32-byte provider deltas and a completed Item.
+SQLite audit triggers record exactly which rows/bytes are written. The old build
+fails the fragment-size regression; same-host measurements and the old benchmark
+source are in `artifacts/session-foundation/cost/`. This measures engine ingestion
+and serialized updates, not native rendering throughput. `tests/session-detail-cost.mjs` is the focused
+renderer regression for indexed fragment notifications, unchanged rows and
+sequence-fenced detail refresh; it runs in the aggregate before native acceptance.
+Package results and live
+H6/L2 evidence are recorded in `session-foundation-brief.md`.

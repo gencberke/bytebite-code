@@ -68,6 +68,9 @@ async fn frame(
 
 #[async_trait]
 impl Provider for ProcessProvider {
+    fn for_turn(&self) -> std::sync::Arc<dyn Provider> {
+        std::sync::Arc::new(self.clone())
+    }
     async fn run(
         &self,
         request: StartRequest,

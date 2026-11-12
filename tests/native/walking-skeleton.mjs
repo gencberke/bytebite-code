@@ -290,6 +290,9 @@ export async function runAcceptance({ service, binary, run, workspaceRoot }) {
     const before = await test.identity()
     const pids = (await journal(test.control)).filter((entry) => entry.stage === 'started').map((entry) => entry.pid)
     await test.browser.refresh()
+    await test.browser.$('[data-session-row-id] [role="button"]').waitForExist()
+    await test.browser.$('[data-session-row-id] [role="button"]').click()
+    await test.browser.$('[data-turn-status]').waitForExist()
     await until(
       async () => (await test.state()) === 'working' && (await test.text()) === PARTIAL,
       'renderer snapshot after reload'
@@ -314,6 +317,9 @@ export async function runAcceptance({ service, binary, run, workspaceRoot }) {
     await test.quit()
     assert.equal(alive(pid), false)
     await test.start()
+    await test.browser.$('[data-session-row-id] [role="button"]').waitForExist()
+    await test.browser.$('[data-session-row-id] [role="button"]').click()
+    await test.browser.$('[data-turn-status]').waitForExist()
     assert.equal((await test.browser.$$('[data-session-id]')).length, 1)
     assert.equal((await test.browser.$$('[data-slot="user-message"]')).length, 1)
     assert.equal((await test.browser.$$('[data-slot="assistant-message"]')).length, 0)

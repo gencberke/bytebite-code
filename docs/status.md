@@ -8,15 +8,15 @@ Every session updates its track's row and adds a handoff entry before it ends. K
 
 | Track | Paths it owns | Now | Next | Open questions for the owner |
 | --- | --- | --- | --- | --- |
-| Engine | `crates/`, `apps/desktop/src-tauri/`, `docs/specs/` for engine domains, `docs/architecture.md` | Review fixes committed. `specs/session-foundation.md` and `specs/projects-and-sessions.md` are agreed; `specs/session-continuation.md` has the owner's answers and waits on its protocol investigation. Nothing dispatched. | Implement package 1a from `session-foundation-brief.md` in a separate implementation session; investigations in `m1-investigations.md` can run beside it. | None. |
+| Engine | `crates/`, `apps/desktop/src-tauri/`, `docs/specs/` for engine domains, `docs/architecture.md` | 1a implemented and strict-reviewed; 33 deterministic native variants, headless/migration/cost checks and live H6/L2 passed. Evidence: `session-foundation-brief.md`. | 1b protocol investigation, then implement only if it confirms existing decisions; conditional overnight authorization below. | None. |
 | UI | `apps/desktop/src/` except generated contract types, `docs/design/`, `docs/reference/orca-screens.md` | Palette focus-return fix and bounded fixture diagnostics accepted. Component observations passed; physical hover/Tab/context-menu acceptance remains unverified. | Establish a usable real native input surface, then finish the retained hover/focus debt; broader U2 remains separate. | Owner visual inspection; existing `/` commands and Keep awake decisions remain later. |
 
 Shared docs, edited by one session at a time: `AGENTS.md`, `docs/roadmap.md`, `docs/decisions.md`, `docs/glossary.md`, `docs/product.md`, `docs/status.md`, `docs/working-agreement.md`, `docs/testing.md`, `docs/walking-skeleton-brief.md`, `docs/first-codex-brief.md`, `docs/durable-history-brief.md`, `docs/ui-focus-brief.md`, `docs/independent-review-2026-11-12.md`, `docs/session-foundation-brief.md`, `docs/session-continuation-brief.md`, `docs/m1-investigations.md`, `docs/workflows/`, `docs/reference/t3code-inventory.md`.
 
 ## Active package and coordination
 
-- **Package:** none active. Package 1a is ready to dispatch from `session-foundation-brief.md`.
-- **Ownership:** implementation chat is idle. Coordination completed scope/review and final checkpoints. The normal track ownership above resumes for future assignments; no competing writer is active.
+- **Package:** 1a complete (2026-11-13); 1b protocol investigation is next.
+- **Ownership exception:** this implementation chat owns `crates/`, `apps/desktop/src-tauri/`, `apps/desktop/src/screens/`, `apps/desktop/src/generated/`, `tests/`, `scripts/` and the brief's engine/shared documentation. Composites change only for missing real-list/multi-Turn props. No competing writer on any path. The bounded native-test worker is finished; the main agent owns all product changes and combined/native checks. Strict review and re-review finished with no residual findings. The owner authorized local reviewed commits on `codex/durable-history`, no push/tag/PR. Overnight authorization: continue at package boundaries after strict review. For 1b, protocol findings consistent with existing owner decisions may settle verify points and enable implementation. Group 2 brief may proceed after strict review if faithful to its agreed spec. New product decisions block the affected package. No Claude/packaging investigations. Later owner authorization permits needed gpt-6-luna / medium verification calls without the initial two-call cap; each run still needs a specific evidence purpose.
 - **Repository note:** review fixes and the documentation set are committed on `codex/durable-history` after `7665f69`; no push or PR.
 - **Review boundary:** the UI correction is accepted, but full F1–F6 physical-input acceptance and owner visual inspection are open. Full step 5 also remains partial; resume/subsequent messages are not implemented.
 - **Planning:** `roadmap.md`, "Readiness to M1", lists each remaining package with its spec, brief and what must precede it. Groups 3 to 7 wait on evidence or owner answers and have no spec yet.
@@ -24,11 +24,16 @@ Shared docs, edited by one session at a time: `AGENTS.md`, `docs/roadmap.md`, `d
 ## Repository
 
 - Reviewed baseline: `27b69fa` (`engine: checkpoint reviewed Codex desktop baseline`). It includes the existing foundation/UI plus accepted skeleton/Codex work. Accepted durable history is `b9901fe` on `codex/durable-history`, after plan `0089911`. The reviewed UI reserve checkpoint is `7665f69` on that same branch. No push/PR was made.
-- The owner authorized local commits at meaningful reviewed package boundaries for the overnight run. Coordination owns staging/commits after source freeze; push/PR remain unauthorized. Keep the single implementation writer and recorded path ownership.
+- The owner authorized this implementation chat to make local commits at meaningful strict-reviewed package boundaries for the current overnight run. Push, tag and PR remain unauthorized. Keep recorded path ownership.
 
 ## Handoffs
 
 Newest first. Remove entries older than the last ten.
+
+- **2026-11-13, implementation (1a complete, overnight continuation).**
+  - Schema v2 migration/entity writes, indexed Session/runtime state, fragment updates and real Session list/detail are implemented. Strict-review connect/renderer/configuration-race findings were fixed and re-reviewed; no residual finding or owner decision.
+  - Final aggregate and 33 A/C/H/N native variants passed; live H6/L2 passed on the same binary with two Luna/medium Turns. N6 red/green sizes/timing and full evidence are in `session-foundation-brief.md`.
+  - Owner superseded package-stop requirements for overnight work: strict review at boundaries; 1b verify points and Group 2 brief may be agreed if consistent with existing decisions. New product decisions block; no Claude/packaging investigations. Additional Luna/medium verification is authorized when needed.
 
 - **2026-11-13, planning (specs and briefs to M1).**
   - Owner approved removing the stored event log and effect intents (D-27) and asked for the plan and foreseeable specs to M1; implementation will run in a separate implementation session. Drafted `specs/session-foundation.md`, `specs/session-continuation.md`, `specs/projects-and-sessions.md`, their two briefs and `m1-investigations.md`; added "Readiness to M1" to the roadmap.
@@ -67,8 +72,3 @@ Newest first. Remove entries older than the last ten.
 - **2026-11-12, coordination (first Codex accepted).**
   - Source/evidence review accepted R1–R4 and the later concurrent-discovery revision. All 277 delivered hashes matched; final aggregate/native gates passed. Test staging handles the observed Documents-consent prerequisite; ordinary development permissions and extra CUA capture remain separate limits.
   - Coordinator owns checkpoint and next spec/brief preparation. Owner-approved durable-history choices, commit authority, reserve scope and 08:00 cutoff are in `overnight-2026-11-12.md`.
-
-- **2026-11-12, implementation (Codex review corrections delivered).**
-  - R1 uses inherited macOS runtime ownership; R2 expires unsent selections; R3 preserves update hunk lines; R4 rediscovers the CLI on explicit retry. Fresh baseline, red/green, native/live build and preservation evidence are linked in `first-codex-brief.md`.
-  - `pnpm check`, A1–A6/C1–C6 and real L1–L4 passed; live calls used the owner-selected `gpt-6-luna` / `medium`. An extra Codex Computer Use repeat failed at macOS capture, is unverified, and its test app was closed with owned work reaped.
-  - Sources frozen for coordination re-review; original evidence preserved. No next slice, new agent/chat or implementation commit. Coordination owns subsequent review/commit dispatch under the overnight plan.

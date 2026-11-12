@@ -217,3 +217,62 @@ async fn older_inspection_cannot_replace_a_newer_success_or_resurrect_a_newer_fa
         "stale executable selection after newer inspection: {failures:?}"
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn accepted_turn_keeps_its_executable_when_the_next_draft_inspection_fails() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join("search")).unwrap();
+    std::fs::create_dir(root.join("workspace")).unwrap();
+    let executable = peer(&root, "accepted", false);
+    let link = root.join("search/codex");
+    symlink(&executable, &link).unwrap();
+    let provider = CodexProvider::installed(ExecutableSearch::new(
+        vec![root.join("search")],
+        None,
+        vec![],
+    ));
+    provider.inspect(root.join("workspace")).await.unwrap();
+    // Capture occurs synchronously during acceptance, before run() can first poll.
+    let accepted = provider.for_turn();
+    std::fs::remove_file(link).unwrap();
+    assert!(provider.inspect(root.join("workspace")).await.is_err());
+    std::fs::write(root.join("accepted/continue"), "release").unwrap();
+    let (_control, rx) = mpsc::unbounded_channel();
+    let (events, mut received) = mpsc::unbounded_channel();
+    timeout(
+        Duration::from_secs(5),
+        accepted.run(
+            StartRequest {
+                workspace: root.join("workspace"),
+                text: "accepted before next draft".into(),
+                model_selection: ModelSelection {
+                    provider: "Codex".into(),
+                    model: "scripted-model".into(),
+                    effort: Some("low".into()),
+                },
+            },
+            rx,
+            events,
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let mut completed = false;
+    while let Ok(event) = received.try_recv() {
+        if matches!(
+            event,
+            sphyrna_provider::protocol::ProviderEvent::Terminal {
+                outcome: sphyrna_provider::protocol::Outcome::Completed
+            }
+        ) {
+            completed = true;
+        }
+    }
+    assert!(completed);
+    assert_eq!(
+        std::fs::read_to_string(root.join("workspace/ordinary.txt")).unwrap(),
+        "ordinary\n"
+    );
+}

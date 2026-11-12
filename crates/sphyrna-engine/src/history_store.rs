@@ -1,7 +1,7 @@
-//! One SQLite owner and one transaction boundary for the bounded first-Turn history.
-use rusqlite::{Connection, OptionalExtension, params};
+//! One SQLite owner; current entity rows and command receipts commit together.
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
-use sphyrna_contracts::{Command, CommandReceipt, Session, Snapshot};
+use sphyrna_contracts::{CommandReceipt, EntityUpdate, Item, Session, SessionSummary};
 use std::{
     collections::HashMap,
     fs::{File, OpenOptions},
@@ -9,41 +9,43 @@ use std::{
     time::Duration,
 };
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub(super) struct SavedHistory {
     pub sequence: u32,
     pub sessions: Vec<Session>,
 }
-impl SavedHistory {
-    pub fn capture(snapshot: &Snapshot) -> Self {
-        let mut sessions = snapshot.sessions.clone();
-        for session in &mut sessions {
-            for item in &mut session.items {
-                if !item.completed {
-                    item.text.clear();
-                    if let Some(work) = &mut item.work {
-                        work.output.clear();
-                        for change in &mut work.changes {
-                            change.diff.clear();
-                        }
-                    }
-                }
+
+// This is the only serialization path for Items, including migration.
+fn saved_item(item: &Item) -> Item {
+    let mut item = item.clone();
+    if !item.completed {
+        item.text.clear();
+        if let Some(work) = &mut item.work {
+            work.output.clear();
+            for change in &mut work.changes {
+                change.diff.clear();
             }
         }
-        Self {
-            sequence: snapshot.sequence,
-            sessions,
-        }
     }
+    item
 }
 
 pub(super) struct HistoryStore {
     connection: Connection,
-    // Keep the real file lock until the connection is dropped. A second open,
-    // including a symlink/hardlink alias, cannot become an application writer.
     _ownership: Option<File>,
     pub path: PathBuf,
 }
+
+const SCHEMA: &str = "
+CREATE TABLE metadata (id INTEGER PRIMARY KEY CHECK(id=1), sequence INTEGER NOT NULL);
+INSERT INTO metadata VALUES (1, 0);
+CREATE TABLE sessions (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
+CREATE TABLE turns (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id), position INTEGER NOT NULL, payload TEXT NOT NULL, UNIQUE(session_id,position));
+CREATE TABLE items (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id), turn_id TEXT NOT NULL REFERENCES turns(id), position INTEGER NOT NULL, payload TEXT NOT NULL, UNIQUE(session_id,position));
+CREATE TABLE requests (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id), turn_id TEXT NOT NULL REFERENCES turns(id), payload TEXT NOT NULL);
+CREATE INDEX requests_session ON requests(session_id);
+PRAGMA user_version=2;";
+
 impl HistoryStore {
     pub fn memory() -> Result<Self, String> {
         Self::initialize(
@@ -76,161 +78,274 @@ impl HistoryStore {
             .busy_timeout(Duration::from_millis(250))
             .map_err(|e| e.to_string())?;
         let version: u32 = connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .pragma_query_value(None, "user_version", |r| r.get(0))
             .map_err(|e| e.to_string())?;
-        if version > 1 {
+        if version > 2 {
             return Err(format!(
-                "History schema {version} is newer than supported schema 1"
+                "History schema {version} is newer than supported schema 2"
             ));
         }
         if version == 0 {
-            let tables: u32 = connection
+            let count: u32 = connection
                 .query_row(
                     "SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'",
                     [],
                     |r| r.get(0),
                 )
                 .map_err(|e| e.to_string())?;
-            if tables != 0 {
+            if count != 0 {
                 return Err("Unrecognized history schema; the existing file was preserved".into());
             }
+        }
+        // Validate/read v1 before any mutation. All schema/data changes below share one transaction.
+        let legacy = if version == 1 {
+            Some(read_legacy(&connection)?)
+        } else {
+            None
+        };
+        connection
+            .pragma_update(None, "foreign_keys", "ON")
+            .map_err(|e| e.to_string())?;
+        if version < 2 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
-            tx.execute_batch("CREATE TABLE projection (id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL);
-                CREATE TABLE events (sequence INTEGER PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL);
-                CREATE TABLE receipts (command_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
-                CREATE TABLE effects (command_id TEXT PRIMARY KEY REFERENCES receipts(command_id), payload TEXT NOT NULL, retired INTEGER NOT NULL DEFAULT 0);
-                PRAGMA user_version=1;").map_err(|e| e.to_string())?;
+            tx.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
+            if let Some(history) = legacy {
+                for session in history.sessions {
+                    write_update(
+                        &tx,
+                        &EntityUpdate::SessionChanged {
+                            session: session.summary(),
+                        },
+                    )?;
+                    for turn in session.turns {
+                        write_update(
+                            &tx,
+                            &EntityUpdate::TurnChanged {
+                                session_id: session.id.clone(),
+                                turn,
+                            },
+                        )?;
+                    }
+                    for item in session.items {
+                        write_update(
+                            &tx,
+                            &EntityUpdate::ItemChanged {
+                                session_id: session.id.clone(),
+                                item,
+                            },
+                        )?;
+                    }
+                    for request in session.requests {
+                        write_update(
+                            &tx,
+                            &EntityUpdate::RequestChanged {
+                                session_id: session.id.clone(),
+                                request,
+                            },
+                        )?;
+                    }
+                }
+                tx.execute("UPDATE metadata SET sequence=?1", [history.sequence])
+                    .map_err(|e| e.to_string())?;
+                // Removal belongs to the same transaction as the new rows.
+                tx.execute_batch("DROP TABLE effects; DROP TABLE events; DROP TABLE projection;")
+                    .map_err(|e| e.to_string())?;
+            } else {
+                tx.execute_batch(
+                    "CREATE TABLE receipts (command_id TEXT PRIMARY KEY, payload TEXT NOT NULL);",
+                )
+                .map_err(|e| e.to_string())?;
+            }
             tx.commit().map_err(|e| e.to_string())?;
         }
+        connection
+            .pragma_update(None, "journal_mode", "DELETE")
+            .map_err(|e| e.to_string())?;
+        connection
+            .pragma_update(None, "synchronous", "FULL")
+            .map_err(|e| e.to_string())?;
         Ok(Self {
             connection,
             _ownership: ownership,
             path,
         })
     }
-    pub fn load(&self) -> Result<(Option<SavedHistory>, HashMap<String, CommandReceipt>), String> {
-        let payload: Option<String> = self
+    pub fn load(&self) -> Result<(SavedHistory, HashMap<String, CommandReceipt>), String> {
+        let sequence = self
             .connection
-            .query_row("SELECT payload FROM projection WHERE id=1", [], |r| {
-                r.get(0)
-            })
-            .optional()
+            .query_row("SELECT sequence FROM metadata WHERE id=1", [], |r| r.get(0))
             .map_err(|e| e.to_string())?;
-        let history: Option<SavedHistory> =
-            payload
-                .map(|s| serde_json::from_str(&s))
-                .transpose()
-                .map_err(|e| format!("Invalid history projection: {e}"))?;
-        let invalid_relationships = history.as_ref().is_some_and(|history| {
-            history.sessions.len() > 1
-                || history.sessions.iter().any(|session| {
-                    session.id.is_empty()
-                        || session.turns.len() != 1
-                        || session.turns[0].session_id != session.id
-                        || session.items.iter().any(|item| {
-                            item.session_id != session.id || item.turn_id != session.turns[0].id
-                        })
-                        || session
-                            .requests
-                            .iter()
-                            .any(|request| request.turn_id != session.turns[0].id)
-                })
-        });
-        if invalid_relationships {
-            return Err(
-                "Invalid saved Session/Turn relationships; the existing file was preserved".into(),
-            );
+        let mut sessions = Vec::new();
+        for summary in read_rows::<SessionSummary>(
+            &self.connection,
+            "SELECT payload FROM sessions ORDER BY json_extract(payload,'$.createdAtMs') DESC, rowid DESC",
+            None,
+        )? {
+            let turns = read_rows(
+                &self.connection,
+                "SELECT payload FROM turns WHERE session_id=?1 ORDER BY position",
+                Some(&summary.id),
+            )?;
+            let items = read_rows(
+                &self.connection,
+                "SELECT payload FROM items WHERE session_id=?1 ORDER BY position",
+                Some(&summary.id),
+            )?;
+            let requests = read_rows(
+                &self.connection,
+                "SELECT payload FROM requests WHERE session_id=?1 ORDER BY rowid",
+                Some(&summary.id),
+            )?;
+            sessions.push(Session {
+                id: summary.id,
+                title: summary.title,
+                workspace: summary.workspace,
+                provider: summary.provider,
+                provider_instance: summary.provider_instance,
+                provider_conversation_reference: summary.provider_conversation_reference,
+                created_at_ms: summary.created_at_ms,
+                last_activity_at_ms: summary.last_activity_at_ms,
+                turns,
+                items,
+                requests,
+            });
         }
-        let latest: Option<u32> = self
-            .connection
-            .query_row("SELECT max(sequence) FROM events", [], |r| r.get(0))
-            .map_err(|e| e.to_string())?;
-        if history.as_ref().map(|h| h.sequence) != latest {
-            return Err("History event/projection sequence is inconsistent".into());
-        }
-        self.connection
-            .prepare("SELECT command_id, payload, retired FROM effects LIMIT 0")
-            .map_err(|e| e.to_string())?;
-        let mut statement = self
-            .connection
-            .prepare("SELECT command_id, payload FROM receipts")
-            .map_err(|e| e.to_string())?;
-        let rows = statement
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-            .map_err(|e| e.to_string())?;
-        let mut receipts = HashMap::new();
-        for row in rows {
-            let (id, payload) = row.map_err(|e| e.to_string())?;
-            let receipt: CommandReceipt = serde_json::from_str(&payload)
-                .map_err(|e| format!("Invalid command receipt: {e}"))?;
-            if receipt.command_id != id {
-                return Err("Invalid saved command receipt identity".into());
-            }
-            receipts.insert(id, receipt);
-        }
-        // No WAL sidecar or deferred checkpoint: each accepted transition uses
-        // rollback-journal atomic commit and FULL fsync. Busy waits are bounded.
-        self.connection
-            .pragma_update(None, "journal_mode", "DELETE")
-            .map_err(|e| e.to_string())?;
-        self.connection
-            .pragma_update(None, "synchronous", "FULL")
-            .map_err(|e| e.to_string())?;
-        self.connection
-            .pragma_update(None, "foreign_keys", "ON")
-            .map_err(|e| e.to_string())?;
-        Ok((history, receipts))
+        validate(&sessions)?;
+        let receipts = read_receipts(&self.connection)?;
+        Ok((SavedHistory { sequence, sessions }, receipts))
     }
     pub fn commit(
         &mut self,
-        history: &SavedHistory,
-        kind: &str,
+        sequence: u32,
+        updates: &[EntityUpdate],
         receipt: Option<&CommandReceipt>,
-        effect: Option<&Command>,
-        retire: bool,
     ) -> Result<(), String> {
-        let payload = serde_json::to_string(history).map_err(|e| e.to_string())?;
         let tx = self.connection.transaction().map_err(|e| e.to_string())?;
-        tx.execute("INSERT INTO projection VALUES (1, ?1) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", [&payload]).map_err(|e| e.to_string())?;
-        tx.execute(
-            "INSERT INTO events VALUES (?1, ?2, ?3)",
-            params![history.sequence, kind, payload],
-        )
-        .map_err(|e| e.to_string())?;
+        for update in updates {
+            write_update(&tx, update)?;
+        }
         if let Some(receipt) = receipt {
             tx.execute(
-                "INSERT INTO receipts VALUES (?1, ?2)",
-                params![
-                    receipt.command_id,
-                    serde_json::to_string(receipt).map_err(|e| e.to_string())?
-                ],
+                "INSERT INTO receipts VALUES (?1,?2)",
+                params![receipt.command_id, json(receipt)?],
             )
             .map_err(|e| e.to_string())?;
         }
-        if let Some(effect) = effect {
-            tx.execute(
-                "INSERT INTO effects VALUES (?1, ?2, 0)",
-                params![
-                    effect.id(),
-                    serde_json::to_string(effect).map_err(|e| e.to_string())?
-                ],
-            )
+        tx.execute("UPDATE metadata SET sequence=?1 WHERE id=1", [sequence])
             .map_err(|e| e.to_string())?;
-        }
-        if retire {
-            tx.execute("UPDATE effects SET retired=1 WHERE retired=0", [])
-                .map_err(|e| e.to_string())?;
-        }
         tx.commit().map_err(|e| e.to_string())
     }
-    pub fn retire_dead_effects(&mut self) -> Result<(), String> {
-        self.connection
-            .execute("UPDATE effects SET retired=1 WHERE retired=0", [])
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    }
 }
-
+fn json(value: &impl Serialize) -> Result<String, String> {
+    serde_json::to_string(value).map_err(|e| e.to_string())
+}
+fn write_update(tx: &Transaction<'_>, update: &EntityUpdate) -> Result<(), String> {
+    let result = match update {
+        EntityUpdate::SessionChanged { session } => tx.execute("INSERT INTO sessions VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![session.id, json(session)?]),
+        EntityUpdate::TurnChanged { session_id, turn } => tx.execute("INSERT INTO turns VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![turn.id, session_id, turn.position, json(turn)?]),
+        EntityUpdate::ItemChanged { session_id, item } => tx.execute("INSERT INTO items VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![item.id, session_id, item.turn_id, item.position, json(&saved_item(item))?]),
+        EntityUpdate::RequestChanged { session_id, request } => tx.execute("INSERT INTO requests VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![request.id, session_id, request.turn_id, json(request)?]),
+        _ => return Ok(()),
+    };
+    result.map(|_| ()).map_err(|e| e.to_string())
+}
+fn read_rows<T: serde::de::DeserializeOwned>(
+    connection: &Connection,
+    sql: &str,
+    id: Option<&str>,
+) -> Result<Vec<T>, String> {
+    let mut statement = connection.prepare(sql).map_err(|e| e.to_string())?;
+    let mut rows = if let Some(id) = id {
+        statement.query([id])
+    } else {
+        statement.query([])
+    }
+    .map_err(|e| e.to_string())?;
+    let mut values = Vec::new();
+    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+        let payload: String = row.get(0).map_err(|e| e.to_string())?;
+        values.push(
+            serde_json::from_str(&payload).map_err(|e| format!("Invalid saved history: {e}"))?,
+        );
+    }
+    Ok(values)
+}
+fn read_receipts(connection: &Connection) -> Result<HashMap<String, CommandReceipt>, String> {
+    let mut statement = connection
+        .prepare("SELECT command_id,payload FROM receipts")
+        .map_err(|e| e.to_string())?;
+    let rows = statement
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map_err(|e| e.to_string())?;
+    let mut receipts = HashMap::new();
+    for row in rows {
+        let (id, payload) = row.map_err(|e| e.to_string())?;
+        let receipt: CommandReceipt = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+        if receipt.command_id != id {
+            return Err("Invalid saved command receipt identity".into());
+        }
+        receipts.insert(id, receipt);
+    }
+    Ok(receipts)
+}
+fn validate(sessions: &[Session]) -> Result<(), String> {
+    let mut identities = std::collections::HashSet::new();
+    for s in sessions {
+        if s.id.is_empty() || !identities.insert(&s.id) || s.turns.is_empty() {
+            return Err("Invalid saved Session identity".into());
+        }
+        let turns: std::collections::HashSet<_> = s.turns.iter().map(|t| &t.id).collect();
+        if s.turns.iter().any(|t| t.session_id != s.id)
+            || s.items
+                .iter()
+                .any(|i| i.session_id != s.id || !turns.contains(&i.turn_id))
+            || s.requests.iter().any(|r| !turns.contains(&r.turn_id))
+        {
+            return Err("Invalid saved Session/Turn relationships".into());
+        }
+    }
+    Ok(())
+}
+fn read_legacy(connection: &Connection) -> Result<SavedHistory, String> {
+    let payload: Option<String> = connection
+        .query_row("SELECT payload FROM projection WHERE id=1", [], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let latest: Option<u32> = connection
+        .query_row("SELECT max(sequence) FROM events", [], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    let saved: Option<SavedHistory> = payload
+        .map(|p| serde_json::from_str(&p))
+        .transpose()
+        .map_err(|e| format!("Invalid history projection: {e}"))?;
+    if saved.as_ref().map(|s| s.sequence) != latest {
+        return Err("History event/projection sequence is inconsistent".into());
+    }
+    read_receipts(connection)?;
+    let mut saved = saved.unwrap_or(SavedHistory {
+        sequence: 0,
+        sessions: vec![],
+    });
+    validate(&saved.sessions)?;
+    for s in &mut saved.sessions {
+        s.provider_instance = "default".into();
+        s.created_at_ms = s.turns[0].started_at_ms;
+        s.last_activity_at_ms = s
+            .turns
+            .last()
+            .map(|t| t.settled_at_ms.unwrap_or(t.started_at_ms))
+            .unwrap();
+        for (position, turn) in s.turns.iter_mut().enumerate() {
+            turn.position = position as u32;
+        }
+        for (position, item) in s.items.iter_mut().enumerate() {
+            item.position = position as u32;
+        }
+    }
+    Ok(saved)
+}
 // SQLite's POSIX VFS locks bytes at 0x40000000 and above. The ownership
 // record uses byte zero and an open-file-description lock, independent of
 // SQLite connection closes and process-scoped fcntl locks. It is nonblocking,
@@ -258,4 +373,57 @@ fn lock_owner(file: &File) -> Result<(), String> {
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn lock_owner(_file: &File) -> Result<(), String> {
     Err("History ownership locking is not supported on this platform".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const COMPLETED: &str =
+        include_str!("../../../tests/fixtures/session-foundation/completed-v1.sql");
+    const PENDING: &str = include_str!("../../../tests/fixtures/session-foundation/pending-v1.sql");
+    #[test]
+    fn genuine_v1_migration_preserves_history_receipts_and_rolls_back_midway() {
+        for fixture in [COMPLETED, PENDING] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("history.sqlite3");
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch(fixture).unwrap();
+            let before = read_legacy(&db).unwrap();
+            let receipts = read_receipts(&db).unwrap();
+            drop(db);
+            let store = HistoryStore::open(dir.path()).unwrap();
+            let (after, actual_receipts) = store.load().unwrap();
+            assert_eq!(after.sessions, before.sessions);
+            assert_eq!(actual_receipts, receipts);
+            assert_eq!(after.sequence, before.sequence);
+            let version: u32 = store
+                .connection
+                .pragma_query_value(None, "user_version", |r| r.get(0))
+                .unwrap();
+            assert_eq!(version, 2);
+            for table in ["projection", "events", "effects"] {
+                assert!(
+                    store
+                        .connection
+                        .prepare(&format!("SELECT * FROM {table}"))
+                        .is_err()
+                );
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.sqlite3");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(COMPLETED).unwrap();
+        // CREATE metadata/sessions/turns succeeds before the conflicting fourth table fails.
+        db.execute_batch("CREATE TABLE items (fault TEXT)").unwrap();
+        drop(db);
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(
+            HistoryStore::open(dir.path())
+                .err()
+                .unwrap()
+                .contains("already exists")
+        );
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
 }

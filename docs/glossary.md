@@ -41,10 +41,10 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Engine          | The Rust core that owns all state and drives providers. It has no UI dependency.                           |
 | Contracts       | The types shared by engine and UI: ids, entities, commands, events, snapshots.                             |
 | Command         | A request to change state. Accepting it does not mean its side effects have finished.                      |
-| Event           | A persisted fact produced by a command or by provider output.                                              |
-| Decider         | The pure function that turns current state and a command into events and effects, with no I/O.             |
-| Projection      | The persisted current state of an entity, committed in the same transaction as the events that change it.  |
-| Outbox effect   | A side effect recorded with the events that caused it, run after commit: start a turn, capture a checkpoint. |
+| Event           | A sequenced live observation of an entity change or appended content. Events are not stored (D-27).                                              |
+| Decider         | A pure command-to-change function in the reference architecture; not a separate component in the current engine.             |
+| Projection      | The persisted current state of an entity. The engine stores entity rows and command receipts together (D-27).  |
+| Outbox effect   | A recorded side effect in the reference architecture. Sphyrna does not retain process-bound effect intents (D-27). |
 | Command receipt | A durable record of a command's result, so a retried command is not applied twice.                         |
 | Snapshot        | Current state of a session or of the session list, with the sequence number it is valid at.                  |
 | Fake provider   | A scripted provider used in tests. It replays a fixed sequence of adapter events.                          |

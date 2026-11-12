@@ -98,6 +98,19 @@ export class CodexApp {
     this.result.capabilities = this.browser.capabilities
     await this.browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
   }
+  async selectSession(id) {
+    const row = this.browser.$(
+      id ? `[data-session-row-id="${id}"] [role="button"]` : '[data-session-row-id] [role="button"]'
+    )
+    await row.waitForExist({ timeout: 15000 })
+    await row.click()
+    await this.browser.$('[data-turn-status]').waitForExist({ timeout: 15000 })
+    if (id) assert.equal((await this.identity()).session, id)
+  }
+  async newSession() {
+    await this.browser.$('button=New session').click()
+    await until(async () => !(await this.browser.$('[data-turn-status]').isExisting()), 'new-session view')
+  }
   async setup() {
     await this.browser.$('input[aria-label="Workspace path"]').setValue(this.workspace)
     await this.browser.$('button=Check Codex').click()

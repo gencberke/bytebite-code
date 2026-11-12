@@ -1,5 +1,5 @@
 use sphyrna_codex::{CodexProvider, ExecutableSearch};
-use sphyrna_contracts::{Command, CommandReceipt, ConnectionEvent, DevelopmentContext, Snapshot};
+use sphyrna_contracts::{Command, CommandReceipt, ConnectionEvent, SessionDetail, Snapshot};
 use sphyrna_engine::Engine;
 #[cfg(feature = "acceptance")]
 use sphyrna_provider::ProcessProvider;
@@ -7,18 +7,19 @@ use sphyrna_provider::Provider;
 use std::{
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
 };
 use tauri::{Manager, State, ipc::Channel};
+use tokio::sync::Mutex;
 
 #[derive(Default)]
 struct RendererConnection(Mutex<Option<tauri::async_runtime::JoinHandle<()>>>);
 
 impl Drop for RendererConnection {
     fn drop(&mut self) {
-        if let Some(task) = self.0.get_mut().unwrap().take() {
+        if let Some(task) = self.0.get_mut().take() {
             task.abort();
         }
     }
@@ -26,21 +27,35 @@ impl Drop for RendererConnection {
 
 #[tauri::command]
 async fn dispatch(engine: State<'_, Engine>, command: Command) -> Result<CommandReceipt, String> {
-    Ok(engine.dispatch(command))
+    let engine = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || engine.dispatch(command))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn development_context(engine: State<'_, Engine>) -> DevelopmentContext {
-    engine.context()
+async fn read_session(
+    engine: State<'_, Engine>,
+    session_id: String,
+) -> Result<SessionDetail, String> {
+    let engine = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || engine.detail(&session_id))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn connect(
+async fn connect(
     engine: State<'_, Engine>,
     connection: State<'_, RendererConnection>,
     on_event: Channel<ConnectionEvent>,
-) -> Snapshot {
-    let mut subscription = engine.subscribe();
+) -> Result<Snapshot, String> {
+    // Keep subscription creation and forwarding replacement ordered across async calls.
+    let mut forwarding = connection.0.lock().await;
+    let engine = engine.inner().clone();
+    let mut subscription = tauri::async_runtime::spawn_blocking(move || engine.subscribe())
+        .await
+        .map_err(|e| e.to_string())?;
     let task = tauri::async_runtime::spawn(async move {
         loop {
             match subscription.events.recv().await {
@@ -60,11 +75,10 @@ fn connect(
             }
         }
     });
-    // One renderer is in scope. Reconnect replaces its previous forwarding task.
-    if let Some(previous) = connection.0.lock().unwrap().replace(task) {
+    if let Some(previous) = forwarding.replace(task) {
         previous.abort();
     }
-    subscription.snapshot
+    Ok(subscription.snapshot)
 }
 
 #[tauri::command]
@@ -81,7 +95,7 @@ fn main() {
             default_hook(info);
         }));
     }
-    let workspace: PathBuf = std::env::temp_dir().join("sphyrna-development");
+    let workspace = PathBuf::new();
     #[cfg(not(feature = "acceptance"))]
     let provider: Arc<dyn Provider> =
         Arc::new(CodexProvider::installed(ExecutableSearch::environment()));
@@ -123,7 +137,6 @@ fn main() {
             .unwrap_or(workspace)
     };
     // Test scenario selection and gates are deliberately unavailable to ordinary builds.
-    let _ = std::fs::create_dir_all(&workspace);
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
@@ -157,7 +170,7 @@ fn main() {
         .manage(RendererConnection::default())
         .invoke_handler(tauri::generate_handler![
             dispatch,
-            development_context,
+            read_session,
             connect,
             quit_app
         ]);

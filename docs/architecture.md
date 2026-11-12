@@ -7,48 +7,48 @@ Step 3 and the first Codex Turn are accepted under their specs (D-17 to D-23). T
 ## Current durable-history boundary
 
 `crates/sphyrna-engine/src/history_store.rs` owns pinned rusqlite 0.41.1 with
-bundled SQLite 3.54.1. One connection, serialized by the engine state lock, writes
-schema version 1: saved projection, ordered events, command receipts and
-process-bound effect intents. A command commits all four in one transaction
-before its provider effect or accepted receipt escapes. Provider observations
-commit the saved subset before publication; pure stream updates only publish
-live. Stored event sequences increase across commits/recovery; transient live
-sequences need not survive a process loss. Timestamps use integer milliseconds
-represented exactly across SQLite JSON, Rust and JavaScript.
+bundled SQLite 3.54.1. Schema v2 stores Session summaries, ordered Turn/Item rows,
+Requests, command receipts and a sequence. D-27 removes the stored event log and
+process-bound effect intents. Version 1 migrates from its saved projection in one
+transaction, preserving identities, order, completed bodies and receipts. The
+provider instance is `default`; provider conversation references remain empty.
+
+One engine lock serializes the single SQLite writer. A transition prepares only
+changed entities, commits their saved subset and the receipt, then applies and
+publishes them before dispatching provider effects. Streaming text/output appends
+publish only their fragment and do no SQL after their Item metadata exists.
+Failed writes leave the last committed entities intact, expose the storage error,
+reject new work/answers and release all active runtimes best-effort.
+
+Sessions, runtimes and response permits are keyed by Session; Item/Request native
+references are indexed within their Turn. The canonical workspace is reserved
+while a Turn is active (D-30). Different workspaces may work concurrently. Connect
+returns summaries, draft and storage state at a sequence. A separate detail read
+has its own sequence fence; the same connection carries all later entity updates.
+Accepted Turns snapshot verified provider configuration before runtime scheduling.
+The selected detail indexes Items and notifies only the changed timeline row on
+a fragment; changing selection/resync rebuilds the detail once. The host runs
+dispatch, connect and detail reads on blocking workers rather than
+the window thread. Launch selects the new-session draft; selecting history starts
+no provider work.
 
 The host supplies `app_local_data_dir()/history.sqlite3`; normal builds have no
-test data-path override. The engine takes a nonblocking open-file-description
-lock on byte zero of the database inode for its lifetime, separate from SQLite's
-POSIX lock-byte range. Symlinks and hardlinks share ownership. macOS native
-acceptance proves normal/dead-owner release and both alias cases. Linux uses its
-corresponding OFD API but is not verified; other platforms report unsupported
-ownership rather than silently running without a lock. Do not rename/replace a
-live store externally. SQLite uses DELETE rollback journaling, FULL synchronous
-writes and a 250 ms busy timeout. This establishes application-process crash
-consistency, not an additional hardware power-loss guarantee.
+test data-path override or default development workspace. The engine retains the
+existing inode-based open-file-description ownership lock, DELETE rollback
+journaling, FULL synchronous writes and 250 ms busy timeout. Symlink/hardlink
+ownership and release remain covered by native H4. This establishes application
+process crash consistency, not an additional hardware power-loss guarantee.
 
-This subset is not yet the write path sketched below. There is no decider: a
-command changes the snapshot under the state lock and the changed snapshot is
-committed. The projection is one JSON document for the whole application, and
-each `events` row is a full copy of it; nothing reads `events` or `effects` back
-except the consistency check and retirement. Live updates carry the whole
-Session. D-27 replaces this shape before follow-up messages.
+Unfinished message/reasoning text, command output and change bodies are cleared
+before SQL serialization. Explicit Item completion supplies authoritative content.
+Startup recovery interrupts every active Turn and expires its pending Requests,
+without replay or provider setup. Explicit Quit awaits every owned runtime before
+saving truthful interrupted state. Completed history and receipts remain readable
+with unavailable providers/workspaces. `Engine::new` is an explicit SQLite-memory
+constructor for focused tests; the native host always opens its file store.
 
-The saved projection excludes provider setup/authentication and clears unfinished
-message/reasoning text, command output and change-body fragments before any SQL
-serialization. Explicit Item completion carries full authoritative content.
-Requests retain offered targets/options, selected response and submission evidence;
-neither selection nor socket submission proves the work succeeded.
-
-Startup loads history without provider setup, then atomically interrupts active
-Turns, expires live Requests and retires dead-process effects. Settled receipts
-and IDs remain stable. No effect is replayed. Explicit Quit first awaits existing
-runtime cleanup, then saves interrupted/closed state without completing partial
-content. A SQLite error restores the pre-transition live state, exposes the store
-path/error, rejects new work and shuts down active runtimes best-effort. Corrupt,
-newer or unavailable stores are never replaced by an empty/in-memory fallback.
-`Engine::new` remains an explicit SQLite-memory constructor for focused integration
-fixtures; the native host always opens its file store.
+`specs/session-foundation.md` and `session-foundation-brief.md` own behavior and
+evidence. Follow-up, durable native conversation references and resume remain 1b.
 
 ## What we take from T3 Code
 
@@ -56,7 +56,7 @@ Read at the pinned commit (`reference/README.md`), mainly `packages/contracts/sr
 
 1. **The app owns identity.** Projects, sessions, turns and items have ids we allocate. A provider's ids are stored as references for resuming and correlating, never as identity.
 2. **Sessions are durable, provider runtimes are disposable.** A session survives provider crashes and app restarts, and stays with its provider in the currently planned releases. A provider runtime is opened when a turn needs one and released when idle.
-3. **One write path.** A command is decided into events and effects with no I/O. Events, the projections they change, the command receipt and the outbox effects are committed in one transaction. Effects run only after commit, and their results come back as more events.
+3. **One write path.** Prepare changed entities, commit their saved rows and command receipt in one transaction, then publish and run effects. Provider observations enter that same path. D-27 deliberately omits T3 Code’s stored event log and outbox.
 4. **Serialize per session, parallelize across sessions.** Commands and effects for one session run in order. Different sessions run at the same time.
 5. **Adapters normalize.** Each adapter turns its provider's protocol into one shared event vocabulary of entity updates. A terminal event from the adapter, not a status field, decides that a turn has ended. An interrupt is a request, acknowledged later by that terminal event.
 6. **Capabilities, not names.** The engine asks what a provider instance can do and never checks which driver it is.
@@ -67,21 +67,16 @@ Read at the pinned commit (`reference/README.md`), mainly `packages/contracts/sr
 ## Shape
 
 ```
-        UI (React, in the Tauri web view)
-          |  commands            ^  snapshot, then events after its sequence
-          v                      |
-   +------------------- Tauri shell --------------------+
-   |                 engine (Rust)                      |
-   |  command -> decider -> commit ------> projections  |
-   |                 ^         |  events + receipt      |
-   |                 |         v  + outbox, one txn     |
-   |          ingest events   effect runner             |
-   |                 ^         |                        |
-   +-----------------|---------|------------------------+
-                     |         v
-               provider adapters  ->  child processes (harnesses)
-                                      git (checkpoints)
+UI (React): commands / summary snapshot / detail read / entity updates
+                          |
+                    Thin Tauri host
+                          |
+Engine: prepare changes -> SQLite entity rows + receipt -> publish / effect
+              ^                                             |
+              +--------- normalized provider events <-------+
+                              provider adapters -> child processes
 ```
+
 
 The Tauri shell is a thin host: it forwards commands to the engine and engine events to the web view. The engine can run and be tested without it. Configurable window-close background behavior remains a target (D-11, milestone M2). Explicit Quit follows `specs/durable-history.md` and awaits runtime cleanup before closing.
 
@@ -93,7 +88,7 @@ Start with the fewest that keep the boundaries enforceable. Split further only w
 | ------------------- | ---------------------------------------------------------------------------------------------- | ------------------------ |
 | `sphyrna-contracts` | Ids, entities, commands, events, snapshots. Serializable. Source for generated TypeScript types. | nothing of ours          |
 | `sphyrna-provider`  | The adapter trait, capabilities, the adapter event vocabulary, the fake provider, conformance tests every adapter must pass. | contracts |
-| `sphyrna-engine`    | Decider, commit, projections, outbox and effect runner, session management, checkpointing, SQLite storage. | contracts, provider |
+| `sphyrna-engine`    | Session state, entity transactions, provider effects, recovery and SQLite storage; checkpointing is later work. | contracts, provider |
 | adapter crates      | One per driver, added with each real provider.                                                 | contracts, provider      |
 | `apps/desktop/src-tauri` | The binary: wires adapters into the engine and exposes it to the web view.                | everything above         |
 
@@ -117,7 +112,7 @@ Each is a proposal the owner can reverse.
 - **No network protocol.** Commands go over Tauri's command bridge and events over its event channel. We keep the snapshot-plus-sequence subscription, because it is what lets the UI recover from a reload without a special case.
 - **No clients, environments or wire versions.** One UI, one machine, always the same build as the engine.
 - **Flat before deep.** T3 Code models `Thread > Run > RunAttempt > ExecutionNode` tree. The skeleton models Session > Turn > Item. Attempts arrive with retry and steering. Subagents (O13) and delegated tasks (O14) are kept, so the session tree (a child session with its parent) arrives in milestone M2 (D-16).
-- **Whole-entity events.** Like T3 Code, an event carries the updated entity rather than a field-level delta. Simple to apply in Rust and in the UI.
+- **Entity updates and content fragments.** Metadata/completion updates carry one entity; text and command-output updates carry only appended fragments. No live event carries a whole Session.
 
 ## Orchestration across sessions
 
@@ -132,7 +127,7 @@ T3 Code has three separate mechanisms. Switching providers inside a session is d
 For the owner, before or during the step that needs them:
 
 1. **Turn or Run — resolved.** Sphyrna uses Turn for a user-to-agent cycle (D-12).
-2. **Event log retention — bounded decision.** No automatic history/event pruning in the first durable-history subset (D-24). Longer-term policy remains later work based on measurements; event retention and session history are separate concerns.
+2. **Event log — resolved for this boundary.** D-27 removes the stored log and effect intents. Saved history and command receipts are never pruned automatically; a log returns only when a capability needs to read it.
 3. **Streaming text — resolved for the first subset.** Completed messages only (D-24), with durable Turn/Request metadata and truthful interrupted recovery. Unfinished text remains live-only. T3 Code’s different throttled persistence is recorded in the inventory.
 4. **Provider implementation order and protocols — partially resolved.** Codex comes first over app-server stdio (D-21), with file writing and approvals (D-22), using workspace-write/on-request (D-23). Its bounded behavior is agreed in `specs/first-codex-turn.md`; 0.167.0 runtime compatibility is verified on macOS arm64 (`first-codex-brief.md`); other versions/OSes are unverified. Claude's protocol is still open; both providers remain required in the first release (D-9).
 5. **Projects without Git.** Sessions can run in non-Git folders without checkpoints, checkpoint-based turn diffs or revert. Checkpoint tracking starts when the folder becomes a Git repository; detection and the initial baseline require a spec.

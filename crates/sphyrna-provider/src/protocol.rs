@@ -25,6 +25,10 @@ pub enum ProviderEvent {
         item_kind: ItemKind,
         text: String,
     },
+    OutputDelta {
+        reference: String,
+        text: String,
+    },
     ItemUpdated {
         #[serde(default)]
         completed: bool,

@@ -1,12 +1,10 @@
 mod history_store;
 mod provider_ingest;
-use history_store::{HistoryStore, SavedHistory};
+mod session_state;
 mod setup;
-use sphyrna_contracts::{
-    ApprovalRequest, Command, CommandReceipt, DevelopmentContext, EngineEvent, Item, ItemKind,
-    ModelSelection, RequestStatus, Session, SetupState, Snapshot, StorageState, Turn, TurnStatus,
-    WorkStatus,
-};
+use history_store::HistoryStore;
+use session_state::SessionState;
+use sphyrna_contracts::*;
 use sphyrna_provider::{
     Provider, ProviderControl, ResponsePermit, StartRequest,
     protocol::{Outcome, ProviderEvent},
@@ -24,44 +22,122 @@ use tokio::{
 use uuid::Uuid;
 
 const SUBSCRIPTION_CAPACITY: usize = 256;
-
 pub struct Subscription {
     pub snapshot: Snapshot,
     pub events: broadcast::Receiver<EngineEvent>,
 }
 
+/// Explicit diagnostics for integration tests; never used by the live connection.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct HistorySnapshot {
+    pub sequence: u32,
+    pub sessions: Vec<Session>,
+    pub setup: Option<SetupState>,
+    pub storage: Option<StorageState>,
+}
 struct Runtime {
     controls: mpsc::UnboundedSender<ProviderControl>,
     task: Option<JoinHandle<()>>,
 }
-
 impl Drop for Runtime {
     fn drop(&mut self) {
         let _ = self.controls.send(ProviderControl::Shutdown);
     }
 }
-
 struct State {
     store: Option<HistoryStore>,
-    snapshot: Snapshot,
+    sequence: u32,
+    sessions: HashMap<String, SessionState>,
+    order: Vec<String>,
+    active_workspaces: HashMap<String, String>,
+    setup: Option<SetupState>,
+    storage: Option<StorageState>,
     receipts: HashMap<String, CommandReceipt>,
-    runtimes: Vec<Runtime>,
+    runtimes: HashMap<String, Runtime>,
     closing: bool,
     setup_generation: u64,
     setup_job: Option<JoinHandle<()>>,
-    response_permits: HashMap<String, ResponsePermit>,
+    response_permits: HashMap<String, HashMap<String, ResponsePermit>>,
 }
-
+impl State {
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            sequence: self.sequence,
+            sessions: self
+                .order
+                .iter()
+                .map(|id| self.sessions[id].summary.clone())
+                .collect(),
+            setup: self.setup.clone(),
+            storage: self.storage.clone(),
+        }
+    }
+    fn apply(&mut self, update: &EntityUpdate) {
+        match update {
+            EntityUpdate::SessionChanged { session } => {
+                if let Some(state) = self.sessions.get_mut(&session.id) {
+                    state.summary = session.clone();
+                    state.detail.last_activity_at_ms = session.last_activity_at_ms;
+                } else {
+                    self.order.insert(0, session.id.clone());
+                    self.sessions
+                        .insert(session.id.clone(), SessionState::new(session.clone()));
+                }
+            }
+            EntityUpdate::TurnChanged { session_id, turn } => {
+                let session = self.sessions.get_mut(session_id).unwrap();
+                if turn.status.is_active() {
+                    self.active_workspaces
+                        .insert(session.detail.workspace.clone(), session_id.clone());
+                } else if self.active_workspaces.get(&session.detail.workspace) == Some(session_id)
+                {
+                    self.active_workspaces.remove(&session.detail.workspace);
+                }
+                session.turn(turn.clone());
+            }
+            EntityUpdate::ItemChanged { session_id, item } => self
+                .sessions
+                .get_mut(session_id)
+                .unwrap()
+                .item(item.clone()),
+            EntityUpdate::RequestChanged {
+                session_id,
+                request,
+            } => self
+                .sessions
+                .get_mut(session_id)
+                .unwrap()
+                .request(request.clone()),
+            EntityUpdate::ContentAppended {
+                session_id,
+                item_id,
+                field,
+                fragment,
+            } => {
+                let s = self.sessions.get_mut(session_id).unwrap();
+                let item = &mut s.detail.items[s.items[item_id]];
+                match field {
+                    ContentField::Text => item.text.push_str(fragment),
+                    ContentField::Output => {
+                        if let Some(work) = &mut item.work {
+                            work.output.push_str(fragment);
+                        }
+                    }
+                }
+            }
+            EntityUpdate::DraftChanged { setup } => self.setup = setup.clone(),
+            EntityUpdate::StorageChanged { storage } => self.storage = Some(storage.clone()),
+        }
+    }
+}
 struct Inner {
     state: Mutex<State>,
     updates: broadcast::Sender<EngineEvent>,
     provider: Arc<dyn Provider>,
-    context: DevelopmentContext,
+    fixture_workspace: PathBuf,
 }
-
 #[derive(Clone)]
 pub struct Engine(Arc<Inner>);
-
 fn id() -> String {
     Uuid::new_v4().to_string()
 }
@@ -73,11 +149,9 @@ fn now() -> f64 {
 }
 
 impl Engine {
-    /// Explicit SQLite-memory engine for focused integration tests. Native hosts use open.
     pub fn new(workspace: PathBuf, provider: Arc<dyn Provider>) -> Self {
         Self::initialize(workspace, provider, HistoryStore::memory(), None)
     }
-
     pub fn open(workspace: PathBuf, provider: Arc<dyn Provider>, directory: PathBuf) -> Self {
         let path = directory
             .join("history.sqlite3")
@@ -90,7 +164,6 @@ impl Engine {
             Some(path),
         )
     }
-
     pub fn unavailable(
         workspace: PathBuf,
         provider: Arc<dyn Provider>,
@@ -99,189 +172,170 @@ impl Engine {
     ) -> Self {
         Self::initialize(workspace, provider, Err(error), Some(path))
     }
-
     fn initialize(
         workspace: PathBuf,
         provider: Arc<dyn Provider>,
         store: Result<HistoryStore, String>,
         path: Option<String>,
     ) -> Self {
-        let (updates, _) = broadcast::channel(SUBSCRIPTION_CAPACITY);
         let descriptor = provider.descriptor();
         let setup = descriptor.requires_setup.then(|| SetupState {
             workspace: workspace.to_string_lossy().into(),
-            provider: descriptor.name.clone(),
+            provider: descriptor.name,
             checking: false,
             availability: None,
             selection: None,
             error: None,
-            runtime_mode: descriptor.runtime_mode.clone(),
+            runtime_mode: descriptor.runtime_mode,
         });
-        let mut snapshot = Snapshot {
+        let (updates, _) = broadcast::channel(SUBSCRIPTION_CAPACITY);
+        let mut state = State {
+            store: None,
             sequence: 0,
-            sessions: vec![],
+            sessions: HashMap::new(),
+            order: vec![],
+            active_workspaces: HashMap::new(),
             setup,
             storage: path.as_ref().map(|p| StorageState {
                 path: p.clone(),
                 error: None,
             }),
+            receipts: HashMap::new(),
+            runtimes: HashMap::new(),
+            closing: false,
+            setup_generation: 0,
+            setup_job: None,
+            response_permits: HashMap::new(),
         };
-        let mut receipts = HashMap::new();
-        let store = store.and_then(|mut store| {
-            let (saved, loaded_receipts) = store.load()?;
-            if let Some(saved) = saved { snapshot.sequence = saved.sequence; snapshot.sessions = saved.sessions; }
-            receipts = loaded_receipts;
-            if recover(&mut snapshot, "Application lost its live connection. This Turn was interrupted; unfinished content was not saved.") {
-                snapshot.sequence = snapshot.sequence.checked_add(1).ok_or("History sequence exhausted")?;
-                store.commit(&SavedHistory::capture(&snapshot), "recovery", None, None, true)?;
-            } else { store.retire_dead_effects()?; }
-            if let Some(storage) = &mut snapshot.storage { storage.path = store.path.to_string_lossy().into_owned(); }
+        let loaded = store.and_then(|mut store| {
+            let (saved,receipts) = store.load()?;
+            state.sequence = saved.sequence;
+            state.receipts = receipts;
+            for session in saved.sessions { state.order.push(session.id.clone()); state.sessions.insert(session.id.clone(),SessionState::loaded(session)); }
+            let changes = recovery(&state, "Application lost its live connection. This Turn was interrupted; unfinished content was not saved.");
+            if !changes.is_empty() {
+                state.sequence = state.sequence.checked_add(changes.len() as u32).ok_or("History sequence exhausted")?;
+                store.commit(state.sequence, &changes, None)?;
+                for change in &changes { state.apply(change); }
+            }
+            if let Some(storage) = &mut state.storage { storage.path = store.path.to_string_lossy().into_owned(); }
             Ok(store)
         });
-        let store = match store {
-            Ok(store) => Some(store),
+        match loaded {
+            Ok(store) => state.store = Some(store),
             Err(error) => {
-                snapshot.storage = Some(StorageState {
-                    path: path.clone().unwrap_or_else(|| ":memory:".into()),
+                state.storage = Some(StorageState {
+                    path: path.unwrap_or_else(|| ":memory:".into()),
                     error: Some(error),
-                });
-                None
+                })
             }
-        };
+        }
         Self(Arc::new(Inner {
-            state: Mutex::new(State {
-                store,
-                snapshot,
-                receipts,
-                runtimes: vec![],
-                closing: false,
-                setup_generation: 0,
-                setup_job: None,
-                response_permits: HashMap::new(),
-            }),
+            state: Mutex::new(state),
             updates,
             provider,
-            context: DevelopmentContext {
-                workspace: workspace.to_string_lossy().into(),
-                provider: descriptor.name,
-                model: "Fake model".into(),
-                in_memory: path.is_none(),
-                setup_required: descriptor.requires_setup,
-            },
+            fixture_workspace: workspace,
         }))
     }
-
-    pub fn context(&self) -> DevelopmentContext {
-        let mut context = self.0.context.clone();
-        let state = self.0.state.lock().unwrap();
-        if let Some(session) = state.snapshot.sessions.first() {
-            context.workspace = session.workspace.clone();
-            context.provider = session.provider.clone();
-            context.model = session.turns[0].model_selection.model.clone();
-        } else if let Some(setup) = &state.snapshot.setup {
-            context.workspace = setup.workspace.clone();
-            context.provider = setup.provider.clone();
-            context.model = setup
-                .selection
-                .as_ref()
-                .map(|s| s.model.clone())
-                .unwrap_or_default();
+    pub fn snapshot(&self) -> HistorySnapshot {
+        let s = self.0.state.lock().unwrap();
+        HistorySnapshot {
+            sequence: s.sequence,
+            sessions: s
+                .order
+                .iter()
+                .map(|id| s.sessions[id].detail.clone())
+                .collect(),
+            setup: s.setup.clone(),
+            storage: s.storage.clone(),
         }
-        context
     }
-    pub fn snapshot(&self) -> Snapshot {
-        self.0.state.lock().unwrap().snapshot.clone()
+    pub fn detail(&self, session_id: &str) -> Result<SessionDetail, String> {
+        let s = self.0.state.lock().unwrap();
+        Ok(SessionDetail {
+            sequence: s.sequence,
+            session: s
+                .sessions
+                .get(session_id)
+                .ok_or("Session not found")?
+                .detail
+                .clone(),
+        })
     }
-
     pub fn subscribe(&self) -> Subscription {
-        // Publishing and subscribing use the same lock. No gap between snapshot and receiver.
         let state = self.0.state.lock().unwrap();
         Subscription {
-            snapshot: state.snapshot.clone(),
+            snapshot: state.snapshot(),
             events: self.0.updates.subscribe(),
         }
     }
-
-    fn publish(&self, state: &mut State) {
-        state.snapshot.sequence = state
-            .snapshot
-            .sequence
-            .checked_add(1)
-            .expect("in-memory event sequence exhausted");
-        self.emit(state);
-    }
-
-    fn emit(&self, state: &State) {
-        let _ = self.0.updates.send(EngineEvent {
-            storage: state.snapshot.storage.clone(),
-            sequence: state.snapshot.sequence,
-            session: state.snapshot.sessions.first().cloned(),
-            setup: state.snapshot.setup.clone(),
-        });
-    }
-
     fn storage_failed(state: &State) -> bool {
-        state
-            .snapshot
-            .storage
-            .as_ref()
-            .is_some_and(|s| s.error.is_some())
+        state.storage.as_ref().is_some_and(|s| s.error.is_some())
     }
-
-    fn transition(
-        &self,
-        state: &mut State,
-        before: Snapshot,
-        kind: &str,
-        receipt: Option<&CommandReceipt>,
-        effect: Option<&Command>,
-        retire: bool,
-    ) -> bool {
-        state.snapshot.sequence = before
+    fn publish(&self, state: &mut State, update: EntityUpdate) {
+        state.sequence = state
             .sequence
             .checked_add(1)
             .expect("History sequence exhausted");
-        let saved = SavedHistory::capture(&state.snapshot);
-        if receipt.is_some() || retire || saved.sessions != SavedHistory::capture(&before).sessions
-        {
+        state.apply(&update);
+        let _ = self.0.updates.send(EngineEvent {
+            sequence: state.sequence,
+            update,
+        });
+    }
+    /// Prepare changed entities, commit the saved subset, then expose live changes.
+    /// A failed commit has no memory rollback to perform and emits no unsaved success.
+    fn transition(
+        &self,
+        state: &mut State,
+        changes: Vec<EntityUpdate>,
+        receipt: Option<&CommandReceipt>,
+        durable: bool,
+    ) -> bool {
+        if durable || receipt.is_some() {
+            let sequence = state
+                .sequence
+                .checked_add(changes.len() as u32)
+                .expect("History sequence exhausted");
             let result = state
                 .store
                 .as_mut()
-                .ok_or_else(|| "History is unavailable".to_string())
-                .and_then(|store| store.commit(&saved, kind, receipt, effect, retire));
+                .ok_or("History is unavailable".to_string())
+                .and_then(|s| s.commit(sequence, &changes, receipt));
             if let Err(error) = result {
-                state.snapshot = before;
-                state.snapshot.sequence += 1;
-                let storage = state.snapshot.storage.get_or_insert(StorageState {
-                    path: ":memory:".into(),
-                    error: None,
-                });
-                storage.error = Some(format!("History write failed: {error}"));
-                for permit in state.response_permits.values() {
-                    permit.revoke();
+                let storage = StorageState {
+                    path: state
+                        .storage
+                        .as_ref()
+                        .map(|s| s.path.clone())
+                        .unwrap_or_else(|| ":memory:".into()),
+                    error: Some(format!("History write failed: {error}")),
+                };
+                for permits in state.response_permits.values() {
+                    for permit in permits.values() {
+                        permit.revoke();
+                    }
                 }
-                for runtime in &state.runtimes {
+                for runtime in state.runtimes.values() {
                     let _ = runtime.controls.send(ProviderControl::Shutdown);
                 }
                 if let Some(job) = state.setup_job.take() {
                     job.abort();
                 }
-                self.emit(state);
+                self.publish(state, EntityUpdate::StorageChanged { storage });
                 return false;
             }
         }
-        self.emit(state);
+        for change in changes {
+            self.publish(state, change);
+        }
         true
     }
-
     pub fn dispatch(&self, command: Command) -> CommandReceipt {
         let mut state = self.0.state.lock().unwrap();
         if let Some(receipt) = state.receipts.get(command.id()) {
             return receipt.clone();
         }
-        let before = state.snapshot.clone();
-        let durable_command = command.clone();
-        let mut effect = None;
         let mut receipt = CommandReceipt {
             command_id: command.id().into(),
             accepted: false,
@@ -293,6 +347,8 @@ impl Engine {
             receipt.error = Some("History is unavailable; no command was accepted".into());
             return receipt;
         }
+        let mut changes = vec![];
+        let mut effect = None;
         if state.closing {
             receipt.error = Some("Application is shutting down".into());
         } else {
@@ -303,7 +359,14 @@ impl Engine {
                     effort,
                     ..
                 } => {
-                    effect = self.configure(&mut state, &mut receipt, workspace, model, effort);
+                    effect = self.configure(
+                        &mut state,
+                        &mut receipt,
+                        &mut changes,
+                        workspace,
+                        model,
+                        effort,
+                    );
                 }
                 Command::AnswerRequest {
                     session_id,
@@ -311,102 +374,115 @@ impl Engine {
                     option_id,
                     ..
                 } => {
-                    effect =
-                        self.answer(&mut state, &mut receipt, session_id, request_id, option_id);
+                    effect = self.answer(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        session_id,
+                        request_id,
+                        option_id,
+                    );
                 }
-                Command::SubmitFirstMessage { text, .. } => {
+                Command::StartSession { text, .. } => {
+                    let workspace = state
+                        .setup
+                        .as_ref()
+                        .map(|s| PathBuf::from(&s.workspace))
+                        .unwrap_or_else(|| self.0.fixture_workspace.clone());
                     if text.trim().is_empty() {
                         receipt.error = Some("Enter a message".into());
-                    } else if !state.snapshot.sessions.is_empty() {
-                        receipt.error =
-                            Some("Only the first message is supported in this slice".into());
-                    } else if state.snapshot.setup.as_ref().is_some_and(|s| {
+                    } else if state.setup.as_ref().is_some_and(|s| {
                         s.checking
                             || s.availability.is_none()
                             || s.selection.is_none()
                             || s.error.is_some()
                     }) {
-                        receipt.error = Some(format!(
-                            "Complete {} setup before sending a message",
-                            self.0.context.provider
-                        ));
-                    } else if !PathBuf::from(
-                        state
-                            .snapshot
-                            .setup
-                            .as_ref()
-                            .map(|s| s.workspace.as_str())
-                            .unwrap_or(&self.0.context.workspace),
-                    )
-                    .is_dir()
-                    {
-                        receipt.error = Some("Development workspace is not a directory".into());
+                        receipt.error =
+                            Some("Complete provider setup before sending a message".into());
+                    } else if !workspace.is_dir() {
+                        receipt.error = Some("Choose an existing workspace directory".into());
                     } else {
-                        let workspace = state
-                            .snapshot
-                            .setup
-                            .as_ref()
-                            .map(|s| s.workspace.clone())
-                            .unwrap_or_else(|| self.0.context.workspace.clone());
-                        let selection = state
-                            .snapshot
-                            .setup
-                            .as_ref()
-                            .and_then(|s| s.selection.clone())
-                            .unwrap_or_else(|| ModelSelection {
-                                provider: self.0.context.provider.clone(),
-                                model: self.0.context.model.clone(),
-                                effort: None,
-                            });
-                        let runtime_mode = state
-                            .snapshot
-                            .setup
-                            .as_ref()
-                            .map(|s| s.runtime_mode.clone())
-                            .unwrap_or_else(|| self.0.provider.descriptor().runtime_mode);
-                        let session_id = id();
-                        let turn_id = id();
-                        let timestamp = now();
-                        let session = Session {
-                            id: session_id.clone(),
-                            title: text.chars().take(64).collect(),
-                            workspace: workspace.clone(),
-                            provider: self.0.context.provider.clone(),
-                            turns: vec![Turn {
+                        let workspace = std::fs::canonicalize(workspace)
+                            .unwrap()
+                            .to_string_lossy()
+                            .into_owned();
+                        if state.active_workspaces.contains_key(&workspace) {
+                            receipt.error =
+                                Some(format!("A Turn is already active in {workspace}"));
+                        } else {
+                            let descriptor = self.0.provider.descriptor();
+                            let selection = state
+                                .setup
+                                .as_ref()
+                                .and_then(|s| s.selection.clone())
+                                .unwrap_or(ModelSelection {
+                                    provider: descriptor.name.clone(),
+                                    model: "Scripted peer".into(),
+                                    effort: None,
+                                });
+                            let session_id = id();
+                            let turn_id = id();
+                            let timestamp = now();
+                            let summary = SessionSummary {
+                                id: session_id.clone(),
+                                title: text.chars().take(64).collect(),
+                                workspace: workspace.clone(),
+                                provider: descriptor.name,
+                                provider_instance: "default".into(),
+                                provider_conversation_reference: None,
+                                created_at_ms: timestamp,
+                                last_activity_at_ms: timestamp,
+                                latest_turn_status: TurnStatus::Working,
+                                latest_model_selection: selection.clone(),
+                                pending_requests: 0,
+                            };
+                            let turn = Turn {
                                 id: turn_id.clone(),
                                 session_id: session_id.clone(),
+                                position: 0,
                                 model_selection: selection.clone(),
-                                runtime_mode,
+                                runtime_mode: descriptor.runtime_mode,
                                 status: TurnStatus::Working,
                                 error: None,
                                 started_at_ms: timestamp,
                                 settled_at_ms: None,
-                            }],
-                            items: vec![Item {
-                                completed: true,
+                            };
+                            let item = Item {
                                 id: id(),
                                 session_id: session_id.clone(),
                                 turn_id: turn_id.clone(),
+                                position: 0,
+                                completed: true,
                                 kind: ItemKind::UserMessage,
                                 text: text.clone(),
                                 created_at_ms: timestamp,
                                 provider_reference: None,
                                 work: None,
-                            }],
-                            requests: vec![],
-                        };
-                        state.snapshot.sessions.push(session);
-                        receipt.accepted = true;
-                        receipt.session_id = Some(session_id);
-                        receipt.turn_id = Some(turn_id.clone());
-                        effect = Some(Effect::Start {
-                            turn_id,
-                            request: StartRequest {
-                                workspace: PathBuf::from(workspace),
-                                text,
-                                model_selection: selection,
-                            },
-                        });
+                            };
+                            changes.extend([
+                                EntityUpdate::SessionChanged { session: summary },
+                                EntityUpdate::TurnChanged {
+                                    session_id: session_id.clone(),
+                                    turn,
+                                },
+                                EntityUpdate::ItemChanged {
+                                    session_id: session_id.clone(),
+                                    item,
+                                },
+                            ]);
+                            receipt.accepted = true;
+                            receipt.session_id = Some(session_id.clone());
+                            receipt.turn_id = Some(turn_id.clone());
+                            effect = Some(Effect::Start {
+                                session_id,
+                                turn_id,
+                                request: StartRequest {
+                                    workspace: PathBuf::from(workspace),
+                                    text,
+                                    model_selection: selection,
+                                },
+                            });
+                        }
                     }
                 }
                 Command::Interrupt {
@@ -414,28 +490,30 @@ impl Engine {
                     turn_id,
                     ..
                 } => {
-                    if let Some(session) = state
-                        .snapshot
-                        .sessions
-                        .first_mut()
-                        .filter(|s| s.id == session_id)
-                    {
-                        if let Some(turn) = session.turns.first_mut().filter(|t| t.id == turn_id) {
+                    if let Some(session) = state.sessions.get(&session_id) {
+                        if let Some(index) = session.turns.get(&turn_id) {
+                            let mut turn = session.detail.turns[*index].clone();
                             receipt.accepted = true;
-                            receipt.session_id = Some(session_id);
-                            receipt.turn_id = Some(turn_id);
+                            receipt.session_id = Some(session_id.clone());
+                            receipt.turn_id = Some(turn_id.clone());
                             if turn.status == TurnStatus::Working {
                                 turn.status = TurnStatus::Stopping;
-                                for request in &mut session.requests {
-                                    if request.status == RequestStatus::Pending {
-                                        request.status = RequestStatus::Cancelled;
-                                        request.uncertain = request.selected_option.is_some();
-                                    }
-                                }
-                                for permit in state.response_permits.values() {
-                                    permit.revoke();
-                                }
-                                effect = Some(Effect::Interrupt);
+                                changes.push(EntityUpdate::TurnChanged {
+                                    session_id: session_id.clone(),
+                                    turn,
+                                });
+                                close_requests(
+                                    session,
+                                    &turn_id,
+                                    RequestStatus::Cancelled,
+                                    &mut changes,
+                                );
+                                let mut summary = session.summary.clone();
+                                summary.latest_turn_status = TurnStatus::Stopping;
+                                summary.pending_requests = 0;
+                                summary.last_activity_at_ms = now();
+                                changes.push(EntityUpdate::SessionChanged { session: summary });
+                                effect = Some(Effect::Interrupt { session_id });
                             }
                         } else {
                             receipt.error = Some("Turn not found".into());
@@ -446,14 +524,7 @@ impl Engine {
                 }
             }
         }
-        if !self.transition(
-            &mut state,
-            before,
-            "command",
-            Some(&receipt),
-            effect.as_ref().map(|_| &durable_command),
-            false,
-        ) {
+        if !self.transition(&mut state, changes, Some(&receipt), true) {
             receipt.accepted = false;
             receipt.session_id = None;
             receipt.turn_id = None;
@@ -468,7 +539,6 @@ impl Engine {
         }
         receipt
     }
-
     fn execute(&self, state: &mut State, effect: Effect) {
         match effect {
             Effect::Inspect {
@@ -477,36 +547,54 @@ impl Engine {
                 model,
                 effort,
             } => self.inspect(state, generation, workspace, model, effort),
-            Effect::Start { turn_id, request } => {
+            Effect::Start {
+                session_id,
+                turn_id,
+                request,
+            } => {
                 let (controls, control_rx) = mpsc::unbounded_channel();
                 let engine = Arc::downgrade(&self.0);
-                let provider = self.0.provider.clone();
+                let provider = self.0.provider.for_turn();
+                let target = session_id.clone();
                 let task = tokio::spawn(async move {
-                    Self::run_provider(engine, provider, turn_id, request, control_rx).await;
+                    Self::run_provider(engine, provider, target, turn_id, request, control_rx)
+                        .await;
                 });
-                state.runtimes.push(Runtime {
-                    controls,
-                    task: Some(task),
-                });
+                state.runtimes.insert(
+                    session_id,
+                    Runtime {
+                        controls,
+                        task: Some(task),
+                    },
+                );
             }
-            Effect::Interrupt => {
-                if let Some(runtime) = state.runtimes.last() {
+            Effect::Interrupt { session_id } => {
+                revoke(state, &session_id);
+                if let Some(runtime) = state.runtimes.get(&session_id) {
                     let _ = runtime.controls.send(ProviderControl::Interrupt);
                 }
             }
-            Effect::Answer { control } => {
-                if let Some(runtime) = state.runtimes.last() {
+            Effect::Answer {
+                session_id,
+                request_id,
+                control,
+                permit,
+            } => {
+                state
+                    .response_permits
+                    .entry(session_id.clone())
+                    .or_default()
+                    .insert(request_id, permit);
+                if let Some(runtime) = state.runtimes.get(&session_id) {
                     let _ = runtime.controls.send(control);
                 }
-                // A closed path is settled by the provider terminal or startup recovery;
-                // selection alone is never evidence that the answer reached the peer.
             }
         }
     }
-
     async fn run_provider(
         engine: Weak<Inner>,
         provider: Arc<dyn Provider>,
+        session_id: String,
         turn_id: String,
         request: StartRequest,
         controls: mpsc::UnboundedReceiver<ProviderControl>,
@@ -515,7 +603,7 @@ impl Engine {
         let provider = provider.run(request, controls, sender);
         let ingest = |event| {
             if let Some(inner) = engine.upgrade() {
-                Self(inner).ingest(&turn_id, event);
+                Self(inner).ingest(&session_id, &turn_id, event);
             }
         };
         tokio::pin!(provider);
@@ -550,15 +638,22 @@ impl Engine {
                 });
             }
         }
+        if let Some(inner) = engine.upgrade() {
+            let mut state = inner.state.lock().unwrap();
+            if !state.closing {
+                state.runtimes.remove(&session_id);
+            }
+        }
     }
 
-    /// Explicit host shutdown is awaited before exiting the application.
     pub async fn shutdown(&self) {
         let (runtimes, setup_job) = {
             let mut state = self.0.state.lock().unwrap();
             state.closing = true;
-            for permit in state.response_permits.values() {
-                permit.revoke();
+            for permits in state.response_permits.values() {
+                for permit in permits.values() {
+                    permit.revoke();
+                }
             }
             let setup_job = state.setup_job.take();
             if let Some(job) = &setup_job {
@@ -566,31 +661,29 @@ impl Engine {
             }
             (std::mem::take(&mut state.runtimes), setup_job)
         };
-        // The host can exit after this returns; the cancelled setup must already
-        // have dropped its owned runtime, rather than waiting for another poll.
         if let Some(job) = setup_job {
             let _ = job.await;
         }
-        for runtime in &runtimes {
+        for runtime in runtimes.values() {
             let _ = runtime.controls.send(ProviderControl::Shutdown);
         }
-        for mut runtime in runtimes {
+        for mut runtime in runtimes.into_values() {
             if let Some(task) = runtime.task.take() {
                 let _ = task.await;
             }
         }
         let mut state = self.0.state.lock().unwrap();
         if !Self::storage_failed(&state) {
-            let before = state.snapshot.clone();
-            recover(
-                &mut state.snapshot,
+            let changes = recovery(
+                &state,
                 "Application closed during this Turn. Unfinished content was not saved; work outcome is unconfirmed.",
             );
-            self.transition(&mut state, before, "shutdown", None, None, true);
+            if !changes.is_empty() {
+                self.transition(&mut state, changes, None, true);
+            }
         }
     }
 }
-
 enum Effect {
     Inspect {
         generation: u64,
@@ -599,48 +692,93 @@ enum Effect {
         effort: Option<String>,
     },
     Start {
+        session_id: String,
         turn_id: String,
         request: StartRequest,
     },
-    Interrupt,
+    Interrupt {
+        session_id: String,
+    },
     Answer {
+        session_id: String,
+        request_id: String,
         control: ProviderControl,
+        permit: ResponsePermit,
     },
 }
-
-fn recover(snapshot: &mut Snapshot, notice: &str) -> bool {
-    let mut changed = false;
-    for session in &mut snapshot.sessions {
-        for turn in &mut session.turns {
+fn revoke(state: &mut State, session_id: &str) {
+    if let Some(permits) = state.response_permits.remove(session_id) {
+        for permit in permits.values() {
+            permit.revoke();
+        }
+    }
+}
+fn close_requests(
+    session: &SessionState,
+    turn_id: &str,
+    status: RequestStatus,
+    changes: &mut Vec<EntityUpdate>,
+) {
+    for index in session.pending_requests.get(turn_id).into_iter().flatten() {
+        let request = &session.detail.requests[*index];
+        if request.turn_id == turn_id && request.status == RequestStatus::Pending {
+            let mut request = request.clone();
+            request.status = status;
+            request.uncertain = request.selected_option.is_some();
+            changes.push(EntityUpdate::RequestChanged {
+                session_id: session.summary.id.clone(),
+                request,
+            });
+        }
+    }
+}
+fn recovery(state: &State, notice: &str) -> Vec<EntityUpdate> {
+    let mut changes = vec![];
+    for session in state.sessions.values() {
+        let mut changed = false;
+        for turn in &session.detail.turns {
             if turn.status.is_active() {
+                let mut turn = turn.clone();
                 turn.status = TurnStatus::Interrupted;
                 turn.error = Some(notice.into());
                 turn.settled_at_ms = Some(now());
+                close_requests(session, &turn.id, RequestStatus::Expired, &mut changes);
+                changes.push(EntityUpdate::TurnChanged {
+                    session_id: session.summary.id.clone(),
+                    turn,
+                });
                 changed = true;
             }
         }
-        for request in &mut session.requests {
-            if request.status == RequestStatus::Pending {
-                request.status = RequestStatus::Expired;
-                request.uncertain = request.selected_option.is_some();
-                changed = true;
-            }
-        }
-        for item in &mut session.items {
+        for item in &session.detail.items {
             if !item.completed {
+                let mut item = item.clone();
                 item.text.clear();
                 if let Some(work) = &mut item.work {
-                    if work.status != WorkStatus::Unconfirmed {
-                        changed = true;
-                    }
                     work.status = WorkStatus::Unconfirmed;
                     work.output.clear();
                     for change in &mut work.changes {
                         change.diff.clear();
                     }
                 }
+                if item != session.detail.items[session.items[&item.id]] {
+                    changes.push(EntityUpdate::ItemChanged {
+                        session_id: session.summary.id.clone(),
+                        item,
+                    });
+                }
             }
         }
+        if changed {
+            let mut summary = session.summary.clone();
+            summary.latest_turn_status = TurnStatus::Interrupted;
+            summary.pending_requests = 0;
+            summary.last_activity_at_ms = now();
+            changes.push(EntityUpdate::SessionChanged { session: summary });
+        }
     }
-    changed
+    changes
 }
+
+#[cfg(test)]
+mod foundation_cost;

@@ -3,7 +3,7 @@ import { AppShell } from '@/components/app-shell/app-shell'
 import { Composer } from '@/components/composer/composer'
 import { SessionRow } from '@/components/session-list/session-row'
 import { SessionSection } from '@/components/session-list/session-list-groups'
-import { TimelineItem } from './timeline-item'
+import { SessionItem } from './session-item'
 import { ProviderSetup } from '@/components/new-session/provider-setup'
 import { providerSetup } from './setup-mapping'
 import { ApprovalCard } from '@/components/session-requests/approval-card'
@@ -15,16 +15,18 @@ import { UserMessage } from '@/components/session-timeline/user-message'
 import { SessionView } from '@/components/session-view/session-view'
 import { StatusBar } from '@/components/status-bar/status-bar'
 import { Button } from '@/components/ui/button'
-import type { DevelopmentContext, Snapshot } from '@/generated/contracts'
+import type { SessionDetail, Snapshot } from '@/generated/contracts'
 import { useShortcuts } from '@/lib/use-shortcuts'
 import { composerTurn } from './composer-mapping'
-import { connectEngine, developmentContext, dispatch, quitApp, chooseWorkspace } from './engine-connection'
+import { connectEngine, dispatch, quitApp, chooseWorkspace } from './engine-connection'
 import { sessionRow } from './session-list-mapping'
 import { turnBar, userMessage } from './timeline-mapping'
 
 export function SessionScreen() {
   const [snapshot, setSnapshot] = useState<Snapshot>()
-  const [context, setContext] = useState<DevelopmentContext>()
+  const [detail, setDetail] = useState<SessionDetail>()
+  const [selected, setSelected] = useState<string>()
+  const connection = useRef<ReturnType<typeof connectEngine>>(null)
   const [error, setError] = useState<string>()
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
@@ -38,16 +40,19 @@ export function SessionScreen() {
   }, [setup?.workspace])
   const [now, setNow] = useState(Date.now)
   const submitting = useRef(false)
-  const session = snapshot?.sessions[0]
-  const turn = session?.turns[0]
+  const session = detail?.session
+  const turn = session?.turns.at(-1)
   const active = turn?.status === 'working' || turn?.status === 'stopping'
 
   useEffect(() => {
-    void developmentContext()
-      .then(setContext)
-      .catch((error: unknown) => setError(String(error)))
-    return connectEngine(setSnapshot, setError)
+    connection.current = connectEngine(setSnapshot, setDetail, setError)
+    return () => connection.current?.close()
   }, [])
+  const select = (id?: string) => {
+    setSelected(id)
+    setError(undefined)
+    void connection.current?.select(id)
+  }
   useEffect(() => {
     if (!active) return
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
@@ -56,14 +61,17 @@ export function SessionScreen() {
   useShortcuts({ 'toggle-sidebar': () => setCollapsed((value) => !value) })
 
   const send = async () => {
-    if (submitting.current || session || !snapshot || !draft.trim()) return
+    if (submitting.current || selected || !snapshot || !draft.trim()) return
     submitting.current = true
     setSending(true)
     setError(undefined)
     try {
-      const receipt = await dispatch({ kind: 'submitFirstMessage', commandId: crypto.randomUUID(), text: draft })
+      const receipt = await dispatch({ kind: 'startSession', commandId: crypto.randomUUID(), text: draft })
       if (!receipt.accepted) setError(receipt.error ?? 'Message was rejected')
-      else setDraft('')
+      else {
+        setDraft('')
+        select(receipt.sessionId ?? undefined)
+      }
     } catch (error) {
       setError(String(error))
     } finally {
@@ -121,8 +129,8 @@ export function SessionScreen() {
       ? 'History is unavailable'
       : sending
         ? 'Sending…'
-        : session
-          ? 'Only the first message is supported in this development slice'
+        : selected
+          ? 'Follow-up messages are not available yet'
           : setup && (!setup.selection || setup.checking || setup.error)
             ? 'Complete provider setup before sending'
             : setup && !workspaceDraft.checked
@@ -136,12 +144,22 @@ export function SessionScreen() {
       onSidebarCollapsedChange={setCollapsed}
       sidebar={
         <div className="flex flex-col gap-2 p-1.5">
+          <Button variant="ghost" onClick={() => select()} data-current={!selected}>
+            New session
+          </Button>
           <SessionSection label="Sessions" count={snapshot?.sessions.length ?? 0}>
-            {session ? (
-              <SessionRow session={sessionRow(session)} current />
-            ) : (
+            {snapshot?.sessions.map((row) => (
+              <div
+                key={row.id}
+                data-session-row-id={row.id}
+                data-session-state={row.pendingRequests ? 'needs-approval' : row.latestTurnStatus}
+              >
+                <SessionRow session={sessionRow(row)} current={selected === row.id} onSelect={() => select(row.id)} />
+              </div>
+            ))}
+            {!snapshot?.sessions.length ? (
               <p className="px-2 text-xs text-sidebar-secondary-foreground">No sessions yet</p>
-            )}
+            ) : null}
           </SessionSection>
         </div>
       }
@@ -157,9 +175,7 @@ export function SessionScreen() {
       statusBar={
         <StatusBar>
           <span>
-            {context?.setupRequired
-              ? 'Codex · Local history · Disk changes remain'
-              : 'Scripted fake provider · Local history'}
+            {setup ? 'Codex · Local history · Disk changes remain' : 'Scripted fake provider · Local history'}
           </span>
         </StatusBar>
       }
@@ -179,7 +195,7 @@ export function SessionScreen() {
                 />
               </div>
             ) : null}
-            {!storageError && !session && setup ? (
+            {!storageError && !selected && setup ? (
               <ProviderSetup
                 view={providerSetup(setup)}
                 workspace={workspace}
@@ -199,63 +215,69 @@ export function SessionScreen() {
                 onEffortChange={(effort) => void configure(setup.selection?.model, effort)}
               />
             ) : null}
-            {!session && !setup ? (
+            {!selected && !setup ? (
               <PlainNotice>
                 Send a first message to the scripted fake provider. Completed messages are saved locally.
               </PlainNotice>
             ) : null}
-            {session && turn ? (
-              <div data-session-id={session.id} data-turn-id={turn.id} data-turn-status={turn.status}>
-                <SessionTurn
-                  user={session.items
-                    .filter((item) => item.kind === 'userMessage')
-                    .map((item) => (
-                      <div key={item.id} data-item-id={item.id}>
-                        <UserMessage message={userMessage(item)} />
-                      </div>
-                    ))}
-                  bar={turnBar(turn, now)}
-                  work={null}
-                  answer={session.items
-                    .filter((item) => item.kind !== 'userMessage' && (item.completed || item.text || item.work))
-                    .map((item) => (
-                      <div key={item.id} data-item-id={item.id}>
-                        <TimelineItem item={item} active={active} />
-                      </div>
-                    ))}
-                  kept={
-                    <>
-                      {session.requests
-                        .filter((request) => request.status !== 'pending')
-                        .map((request) => (
-                          <div key={request.id} data-request-id={request.id}>
-                            <RequestReceipt receipt={requestReceipt(request)} />
-                          </div>
-                        ))}
-                      {!active &&
-                      session.items.some(
-                        (item) => !item.completed && (item.kind === 'assistantMessage' || item.kind === 'reasoning')
-                      ) ? (
-                        <PlainNotice>Unfinished message content was not saved.</PlainNotice>
-                      ) : null}
-                      {turn.error ? (
-                        <TonedNotice
-                          notice={{
-                            tone: 'error',
-                            title: turn.status === 'interrupted' ? 'Turn interrupted' : 'Turn failed',
-                            body: turn.error
-                          }}
+            {session?.turns.map((turn) => {
+              const active = turn.status === 'working' || turn.status === 'stopping'
+              return (
+                <div key={turn.id} data-session-id={session.id} data-turn-id={turn.id} data-turn-status={turn.status}>
+                  <SessionTurn
+                    user={session.items
+                      .filter((item) => item.turnId === turn.id && item.kind === 'userMessage')
+                      .map((item) => (
+                        <div key={item.id} data-item-id={item.id}>
+                          <UserMessage message={userMessage(item)} />
+                        </div>
+                      ))}
+                    bar={turnBar(turn, now)}
+                    work={null}
+                    answer={session.items
+                      .filter((item) => item.turnId === turn.id && item.kind !== 'userMessage')
+                      .map((item) => (
+                        <SessionItem
+                          key={item.id}
+                          id={item.id}
+                          source={connection.current!.detailState}
+                          active={active}
                         />
-                      ) : turn.status === 'interrupted' ? (
-                        <PlainNotice>
-                          Interrupted. Completed messages are saved; unfinished content is not saved.
-                        </PlainNotice>
-                      ) : null}
-                    </>
-                  }
-                />
-              </div>
-            ) : null}
+                      ))}
+                    kept={
+                      <>
+                        {session.requests
+                          .filter((request) => request.turnId === turn.id && request.status !== 'pending')
+                          .map((request) => (
+                            <div key={request.id} data-request-id={request.id}>
+                              <RequestReceipt receipt={requestReceipt(request)} />
+                            </div>
+                          ))}
+                        {!active &&
+                        session.items.some(
+                          (item) => !item.completed && (item.kind === 'assistantMessage' || item.kind === 'reasoning')
+                        ) ? (
+                          <PlainNotice>Unfinished message content was not saved.</PlainNotice>
+                        ) : null}
+                        {turn.error ? (
+                          <TonedNotice
+                            notice={{
+                              tone: 'error',
+                              title: turn.status === 'interrupted' ? 'Turn interrupted' : 'Turn failed',
+                              body: turn.error
+                            }}
+                          />
+                        ) : turn.status === 'interrupted' ? (
+                          <PlainNotice>
+                            Interrupted. Completed messages are saved; unfinished content is not saved.
+                          </PlainNotice>
+                        ) : null}
+                      </>
+                    }
+                  />
+                </div>
+              )
+            })}
             {error ? (
               <TonedNotice notice={{ tone: 'error', title: 'Could not complete the action', body: error }} />
             ) : null}
@@ -291,8 +313,11 @@ export function SessionScreen() {
         }
         composer={
           <div className="flex flex-col gap-2">
-            <p className="truncate px-1 text-xs text-chat-foreground-faint" title={context?.workspace}>
-              {session?.workspace ?? setup?.workspace ?? context?.workspace ?? 'Connecting to engine…'}
+            <p
+              className="truncate px-1 text-xs text-chat-foreground-faint"
+              title={session?.workspace ?? setup?.workspace}
+            >
+              {session?.workspace ?? setup?.workspace ?? ''}
             </p>
             <Composer
               draft={draft}
@@ -303,9 +328,7 @@ export function SessionScreen() {
               readOnly={unavailable !== undefined}
               placeholderText={unavailable ?? 'Send a first message'}
               trailingControls={
-                <span className="text-xs">
-                  {turn?.modelSelection.model ?? setup?.selection?.model ?? context?.model}
-                </span>
+                <span className="text-xs">{turn?.modelSelection.model ?? setup?.selection?.model}</span>
               }
               onSend={() => void send()}
               onStop={() => void stop()}

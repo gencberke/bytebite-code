@@ -32,7 +32,7 @@ pub struct CodexProvider {
     search: Option<ExecutableSearch>,
     pub trace_dir: Option<PathBuf>,
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct ExecutableSelection {
     generation: u64,
     path: Option<PathBuf>,
@@ -95,6 +95,11 @@ fn str_field<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
 
 #[async_trait]
 impl Provider for CodexProvider {
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        let mut bound = self.clone();
+        bound.executable = Arc::new(Mutex::new(self.executable.lock().unwrap().clone()));
+        Arc::new(bound)
+    }
     fn descriptor(&self) -> ProviderDescriptor {
         ProviderDescriptor {
             name: "Codex".into(),
@@ -320,7 +325,7 @@ impl Provider for CodexProvider {
                             let reference=str_field(p,"itemId")?.to_string();let delta=str_field(p,"delta")?;
                             let item=items.entry(reference.clone()).or_insert((ItemKind::CommandExecution,String::new(),Some(WorkItem{title:"Command".into(),status:WorkStatus::Running,output:String::new(),changes:vec![]})));
                             if let Some(work)=&mut item.2 {work.output.push_str(delta);if work.output.len()>runtime::FRAME_LIMIT {return Err("Codex command output exceeds 8 MiB".into());}}
-                            let _=events.send(ProviderEvent::ItemUpdated{completed:false,reference,item_kind:item.0,text:item.1.clone(),work:item.2.clone()});
+                            let _=events.send(ProviderEvent::OutputDelta{reference,text:delta.to_string()});
                         },
                         "item/started"|"item/completed"=>{
                             let native=&p["item"];let reference=str_field(native,"id")?.to_string();

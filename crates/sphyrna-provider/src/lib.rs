@@ -56,6 +56,8 @@ pub struct ProviderDescriptor {
 
 #[async_trait]
 pub trait Provider: Send + Sync {
+    /// Freeze verified configuration for an accepted Turn, independent of later draft inspection.
+    fn for_turn(&self) -> Arc<dyn Provider>;
     fn descriptor(&self) -> ProviderDescriptor {
         ProviderDescriptor {
             name: "Scripted fake provider".into(),

@@ -28,6 +28,8 @@ impl TurnStatus {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Turn {
+    #[serde(default)]
+    pub position: u32,
     pub id: String,
     pub session_id: String,
     pub model_selection: ModelSelection,
@@ -53,6 +55,8 @@ pub enum ItemKind {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Item {
+    #[serde(default)]
+    pub position: u32,
     pub completed: bool,
     pub id: String,
     pub session_id: String,
@@ -67,6 +71,14 @@ pub struct Item {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
+    #[serde(default)]
+    pub provider_instance: String,
+    #[serde(default)]
+    pub provider_conversation_reference: Option<String>,
+    #[serde(default)]
+    pub created_at_ms: f64,
+    #[serde(default)]
+    pub last_activity_at_ms: f64,
     pub id: String,
     pub title: String,
     pub workspace: String,
@@ -74,6 +86,52 @@ pub struct Session {
     pub turns: Vec<Turn>,
     pub items: Vec<Item>,
     pub requests: Vec<ApprovalRequest>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSummary {
+    pub id: String,
+    pub title: String,
+    pub workspace: String,
+    pub provider: String,
+    pub provider_instance: String,
+    pub provider_conversation_reference: Option<String>,
+    pub created_at_ms: f64,
+    pub last_activity_at_ms: f64,
+    pub latest_turn_status: TurnStatus,
+    pub latest_model_selection: ModelSelection,
+    pub pending_requests: u32,
+}
+
+impl Session {
+    pub fn summary(&self) -> SessionSummary {
+        let turn = self.turns.last().expect("Session has a Turn");
+        SessionSummary {
+            id: self.id.clone(),
+            title: self.title.clone(),
+            workspace: self.workspace.clone(),
+            provider: self.provider.clone(),
+            provider_instance: self.provider_instance.clone(),
+            provider_conversation_reference: self.provider_conversation_reference.clone(),
+            created_at_ms: self.created_at_ms,
+            last_activity_at_ms: self.last_activity_at_ms,
+            latest_turn_status: turn.status,
+            latest_model_selection: turn.model_selection.clone(),
+            pending_requests: self
+                .requests
+                .iter()
+                .filter(|r| r.status == RequestStatus::Pending)
+                .count() as u32,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDetail {
+    pub sequence: u32,
+    pub session: Session,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -89,17 +147,58 @@ pub struct Snapshot {
     pub storage: Option<StorageState>,
     // u32 is represented exactly by both JSON and JavaScript. No u64/bigint seam.
     pub sequence: u32,
-    pub sessions: Vec<Session>,
+    pub sessions: Vec<SessionSummary>,
     pub setup: Option<SetupState>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineEvent {
-    pub storage: Option<StorageState>,
     pub sequence: u32,
-    pub session: Option<Session>,
-    pub setup: Option<SetupState>,
+    pub update: EntityUpdate,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum EntityUpdate {
+    SessionChanged {
+        session: SessionSummary,
+    },
+    TurnChanged {
+        session_id: String,
+        turn: Turn,
+    },
+    ItemChanged {
+        session_id: String,
+        item: Item,
+    },
+    RequestChanged {
+        session_id: String,
+        request: ApprovalRequest,
+    },
+    ContentAppended {
+        session_id: String,
+        item_id: String,
+        field: ContentField,
+        fragment: String,
+    },
+    DraftChanged {
+        setup: Option<SetupState>,
+    },
+    StorageChanged {
+        storage: StorageState,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ContentField {
+    Text,
+    Output,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -128,7 +227,7 @@ pub enum Command {
         request_id: String,
         option_id: String,
     },
-    SubmitFirstMessage {
+    StartSession {
         command_id: String,
         text: String,
     },
@@ -144,7 +243,7 @@ impl Command {
         match self {
             Self::Configure { command_id, .. }
             | Self::AnswerRequest { command_id, .. }
-            | Self::SubmitFirstMessage { command_id, .. }
+            | Self::StartSession { command_id, .. }
             | Self::Interrupt { command_id, .. } => command_id,
         }
     }
@@ -158,16 +257,6 @@ pub struct CommandReceipt {
     pub session_id: Option<String>,
     pub turn_id: Option<String>,
     pub error: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct DevelopmentContext {
-    pub workspace: String,
-    pub provider: String,
-    pub model: String,
-    pub in_memory: bool,
-    pub setup_required: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -289,7 +378,10 @@ pub fn typescript() -> String {
         ConnectionEvent::decl(&config),
         Command::decl(&config),
         CommandReceipt::decl(&config),
-        DevelopmentContext::decl(&config),
+        SessionSummary::decl(&config),
+        SessionDetail::decl(&config),
+        EntityUpdate::decl(&config),
+        ContentField::decl(&config),
     ];
     format!(
         "// Generated by sphyrna-contracts. Do not edit.\n{}\n",

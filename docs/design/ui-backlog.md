@@ -18,7 +18,7 @@ UI work that is agreed or noticed but not done yet. Remove an entry in the same 
 | Session search: wiring | The palette is built on sample results; searching, ranking and snippets are the engine's (O19). Find within the open session is not designed. | `SessionSearchPalette`, `session-search-view.ts`. |
 | Status bar: keep awake and resource figures | The bar is built (orca-screens.md, Status bar). Keeping the computer awake needs a shell or engine capability that is not in the inventory; the resource figures need the engine. | `KeepAwakeMenu`, `ResourceUsageIndicator`. |
 | Sidebar width persistence and window drag | The width resets on reload; titlebars have `data-tauri-drag-region`, but native window dragging remains unverified. | `AppShell`, `PanelResizeHandle`. |
-| New session: Add project and recent folders | Project CRUD/recent-folder management remains outside the first Codex package. | `ProviderSetup` now uses the verified native folder dialog; the broader `ProjectPicker` callbacks still need their own domain. |
+| New session: Add project and recent folders | Project CRUD/recent-folder management remains group 2; foundation now wires New session, a reusable draft and real Session selection. | `ProviderSetup` now uses the verified native folder dialog; the broader `ProjectPicker` callbacks still need their own domain. |
 | Changes panel: line comments | Comments on diff lines sent to the agent wait on the C2 spec. | orca-screens.md, Diff view, "Line comments". |
 | Changes panel: revert wording and effects | The dialog copy states what C3 says; what exactly is restored waits on the C3 spec. | `RevertDialog`. |
 | Changes panel: very large diffs | Large files load on request, but a long diff is not virtualized. | `ChangedFileSection`. |

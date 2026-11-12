@@ -1,5 +1,5 @@
-use sphyrna_contracts::{Command, ItemKind, Snapshot, TurnStatus};
-use sphyrna_engine::Engine;
+use sphyrna_contracts::{Command, ItemKind, TurnStatus};
+use sphyrna_engine::{Engine, HistorySnapshot as Snapshot};
 use sphyrna_provider::ProcessProvider;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tempfile::TempDir;
@@ -36,7 +36,7 @@ impl Harness {
         }
     }
     fn submit(&self, id: &str) -> sphyrna_contracts::CommandReceipt {
-        self.engine.dispatch(Command::SubmitFirstMessage {
+        self.engine.dispatch(Command::StartSession {
             command_id: id.into(),
             text: "First real child-process message".into(),
         })
@@ -46,18 +46,14 @@ impl Harness {
     }
     async fn wait(&self, predicate: impl Fn(&Snapshot) -> bool) -> Snapshot {
         let mut subscription = self.engine.subscribe();
-        if predicate(&subscription.snapshot) {
-            return subscription.snapshot;
+        let initial = self.engine.snapshot();
+        if predicate(&initial) {
+            return initial;
         }
         timeout(Duration::from_secs(5), async {
             loop {
-                let event = subscription.events.recv().await.unwrap();
-                let snapshot = Snapshot {
-                    storage: event.storage.clone(),
-                    sequence: event.sequence,
-                    sessions: event.session.into_iter().collect(),
-                    setup: event.setup,
-                };
+                subscription.events.recv().await.unwrap();
+                let snapshot = self.engine.snapshot();
                 if predicate(&snapshot) {
                     return snapshot;
                 }
@@ -94,21 +90,21 @@ async fn duplicate_delivery_and_snapshot_handoff_keep_one_ordered_history() {
     // This deliberately races the snapshot/stream boundary without losing a frame.
     h.release("continue");
     let completed = h.terminal().await;
-    let mut reconstructed = handoff.snapshot;
-    while reconstructed.sequence < completed.sequence {
+    let mut sequence = handoff.snapshot.sequence;
+    let detail = h
+        .engine
+        .detail(receipt.session_id.as_ref().unwrap())
+        .unwrap();
+    while sequence < completed.sequence {
         let event = timeout(Duration::from_secs(2), handoff.events.recv())
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(event.sequence, reconstructed.sequence + 1);
-        reconstructed = Snapshot {
-            storage: event.storage.clone(),
-            sequence: event.sequence,
-            sessions: event.session.into_iter().collect(),
-            setup: event.setup,
-        };
+        assert_eq!(event.sequence, sequence + 1);
+        assert!(event.sequence <= detail.sequence);
+        sequence = event.sequence;
     }
-    assert_eq!(reconstructed, completed);
+    assert_eq!(detail.session, completed.sessions[0]);
     let session = &completed.sessions[0];
     assert_eq!(session.turns.len(), 1);
     assert_eq!(session.items.len(), 2);
@@ -166,7 +162,11 @@ async fn completion_racing_stop_wins_once_and_late_output_cannot_reopen_turn() {
     );
     h.engine.shutdown().await;
     assert_eq!(h.engine.snapshot().sessions, final_state.sessions);
-    assert!(h.engine.snapshot().sequence > final_state.sequence);
+    assert_eq!(
+        h.engine.snapshot().sequence,
+        final_state.sequence,
+        "receipt-only commands publish no entity change"
+    );
 }
 
 #[tokio::test]
@@ -356,13 +356,13 @@ async fn closed_input_preserves_pending_completion_and_bounds_failure_and_shutdo
 async fn sqlite_failure_rolls_back_message_receipt_event_and_start_intent() {
     let h = Harness::new("success", |_| {});
     let db = rusqlite::Connection::open(h.folder.path().join("store/history.sqlite3")).unwrap();
-    db.execute_batch("CREATE TRIGGER reject_effect BEFORE INSERT ON effects BEGIN SELECT RAISE(ABORT, 'injected real SQLite failure'); END;").unwrap();
+    db.execute_batch("CREATE TRIGGER reject_effect BEFORE INSERT ON receipts BEGIN SELECT RAISE(ABORT, 'injected real SQLite failure'); END;").unwrap();
     let receipt = h.submit("failed-write");
     assert!(!receipt.accepted);
     assert!(receipt.error.unwrap().contains("write failed"));
     assert!(h.engine.snapshot().sessions.is_empty());
     assert!(h.engine.snapshot().storage.unwrap().error.is_some());
-    for table in ["projection", "events", "receipts", "effects"] {
+    for table in ["sessions", "turns", "items", "requests", "receipts"] {
         let count: u32 = db
             .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
             .unwrap();
@@ -391,7 +391,7 @@ async fn recorded_duplicate_receipt_survives_restart_without_starting_again() {
     );
     assert_eq!(restored.snapshot().sessions, completed.sessions);
     assert_eq!(
-        restored.dispatch(Command::SubmitFirstMessage {
+        restored.dispatch(Command::StartSession {
             command_id: "durable-duplicate".into(),
             text: "different retry payload".into()
         }),
@@ -414,17 +414,17 @@ async fn sqlite_completed_item_failure_withholds_saved_success_and_recovers_last
     assert!(h.submit("provider-write-fault").accepted);
     h.partial().await;
     let db = rusqlite::Connection::open(h.folder.path().join("store/history.sqlite3")).unwrap();
-    db.execute_batch("CREATE TRIGGER reject_completion BEFORE UPDATE ON projection WHEN json_extract(NEW.payload, '$.sessions[0].items[1].completed')=1 BEGIN SELECT RAISE(ABORT, 'completed Item transaction failure'); END;").unwrap();
+    db.execute_batch("CREATE TRIGGER reject_completion BEFORE UPDATE ON items WHEN json_extract(NEW.payload, '$.completed')=1 BEGIN SELECT RAISE(ABORT, 'completed Item transaction failure'); END;").unwrap();
     let mut subscription = h.engine.subscribe();
     h.release("continue");
     timeout(Duration::from_secs(5), async {
         loop {
             let event = subscription.events.recv().await.unwrap();
             assert!(
-                !event.session.as_ref().unwrap().items[1].completed,
+                !matches!(&event.update, sphyrna_contracts::EntityUpdate::ItemChanged { item, .. } if item.completed),
                 "unsaved completion was published"
             );
-            if event.storage.as_ref().is_some_and(|s| s.error.is_some()) {
+            if matches!(event.update, sphyrna_contracts::EntityUpdate::StorageChanged { storage } if storage.error.is_some()) {
                 break;
             }
         }
@@ -432,12 +432,19 @@ async fn sqlite_completed_item_failure_withholds_saved_success_and_recovers_last
     .await
     .unwrap();
     let payload: String = db
-        .query_row("SELECT payload FROM projection", [], |r| r.get(0))
+        .query_row(
+            "SELECT payload FROM items WHERE json_extract(payload,'$.kind')='assistantMessage'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert!(!payload.contains("Completed through"));
     let saved: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(saved["sessions"][0]["turns"][0]["status"], "working");
-    assert_eq!(saved["sessions"][0]["items"][1]["text"], "");
+    assert_eq!(
+        h.engine.snapshot().sessions[0].turns[0].status,
+        TurnStatus::Working
+    );
+    assert_eq!(saved["text"], "");
     h.engine.shutdown().await;
     db.execute_batch("DROP TRIGGER reject_completion").unwrap();
     drop(db);

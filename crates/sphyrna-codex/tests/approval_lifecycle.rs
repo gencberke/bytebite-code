@@ -1,7 +1,7 @@
 #![cfg(unix)]
 use sphyrna_codex::CodexProvider;
-use sphyrna_contracts::{Command, RequestStatus, Snapshot, TurnStatus};
-use sphyrna_engine::Engine;
+use sphyrna_contracts::{Command, RequestStatus, TurnStatus};
+use sphyrna_engine::{Engine, HistorySnapshot as Snapshot};
 use std::{
     path::PathBuf,
     sync::Arc,
@@ -43,18 +43,14 @@ impl Harness {
     }
     async fn wait(&self, predicate: impl Fn(&Snapshot) -> bool) -> Snapshot {
         let mut subscription = self.engine.subscribe();
-        if predicate(&subscription.snapshot) {
-            return subscription.snapshot;
+        let initial = self.engine.snapshot();
+        if predicate(&initial) {
+            return initial;
         }
         timeout(Duration::from_secs(5), async {
             loop {
-                let e = subscription.events.recv().await.unwrap();
-                let s = Snapshot {
-                    storage: e.storage.clone(),
-                    sequence: e.sequence,
-                    sessions: e.session.into_iter().collect(),
-                    setup: e.setup,
-                };
+                subscription.events.recv().await.unwrap();
+                let s = self.engine.snapshot();
                 if predicate(&s) {
                     return s;
                 }
@@ -78,7 +74,7 @@ impl Harness {
             .await;
         assert!(
             self.engine
-                .dispatch(Command::SubmitFirstMessage {
+                .dispatch(Command::StartSession {
                     command_id: "submit".into(),
                     text: "fixture".into()
                 })
@@ -318,6 +314,7 @@ async fn closed_input_completion_is_drained_before_a_racing_stop_fails() {
     );
 }
 
+#[derive(Clone)]
 struct CloseBeforeIngest {
     inner: CodexProvider,
     engine: Arc<std::sync::Mutex<Option<Engine>>>,
@@ -325,6 +322,9 @@ struct CloseBeforeIngest {
 }
 #[async_trait::async_trait]
 impl sphyrna_provider::Provider for CloseBeforeIngest {
+    fn for_turn(&self) -> Arc<dyn sphyrna_provider::Provider> {
+        Arc::new(self.clone())
+    }
     fn descriptor(&self) -> sphyrna_provider::ProviderDescriptor {
         self.inner.descriptor()
     }
@@ -415,7 +415,7 @@ async fn sqlite_answer_failure_preserves_pending_selection_and_never_sends_respo
     let request = &pending.sessions[0].requests[0];
     let db = rusqlite::Connection::open(h.dir.path().join("store/history.sqlite3")).unwrap();
     let rows = || {
-        ["projection", "events", "receipts", "effects"].map(|table| {
+        ["sessions", "turns", "items", "requests", "receipts"].map(|table| {
             let mut query = db
                 .prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))
                 .unwrap();
@@ -432,13 +432,13 @@ async fn sqlite_answer_failure_preserves_pending_selection_and_never_sends_respo
         })
     };
     let before = rows();
-    db.execute_batch("CREATE TRIGGER reject_effect BEFORE INSERT ON effects BEGIN SELECT RAISE(ABORT, 'injected answer transaction failure'); END;").unwrap();
+    db.execute_batch("CREATE TRIGGER reject_effect BEFORE INSERT ON receipts BEGIN SELECT RAISE(ABORT, 'injected answer transaction failure'); END;").unwrap();
     let receipt = h.answer("failed-answer", &request.id, &request.options[0].id);
     assert!(!receipt.accepted);
     assert_eq!(
         rows(),
         before,
-        "projection/event/receipt/effect must roll back together"
+        "entity rows and receipt must roll back together"
     );
     assert_eq!(h.engine.snapshot().sessions, pending.sessions);
     h.engine.shutdown().await;
@@ -480,7 +480,7 @@ async fn sqlite_answer_failure_preserves_pending_selection_and_never_sends_respo
     );
     assert!(
         restored
-            .dispatch(Command::SubmitFirstMessage {
+            .dispatch(Command::StartSession {
                 command_id: "submit".into(),
                 text: "duplicate after restart".into()
             })
@@ -508,16 +508,22 @@ async fn accepted_unsubmitted_answer_is_durable_uncertain_and_never_replayed() {
     assert!(receipt.accepted);
     let db = rusqlite::Connection::open(h.dir.path().join("store/history.sqlite3")).unwrap();
     let payload: String = db
-        .query_row("SELECT payload FROM projection", [], |r| r.get(0))
+        .query_row("SELECT payload FROM requests", [], |r| r.get(0))
         .unwrap();
     let saved: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    let saved_request = &saved["sessions"][0]["requests"][0];
+    let saved_request = &saved;
     assert_eq!(saved_request["selectedOption"], request.options[0].id);
     assert_eq!(saved_request["responseSubmitted"], false);
-    let count: u32 = db.query_row("SELECT count(*) FROM receipts JOIN effects USING(command_id) WHERE command_id='selected-before-write'", [], |r| r.get(0)).unwrap();
+    let count: u32 = db
+        .query_row(
+            "SELECT count(*) FROM receipts WHERE command_id='selected-before-write'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
     assert_eq!(
         count, 1,
-        "selection, accepted receipt and process-bound intent committed before any write"
+        "selection and accepted receipt committed before any provider write"
     );
     drop(db);
     h.engine.shutdown().await;

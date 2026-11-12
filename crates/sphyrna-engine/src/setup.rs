@@ -4,16 +4,13 @@ impl Engine {
         &self,
         state: &mut State,
         receipt: &mut CommandReceipt,
+        changes: &mut Vec<EntityUpdate>,
         workspace: String,
         model: Option<String>,
         effort: Option<String>,
     ) -> Option<Effect> {
-        if state.snapshot.setup.is_none() {
+        if state.setup.is_none() {
             receipt.error = Some("This provider does not require setup".into());
-            return None;
-        }
-        if !state.snapshot.sessions.is_empty() {
-            receipt.error = Some("Setup cannot change after the first message".into());
             return None;
         }
         let path = match std::fs::canonicalize(&workspace) {
@@ -23,7 +20,7 @@ impl Engine {
                 return None;
             }
         };
-        let setup = state.snapshot.setup.as_mut().unwrap();
+        let mut setup = state.setup.clone().unwrap();
         let workspace = path.to_string_lossy().to_string();
         if workspace == setup.workspace
             && model.is_some()
@@ -38,6 +35,7 @@ impl Engine {
                 }
                 Err(e) => receipt.error = Some(e),
             }
+            changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
             return None;
         }
         state.setup_generation += 1;
@@ -48,6 +46,7 @@ impl Engine {
         setup.availability = None;
         setup.error = None;
         receipt.accepted = true;
+        changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
         Some(Effect::Inspect {
             generation,
             workspace: path,
@@ -78,7 +77,7 @@ impl Engine {
                 {
                     return;
                 }
-                let setup = state.snapshot.setup.as_mut().unwrap();
+                let setup = state.setup.as_mut().unwrap();
                 setup.checking = false;
                 match result {
                     Ok(availability) => {
@@ -90,35 +89,34 @@ impl Engine {
                     }
                     Err(error) => setup.error = Some(error),
                 }
-                Engine(inner.clone()).publish(&mut state);
+                let setup = state.setup.clone();
+                Engine(inner.clone()).publish(&mut state, EntityUpdate::DraftChanged { setup });
             }
         }));
     }
     pub(super) fn answer(
         &self,
-        state: &mut State,
+        state: &State,
         receipt: &mut CommandReceipt,
+        changes: &mut Vec<EntityUpdate>,
         session_id: String,
         request_id: String,
         option_id: String,
     ) -> Option<Effect> {
-        let Some(session) = state
-            .snapshot
-            .sessions
-            .first_mut()
-            .filter(|s| s.id == session_id)
-        else {
+        let Some(session) = state.sessions.get(&session_id) else {
             receipt.error = Some("Session not found".into());
             return None;
         };
-        if session.turns[0].status != TurnStatus::Working {
-            receipt.error = Some("This Turn no longer accepts answers".into());
-            return None;
-        }
-        let Some(request) = session.requests.iter_mut().find(|r| r.id == request_id) else {
+        let Some(index) = session.requests.get(&request_id) else {
             receipt.error = Some("Request not found".into());
             return None;
         };
+        let mut request = session.detail.requests[*index].clone();
+        let turn = &session.detail.turns[session.turns[&request.turn_id]];
+        if turn.status != TurnStatus::Working {
+            receipt.error = Some("This Turn no longer accepts answers".into());
+            return None;
+        }
         if request.status != RequestStatus::Pending || request.selected_option.is_some() {
             receipt.error = Some("Request is no longer answerable or already submitting".into());
             return None;
@@ -127,10 +125,10 @@ impl Engine {
             receipt.error = Some("Invalid approval choice".into());
             return None;
         }
-        if state.runtimes.is_empty() {
+        if !state.runtimes.contains_key(&session_id) {
             receipt.error = Some("Provider response path is gone".into());
             return None;
-        };
+        }
         let permit = ResponsePermit::default();
         let control = ProviderControl::Answer {
             reference: request.provider_reference.clone(),
@@ -138,13 +136,22 @@ impl Engine {
             permit: permit.clone(),
         };
         request.selected_option = Some(option_id);
-        state.response_permits.insert(request_id, permit);
+        changes.push(EntityUpdate::RequestChanged {
+            session_id: session_id.clone(),
+            request,
+        });
         receipt.accepted = true;
-        receipt.session_id = Some(session_id);
-        receipt.turn_id = Some(session.turns[0].id.clone());
-        Some(Effect::Answer { control })
+        receipt.session_id = Some(session_id.clone());
+        receipt.turn_id = Some(turn.id.clone());
+        Some(Effect::Answer {
+            session_id,
+            request_id,
+            control,
+            permit,
+        })
     }
 }
+
 fn select(
     availability: &sphyrna_contracts::ProviderAvailability,
     provider: &str,
