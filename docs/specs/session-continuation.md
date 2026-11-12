@@ -1,6 +1,6 @@
 # Session continuation
 
-Status: draft
+Status: draft (owner answered the open questions on 2026-11-13; becomes agreed when the brief's investigation settles the points marked **(verify)**)
 Source: D-24, D-26, D-28, D-29; inventory O1, O3, O6, O9, O10 (recovery only),
 O18, P1, P7 and S4; `session-foundation.md`, which this builds on. The installed
 `codex-cli 0.167.0` stable schema (generated 2026-11-12) has `thread/resume`,
@@ -26,7 +26,7 @@ conversation from saved Items.
 | Provider conversation reference | The provider's handle for a Session's conversation, stored with the Session together with the provider instance it belongs to. A reference, never an identity. Written once, when the provider confirms the conversation exists. |
 | Session | **Continuable** when it has a reference; otherwise readable only. Sessions from before this package, and a Session whose first Turn ended before the provider confirmed a conversation, have none and never gain one. |
 | Turn | A Session has Turns in order. Each records its own model selection and runtime mode. At most one is active. |
-| Provider runtime | Started for a Turn and released when that Turn settles. A follow-up starts a new runtime and resumes the conversation. See open question 1. |
+| Provider runtime | Started for a Turn and released when that Turn settles. A follow-up starts a new runtime and resumes the conversation (D-31). |
 | Owned-runtime record | A durable note of a runtime this store's application run has started, enough for a later run to find and end it. Written before provider work can begin and removed when cleanup is confirmed. |
 | Version acknowledgement | The user's confirmation, for this application run, that an untested provider version may be used. |
 
@@ -38,7 +38,7 @@ conversation from saved Items.
 | Continuable Session, no active Turn | Send a message | Accept once, add a Turn with the user's message, start a runtime, resume the stored conversation with the same workspace, model selection and fixed runtime mode, verify what the provider says it enforces exactly as on a first Turn, then start the provider turn. |
 | Any Session, Turn active | Send a message | Refused with a visible reason. Stop remains available. |
 | Session without a reference | Send a message | Refused. The composer is read-only and says this Session cannot be continued; "New session" is offered. No provider is contacted. |
-| Follow-up starting | Provider or its sign-in is unavailable, or the workspace no longer exists | The workspace case is refused before a Turn is created. The others fail the new Turn with an actionable message; the user's message stays in history. See open question 3. |
+| Follow-up starting | Provider or its sign-in is unavailable, or the workspace no longer exists | The workspace case is refused before a Turn is created. The others fail the new Turn with an actionable message; the user's message stays in history. |
 | Follow-up starting | The provider no longer has the conversation | The Turn fails and says the provider conversation is no longer available. No replacement conversation is started. The Session keeps its reference; a later attempt behaves the same way. |
 | Follow-up starting | The provider reports a different model, workspace or policy than requested | The Turn fails with the existing enforcement-conflict message. Work does not start in another mode. |
 | Follow-up active | Updates, approvals, Stop, terminal | As in `first-codex-turn.md`, for this Turn. Requests of earlier Turns stay settled. |
@@ -118,8 +118,14 @@ substitutes a new conversation.
 
 ## Open questions
 
-1. **Runtime lifetime.** Recommendation: one runtime per Turn, released when the Turn settles, with every follow-up resuming. The restart path and the normal path are then the same code, and no idle provider process is left running. The cost is a start-up delay per message and, if the investigation confirms it, session-scoped approvals that last one Turn. Keeping an idle runtime is deferred to conversation controls (roadmap group 4).
-2. **Session-scoped approval when it would last one Turn.** Recommendation: keep the provider's option, relabel it with its real lifetime. Hiding a native option would change what the user can answer.
-3. **A follow-up that cannot start.** Recommendation: record it as a failed Turn, as a first message that fails to launch already is, so the user's text is not lost. The alternative is to refuse the command and leave no trace.
-4. **Remembering a version acknowledgement.** Recommendation: per application run. Remembering it needs a settings store, which arrives later, and asking again after a restart is cheap.
-5. **Sessions created between the foundation and this package.** They have no reference and stay read-only. Recommendation: accept that; there is nothing to resume.
+None for the owner. Answers of 2026-11-13, already applied above:
+
+1. One runtime per Turn, released when the Turn settles; every follow-up resumes (D-31). Keeping an idle runtime is deferred to conversation controls (roadmap group 4).
+2. If a session-scoped approval then lasts one Turn, the provider's option stays and is labelled with its real lifetime.
+3. A follow-up that cannot start is recorded as a failed Turn, so the user's text is kept.
+4. An untested-version acknowledgement lasts for the application run.
+5. Sessions created between the foundation and this package have no reference and stay read-only.
+
+Still open, for the investigation: every point marked **(verify)**. If an
+observation contradicts an answer above, report it to the owner instead of
+adapting the behavior.

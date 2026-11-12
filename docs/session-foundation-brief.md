@@ -1,7 +1,7 @@
 # Session foundation implementation brief
 
-Status: prepared 2026-11-13, not dispatched. Implement only once
-`specs/session-foundation.md` is `agreed`.
+Status: ready to implement; `specs/session-foundation.md` is `agreed`
+(2026-11-13). Not yet dispatched.
 Scope: roadmap package 1a (D-27). Base: the commit that contains this file.
 
 ## Goal
@@ -78,7 +78,8 @@ old build, not hand-written rows.
    fixtures and a forced mid-migration failure.
 2. Engine state and provider boundary; existing headless suites green.
 3. Host and screen; existing A, C and H native cases green through the new
-   commands.
+   commands. Launch now shows the new-session view, so the existing relaunch
+   cases open their Session from the list before reading history.
 4. N1–N6. Then the two real-provider runs.
 
 ## Checks and report

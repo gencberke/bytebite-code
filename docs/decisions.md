@@ -320,3 +320,17 @@ Owner approved on 2026-11-12. Until worktrees arrive in M2 (G2), two Sessions
 may share a workspace but only one Turn runs in it at a time, so checkpoint
 diffs and revert have a single author. How a second submission is refused or
 held is specified with the Session-management package.
+
+## D-31: One provider runtime per Turn
+
+Status: accepted
+
+Owner accepted on 2026-11-13. A provider runtime is started for a Turn and
+released when that Turn settles; a follow-up starts a new runtime and resumes
+the provider conversation. Continuing after a restart and continuing in a
+running app are then the same path, and no idle provider process stays behind.
+
+Cost accepted: a start-up delay on every message, and provider grants that live
+in the runtime, such as a session-scoped approval, may last one Turn. Such an
+option keeps its place and is labelled with its real lifetime. Keeping an idle
+runtime for reuse is reconsidered with conversation controls (roadmap group 4).

@@ -8,14 +8,14 @@ Every session updates its track's row and adds a handoff entry before it ends. K
 
 | Track | Paths it owns | Now | Next | Open questions for the owner |
 | --- | --- | --- | --- | --- |
-| Engine | `crates/`, `apps/desktop/src-tauri/`, `docs/specs/` for engine domains, `docs/architecture.md` | Review fixes committed. Specs drafted for packages 1a, 1b and group 2, with implementation briefs for 1a and 1b and two investigation briefs. Nothing dispatched. | Owner answers the open questions; then package 1a is implemented from `session-foundation-brief.md` in a separate implementation session. | The open questions at the end of the three draft specs. |
+| Engine | `crates/`, `apps/desktop/src-tauri/`, `docs/specs/` for engine domains, `docs/architecture.md` | Review fixes committed. `specs/session-foundation.md` and `specs/projects-and-sessions.md` are agreed; `specs/session-continuation.md` has the owner's answers and waits on its protocol investigation. Nothing dispatched. | Implement package 1a from `session-foundation-brief.md` in a separate implementation session; investigations in `m1-investigations.md` can run beside it. | None. |
 | UI | `apps/desktop/src/` except generated contract types, `docs/design/`, `docs/reference/orca-screens.md` | Palette focus-return fix and bounded fixture diagnostics accepted. Component observations passed; physical hover/Tab/context-menu acceptance remains unverified. | Establish a usable real native input surface, then finish the retained hover/focus debt; broader U2 remains separate. | Owner visual inspection; existing `/` commands and Keep awake decisions remain later. |
 
 Shared docs, edited by one session at a time: `AGENTS.md`, `docs/roadmap.md`, `docs/decisions.md`, `docs/glossary.md`, `docs/product.md`, `docs/status.md`, `docs/working-agreement.md`, `docs/testing.md`, `docs/walking-skeleton-brief.md`, `docs/first-codex-brief.md`, `docs/durable-history-brief.md`, `docs/ui-focus-brief.md`, `docs/independent-review-2026-11-12.md`, `docs/session-foundation-brief.md`, `docs/session-continuation-brief.md`, `docs/m1-investigations.md`, `docs/workflows/`, `docs/reference/t3code-inventory.md`.
 
 ## Active package and coordination
 
-- **Package:** none active. Next: package 1a, once `specs/session-foundation.md` is `agreed`.
+- **Package:** none active. Package 1a is ready to dispatch from `session-foundation-brief.md`.
 - **Ownership:** implementation chat is idle. Coordination completed scope/review and final checkpoints. The normal track ownership above resumes for future assignments; no competing writer is active.
 - **Repository note:** review fixes and the documentation set are committed on `codex/durable-history` after `7665f69`; no push or PR.
 - **Review boundary:** the UI correction is accepted, but full F1–F6 physical-input acceptance and owner visual inspection are open. Full step 5 also remains partial; resume/subsequent messages are not implemented.
@@ -32,7 +32,7 @@ Newest first. Remove entries older than the last ten.
 
 - **2026-11-13, planning (specs and briefs to M1).**
   - Owner approved removing the stored event log and effect intents (D-27) and asked for the plan and foreseeable specs to M1; implementation will run in a separate implementation session. Drafted `specs/session-foundation.md`, `specs/session-continuation.md`, `specs/projects-and-sessions.md`, their two briefs and `m1-investigations.md`; added "Readiness to M1" to the roadmap.
-  - No web research, model calls or product-code changes in this step. The specs stay `draft` until the owner answers their open questions.
+  - No web research, model calls or product-code changes in this step. The owner then answered every open question: launch shows the new-session view, the other recommendations stand, and D-31 records one runtime per Turn.
 
 - **2026-11-12, independent review (findings applied).**
   - Reviewed completed work and the M1 plan; findings in `independent-review-2026-11-12.md`. Owner approved the recommendations: D-27 to D-30, package 1 split into 1a/1b, parallel Claude-protocol and packaging investigations.

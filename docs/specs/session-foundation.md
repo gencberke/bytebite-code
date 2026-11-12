@@ -1,6 +1,6 @@
 # Session foundation
 
-Status: draft
+Status: agreed (owner, 2026-11-13)
 Source: D-24 to D-27 and D-30; inventory O1, O2 (start and list only), O18 and
 S1–S4; `durable-history.md`, which this spec extends and whose store shape it
 replaces. Findings 1–3 and 8 in `../independent-review-2026-11-12.md`. No new
@@ -50,7 +50,7 @@ New or changed here:
 | A Turn is active in workspace W | Start a Session in W | Refused with a visible reason naming the busy folder (D-30). Nothing is created and no runtime starts. |
 | Turns active in different workspaces | Provider updates, Stop, answers | Each applies only to its own Session. Stopping or failing one leaves the others working. |
 | Session started | Draft | The draft keeps its workspace and selection for the next Session. |
-| Several Sessions stored | Launch | The list shows all of them. Recovery interrupts every Turn that was active and expires every live Request, in all Sessions, before anything is shown. Terminal Sessions are untouched. |
+| Several Sessions stored | Launch | The list shows all of them. Recovery interrupts every Turn that was active and expires every live Request, in all Sessions, before anything is shown. Terminal Sessions are untouched. The new-session draft is the launch view; no Session is selected until the user picks one. |
 | Session shown | Select another Session | The other Session's detail is read at a sequence and shown; later updates for it apply in order. The first Session's runtime and stream continue. |
 
 ## Commands and events
@@ -96,7 +96,7 @@ The list order is newest Session first.
 
 - The sidebar lists real Sessions, newest first, with the current row marked and each row showing its latest Turn's state. A Session with a pending Request shows that it needs the user even when it is not selected.
 - "New session", the first sidebar entry, shows the draft with the composer. Sending the first message creates the Session and selects it.
-- On launch the newest Session is selected; with no Sessions the draft is shown.
+- On launch the new-session view is shown, with every Session listed in the sidebar. If a home page is added later it takes this place.
 - The timeline renders a Session's Turns in order from the detail.
 - On a Session that already has a Turn, the composer is read-only and says follow-up messages are not available yet.
 
@@ -112,7 +112,7 @@ headless.
 | Id | Scenario | Required evidence |
 | --- | --- | --- |
 | N1 | Open stores written by the first schema | A completed Turn with an approval receipt shows identical ids, text, order, selection and outcome, with no provider traffic; the file is at the new schema. A store captured with an active Turn and a pending Request migrates and then recovers exactly as H2/H3 expect. A migration forced to fail midway leaves the file byte-identical and shows the error. |
-| N2 | New Session beside old history | From a migrated store: New session, setup, first message. The new Session works while the old one stays readable; selecting each shows its own history. After Quit and relaunch both are restored with the same ids. |
+| N2 | New Session beside old history | From a migrated store: New session, setup, first message. The new Session works while the old one stays readable; selecting each shows its own history. After Quit and relaunch the new-session view is shown and both Sessions are listed and open with the same ids. |
 | N3 | Switching while streaming | During an active Turn, select another Session and return, and reload the renderer once. No Item is missing or duplicated; a pending approval answered after returning reaches the right runtime once. The other row shows that it needs the user while unselected. |
 | N4 | Two workspaces, one workspace | Turns run at the same time in two workspaces; Stop on one leaves the other to complete, with approvals correlated to their own Session. Starting a Session in a busy workspace is refused visibly and starts nothing. |
 | N5 | Loss with several Sessions | Kill the host with one Turn active and another Session completed. Relaunch interrupts only the active one; a second relaunch is identical. |
@@ -131,6 +131,8 @@ Session is.
 
 ## Open questions
 
-1. **Turns in different workspaces at the same time.** Recommendation: allow them now. The runtime is owned per Session in any case, and refusing it would add a rule that the next package removes.
-2. **Session shown on launch.** Recommendation: the newest Session. Which Session is selected is view state and is not stored.
-3. **Draft after a Session starts.** Recommendation: keep the workspace and selection, so the next Session in the same folder needs no new check.
+None. Owner answers of 2026-11-13, already applied above:
+
+1. Turns may run at the same time in different workspaces.
+2. Launch shows the new-session view, not a Session. Which Session is selected is view state and is not stored.
+3. The draft keeps its workspace and selection after a Session starts.

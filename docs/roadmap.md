@@ -173,11 +173,11 @@ from the briefs; a package starts only from an `agreed` spec.
 
 | Order | Spec and brief | Before implementation can start |
 | --- | --- | --- |
-| 1a | `specs/session-foundation.md`, `session-foundation-brief.md` | Owner answers the spec's three open questions. |
-| 1b | `specs/session-continuation.md`, `session-continuation-brief.md` | 1a accepted; the brief's protocol investigation recorded; owner answers the open questions. |
+| 1a | `specs/session-foundation.md` (agreed), `session-foundation-brief.md` | Nothing. Ready to implement. |
+| 1b | `specs/session-continuation.md`, `session-continuation-brief.md` | 1a accepted; the brief's protocol investigation recorded. The owner's answers are in the spec. |
 | A, B | `m1-investigations.md` | Nothing. Document-only; can run beside 1a. |
 | Installable app | Follows investigation B | Its findings and the owner's choice on code identity. Build it right after 1b. |
-| 2 | `specs/projects-and-sessions.md` | 1b accepted; owner answers the four open questions. A brief is written when 1b is in review. |
+| 2 | `specs/projects-and-sessions.md` (agreed) | 1b accepted. A brief is written when 1b is in review. |
 | 3 | not written | Investigation A and the owner's choice of Claude path. Then a first-Claude-Turn spec modeled on `specs/first-codex-turn.md`, with continuation included from the start. Provider instances (P2) are specified separately, once a settings store has a home. |
 | 4 | not written | Both adapters accepted. Needs an investigation of shared permission modes (D-7) and of each provider's question, plan and steer protocol. Provider questions are specified first. |
 | 5 | not written | Group 2 accepted. Needs the D-8 answers: how a folder is detected as Git, the first baseline, and what happens to changes that existed before the Turn. |

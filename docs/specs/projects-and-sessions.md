@@ -1,6 +1,6 @@
 # Projects and Sessions
 
-Status: draft
+Status: agreed (owner, 2026-11-13)
 Source: inventory O2 (Keep parts except the Activity view), O24 and R3 (Project
 view); D-8, D-15, D-30; `../reference/orca-screens.md`, "Sidebar structure
 (owner's reference)", "New session flow" and owner answers 3, 8, 12, 13 and 17;
@@ -43,9 +43,9 @@ below. Two Projects never share a workspace root.
 | Session | Pin or unpin | A pinned Session appears in the Pinned section at the top, without its Project shown, and not in its group. |
 | Session not selected | Its Turn settles or a Request appears | It becomes unread. |
 | Session | Select it, or mark read or unread | Unread is cleared or set. |
-| Session, no active Turn | Delete, after confirmation | See open question 1. |
+| Session, no active Turn | Delete, after a confirmation that says it is permanent | Its history, Requests and receipts are removed from Sphyrna for good. Workspace files and the provider's own conversation are not touched. |
 | Session, Turn active | Delete | Refused; stop the Turn first. |
-| Project | Remove, after confirmation | See open question 2. |
+| Project | Remove, after confirmation | Only the Project record is removed. Its Sessions stay, in the same folder, as Sessions without a Project. Nothing on disk changes. |
 | Project whose folder is missing | Launch or select | Its Sessions stay listed and readable. Starting or continuing work there is refused with the folder named. |
 
 ## List order
@@ -99,7 +99,7 @@ Actual app, real store, scripted peers.
 | PJ2 | Sessions in targets | Start Sessions in a Project, in a second Project and in a plain folder. The list shows the groups, counts and the folder Session below them; each Session's history opens under the right entry after relaunch. |
 | PJ3 | Session operations | Rename, pin, unpin; a Turn settling in an unselected Session marks it unread and selecting clears it; manual mark works. No provider traffic from any of these. |
 | PJ4 | Promotion | Two Sessions in one plain folder: promote, both join the new Project with identical ids and history; a continuable one still continues. |
-| PJ5 | Delete and remove | Whatever the owner decides in questions 1 and 2, observed in the list, the store and on disk, including refusal while a Turn is active. |
+| PJ5 | Delete and remove | A deleted Session is gone from the list and the store after relaunch while its workspace files are unchanged and no provider was contacted; delete is refused while its Turn is active. Removing a Project leaves its Sessions listed without a Project, with identical history. |
 | PJ6 | Missing folder | Remove a Project's folder: its Sessions are readable, a new Session or follow-up there is refused with the folder named, other Projects work. |
 
 Headless: a repeated command id for each new command kind returns its receipt
@@ -114,7 +114,9 @@ a Project are first-class and can be promoted.
 
 ## Open questions
 
-1. **Deleting a Session.** Recommendation: remove its history from Sphyrna permanently after a confirmation that says so; leave the workspace files and the provider's own conversation untouched; refuse while a Turn is active. Asking the provider to delete its copy is possible for Codex but would make the result differ by provider.
-2. **Removing a Project.** Recommendation: remove only the Project record; its Sessions stay and become Sessions without a Project in the same folder. Nothing on disk changes. The alternative, deleting its Sessions with it, makes one click destroy a lot of history.
-3. **Unread.** Recommendation: include it here as specified. It is the only M1 signal that an unselected Session finished or needs an answer, and the row menu already has the action.
-4. **Promotion scope.** Recommendation: attach every Session without a Project that uses that folder, not only the one the action was started from, so the folder never shows in two places.
+None. Owner answers of 2026-11-13, already applied above:
+
+1. Deleting a Session removes its Sphyrna history permanently, leaves files and the provider's conversation alone, and is refused while a Turn is active.
+2. Removing a Project removes only its record; its Sessions become Sessions without a Project.
+3. Unread is part of this package.
+4. Promotion attaches every Session without a Project that uses the folder.
