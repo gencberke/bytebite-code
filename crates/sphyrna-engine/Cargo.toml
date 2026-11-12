@@ -1,0 +1,14 @@
+[package]
+name = "sphyrna-engine"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+sphyrna-contracts = { path = "../sphyrna-contracts" }
+sphyrna-provider = { path = "../sphyrna-provider" }
+tokio.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile = "3"

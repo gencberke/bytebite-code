@@ -1,0 +1,10 @@
+{
+  "app": {
+    "security": {
+      "capabilities": [
+        "main",
+        { "identifier": "acceptance", "windows": ["main"], "permissions": ["wdio-webdriver:default"] }
+      ]
+    }
+  }
+}

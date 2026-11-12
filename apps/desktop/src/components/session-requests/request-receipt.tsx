@@ -1,0 +1,23 @@
+import type { RequestReceiptView } from './request-view'
+
+const statusLabel: Record<RequestReceiptView['status'], string> = {
+  resolved: 'Resolved',
+  cancelled: 'Cancelled',
+  expired: 'No longer answerable'
+}
+
+/** What remains in the timeline once a Request is settled. */
+export function RequestReceipt({ receipt }: { receipt: RequestReceiptView }) {
+  return (
+    <div data-slot="request-receipt" className="flex flex-col gap-0.5 border-l pl-3 text-xs text-chat-foreground-faint">
+      <span className="text-chat-foreground">{receipt.title}</span>
+      {receipt.detail && <span className="line-clamp-3 font-mono break-all">{receipt.detail}</span>}
+      {receipt.answers.map((answer) => (
+        <span key={answer}>→ {answer}</span>
+      ))}
+      <span className="tabular-nums">
+        {statusLabel[receipt.status]} · {receipt.timeLabel}
+      </span>
+    </div>
+  )
+}

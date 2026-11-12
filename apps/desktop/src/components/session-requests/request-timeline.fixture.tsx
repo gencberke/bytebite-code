@@ -1,0 +1,44 @@
+import { ChatFrame } from '@/fixtures/chat-frame'
+import { defineFixture } from '@/fixtures/define-fixture'
+import { bars, prompt } from '@/components/session-timeline/timeline-samples'
+import { ToolRun } from '@/components/session-timeline/tool-run'
+import { TurnBar } from '@/components/session-timeline/turn-bar'
+import { UserMessage } from '@/components/session-timeline/user-message'
+import { ApprovalCard } from './approval-card'
+import { AwaitingRequestRow } from './awaiting-request-row'
+import { RequestReceipt } from './request-receipt'
+import { editApproval, receipts } from './request-samples'
+
+export const pendingInPlaceOfComposer = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <UserMessage message={{ ...prompt, text: 'Add a comment to src/a.ts.' }} />
+      <div className="-mt-2 flex flex-col gap-1">
+        <TurnBar bar={{ ...bars.working, durationLabel: '34s' }} />
+        <ToolRun
+          run={{
+            summary: 'Editing 1 file',
+            live: true,
+            calls: [{ id: 'edit', kind: 'edit', verb: 'Editing', target: 'src/a.ts', status: 'running' }]
+          }}
+        />
+        <AwaitingRequestRow kind="approval" title="Allow edit? src/a.ts" />
+      </div>
+      <div className="pt-6">
+        <ApprovalCard request={editApproval} onCancel={() => {}} />
+      </div>
+    </ChatFrame>
+  )
+})
+
+export const receiptStates = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <AwaitingRequestRow kind="question" title="Which of the three colors should I use?" />
+      <RequestReceipt receipt={receipts.approved} />
+      <RequestReceipt receipt={receipts.answered} />
+      <RequestReceipt receipt={receipts.cancelled} />
+      <RequestReceipt receipt={receipts.expired} />
+    </ChatFrame>
+  )
+})

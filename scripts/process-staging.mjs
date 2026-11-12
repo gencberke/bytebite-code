@@ -1,0 +1,41 @@
+import { copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { basename, join } from 'node:path'
+import { tmpdir } from 'node:os'
+
+// launchd does not inherit the calling app's Documents-folder permission.
+// Keep generated executables and disposable test data in a short private path;
+// short paths also keep the runtime's Unix socket names within macOS limits.
+export async function stageProcesses(paths) {
+  const root = await mkdtemp(join(process.platform === 'darwin' ? '/private/tmp' : tmpdir(), 'sphyrna-'))
+  try {
+    const bin = join(root, 'bin')
+    const temporary = join(root, 'tmp')
+    await mkdir(bin)
+    await mkdir(temporary)
+    const binaries = []
+    for (const source of paths) {
+      const staged = join(bin, basename(source))
+      await copyFile(source, staged)
+      const hash = async (path) =>
+        createHash('sha256')
+          .update(await readFile(path))
+          .digest('hex')
+      const sha256 = await hash(source)
+      if (sha256 !== (await hash(staged))) throw new Error(`Staged executable differs: ${source}`)
+      binaries.push({ source, staged, sha256 })
+    }
+    return { root, bin, temporary, binaries }
+  } catch (error) {
+    try {
+      await rm(root, { recursive: true, force: true })
+    } catch (cleanupError) {
+      console.error('Failed to remove incomplete process stage', cleanupError)
+    }
+    throw error
+  }
+}
+
+export async function cleanupStage(stage) {
+  await rm(stage.root, { recursive: true, force: true })
+}

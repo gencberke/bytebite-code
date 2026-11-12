@@ -1,0 +1,308 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, writeFile, access } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { setTimeout } from 'node:timers/promises'
+
+export async function until(check, description, timeout = 15000) {
+  const end = Date.now() + timeout
+  let last
+  while (Date.now() < end) {
+    try {
+      const value = await check()
+      if (value) return value
+    } catch (error) {
+      last = error
+    }
+    await setTimeout(30)
+  }
+  throw new Error(`Timed out: ${description}${last ? ` (${last})` : ''}`)
+}
+export const exists = async (path) =>
+  access(path).then(
+    () => true,
+    () => false
+  )
+export async function jsonLines(path) {
+  try {
+    const contents = await readFile(path, 'utf8')
+    // A peer may still be appending the final record while the app is observed.
+    return contents
+      .slice(0, contents.lastIndexOf('\n') + 1)
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line))
+  } catch (error) {
+    if (error.code === 'ENOENT') return []
+    throw error
+  }
+}
+export function alive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    if (error.code === 'ESRCH') return false
+    throw error
+  }
+}
+
+export class CodexApp {
+  constructor(service, binary, root, id, scenario, live = false) {
+    Object.assign(this, { service, binary, id, scenario, live })
+    this.scriptedExecutable = join(dirname(binary), 'sphyrna-scripted-codex')
+    this.output = join(root, id)
+    this.control = join(this.output, 'peer')
+    this.trace = join(this.output, 'trace')
+    this.result = { id, scenario, live, status: 'unverified', assertions: [] }
+  }
+  async open() {
+    await mkdir(this.control, { recursive: true })
+    await mkdir(this.trace, { recursive: true })
+    this.workspace ??= await mkdtemp(join(tmpdir(), `sphyrna-${this.id}-`))
+    await mkdir(join(this.workspace, '.codex'), { recursive: true })
+    await writeFile(join(this.workspace, 'fixture.txt'), 'SPHYRNA fixture 42\n')
+    const env = { SPHYRNA_CODEX_TRACE_DIR: this.trace }
+    if (!this.live)
+      Object.assign(env, {
+        SPHYRNA_CODEX_EXECUTABLE: this.executable ?? this.scriptedExecutable,
+        SPHYRNA_CODEX_SCENARIO: this.scenario,
+        SPHYRNA_CODEX_CONTROL_DIR: this.control
+      })
+    if (this.discoveryRoot) {
+      delete env.SPHYRNA_CODEX_EXECUTABLE
+      env.SPHYRNA_CODEX_DISCOVERY_ROOT = this.discoveryRoot
+      await mkdir(join(this.discoveryRoot, 'path'), { recursive: true })
+      await mkdir(join(this.discoveryRoot, 'system'), { recursive: true })
+      await mkdir(join(this.discoveryRoot, 'home', '.local', 'bin'), { recursive: true })
+    }
+    this.browser = await this.service.startWdioSession(
+      this.service.createTauriCapabilities(this.binary, { driverProvider: 'embedded', startTimeout: 30000 }),
+      { env, captureBackendLogs: true, logDir: this.output }
+    )
+    this.browser.options.connectionRetryCount = 0
+    this.browser.options.connectionRetryTimeout = 5000
+    this.result.origin = await this.browser.getUrl()
+    assert.match(this.result.origin, /^tauri:\/\/localhost/)
+    this.result.capabilities = this.browser.capabilities
+    await this.browser.$('[data-slot="provider-setup"]').waitForDisplayed({ timeout: 15000 })
+  }
+  async setup() {
+    await this.browser.$('input[aria-label="Workspace path"]').setValue(this.workspace)
+    await this.browser.$('button=Check Codex').click()
+    await until(
+      async () =>
+        (await this.browser.$('button[aria-label="Model"]').isExisting()) &&
+        !(await this.browser.$('textarea[aria-label="Message"]').getProperty('readOnly')),
+      'ready provider/workspace/model setup',
+      45000
+    )
+    if (this.live) {
+      const wanted = { model: 'gpt-6-luna', effort: 'medium' }
+      const catalog = (await this.records())
+        .filter((r) => r.direction === 'in')
+        .flatMap((r) => r.message.result?.data ?? [])
+      const model = catalog.find((entry) => entry.model === wanted.model)
+      assert.ok(model, `Required live model ${wanted.model} is unavailable; no substitution`)
+      assert.ok(model.supportedReasoningEfforts.some((entry) => entry.reasoningEffort === wanted.effort))
+      await this.browser.$('button[aria-label="Model"]').click()
+      await this.browser.keys('ArrowDown')
+      await this.browser.$('[role="menu"]').waitForDisplayed({ timeout: 5000 })
+      const models = await this.browser.$$('[role="menuitem"]')
+      for (const item of models)
+        if ((await item.getText()) === model.displayName) {
+          await item.click()
+          break
+        }
+      await until(
+        async () =>
+          (await this.browser.$('button[aria-label="Model"]').getText()) === model.displayName &&
+          !(await this.browser.$('textarea[aria-label="Message"]').getProperty('readOnly')),
+        'selected live model'
+      )
+      await this.browser.$('button[aria-label="Reasoning effort"]').click()
+      await this.browser.keys('ArrowDown')
+      await this.browser.$('[role="menu"]').waitForDisplayed({ timeout: 5000 })
+      const efforts = await this.browser.$$('[role="menuitem"]')
+      for (const item of efforts)
+        if ((await item.getText()) === wanted.effort) {
+          await item.click()
+          break
+        }
+      await until(
+        async () =>
+          (await this.browser.$('button[aria-label="Reasoning effort"]').getText()) === 'Effort: medium' &&
+          !(await this.browser.$('textarea[aria-label="Message"]').getProperty('readOnly')),
+        'selected live effort'
+      )
+      this.result.requestedModel = wanted
+    }
+    this.result.model = await this.browser.$('button[aria-label="Model"]').getText()
+    this.result.effort = await this.browser.$('button[aria-label="Reasoning effort"]').getText()
+    this.result.resolvedWorkspace = await this.browser.$('[data-slot="resolved-workspace"]').getText()
+    await this.capture('setup')
+  }
+  async send(prompt = `Read fixture.txt and finish the ${this.id} fixture.`) {
+    await this.browser.$('textarea[aria-label="Message"]').setValue(prompt)
+    await this.browser.$('button[aria-label="Send"]').click()
+    await until(async () => await this.browser.$('[data-turn-status]').isExisting(), 'first Turn created')
+  }
+  state() {
+    return this.browser.$('[data-turn-status]').getAttribute('data-turn-status')
+  }
+  text() {
+    return this.browser
+      .$$('[data-slot="assistant-message"] p')
+      .map((element) => element.getText())
+      .then((values) => values.join('\n'))
+  }
+  async partial() {
+    await until(
+      async () => (await this.text()).includes('Codex peer is working.') && (await this.state()) === 'working',
+      'visible streamed partial text'
+    )
+    this.result.initialIdentity = await this.identity()
+    await this.capture('partial')
+  }
+  async identity() {
+    return {
+      session: await this.browser.$('[data-session-id]').getAttribute('data-session-id'),
+      turn: await this.browser.$('[data-turn-id]').getAttribute('data-turn-id'),
+      items: await this.browser.$$('[data-item-id]').map((element) => element.getAttribute('data-item-id')),
+      requests: await this.browser.$$('[data-request-id]').map((element) => element.getAttribute('data-request-id'))
+    }
+  }
+  async approval() {
+    const ready = await until(
+      async () => {
+        if (await this.browser.$('[aria-label="Approval request"]').isDisplayed()) return 'approval'
+        if (['completed', 'interrupted', 'failed'].includes(await this.state())) return 'terminal'
+        return false
+      },
+      'genuine visible provider approval',
+      this.live ? 180000 : 15000
+    )
+    assert.equal(
+      ready,
+      'approval',
+      `Provider ended without a genuine approval: ${await this.browser.$('[data-turn-status]').getText()}`
+    )
+    const card = await this.browser.$('[aria-label="Approval request"]').getText()
+    this.result.approval = card
+    await this.capture('approval')
+    return card
+  }
+  async choose(label) {
+    await this.browser.$(`button[aria-label=${JSON.stringify(label)}]`).click()
+  }
+  async terminal(expected) {
+    await until(
+      async () => ['completed', 'interrupted', 'failed'].includes(await this.state()),
+      'terminal state',
+      this.live ? 180000 : 15000
+    )
+    assert.equal(
+      await this.state(),
+      expected,
+      `Unexpected terminal outcome: ${await this.browser.$('[data-turn-status]').getText()}`
+    )
+    const bar = this.browser.$('[data-slot="turn-bar"]')
+    await bar.waitForDisplayed({ timeout: 10000 })
+    assert.match(
+      await bar.getText(),
+      { completed: /^Worked for\b/, interrupted: /^Interrupted after\b/, failed: /^Failed after\b/ }[expected]
+    )
+    this.result.visibleOutcome = await bar.getText()
+    this.result.finalText = await this.text()
+    if (expected === 'failed') {
+      const alert = this.browser.$('[role="alert"]')
+      await alert.waitForDisplayed({ timeout: 10000 })
+      this.result.error = await alert.getText()
+    }
+    await this.capture(expected)
+  }
+  async gate(name) {
+    await writeFile(join(this.control, name), 'release\n')
+  }
+  async capture(name) {
+    await this.browser.saveScreenshot(join(this.output, `${name}.png`))
+  }
+  async appearance(name) {
+    for (const theme of ['light', 'dark'])
+      for (const motion of ['full', 'reduced']) {
+        await this.browser.execute(
+          (theme, motion) => {
+            document.documentElement.classList.toggle('dark', theme === 'dark')
+            document.documentElement.dataset.motion = motion
+          },
+          theme,
+          motion
+        )
+        await this.browser.executeAsync((done) => {
+          document.body.getBoundingClientRect()
+          Promise.all(
+            document
+              .getAnimations()
+              .filter((animation) => animation.effect?.getTiming().iterations !== Infinity)
+              .map((animation) => animation.finished.catch(() => {}))
+          ).then(() => requestAnimationFrame(() => requestAnimationFrame(done)))
+        })
+        await this.capture(`${name}-${theme}-${motion}`)
+      }
+  }
+  async records() {
+    return jsonLines(join(this.trace, 'codex.jsonl'))
+  }
+  async gone() {
+    const records = await this.records()
+    const pids = [
+      ...new Set(
+        records.filter((r) => r.direction === 'spawn' || r.direction === 'owned-child').map((r) => r.message.pid)
+      )
+    ]
+    for (const pid of pids) await until(() => !alive(pid), `owned Codex process ${pid} gone`, 10000)
+    this.result.ownedPids = pids
+    this.result.processCleanup = 'verified'
+  }
+  async close() {
+    if (!this.browser) return
+    await this.browser
+      .$('button=Quit Sphyrna')
+      .click()
+      .catch((error) => {
+        this.result.quitResponse = String(error)
+      })
+    await this.gone()
+    await this.service.cleanupWdioSession(this.browser)
+    this.browser = undefined
+  }
+  async run(body) {
+    try {
+      await this.open()
+      await body(this)
+      await this.close()
+      this.result.status = 'passed'
+    } catch (error) {
+      this.result.status = 'failed'
+      this.result.error = error.stack ?? String(error)
+      if (this.browser) {
+        await this.capture('failure').catch(() => {})
+        await writeFile(
+          join(this.output, 'failure-dom.html'),
+          await this.browser.getPageSource().catch(() => 'unavailable')
+        )
+      }
+      throw error
+    } finally {
+      if (this.browser)
+        await this.close().catch(async (error) => {
+          this.result.cleanupError = String(error)
+          this.result.status = 'failed'
+          await this.service.cleanupWdioSession(this.browser).catch(() => {})
+          this.browser = undefined
+        })
+      this.result.workspace = this.workspace
+      await writeFile(join(this.output, 'result.json'), JSON.stringify(this.result, null, 2))
+    }
+  }
+}

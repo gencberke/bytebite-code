@@ -1,0 +1,106 @@
+// View types for the composer. They describe what the controls show; the engine's
+// contracts (model catalog, option descriptors, runtime modes) are mapped onto these later.
+
+export type ComposerTurnState = 'idle' | 'working' | 'stopping'
+
+/** How a message is sent: right away, queued as the next turn, or steered into the running one. */
+export type SendMode = 'send' | 'queue' | 'steer'
+
+export type RuntimeModeView = {
+  id: string
+  label: string
+  description: string
+  icon: 'ask' | 'edits' | 'auto' | 'full'
+  /** The mode removes approvals; shown in the warning color. */
+  warning?: boolean
+}
+
+export type EffortLevelView = {
+  id: string
+  label: string
+}
+
+export type ModelView = {
+  id: string
+  label: string
+  description?: string
+  /** The reasoning effort levels this model offers, lowest first. Absent when it has none. */
+  effortLevels?: EffortLevelView[]
+  /** The model offers a fast mode. */
+  fastMode?: boolean
+}
+
+export type EffortView = {
+  valueId: string
+  /** The level Reset returns to. */
+  defaultId: string
+  disabledReason?: string
+}
+
+export type FastModeView = {
+  enabled: boolean
+  disabledReason?: string
+}
+
+export type SessionOptionView =
+  | {
+      kind: 'select'
+      id: string
+      label: string
+      values: { id: string; label: string }[]
+      valueId: string
+      /** Why it cannot be changed now, e.g. "Set when the session starts." */
+      disabledReason?: string
+    }
+  | {
+      kind: 'boolean'
+      id: string
+      label: string
+      value: boolean
+      disabledReason?: string
+    }
+
+export type ContextUsageView = {
+  usedLabel: string
+  windowLabel: string
+  /** 0 to 1. */
+  fraction: number
+  estimated?: boolean
+}
+
+export type AttachmentView = {
+  id: string
+  kind: 'image' | 'file'
+  name: string
+  previewUrl?: string
+  status: 'ready' | 'pending' | 'unavailable'
+}
+
+export type QueuedMessageView = {
+  id: string
+  text: string
+  /** A problem with this message, e.g. "Could not be sent. It stays queued." */
+  caption?: string
+}
+
+/** One entry of the composer's `/` menu (orca-screens.md, answer 14). */
+export type SlashItemView = {
+  id: string
+  /** A provider skill (P18) or one of Sphyrna's own commands. */
+  kind: 'skill' | 'command'
+  /** What the user types, with the slash: "/code-review". */
+  token: string
+  label: string
+  description?: string
+  /** Where a skill comes from, e.g. "Project" or "User". */
+  scope?: string
+}
+
+export type SlashMenuView = {
+  items: SlashItemView[]
+  /** The provider's skill list is still loading. */
+  loadingSkills?: boolean
+}
+
+/** A skill chosen from the `/` menu. It rides at the start of the next message. */
+export type SkillPillView = { id: string; label: string }

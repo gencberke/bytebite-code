@@ -1,0 +1,193 @@
+# Testing
+
+Owner policy, accepted on 2026-11-11 (D-20). The primary behavioral evidence is a small set of acceptance tests against the running application. Test count and coverage percentages are not goals.
+
+## Evidence and responsibility
+
+| Check | What it proves | What it does not prove |
+| --- | --- | --- |
+| Native app acceptance | A user action crosses the real UI, Tauri IPC, engine and provider-process boundary and produces the expected visible result. | Compatibility with real providers that have not yet been integrated. |
+| Real-provider native acceptance | The same native path works with the installed provider, account and enforced policy, including actual file effects. | Deterministic coverage of every ordering/failure or compatibility with untested provider versions. |
+| Headless engine integration | Command, adapter, event, lifecycle and subscription behavior with the real engine and scripted provider process. | Window, WebKit, focus or UI wiring behavior. |
+| Fixture inspection | Layout, states, light/dark appearance, motion, hover and focus for the affected composites. | Backend integration or a complete product flow. |
+| Narrow executable code test | A named protocol/serialization risk, difficult invariant or reproduced regression. | A replacement for app acceptance. |
+| Format, lint, compile and type checks | Source consistency and compiler/type constraints. | Correct runtime behavior. |
+
+Use the strongest relevant evidence without repeating the same assertions at every layer. One acceptance scenario may protect several invariants. Keep targeted engine tests where deterministic event ordering or failures are hard to expose through UI actions.
+
+Do not add tests that search source text for strings/imports, check implementation-shaped snapshots, assert private function calls, or merely repeat getters, types or trivial rendering. A proposed narrow test must name the bug or invariant it protects. A regression test must fail without its fix. Do not add a broad component-unit suite by default.
+
+## Actual-app boundary
+
+Acceptance uses the actual Tauri binary and its webview. It enters text, clicks controls and reads visible outcomes through the ordinary screen/controller path. It must not stub `invoke`, swap the engine for a JavaScript store, inject prebuilt domain events into the screen, or use direct backend calls in place of the UI action being tested.
+
+The external provider may be the scripted fake child process. Its scenarios control output, waits, terminal events, errors and process exit. Scenario configuration belongs to development/test setup, not product UI. Keep the adapter, contracts, command path, state updates and subscription code real.
+
+Test setup can choose a scenario and a temporary workspace. Read-only backend diagnostics may support an assertion, but cannot substitute for the required visible outcome. No API credentials, paid model calls or edits to the user's projects are needed for skeleton acceptance.
+
+## First real-provider gate
+
+The agreed `specs/first-codex-turn.md` adds two complementary forms of native
+evidence. Deterministic C scenarios run the **production Codex adapter** against
+a scripted external peer speaking the validated Codex protocol. Keep UI, IPC,
+engine and adapter real; substituting the generic fake adapter cannot validate
+Codex request routing. Preserve the existing fake-provider lifecycle regressions.
+
+L scenarios run the actual installed Codex through the native UI, with the
+existing account and disposable files. Real file contents and observed native
+approval/denial are required; model prose alone is insufficient. Keep these calls
+explicit and bounded rather than adding model usage to every default check.
+Record live and scripted results separately, including effective policy, CLI/model,
+source/build identity, actual disk effects and owned-process cleanup. Do not log
+credentials or mutate global account/configuration settings for a test.
+
+Implemented commands for this package:
+
+| Command | Required role |
+| --- | --- |
+| `pnpm test:codex:native` | Focused C scenarios using the shared native runner and scripted Codex peer. |
+| `pnpm test:codex:live` | Explicit L scenarios using the real installed Codex and existing account. |
+| `pnpm check` | Continue existing static/engine checks and include required deterministic native scenarios for both adapters; no paid/live calls. |
+
+A green deterministic aggregate is necessary but cannot close the Codex package
+without its live gate. Missing prerequisites, quota/auth failures or an approval
+that was never elicited remain failed/unverified live criteria. No silent skip,
+scripted substitute or unlimited retry may turn them green. Use focused headless
+tests for native RPC correlation and response/terminal races that UI cannot force;
+do not duplicate ordinary flows across new unit suites.
+
+## Runner and artifacts
+
+- Start with a native launch-and-interact smoke test before expanding the suite. Validate the tool on this host instead of assuming that a browser test reaches the native app.
+- Prefer the currently documented WebdriverIO Tauri service with its embedded WebDriver for the macOS skeleton. Verify compatible package versions and plugin configuration during implementation. Use test-only build/launch configuration; the automation listener and permissions must be absent from the normal app build.
+- Do not enable IPC mocking for acceptance. A Vite/Chrome browser mode is useful for isolated UI work but is not native acceptance.
+- Wait for observable conditions with bounded timeouts; do not depend on arbitrary sleeps. Use fake-provider gates where lifecycle ordering needs to be controlled. Each run owns its temporary directory and child processes and cleans them up on success and failure.
+- Save the tested build/configuration, scenario results, relevant logs and failure screenshots to an ignored artifact directory. Keep reproducible commands and a concise result table in the implementation report; do not commit bulky recordings or machine-specific artifacts.
+- A runner unable to open or control the native app reports failure or an unmet prerequisite. It must not silently skip scenarios while returning an overall passing result. Record manual native observations separately if automation is blocked, and leave the automated criterion open.
+- Expose a focused acceptance command and an aggregate repo check command that includes required native acceptance. Internal fast checks may be invoked separately during development. The aggregate must report unmet native prerequisites clearly rather than claiming full verification.
+
+The shared runner originated in the walking-skeleton package. Commands are below; skeleton evidence lives in `walking-skeleton-brief.md` and Codex C/L evidence in `first-codex-brief.md`.
+
+## Commands and prerequisites
+
+Run from the repository root:
+
+| Command | Checks |
+| --- | --- |
+| `pnpm check` | Rust format/clippy, UI format/lint, normal host compile without acceptance, generated-type freshness, engine integration and wire serialization, then native build + A1–A6 and C1–C6. The native build runs the UI typecheck and Vite production build, including the fixture gallery. |
+| `pnpm test:native` | Builds both external peers and the real Tauri binary, then drives A and C suites through the bundled frontend with embedded WebDriver. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
+| `pnpm test:engine` | Four generic fake lifecycle scenarios, five Codex process/approval ordering scenarios, one macOS detached-work cleanup regression and one contract wire test. |
+| `pnpm test:codex:native` | Build and run only C1–C6 with the production Codex adapter and external native-protocol peer. |
+| `pnpm test:codex:live` | Explicit L1–L4 against installed Codex and existing sign-in; bounded model calls in disposable folders. `--built` reuses the acceptance binary for a matched deterministic/live delivery. |
+| `pnpm contracts` / `pnpm contracts:check` | Regenerate types / fail on stale committed output before checking frontend consumers. |
+| `pnpm lint` / `pnpm format:check` | Focused static checks. Formatting covers Rust and the new/touched UI package paths, not an unrelated bulk reformat of U1. |
+
+Install with `pnpm install`. Verified locally on 2026-11-11: macOS arm64,
+Rust/Cargo 1.99.1 with rustfmt/clippy, Xcode, Node 26.9.0, pnpm 12.18.0,
+Tauri 2.12.5 / CLI 2.12.4, ts-rs 12.0.1, Tokio 1.54.1,
+`@wdio/tauri-service` and `tauri-plugin-wdio-webdriver` 1.5.1,
+WebdriverIO 9.31.9. Native capabilities report WebKit 605.1.15 and macOS.
+An interactive desktop and a free loopback port 4445 are required. The service
+owns the launched application. Do not launch two acceptance runs concurrently.
+The root scripts add `~/.cargo/bin` only to child-command PATH.
+
+The implementation uses the service's standalone `startWdioSession` API rather
+than a separate WDIO/Mocha runner. Only the embedded plugin is needed: tests use
+ordinary element actions, WebDriver execution for presentation/DOM observations,
+and the real application commands. The richer mocking/IPC plugin is not installed.
+The `acceptance` Cargo feature registers the embedded HTTP server;
+`tauri.acceptance.conf.json` alone adds its capability. Both are absent from the
+ordinary `pnpm dev` build. Scenario/gate environment variables and the panic
+artifact hook are also compiled only with `acceptance`.
+
+`artifacts/native/<UTC-run-id>/` contains the tested binary SHA-256 and config,
+build/WebDriver logs, per-scenario results/screenshots, and child PID/stage logs.
+`artifacts/native/latest-run.txt` points to the latest attempt. Unrun scenarios
+remain `unverified` on a build/runner failure; failed setup is a nonzero command.
+`artifacts/check/<UTC-run-id>/` contains each aggregate step's log and result.
+Deterministic runs have separate `skeleton/` and `codex/` results; explicit live runs use `live/`. Codex condition bounds are 15s (45s passive setup, 180s live work), and owned-process checks are 10s. Each Codex result includes actual disk effects, visible state, native response correlation and owned PIDs. Model prose is never the file/permission oracle. All artifacts are ignored by Git. The initial native-tooling smoke is separately
+saved under `artifacts/native-smoke/` and is not counted as A1.
+
+Native terminal assertions require a displayed turn bar and the appropriate
+user-visible result prefix (Worked for / Interrupted after / Failed after), with
+elapsed time left variable. Failed alerts must be displayed. The gated Stop also
+checks visible Stopping text; A6 checks the displayed initial-message prompt after
+relaunch. Per-scenario result JSON records the observed visible text in addition
+to engine-state diagnostics.
+
+The scenarios create temporary workspaces and gate only the external peer.
+They wait for visible state/text or a peer stage, with 12s condition bounds,
+30s native startup and 5s WebDriver requests without retries. Peer cleanup is
+bounded at 7s. Explicit Quit is the normal teardown; a failure also attempts Quit
+before emergency service teardown/PID cleanup, and leaked children fail the run.
+Presentation inspection waits for finite animations and paint frames, not sleeps.
+The fake protocol, frame bounds and watchdog defaults are documented in
+`../crates/sphyrna-provider/README.md`.
+
+The engine tests add controls not available in the UI: duplicate first-message
+and Stop delivery; updates buffered across the snapshot/subscription handoff;
+completion racing Stop and late output; spawn, malformed-protocol, idle and
+interrupt-ack timeout failures. A fourth Unix regression pauses the single runtime
+thread while the real Rust fake child flushes pending final output and closes its
+input, then queues Stop before resuming. It checks full text plus Completed,
+missing-terminal EOF, stalled stdout, malformed output and responsive shutdown,
+including child reaping. This regression fails on the pre-correction adapter. One wire test protects serde discriminator/camel
+case drift and JavaScript-exact u32 sequence representation. It is not a component
+unit suite. Native acceptance covers ordinary user flows instead of repeating
+them across layers.
+
+The correction package extends these existing tests rather than adding a parser
+unit suite: C1 uses isolated normal executable-search inputs and configuration /
+catalog frames larger than 128 KiB; C2-file expands real update hunks and retains
+add/delete bodies; C6 quits double-forked/reparented work with an unrelated live
+sentinel and a gated delayed disk effect. Headless tests force the unsent-selection
+closure race and terminal/Stop/Quit reparenting while the adapter cannot observe
+the intermediate forks. The Codex launcher is built alongside the peers/host.
+Live fixture setup selects the owner's requested model/effort through the actual
+menu and rejects unavailable catalog values before submitting model work.
+
+## Review and completion
+
+The package spec owns the acceptance matrix. Its report records each scenario as passed, failed or unverified, with the command and evidence location. Distinguish automated native acceptance from manual native checks and fixture inspection. Do not mark the roadmap step or spec implemented while a required acceptance criterion is unverified.
+
+The implementation session runs combined checks once its connected changes are ready. Coordination reviews the result against the agreed scope before assigning the next package. Repeat or broaden checks when a change, failure or unresolved risk warrants it, rather than running every suite after every edit.
+
+## References checked
+
+- T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `docs/orchestration-v2/testing-strategy.md`: real orchestration with substitutions at external boundaries, and a few high-value integration scenarios. The local checkout matched the pin on 2026-11-11. Sphyrna does not adopt its Effect services or replay framework; real-provider transcript replay remains Later (P17).
+- [Tauri testing](https://v2.tauri.app/develop/tests/) and [WebDriver](https://v2.tauri.app/develop/tests/webdriver/), read 2026-11-11: the documented embedded WebdriverIO route includes macOS; direct `tauri-driver` usage has different platform limits.
+- [WebdriverIO Tauri setup](https://webdriver.io/docs/desktop-testing/tauri) and [plugins](https://webdriver.io/docs/desktop-testing/tauri/plugin-setup): implementation references. Their actual compatibility must be established by the native smoke test.
+
+## Codex ordering evidence
+
+The four Codex integration scenarios in
+`../crates/sphyrna-codex/tests/approval_lifecycle.rs` use the real engine and
+production adapter with an external peer. They force the following orderings
+that ordinary UI actions cannot reliably schedule:
+
+- Multiple Requests with native numeric `7` and string `"7"`, duplicate and
+  competing answers, exact rule-amendment payload, independent resolution and a
+  late resolution racing Stop.
+- Accepted but unsent answer immediately followed by Stop on a single runtime
+  thread: the revoked answer must never reach the peer.
+- A peer that has flushed final content and exited before Stop is consumed:
+  pipe-write failure cannot discard Completed or authoritative final text.
+- Quit while passive setup is silent: shutdown must await the cancelled task's
+  runtime release before returning to the host. The new test failed before the
+  await fix and passed afterward; red/green logs are linked in the brief.
+
+The generic fake's earlier closed-input regression remains unchanged. Native C
+scenarios own ordinary setup/allow/deny/reload/Stop/failure/quit flows; L scenarios
+own installed-provider compatibility, protected-path enforcement and real disk
+effects. These ordering checks supplement those flows without a unit-test quota.
+
+## macOS generated-process staging
+
+The engine and native runners use `scripts/process-staging.mjs` to copy generated
+executables into a private temporary directory and verify their SHA-256 identity.
+Disposable workspaces/control/output follow a child-only TMPDIR. Logs and fixture
+copies return to `artifacts/`, then the owned stage is removed on success or failure.
+This avoids the observed rebuilt launchd helper Documents-consent prerequisite
+without changing production runtime policy or macOS security settings. Normal
+development launches from protected folders can still require consent. Stage
+cleanup receipts and executable hashes are part of acceptance evidence.

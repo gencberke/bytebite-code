@@ -1,0 +1,470 @@
+//! macOS runtime ownership: a private launchd job gives fork/exec descendants an
+//! inherited kernel coalition, independent of current parents and process groups.
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Identity {
+    pub pid: u32,
+    pub unique_id: u64,
+    pub pid_version: u32,
+    pub coalition: u64,
+}
+#[cfg(target_os = "macos")]
+#[derive(Serialize, Deserialize)]
+struct Bootstrap {
+    executable: Vec<u8>,
+    arguments: Vec<Vec<u8>>,
+    environment: Vec<(Vec<u8>, Vec<u8>)>,
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::*;
+    use std::{
+        ffi::{CStr, OsString},
+        fs::OpenOptions,
+        io::{self, Read, Write},
+        mem::size_of,
+        net::Shutdown,
+        os::unix::{
+            ffi::{OsStrExt, OsStringExt},
+            fs::OpenOptionsExt,
+            net::UnixStream as BlockingStream,
+            process::CommandExt,
+        },
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
+    use tokio::{
+        io::AsyncWriteExt,
+        net::{UnixListener, UnixStream},
+        time,
+    };
+    pub(crate) type Input = UnixStream;
+    pub(crate) type Output = UnixStream;
+    #[repr(C)]
+    #[derive(Default)]
+    struct UniqueInfo {
+        uuid: [u8; 16],
+        unique_id: u64,
+        parent_unique_id: u64,
+        pid_version: i32,
+        original_parent_version: i32,
+        reserved: [u64; 2],
+    }
+    #[repr(C)]
+    struct AuditToken {
+        values: [u32; 8],
+    }
+    #[link(name = "proc")]
+    unsafe extern "C" {
+        fn proc_signal_with_audittoken(token: *const AuditToken, signal: i32) -> i32;
+    }
+    fn info<T: Default>(pid: u32, flavor: i32) -> Option<T> {
+        let mut value = T::default();
+        let n = unsafe {
+            libc::proc_pidinfo(
+                pid as i32,
+                flavor,
+                0,
+                (&mut value as *mut T).cast(),
+                size_of::<T>() as i32,
+            )
+        };
+        if n == size_of::<T>() as i32 {
+            Some(value)
+        } else {
+            None
+        }
+    }
+    pub(super) fn identity(pid: u32) -> Option<Identity> {
+        let before = info::<UniqueInfo>(pid, 17)?;
+        let coal = info::<[u64; 5]>(pid, 20)?;
+        let unique = info::<UniqueInfo>(pid, 17)?;
+        // A PID may exit/exec between queries. Never combine one process's
+        // coalition with a replacement process's signal identity.
+        if before.unique_id != unique.unique_id || before.pid_version != unique.pid_version {
+            return None;
+        }
+        Some(Identity {
+            pid,
+            unique_id: unique.unique_id,
+            pid_version: unique.pid_version as u32,
+            coalition: coal[0],
+        })
+    }
+    fn signal(identity: &Identity, signal: i32) -> io::Result<()> {
+        let mut token = AuditToken { values: [0; 8] };
+        token.values[5] = identity.pid;
+        token.values[7] = identity.pid_version;
+        let result = unsafe { proc_signal_with_audittoken(&token, signal) };
+        if result == 0 {
+            Ok(())
+        } else {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() == Some(libc::ESRCH) {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        }
+    }
+    fn members(coalition: u64) -> io::Result<Vec<Identity>> {
+        let bytes = unsafe { libc::proc_listpids(1, 0, std::ptr::null_mut(), 0) };
+        if bytes <= 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut pids = vec![0i32; bytes as usize / size_of::<i32>() + 1024];
+        let count = unsafe {
+            libc::proc_listpids(
+                1,
+                0,
+                pids.as_mut_ptr().cast(),
+                (pids.len() * size_of::<i32>()) as i32,
+            )
+        };
+        if count <= 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if count as usize >= pids.len() * size_of::<i32>() {
+            return Err(io::Error::other(
+                "Process list changed beyond the allocated snapshot",
+            ));
+        }
+        let mut owned = vec![];
+        for pid in pids[..count as usize / size_of::<i32>()]
+            .iter()
+            .filter(|pid| **pid > 0)
+        {
+            let pid = *pid as u32;
+            if info::<[u64; 5]>(pid, 20).is_none_or(|c| c[0] != coalition) {
+                continue;
+            }
+            match identity(pid) {
+                Some(id) if id.coalition == coalition => owned.push(id),
+                Some(_) => {}
+                None => {
+                    let gone = unsafe { libc::kill(pid as i32, 0) } != 0
+                        && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+                    if !gone {
+                        return Err(io::Error::other(
+                            "Owned process identity changed during inspection",
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(owned)
+    }
+    fn xml(value: &str) -> String {
+        value
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+            .replace('\'', "&apos;")
+    }
+    fn launchctl(arguments: &[&str]) -> Result<(), String> {
+        let mut child = Command::new("/bin/launchctl")
+            .args(arguments)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Could not start Codex runtime ownership: {e}"))?;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    return if status.success() {
+                        Ok(())
+                    } else {
+                        Err(format!("Codex runtime ownership command failed: {status}"))
+                    };
+                }
+                Err(e) => return Err(e.to_string()),
+                _ => {}
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("Codex runtime ownership command timed out".into());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    pub(crate) struct Job {
+        pub root: Identity,
+        directory: PathBuf,
+        target: String,
+        started: bool,
+        cleaned: bool,
+    }
+    impl Job {
+        pub async fn spawn(
+            executable: &Path,
+            workspace: &Path,
+            arguments: &[&str],
+        ) -> Result<(Self, Input, Output), String> {
+            let own = identity(std::process::id())
+                .ok_or("Codex runtime ownership is unavailable on this macOS version")?;
+            let current = std::env::current_exe().map_err(|e| e.to_string())?;
+            let parent = current.parent().ok_or("Missing application directory")?;
+            let launcher = [
+                parent.join("sphyrna-codex-launcher"),
+                parent.join("../sphyrna-codex-launcher"),
+            ]
+            .into_iter()
+            .find(|p| p.is_file())
+            .ok_or("Codex runtime launcher is missing. Build the application runtime and retry.")?
+            .canonicalize()
+            .map_err(|e| e.to_string())?;
+            let mut template = std::env::temp_dir()
+                .join("sphyrna-runtime-XXXXXX")
+                .as_os_str()
+                .as_bytes()
+                .to_vec();
+            template.push(0);
+            let created = unsafe { libc::mkdtemp(template.as_mut_ptr().cast()) };
+            if created.is_null() {
+                return Err(io::Error::last_os_error().to_string());
+            }
+            let directory = PathBuf::from(OsString::from_vec(
+                unsafe { CStr::from_ptr(created) }.to_bytes().to_vec(),
+            ));
+            let label = format!(
+                "dev.sphyrna.runtime.{}",
+                directory.file_name().unwrap().to_string_lossy()
+            );
+            let target = format!("gui/{}/{}", unsafe { libc::geteuid() }, label);
+            let mut job = Self {
+                root: Identity {
+                    pid: 0,
+                    unique_id: 0,
+                    pid_version: 0,
+                    coalition: 0,
+                },
+                directory,
+                target,
+                started: false,
+                cleaned: false,
+            };
+            let input_listener = UnixListener::bind(job.directory.join("stdin.sock"))
+                .map_err(|e| format!("Could not bind private Codex transport: {e}"))?;
+            let output_listener = UnixListener::bind(job.directory.join("stdout.sock"))
+                .map_err(|e| format!("Could not bind private Codex transport: {e}"))?;
+            let plist = format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>Label</key><string>{}</string><key>ProgramArguments</key><array><string>{}</string><string>{}</string></array><key>WorkingDirectory</key><string>{}</string><key>RunAtLoad</key><true/><key>StandardErrorPath</key><string>/dev/null</string></dict></plist>",
+                xml(&label),
+                xml(&launcher.to_string_lossy()),
+                xml(&job.directory.to_string_lossy()),
+                xml(&workspace.to_string_lossy())
+            );
+            let path = job.directory.join("job.plist");
+            OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(&path)
+                .and_then(|mut file| file.write_all(plist.as_bytes()))
+                .map_err(|e| e.to_string())?;
+            // The unique label and private directory are allocated before registration;
+            // Drop also removes a job whose registration was interrupted by cancellation.
+            job.started = true;
+            launchctl(&[
+                "bootstrap",
+                &format!("gui/{}", unsafe { libc::geteuid() }),
+                path.to_str().ok_or("Invalid runtime path")?,
+            ])?;
+            let ((mut input, _), (output, _)) = time::timeout(Duration::from_secs(5), async {
+                tokio::try_join!(input_listener.accept(), output_listener.accept())
+            })
+            .await
+            .map_err(|_| "Codex runtime launcher did not connect".to_string())?
+            .map_err(|e| e.to_string())?;
+            let peer = input.peer_cred().map_err(|e| e.to_string())?;
+            let output_peer = output.peer_cred().map_err(|e| e.to_string())?;
+            if peer.uid() != unsafe { libc::geteuid() }
+                || output_peer.uid() != peer.uid()
+                || output_peer.pid() != peer.pid()
+            {
+                return Err("Codex runtime transport has a different owner".into());
+            }
+            let root = peer
+                .pid()
+                .and_then(|pid| identity(pid as u32))
+                .ok_or("Codex runtime kernel identity is unavailable")?;
+            if root.coalition == 0 || root.coalition == own.coalition {
+                return Err("Codex runtime did not receive isolated kernel ownership".into());
+            }
+            job.root = root;
+            let bootstrap = Bootstrap {
+                executable: executable.as_os_str().as_bytes().to_vec(),
+                arguments: arguments.iter().map(|a| a.as_bytes().to_vec()).collect(),
+                environment: std::env::vars_os()
+                    .map(|(k, v)| (k.as_bytes().to_vec(), v.as_bytes().to_vec()))
+                    .collect(),
+            };
+            let bytes = serde_json::to_vec(&bootstrap).map_err(|e| e.to_string())?;
+            if bytes.len() > super::super::runtime::FRAME_LIMIT {
+                return Err("Codex runtime launch data exceeds 8 MiB".into());
+            }
+            time::timeout(Duration::from_secs(1), async {
+                input.write_u32(bytes.len() as u32).await?;
+                input.write_all(&bytes).await
+            })
+            .await
+            .map_err(|_| "Codex runtime launch pipe timed out".to_string())?
+            .map_err(|e| e.to_string())?;
+            Ok((job, input, output))
+        }
+        pub fn members(&self) -> Result<Vec<Identity>, String> {
+            members(self.root.coalition)
+                .map_err(|e| format!("Could not inspect owned Codex work: {e}"))
+        }
+        pub fn root_exited(&self) -> bool {
+            info::<UniqueInfo>(self.root.pid, 17)
+                .is_none_or(|id| id.unique_id != self.root.unique_id)
+        }
+        pub fn cleanup(&mut self) -> Result<(), String> {
+            if self.cleaned {
+                return Ok(());
+            }
+            let deadline = Instant::now() + Duration::from_secs(2);
+            let mut error = None;
+            if self.root.coalition != 0 {
+                loop {
+                    let owned = match self.members() {
+                        Ok(owned) => owned,
+                        Err(e) => {
+                            if Instant::now() >= deadline {
+                                error = Some(e);
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(5));
+                            continue;
+                        }
+                    };
+                    if owned.is_empty() {
+                        break;
+                    }
+                    // Stop every current member before killing; newly forked members retain the
+                    // same kernel coalition and are caught on the next pass, even after reparenting.
+                    for process in &owned {
+                        if let Err(e) = signal(process, libc::SIGSTOP) {
+                            error = Some(e.to_string());
+                        }
+                    }
+                    for process in &owned {
+                        if let Err(e) = signal(process, libc::SIGKILL) {
+                            error = Some(e.to_string());
+                        }
+                    }
+                    if Instant::now() >= deadline {
+                        error = Some(
+                            "Owned Codex work did not exit before the cleanup deadline".into(),
+                        );
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+            if self.started
+                && let Err(e) = launchctl(&["bootout", &self.target])
+            {
+                error.get_or_insert(e);
+            }
+            self.cleaned = true;
+            let _ = std::fs::remove_dir_all(&self.directory);
+            match error {
+                Some(error) => Err(error),
+                None => Ok(()),
+            }
+        }
+    }
+    impl Drop for Job {
+        fn drop(&mut self) {
+            let _ = self.cleanup();
+        }
+    }
+    pub fn launcher() -> Result<(), String> {
+        let directory = PathBuf::from(
+            std::env::args_os()
+                .nth(1)
+                .ok_or("Missing private runtime directory")?,
+        );
+        let mut input =
+            BlockingStream::connect(directory.join("stdin.sock")).map_err(|e| e.to_string())?;
+        let output =
+            BlockingStream::connect(directory.join("stdout.sock")).map_err(|e| e.to_string())?;
+        input.shutdown(Shutdown::Write).map_err(|e| e.to_string())?;
+        output.shutdown(Shutdown::Read).map_err(|e| e.to_string())?;
+        let mut length = [0; 4];
+        input.read_exact(&mut length).map_err(|e| e.to_string())?;
+        let length = u32::from_be_bytes(length) as usize;
+        if length > super::super::runtime::FRAME_LIMIT {
+            return Err("Runtime launch data is oversized".into());
+        }
+        let mut bytes = vec![0; length];
+        input.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+        let bootstrap: Bootstrap = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        // Read exactly the launch frame so no following JSONL bytes are consumed.
+        // Separate sockets preserve independent stdin closure and stdout draining.
+        let input: std::os::fd::OwnedFd = input.into();
+        let output: std::os::fd::OwnedFd = output.into();
+        let error = Command::new(OsString::from_vec(bootstrap.executable))
+            .args(bootstrap.arguments.into_iter().map(OsString::from_vec))
+            .env_clear()
+            .envs(
+                bootstrap
+                    .environment
+                    .into_iter()
+                    .map(|(k, v)| (OsString::from_vec(k), OsString::from_vec(v))),
+            )
+            .stdin(Stdio::from(input))
+            .stdout(Stdio::from(output))
+            .stderr(Stdio::null())
+            .exec();
+        Err(format!("Could not execute Codex: {error}"))
+    }
+}
+#[cfg(target_os = "macos")]
+pub use mac::launcher;
+#[cfg(target_os = "macos")]
+pub(crate) use mac::{Input, Job, Output};
+
+#[cfg(not(target_os = "macos"))]
+mod unsupported {
+    use super::*;
+    pub(crate) type Input = tokio::io::Sink;
+    pub(crate) type Output = tokio::io::Empty;
+    pub(crate) struct Job {
+        pub root: Identity,
+    }
+    impl Job {
+        pub async fn spawn(
+            _: &Path,
+            _: &Path,
+            _: &[&str],
+        ) -> Result<(Self, Input, Output), String> {
+            Err("Codex runtime ownership is currently supported only on macOS".into())
+        }
+        pub fn members(&self) -> Result<Vec<Identity>, String> {
+            Ok(vec![])
+        }
+        pub fn root_exited(&self) -> bool {
+            true
+        }
+        pub fn cleanup(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    pub fn launcher() -> Result<(), String> {
+        Err("Codex runtime ownership is currently supported only on macOS".into())
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub use unsupported::launcher;
+#[cfg(not(target_os = "macos"))]
+pub(crate) use unsupported::{Input, Job, Output};

@@ -1,0 +1,403 @@
+#![cfg(unix)]
+use sphyrna_codex::CodexProvider;
+use sphyrna_contracts::{Command, RequestStatus, Snapshot, TurnStatus};
+use sphyrna_engine::Engine;
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use tempfile::TempDir;
+use tokio::time::timeout;
+
+struct Harness {
+    engine: Engine,
+    dir: TempDir,
+}
+impl Harness {
+    fn new(scenario: &str) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let executable = dir.path().join("codex");
+        let current = std::env::current_exe().unwrap();
+        let parent = current.parent().unwrap();
+        let binary = [
+            parent.join("sphyrna-scripted-codex"),
+            parent.join("../sphyrna-scripted-codex"),
+        ]
+        .into_iter()
+        .find(|path| path.is_file())
+        .expect("scripted peer beside test build")
+        .canonicalize()
+        .unwrap();
+        let quote =
+            |path: &std::path::Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
+        std::fs::write(&executable,format!("#!/bin/sh\nexport SPHYRNA_CODEX_SCENARIO='{scenario}'\nexport SPHYRNA_CODEX_CONTROL_DIR={}\nexec {} \"$@\"\n",quote(dir.path()),quote(&binary))).unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let engine = Engine::new(dir.path().into(), Arc::new(CodexProvider::new(executable)));
+        Self { engine, dir }
+    }
+    async fn wait(&self, predicate: impl Fn(&Snapshot) -> bool) -> Snapshot {
+        let mut subscription = self.engine.subscribe();
+        if predicate(&subscription.snapshot) {
+            return subscription.snapshot;
+        }
+        timeout(Duration::from_secs(5), async {
+            loop {
+                let e = subscription.events.recv().await.unwrap();
+                let s = Snapshot {
+                    sequence: e.sequence,
+                    sessions: e.session.into_iter().collect(),
+                    setup: e.setup,
+                };
+                if predicate(&s) {
+                    return s;
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("deadline: {:?}", self.engine.snapshot()))
+    }
+    async fn start(&self) {
+        assert!(
+            self.engine
+                .dispatch(Command::Configure {
+                    command_id: "setup".into(),
+                    workspace: self.dir.path().to_string_lossy().into(),
+                    model: None,
+                    effort: None
+                })
+                .accepted
+        );
+        self.wait(|s| s.setup.as_ref().is_some_and(|x| x.selection.is_some()))
+            .await;
+        assert!(
+            self.engine
+                .dispatch(Command::SubmitFirstMessage {
+                    command_id: "submit".into(),
+                    text: "fixture".into()
+                })
+                .accepted
+        );
+    }
+    fn gate(&self, name: &str) {
+        std::fs::write(self.dir.path().join(name), "release").unwrap();
+    }
+    fn answer(
+        &self,
+        command: &str,
+        request: &str,
+        option: &str,
+    ) -> sphyrna_contracts::CommandReceipt {
+        self.engine.dispatch(Command::AnswerRequest {
+            command_id: command.into(),
+            session_id: self.engine.snapshot().sessions[0].id.clone(),
+            request_id: request.into(),
+            option_id: option.into(),
+        })
+    }
+    fn stop(&self) {
+        let s = self.engine.snapshot();
+        assert!(
+            self.engine
+                .dispatch(Command::Interrupt {
+                    command_id: "stop".into(),
+                    session_id: s.sessions[0].id.clone(),
+                    turn_id: s.sessions[0].turns[0].id.clone()
+                })
+                .accepted
+        );
+    }
+    fn answers(&self) -> Vec<serde_json::Value> {
+        std::fs::read_to_string(self.dir.path().join("peer.jsonl"))
+            .unwrap()
+            .split_inclusive('\n')
+            .filter(|line| line.ends_with('\n'))
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .filter(|v| v["stage"] == "answer")
+            .collect()
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn shutdown_releases_a_silent_passive_setup_before_returning_to_the_host() {
+    let h = Harness::new("setup-hold");
+    assert!(
+        h.engine
+            .dispatch(Command::Configure {
+                command_id: "setup".into(),
+                workspace: h.dir.path().to_string_lossy().into(),
+                model: None,
+                effort: None
+            })
+            .accepted
+    );
+    let pid = timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(log) = std::fs::read_to_string(h.dir.path().join("peer.jsonl"))
+                && let Some(pid) = log
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                    .find(|v| v["stage"] == "setup-held")
+                    .and_then(|v| v["pid"].as_u64())
+            {
+                break pid;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    h.engine.shutdown().await;
+    // A host may exit immediately now. Do not yield to the runtime to finish
+    // an abort that shutdown should already have awaited.
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        let ps = std::process::Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "stat="])
+            .output()
+            .unwrap();
+        if ps.stdout.is_empty() || String::from_utf8_lossy(&ps.stdout).trim().starts_with('Z') {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "setup runtime is still alive after shutdown returned"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[tokio::test]
+async fn native_ids_competing_answers_and_resolution_racing_stop_stay_separate() {
+    let h = Harness::new("correlation");
+    h.start().await;
+    let s = h
+        .wait(|s| s.sessions.first().is_some_and(|s| s.requests.len() == 2))
+        .await;
+    let first = &s.sessions[0].requests[0];
+    let second = &s.sessions[0].requests[1];
+    assert_ne!(first.id, second.id);
+    let amendment = first
+        .options
+        .iter()
+        .find(|o| o.label == "Allow matching commands")
+        .unwrap();
+    let receipt = h.answer("answer-first", &first.id, &amendment.id);
+    assert!(receipt.accepted);
+    assert_eq!(h.answer("answer-first", &first.id, &amendment.id), receipt);
+    assert!(
+        !h.answer("competing-first", &first.id, &first.options[0].id)
+            .accepted
+    );
+    assert!(!h.answer("wrong-request", "missing", &amendment.id).accepted);
+    h.wait(|s| s.sessions[0].requests[0].response_submitted)
+        .await;
+    h.gate("resolve-first");
+    let s = h
+        .wait(|s| s.sessions[0].requests[0].status == RequestStatus::Resolved)
+        .await;
+    assert_eq!(s.sessions[0].requests[1].status, RequestStatus::Pending);
+    assert_eq!(
+        std::fs::read_to_string(h.dir.path().join("first.txt")).unwrap(),
+        "approved"
+    );
+    let deny = second.options.iter().find(|o| o.label == "Deny").unwrap();
+    assert!(h.answer("deny-second", &second.id, &deny.id).accepted);
+    h.wait(|s| s.sessions[0].requests[1].response_submitted)
+        .await;
+    h.stop();
+    h.gate("interrupt-terminal");
+    let terminal = h
+        .wait(|s| s.sessions[0].turns[0].status == TurnStatus::Interrupted)
+        .await;
+    h.engine.shutdown().await;
+    assert_eq!(
+        terminal.sessions[0].requests[0].status,
+        RequestStatus::Resolved
+    );
+    assert_eq!(
+        terminal.sessions[0].requests[1].status,
+        RequestStatus::Cancelled
+    );
+    assert!(!h.answer("stale", &second.id, &deny.id).accepted);
+    let answers = h.answers();
+    assert_eq!(answers.len(), 2);
+    assert!(answers[0]["value"]["id"].is_number());
+    assert!(answers[1]["value"]["id"].is_string());
+    assert_eq!(
+        answers[1]["value"]["result"],
+        serde_json::json!({"permissions":{},"scope":"turn"})
+    );
+    assert!(!h.dir.path().join("second.txt").exists());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn accepted_but_unsent_answer_is_revoked_by_stop() {
+    let h = Harness::new("correlation");
+    h.start().await;
+    let s = h
+        .wait(|s| s.sessions.first().is_some_and(|s| s.requests.len() == 2))
+        .await;
+    let request = &s.sessions[0].requests[0];
+    // No await between acceptance and Stop: the adapter has not consumed the answer.
+    assert!(
+        h.answer("selected", &request.id, &request.options[0].id)
+            .accepted
+    );
+    h.stop();
+    h.gate("interrupt-terminal");
+    let terminal = h
+        .wait(|s| s.sessions[0].turns[0].status == TurnStatus::Interrupted)
+        .await;
+    h.engine.shutdown().await;
+    assert!(h.answers().is_empty());
+    assert_eq!(
+        terminal.sessions[0].requests[0].status,
+        RequestStatus::Cancelled
+    );
+    assert!(!terminal.sessions[0].requests[0].response_submitted);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn closed_input_completion_is_drained_before_a_racing_stop_fails() {
+    let h = Harness::new("closed-input");
+    h.start().await;
+    let partial = h
+        .wait(|s| {
+            s.sessions.first().is_some_and(|s| {
+                s.items
+                    .iter()
+                    .any(|i| i.provider_reference.as_deref() == Some("work"))
+            })
+        })
+        .await;
+    h.gate("continue");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let log = std::fs::read_to_string(h.dir.path().join("peer.jsonl")).unwrap();
+        let entries = log
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .collect::<Vec<_>>();
+        if let Some(pid) = entries
+            .iter()
+            .find(|v| v["stage"] == "turn-started")
+            .and_then(|v| v["pid"].as_u64())
+        {
+            let ps = std::process::Command::new("ps")
+                .args(["-p", &pid.to_string(), "-o", "stat="])
+                .output()
+                .unwrap();
+            if ps.stdout.is_empty() || String::from_utf8_lossy(&ps.stdout).trim().starts_with('Z') {
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "peer has not exited with pending final output"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(h.engine.snapshot(), partial);
+    h.stop();
+    let final_state = h
+        .wait(|s| s.sessions[0].turns[0].status == TurnStatus::Completed)
+        .await;
+    h.engine.shutdown().await;
+    assert!(
+        final_state.sessions[0]
+            .items
+            .iter()
+            .any(|i| i.text == "Codex peer finished.")
+    );
+}
+
+struct CloseBeforeIngest {
+    inner: CodexProvider,
+    engine: Arc<std::sync::Mutex<Option<Engine>>>,
+    accepted: Arc<std::sync::atomic::AtomicBool>,
+}
+#[async_trait::async_trait]
+impl sphyrna_provider::Provider for CloseBeforeIngest {
+    fn descriptor(&self) -> sphyrna_provider::ProviderDescriptor {
+        self.inner.descriptor()
+    }
+    async fn inspect(
+        &self,
+        workspace: PathBuf,
+    ) -> Result<sphyrna_contracts::ProviderAvailability, String> {
+        self.inner.inspect(workspace).await
+    }
+    async fn run(
+        &self,
+        request: sphyrna_provider::StartRequest,
+        controls: tokio::sync::mpsc::UnboundedReceiver<sphyrna_provider::ProviderControl>,
+        events: tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<(), String> {
+        use sphyrna_provider::protocol::ProviderEvent;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let work = self.inner.run(request, controls, tx);
+        tokio::pin!(work);
+        loop {
+            tokio::select! {biased;
+                event=rx.recv()=>match event {
+                    Some(event)=>{
+                        if matches!(event,ProviderEvent::RequestResolved{..}) {
+                            // The real adapter has retired its native response path; its
+                            // closure event has not reached the engine's ingest loop yet.
+                            let engine=self.engine.lock().unwrap().as_ref().unwrap().clone();let snapshot=engine.snapshot();let session=&snapshot.sessions[0];let request=&session.requests[0];
+                            let receipt=engine.dispatch(Command::AnswerRequest {command_id:"racing-selection".into(),session_id:session.id.clone(),request_id:request.id.clone(),option_id:request.options[0].id.clone()});
+                            self.accepted.store(receipt.accepted,std::sync::atomic::Ordering::SeqCst);
+                        }
+                        let _=events.send(event);
+                    },
+                    None=>return work.await,
+                },
+                result=&mut work=>{while let Ok(event)=rx.try_recv(){let _=events.send(event);}return result;}
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn provider_closure_expires_a_racing_unsent_selection() {
+    let mut h = Harness::new("resolve-without-answer");
+    let holder = Arc::new(std::sync::Mutex::new(None));
+    let accepted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    h.engine = Engine::new(
+        h.dir.path().into(),
+        Arc::new(CloseBeforeIngest {
+            inner: CodexProvider::new(h.dir.path().join("codex")),
+            engine: holder.clone(),
+            accepted: accepted.clone(),
+        }),
+    );
+    *holder.lock().unwrap() = Some(h.engine.clone());
+    h.start().await;
+    h.wait(|s| !s.sessions[0].requests.is_empty()).await;
+    h.gate("resolve-without-answer");
+    let snapshot = h
+        .wait(|s| s.sessions[0].requests[0].status != RequestStatus::Pending)
+        .await;
+    h.gate("continue");
+    h.wait(|s| s.sessions[0].turns[0].status == TurnStatus::Completed)
+        .await;
+    h.engine.shutdown().await;
+    holder.lock().unwrap().take();
+    let request = &snapshot.sessions[0].requests[0];
+    println!(
+        "{}",
+        serde_json::json!({"selectionAccepted":accepted.load(std::sync::atomic::Ordering::SeqCst),"request":request,"nativeReplies":h.answers().len()})
+    );
+    assert!(accepted.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(request.selected_option.is_some());
+    assert!(!request.response_submitted);
+    assert!(!request.uncertain);
+    assert!(h.answers().is_empty());
+    assert_eq!(request.status, RequestStatus::Expired);
+    assert!(
+        !h.answer("late", &request.id, &request.options[0].id)
+            .accepted
+    );
+}

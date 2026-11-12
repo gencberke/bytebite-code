@@ -1,0 +1,143 @@
+import { spawnSync } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, writeFile, copyFile, cp } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { resolve, join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { stageProcesses, cleanupStage } from './process-staging.mjs'
+
+if (!process.argv.includes('--runner')) {
+  const run = resolve('artifacts/native', new Date().toISOString().replaceAll(':', '-'))
+  await mkdir(run, { recursive: true })
+  await writeFile(resolve('artifacts/native/latest-run.txt'), `${run}\n`)
+  await writeFile(
+    join(run, 'results.json'),
+    JSON.stringify(
+      {
+        status: 'unverified',
+        suite: process.argv.includes('--live')
+          ? 'live-codex'
+          : process.argv.includes('--codex')
+            ? 'codex'
+            : 'deterministic'
+      },
+      null,
+      2
+    )
+  )
+  if (!process.argv.includes('--built')) {
+    console.log('Building native acceptance application')
+    const build = spawnSync('pnpm', ['native:build'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    await writeFile(join(run, 'build.log'), `${build.stdout ?? ''}${build.stderr ?? ''}${build.error ?? ''}`)
+    if (build.status !== 0) {
+      console.error(`Native build failed: ${run}/build.log`)
+      process.exit(build.status ?? 1)
+    }
+  }
+  const stage = await stageProcesses(
+    ['sphyrna-desktop', 'sphyrna-fake-provider', 'sphyrna-codex-launcher', 'sphyrna-scripted-codex'].map((name) =>
+      resolve('target/debug', name)
+    )
+  )
+  const stagedRun = join(stage.root, 'run')
+  let result
+  let failure
+  try {
+    await mkdir(stagedRun)
+    await writeFile(join(run, 'staging.json'), JSON.stringify(stage, null, 2))
+    console.log(
+      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'A1–A6 and C1–C6'} in native WebKit`
+    )
+    result = spawnSync(
+      process.execPath,
+      [
+        import.meta.filename,
+        '--runner',
+        stagedRun,
+        '--binary',
+        join(stage.bin, 'sphyrna-desktop'),
+        ...(process.argv.includes('--live') ? ['--live'] : process.argv.includes('--codex') ? ['--codex'] : []),
+        ...(process.argv.includes('--case') ? ['--case', process.argv[process.argv.indexOf('--case') + 1]] : [])
+      ],
+      {
+        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
+        env: { ...process.env, TMPDIR: `${stage.temporary}/` }
+      }
+    )
+    await cp(stagedRun, run, { recursive: true })
+    await writeFile(join(run, 'webdriver.log'), `${result.stdout ?? ''}${result.stderr ?? ''}${result.error ?? ''}`)
+    await cp(stage.temporary, join(run, 'fixtures'), { recursive: true })
+  } catch (error) {
+    failure = error
+    throw error
+  } finally {
+    try {
+      await cleanupStage(stage)
+      await writeFile(join(run, 'staging-cleanup.json'), JSON.stringify({ root: stage.root, removed: true }, null, 2))
+    } catch (cleanupError) {
+      console.error('Native staging cleanup failed', cleanupError)
+      if (!failure && result?.status === 0) throw cleanupError
+    }
+  }
+  console.log(`Native acceptance ${result.status === 0 ? 'passed' : 'FAILED'}: ${run}`)
+  process.exit(result.status ?? 1)
+}
+const run = process.argv[process.argv.indexOf('--runner') + 1]
+const binary = process.argv.includes('--binary')
+  ? resolve(process.argv[process.argv.indexOf('--binary') + 1])
+  : resolve('target/debug/sphyrna-desktop')
+const build = {
+  binary,
+  sha256: createHash('sha256')
+    .update(await readFile(binary))
+    .digest('hex'),
+  platform: process.platform,
+  arch: process.arch,
+  node: process.version,
+  caseSelection: process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : 'all',
+  configuration:
+    'acceptance feature + tauri.acceptance.conf.json; embedded WebDriver, bundled frontend, real IPC; no mocks'
+}
+await writeFile(join(run, 'build.json'), JSON.stringify(build, null, 2))
+await copyFile('apps/desktop/src-tauri/tauri.acceptance.conf.json', join(run, 'tauri.acceptance.conf.json'))
+const service = await import('@wdio/tauri-service')
+const results = []
+try {
+  if (process.argv.includes('--live')) {
+    const { runLiveAcceptance } = await import('../tests/native/codex-live.mjs')
+    const directory = join(run, 'live')
+    await mkdir(directory, { recursive: true })
+    await runLiveAcceptance({ service, binary, run: directory })
+    results.push({ suite: 'live-codex', status: 'passed', results: 'live/results.json' })
+  } else {
+    if (!process.argv.includes('--codex')) {
+      const { runAcceptance } = await import('../tests/native/walking-skeleton.mjs')
+      const directory = join(run, 'skeleton')
+      await mkdir(directory, { recursive: true })
+      await runAcceptance({
+        service,
+        binary,
+        run: directory,
+        workspaceRoot: await mkdtemp(join(tmpdir(), 'sphyrna-native-'))
+      })
+      results.push({ suite: 'skeleton', status: 'passed', results: 'skeleton/results.json' })
+    }
+    const { runCodexAcceptance } = await import('../tests/native/codex-deterministic.mjs')
+    const directory = join(run, 'codex')
+    await runCodexAcceptance({
+      service,
+      binary,
+      run: directory,
+      only: process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : undefined
+    })
+    results.push({ suite: 'codex', status: 'passed', results: 'codex/results.json' })
+  }
+  await writeFile(join(run, 'results.json'), JSON.stringify({ status: 'passed', suites: results }, null, 2))
+} catch (error) {
+  console.error(error)
+  await writeFile(
+    join(run, 'results.json'),
+    JSON.stringify({ status: 'failed', completed: results, error: String(error) }, null, 2)
+  )
+  process.exitCode = 1
+}

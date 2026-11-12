@@ -1,0 +1,22 @@
+[package]
+name = "sphyrna-desktop"
+version.workspace = true
+edition.workspace = true
+
+[features]
+acceptance = ["dep:tauri-plugin-wdio-webdriver"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-wdio-webdriver = { version = "1", optional = true }
+
+sphyrna-contracts = { path = "../../../crates/sphyrna-contracts" }
+sphyrna-engine = { path = "../../../crates/sphyrna-engine" }
+sphyrna-provider = { path = "../../../crates/sphyrna-provider" }
+tokio.workspace = true
+
+sphyrna-codex = { path = "../../../crates/sphyrna-codex" }
+tauri-plugin-dialog = "2"

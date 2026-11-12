@@ -1,0 +1,218 @@
+use crate::runtime_job::{Input, Job, Output};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    time::timeout,
+};
+
+pub(crate) const FRAME_LIMIT: usize = 8 * 1024 * 1024;
+pub(crate) struct Runtime {
+    job: Job,
+    root_pid: u32,
+    trace_dir: Option<PathBuf>,
+    input: Input,
+    output: BufReader<Output>,
+    bytes: Vec<u8>,
+    pub early: std::collections::VecDeque<Value>,
+    descendants: HashMap<u32, String>,
+}
+
+impl Runtime {
+    pub async fn spawn(
+        executable: &Path,
+        workspace: &Path,
+        trace_dir: Option<PathBuf>,
+    ) -> Result<Self, String> {
+        let (job, input, output) = Job::spawn(
+            executable,
+            workspace,
+            &[
+                "app-server",
+                "--stdio",
+                "-c",
+                "sandbox_mode=\"workspace-write\"",
+                "-c",
+                "approval_policy=\"on-request\"",
+                "-c",
+                "approvals_reviewer=\"user\"",
+            ],
+        )
+        .await?;
+        let root_pid = job.root.pid;
+        let runtime = Self {
+            root_pid,
+            trace_dir,
+            input,
+            output: BufReader::new(output),
+            job,
+            bytes: vec![],
+            early: Default::default(),
+            descendants: HashMap::new(),
+        };
+        runtime.trace("spawn", &json!({"pid":root_pid,"executable":executable,"uniqueId":runtime.job.root.unique_id,"pidVersion":runtime.job.root.pid_version,"coalition":runtime.job.root.coalition}));
+        Ok(runtime)
+    }
+    pub async fn write(&mut self, message: &Value) -> Result<(), String> {
+        let mut bytes = serde_json::to_vec(message).map_err(|e| e.to_string())?;
+        if bytes.len() > FRAME_LIMIT {
+            return Err("Codex request exceeds 8 MiB".into());
+        }
+        bytes.push(b'\n');
+        timeout(Duration::from_secs(1), self.input.write_all(&bytes))
+            .await
+            .map_err(|_| "Codex pipe write timed out".to_string())?
+            .map_err(|e| format!("Codex pipe write: {e}"))?;
+        self.trace("out", message);
+        Ok(())
+    }
+    pub async fn read(&mut self) -> Result<Value, String> {
+        loop {
+            let chunk = self
+                .output
+                .fill_buf()
+                .await
+                .map_err(|e| format!("Codex output: {e}"))?;
+            if chunk.is_empty() {
+                return Err("Codex exited or closed stdout without terminal evidence".into());
+            }
+            let length = chunk
+                .iter()
+                .position(|c| *c == b'\n')
+                .map_or(chunk.len(), |n| n + 1);
+            if self.bytes.len() + length > FRAME_LIMIT {
+                return Err("Codex protocol frame exceeds 8 MiB".into());
+            }
+            let complete = chunk[length - 1] == b'\n';
+            self.bytes.extend_from_slice(&chunk[..length]);
+            self.output.consume(length);
+            if complete {
+                let bytes = std::mem::take(&mut self.bytes);
+                let message = serde_json::from_slice(&bytes)
+                    .map_err(|e| format!("Codex protocol: invalid JSON: {e}"))?;
+                self.trace("in", &message);
+                return Ok(message);
+            }
+        }
+    }
+    pub async fn rpc(&mut self, id: &str, method: &str, params: Value) -> Result<Value, String> {
+        self.write(&json!({"id":id,"method":method,"params":params}))
+            .await?;
+        timeout(Duration::from_secs(15), async {
+            loop {
+                let message = self.read().await?;
+                if message.get("id").and_then(Value::as_str) == Some(id)
+                    && message.get("method").is_none()
+                {
+                    if let Some(error) = message.get("error") {
+                        return Err(format!("Codex {method}: {error}"));
+                    }
+                    return message
+                        .get("result")
+                        .cloned()
+                        .ok_or_else(|| format!("Codex {method}: response has no result"));
+                }
+                if self.early.len() >= 1024 {
+                    return Err("Codex sent excessive notifications before its RPC response".into());
+                }
+                self.early.push_back(message);
+            }
+        })
+        .await
+        .map_err(|_| format!("Codex {method} timed out"))?
+    }
+    pub async fn initialize(&mut self) -> Result<(), String> {
+        self.rpc("sphyrna:init", "initialize", json!({"clientInfo":{"name":"sphyrna","title":"Sphyrna","version":"0.0.0"},"capabilities":{"experimentalApi":false}})).await?;
+        self.write(&json!({"method":"initialized"})).await
+    }
+    pub fn observe_children(&mut self) -> bool {
+        if let Ok(members) = self.job.members() {
+            for process in members {
+                if process.pid != self.root_pid
+                    && self
+                        .descendants
+                        .insert(process.pid, process.unique_id.to_string())
+                        .is_none()
+                {
+                    self.trace("owned-child",&json!({"pid":process.pid,"birth":process.unique_id,"pidVersion":process.pid_version,"coalition":process.coalition}));
+                }
+            }
+        }
+        self.job.root_exited()
+    }
+    pub async fn shutdown(&mut self) -> Result<(), String> {
+        self.observe_children();
+        self.job.cleanup()?;
+        self.trace(
+            "reaped",
+            &json!({"pid":self.root_pid,"descendants":self.descendants.keys().collect::<Vec<_>>()}),
+        );
+        Ok(())
+    }
+    fn trace(&self, direction: &str, message: &Value) {
+        use std::io::Write;
+        let Some(dir) = &self.trace_dir else {
+            return;
+        };
+        let mut message = message.clone();
+        if direction == "in"
+            && let Some(method) = message.get("method").and_then(Value::as_str)
+        {
+            if !method.starts_with("item/")
+                && !method.starts_with("turn/")
+                && method != "serverRequest/resolved"
+                && method != "error"
+            {
+                return;
+            }
+            if let Some(item) = message.pointer_mut("/params/item")
+                && !matches!(
+                    item["type"].as_str(),
+                    Some(
+                        "agentMessage"
+                            | "commandExecution"
+                            | "fileChange"
+                            | "reasoning"
+                            | "userMessage"
+                    )
+                )
+            {
+                *item = json!({"id":item["id"],"type":item["type"],"details":"Outside slice; diagnostic payload omitted"});
+            }
+        }
+        let id = message
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if direction == "in" && message.get("result").is_some() {
+            if id == "sphyrna:account" {
+                message["result"] = json!({"signedIn":!message["result"]["account"].is_null()});
+            } else if id == "sphyrna:config" {
+                let c = &message["result"]["config"];
+                message["result"] = json!({"approvalPolicy":c["approval_policy"],"reviewer":c["approvals_reviewer"],"sandbox":c["sandbox_mode"]});
+            } else if id == "sphyrna:init" {
+                message["result"] = json!({"userAgent":message["result"]["userAgent"]});
+            } else if id == "sphyrna:thread" {
+                let r = &message["result"];
+                message["result"] = json!({"threadId":r["thread"]["id"],"cwd":r["cwd"],"model":r["model"],"approvalPolicy":r["approvalPolicy"],"approvalsReviewer":r["approvalsReviewer"],"sandbox":r["sandbox"]});
+            }
+        }
+        let _ = std::fs::create_dir_all(dir);
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("codex.jsonl"))
+        {
+            let _ = writeln!(
+                f,
+                "{}",
+                json!({"pid":self.root_pid,"direction":direction,"message":message})
+            );
+        }
+    }
+}

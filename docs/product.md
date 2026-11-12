@@ -1,0 +1,39 @@
+# Product
+
+Sphyrna is a personal desktop app for directing coding agents, intended for its owner and at most a few friends. Each user runs their own local app with their own provider subscriptions.
+
+It combines two references:
+
+- **Behavior from T3 Code.** How sessions are managed: projects, sessions, turns, and provider-supported model and option selection.
+- **Look from Orca.** Visual language: tokens, typography, density, primitives, UX rules.
+
+It is a new implementation informed by both, not a fork of either. The engine is written in Rust; nothing is ported line by line.
+
+## Principles
+
+1. **Session first.** The durable conversation and its work history is the center of the product. Session history must survive app restarts in the first release, and sessions can resume when supported by the provider. Everything else (diffs, terminals, git) is seen through a session.
+2. **Provider choice.** In the currently planned releases, a session stays with its provider. Within the session, the user can change the model and options such as reasoning effort when the provider supports them.
+3. **The engine owns the truth.** The UI is a view over engine state and never holds state the engine does not know about.
+4. **Small on purpose.** Built for a small group’s daily work. A feature without a place in that work is not built.
+5. **First-class providers.** Codex and Claude Code are both required in the first release. Every supported provider is a first-class integration; differences in capabilities are reflected honestly rather than favoring a provider.
+
+## Non-goals
+
+Decided by the owner:
+
+- Running or controlling the app across machines: remote access, tunnels, pairing, a hosted web client, a mobile client.
+- Opening a user-operated terminal inside Sphyrna.
+- Automatically sending usage information or error reports outside the machine.
+- An in-app self-update mechanism for Sphyrna.
+- An in-app iOS Simulator or Android Emulator panel.
+- Editing a sent message to rerun the session from that point.
+- Exporting a session to a file.
+- Administrator-managed machine-wide policy.
+
+Switching providers within a session and handing over its context is deferred for possible future consideration.
+
+Everything else T3 Code does follows its row in `reference/t3code-inventory.md`: Keep is built, Later is not built until it is revisited after the first release, and Later is not the same as cut.
+
+## Owner
+
+One product owner; the intended users are the owner and at most a few friends. Product questions the docs do not answer go to the owner, not to a guess.

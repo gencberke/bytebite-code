@@ -1,0 +1,72 @@
+// Fixture support: the owner's reference sidebar compositions, built from the session list
+// composites. Ordering logic belongs to the engine and the screen layer.
+import { SessionCard } from './session-card'
+import { ProjectGroup, SessionSection } from './session-list-groups'
+import { projects, sessions } from './session-list-samples'
+import { SessionRow } from './session-row'
+
+/** Pinned, then project groups with sessions newest first. */
+export function ProjectViewSample({ withCurrent = true }: { withCurrent?: boolean }) {
+  return (
+    <>
+      <SessionSection label="Pinned" count={1}>
+        <SessionRow session={sessions.question} />
+      </SessionSection>
+      <SessionSection label="Projects">
+        <ProjectGroup project={projects.sphyrna} count={3} onNewSession={() => undefined}>
+          <SessionRow underProject session={sessions.designReference} />
+          <SessionRow underProject session={sessions.engineIpc} />
+          <SessionRow underProject session={sessions.backpressure} />
+        </ProjectGroup>
+        <ProjectGroup project={projects.ledger} count={3} onNewSession={() => undefined}>
+          <SessionRow underProject session={sessions.idempotency} current={withCurrent} />
+          <SessionRow underProject session={sessions.flakyTest} />
+          <SessionRow underProject session={sessions.settlementStates} />
+        </ProjectGroup>
+        <ProjectGroup project={projects.thesis} count={2} onNewSession={() => undefined}>
+          <SessionRow underProject session={sessions.outline} />
+          <SessionRow underProject session={sessions.relatedWork} />
+        </ProjectGroup>
+      </SessionSection>
+    </>
+  )
+}
+
+/** Needs you, Working, Recent. */
+export function ActivityByAttentionSample() {
+  return (
+    <>
+      <SessionSection label="Needs you" count={4}>
+        <SessionCard session={sessions.outline} showStateLabel />
+        <SessionCard session={sessions.idempotency} showStateLabel current />
+        <SessionCard session={sessions.engineIpc} showStateLabel />
+        <SessionCard session={sessions.relatedWork} showStateLabel />
+      </SessionSection>
+      <SessionSection label="Working" count={1}>
+        <SessionCard session={sessions.literature} />
+      </SessionSection>
+      <SessionSection label="Recent">
+        <SessionCard session={sessions.designReference} />
+      </SessionSection>
+    </>
+  )
+}
+
+/** Working, then date groups. */
+export function ActivityByLastActivitySample() {
+  return (
+    <>
+      <SessionSection label="Working" count={1}>
+        <SessionCard session={sessions.literature} />
+      </SessionSection>
+      <SessionSection label="Today">
+        <SessionCard session={sessions.designReference} />
+        <SessionCard session={sessions.idempotency} current />
+        <SessionCard session={sessions.engineIpc} />
+      </SessionSection>
+      <SessionSection label="Yesterday">
+        <SessionCard session={{ ...sessions.flakyTest, timeLabel: '1d' }} />
+      </SessionSection>
+    </>
+  )
+}

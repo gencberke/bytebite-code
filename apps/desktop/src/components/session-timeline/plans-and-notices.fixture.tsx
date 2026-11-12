@@ -1,0 +1,113 @@
+import { ArrowRightLeft } from 'lucide-react'
+import { useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { ChatFrame } from '@/fixtures/chat-frame'
+import { defineFixture } from '@/fixtures/define-fixture'
+import { AssistantMessage } from './assistant-message'
+import { DockedTaskList } from './docked-task-list'
+import { InterruptedTurnNotice } from './interrupted-turn-notice'
+import { PlainNotice, TonedNotice } from './notice-row'
+import { PlanCard } from './plan-card'
+import { SessionTurn } from './session-turn'
+import { TaskList } from './task-list'
+import { answer, bars, interruptedTurn, plan, prompt, providerError, settledRun, taskList } from './timeline-samples'
+import { ToolRun } from './tool-run'
+import { TurnActivityLine } from './turn-activity-line'
+import { UserMessage } from './user-message'
+
+export const taskListInRunningTurn = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <SessionTurn
+        user={<UserMessage message={prompt} />}
+        bar={bars.working}
+        work={
+          <>
+            <TaskList list={taskList} />
+            <ToolRun run={settledRun} />
+            <TurnActivityLine label="Working…" />
+          </>
+        }
+      />
+    </ChatFrame>
+  )
+})
+
+export const dockedTaskList = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <DockedTaskList list={taskList} />
+      <DockedTaskList list={taskList} defaultExpanded />
+    </ChatFrame>
+  )
+})
+
+export const planCard = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <SessionTurn
+        user={<UserMessage message={{ ...prompt, text: 'Plan how to bound the PTY reader. Do not change code yet.' }} />}
+        bar={{ ...bars.completed, durationLabel: '48s' }}
+        work={<ToolRun run={settledRun} />}
+        kept={<PlanCard plan={plan} />}
+      />
+      <PlanCard plan={plan} defaultExpanded />
+    </ChatFrame>
+  )
+})
+
+export const notices = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <PlainNotice icon={<ArrowRightLeft />}>Model changed to Sonnet 5.5 · Medium</PlainNotice>
+      <TonedNotice
+        notice={providerError}
+        actions={
+          <Button variant="secondary" size="xs">
+            Retry
+          </Button>
+        }
+      />
+      <InterruptedTurnNotice notice={interruptedTurn} onContinue={() => undefined} />
+      <AssistantMessage message={answer} />
+    </ChatFrame>
+  )
+})
+
+export const keptWhenFolded = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <SessionTurn
+        user={<UserMessage message={prompt} />}
+        bar={bars.completed}
+        work={<ToolRun run={settledRun} />}
+        kept={<TaskList list={{ tasks: taskList.tasks.map((task) => ({ ...task, status: 'done' as const })) }} />}
+        answer={<AssistantMessage message={answer} />}
+      />
+    </ChatFrame>
+  )
+})
+
+function AutoContinueDemo() {
+  // The countdown restarts each time the fixture mounts; Cancel turns it back into the plain notice.
+  const [continueAt, setContinueAt] = useState<number | undefined>(() => Date.now() + 10_000)
+  const [continued, setContinued] = useState(false)
+  return continued ? (
+    <PlainNotice>Continued after the restart.</PlainNotice>
+  ) : (
+    <InterruptedTurnNotice
+      notice={interruptedTurn}
+      autoContinueAt={continueAt}
+      onContinue={() => setContinued(true)}
+      onCancelAutoContinue={() => setContinueAt(undefined)}
+    />
+  )
+}
+
+export const autoContinueCountdown = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <AutoContinueDemo />
+    </ChatFrame>
+  )
+})

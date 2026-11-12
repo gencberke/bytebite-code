@@ -1,0 +1,35 @@
+import claudeMark from '@/assets/provider-marks/claude.svg'
+import openaiMark from '@/assets/provider-marks/openai.svg'
+import { cn } from '@/lib/class-names'
+import type { ProviderMarkId, ProviderView } from './session-list-view'
+
+// The model makers' marks, not the harnesses' (orca-screens.md, answer 20), in the
+// surrounding text color: color stays for state. Every provider gets the same size and
+// treatment (D-9).
+const shape: Record<ProviderMarkId, string> = { claude: claudeMark, codex: openaiMark }
+
+export function ProviderMark({ provider, className }: { provider: ProviderView; className?: string }) {
+  if (!provider.mark) return <span className="sr-only">{provider.name}</span>
+  return (
+    <span data-slot="provider-mark" title={provider.name} className={cn('flex shrink-0', className)}>
+      {/* A mask paints the mark's shape in the current text color. */}
+      <span aria-hidden="true" className="size-3.5 bg-current" style={maskStyle(shape[provider.mark])} />
+      <span className="sr-only">{provider.name}</span>
+    </span>
+  )
+}
+
+function maskStyle(url: string) {
+  // Vite inlines small SVGs as data URLs; quote it so CSS keeps the whole URL.
+  const image = `url(${JSON.stringify(url)})`
+  return {
+    maskImage: image,
+    WebkitMaskImage: image,
+    maskSize: 'contain',
+    WebkitMaskSize: 'contain',
+    maskRepeat: 'no-repeat',
+    WebkitMaskRepeat: 'no-repeat',
+    maskPosition: 'center',
+    WebkitMaskPosition: 'center'
+  }
+}

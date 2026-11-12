@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  <!-- Fixture only: a stand-in for the macOS desktop behind a translucent window. Not part of the app. -->
+  <defs>
+    <radialGradient id="a" cx="18%" cy="22%" r="55%"><stop offset="0" stop-color="#5b8def"/><stop offset="1" stop-color="#5b8def" stop-opacity="0"/></radialGradient>
+    <radialGradient id="b" cx="80%" cy="18%" r="50%"><stop offset="0" stop-color="#c06cf0"/><stop offset="1" stop-color="#c06cf0" stop-opacity="0"/></radialGradient>
+    <radialGradient id="c" cx="70%" cy="85%" r="55%"><stop offset="0" stop-color="#f59e5b"/><stop offset="1" stop-color="#f59e5b" stop-opacity="0"/></radialGradient>
+    <radialGradient id="d" cx="20%" cy="90%" r="45%"><stop offset="0" stop-color="#3fc8a8"/><stop offset="1" stop-color="#3fc8a8" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="1600" height="1000" fill="#2b3550"/>
+  <rect width="1600" height="1000" fill="url(#a)"/>
+  <rect width="1600" height="1000" fill="url(#b)"/>
+  <rect width="1600" height="1000" fill="url(#c)"/>
+  <rect width="1600" height="1000" fill="url(#d)"/>
+  <path d="M0 640 C 300 520, 600 760, 900 600 S 1400 520, 1600 640 L1600 1000 L0 1000 Z" fill="#1d2440" opacity="0.45"/>
+</svg>

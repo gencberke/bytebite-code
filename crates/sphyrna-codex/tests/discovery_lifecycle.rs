@@ -1,0 +1,219 @@
+#![cfg(target_os = "macos")]
+use sphyrna_codex::{CodexProvider, ExecutableSearch};
+use sphyrna_contracts::ModelSelection;
+use sphyrna_provider::{Provider, StartRequest};
+use std::{
+    os::unix::fs::{PermissionsExt, symlink},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tempfile::TempDir;
+use tokio::{
+    sync::mpsc,
+    time::{sleep, timeout},
+};
+
+fn peer(root: &Path, name: &str, hold: bool) -> PathBuf {
+    let control = root.join(name);
+    std::fs::create_dir_all(&control).unwrap();
+    let executable = control.join("codex");
+    let current = std::env::current_exe().unwrap();
+    let parent = current.parent().unwrap();
+    let binary = [
+        parent.join("sphyrna-scripted-codex"),
+        parent.join("../sphyrna-scripted-codex"),
+    ]
+    .into_iter()
+    .find(|path| path.is_file())
+    .expect("scripted peer beside test build")
+    .canonicalize()
+    .unwrap();
+    // Only the external peer's catalog response is gated. The production
+    // provider, normal executable search and real runtime transport stay intact.
+    let script = format!(
+        r#"#!/usr/bin/python3
+import os, sys, subprocess, threading, json, time
+from pathlib import Path
+control = Path({control:?})
+peer = {binary:?}
+os.environ['SPHYRNA_CODEX_CONTROL_DIR'] = str(control)
+os.environ['SPHYRNA_CODEX_SCENARIO'] = 'ordinary'
+if '--version' in sys.argv:
+    os.execv(peer, [peer] + sys.argv[1:])
+p = subprocess.Popen([peer] + sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+def forward():
+    for line in sys.stdin.buffer:
+        try:
+            p.stdin.write(line)
+            p.stdin.flush()
+        except BrokenPipeError:
+            return
+threading.Thread(target=forward, daemon=True).start()
+for line in p.stdout:
+    message = json.loads(line)
+    if {hold} and message.get('id') == 'sphyrna:models:0' and 'result' in message:
+        (control / 'catalog-waiting').write_text('ready')
+        while not (control / 'release-catalog').exists():
+            time.sleep(.005)
+    sys.stdout.buffer.write(line)
+    sys.stdout.buffer.flush()
+"#,
+        control = control.to_string_lossy(),
+        binary = binary.to_string_lossy(),
+        hold = if hold { "True" } else { "False" }
+    );
+    std::fs::write(&executable, script).unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    executable
+}
+fn records(path: &Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .split_inclusive('\n')
+        .filter(|line| line.ends_with('\n'))
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+fn alive(pid: u32) -> bool {
+    unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
+struct InspectionTask(
+    tokio::task::JoinHandle<Result<sphyrna_contracts::ProviderAvailability, String>>,
+);
+impl Drop for InspectionTask {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn older_inspection_cannot_replace_a_newer_success_or_resurrect_a_newer_failure() {
+    let mut failures = vec![];
+    for newer_succeeds in [true, false] {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join("search")).unwrap();
+        std::fs::create_dir(root.join("workspace")).unwrap();
+        let older_path = peer(&root, "older", true);
+        let newer_path = peer(&root, "newer", false);
+        let link = root.join("search/codex");
+        symlink(&older_path, &link).unwrap();
+        let mut provider = CodexProvider::installed(ExecutableSearch::new(
+            vec![root.join("search")],
+            None,
+            vec![],
+        ));
+        let trace = root.join("trace/codex.jsonl");
+        provider.trace_dir = Some(root.join("trace"));
+        let older_provider = provider.clone();
+        let older_workspace = root.join("workspace");
+        let mut older = InspectionTask(tokio::spawn(async move {
+            older_provider.inspect(older_workspace).await
+        }));
+        // Both inspections run as independent callers. The guard aborts the
+        // older task on assertion/timeout so its owned runtime is also dropped.
+        timeout(Duration::from_secs(5), async {
+            loop {
+                tokio::select! {
+                    result = &mut older.0 => panic!("older inspection finished before its gate: {result:?}"),
+                    _ = sleep(Duration::from_millis(5)) => {
+                        if root.join("older/catalog-waiting").exists() { break; }
+                    }
+                }
+            }
+        }).await.unwrap_or_else(|_| panic!("older peer did not reach catalog: trace={:?}, peer={:?}", records(&trace), records(&root.join("older/peer.jsonl"))));
+        std::fs::remove_file(&link).unwrap();
+        if newer_succeeds {
+            symlink(&newer_path, &link).unwrap();
+        }
+        // A fresh retry must finish without waiting for the older held RPC.
+        let newer = timeout(
+            Duration::from_secs(5),
+            provider.inspect(root.join("workspace")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(newer.is_ok(), newer_succeeds);
+        std::fs::write(root.join("older/release-catalog"), "release").unwrap();
+        let older_result = timeout(Duration::from_secs(5), &mut older.0)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(older_result.executable, older_path.to_string_lossy());
+        let inspections = records(&trace)
+            .iter()
+            .filter(|r| r["direction"] == "spawn")
+            .count();
+        for profile in ["older", "newer"] {
+            std::fs::write(root.join(profile).join("continue"), "release").unwrap();
+        }
+        let (_control, rx) = mpsc::unbounded_channel();
+        let (events, _received) = mpsc::unbounded_channel();
+        let result = timeout(
+            Duration::from_secs(5),
+            provider.run(
+                StartRequest {
+                    workspace: root.join("workspace"),
+                    text: "discovery fixture".into(),
+                    model_selection: ModelSelection {
+                        provider: "Codex".into(),
+                        model: "scripted-model".into(),
+                        effort: Some("low".into()),
+                    },
+                },
+                rx,
+                events,
+            ),
+        )
+        .await
+        .unwrap();
+        let log = records(&trace);
+        let spawns: Vec<_> = log.iter().filter(|r| r["direction"] == "spawn").collect();
+        let work_executable = if spawns.len() > inspections {
+            spawns.last().unwrap()["message"]["executable"].clone()
+        } else {
+            serde_json::Value::Null
+        };
+        let newer_work = records(&root.join("newer/peer.jsonl"))
+            .iter()
+            .any(|r| r["stage"] == "turn-started");
+        let contents = std::fs::read_to_string(root.join("workspace/ordinary.txt")).ok();
+        let pids: Vec<_> = log
+            .iter()
+            .filter(|r| r["direction"] == "spawn" || r["direction"] == "owned-child")
+            .filter_map(|r| r["message"]["pid"].as_u64().map(|pid| pid as u32))
+            .collect();
+        timeout(Duration::from_secs(3), async {
+            while pids.iter().any(|pid| alive(*pid)) {
+                sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let passed = if newer_succeeds {
+            result.is_ok()
+                && work_executable == serde_json::json!(newer_path)
+                && newer_work
+                && contents.as_deref() == Some("ordinary\n")
+        } else {
+            result
+                .as_ref()
+                .is_err_and(|error| error == "Check Codex setup before starting work")
+                && work_executable.is_null()
+                && contents.is_none()
+        };
+        println!(
+            "{}",
+            serde_json::json!({"newerSucceeds":newer_succeeds,"newerInspection":newer,"workExecutable":work_executable,"runResult":result,"newerPeerStartedWork":newer_work,"diskContents":contents,"ownedPids":pids,"ownedProcessesGone":true,"passed":passed})
+        );
+        if !passed {
+            failures.push(newer_succeeds);
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "stale executable selection after newer inspection: {failures:?}"
+    );
+}

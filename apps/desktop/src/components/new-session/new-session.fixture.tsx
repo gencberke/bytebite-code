@@ -1,0 +1,57 @@
+import type { ReactNode } from 'react'
+import { defineFixture } from '@/fixtures/define-fixture'
+import { NewSessionDemo } from './new-session-demo'
+import { gitProject, plainFolder } from './new-session-samples'
+
+/** The session view's size, with room above the composer for the launch menus. */
+function Frame({ children }: { children: ReactNode }) {
+  return <div className="flex h-150 w-200 flex-col bg-chat-canvas">{children}</div>
+}
+
+export const gitProjectReady = defineFixture({
+  render: () => (
+    <Frame>
+      <NewSessionDemo location={gitProject} />
+    </Frame>
+  )
+})
+
+export const folderWithoutGit = defineFixture({
+  render: () => (
+    <Frame>
+      <NewSessionDemo location={plainFolder} instanceId="codex-personal" />
+    </Frame>
+  )
+})
+
+export const projectPickerOpen = defineFixture({
+  render: () => (
+    <Frame>
+      <NewSessionDemo location={gitProject} open="project" />
+    </Frame>
+  )
+})
+
+export const providerPickerOpen = defineFixture({
+  render: () => (
+    <Frame>
+      <NewSessionDemo location={gitProject} open="provider" />
+    </Frame>
+  )
+})
+
+export const workspacePickerOpen = defineFixture({
+  render: () => (
+    <Frame>
+      <NewSessionDemo location={gitProject} open="workspace" />
+    </Frame>
+  )
+})
+
+export const baseBranchSubmenuOpen = defineFixture({
+  render: () => (
+    <Frame>
+      <NewSessionDemo location={gitProject} open="base-branch" workspace={{ kind: 'new-worktree', baseBranch: 'develop' }} />
+    </Frame>
+  )
+})

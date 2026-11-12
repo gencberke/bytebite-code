@@ -1,0 +1,27 @@
+{
+  "name": "sphyrna",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.18.0",
+  "scripts": {
+    "native:build": "node scripts/native-build.mjs",
+    "test:native": "node scripts/native-acceptance.mjs",
+    "dev": "node scripts/development.mjs",
+    "check": "node scripts/check.mjs",
+    "test:engine": "node scripts/engine-integration.mjs",
+    "contracts": "node scripts/rust-command.mjs run -p sphyrna-contracts --bin generate-contracts",
+    "contracts:check": "node scripts/rust-command.mjs run -p sphyrna-contracts --bin generate-contracts -- --check",
+    "lint": "eslint apps/desktop/src scripts tests eslint.config.mjs",
+    "format:check": "node scripts/format.mjs",
+    "format": "node scripts/format.mjs --write",
+    "test:codex:native": "node scripts/native-acceptance.mjs --codex",
+    "test:codex:live": "node scripts/native-acceptance.mjs --live"
+  },
+  "devDependencies": {
+    "webdriverio": "9.31.9",
+    "@wdio/tauri-service": "1.5.1",
+    "prettier": "^3",
+    "eslint": "^9",
+    "typescript-eslint": "^8"
+  }
+}

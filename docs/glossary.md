@@ -1,0 +1,68 @@
+# Glossary
+
+The words this project uses, in code, docs and conversation. Most are adopted from T3 Code so its documents stay readable next to ours; where we differ, the last column says so.
+
+A term listed here does not mean its capability is in scope. Scope is decided in `reference/t3code-inventory.md`.
+
+## Conversation
+
+| Term           | Meaning                                                                                                   | Note                                                                                  |
+| -------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Project        | A workspace record rooted at a directory.                                                                 |                                                                                       |
+| Workspace root | The project's base directory.                                                                             |                                                                                       |
+| Worktree       | A separate Git checkout a session can use instead of the project's main checkout.                          |                                                                                       |
+| Session        | The durable conversation and work history in a project or directly in a folder. It outlives any provider process. | T3 Code calls this a Thread (D-15). |
+| Turn           | One user-to-agent cycle: a user message, the agent's work, and the follow-up work that settles it.        | T3 Code's contracts call this a Run. Sphyrna uses Turn (D-12). |
+| Attempt        | One execution of a turn by a provider. A turn gets a new attempt when it is retried or restarted.         | T3 Code: RunAttempt.                                                                  |
+| Item           | One entry in a session's timeline: user message, assistant message, reasoning, tool call, command, file change, approval request, checkpoint, notice, error. | T3 Code: TurnItem.                              |
+| Request        | Something the agent is waiting on from the user: an approval or a question. It is pending, resolved, expired or cancelled. | T3 Code: RuntimeRequest.                                             |
+
+## Providers
+
+| Term              | Meaning                                                                                                                   | Note                                                                 |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Provider          | An agent runtime the engine controls, such as Codex or Claude Code.                                                       | "Harness" means the same thing in conversation; code says provider.  |
+| Driver            | The integration for one kind of provider.                                                                                 |                                                                      |
+| Provider instance | One configured provider with its own settings. Several instances can use the same driver.                                 |                                                                      |
+| Adapter           | The boundary that translates a provider's native protocol into the engine's operations and events.                        |                                                                      |
+| Capabilities      | What a provider instance can do (resume, fork, roll back, steer a running turn, and so on). The engine branches on these. | Never branch on a driver name.                                       |
+| Provider runtime  | A live provider process or runtime attached to a session. It can stop and be resumed without affecting the session. | Not the durable conversation. T3 Code: ProviderSession (D-15). |
+| Provider conversation reference | The provider's own handle for a conversation, kept so a provider runtime can resume it.                                            | A reference, never an identity. Identity is always ours. T3 Code: ProviderThread (D-15). |
+| Model selection   | Provider instance, model and options chosen for a turn.                                                                   | Each turn records its own; a session stays with its provider in the currently planned releases.            |
+| Runtime mode      | The session's permission policy: how much the agent may do without asking.                                                 |                                                                      |
+| Interaction mode  | How the agent approaches the task, such as planning first. Separate from permission policy.                               |                                                                      |
+| Skill             | A named, reusable instruction set a provider offers, chosen from the composer's `/` menu and sent with a message (P18).   | Not one of Sphyrna's own commands, which share the `/` menu.         |
+
+## Engine
+
+| Term            | Meaning                                                                                                    |
+| --------------- | ---------------------------------------------------------------------------------------------------------- |
+| Engine          | The Rust core that owns all state and drives providers. It has no UI dependency.                           |
+| Contracts       | The types shared by engine and UI: ids, entities, commands, events, snapshots.                             |
+| Command         | A request to change state. Accepting it does not mean its side effects have finished.                      |
+| Event           | A persisted fact produced by a command or by provider output.                                              |
+| Decider         | The pure function that turns current state and a command into events and effects, with no I/O.             |
+| Projection      | The persisted current state of an entity, committed in the same transaction as the events that change it.  |
+| Outbox effect   | A side effect recorded with the events that caused it, run after commit: start a turn, capture a checkpoint. |
+| Command receipt | A durable record of a command's result, so a retried command is not applied twice.                         |
+| Snapshot        | Current state of a session or of the session list, with the sequence number it is valid at.                  |
+| Fake provider   | A scripted provider used in tests. It replays a fixed sequence of adapter events.                          |
+
+## Agents
+
+| Term | Meaning |
+| ---- | ------- |
+| Bot | A proposed persistent agent with its own role and history, able to remember previous work, perform tasks such as research and review, use the computer, and be active or idle. Sessions can mention bots by name and communicate with them; bots can communicate with sessions and create sessions. Detailed lifecycle and design remain open; “Bot” is a provisional name. |
+
+## Work history
+
+| Term       | Meaning                                                                                       |
+| ---------- | --------------------------------------------------------------------------------------------- |
+| Checkpoint | A saved workspace state used for diffs and revert, stored as a hidden Git ref.                |
+| Baseline   | The checkpoint taken before the work being compared.                                          |
+| Turn diff  | The workspace changes attributed to one turn.                                                 |
+| Revert     | Returning a session and its workspace to an earlier checkpoint. Later turns are rolled back.   |
+| Switch     | Changing model or supported options inside a session.                                                   |
+| Handoff    | A context summary transferred between sessions. Fork results can be transferred back to their source session; transfer details remain to be specified. |
+| Fork       | A new session that starts from a point in another session.                                      |
+| Subagent   | Work a turn delegates. Provider-native subagents live inside the provider; a delegated task is a child session the engine owns, on any provider. |

@@ -1,0 +1,150 @@
+# Third-party notices
+
+Sphyrna contains material derived from the projects below. Keep this file current whenever code, styles or documents are copied or adapted from another project.
+
+## Orca
+
+- Source: https://github.com/stablyai/orca at `668089d638c0b72ddf43384696438f61b3b72193`
+- License: MIT, Copyright (c) 2026 Lovecast Inc.
+- Used in:
+  - `apps/desktop/src/styles/main.css` (design tokens, adapted from `src/renderer/src/assets/main.css`)
+  - `docs/design/STYLEGUIDE.md` (adapted from `docs/STYLEGUIDE.md`)
+  - `docs/design/orca-reference/` (unmodified copies of `docs/STYLEGUIDE.md` and `docs/styleguide/*.md`)
+  - `apps/desktop/src/components/session-list/`, `apps/desktop/src/components/session-timeline/`, `apps/desktop/src/components/session-requests/`, `apps/desktop/src/components/composer/`, `apps/desktop/src/components/session-view/`, `apps/desktop/src/components/app-shell/`, `apps/desktop/src/components/new-session/`, `apps/desktop/src/components/changes-panel/`, `apps/desktop/src/components/settings/`, `apps/desktop/src/components/status-bar/` and `apps/desktop/src/components/session-search/`. The layout, utility classes and states are adapted from `src/renderer/src/components/activity/`, `src/renderer/src/components/native-chat/`, `src/renderer/src/components/app-shell/`, `src/renderer/src/components/agent/`, `src/renderer/src/components/new-workspace/`, `src/renderer/src/components/status-bar/` (the Keep computer awake menu and its descriptions follow `CaffeinateStatusSegment.tsx`) and `src/renderer/src/components/worktree-jump/` (the session search palette). The composer's `/` menu follows `native-chat/composer/pickers/NativeChatAutocompleteMenus.tsx`. The code is new.
+
+```
+MIT License
+
+Copyright (c) 2026 Lovecast Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## T3 Code
+
+- Source: https://github.com/pingdotgg/t3code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`
+- License: MIT, Copyright (c) 2026 T3 Tools Inc.
+- Used as a behavioral reference for the engine, including the independently written lifecycle and testing descriptions in `docs/specs/walking-skeleton.md`, `docs/specs/first-codex-turn.md`, `docs/reference/codex-first-provider-findings.md` and `docs/testing.md`. No code or document text has been copied. If code or documents are copied later, list the files here and include its license text.
+
+## OpenAI Codex protocol
+
+- Source: [openai/codex](https://github.com/openai/codex), installed `codex-cli 0.167.0` stable app-server schema generated on 2026-11-12. Upstream [license](https://github.com/openai/codex/blob/main/LICENSE): Apache-2.0, checked on the same date.
+- `crates/sphyrna-codex/` independently implements the stdio protocol and scripted peer using that schema's field names, enum variants and payload shapes. No upstream implementation or full SDK is copied. Ignored versioned schema snapshots and their hashes remain review evidence under `artifacts/codex/protocol-0.167.0/`.
+- The native folder picker uses the standard `tauri-plugin-dialog` dependency (MIT/Apache-2.0), retaining its package licenses; no plugin implementation is copied into Sphyrna.
+
+## Apple macOS process interfaces
+
+- `crates/sphyrna-codex/src/runtime_job.rs` independently declares Rust FFI layouts/constants for process unique identity, resource-coalition membership and audit-token signalling. References checked on 2026-11-12: Apple's [process-info declarations](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/proc_info_private.h), [process-info and signal implementation](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/proc_info.c), [process identity lookup](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_proc.c), [fork inheritance](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_fork.c) and [coalitions](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/coalition.c).
+- Those Apple sources carry their Apple copyright notices and [Apple Public Source License 2.0](https://opensource.apple.com/apsl/) terms. No Apple kernel function implementation is copied. The referenced ABI sizes, field offsets and numeric flavors are expressed independently in Rust; fetched reference text and hashes are retained as ignored correction-review evidence.
+
+## shadcn/ui
+
+- Source: https://github.com/shadcn-ui/ui, registry style `new-york-v4`, added with the `shadcn` CLI 4.23.0
+- License: MIT, Copyright (c) 2023 shadcn
+- Used in:
+  - `apps/desktop/src/components/ui/button.tsx` (registry component; import path changed to `@/lib/class-names`, destructive text color changed to the `destructive-foreground` token)
+  - `apps/desktop/src/components/ui/command.tsx`, `dialog.tsx`, `dropdown-menu.tsx`, `popover.tsx`, `slider.tsx`, `context-menu.tsx`, `input.tsx`, `checkbox.tsx`, `switch.tsx`, `toggle.tsx`, `toggle-group.tsx` and `tooltip.tsx` (registry components; import path changed to `@/lib/class-names`, shadows changed to `shadow-floating`, the dialog overlay changed to the `background` token, the tooltip arrow radius changed to `rounded-xs`, the tooltip delay set to 600 ms; the slider takes track, range and thumb props and uses the `background` token and `shadow-xs` on its thumb; the input uses `text-sm`; the command input takes a `wrapperClassName`; the checkbox uses `rounded-xs`)
+  - `apps/desktop/src/lib/class-names.ts` (the `cn` helper, renamed from `lib/utils.ts`)
+
+```
+MIT License
+
+Copyright (c) 2023 shadcn
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Lobe Icons
+
+- Source: https://github.com/lobehub/lobe-icons, npm package `@lobehub/icons-static-svg` 1.102.0
+- License: MIT, Copyright (c) 2023 LobeHub
+- Used in:
+  - `apps/desktop/src/assets/provider-marks/claude.svg` and `openai.svg` (from the same names under `icons/`); the `width`, `height` and `style` attributes were removed.
+- The marks themselves are trademarks of Anthropic and OpenAI. They are used only to name each provider in this personal app.
+
+```
+MIT License
+
+Copyright (c) 2023 LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+
+## WebdriverIO and Tauri setup references
+
+- `apps/desktop/src-tauri/` bootstrap/plugin configuration and the native runner setup follow the published [Tauri testing](https://v2.tauri.app/develop/tests/webdriver/) and [WebdriverIO Tauri](https://webdriver.io/docs/desktop-testing/tauri) examples, checked on 2026-11-11. Engine/provider logic and acceptance scenarios are independently written.
+- WebdriverIO's `@wdio/tauri-service` and `tauri-plugin-wdio-webdriver` 1.5.1 are MIT licensed, Copyright (c) 2024 WebdriverIO Community. They are test dependencies; the optional embedded server is compiled only for acceptance. Their license text follows.
+- Tauri documentation permits MIT or CC-BY reuse; these small setup patterns use the MIT option. Tauri libraries retain their MIT/Apache-2.0 package licenses. The transparent placeholder application icon is generated locally, not copied artwork.
+
+```
+MIT License
+
+Copyright (c) 2024 WebdriverIO Community
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

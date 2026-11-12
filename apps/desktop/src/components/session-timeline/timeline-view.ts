@@ -1,0 +1,99 @@
+// View types for the session timeline composites. They describe what an Item shows,
+// not engine state: the generated contracts are mapped onto these later.
+
+export type UserMessageView = {
+  text: string
+  /** Formatted time ("3:53 PM"). */
+  timeLabel: string
+  delivery: 'sending' | 'sent' | 'failed'
+}
+
+export type AssistantMessageView = {
+  text: string
+  timeLabel: string
+}
+
+export type ReasoningView = {
+  text: string
+  /** "Thought for 12s", or "Thought" when the duration is unknown. */
+  label: string
+}
+
+export type ToolCallKind = 'command' | 'read' | 'list' | 'search' | 'edit' | 'web' | 'mcp' | 'other'
+
+export type ToolCallView = {
+  id: string
+  kind: ToolCallKind
+  /** Past or present tense verb shown faint before the target: "Ran", "Read", "Tried to list". */
+  verb: string
+  target: string
+  status: 'running' | 'succeeded' | 'failed' | 'interrupted' | 'declined' | 'unknown'
+  exitCode?: number
+  durationLabel?: string
+  /** Full command, shown when the line opens. */
+  command?: string
+  output?: string
+}
+
+export type ToolRunView = {
+  /** One sentence over the whole run: "Listed 1 directory, ran 1 command, and read 1 file". */
+  summary: string
+  calls: ToolCallView[]
+  live: boolean
+}
+
+export type TurnBarView = {
+  status: 'working' | 'stopping' | 'completed' | 'interrupted' | 'failed'
+  /** "12s", "1m 2s". */
+  durationLabel: string
+  /** Shown after the turn settles. */
+  model?: string
+  tokensLabel?: string
+}
+
+export type DiffLineView = {
+  kind: 'context' | 'added' | 'removed'
+  /** Line number in the new file; absent for removed lines. */
+  newNumber?: number
+  /** Line number in the old file; absent for added lines. */
+  oldNumber?: number
+  text: string
+}
+
+/** A run of adjacent lines. Lines between hunks are not shown. */
+export type DiffHunkView = DiffLineView[]
+
+export type FileChangeView = {
+  path: string
+  /** Set when the file was renamed. */
+  previousPath?: string
+  change: 'added' | 'modified' | 'deleted' | 'renamed'
+  additions: number
+  deletions: number
+  hunks: DiffHunkView[]
+  /** Only part of the patch is shown. */
+  truncated?: boolean
+}
+
+export type TaskStatus = 'pending' | 'in-progress' | 'done'
+
+/** The agent's own task list for the turn (a todo list), as the provider reports it. */
+export type TaskListView = {
+  tasks: { id: string; text: string; status: TaskStatus }[]
+}
+
+/** A plan document the agent wrote, for example at the end of plan mode. Markdown. */
+export type PlanView = {
+  text: string
+}
+
+export type NoticeTone = 'warning' | 'error'
+
+/** A notice that needs reading or acting on: a provider error, an interrupted turn. */
+export type TonedNoticeView = {
+  tone: NoticeTone
+  title: string
+  body?: string
+  /** Raw provider output, behind "Details". */
+  details?: string
+}

@@ -1,0 +1,222 @@
+use sphyrna_provider::protocol::{Outcome, PeerCommand, ProviderEvent};
+use std::{fs::OpenOptions, io::Write, path::PathBuf, time::Duration};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines, Stdin};
+
+type Input = Lines<BufReader<Stdin>>;
+
+struct Script {
+    dir: Option<PathBuf>,
+    interrupted: bool,
+}
+
+impl Script {
+    fn journal(&self, stage: &str) {
+        if let Some(dir) = &self.dir {
+            let mut file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("peer.jsonl"))
+                .unwrap();
+            writeln!(
+                file,
+                "{}",
+                serde_json::json!({"stage": stage, "pid": std::process::id()})
+            )
+            .unwrap();
+        }
+    }
+    async fn control(&mut self, input: &mut Input) -> bool {
+        match input.next_line().await {
+            Ok(Some(line)) => {
+                if matches!(
+                    serde_json::from_str::<PeerCommand>(&line),
+                    Ok(PeerCommand::Interrupt)
+                ) {
+                    self.interrupted = true;
+                    self.journal("interrupt");
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+    async fn gate(&mut self, name: &str, input: &mut Input, break_on_interrupt: bool) -> bool {
+        self.journal(&format!("waiting:{name}"));
+        let dir = self.dir.clone();
+        let ready = async move {
+            if let Some(dir) = &dir {
+                while !dir.join(name).exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            } else {
+                tokio::time::sleep(Duration::from_millis(350)).await;
+            }
+        };
+        tokio::pin!(ready);
+        loop {
+            tokio::select! {
+                _ = &mut ready => return true,
+                alive = self.control(input) => {
+                    if !alive { return false; }
+                    if self.interrupted && break_on_interrupt { return true; }
+                }
+            }
+        }
+    }
+}
+
+async fn emit(event: ProviderEvent) {
+    let mut output = tokio::io::stdout();
+    output
+        .write_all(&serde_json::to_vec(&event).unwrap())
+        .await
+        .unwrap();
+    output.write_all(b"\n").await.unwrap();
+    output.flush().await.unwrap();
+}
+
+// This branch owns stdin directly so closing it is observable before the parent
+// resumes its runtime. No Tokio stdin reader (including a blocking read) exists.
+#[cfg(unix)]
+async fn closed_input(script: &Script, scenario: &str) {
+    use std::{fs::File, io::BufRead, os::fd::FromRawFd};
+
+    // SAFETY: this isolated peer takes sole ownership of fd 0 before any stdin
+    // wrapper is constructed. Dropping the reader closes the only input handle.
+    let mut input = std::io::BufReader::new(unsafe { File::from_raw_fd(0) });
+    let mut line = String::new();
+    input.read_line(&mut line).unwrap();
+    let Ok(PeerCommand::Start { .. }) = serde_json::from_str(&line) else {
+        return;
+    };
+    script.journal("started");
+    emit(ProviderEvent::Text {
+        text: "The fake provider is streaming.".into(),
+    })
+    .await;
+    script.journal("partial");
+    closed_input_gate(script, "continue").await;
+    emit(ProviderEvent::Text {
+        text: " Completed through the real engine.".into(),
+    })
+    .await;
+    if scenario == "closed-input-completion" {
+        emit(ProviderEvent::Terminal {
+            outcome: Outcome::Completed,
+        })
+        .await;
+    } else if scenario == "closed-input-malformed" {
+        let mut output = tokio::io::stdout();
+        output.write_all(b"{not-json}\n").await.unwrap();
+        output.flush().await.unwrap();
+    }
+    drop(input);
+    script.journal("input-closed");
+    // Keep stdout open until the parent releases exit or the adapter kills us.
+    closed_input_gate(script, "exit").await;
+    script.journal("finished");
+}
+
+#[cfg(unix)]
+async fn closed_input_gate(script: &Script, name: &str) {
+    let dir = script
+        .dir
+        .as_ref()
+        .expect("closed-input scenarios require control gates");
+    while !dir.join(name).exists() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let arg = |key: &str| {
+        args.windows(2)
+            .find(|pair| pair[0] == key)
+            .map(|pair| pair[1].clone())
+    };
+    let scenario = arg("--scenario").unwrap_or_else(|| "success".into());
+    let mut script = Script {
+        dir: arg("--control-dir").map(PathBuf::from),
+        interrupted: false,
+    };
+    #[cfg(unix)]
+    if scenario.starts_with("closed-input-") {
+        closed_input(&script, &scenario).await;
+        return;
+    }
+    let mut input = BufReader::new(tokio::io::stdin()).lines();
+    let Some(line) = input.next_line().await.unwrap() else {
+        return;
+    };
+    let Ok(PeerCommand::Start { .. }) = serde_json::from_str(&line) else {
+        return;
+    };
+    script.journal("started");
+    emit(ProviderEvent::Text {
+        text: "The fake provider is streaming.".into(),
+    })
+    .await;
+    script.journal("partial");
+    if scenario == "delayed-interrupt" || scenario == "complete-on-stop" {
+        while !script.interrupted {
+            if !script.control(&mut input).await {
+                return;
+            }
+        }
+        if !script.gate("terminal", &mut input, false).await {
+            return;
+        }
+        let outcome = if scenario == "complete-on-stop" {
+            Outcome::Completed
+        } else {
+            Outcome::Interrupted
+        };
+        emit(ProviderEvent::Terminal { outcome }).await;
+        // Deliberate late output proves terminal settlement does not append it.
+        emit(ProviderEvent::Text {
+            text: " LATE OUTPUT MUST NOT APPEAR".into(),
+        })
+        .await;
+    } else {
+        if !script.gate("continue", &mut input, true).await {
+            return;
+        }
+        match scenario.as_str() {
+            "reported-failure" => {
+                emit(ProviderEvent::Terminal {
+                    outcome: Outcome::Failed {
+                        message: "Fake provider reported a failure".into(),
+                    },
+                })
+                .await
+            }
+            "unexpected-exit" => std::process::exit(23),
+            "malformed" => {
+                tokio::io::stdout()
+                    .write_all(b"{not-json}\n")
+                    .await
+                    .unwrap();
+            }
+            "silent" => while script.control(&mut input).await {},
+            _ if script.interrupted => {
+                emit(ProviderEvent::Terminal {
+                    outcome: Outcome::Interrupted,
+                })
+                .await
+            }
+            _ => {
+                emit(ProviderEvent::Text {
+                    text: " Completed through the real engine.".into(),
+                })
+                .await;
+                emit(ProviderEvent::Terminal {
+                    outcome: Outcome::Completed,
+                })
+                .await;
+            }
+        }
+    }
+    script.journal("finished");
+}

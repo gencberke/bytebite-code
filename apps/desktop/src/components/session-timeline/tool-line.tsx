@@ -1,0 +1,98 @@
+import { Eye, FilePen, Folder, Globe, Loader2, Plug, Search, SquareTerminal, Wrench } from 'lucide-react'
+import { cn } from '@/lib/class-names'
+import { DisclosureRow } from './disclosure-row'
+import { useFold, useTimelineDetail } from './timeline-detail'
+import type { ToolCallKind, ToolCallView } from './timeline-view'
+
+export const toolKindIcon: Record<ToolCallKind, typeof Wrench> = {
+  command: SquareTerminal,
+  read: Eye,
+  list: Folder,
+  search: Search,
+  edit: FilePen,
+  web: Globe,
+  mcp: Plug,
+  other: Wrench
+}
+
+function ToolCallResult({ call }: { call: ToolCallView }) {
+  if (call.status === 'running') {
+    return (
+      <Loader2
+        aria-label="Running"
+        className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none text-chat-foreground-faint"
+      />
+    )
+  }
+  const failedExit = call.exitCode !== undefined && call.exitCode !== 0
+  return (
+    <span className="flex shrink-0 items-center gap-2 text-xs tabular-nums">
+      {call.status === 'interrupted' && <span>interrupted</span>}
+      {call.status === 'declined' && <span>declined</span>}
+      {call.status === 'unknown' && <span>outcome unconfirmed</span>}
+      {call.exitCode !== undefined && (
+        <span className={cn(failedExit && 'text-destructive')}>exit {call.exitCode}</span>
+      )}
+      {call.durationLabel && <span>{call.durationLabel}</span>}
+    </span>
+  )
+}
+
+/** One tool call inside a run: icon, verb, target, then exit code and duration. Opens to its command and output. */
+export function ToolLine({ call, defaultExpanded }: { call: ToolCallView; defaultExpanded?: boolean }) {
+  // Command output follows its own detail setting (X20).
+  const level = useTimelineDetail().commandOutput
+  const [expanded, setExpanded] = useFold(defaultExpanded ?? level === 'open')
+  const Icon = toolKindIcon[call.kind]
+  const failed = call.status === 'failed'
+  const hasDetail = Boolean(call.command || call.output)
+
+  const label = (
+    <>
+      <span className="shrink-0">{call.verb}</span>
+      <span className="min-w-0 truncate text-chat-foreground">{call.target}</span>
+    </>
+  )
+  const icon = <Icon aria-hidden="true" className={cn('size-3.5', failed && 'text-destructive/70')} />
+
+  return (
+    <div data-slot="tool-line" className="flex flex-col">
+      {hasDetail ? (
+        <DisclosureRow
+          expanded={expanded}
+          onToggle={() => setExpanded(!expanded)}
+          icon={icon}
+          trailing={<ToolCallResult call={call} />}
+        >
+          {label}
+        </DisclosureRow>
+      ) : (
+        <div className="flex min-h-6.5 min-w-0 items-center gap-2 px-1 text-sm text-chat-foreground-faint">
+          <span className="flex size-4 shrink-0 items-center justify-center">{icon}</span>
+          <span className="flex min-w-0 flex-1 items-center gap-2">{label}</span>
+          <ToolCallResult call={call} />
+          <span className="size-3.5 shrink-0" />
+        </div>
+      )}
+      {expanded && hasDetail && (
+        <div className="mt-1 mb-2 ml-7 flex flex-col gap-2">
+          {call.command && (
+            <pre className="overflow-x-auto rounded-lg border border-chat-code-border bg-chat-code-surface p-2 font-mono text-chat-code whitespace-pre-wrap text-chat-code-foreground">
+              {call.command}
+            </pre>
+          )}
+          {call.output && (
+            <pre
+              className={cn(
+                'max-h-64 overflow-auto px-2 font-mono text-chat-code whitespace-pre-wrap',
+                failed ? 'text-destructive' : 'text-chat-foreground-faint'
+              )}
+            >
+              {call.output}
+            </pre>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
