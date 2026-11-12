@@ -205,3 +205,35 @@ first slice, not a claim of equivalent modes across providers under D-7.
 Exact behavior and acceptance are in `specs/first-codex-turn.md`; protocol evidence
 is in `reference/codex-first-provider-findings.md`. The owner authorized preparing
 the spec and implementation package; dispatch is a separate coordination action.
+
+## D-24: Persist completed messages with truthful recovery
+
+Status: accepted
+
+Owner accepted the first durable-history subset on 2026-11-12 and chose the
+simpler completed-message boundary. Store a finished Item when the provider
+confirms its completion; keep unfinished streamed text in memory. Retain active
+Turn/Request/work metadata so a restarted application explains interrupted work
+and unanswerable approvals without inventing completion. Preserve uncertainty
+for a chosen native response whose outcome was not confirmed. No automatic
+provider start, approval resend or other process-bound effect replay on recovery.
+
+No history/event pruning in this subset. Provider resume, subsequent messages and
+multiple Sessions remain separate later packages. Exact transactional boundaries
+and running-app acceptance live in `specs/durable-history.md`; completing this
+subset does not complete roadmap step 5.
+
+## D-25: Engine-owned rusqlite store with one lifetime owner
+
+Status: accepted
+
+Owner accepted on 2026-11-12: use rusqlite with bundled SQLite, a single database
+writer in the engine, and the application's local-data directory supplied by the
+host. A second application owning the same store receives an explicit error.
+Use migrations and non-destructive failure: never delete or silently replace a
+corrupt/newer/unusable store, and never silently fall back to in-memory history.
+
+Pin a compatible library version (locally checked: rusqlite 0.41.1); no ORM or
+connection pool is needed. Ownership and crash-consistency details are specified
+in `specs/durable-history.md`. This resolves the SQLite-library choice left open
+by D-14, not a new persistence backend or general recovery framework.

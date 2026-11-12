@@ -2,7 +2,7 @@
 
 Steps are done in order. Each has an output and a condition for being done. Update the status column in the same change that completes a step.
 
-**Now:** steps 3 and 4 are complete after independent coordination review and corrections. The owner agreed to a first durable-history subset of step 5: completed-message history and truthful restart recovery, without provider resume or subsequent messages. Its spec/brief is being published before dispatch. UI U1 verification debt and broader U2 remain open. Day-to-day ownership is in `status.md`.
+**Now:** steps 3 and 4 are complete after independent coordination review and corrections. The owner agreed to a first durable-history subset of step 5: completed-message history and truthful restart recovery, without provider resume or subsequent messages. The agreed scope is in `specs/durable-history.md` and the assigned package is `durable-history-brief.md`. UI U1 verification debt and broader U2 remain open. Day-to-day ownership is in `status.md`.
 
 The first release includes every capability marked Keep in the inventory and the Keep parts of Partial rows (D-13). Later rows and parts are not included; they are revisited after the first release. The first release is built in three milestones (D-16), listed at the end of this file.
 
@@ -13,7 +13,7 @@ The first release includes every capability marked Keep in the inventory and the
 | 2   | Triage and open decisions | done        |
 | 3   | Walking skeleton        | done        |
 | 4   | First real provider     | done |
-| 5   | Durable sessions         | not started |
+| 5   | Durable sessions         | first subset in progress |
 | 6   | Slices by spec          | not started |
 
 ## 0. Foundations
@@ -55,6 +55,8 @@ Output: an adapter that satisfies shared lifecycle conformance with the fake pro
 ## 5. Durable sessions
 
 Output: persistence spec; sessions, turns and their history survive restart; a provider runtime is resumed where the harness supports it. This is required for the first release.
+
+First assigned subset: `specs/durable-history.md` and `durable-history-brief.md` (D-24/D-25). Completed-message history, ownership, transactional writes and truthful recovery come first. Provider resume and subsequent messages are excluded from this package, so its acceptance alone cannot close step 5.
 
 ## 6. Slices by spec
 

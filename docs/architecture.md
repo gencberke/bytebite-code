@@ -2,7 +2,7 @@
 
 Status: sketch for discussion. It fixes the shape and the boundaries; exact behavior is settled per domain in `specs/`. Terms are defined in `glossary.md`.
 
-Step 3 is complete under `specs/walking-skeleton.md` (D-17 to D-19). The bounded `specs/first-codex-turn.md` implementation (D-21 to D-23) is accepted after correction review; it adds verified Codex work and live approvals while keeping app state, events and receipts in memory until step 5. The transaction, persistence and restart guarantees below remain the durable-session target. Actual workspace file changes already persist independently of app history.
+Step 3 is complete under `specs/walking-skeleton.md` (D-17 to D-19). The bounded `specs/first-codex-turn.md` implementation (D-21 to D-23) is accepted after correction review; it adds verified Codex work and live approvals while keeping app state, events and receipts in memory until step 5. The transaction, persistence and restart guarantees below remain the durable-session target; the first agreed subset is `specs/durable-history.md` (D-24/D-25). Actual workspace file changes already persist independently of app history.
 
 ## What we take from T3 Code
 
@@ -86,9 +86,9 @@ T3 Code has three separate mechanisms. Switching providers inside a session is d
 For the owner, before or during the step that needs them:
 
 1. **Turn or Run — resolved.** Sphyrna uses Turn for a user-to-agent cycle (D-12).
-2. **Event log retention.** Decide in the persistence spec after measuring storage costs and assessing retention and recovery needs. T3 Code prunes events after about a day; retaining the event log and retaining session history are separate concerns.
-3. **Streaming text.** The owner conditionally favors persisting partial assistant text to recover it after a crash, subject to investigating write cost and performance. Compare with persisting only completed messages before deciding. T3 Code’s approach is recorded in the inventory.
+2. **Event log retention — bounded decision.** No automatic history/event pruning in the first durable-history subset (D-24). Longer-term policy remains later work based on measurements; event retention and session history are separate concerns.
+3. **Streaming text — resolved for the first subset.** Completed messages only (D-24), with durable Turn/Request metadata and truthful interrupted recovery. Unfinished text remains live-only. T3 Code’s different throttled persistence is recorded in the inventory.
 4. **Provider implementation order and protocols — partially resolved.** Codex comes first over app-server stdio (D-21), with file writing and approvals (D-22), using workspace-write/on-request (D-23). Its bounded behavior is agreed in `specs/first-codex-turn.md`; 0.167.0 runtime compatibility is verified on macOS arm64 (`first-codex-brief.md`); other versions/OSes are unverified. Claude's protocol is still open; both providers remain required in the first release (D-9).
 5. **Projects without Git.** Sessions can run in non-Git folders without checkpoints, checkpoint-based turn diffs or revert. Checkpoint tracking starts when the folder becomes a Git repository; detection and the initial baseline require a spec.
 6. **Worktree per session.** A worktree is optional when starting a session. Worktree management details require a spec.
-7. **Rust choices for the skeleton — resolved for step 3.** Tokio (D-18), ts-rs (D-19), in-memory state (D-17). The SQLite library remains a decision for the persistence spec in step 5.
+7. **Rust choices for the skeleton — resolved for step 3.** Tokio (D-18), ts-rs (D-19), in-memory state (D-17). For step 5, rusqlite with bundled SQLite, one engine writer and an application-local store are accepted (D-25); exact boundaries are in `specs/durable-history.md`.

@@ -74,7 +74,7 @@ Every Decision cell starts with one of four labels:
 
 | Id  | Capability | Description | Source | Depends on | Decision |
 | --- | ---------- | ----------- | ------ | ---------- | -------- |
-| S1  | SQLite store and migrations | One SQLite database with migrations, maintenance and an ownership lock so one server owns it. | `srv/persistence/Sqlite.ts`, `Migrations.ts`, `Migrations/`, `DatabaseMaintenance.ts`, `DatabaseStorage.ts`, `initializeV2Database.ts`, `databaseMigrationHead.ts`; `srv/serverOwnership.ts` | none | Keep: use SQLite for local durable storage, with migrations (D-14). The Rust library, ownership locking and maintenance details require a persistence spec. |
+| S1  | SQLite store and migrations | One SQLite database with migrations, maintenance and an ownership lock so one server owns it. | `srv/persistence/Sqlite.ts`, `Migrations.ts`, `Migrations/`, `DatabaseMaintenance.ts`, `DatabaseStorage.ts`, `initializeV2Database.ts`, `databaseMigrationHead.ts`; `srv/serverOwnership.ts` | none | Keep: use SQLite for local durable storage, with migrations (D-14). D-25 selects rusqlite/bundled SQLite and one lifetime owner; `../specs/durable-history.md` defines the first subset. Maintenance remains later work. |
 | S2  | Event log, receipts and pruning | Events and command receipts; events older than about a day that projections cover are pruned, so state cannot be rebuilt from the log (open question 2 in `architecture.md`). | `srv/persistence/OrchestrationEventStore.ts`, `OrchestrationCommandReceipts.ts`; `o2/ProjectionMaintenance.ts`; `docs/internals/overview.md` ("Durable intent") | S1 | Partial: Keep durable session history (S3). Later: event retention and pruning, decided in the persistence spec (roadmap step 5) from measurements and storage needs. |
 | S3  | Projections | Persisted current state of sessions, turns, items, requests, checkpoints, read through control reads. | `o2/ProjectionStore.ts`, `ProjectionControlReads.test.ts`, `unknownField.ts` | S1, O1 | Keep: persist sessions, messages and work history across app restarts, including available reasoning, tool calls and command output for later inspection; storage details are settled in the persistence spec (D-14). |
 | S4  | Provider runtime records | Persisted provider conversation references and runtime state used to resume. | `srv/persistence/ProviderSessionRuntime.ts` | S1 | Keep: retain the references needed to resume a session when the provider supports it. |
@@ -297,7 +297,7 @@ Could not verify in this pass:
 
 ## Streaming assistant text
 
-Owner preference: persist partial text if investigation shows the cost and performance impact are acceptable; the decision remains open.
+Owner decision for the first durable-history subset (2026-11-12, D-24): persist completed messages only, with durable lifecycle/Request metadata. The T3 Code findings below describe the reference, not Sphyrna’s chosen first-slice behavior.
 
 Open question 3 in `architecture.md`. T3 Code persists partial assistant text as it streams, throttled. It does not hold it only in memory.
 

@@ -234,3 +234,9 @@ mid-package. No automatic next-slice dispatch after the agreed cutoff.
   `artifacts/review/first-codex-discovery-coordination/review.md`. No new live Turn
   for this revision. Source freeze requested; coordination owns checkpoint and
   durable-history publication before dispatch.
+
+- **04:02 Istanbul:** accepted baseline checkpoint `27b69fa` created. D-24/D-25,
+  `specs/durable-history.md` and `durable-history-brief.md` are published for the
+  same implementation chat. Coordination releases the connected paths/shared docs
+  listed in that brief, retains this plan and review, and will not change the
+  worker's branch during implementation. H1–H6 are required; no automatic acceptance.

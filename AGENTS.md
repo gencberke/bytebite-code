@@ -9,7 +9,7 @@ This file is the entry point for every agent, in every harness and with every mo
 - **Docs:** product, glossary, architecture, decisions, roadmap, triaged T3 Code inventory, design style guide.
 - **UI:** the existing composite/fixture library plus a native Tauri session screen. The bounded first-Codex screen uses generated contracts and the real engine for workspace/model setup, streamed work and live approvals; other surfaces remain fixtures.
 - **Engine:** an in-memory Tokio engine, generated contracts, the installed Codex 0.167.0 app-server adapter, and separate scripted process peers. Deterministic/native and real-provider evidence is in `docs/first-codex-brief.md`; durable sessions and Claude remain later work.
-- **Active package:** first-Codex implementation and R1–R4 corrections are accepted after coordination source/evidence review. Final deterministic checks include the concurrent-discovery regression and disposable process staging for macOS acceptance. Real L1–L4 evidence remains on its recorded prior build; extra manual CUA capture remains unverified. Step 4 is done; the agreed durable-history subset is next (`docs/status.md`).
+- **Active package:** first-Codex implementation and R1–R4 corrections are accepted after coordination source/evidence review. Final deterministic checks include the concurrent-discovery regression and disposable process staging for macOS acceptance. Real L1–L4 evidence remains on its recorded prior build; extra manual CUA capture remains unverified. Step 4 is done; the durable-history subset is assigned under `docs/durable-history-brief.md` (D-24/D-25). Step 5 remains partial; ownership is in `docs/status.md`.
 
 `docs/status.md` has the current focus of each track. Read it before starting.
 
@@ -33,7 +33,7 @@ This file is the entry point for every agent, in every harness and with every mo
 | How the engine is shaped and why           | `docs/architecture.md`            |
 | Why something was decided                  | `docs/decisions.md`               |
 | Exact behavior of a domain                 | `docs/specs/`                     |
-| Active implementation package              | `docs/first-codex-brief.md`        |
+| Active implementation package              | `docs/durable-history-brief.md`   |
 | Test priorities and acceptance evidence    | `docs/testing.md`                 |
 | Which T3 Code capabilities are kept        | `docs/reference/t3code-inventory.md` |
 | How to use the T3 Code and Orca checkouts  | `docs/reference/README.md`        |
