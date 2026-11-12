@@ -8,7 +8,15 @@ import { SessionRow } from './session-row'
 import type { SessionRowView } from './session-list-view'
 
 /** A row with its context menu, wired to local state: right-click it to try the actions. */
-function MenuRow({ session: initial, renaming: startRenaming = false, deleting = false }: { session: SessionRowView; renaming?: boolean; deleting?: boolean }) {
+function MenuRow({
+  session: initial,
+  renaming: startRenaming = false,
+  deleting = false
+}: {
+  session: SessionRowView
+  renaming?: boolean
+  deleting?: boolean
+}) {
   const [session, setSession] = useState(initial)
   const [view, setView] = useState<SessionMenuView>({ pinned: false, unread: initial.unread ?? false })
   const [renaming, setRenaming] = useState(startRenaming)
@@ -45,7 +53,6 @@ function MenuRow({ session: initial, renaming: startRenaming = false, deleting =
         open={confirmingDelete}
         onOpenChange={setConfirmingDelete}
         title={session.title}
-        worktreeName={session.branch?.kind === 'worktree' ? session.branch.name : undefined}
         onConfirm={() => undefined}
       />
     </>

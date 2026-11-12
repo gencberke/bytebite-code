@@ -8,12 +8,20 @@ type SessionTitleEditorProps = {
   onCancel: () => void
   /** The text size of the title it replaces, so the row does not jump. */
   className?: string
+  label?: string
 }
 
 /** Renaming in place: Enter or leaving the field saves, Esc cancels, an empty title is not saved. */
-export function SessionTitleEditor({ title, onCommit, onCancel, className }: SessionTitleEditorProps) {
+export function SessionTitleEditor({
+  title,
+  onCommit,
+  onCancel,
+  className,
+  label = 'Session title'
+}: SessionTitleEditorProps) {
   const [value, setValue] = useState(title)
   const input = useRef<HTMLInputElement>(null)
+  const finished = useRef(false)
 
   useEffect(() => {
     input.current?.focus()
@@ -21,6 +29,8 @@ export function SessionTitleEditor({ title, onCommit, onCancel, className }: Ses
   }, [])
 
   const commit = () => {
+    if (finished.current) return
+    finished.current = true
     const next = value.trim()
     if (next && next !== title) onCommit(next)
     else onCancel()
@@ -28,13 +38,16 @@ export function SessionTitleEditor({ title, onCommit, onCancel, className }: Ses
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     event.stopPropagation()
     if (event.key === 'Enter') commit()
-    if (event.key === 'Escape') onCancel()
+    if (event.key === 'Escape') {
+      finished.current = true
+      onCancel()
+    }
   }
 
   return (
     <Input
       ref={input}
-      aria-label="Session title"
+      aria-label={label}
       value={value}
       onChange={(event) => setValue(event.target.value)}
       onKeyDown={onKeyDown}

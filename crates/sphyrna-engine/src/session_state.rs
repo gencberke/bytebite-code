@@ -15,6 +15,9 @@ pub(super) struct SessionState {
 impl SessionState {
     pub fn new(summary: SessionSummary) -> Self {
         let detail = Session {
+            project_id: summary.project_id.clone(),
+            pinned: summary.pinned,
+            unread: summary.unread,
             id: summary.id.clone(),
             title: summary.title.clone(),
             workspace: summary.workspace.clone(),

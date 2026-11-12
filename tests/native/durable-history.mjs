@@ -404,7 +404,7 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
           if (kind === 'corrupt') await writeFile(database(app), 'deliberately corrupt SQLite fixture\n')
           else {
             const db = new DatabaseSync(database(app))
-            db.exec('CREATE TABLE future(value); PRAGMA user_version=4;')
+            db.exec('CREATE TABLE future(value); PRAGMA user_version=5;')
             db.close()
           }
           app.result.beforeHash = createHash('sha256')

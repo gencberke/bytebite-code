@@ -1,11 +1,12 @@
 import { spawnSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, writeFile, copyFile, cp } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile, copyFile, cp, link, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { stageProcesses, cleanupStage, preserveFixtures } from './process-staging.mjs'
 
 const selectedCase = process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : undefined
+if (selectedCase?.startsWith('PJ') && !process.argv.includes('--projects')) process.argv.push('--projects')
 if (/^(LT|T)\d/.test(selectedCase ?? '') && !process.argv.includes('--continuation'))
   process.argv.push('--continuation')
 if (selectedCase?.startsWith('N') && !process.argv.includes('--foundation')) process.argv.push('--foundation')
@@ -21,15 +22,17 @@ if (!process.argv.includes('--runner')) {
         status: 'unverified',
         suite: process.argv.includes('--ui-focus')
           ? 'ui-focus'
-          : process.argv.includes('--continuation')
-            ? 'continuation'
-            : process.argv.includes('--foundation')
-              ? 'foundation'
-              : process.argv.includes('--live')
-                ? 'live-codex'
-                : process.argv.includes('--codex')
-                  ? 'codex'
-                  : 'deterministic'
+          : process.argv.includes('--projects')
+            ? 'projects'
+            : process.argv.includes('--continuation')
+              ? 'continuation'
+              : process.argv.includes('--foundation')
+                ? 'foundation'
+                : process.argv.includes('--live')
+                  ? 'live-codex'
+                  : process.argv.includes('--codex')
+                    ? 'codex'
+                    : 'deterministic'
       },
       null,
       2
@@ -54,9 +57,40 @@ if (!process.argv.includes('--runner')) {
   let failure
   try {
     await mkdir(stagedRun)
+    let host = join(stage.bin, 'sphyrna-desktop')
+    let pickerEnv = {}
+    if (process.env.SPHYRNA_MANUAL_PICKER === '1') {
+      const bundle = join(stage.root, 'Sphyrna Acceptance.app')
+      const contents = join(bundle, 'Contents')
+      const macos = join(contents, 'MacOS')
+      await mkdir(macos, { recursive: true })
+      await copyFile('tests/fixtures/native/Info.plist', join(contents, 'Info.plist'))
+      for (const binary of stage.binaries) {
+        const wrapped = join(macos, binary.staged.split('/').at(-1))
+        await link(binary.staged, wrapped)
+        const wrappedHash = createHash('sha256')
+          .update(await readFile(wrapped))
+          .digest('hex')
+        if (wrappedHash !== binary.sha256) throw new Error(`Wrapped executable differs: ${binary.source}`)
+        binary.wrapped = wrapped
+      }
+      host = join(macos, 'sphyrna-desktop')
+      const request = resolve('artifacts/native/picker-request.json')
+      const response = resolve('artifacts/native/picker-response.json')
+      await rm(request, { force: true })
+      await rm(response, { force: true })
+      pickerEnv = { SPHYRNA_PICKER_REQUEST: request, SPHYRNA_PICKER_RESPONSE: response, SPHYRNA_PICKER_BUNDLE: bundle }
+      stage.wrapper = {
+        bundle,
+        infoPlist: 'tests/fixtures/native/Info.plist',
+        infoSha256: createHash('sha256')
+          .update(await readFile(join(contents, 'Info.plist')))
+          .digest('hex')
+      }
+    }
     await writeFile(join(run, 'staging.json'), JSON.stringify(stage, null, 2))
     console.log(
-      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--continuation') ? (process.argv.includes('--live') ? 'LT1–LT2' : 'T1–T8') : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--foundation') ? 'N1–N5' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'A1–A6, C1–C6, H1–H5, N1–N5 and T1–T8'} in native WebKit`
+      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--projects') ? 'PJ1–PJ6 and migration' : process.argv.includes('--continuation') ? (process.argv.includes('--live') ? 'LT1–LT2' : 'T1–T8') : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--foundation') ? 'N1–N5' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'A1–A6, C1–C6, H1–H5, N1–N5, T1–T8 and PJ1–PJ6'} in native WebKit`
     )
     result = spawnSync(
       process.execPath,
@@ -65,18 +99,19 @@ if (!process.argv.includes('--runner')) {
         '--runner',
         stagedRun,
         '--binary',
-        join(stage.bin, 'sphyrna-desktop'),
+        host,
         ...(process.argv.includes('--live') ? ['--live'] : process.argv.includes('--codex') ? ['--codex'] : []),
         ...(process.argv.includes('--history') ? ['--history'] : []),
         ...(process.argv.includes('--foundation') ? ['--foundation'] : []),
         ...(process.argv.includes('--continuation') ? ['--continuation'] : []),
+        ...(process.argv.includes('--projects') ? ['--projects'] : []),
         ...(process.argv.includes('--ui-focus') ? ['--ui-focus'] : []),
         ...(process.argv.includes('--case') ? ['--case', process.argv[process.argv.indexOf('--case') + 1]] : [])
       ],
       {
         encoding: 'utf8',
         maxBuffer: 64 * 1024 * 1024,
-        env: { ...process.env, TMPDIR: `${stage.temporary}/` }
+        env: { ...process.env, ...pickerEnv, TMPDIR: `${stage.temporary}/` }
       }
     )
     await cp(stagedRun, run, { recursive: true })
@@ -130,6 +165,10 @@ try {
       only: process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : undefined
     })
     results.push({ suite: 'ui-focus', status: 'passed', results: 'ui-focus/results.json' })
+  } else if (process.argv.includes('--projects')) {
+    const { runProjectsAcceptance } = await import('../tests/native/projects-and-sessions.mjs')
+    await runProjectsAcceptance({ service, binary, run: join(run, 'projects'), only: selectedCase })
+    results.push({ suite: 'projects', status: 'passed', results: 'projects/results.json' })
   } else if (process.argv.includes('--continuation')) {
     const { runContinuationAcceptance } = await import('../tests/native/session-continuation.mjs')
     await runContinuationAcceptance({
@@ -203,6 +242,9 @@ try {
       const { runContinuationAcceptance } = await import('../tests/native/session-continuation.mjs')
       await runContinuationAcceptance({ service, binary, run: join(run, 'continuation') })
       results.push({ suite: 'continuation', status: 'passed', results: 'continuation/results.json' })
+      const { runProjectsAcceptance } = await import('../tests/native/projects-and-sessions.mjs')
+      await runProjectsAcceptance({ service, binary, run: join(run, 'projects') })
+      results.push({ suite: 'projects', status: 'passed', results: 'projects/results.json' })
     }
   }
   await writeFile(join(run, 'results.json'), JSON.stringify({ status: 'passed', suites: results }, null, 2))
@@ -215,7 +257,10 @@ try {
         status: error.code === 'NATIVE_INPUT_UNVERIFIED' ? 'unverified' : 'failed',
         completed: results,
         error: String(error),
-        ...(process.argv.includes('--ui-focus') ? { cases: 'ui-focus/results.json' } : {})
+        ...(process.argv.includes('--ui-focus') ? { cases: 'ui-focus/results.json' } : {}),
+        ...(error.code === 'NATIVE_INPUT_UNVERIFIED' && !process.argv.includes('--ui-focus')
+          ? { cases: 'projects/results.json' }
+          : {})
       },
       null,
       2

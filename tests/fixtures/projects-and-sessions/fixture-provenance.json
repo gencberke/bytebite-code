@@ -1,0 +1,6 @@
+{
+  "source": "artifacts/native/2026-11-12T22-53-46.952Z/foundation/N2/store/history.sqlite3",
+  "binarySha256": "2ade463095640f4a70a87a8dcce6e7b189abcf867786d0ff5a108983efcd0b70",
+  "sqlSha256": "57f1d69d33669728ca6c08bf17dd246e253a55329769a3f76aeb02a02a8aed0b",
+  "description": "Unmodified SQLite logical dump from real package1b native N2: genuine v1 non-continuable history plus a new continuable Session created through UI and scripted provider. No reconstructed payloads."
+}

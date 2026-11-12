@@ -63,6 +63,7 @@ impl Harness {
         assert!(
             self.engine
                 .dispatch(Command::Configure {
+                    project_id: None,
                     command_id: "setup".into(),
                     workspace: self.dir.path().to_string_lossy().into(),
                     model: None,
@@ -126,6 +127,7 @@ async fn shutdown_releases_a_silent_passive_setup_before_returning_to_the_host()
     assert!(
         h.engine
             .dispatch(Command::Configure {
+                project_id: None,
                 command_id: "setup".into(),
                 workspace: h.dir.path().to_string_lossy().into(),
                 model: None,

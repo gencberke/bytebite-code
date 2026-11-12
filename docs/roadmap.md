@@ -2,7 +2,7 @@
 
 Steps are done in order. Each has an output and a condition for being done. Update the status column in the same change that completes a step.
 
-**Now:** steps 3 and 4 and the first durable-history subset of step 5 are accepted after independent review and corrections. Completed messages and truthful recovery are implemented; package 1a (multi-Session storage/contracts/list foundation) is implemented and strict-reviewed with all required gates passed; 1b native Codex resume and subsequent messages are implemented and strict-reviewed, with all deterministic and live gates passed. Group 2 is ready from its agreed brief. The overnight UI reserve corrected palette focus return and added honest fixture diagnostics; physical hover/keyboard acceptance remains open, as does broader U2. See `status.md` for assignments.
+**Now:** steps 3 and 4 and the first durable-history subset of step 5 are accepted after independent review and corrections. Completed messages and truthful recovery are implemented; package 1a (multi-Session storage/contracts/list foundation) is implemented and strict-reviewed with all required gates passed; 1b native Codex resume and subsequent messages are implemented and strict-reviewed, with all deterministic and live gates passed. Group 2 is a strict-reviewed implementation candidate; acceptance remains blocked on real folder-picker input (see `projects-and-sessions-brief.md`). The overnight UI reserve corrected palette focus return and added honest fixture diagnostics; physical hover/keyboard acceptance remains open, as does broader U2. See `status.md` for assignments.
 
 The first release includes every capability marked Keep in the inventory and the Keep parts of Partial rows (D-13). Later rows and parts are not included; they are revisited after the first release. The first release is built in three milestones (D-16), listed at the end of this file.
 
@@ -175,9 +175,9 @@ from the briefs; a package starts only from an `agreed` spec.
 | --- | --- | --- |
 | 1a | `specs/session-foundation.md` (implemented), `session-foundation-brief.md` | Complete and strict-reviewed; all required deterministic/live gates passed. |
 | 1b | `specs/session-continuation.md`, `session-continuation-brief.md` | 1a complete. Complete and strict-reviewed; T1–T8, headless and live LT1/LT2/L2 passed. |
-| A, B | `m1-investigations.md` | Nothing. Document-only; can run beside 1a. |
+| A, B | `m1-investigations.md` | Technically independent; owner explicitly excluded them from this overnight run. Await a separate request. |
 | Installable app | Follows investigation B | Its findings and the owner's choice on code identity. Build it right after 1b. |
-| 2 | `specs/projects-and-sessions.md` (agreed) | 1b accepted. `projects-and-sessions-brief.md` was written during 1b review and agreed after strict review under the conditional overnight authorization. |
+| 2 | `specs/projects-and-sessions.md` (agreed) | 1b accepted. Brief agreed under conditional overnight authority. Implementation candidate strict-reviewed; PJ1/PJ2/PJ5/PJ6 remain unverified at the real folder-picker step. See `projects-and-sessions-brief.md`. |
 | 3 | not written | Investigation A and the owner's choice of Claude path. Then a first-Claude-Turn spec modeled on `specs/first-codex-turn.md`, with continuation included from the start. Provider instances (P2) are specified separately, once a settings store has a home. |
 | 4 | not written | Both adapters accepted. Needs an investigation of shared permission modes (D-7) and of each provider's question, plan and steer protocol. Provider questions are specified first. |
 | 5 | not written | Group 2 accepted. Needs the D-8 answers: how a folder is detected as Git, the first baseline, and what happens to changes that existed before the Turn. |

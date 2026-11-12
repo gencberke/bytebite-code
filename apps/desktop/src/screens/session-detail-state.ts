@@ -59,6 +59,10 @@ export class SessionDetailState {
         sequence: event.sequence,
         session: {
           ...this.detail.session,
+          title: update.session.title,
+          projectId: update.session.projectId,
+          pinned: update.session.pinned,
+          unread: update.session.unread,
           providerConversationReference: update.session.providerConversationReference,
           lastActivityAtMs: update.session.lastActivityAtMs
         }

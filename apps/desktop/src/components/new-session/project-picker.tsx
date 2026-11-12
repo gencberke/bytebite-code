@@ -3,7 +3,15 @@ import { useState } from 'react'
 import { ProjectTile } from '@/components/session-list/project-tile'
 import type { ProjectView } from '@/components/session-list/session-list-view'
 import { Button } from '@/components/ui/button'
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from '@/components/ui/command'
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandSeparator
+} from '@/components/ui/command'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/class-names'
 import type { LaunchLocationView } from './new-session-view'
@@ -15,12 +23,23 @@ type ProjectPickerProps = {
   /** Pick a folder to work in without registering a project (O24). */
   onChooseFolder: () => void
   onAddProject: () => void
+  recentFolders?: string[]
+  onRecentFolder?: (path: string) => void
   /** Fixtures only: render open and stay open when focus moves. */
   defaultOpen?: boolean
 }
 
 /** Where the new session works: one of the projects, or a plain folder. */
-export function ProjectPicker({ projects, location, onProjectChange, onChooseFolder, onAddProject, defaultOpen }: ProjectPickerProps) {
+export function ProjectPicker({
+  projects,
+  location,
+  onProjectChange,
+  onChooseFolder,
+  onAddProject,
+  recentFolders = [],
+  onRecentFolder,
+  defaultOpen
+}: ProjectPickerProps) {
   const [open, setOpen] = useState(defaultOpen ?? false)
   const selectedId = location.kind === 'project' ? location.project.id : undefined
   const choose = (action: () => void) => {
@@ -48,20 +67,40 @@ export function ProjectPicker({ projects, location, onProjectChange, onChooseFol
             <CommandEmpty>No project matches.</CommandEmpty>
             <CommandGroup heading="Projects">
               {projects.map((project) => (
-                <CommandItem key={project.id} value={`${project.name} ${project.id}`} onSelect={() => choose(() => onProjectChange(project.id))}>
+                <CommandItem
+                  key={project.id}
+                  value={`${project.name} ${project.id}`}
+                  onSelect={() => choose(() => onProjectChange(project.id))}
+                >
                   <ProjectTile project={project} />
                   <span className="min-w-0 flex-1 truncate">{project.name}</span>
                   <Check className={cn('ml-auto', project.id !== selectedId && 'invisible')} />
                 </CommandItem>
               ))}
             </CommandGroup>
+            {recentFolders.length ? (
+              <CommandGroup heading="Recent folders">
+                {recentFolders.map((path) => (
+                  <CommandItem
+                    key={path}
+                    value={`folder ${path}`}
+                    onSelect={() => choose(() => onRecentFolder?.(path))}
+                  >
+                    <Folder />
+                    <span className="truncate">{path}</span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            ) : null}
             <CommandSeparator className="my-1" />
             <CommandGroup>
               <CommandItem value="without a project folder" onSelect={() => choose(onChooseFolder)}>
                 <FolderOpen />
                 <span className="flex min-w-0 flex-col">
                   <span>Without a project…</span>
-                  <span className="text-xs text-muted-foreground">Work in a folder. It can become a project later.</span>
+                  <span className="text-xs text-muted-foreground">
+                    Work in a folder. It can become a project later.
+                  </span>
                 </span>
               </CommandItem>
               <CommandItem value="add project" onSelect={() => choose(onAddProject)}>

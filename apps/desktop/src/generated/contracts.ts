@@ -5,7 +5,7 @@ export type ModelInfo = { id: string, label: string, efforts: Array<string>, def
 
 export type ProviderAvailability = { executable: string, version: string, tested: boolean, models: Array<ModelInfo>, };
 
-export type SetupState = { untestedVersion: string | null, acknowledgedVersion: string | null, workspace: string, provider: string, checking: boolean, availability: ProviderAvailability | null, selection: ModelSelection | null, error: string | null, runtimeMode: string, };
+export type SetupState = { projectId: string | null, untestedVersion: string | null, acknowledgedVersion: string | null, workspace: string, provider: string, checking: boolean, availability: ProviderAvailability | null, selection: ModelSelection | null, error: string | null, runtimeMode: string, };
 
 export type FileChange = { path: string, change: string, diff: string, };
 
@@ -29,22 +29,24 @@ export type ItemKind = "userMessage" | "assistantMessage" | "reasoning" | "comma
 
 export type Item = { position: number, completed: boolean, id: string, sessionId: string, turnId: string, kind: ItemKind, text: string, createdAtMs: number, providerReference: string | null, work: WorkItem | null, };
 
-export type Session = { providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, id: string, title: string, workspace: string, provider: string, turns: Array<Turn>, items: Array<Item>, requests: Array<ApprovalRequest>, };
+export type Session = { projectId: string | null, pinned: boolean, unread: boolean, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, id: string, title: string, workspace: string, provider: string, turns: Array<Turn>, items: Array<Item>, requests: Array<ApprovalRequest>, };
 
-export type Snapshot = { runtimeRecoveryError: string | null, storage: StorageState | null, sequence: number, sessions: Array<SessionSummary>, setup: SetupState | null, };
+export type Project = { id: string, name: string, root: string, pinned: boolean, position: number, };
+
+export type Snapshot = { projects: Array<Project>, runtimeRecoveryError: string | null, storage: StorageState | null, sequence: number, sessions: Array<SessionSummary>, setup: SetupState | null, };
 
 export type EngineEvent = { sequence: number, update: EntityUpdate, };
 
 export type ConnectionEvent = { "kind": "update", "event": EngineEvent } | { "kind": "resyncRequired" };
 
-export type Command = { "kind": "configure", commandId: string, workspace: string, model: string | null, effort: string | null, } | { "kind": "answerRequest", commandId: string, sessionId: string, requestId: string, optionId: string, } | { "kind": "sendMessage", commandId: string, sessionId: string, text: string, } | { "kind": "acknowledgeVersion", commandId: string, providerInstance: string, version: string, } | { "kind": "startSession", commandId: string, text: string, } | { "kind": "interrupt", commandId: string, sessionId: string, turnId: string, };
+export type Command = { "kind": "configure", commandId: string, workspace: string, model: string | null, effort: string | null, projectId: string | null, } | { "kind": "addProject", commandId: string, folder: string, } | { "kind": "renameProject", commandId: string, projectId: string, name: string, } | { "kind": "pinProject", commandId: string, projectId: string, pinned: boolean, } | { "kind": "moveProject", commandId: string, projectId: string, position: number, } | { "kind": "removeProject", commandId: string, projectId: string, } | { "kind": "renameSession", commandId: string, sessionId: string, title: string, } | { "kind": "pinSession", commandId: string, sessionId: string, pinned: boolean, } | { "kind": "markSession", commandId: string, sessionId: string, unread: boolean, } | { "kind": "deleteSession", commandId: string, sessionId: string, } | { "kind": "promoteFolder", commandId: string, folder: string, } | { "kind": "selectSession", commandId: string, sessionId: string | null, } | { "kind": "answerRequest", commandId: string, sessionId: string, requestId: string, optionId: string, } | { "kind": "sendMessage", commandId: string, sessionId: string, text: string, } | { "kind": "acknowledgeVersion", commandId: string, providerInstance: string, version: string, } | { "kind": "startSession", commandId: string, text: string, } | { "kind": "interrupt", commandId: string, sessionId: string, turnId: string, };
 
-export type CommandReceipt = { commandId: string, accepted: boolean, sessionId: string | null, turnId: string | null, error: string | null, };
+export type CommandReceipt = { projectId: string | null, commandId: string, accepted: boolean, sessionId: string | null, turnId: string | null, error: string | null, };
 
-export type SessionSummary = { id: string, title: string, workspace: string, provider: string, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, continuationUnavailableReason: string | null, latestTurnStatus: TurnStatus, latestModelSelection: ModelSelection, pendingRequests: number, };
+export type SessionSummary = { projectId: string | null, pinned: boolean, unread: boolean, id: string, title: string, workspace: string, provider: string, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, continuationUnavailableReason: string | null, latestTurnStatus: TurnStatus, latestModelSelection: ModelSelection, pendingRequests: number, };
 
 export type SessionDetail = { sequence: number, session: Session, };
 
-export type EntityUpdate = { "kind": "sessionChanged", session: SessionSummary, } | { "kind": "turnChanged", sessionId: string, turn: Turn, } | { "kind": "itemChanged", sessionId: string, item: Item, } | { "kind": "requestChanged", sessionId: string, request: ApprovalRequest, } | { "kind": "contentAppended", sessionId: string, itemId: string, field: ContentField, fragment: string, trimStartBytes: number, } | { "kind": "draftChanged", setup: SetupState | null, } | { "kind": "storageChanged", storage: StorageState, } | { "kind": "runtimeRecoveryChanged", error: string | null, };
+export type EntityUpdate = { "kind": "projectChanged", project: Project, } | { "kind": "projectRemoved", projectId: string, } | { "kind": "sessionRemoved", sessionId: string, } | { "kind": "sessionChanged", session: SessionSummary, } | { "kind": "turnChanged", sessionId: string, turn: Turn, } | { "kind": "itemChanged", sessionId: string, item: Item, } | { "kind": "requestChanged", sessionId: string, request: ApprovalRequest, } | { "kind": "contentAppended", sessionId: string, itemId: string, field: ContentField, fragment: string, trimStartBytes: number, } | { "kind": "draftChanged", setup: SetupState | null, } | { "kind": "storageChanged", storage: StorageState, } | { "kind": "runtimeRecoveryChanged", error: string | null, };
 
 export type ContentField = "text" | "output";

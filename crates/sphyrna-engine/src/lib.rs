@@ -1,5 +1,6 @@
 mod continuation;
 mod history_store;
+mod organization;
 mod provider_ingest;
 mod session_state;
 mod setup;
@@ -51,6 +52,8 @@ struct State {
     store: Option<HistoryStore>,
     sequence: u32,
     sessions: HashMap<String, SessionState>,
+    projects: HashMap<String, Project>,
+    selected_session: Option<String>,
     order: Vec<String>,
     active_workspaces: HashMap<String, String>,
     setup: Option<SetupState>,
@@ -67,6 +70,7 @@ struct State {
 impl State {
     fn snapshot(&self) -> Snapshot {
         Snapshot {
+            projects: self.ordered_projects(),
             runtime_recovery_error: self.runtime_recovery_error.clone(),
             sequence: self.sequence,
             sessions: self
@@ -80,9 +84,28 @@ impl State {
     }
     fn apply(&mut self, update: &EntityUpdate) {
         match update {
+            EntityUpdate::ProjectChanged { project } => {
+                self.projects.insert(project.id.clone(), project.clone());
+            }
+            EntityUpdate::ProjectRemoved { project_id } => {
+                self.projects.remove(project_id);
+            }
+            EntityUpdate::SessionRemoved { session_id } => {
+                self.sessions.remove(session_id);
+                self.order.retain(|id| id != session_id);
+                self.receipts
+                    .retain(|_, receipt| receipt.session_id.as_ref() != Some(session_id));
+                if self.selected_session.as_ref() == Some(session_id) {
+                    self.selected_session = None;
+                }
+            }
             EntityUpdate::SessionChanged { session } => {
                 if let Some(state) = self.sessions.get_mut(&session.id) {
                     state.summary = session.clone();
+                    state.detail.title = session.title.clone();
+                    state.detail.project_id = session.project_id.clone();
+                    state.detail.pinned = session.pinned;
+                    state.detail.unread = session.unread;
                     state.detail.last_activity_at_ms = session.last_activity_at_ms;
                     state.detail.provider_conversation_reference =
                         session.provider_conversation_reference.clone();
@@ -254,6 +277,7 @@ impl Engine {
     ) -> Self {
         let descriptor = provider.descriptor();
         let setup = descriptor.requires_setup.then(|| SetupState {
+            project_id: None,
             untested_version: None,
             acknowledged_version: None,
             workspace: workspace.to_string_lossy().into(),
@@ -269,6 +293,8 @@ impl Engine {
             store: None,
             sequence: 0,
             sessions: HashMap::new(),
+            projects: HashMap::new(),
+            selected_session: None,
             order: vec![],
             active_workspaces: HashMap::new(),
             setup,
@@ -288,6 +314,7 @@ impl Engine {
         let mut owned = vec![];
         let loaded = store.and_then(|mut store| {
             let (saved,receipts) = store.load()?;
+            state.projects = store.projects()?.into_iter().map(|project| (project.id.clone(),project)).collect();
             owned = store.owned_runtimes()?;
             state.sequence = saved.sequence;
             state.receipts = receipts;
@@ -459,11 +486,23 @@ impl Engine {
             return receipt.clone();
         }
         let mut receipt = CommandReceipt {
+            project_id: None,
             command_id: command.id().into(),
             accepted: false,
             session_id: None,
             turn_id: None,
             error: None,
+        };
+        receipt.session_id = match &command {
+            Command::AnswerRequest { session_id, .. }
+            | Command::SendMessage { session_id, .. }
+            | Command::Interrupt { session_id, .. }
+            | Command::RenameSession { session_id, .. }
+            | Command::PinSession { session_id, .. }
+            | Command::MarkSession { session_id, .. }
+            | Command::DeleteSession { session_id, .. } => Some(session_id.clone()),
+            Command::SelectSession { session_id, .. } => session_id.clone(),
+            _ => None,
         };
         if Self::storage_failed(&state) {
             receipt.error = Some("History is unavailable; no command was accepted".into());
@@ -471,6 +510,7 @@ impl Engine {
         }
         let mut changes = vec![];
         let mut effect = None;
+        let mut next_selection = None;
         if state.closing {
             receipt.error = Some("Application is shutting down".into());
         } else {
@@ -479,6 +519,7 @@ impl Engine {
                     workspace,
                     model,
                     effort,
+                    project_id,
                     ..
                 } => {
                     if let Some(error) = &state.runtime_recovery_error {
@@ -488,10 +529,109 @@ impl Engine {
                             &mut state,
                             &mut receipt,
                             &mut changes,
-                            workspace,
+                            setup::DraftTarget {
+                                workspace,
+                                project_id,
+                            },
                             model,
                             effort,
                         );
+                    }
+                }
+                Command::AddProject { folder, .. } => {
+                    self.add_project(&state, &mut receipt, &mut changes, folder, false)
+                }
+                Command::PromoteFolder { folder, .. } => {
+                    self.add_project(&state, &mut receipt, &mut changes, folder, true)
+                }
+                Command::RenameProject {
+                    project_id, name, ..
+                } => self.change_project(
+                    &state,
+                    &mut receipt,
+                    &mut changes,
+                    project_id,
+                    organization::ProjectChange::Rename(name),
+                ),
+                Command::PinProject {
+                    project_id, pinned, ..
+                } => self.change_project(
+                    &state,
+                    &mut receipt,
+                    &mut changes,
+                    project_id,
+                    organization::ProjectChange::Pin(pinned),
+                ),
+                Command::MoveProject {
+                    project_id,
+                    position,
+                    ..
+                } => self.change_project(
+                    &state,
+                    &mut receipt,
+                    &mut changes,
+                    project_id,
+                    organization::ProjectChange::Move(position),
+                ),
+                Command::RemoveProject { project_id, .. } => {
+                    self.remove_project(&state, &mut receipt, &mut changes, project_id.clone());
+                    if receipt.accepted
+                        && let Some(mut setup) = state.setup.clone()
+                        && setup.project_id.as_ref() == Some(&project_id)
+                    {
+                        setup.project_id = None;
+                        setup.checking = false;
+                        setup.selection = None;
+                        setup.availability = None;
+                        setup.error = Some("Project removed; choose a new target".into());
+                        changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
+                        effect = Some(Effect::InvalidateTarget);
+                    }
+                }
+                Command::RenameSession {
+                    session_id, title, ..
+                } => self.change_session(
+                    &state,
+                    &mut receipt,
+                    &mut changes,
+                    session_id,
+                    organization::SessionChange::Rename(title),
+                ),
+                Command::PinSession {
+                    session_id, pinned, ..
+                } => self.change_session(
+                    &state,
+                    &mut receipt,
+                    &mut changes,
+                    session_id,
+                    organization::SessionChange::Pin(pinned),
+                ),
+                Command::MarkSession {
+                    session_id, unread, ..
+                } => self.change_session(
+                    &state,
+                    &mut receipt,
+                    &mut changes,
+                    session_id,
+                    organization::SessionChange::Unread(unread),
+                ),
+                Command::DeleteSession { session_id, .. } => {
+                    self.delete_session(&state, &mut receipt, &mut changes, session_id)
+                }
+                Command::SelectSession { session_id, .. } => {
+                    if let Some(id) = &session_id {
+                        self.change_session(
+                            &state,
+                            &mut receipt,
+                            &mut changes,
+                            id.clone(),
+                            organization::SessionChange::Unread(false),
+                        );
+                    } else {
+                        receipt.accepted = true;
+                    }
+                    if receipt.accepted {
+                        next_selection = Some(session_id);
                     }
                 }
                 Command::AcknowledgeVersion {
@@ -542,10 +682,33 @@ impl Engine {
                         .as_ref()
                         .map(|s| PathBuf::from(&s.workspace))
                         .unwrap_or_else(|| self.0.fixture_workspace.clone());
+                    let canonical = std::fs::canonicalize(&workspace)
+                        .ok()
+                        .filter(|p| p.is_dir());
                     if let Some(error) = &state.runtime_recovery_error {
                         receipt.error = Some(error.clone());
                     } else if text.trim().is_empty() {
                         receipt.error = Some("Enter a message".into());
+                    } else if canonical.is_none() {
+                        receipt.error = Some(format!(
+                            "Choose an existing workspace directory: {}",
+                            workspace.display()
+                        ));
+                    } else if state
+                        .setup
+                        .as_ref()
+                        .and_then(|s| s.project_id.as_ref())
+                        .is_some_and(|id| {
+                            state.projects.get(id).is_none_or(|p| {
+                                Some(p.root.as_str())
+                                    != canonical.as_ref().and_then(|path| path.to_str())
+                            })
+                        })
+                    {
+                        receipt.error = Some(format!(
+                            "The Project folder no longer matches its workspace: {}",
+                            workspace.display()
+                        ));
                     } else if state.setup.as_ref().is_some_and(|s| {
                         s.checking
                             || s.availability.is_none()
@@ -558,13 +721,8 @@ impl Engine {
                         receipt.error = Some(
                             "Acknowledge the untested provider version before starting work".into(),
                         );
-                    } else if !workspace.is_dir() {
-                        receipt.error = Some("Choose an existing workspace directory".into());
                     } else {
-                        let workspace = std::fs::canonicalize(workspace)
-                            .unwrap()
-                            .to_string_lossy()
-                            .into_owned();
+                        let workspace = canonical.unwrap().to_string_lossy().into_owned();
                         if state.active_workspaces.contains_key(&workspace) {
                             receipt.error =
                                 Some(format!("A Turn is already active in {workspace}"));
@@ -583,6 +741,9 @@ impl Engine {
                             let turn_id = id();
                             let timestamp = now();
                             let summary = SessionSummary {
+                                project_id: state.setup.as_ref().and_then(|s| s.project_id.clone()),
+                                pinned: false,
+                                unread: false,
                                 id: session_id.clone(),
                                 title: text.chars().take(64).collect(),
                                 workspace: workspace.clone(),
@@ -633,6 +794,7 @@ impl Engine {
                             receipt.accepted = true;
                             receipt.session_id = Some(session_id.clone());
                             receipt.turn_id = Some(turn_id.clone());
+                            next_selection = Some(Some(session_id.clone()));
                             effect = Some(Effect::Start {
                                 session_id,
                                 turn_id,
@@ -703,6 +865,9 @@ impl Engine {
         state
             .receipts
             .insert(receipt.command_id.clone(), receipt.clone());
+        if let Some(selected) = next_selection {
+            state.selected_session = selected;
+        }
         if let Some(effect) = effect {
             self.execute(&mut state, effect);
         }
@@ -710,6 +875,12 @@ impl Engine {
     }
     fn execute(&self, state: &mut State, effect: Effect) {
         match effect {
+            Effect::InvalidateTarget => {
+                state.setup_generation += 1;
+                if let Some(job) = state.setup_job.take() {
+                    job.abort();
+                }
+            }
             Effect::Inspect {
                 generation,
                 workspace,
@@ -863,6 +1034,7 @@ impl Engine {
     }
 }
 enum Effect {
+    InvalidateTarget,
     AcknowledgeVersion {
         version: String,
     },
@@ -954,6 +1126,9 @@ fn recovery(state: &State, notice: &str) -> Vec<EntityUpdate> {
         if changed {
             let mut summary = session.summary.clone();
             summary.latest_turn_status = TurnStatus::Interrupted;
+            if state.selected_session.as_deref() != Some(session.summary.id.as_str()) {
+                summary.unread = true;
+            }
             summary.pending_requests = 0;
             summary.last_activity_at_ms = now();
             changes.push(EntityUpdate::SessionChanged { session: summary });
@@ -966,3 +1141,5 @@ fn recovery(state: &State, notice: &str) -> Vec<EntityUpdate> {
 mod continuation_tests;
 #[cfg(test)]
 mod foundation_cost;
+#[cfg(test)]
+mod organization_tests;

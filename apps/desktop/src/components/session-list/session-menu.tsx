@@ -1,6 +1,12 @@
 import { Archive, GitFork, Mail, MailOpen, Pencil, Pin, PinOff, Trash2, type LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '@/components/ui/context-menu'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger
+} from '@/components/ui/context-menu'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 
 export type SessionMenuView = {
@@ -14,7 +20,8 @@ export type SessionMenuActions = {
   onToggleUnread: () => void
   /** Absent when the provider instance cannot fork. */
   onFork?: () => void
-  onArchive: () => void
+  onArchive?: () => void
+  onPromote?: () => void
   onDelete: () => void
 }
 
@@ -25,9 +32,14 @@ function entries(view: SessionMenuView, actions: SessionMenuActions): Entry[] {
   return [
     { label: 'Rename', icon: Pencil, onSelect: actions.onRename },
     { label: view.pinned ? 'Unpin' : 'Pin', icon: view.pinned ? PinOff : Pin, onSelect: actions.onTogglePin },
-    { label: view.unread ? 'Mark as read' : 'Mark as unread', icon: view.unread ? MailOpen : Mail, onSelect: actions.onToggleUnread },
+    {
+      label: view.unread ? 'Mark as read' : 'Mark as unread',
+      icon: view.unread ? MailOpen : Mail,
+      onSelect: actions.onToggleUnread
+    },
     ...(actions.onFork ? [{ label: 'Fork', icon: GitFork, onSelect: actions.onFork }] : []),
-    { label: 'Archive', icon: Archive, onSelect: actions.onArchive, groupStart: true },
+    ...(actions.onPromote ? [{ label: 'Make this folder a project', icon: Pencil, onSelect: actions.onPromote }] : []),
+    ...(actions.onArchive ? [{ label: 'Archive', icon: Archive, onSelect: actions.onArchive, groupStart: true }] : []),
     { label: 'Delete…', icon: Trash2, onSelect: actions.onDelete, destructive: true }
   ]
 }

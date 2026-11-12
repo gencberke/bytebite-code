@@ -15,7 +15,7 @@ type SessionSurfaceProps = {
  */
 export function SessionSurface({ label, current, onSelect, className, children }: SessionSurfaceProps) {
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Enter' || event.key === ' ') {
+    if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault()
       onSelect?.()
     }

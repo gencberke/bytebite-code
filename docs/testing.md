@@ -331,3 +331,38 @@ cost coverage now checks truncated UTF-8 fragments cause no per-delta SQL writes
 A command's retained output is capped at 8 MiB; the drop count saturates at u32
 maximum and the UI then says "at least". A single JSON protocol frame over 8 MiB
 still fails the transport guard; this is distinct from cumulative command output.
+
+## Projects and Sessions acceptance
+
+`tests/native/projects-and-sessions.mjs` adds PJ1–PJ6 and two genuine v3 migration
+cases to the default native run. Use `pnpm test:native --projects` or
+`--case PJ1` through `PJ6`; `--case PJMigration` runs success and rollback.
+Fixtures under `tests/fixtures/projects-and-sessions/` are an unchanged logical
+dump from the accepted 1b native N2 run, with provenance and hashes.
+
+Project creation needs the real macOS folder chooser, beyond the embedded
+WebDriver's DOM input. `SPHYRNA_MANUAL_PICKER=1 pnpm check` (or the focused native
+command) opts into an actual-input handoff: same-byte executables are linked into
+a temporary copy of the existing acceptance app identity. No signing or OS
+permission change occurs. `artifacts/native/picker-request.json` identifies each
+pending folder and bundle. The operator uses native input to select that folder,
+observes the applied result, then writes the matching request id with status
+`applied` to `picker-response.json`. The harness independently waits for the
+stored Project and archives both records. Without actual input, related cases
+remain unverified and the aggregate fails; direct real bridge setup is only
+partial connected evidence, never a substitute UI pass.
+
+PJ3 also holds a real SelectSession fetch transport request behind a local
+promise, then forwards its original arguments to the actual bridge. It supplies no fake
+receipt or state. This controlled scheduling verifies Send stays disabled while
+selection is pending and that no provider work begins; the original bridge and
+queued call are restored/released in finally. Ordinary PJ operations still use
+the actual visible controls.
+
+Group 2 remains a candidate: actual Computer Use selection of the staged app
+failed with ScreenCaptureKit `SCStreamErrorDomain -3811` before any applied picker
+acknowledgement. A separate same-byte acceptance-wrapper probe succeeded, but
+does not establish the Group 2 flows. Do not mark PJ1/PJ2/PJ5/PJ6 passed from their
+real-bridge setup alone. Final per-case evidence, headless results, the preserved
+N5 obsolete-expectation failure and bounded visual inspection are recorded in
+`projects-and-sessions-brief.md`. Existing physical hover/keyboard debt stays open.

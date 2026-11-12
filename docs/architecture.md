@@ -2,12 +2,12 @@
 
 Status: sketch for discussion. It fixes the shape and the boundaries; exact behavior is settled per domain in `specs/`. Terms are defined in `glossary.md`.
 
-Step 3 and the first Codex Turn are accepted under their specs (D-17 to D-23). The first bounded durable-history subset is implemented and accepted under `specs/durable-history.md` (D-24/D-25). Session foundation and native Codex continuation are implemented; broader Project management and checkpoints below remain targets. Acceptance state is recorded in their briefs. Workspace file changes persist independently of app history.
+Step 3 and the first Codex Turn are accepted under their specs (D-17 to D-23). The first bounded durable-history subset is implemented and accepted under `specs/durable-history.md` (D-24/D-25). Session foundation and native Codex continuation are implemented; Project management is implemented in the current Group 2 candidate; checkpoints remain a target. Acceptance state is recorded in their briefs. Workspace file changes persist independently of app history.
 
 ## Current durable-history boundary
 
 `crates/sphyrna-engine/src/history_store.rs` owns pinned rusqlite 0.41.1 with
-bundled SQLite 3.54.1. Schema v3 stores Session summaries, ordered Turn/Item rows,
+bundled SQLite 3.54.1. Schema v4 adds canonical-root Projects to Session summaries, ordered Turn/Item rows,
 Requests, command receipts, owned-runtime records and a sequence. D-27 removes the stored event log and
 process-bound effect intents. Version 1 migrates from its saved projection in one
 transaction, preserving identities, order, completed bodies and receipts. The
@@ -69,6 +69,32 @@ provider instance and exact version. The version is rechecked on send; a changed
 version may fail the accepted Turn before provider work, preserving the user's
 text. A Turn's late version report cannot overwrite a newer setup generation.
 Acknowledgements are not restored from receipts or saved history.
+
+## Project organization and selection
+
+Projects are indexed by app identity with a unique canonical root and stored
+manual position. Session summaries carry membership, title, pin and unread.
+Migration from v3 creates the Project table atomically; old Sessions remain
+folder-only and keep their history, receipts and provider references. No Project
+is inferred from a workspace. Promotion and Project removal update all affected
+summaries in one transaction. Session deletion removes its Items, Requests, Turns
+and associated receipts before removing the Session, then stores the deletion
+receipt; active or still-cleaning runtimes prevent deletion. Legacy receipts
+without a recorded Session association cannot be attributed retroactively.
+
+Selection remains ephemeral but is ordered through an engine command so selecting
+and clearing unread shares the same lock/commit order as Request and settlement
+updates. The screen serializes selection requests before detail reads; connection
+resync only reloads detail and does not reapply selection or clear a manual mark.
+Starting a Session selects it before provider events. Unselected settlement or
+new Requests update durable unread. Project grouping, pin ordering and Session
+creation ordering map from stored fields; collapse stays in view state. Recent
+folders derive from folder-only Sessions.
+
+The draft's optional Project identity resolves its stored root. Missing folders
+invalidate the draft instead of retaining a previously valid target. Organization
+commands never start provider work or mutate workspace files; explicit target
+configuration still performs the existing provider setup.
 
 ## What we take from T3 Code
 

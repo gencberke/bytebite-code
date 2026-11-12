@@ -1,27 +1,49 @@
 use super::*;
+pub(super) struct DraftTarget {
+    pub workspace: String,
+    pub project_id: Option<String>,
+}
 impl Engine {
     pub(super) fn configure(
         &self,
         state: &mut State,
         receipt: &mut CommandReceipt,
         changes: &mut Vec<EntityUpdate>,
-        workspace: String,
+        target: DraftTarget,
         model: Option<String>,
         effort: Option<String>,
     ) -> Option<Effect> {
+        let DraftTarget {
+            workspace,
+            project_id,
+        } = target;
         if state.setup.is_none() {
             receipt.error = Some("This provider does not require setup".into());
             return None;
         }
-        let path = match std::fs::canonicalize(&workspace) {
+        let target = if let Some(project_id) = &project_id {
+            match state.projects.get(project_id) {
+                Some(project) => project.root.clone(),
+                None => {
+                    receipt.error = Some("Project not found".into());
+                    return None;
+                }
+            }
+        } else {
+            workspace
+        };
+        let path = match std::fs::canonicalize(&target) {
             Ok(path) if path.is_dir() => path,
             _ => {
-                receipt.error = Some("Choose an existing workspace directory".into());
+                let error = format!("Choose an existing workspace directory: {target}");
+                self.invalid_target(state, changes, target, project_id, error.clone());
+                receipt.error = Some(error);
                 return None;
             }
         };
         let mut setup = state.setup.clone().unwrap();
         let workspace = path.to_string_lossy().to_string();
+        setup.project_id = project_id;
         if workspace == setup.workspace
             && model.is_some()
             && !setup.checking
@@ -53,6 +75,27 @@ impl Engine {
             model,
             effort,
         })
+    }
+    fn invalid_target(
+        &self,
+        state: &mut State,
+        changes: &mut Vec<EntityUpdate>,
+        workspace: String,
+        project_id: Option<String>,
+        error: String,
+    ) {
+        state.setup_generation += 1;
+        if let Some(job) = state.setup_job.take() {
+            job.abort();
+        }
+        let mut setup = state.setup.clone().unwrap();
+        setup.workspace = workspace;
+        setup.project_id = project_id;
+        setup.checking = false;
+        setup.availability = None;
+        setup.selection = None;
+        setup.error = Some(error);
+        changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
     }
     pub(super) fn inspect(
         &self,

@@ -1,6 +1,8 @@
-import { Plus } from 'lucide-react'
+import { ChevronDown, ChevronRight, Ellipsis, Plus } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { SessionTitleEditor } from './session-title-editor'
 import { ProjectTile } from './project-tile'
 import type { ProjectView } from './session-list-view'
 
@@ -12,11 +14,7 @@ import type { ProjectView } from './session-list-view'
  */
 export function SessionSection({ label, count, children }: { label: string; count?: number; children: ReactNode }) {
   return (
-    <section
-      aria-label={label}
-      data-slot="session-section"
-      className="flex flex-col gap-0.5 not-first:mt-4"
-    >
+    <section aria-label={label} data-slot="session-section" className="flex flex-col gap-0.5 not-first:mt-4">
       <header className="flex h-7 items-center gap-2 px-2 text-2xs font-semibold tracking-wider text-sidebar-secondary-foreground uppercase">
         <span className="min-w-0 flex-1 truncate">{label}</span>
         {count !== undefined && <span className="tabular-nums">{count}</span>}
@@ -36,33 +34,94 @@ export function ProjectGroup({
   project,
   count,
   onNewSession,
-  children
+  children,
+  expanded = true,
+  onToggle,
+  renaming,
+  onRenameCommit,
+  onRenameCancel,
+  actions
 }: {
   project: ProjectView
   count: number
-  /** Shown on hover or focus: start a session in this project. */
   onNewSession?: () => void
   children: ReactNode
+  expanded?: boolean
+  onToggle?: () => void
+  renaming?: boolean
+  onRenameCommit?: (name: string) => void
+  onRenameCancel?: () => void
+  actions?: {
+    pinned: boolean
+    onRename: () => void
+    onPin: () => void
+    onMoveUp: () => void
+    onMoveDown: () => void
+    onRemove: () => void
+  }
 }) {
   return (
-    <section aria-label={project.name} data-slot="project-group" className="flex flex-col gap-0.5 not-first:mt-3">
-      <div className="group/project flex h-8 items-center gap-2 pr-1 pl-2 text-sidebar-foreground">
+    <section
+      aria-label={project.name}
+      data-slot="project-group"
+      data-project-id={project.id}
+      className="flex flex-col gap-0.5 not-first:mt-3"
+    >
+      <div className="group/project flex h-8 items-center gap-1 pr-1 pl-1 text-sidebar-foreground">
+        {onToggle ? (
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={`${expanded ? 'Collapse' : 'Expand'} ${project.name}`}
+            aria-expanded={expanded}
+            onClick={onToggle}
+          >
+            {expanded ? <ChevronDown /> : <ChevronRight />}
+          </Button>
+        ) : null}
         <ProjectTile project={project} />
-        <span className="min-w-0 flex-1 truncate text-row">{project.name}</span>
+        {renaming && onRenameCommit && onRenameCancel ? (
+          <SessionTitleEditor
+            title={project.name}
+            label="Project title"
+            onCommit={onRenameCommit}
+            onCancel={onRenameCancel}
+          />
+        ) : (
+          <span className="min-w-0 flex-1 truncate text-row">{project.name}</span>
+        )}
         {onNewSession ? (
           <Button
             variant="ghost"
             size="icon-xs"
             aria-label={`New session in ${project.name}`}
             onClick={onNewSession}
-            className="text-sidebar-secondary-foreground opacity-0 group-focus-within/project:opacity-100 can-hover:group-hover/project:opacity-100"
+            className="text-sidebar-secondary-foreground"
           >
             <Plus />
           </Button>
         ) : null}
+        {actions ? (
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon-xs" aria-label={`Project actions: ${project.name}`}>
+                <Ellipsis />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={actions.onRename}>Rename</DropdownMenuItem>
+              <DropdownMenuItem onSelect={actions.onPin}>{actions.pinned ? 'Unpin' : 'Pin'}</DropdownMenuItem>
+              <DropdownMenuItem onSelect={actions.onMoveUp}>Move up</DropdownMenuItem>
+              <DropdownMenuItem onSelect={actions.onMoveDown}>Move down</DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" onSelect={actions.onRemove}>
+                Remove…
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
         <span className="w-4 text-right text-xs text-sidebar-secondary-foreground tabular-nums">{count}</span>
       </div>
-      {children}
+      {expanded ? children : null}
     </section>
   )
 }

@@ -18,7 +18,8 @@ export function dispatch(command: Command) {
 export function connectEngine(
   onSnapshot: (snapshot: Snapshot) => void,
   onDetail: (detail: SessionDetail | undefined) => void,
-  onError: (message: string) => void
+  onError: (message: string) => void,
+  onSelectedRemoved: (id: string) => void = () => {}
 ) {
   let closed = false
   let generation = 0
@@ -45,7 +46,17 @@ export function connectEngine(
       pending = undefined
       for (const event of buffered) applyDetail(event)
     } catch (error) {
-      if (!closed && current === selectionGeneration) onError(String(error))
+      if (closed || current !== selectionGeneration) return
+      if (String(error) === 'Session not found') {
+        // A removal may have been recovered only by a snapshot while selection
+        // was in flight. The authoritative read must not leave a missing target.
+        selected = undefined
+        selectionGeneration++
+        pending = undefined
+        detailState.reset()
+        onDetail(undefined)
+        onSelectedRemoved(id)
+      } else onError(String(error))
     }
   }
   const connect = async () => {
@@ -61,7 +72,21 @@ export function connectEngine(
       }
       const update = event.update
       snapshot = { ...snapshot, sequence: event.sequence }
-      if (update.kind === 'sessionChanged') {
+      if (update.kind === 'projectChanged') {
+        snapshot.projects = [...snapshot.projects.filter((project) => project.id !== update.project.id), update.project]
+      } else if (update.kind === 'projectRemoved') {
+        snapshot.projects = snapshot.projects.filter((project) => project.id !== update.projectId)
+      } else if (update.kind === 'sessionRemoved') {
+        snapshot.sessions = snapshot.sessions.filter((session) => session.id !== update.sessionId)
+        if (selected === update.sessionId) {
+          selected = undefined
+          selectionGeneration++
+          pending = undefined
+          detailState.reset()
+          onDetail(undefined)
+        }
+        onSelectedRemoved(update.sessionId)
+      } else if (update.kind === 'sessionChanged') {
         const exists = snapshot.sessions.some((session) => session.id === update.session.id)
         snapshot.sessions = exists
           ? snapshot.sessions.map((session) => (session.id === update.session.id ? update.session : session))
@@ -70,6 +95,9 @@ export function connectEngine(
       else if (update.kind === 'storageChanged') snapshot.storage = update.storage
       else if (update.kind === 'runtimeRecoveryChanged') snapshot.runtimeRecoveryError = update.error
       if (
+        update.kind === 'projectChanged' ||
+        update.kind === 'projectRemoved' ||
+        update.kind === 'sessionRemoved' ||
         update.kind === 'sessionChanged' ||
         update.kind === 'draftChanged' ||
         update.kind === 'storageChanged' ||
@@ -90,11 +118,20 @@ export function connectEngine(
       if (!active()) return
       snapshot = initial
       onSnapshot(initial)
-      if (selected) void select(selected)
       for (const event of buffered) {
-        if (!active()) break
+        if (!active()) return
         apply(event)
       }
+      if (!active()) return
+      if (selected && !snapshot.sessions.some((session) => session.id === selected)) {
+        const removed = selected
+        selected = undefined
+        selectionGeneration++
+        pending = undefined
+        detailState.reset()
+        onDetail(undefined)
+        onSelectedRemoved(removed)
+      } else if (selected) void select(selected)
     } catch (error) {
       if (active()) onError(String(error))
     }

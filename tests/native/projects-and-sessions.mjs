@@ -1,0 +1,558 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename as renameFile, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
+import { randomUUID } from 'node:crypto'
+import { CodexApp, until } from './codex-app.mjs'
+import { inspect } from './durable-history.mjs'
+
+const dbPath = (app) => join(app.dataDir, 'history.sqlite3')
+const sessions = (app) => inspect(app).history.sessions
+function projects(app) {
+  const db = new DatabaseSync(dbPath(app), { readOnly: true })
+  try {
+    return db
+      .prepare('SELECT payload FROM projects ORDER BY position')
+      .all()
+      .map((row) => JSON.parse(row.payload))
+  } finally {
+    db.close()
+  }
+}
+async function saved(app, name) {
+  const value = { ...inspect(app), projects: projects(app), traffic: await app.records() }
+  await writeFile(join(app.output, `${name}.json`), JSON.stringify(value, null, 2))
+  return value
+}
+async function files(path, prefix = '') {
+  const entries = await readdir(join(path, prefix), { withFileTypes: true })
+  const values = []
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    const relative = join(prefix, entry.name)
+    if (entry.isDirectory()) values.push(...(await files(path, relative)))
+    else if (entry.isFile()) values.push([relative, (await readFile(join(path, relative))).toString('base64')])
+  }
+  return values
+}
+async function folder() {
+  const path = await realpath(await mkdtemp(join(tmpdir(), 'sphyrna-project-')))
+  await writeFile(join(path, 'fixture.txt'), 'SPHYRNA fixture 42\n')
+  return path
+}
+// Manual mode asks a human operator to interact with the actual NSOpenPanel.
+// Without it the real bridge exercises connected logic but cannot establish UI acceptance.
+async function add(app, path) {
+  if (process.env.SPHYRNA_MANUAL_PICKER !== '1') {
+    const receipt = await dispatch(app, { kind: 'addProject', commandId: randomUUID(), folder: path })
+    assert.equal(receipt.accepted, true)
+    return until(() => projects(app).find((p) => p.root === path), 'Project added')
+  }
+  const requestPath = process.env.SPHYRNA_PICKER_REQUEST
+  const responsePath = process.env.SPHYRNA_PICKER_RESPONSE
+  const bundlePath = process.env.SPHYRNA_PICKER_BUNDLE
+  if (!requestPath || !responsePath || !bundlePath) throw new Error('Manual picker staging paths are missing')
+  await app.browser.$('button=New session').click()
+  await app.browser.$('button[aria-label="Project"]').click()
+  await app.browser.$('[role="option"]*=Add project').click()
+  const request = { requestId: randomUUID(), case: app.id, folder: path, bundlePath, status: 'pending' }
+  const temporary = `${requestPath}.${request.requestId}.tmp`
+  await writeFile(temporary, JSON.stringify(request, null, 2))
+  await renameFile(temporary, requestPath)
+  const evidence = join(app.output, `picker-${request.requestId}.json`)
+  await writeFile(evidence, JSON.stringify({ request }, null, 2))
+  const response = await until(
+    async () => {
+      try {
+        const value = JSON.parse(await readFile(responsePath, 'utf8'))
+        return value.requestId === request.requestId && value.status === 'applied' ? value : undefined
+      } catch (error) {
+        if (error.code === 'ENOENT' || error instanceof SyntaxError) return undefined
+        throw error
+      }
+    },
+    `manual native folder selection ${request.requestId}`,
+    180000
+  )
+  const project = await until(() => projects(app).find((p) => p.root === path), 'Project persisted after picker', 15000)
+  await until(
+    async () => (await app.browser.$('button[aria-label="Project"]').getText()).includes(project.name),
+    'chosen Project selected',
+    45000
+  )
+  app.result.pickerRequests ??= []
+  app.result.pickerRequests.push({ request, response, projectId: project.id })
+  await writeFile(evidence, JSON.stringify({ request, response, projectId: project.id }, null, 2))
+  return project
+}
+async function chooseMenu(app, label) {
+  await app.browser.$('[role="menu"][data-state="open"]').waitForDisplayed()
+  if (label === 'Rename') {
+    // The driver focuses clicked nodes after their handler; that would blur a
+    // newly opened editor. Use the menu's existing keyboard activation instead.
+    await app.browser.keys('Home')
+    await until(
+      () =>
+        app.browser.execute(
+          () =>
+            document.activeElement?.getAttribute('role') === 'menuitem' &&
+            document.activeElement.textContent?.trim() === 'Rename'
+        ),
+      'Rename focused'
+    )
+    await app.browser.keys('Enter')
+  } else {
+    await app.browser.$(`//*[@role="menuitem" and normalize-space(.)="${label}"]`).click()
+  }
+  await until(async () => !(await app.browser.$('[role="menu"]').isExisting()), 'menu closed')
+}
+async function projectAction(app, project, action) {
+  await app.browser.$(`[data-project-id="${project.id}"] button[aria-label="Project actions: ${project.name}"]`).click()
+  await app.browser.keys('ArrowDown')
+  await chooseMenu(app, action)
+}
+async function sessionAction(app, id, title, action) {
+  await app.browser.$(`[data-session-row-id="${id}"] button[aria-label="Session actions: ${title}"]`).click()
+  await app.browser.keys('ArrowDown')
+  await chooseMenu(app, action)
+}
+async function rename(app, selector, value) {
+  const input = app.browser.$(selector)
+  await input.waitForDisplayed()
+  await input.setValue(value)
+  await app.browser.keys('Enter')
+}
+async function setupTarget(app) {
+  await app.browser.$('button=Check Codex').click()
+  await until(
+    async () => !(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly')),
+    'target ready',
+    45000
+  )
+}
+async function create(app, text) {
+  await setupTarget(app)
+  await app.send(text)
+  const id = (await app.identity()).session
+  await app.gate('continue')
+  await app.terminal('completed')
+  return id
+}
+async function draftProject(app, p) {
+  await app.browser.$(`button[aria-label="New session in ${p.name}"]`).click()
+  await until(
+    async () =>
+      !(await app.browser.$('[data-session-id]').isExisting()) &&
+      (await app.browser.$('button[aria-label="Project"]').getText()).includes(p.name),
+    'Project draft visible'
+  )
+}
+async function follow(app, text, count) {
+  const input = app.browser.$('textarea[aria-label="Message"]')
+  await until(async () => !(await input.getProperty('readOnly')), 'follow-up ready')
+  await input.setValue(text)
+  await app.browser.$('button[aria-label="Send"]').click()
+  await until(async () => (await app.browser.$$('[data-turn-status]')).length === count, `${count} Turns`)
+  await until(
+    async () =>
+      (await app.browser.$$('[data-turn-status]'))
+        .at(-1)
+        .getAttribute('data-turn-status')
+        .then((s) => s === 'completed'),
+    'follow-up completed'
+  )
+}
+async function detail(app, id, expected) {
+  await app.selectSession(id)
+  assert.deepEqual(
+    (await app.identity()).items,
+    expected.items.map((item) => item.id)
+  )
+  for (const item of expected.items.filter((item) => item.kind === 'assistantMessage' && item.text))
+    assert.ok((await app.text()).includes(item.text))
+}
+async function dispatch(app, command) {
+  return (
+    await app.browser.execute(
+      async (value) => [await window.__TAURI_INTERNALS__.invoke('dispatch', { command: value })],
+      command
+    )
+  )[0]
+}
+
+export async function runProjectsAcceptance({ service, binary, run, only }) {
+  await mkdir(run, { recursive: true })
+  const results = []
+  const scenario = async (id, body, prepare) => {
+    if (only && only !== id && !(only === 'PJMigration' && id.startsWith('PJMigration-'))) return
+    const app = new CodexApp(service, binary, run, id, 'ordinary')
+    try {
+      await prepare?.(app)
+      await app.run(body)
+    } finally {
+      if (app.result.status === 'passed' && app.result.inputLimit) {
+        app.result.status = 'unverified'
+        await writeFile(join(app.output, 'result.json'), JSON.stringify(app.result, null, 2))
+      }
+      results.push(app.result)
+      await writeFile(join(run, 'results.json'), JSON.stringify(results, null, 2))
+    }
+  }
+  const seed = async (app, conflict) => {
+    await mkdir(app.dataDir, { recursive: true })
+    const db = new DatabaseSync(dbPath(app))
+    try {
+      db.exec('PRAGMA foreign_keys=OFF')
+      db.exec(await readFile('tests/fixtures/projects-and-sessions/mixed-v3.sql', 'utf8'))
+      assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), [])
+      db.exec('PRAGMA foreign_keys=ON')
+      if (conflict) db.exec('CREATE TABLE projects (conflicting_column TEXT)')
+    } finally {
+      db.close()
+    }
+    app.before = inspect(app)
+    app.beforeBytes = await readFile(dbPath(app))
+  }
+  await scenario(
+    'PJMigration-success',
+    async (app) => {
+      const after = await saved(app, 'migrated')
+      assert.equal(after.schema, 4)
+      assert.deepEqual(after.projects, [])
+      // Mounting the screen now records its explicit new-draft selection.
+      const oldReceiptIds = new Set(app.before.receipts.map((row) => row.command_id))
+      assert.deepEqual(
+        after.receipts.filter((row) => oldReceiptIds.has(row.command_id)),
+        app.before.receipts
+      )
+      const addedReceipts = after.receipts.filter((row) => !oldReceiptIds.has(row.command_id))
+      assert.equal(addedReceipts.length, 1)
+      assert.deepEqual(JSON.parse(addedReceipts[0].payload), {
+        projectId: null,
+        commandId: addedReceipts[0].command_id,
+        accepted: true,
+        sessionId: null,
+        turnId: null,
+        error: null
+      })
+      assert.equal(after.history.sessions.length, 2)
+      for (const old of app.before.history.sessions) {
+        const actual = after.history.sessions.find((s) => s.id === old.id)
+        assert.deepEqual(
+          { ...actual, projectId: undefined, pinned: undefined, unread: undefined },
+          { ...old, projectId: undefined, pinned: undefined, unread: undefined }
+        )
+        assert.equal(actual.projectId ?? null, null)
+        assert.equal(actual.pinned ?? false, false)
+        assert.equal(actual.unread ?? false, false)
+        await detail(app, old.id, old)
+      }
+      assert.deepEqual(await app.records(), [])
+      app.result.assertions.push(
+        'Genuine v3 continuable and non-continuable histories and receipts migrate without creating Projects or contacting the provider'
+      )
+    },
+    (app) => seed(app, false)
+  )
+  await scenario(
+    'PJMigration-rollback',
+    async (app) => {
+      await app.browser.$('[data-slot="storage-error"]').waitForDisplayed()
+      assert.deepEqual(await readFile(dbPath(app)), app.beforeBytes)
+      assert.deepEqual(await app.records(), [])
+      app.result.assertions.push(
+        'Conflicting projects table causes migration failure with the original database bytes intact'
+      )
+    },
+    (app) => seed(app, true)
+  )
+  await scenario('PJ1', async (app) => {
+    const a = await add(app, await folder())
+    const b = await add(app, await folder())
+    assert.equal((await add(app, a.root)).id, a.id)
+    assert.equal(projects(app).length, 2)
+    await until(async () => (await app.browser.$$('[data-project-id]')).length === 2, 'both Project groups visible')
+    await projectAction(app, a, 'Rename')
+    await rename(app, 'input[aria-label="Project title"]', 'Renamed project')
+    a.name = 'Renamed project'
+    await projectAction(app, b, 'Move up')
+    await until(() => projects(app)[0]?.id === b.id, 'manual Project order changed')
+    await projectAction(app, b, 'Pin')
+    await until(() => projects(app).find((p) => p.id === b.id)?.pinned, 'Project pinned')
+    const before = await saved(app, 'before-relaunch')
+    const visible = await app.browser.$$('[data-project-id]').map((e) => e.getAttribute('data-project-id'))
+    assert.deepEqual(visible, [b.id, a.id])
+    await app.close()
+    await app.open()
+    assert.deepEqual(await app.browser.$$('[data-project-id]').map((e) => e.getAttribute('data-project-id')), visible)
+    assert.deepEqual(projects(app), before.projects)
+    assert.deepEqual(await app.records(), before.traffic)
+    app.result.assertions.push('Rename, pin, move, duplicate root and Project order survive relaunch')
+    if (process.env.SPHYRNA_MANUAL_PICKER !== '1') app.result.inputLimit = 'Native folder chooser was not exercised'
+  })
+  await scenario('PJ2', async (app) => {
+    const a = await add(app, await folder())
+    const b = await add(app, await folder())
+    await draftProject(app, a)
+    const first = await create(app, 'First Project Session')
+    await draftProject(app, b)
+    const second = await create(app, 'Second Project Session')
+    await app.newSession()
+    app.workspace = await folder()
+    await app.setup()
+    await app.send('Folder Session')
+    const third = (await app.identity()).session
+    await app.terminal('completed')
+    const before = await saved(app, 'before-relaunch')
+    assert.equal(before.history.sessions.find((s) => s.id === first).projectId, a.id)
+    assert.equal(before.history.sessions.find((s) => s.id === second).projectId, b.id)
+    assert.equal(before.history.sessions.find((s) => s.id === third).projectId, null)
+    assert.equal((await app.browser.$$(`[data-project-id="${a.id}"] [data-session-row-id]`)).length, 1)
+    assert.equal((await app.browser.$$(`[data-project-id="${b.id}"] [data-session-row-id]`)).length, 1)
+    for (const project of [a, b])
+      assert.equal(await app.browser.$(`[data-project-id="${project.id}"] .tabular-nums`).getText(), '1')
+    const placement = await app.browser.execute((id) => {
+      const groups = [...document.querySelectorAll('[data-project-id]')]
+      const row = document.querySelector(`[data-session-row-id="${id}"]`)
+      return groups.every((group) => Boolean(group.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING))
+    }, third)
+    assert.equal(placement, true)
+    await app.close()
+    await app.open()
+    for (const session of before.history.sessions) await detail(app, session.id, session)
+    assert.deepEqual(await app.records(), before.traffic)
+    app.result.assertions.push('Three target histories restore under their Projects or plain folder')
+    if (process.env.SPHYRNA_MANUAL_PICKER !== '1') app.result.inputLimit = 'Native folder chooser was not exercised'
+  })
+  await scenario('PJ3', async (app) => {
+    await app.setup()
+    await app.send('First Session')
+    const first = (await app.identity()).session
+    await app.gate('continue')
+    await app.terminal('completed')
+    await app.newSession()
+    app.workspace = await folder()
+    await app.setup()
+    // Gate settlement while another Session is selected.
+    await rm(join(app.control, 'continue'))
+    await app.send('Second Session')
+    const second = (await app.identity()).session
+    await app.partial()
+    await app.selectSession(first)
+    await app.gate('continue')
+    await until(() => sessions(app).find((s) => s.id === second)?.unread, 'unselected settlement marks unread')
+    await app.selectSession(second)
+    await until(() => !sessions(app).find((s) => s.id === second)?.unread, 'selection clears unread')
+    await app.selectSession(first)
+    const composer = app.browser.$('textarea[aria-label="Message"]')
+    await composer.setValue('Must not send during selection')
+    const beforeSelection = sessions(app).map((session) => [session.id, session.turns.map((turn) => turn.id)])
+    const beforeTraffic = await app.records()
+    // Tauri defines invoke as non-writable. Delay only the actual custom-protocol
+    // fetch for this selection, forwarding its unmodified request and response.
+    const installed = await app.browser.execute(() => {
+      const original = window.fetch
+      const target = window.__TAURI_INTERNALS__.convertFileSrc('dispatch', 'ipc')
+      let release
+      const gate = new Promise((resolve) => {
+        release = resolve
+      })
+      const state = { held: false, release, original }
+      window.__selectionAcceptance = state
+      const wrapper = async function (...args) {
+        let command
+        try {
+          command = JSON.parse(args[1]?.body ?? '{}').command
+        } catch {
+          /* not JSON IPC */
+        }
+        if (String(args[0]) === target && command?.kind === 'selectSession') {
+          state.held = true
+          await gate
+        }
+        return original.apply(this, args)
+      }
+      window.fetch = wrapper
+      return window.fetch === wrapper
+    })
+    assert.equal(installed, true, 'Selection transport gate installed')
+    try {
+      await app.browser.$(`[data-session-row-id="${second}"] [role="button"]`).click()
+      await until(() => app.browser.execute(() => window.__selectionAcceptance.held), 'selection dispatch held')
+      assert.equal((await app.identity()).session, first, 'old Session remains rendered while selection is pending')
+      assert.equal(
+        await app.browser.$('button[aria-label="Send"]').isEnabled(),
+        false,
+        'Send is disabled during pending selection'
+      )
+      assert.deepEqual(
+        sessions(app).map((session) => [session.id, session.turns.map((turn) => turn.id)]),
+        beforeSelection
+      )
+      assert.deepEqual(await app.records(), beforeTraffic)
+      await app.capture('selection-pending')
+    } finally {
+      await app.browser.execute(() => {
+        const state = window.__selectionAcceptance
+        if (state) {
+          window.fetch = state.original
+          state.release()
+          delete window.__selectionAcceptance
+        }
+      })
+    }
+    await until(async () => (await app.identity()).session === second, 'new Session selected after release')
+    assert.deepEqual(
+      sessions(app).map((session) => [session.id, session.turns.map((turn) => turn.id)]),
+      beforeSelection
+    )
+    assert.deepEqual(await app.records(), beforeTraffic)
+    const traffic = await app.records()
+    await app.browser.$('button[aria-label="Hide sidebar"]').click()
+    await app.browser.$('button[aria-label="More actions"]').click()
+    await app.browser.keys('ArrowDown')
+    await chooseMenu(app, 'Rename')
+    const editor = app.browser.$('input[aria-label="Session title"]')
+    await editor.waitForDisplayed()
+    assert.equal(
+      await app.browser.execute(() => document.activeElement?.getAttribute('aria-label') === 'Session title'),
+      true
+    )
+    await rename(app, 'input[aria-label="Session title"]', 'Renamed Session')
+    await sessionAction(app, second, 'Renamed Session', 'Pin')
+    await until(() => sessions(app).find((s) => s.id === second)?.pinned, 'Session pinned')
+    await sessionAction(app, second, 'Renamed Session', 'Unpin')
+    await sessionAction(app, second, 'Renamed Session', 'Mark as unread')
+    await until(() => sessions(app).find((s) => s.id === second)?.unread, 'manual unread')
+    await sessionAction(app, second, 'Renamed Session', 'Mark as read')
+    await until(() => !sessions(app).find((s) => s.id === second)?.unread, 'manual read')
+    assert.deepEqual(await app.records(), traffic)
+    await saved(app, 'organized')
+    app.result.assertions.push(
+      'Pending selection disables Send without a new Turn or provider traffic; titlebar rename reveals and focuses its editor; unread and pin controls work'
+    )
+  })
+  await scenario('PJ4', async (app) => {
+    await app.setup()
+    await app.send('Promote first')
+    const first = (await app.identity()).session
+    await app.gate('continue')
+    await app.terminal('completed')
+    await app.newSession()
+    await app.setup()
+    await app.send('Promote second')
+    const second = (await app.identity()).session
+    await app.terminal('completed')
+    const before = await saved(app, 'before-promotion')
+    await sessionAction(app, second, 'Promote second', 'Make this folder a project')
+    const root = await realpath(app.workspace)
+    const project = await until(() => projects(app).find((p) => p.root === root), 'folder promoted')
+    const after = await saved(app, 'after-promotion')
+    for (const id of [first, second]) {
+      const old = before.history.sessions.find((s) => s.id === id)
+      const next = after.history.sessions.find((s) => s.id === id)
+      assert.deepEqual({ ...next, projectId: null }, old)
+      assert.equal(next.projectId, project.id)
+    }
+    assert.deepEqual(after.traffic, before.traffic)
+    await app.selectSession(first)
+    await follow(app, 'Continue after promotion', 2)
+    assert.equal(
+      sessions(app).find((s) => s.id === first).providerConversationReference,
+      before.history.sessions.find((s) => s.id === first).providerConversationReference
+    )
+    app.result.assertions.push(
+      'Promotion attaches both folder Sessions without changing histories or provider traffic; a subsequent Turn continues the original conversation'
+    )
+  })
+  await scenario('PJ5', async (app) => {
+    const path = await folder()
+    const project = await add(app, path)
+    await draftProject(app, project)
+    await setupTarget(app)
+    await rm(join(app.control, 'continue'), { force: true })
+    await app.send('Active Session')
+    const active = (await app.identity()).session
+    await app.partial()
+    const rejected = await dispatch(app, { kind: 'deleteSession', commandId: randomUUID(), sessionId: active })
+    assert.equal(rejected.accepted, false)
+    await app.gate('continue')
+    await app.terminal('completed')
+    await draftProject(app, project)
+    const survivor = await create(app, 'Surviving Session')
+    const before = await saved(app, 'before-deletion')
+    const workspaceFiles = await files(path)
+    await sessionAction(app, active, 'Active Session', 'Delete…')
+    await app.browser.$('[role="dialog"]').$('button=Delete').click()
+    await until(() => !sessions(app).some((s) => s.id === active), 'Session removed')
+    await projectAction(app, project, 'Remove…')
+    await app.browser.$('[role="dialog"]').$('button=Remove').click()
+    await until(() => !projects(app).some((p) => p.id === project.id), 'Project removed')
+    const after = await saved(app, 'after-deletion')
+    const old = before.history.sessions.find((s) => s.id === survivor)
+    assert.deepEqual(
+      after.history.sessions.find((s) => s.id === survivor),
+      { ...old, projectId: null }
+    )
+    assert.deepEqual(await files(path), workspaceFiles)
+    assert.deepEqual(after.traffic, before.traffic)
+    await app.close()
+    await app.open()
+    assert.ok(!sessions(app).some((s) => s.id === active))
+    await detail(app, survivor, old)
+    assert.deepEqual(await app.records(), before.traffic)
+    app.result.assertions.push(
+      'Active deletion is refused; confirmed deletion and removal preserve workspace and surviving history without provider traffic'
+    )
+    if (process.env.SPHYRNA_MANUAL_PICKER !== '1') app.result.inputLimit = 'Native folder chooser was not exercised'
+  })
+  await scenario('PJ6', async (app) => {
+    const missingPath = await folder()
+    const missing = await add(app, missingPath)
+    const other = await add(app, await folder())
+    await draftProject(app, missing)
+    const id = await create(app, 'History in missing folder')
+    const original = sessions(app).find((s) => s.id === id)
+    await rm(missingPath, { recursive: true })
+    await app.selectSession(id)
+    assert.ok((await app.text()).includes('Codex peer finished.'))
+    const traffic = await app.records()
+    await app.browser.$('textarea[aria-label="Message"]').setValue('Refuse missing folder follow-up')
+    await app.browser.$('button[aria-label="Send"]').click()
+    await until(
+      async () =>
+        (await app.browser.$$('[role="alert"]').map((e) => e.getText())).some((text) => text.includes(missingPath)),
+      'missing folder follow-up error'
+    )
+    assert.equal(sessions(app).find((s) => s.id === id).turns.length, original.turns.length)
+    await draftProject(app, missing)
+    assert.equal(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
+    assert.equal(await app.browser.$('button[aria-label="Send"]').isEnabled(), false)
+    assert.equal(
+      (await dispatch(app, { kind: 'startSession', commandId: randomUUID(), text: 'Refuse new Session' })).accepted,
+      false
+    )
+    await until(
+      async () =>
+        (await app.browser.$$('[role="alert"]').map((e) => e.getText())).some((text) => text.includes(missingPath)),
+      'missing folder new Session error'
+    )
+    assert.deepEqual(await app.records(), traffic)
+    await draftProject(app, other)
+    await create(app, 'Other Project works')
+    await saved(app, 'other-project-completed')
+    app.result.assertions.push(
+      'Missing Project history remains readable; new and continued work are refused with the folder named while another Project works'
+    )
+    if (process.env.SPHYRNA_MANUAL_PICKER !== '1') app.result.inputLimit = 'Native folder chooser was not exercised'
+  })
+  assert.ok(results.length, `No Projects case selected: ${only}`)
+  const limited = results.filter((r) => r.inputLimit)
+  if (limited.length) {
+    for (const result of limited) result.status = 'unverified'
+    await writeFile(join(run, 'results.json'), JSON.stringify(results, null, 2))
+    const error = new Error(`Native folder chooser was not exercised in ${limited.map((r) => r.id).join(', ')}`)
+    error.code = 'NATIVE_INPUT_UNVERIFIED'
+    throw error
+  }
+}

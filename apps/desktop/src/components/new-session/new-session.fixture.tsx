@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 import { defineFixture } from '@/fixtures/define-fixture'
+import { ProjectPicker } from './project-picker'
+import { projectList } from './new-session-samples'
 import { NewSessionDemo } from './new-session-demo'
 import { gitProject, plainFolder } from './new-session-samples'
 
@@ -51,7 +53,28 @@ export const workspacePickerOpen = defineFixture({
 export const baseBranchSubmenuOpen = defineFixture({
   render: () => (
     <Frame>
-      <NewSessionDemo location={gitProject} open="base-branch" workspace={{ kind: 'new-worktree', baseBranch: 'develop' }} />
+      <NewSessionDemo
+        location={gitProject}
+        open="base-branch"
+        workspace={{ kind: 'new-worktree', baseBranch: 'develop' }}
+      />
+    </Frame>
+  )
+})
+
+export const recentFoldersPicker = defineFixture({
+  render: () => (
+    <Frame>
+      <ProjectPicker
+        projects={projectList}
+        location={plainFolder}
+        recentFolders={['/Users/example/work/notes', '/Users/example/work/sandbox']}
+        onRecentFolder={() => {}}
+        onProjectChange={() => {}}
+        onChooseFolder={() => {}}
+        onAddProject={() => {}}
+        defaultOpen
+      />
     </Frame>
   )
 })

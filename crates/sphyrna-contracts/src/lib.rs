@@ -72,6 +72,12 @@ pub struct Item {
 #[serde(rename_all = "camelCase")]
 pub struct Session {
     #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub unread: bool,
+    #[serde(default)]
     pub provider_instance: String,
     #[serde(default)]
     pub provider_conversation_reference: Option<String>,
@@ -91,6 +97,12 @@ pub struct Session {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSummary {
+    #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub unread: bool,
     pub id: String,
     pub title: String,
     pub workspace: String,
@@ -110,6 +122,9 @@ impl Session {
     pub fn summary(&self) -> SessionSummary {
         let turn = self.turns.last().expect("Session has a Turn");
         SessionSummary {
+            project_id: self.project_id.clone(),
+            pinned: self.pinned,
+            unread: self.unread,
             id: self.id.clone(),
             title: self.title.clone(),
             workspace: self.workspace.clone(),
@@ -134,6 +149,16 @@ impl Session {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    pub root: String,
+    pub pinned: bool,
+    pub position: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct SessionDetail {
     pub sequence: u32,
     pub session: Session,
@@ -149,6 +174,7 @@ pub struct StorageState {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pub projects: Vec<Project>,
     pub runtime_recovery_error: Option<String>,
     pub storage: Option<StorageState>,
     // u32 is represented exactly by both JSON and JavaScript. No u64/bigint seam.
@@ -171,6 +197,15 @@ pub struct EngineEvent {
     rename_all_fields = "camelCase"
 )]
 pub enum EntityUpdate {
+    ProjectChanged {
+        project: Project,
+    },
+    ProjectRemoved {
+        project_id: String,
+    },
+    SessionRemoved {
+        session_id: String,
+    },
     SessionChanged {
         session: SessionSummary,
     },
@@ -231,6 +266,58 @@ pub enum Command {
         workspace: String,
         model: Option<String>,
         effort: Option<String>,
+        #[serde(default)]
+        project_id: Option<String>,
+    },
+    AddProject {
+        command_id: String,
+        folder: String,
+    },
+    RenameProject {
+        command_id: String,
+        project_id: String,
+        name: String,
+    },
+    PinProject {
+        command_id: String,
+        project_id: String,
+        pinned: bool,
+    },
+    MoveProject {
+        command_id: String,
+        project_id: String,
+        position: u32,
+    },
+    RemoveProject {
+        command_id: String,
+        project_id: String,
+    },
+    RenameSession {
+        command_id: String,
+        session_id: String,
+        title: String,
+    },
+    PinSession {
+        command_id: String,
+        session_id: String,
+        pinned: bool,
+    },
+    MarkSession {
+        command_id: String,
+        session_id: String,
+        unread: bool,
+    },
+    DeleteSession {
+        command_id: String,
+        session_id: String,
+    },
+    PromoteFolder {
+        command_id: String,
+        folder: String,
+    },
+    SelectSession {
+        command_id: String,
+        session_id: Option<String>,
     },
     AnswerRequest {
         command_id: String,
@@ -263,6 +350,17 @@ impl Command {
     pub fn id(&self) -> &str {
         match self {
             Self::Configure { command_id, .. }
+            | Self::AddProject { command_id, .. }
+            | Self::RenameProject { command_id, .. }
+            | Self::PinProject { command_id, .. }
+            | Self::MoveProject { command_id, .. }
+            | Self::RemoveProject { command_id, .. }
+            | Self::RenameSession { command_id, .. }
+            | Self::PinSession { command_id, .. }
+            | Self::MarkSession { command_id, .. }
+            | Self::DeleteSession { command_id, .. }
+            | Self::PromoteFolder { command_id, .. }
+            | Self::SelectSession { command_id, .. }
             | Self::AnswerRequest { command_id, .. }
             | Self::SendMessage { command_id, .. }
             | Self::AcknowledgeVersion { command_id, .. }
@@ -275,6 +373,8 @@ impl Command {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandReceipt {
+    #[serde(default)]
+    pub project_id: Option<String>,
     pub command_id: String,
     pub accepted: bool,
     pub session_id: Option<String>,
@@ -304,6 +404,7 @@ pub struct ProviderAvailability {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SetupState {
+    pub project_id: Option<String>,
     pub untested_version: Option<String>,
     pub acknowledged_version: Option<String>,
     pub workspace: String,
@@ -401,6 +502,7 @@ pub fn typescript() -> String {
         ItemKind::decl(&config),
         Item::decl(&config),
         Session::decl(&config),
+        Project::decl(&config),
         Snapshot::decl(&config),
         EngineEvent::decl(&config),
         ConnectionEvent::decl(&config),

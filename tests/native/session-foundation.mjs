@@ -89,8 +89,23 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
         }
         const old = app.old.projection.sessions[0]
         const migrated = await save(app, 'migrated')
-        assert.equal(migrated.schema, 3)
-        assert.deepEqual(migrated.receipts, app.old.receipts)
+        assert.equal(migrated.schema, 4)
+        // Mounting the screen now records its explicit new-draft selection.
+        const oldReceiptIds = new Set(app.old.receipts.map((row) => row.command_id))
+        assert.deepEqual(
+          migrated.receipts.filter((row) => oldReceiptIds.has(row.command_id)),
+          app.old.receipts
+        )
+        const addedReceipts = migrated.receipts.filter((row) => !oldReceiptIds.has(row.command_id))
+        assert.equal(addedReceipts.length, 1)
+        assert.deepEqual(JSON.parse(addedReceipts[0].payload), {
+          projectId: null,
+          commandId: addedReceipts[0].command_id,
+          accepted: true,
+          sessionId: null,
+          turnId: null,
+          error: null
+        })
         const actual = migrated.history.sessions[0]
         assert.equal(actual.id, old.id)
         assert.equal(actual.turns[0].id, old.turns[0].id)
@@ -277,6 +292,7 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
         recovered.history.sessions.find((s) => s.id === completed.id),
         completed
       )
+      assert.equal(recovered.history.sessions.find((s) => s.id === active).unread, true)
       assert.equal(recovered.history.sessions.find((s) => s.id === active).turns[0].status, 'interrupted')
       assert.equal(recovered.history.sessions.find((s) => s.id === active).requests[0].status, 'expired')
       assert.equal(before.history.sessions.find((s) => s.id === active).turns[0].status, 'working')
@@ -288,7 +304,11 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
       await checkDetail(app, completed)
       await app.close()
       await app.open()
-      assert.deepEqual((await save(app, 'second-relaunch')).history.sessions, recovered.history.sessions)
+      // Viewing the recovered Session explicitly clears its new unread state.
+      assert.deepEqual(
+        (await save(app, 'second-relaunch')).history.sessions,
+        recovered.history.sessions.map((session) => (session.id === active ? { ...session, unread: false } : session))
+      )
       await checkDetail(app, completed)
       await checkDetail(
         app,

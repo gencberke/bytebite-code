@@ -193,6 +193,7 @@ fn loss_after_confirmation_before_store_keeps_session_read_only() {
         let saved = &snapshot.sessions[0];
         assert!(saved.provider_conversation_reference.is_none());
         assert_eq!(saved.turns[0].status, TurnStatus::Interrupted);
+        assert!(saved.unread, "recovered unselected Session must be unread");
         assert!(!send(&restored, "retry", &saved.id).accepted);
         assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
         restored.shutdown().await;
@@ -266,6 +267,7 @@ async fn stale_turn_version_does_not_replace_newer_setup() {
     let engine = Engine::new(workspace.path().into(), provider.clone());
     let configure = |id: &str| {
         engine.dispatch(Command::Configure {
+            project_id: None,
             command_id: id.into(),
             workspace: workspace.path().to_string_lossy().into(),
             model: None,
@@ -297,9 +299,25 @@ async fn stale_turn_version_does_not_replace_newer_setup() {
     provider.release.notify_one();
     settled(&engine, &session).await;
     let setup = engine.snapshot().setup.unwrap();
-    assert_eq!(setup.availability.unwrap().version, "B");
+    assert_eq!(setup.availability.as_ref().unwrap().version, "B");
     assert!(setup.selection.is_some());
     assert_eq!(setup.untested_version, None);
+    let before = setup.clone();
+    let generation = engine.0.state.lock().unwrap().setup_generation;
+    let rejected = engine.dispatch(Command::Configure {
+        command_id: "missing-project".into(),
+        workspace: workspace.path().to_string_lossy().into(),
+        project_id: Some("missing".into()),
+        model: None,
+        effort: None,
+    });
+    assert!(!rejected.accepted);
+    assert_eq!(
+        engine.snapshot().setup.unwrap(),
+        before,
+        "missing Project must not change the existing draft"
+    );
+    assert_eq!(engine.0.state.lock().unwrap().setup_generation, generation);
     assert!(
         engine.detail(&session).unwrap().session.turns[0]
             .error

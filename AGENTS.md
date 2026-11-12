@@ -7,9 +7,9 @@ This file is the entry point for every agent, in every harness and with every mo
 ## Current state
 
 - **Docs:** product, glossary, architecture, decisions, roadmap, triaged T3 Code inventory, design style guide.
-- **UI:** the composite/fixture library plus a native Tauri screen with real Session list/selection, reusable new-session setup, streamed work and live approvals. Follow-up remains 1b; broader surfaces remain fixtures.
-- **Engine:** a Tokio engine with single-owner SQLite schema v3 entity/runtime rows, atomic v1/v2 migration, indexed multi-Session state and fragment updates. Codex continuation uses durable native references, a fresh runtime per Turn and application-owned recovery; Claude remains later work. Acceptance status is in `docs/session-continuation-brief.md`.
-- **Active package:** 1b accepted after strict review and all deterministic/live gates; Group 2 is ready from `docs/projects-and-sessions-brief.md`. `docs/status.md` records ownership and the overnight authorization. Full physical hover/keyboard verification remains open; Claude and packaging investigations have not been started.
+- **UI:** the composite/fixture library plus a native Tauri screen with Project grouping, Session operations, reusable Project/folder targets, streamed work and live approvals. Group 2 is a reviewed candidate with native picker acceptance still open; broader surfaces remain fixtures.
+- **Engine:** a Tokio engine with single-owner SQLite schema v4 Project/Session/runtime rows, atomic legacy migration, indexed multi-Session state and fragment updates. Accepted Codex continuation uses durable native references, a fresh runtime per Turn and application-owned recovery; Claude remains later work.
+- **Active package:** Group 2 is checkpointed with acceptance blocked on real folder-picker input; see `docs/projects-and-sessions-brief.md`. Packages 1a and 1b are accepted. `docs/status.md` records the handoff. Full physical hover/keyboard verification remains open; Claude and packaging investigations have not been started.
 
 `docs/status.md` has the current focus of each track. Read it before starting.
 
@@ -33,8 +33,8 @@ This file is the entry point for every agent, in every harness and with every mo
 | How the engine is shaped and why           | `docs/architecture.md`            |
 | Why something was decided                  | `docs/decisions.md`               |
 | Exact behavior of a domain                 | `docs/specs/`                     |
-| Last bounded implementation package        | `docs/ui-focus-brief.md`          |
-| Next implementation packages               | `docs/session-foundation-brief.md`, `docs/session-continuation-brief.md` |
+| Current implementation checkpoint          | `docs/projects-and-sessions-brief.md` |
+| Accepted foundation and continuation        | `docs/session-foundation-brief.md`, `docs/session-continuation-brief.md` |
 | Document-only investigations for M1        | `docs/m1-investigations.md`       |
 | Independent review findings (2026-11-12)   | `docs/independent-review-2026-11-12.md` |
 | Test priorities and acceptance evidence    | `docs/testing.md`                 |
@@ -67,8 +67,8 @@ Run from the repo root (Node/pnpm, Rust with rustfmt/clippy, Xcode and an intera
 | Command | Does |
 | --- | --- |
 | `pnpm install` | Install the workspace dependencies using the root lockfile. |
-| `pnpm check` | Aggregate: format, Rust/UI lint, normal-host compile, generated contracts, engine integration + serialization test, UI typecheck/build and deterministic native A1–A6, C1–C6, H1–H5, N1–N5 and T1–T8. Never runs live model calls. Fails on unavailable native prerequisites. |
-| `pnpm test:native` | Build the acceptance-only Tauri binary/bundled frontend and run A1–A6, C1–C6, H1–H5, N1–N5 and T1–T8 in its real WKWebView. Artifacts under `artifacts/native/`. |
+| `pnpm check` | Aggregate: format, Rust/UI lint, normal-host compile, generated contracts, engine integration + serialization test, UI typecheck/build and deterministic native A1–A6, C1–C6, H1–H5, N1–N5, T1–T8 and PJ1–PJ6 plus migration/rollback. Never runs live model calls. Fails on unavailable native prerequisites. |
+| `pnpm test:native` | Build the acceptance-only Tauri binary/bundled frontend and run A1–A6, C1–C6, H1–H5, N1–N5, T1–T8 and PJ1–PJ6 plus migration/rollback in its real WKWebView. PJ chooser-dependent cases require real native input; see `docs/testing.md`. Artifacts under `artifacts/native/`. |
 | `pnpm test:engine` | Build external peers/launcher; run fake lifecycle and Codex ordering/overlapping-discovery regressions, macOS detached-work behavior and the contract wire test through staged same-byte executables. |
 | `pnpm test:codex:native` | Build/run C1–C6 through the production Codex adapter and scripted external peer. |
 | `pnpm test:codex:live` | Explicit bounded L1–L4 with installed Codex and existing sign-in. `--built` reuses the deterministic acceptance build. |

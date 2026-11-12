@@ -1,7 +1,7 @@
 //! One SQLite owner; current entity rows and command receipts commit together.
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
-use sphyrna_contracts::{CommandReceipt, EntityUpdate, Item, Session, SessionSummary};
+use sphyrna_contracts::{CommandReceipt, EntityUpdate, Item, Project, Session, SessionSummary};
 use std::{
     collections::HashMap,
     fs::{File, OpenOptions},
@@ -47,6 +47,7 @@ CREATE TABLE requests (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES 
 CREATE INDEX requests_session ON requests(session_id);";
 
 const RUNTIME_SCHEMA: &str = "CREATE TABLE owned_runtimes (id TEXT PRIMARY KEY, token TEXT NOT NULL); PRAGMA user_version=3;";
+const PROJECT_SCHEMA: &str = "CREATE TABLE projects (id TEXT PRIMARY KEY, root TEXT NOT NULL UNIQUE, position INTEGER NOT NULL, payload TEXT NOT NULL); PRAGMA user_version=4;";
 
 impl HistoryStore {
     pub fn memory() -> Result<Self, String> {
@@ -82,9 +83,9 @@ impl HistoryStore {
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .map_err(|e| e.to_string())?;
-        if version > 3 {
+        if version > 4 {
             return Err(format!(
-                "History schema {version} is newer than supported schema 3"
+                "History schema {version} is newer than supported schema 4"
             ));
         }
         if version == 0 {
@@ -160,10 +161,19 @@ impl HistoryStore {
             }
             tx.execute_batch(RUNTIME_SCHEMA)
                 .map_err(|e| e.to_string())?;
+            tx.execute_batch(PROJECT_SCHEMA)
+                .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 2 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
             tx.execute_batch(RUNTIME_SCHEMA)
+                .map_err(|e| e.to_string())?;
+            tx.execute_batch(PROJECT_SCHEMA)
+                .map_err(|e| e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())?;
+        } else if version == 3 {
+            let tx = connection.transaction().map_err(|e| e.to_string())?;
+            tx.execute_batch(PROJECT_SCHEMA)
                 .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
         }
@@ -206,6 +216,9 @@ impl HistoryStore {
                 Some(&summary.id),
             )?;
             sessions.push(Session {
+                project_id: summary.project_id,
+                pinned: summary.pinned,
+                unread: summary.unread,
                 id: summary.id,
                 title: summary.title,
                 workspace: summary.workspace,
@@ -255,6 +268,13 @@ impl HistoryStore {
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())
     }
+    pub fn projects(&self) -> Result<Vec<Project>, String> {
+        read_rows(
+            &self.connection,
+            "SELECT payload FROM projects ORDER BY position,id",
+            None,
+        )
+    }
     pub fn store_runtime(&mut self, id: &str, token: &str) -> Result<(), String> {
         self.connection.execute("INSERT INTO owned_runtimes VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET token=excluded.token", params![id, token]).map(|_| ()).map_err(|e| e.to_string())
     }
@@ -270,6 +290,15 @@ fn json(value: &impl Serialize) -> Result<String, String> {
 }
 fn write_update(tx: &Transaction<'_>, update: &EntityUpdate) -> Result<(), String> {
     let result = match update {
+        EntityUpdate::ProjectChanged { project } => tx.execute("INSERT INTO projects VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET root=excluded.root,position=excluded.position,payload=excluded.payload", params![project.id, project.root, project.position, json(project)?]),
+        EntityUpdate::ProjectRemoved { project_id } => tx.execute("DELETE FROM projects WHERE id=?1", [project_id]),
+        EntityUpdate::SessionRemoved { session_id } => {
+            tx.execute("DELETE FROM requests WHERE session_id=?1", [session_id]).map_err(|e| e.to_string())?;
+            tx.execute("DELETE FROM items WHERE session_id=?1", [session_id]).map_err(|e| e.to_string())?;
+            tx.execute("DELETE FROM turns WHERE session_id=?1", [session_id]).map_err(|e| e.to_string())?;
+            tx.execute("DELETE FROM receipts WHERE json_extract(payload,'$.sessionId')=?1", [session_id]).map_err(|e| e.to_string())?;
+            tx.execute("DELETE FROM sessions WHERE id=?1", [session_id])
+        },
         EntityUpdate::SessionChanged { session } => tx.execute("INSERT INTO sessions VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![session.id, json(session)?]),
         EntityUpdate::TurnChanged { session_id, turn } => tx.execute("INSERT INTO turns VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![turn.id, session_id, turn.position, json(turn)?]),
         EntityUpdate::ItemChanged { session_id, item } => tx.execute("INSERT INTO items VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![item.id, session_id, item.turn_id, item.position, json(&saved_item(item))?]),
@@ -410,6 +439,77 @@ mod tests {
     const COMPLETED: &str =
         include_str!("../../../tests/fixtures/session-foundation/completed-v1.sql");
     const PENDING: &str = include_str!("../../../tests/fixtures/session-foundation/pending-v1.sql");
+    const MIXED_V3: &str =
+        include_str!("../../../tests/fixtures/projects-and-sessions/mixed-v3.sql");
+    fn raw_payloads(db: &Connection, table: &str) -> Vec<String> {
+        db.prepare(&format!("SELECT payload FROM {table} ORDER BY payload"))
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    #[test]
+    fn real_v3_migrates_without_rewriting_history_and_rolls_back_on_failure() {
+        for fail in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("history.sqlite3");
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+            db.execute_batch(MIXED_V3).unwrap();
+            let sessions =
+                read_rows::<SessionSummary>(&db, "SELECT payload FROM sessions ORDER BY id", None)
+                    .unwrap();
+            assert!(
+                sessions
+                    .iter()
+                    .any(|s| s.provider_conversation_reference.is_some())
+            );
+            assert!(
+                sessions
+                    .iter()
+                    .any(|s| s.provider_conversation_reference.is_none())
+            );
+            let receipts = read_receipts(&db).unwrap();
+            let tables = ["sessions", "turns", "items", "requests", "receipts"];
+            let payloads: Vec<_> = tables
+                .iter()
+                .map(|table| raw_payloads(&db, table))
+                .collect();
+            if fail {
+                db.execute_batch("CREATE TABLE projects (fault TEXT)")
+                    .unwrap();
+            }
+            drop(db);
+            let before = std::fs::read(&path).unwrap();
+            if fail {
+                assert!(HistoryStore::open(dir.path()).is_err());
+                assert_eq!(std::fs::read(&path).unwrap(), before);
+            } else {
+                let store = HistoryStore::open(dir.path()).unwrap();
+                let (history, migrated_receipts) = store.load().unwrap();
+                for (table, before) in tables.iter().zip(payloads) {
+                    assert_eq!(raw_payloads(&store.connection, table), before);
+                }
+                assert_eq!(migrated_receipts, receipts);
+                assert_eq!(history.sessions.len(), sessions.len());
+                for original in sessions {
+                    let saved = history
+                        .sessions
+                        .iter()
+                        .find(|s| s.id == original.id)
+                        .unwrap();
+                    assert_eq!(
+                        saved.provider_conversation_reference,
+                        original.provider_conversation_reference
+                    );
+                    assert!(saved.project_id.is_none() && !saved.pinned && !saved.unread);
+                }
+                assert!(store.projects().unwrap().is_empty());
+            }
+        }
+    }
     #[test]
     fn genuine_v1_migration_preserves_history_receipts_and_rolls_back_midway() {
         for fixture in [COMPLETED, PENDING] {
@@ -429,7 +529,7 @@ mod tests {
                 .connection
                 .pragma_query_value(None, "user_version", |r| r.get(0))
                 .unwrap();
-            assert_eq!(version, 3);
+            assert_eq!(version, 4);
             for table in ["projection", "events", "effects"] {
                 assert!(
                     store
@@ -442,7 +542,7 @@ mod tests {
             // A v2 store has the same entity tables, but no runtime table or
             // continuation reason. Preserve its data while adding schema v3.
             let db = Connection::open(&path).unwrap();
-            db.execute_batch("DROP TABLE owned_runtimes; PRAGMA user_version=2; UPDATE sessions SET payload=json_remove(payload,'$.continuationUnavailableReason');").unwrap();
+            db.execute_batch("DROP TABLE projects; DROP TABLE owned_runtimes; PRAGMA user_version=2; UPDATE sessions SET payload=json_remove(payload,'$.continuationUnavailableReason');").unwrap();
             drop(db);
             let migrated = HistoryStore::open(dir.path()).unwrap();
             let (v3, v3_receipts) = migrated.load().unwrap();

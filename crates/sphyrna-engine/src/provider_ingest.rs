@@ -203,6 +203,9 @@ impl Engine {
                     request,
                 });
                 summary.pending_requests += 1;
+                if state.selected_session.as_deref() != Some(session_id) {
+                    summary.unread = true;
+                }
             }
             ProviderEvent::ResponseSubmitted { reference }
             | ProviderEvent::RequestResolved { reference } => {
@@ -246,6 +249,9 @@ impl Engine {
                 };
                 turn.settled_at_ms = Some(now());
                 summary.latest_turn_status = turn.status;
+                if state.selected_session.as_deref() != Some(session_id) {
+                    summary.unread = true;
+                }
                 changes.push(EntityUpdate::TurnChanged {
                     session_id: session_id.into(),
                     turn,

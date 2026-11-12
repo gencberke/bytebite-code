@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { cn } from '@/lib/class-names'
 import type { SessionRowView } from './session-list-view'
 import { SessionMetaLine } from './session-meta-line'
@@ -21,6 +22,7 @@ type SessionRowProps = {
   onRenameCommit?: (title: string) => void
   onRenameCancel?: () => void
   onToggleChildren?: () => void
+  actions?: ReactNode
 }
 
 /** Two-line session row of the project view: title, state and time; then branch, children, model. */
@@ -34,7 +36,8 @@ export function SessionRow({
   renaming,
   onRenameCommit,
   onRenameCancel,
-  onToggleChildren
+  onToggleChildren,
+  actions
 }: SessionRowProps) {
   return (
     <SessionSurface
@@ -53,6 +56,11 @@ export function SessionRow({
         )}
         <SessionStateIcon state={session.state} />
         <span className="shrink-0 text-xs text-sidebar-secondary-foreground tabular-nums">{session.timeLabel}</span>
+        {actions ? (
+          <div onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+            {actions}
+          </div>
+        ) : null}
       </div>
       <SessionMetaLine session={session} childrenExpanded={childrenExpanded} onToggleChildren={onToggleChildren} />
     </SessionSurface>

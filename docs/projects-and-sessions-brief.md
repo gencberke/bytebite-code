@@ -1,6 +1,6 @@
 # Projects and Sessions implementation brief
 
-Status: agreed after strict review under the owner's conditional overnight authorization (2026-11-13). Implementation remains gated on acceptance of package 1b.
+Status: agreed after strict review under the owner's conditional overnight authorization (2026-11-13). Implementation candidate delivered from accepted 1b; package acceptance remains blocked on native folder-picker input.
 Scope: roadmap Group 2; `specs/projects-and-sessions.md` is agreed. The owner's
 conditional overnight authorization permits this brief to become agreed after a
 faithful strict review; that review found no scope or decision blocker. Implementation starts only after 1b is accepted; use its
@@ -158,3 +158,102 @@ worktrees, search, tags, generated titles, Git branch rows, provider instance
 choice, Project scripts/defaults/icons, Claude and packaging. Physical input and
 owner visual-inspection debt already recorded for the UI remain separate unless
 the affected Group 2 flow requires their evidence.
+
+## Implementation record (2026-11-13)
+
+Implementation starts from accepted 1b `7143eda`. The connected ownership
+exception is recorded in `status.md`; engine/contracts, UI and native harness
+work are bounded separately, with combined checks owned by the main agent.
+The v3 fixture is a genuine logical dump of native N2 on the accepted 1b binary,
+containing old non-continuable and new continuable history; provenance is committed
+with the fixture. No history payload was reconstructed.
+
+The initial bare-executable Computer Use probe could not access the host.
+A bounded follow-up reused the exact existing acceptance Info.plist and app
+identity with hard links to the same tested binaries in a temporary stage. Real
+NSOpenPanel selection then reached ready setup. No signing, installation, new app
+identity or OS permission change was made; this is test setup, not the separate
+packaging investigation. Probe records are in `artifacts/projects-and-sessions/`.
+The actual Group 2 manual-picker run then failed twice in Computer Use app
+selection with ScreenCaptureKit `SCStreamErrorDomain -3811`. No folder was selected
+and no applied acknowledgement was sent. Its exact staged host and runner were
+stopped and the temporary stage cleaned. The independent 1b probe is not Group 2
+acceptance. `artifacts/projects-and-sessions/picker-input-blocked.json` records
+the failure. Chooser-dependent cases remain unverified and the aggregate fails
+rather than claiming a substituted UI pass. No further blocked capture probes
+or OS permission changes were attempted.
+
+### Review corrections and regression evidence
+
+Strict review found and corrected pending-selection send routing, a stale draft
+target acknowledgement, titlebar rename with a hidden sidebar, selection/removal
+and resync races, recovery unread, missing-Project refusal, and deletion during
+incomplete runtime cleanup. No new product decision was needed. The engine
+corrections have failing-before/passing-after logs under
+`artifacts/projects-and-sessions/engine/`; the final strict re-review found no
+residual correctness finding.
+
+PJ3's native controlled SelectSession delay failed with the visible pending gate
+removed: `artifacts/native/2026-11-12T23-16-13.326Z/` asserts Send was enabled.
+An earlier attempted invoke wrapper could not intercept Tauri's non-writable
+property and timed out; it is harness-failure evidence only. The working check
+delays the actual IPC fetch, forwards original arguments, restores fetch and
+releases the call in finally. No receipt or store state is mocked. PJ1 also fails
+on the exact accepted 1b binary lacking Project commands:
+`artifacts/native/2026-11-12T23-13-22.232Z/`.
+
+The first combined run (`artifacts/check/2026-11-12T23-32-06.009Z/`) reached
+N5 and exposed an obsolete assertion: viewing a recovered Session now clears
+its unread state. The correction explicitly asserts unread after recovery and
+compares the entire second-relaunch history with only that Session's unread
+field changed to false. All other payloads and provider-traffic equality remain
+exact. Strict review confirmed the expectation; this was not a product-code fix.
+
+Eight changed-composite fixture images were inspected in light/dark with reduced
+motion: Project controls/counts, recent-folder picker, focused inline rename and
+permanent-delete confirmation. Settled captures and observations are in
+`artifacts/projects-and-sessions/visual-settled/results.json`. Original `visual/`
+captures included portal entry animation and remain preserved. These are bounded
+appearance checks, not native-input acceptance; the picker uses its existing
+scroll viewport and lower entries are outside the initial captured viewport.
+
+### Final checkpoint and remaining gate
+
+The final `pnpm check` is **not passed**: it exited 1 solely because the native
+runner correctly reports four chooser-dependent cases as unverified. Evidence:
+`artifacts/check/2026-11-12T23-36-08.973Z/`. Format, Rust/UI lint, ordinary-host
+compile, generated contracts, engine integration, wire serialization, detail
+cost and acceptance UI typecheck/build all passed. The native run is
+`artifacts/native/2026-11-12T23-36-53.324Z/`: 45 passed variants and four unverified,
+with no final failed scenario assertion. All 41 prior A/C/H/N/T variants passed.
+The same-byte staged host SHA-256 is
+`a52a9588cadcc2d07c3c99717defd1c3ef177567adb5d8ba5281c4c1066c47d9`;
+`staging.json` identifies the external peers too. Temporary stages were removed.
+
+| Group 2 case | Final result | Observed evidence under the native run's `projects/` |
+| --- | --- | --- |
+| PJMigration-success | passed | Genuine v3 history/IDs/receipts/provider references preserved; no inferred Project. |
+| PJMigration-rollback | passed | Forced migration failure leaves original store bytes/schema unchanged. |
+| PJ1 | unverified | Connected Project add/dedup/rename/pin/order/relaunch assertions passed; actual folder input missing. |
+| PJ2 | unverified | Project/plain-folder starts, groups/counts and restored histories passed; actual folder input missing. |
+| PJ3 | passed | Rename/pin/unpin/unread/selection, pending-selection Send guard and no organization provider traffic. |
+| PJ4 | passed | All matching folder Sessions promoted with history/IDs preserved; scripted continuation resumes original reference. |
+| PJ5 | unverified | Active deletion refused, inactive delete/removal and preserved files/history/provider traffic verified; actual folder input missing. |
+| PJ6 | unverified | Missing-folder history readable and new/follow-up work refused; other Project still works; actual folder input missing. |
+
+Each case directory contains its result, store snapshots, traffic and visible
+evidence. Headless tests cover all new command retries, concurrent pin/move,
+atomic promotion failure, migration, selection/unread ordering and the strict
+review corrections. The final product/harness strict re-review and N5 assertion
+review found no residual correctness issue. No Group 2 live model calls were
+made; the overnight total remains nineteen gpt-6-luna / medium Turns, all in
+1a/1b. Group 2 does not invalidate or replace their accepted checkpoint evidence.
+
+The code and docs are locally checkpointed, but the spec remains `agreed`, not
+`implemented`. No new product decision is requested. To finish acceptance, use
+`SPHYRNA_MANUAL_PICKER=1 pnpm test:native --projects` with functioning actual native
+input, follow the request/response protocol in `testing.md`, then run the required
+combined check with that input available. Do not turn the existing partial
+results into passes or repeat blocked capture loops. Older physical UI debt
+remains separate. Groups 3–8 have no agreed specs or satisfied prerequisites; no
+later package, Claude/packaging investigation, push, tag or PR was started.
