@@ -1,12 +1,12 @@
 # Session continuation
 
-Status: draft (owner answered the open questions on 2026-11-13; becomes agreed when the brief's investigation settles the points marked **(verify)**)
+Status: agreed (2026-11-13, under the owner's conditional overnight authorization; protocol findings are consistent with the accepted decisions)
 Source: D-24, D-26, D-28, D-29; inventory O1, O3, O6, O9, O10 (recovery only),
 O18, P1, P7 and S4; `session-foundation.md`, which this builds on. The installed
 `codex-cli 0.167.0` stable schema (generated 2026-11-12) has `thread/resume`,
-`thread/read`, `thread/fork`, `turn/steer` and `thread/revert`. Its runtime
-behavior is not yet recorded; the points marked **(verify)** are settled by the
-investigation in `../session-continuation-brief.md` before this spec is agreed.
+`thread/read`, `thread/fork`, `turn/steer` and `thread/revert`. Observed runtime behavior and limits are recorded in
+`../reference/codex-continuation-findings.md`. Explicit resume parameters and
+effective-policy verification remain required; resume itself can start MCP servers.
 
 ## Purpose
 
@@ -70,7 +70,7 @@ ownership token, and a way to end a runtime from its token alone.
 3. A message is accepted once: a repeated command id returns its receipt and starts nothing, also across restart.
 4. Nothing is replayed. Resuming does not re-run earlier work, re-open or re-answer earlier Requests, or duplicate earlier Items in Sphyrna's history.
 5. At most one runtime works on a conversation. A runtime left by a lost application run is ended by the application before another can start for any Session of this store; runtimes that belong to another store or another application are never touched.
-6. A session-scoped approval is described by what it really lasts for **(verify)**. The label never promises a longer grant than the provider gives.
+6. A session-scoped approval is labelled "Allow for this Turn". The observed file grant did not survive a new runtime/resume; the label never promises persistence across Turns. Other approval kinds remain provider-native, with the same conservative lifetime label.
 7. An untested version is never used silently and never shown as verified. The acknowledgement does not outlive the application run.
 8. Non-blocking unsupported activity and oversized output never fail a Turn; a blocking unsupported request always does.
 9. All durability, ordering, isolation and ownership invariants of `session-foundation.md` and `durable-history.md` hold for every Turn.
@@ -78,7 +78,7 @@ ownership token, and a way to end a runtime from its token alone.
 ## Failure modes
 
 - **Loss between provider confirmation and the stored reference:** the Session is recovered without a reference and is not continuable. The provider's orphaned conversation is left alone.
-- **Loss during a follow-up:** the Turn is interrupted on recovery; the leftover runtime is ended at launch; the Session stays continuable. What the provider recorded for the cut-off turn is the provider's own state **(verify that resume works after it)**.
+- **Loss during a follow-up:** the Turn is interrupted on recovery; the leftover runtime is ended at launch; the Session stays continuable. What the provider recorded for the cut-off turn is the provider's own state. The installed 0.167.0 resumed the interrupted Turn and completed a subsequent Turn in the direct protocol probe; application-owned cleanup is separately required by LT2.
 - **Reaping fails:** work is refused with the reason and history stays readable; the record is kept for the next attempt.
 - **Provider history and Sphyrna history differ:** a Turn that failed before reaching the provider exists only in Sphyrna. That is stated in the failed Turn's message, not hidden.
 
@@ -126,6 +126,4 @@ None for the owner. Answers of 2026-11-13, already applied above:
 4. An untested-version acknowledgement lasts for the application run.
 5. Sessions created between the foundation and this package have no reference and stay read-only.
 
-Still open, for the investigation: every point marked **(verify)**. If an
-observation contradicts an answer above, report it to the owner instead of
-adapting the behavior.
+The Step 1 investigation settled the required points without a conflicting owner decision. Missing workspace is checked locally: the observed provider accepted a nonexistent cwd on resume. The available 0.166.0 initialization succeeded, but full continuation on that version remains unverified and requires the untested-version warning. Application acceptance is still required.

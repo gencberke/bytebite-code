@@ -1,8 +1,8 @@
 # Session continuation implementation brief
 
-Status: prepared 2026-11-13, not dispatched. Step 1 (investigation) may start
-once package 1a is accepted; implementation starts only when
-`specs/session-continuation.md` is `agreed`.
+Status: Step 1 completed 2026-11-13 with four model Turns. Protocol findings
+and spec clarification passed strict review; implementation is active. The owner
+authorized overnight progression when findings match accepted decisions.
 Scope: roadmap package 1b (D-26, D-28, D-29). Base: accepted package 1a.
 
 ## Goal
@@ -103,3 +103,21 @@ limit, D-28, D-29), `specs/durable-history.md` where recovery text changes,
 
 Queue and steer, model change inside a Session, automatic continuation, idle
 runtime reuse, provider questions, Projects, Claude, packaging.
+
+## Step 1 result
+
+See `reference/codex-continuation-findings.md` and
+`artifacts/session-continuation/protocol/`. Four Luna/medium Turns established
+durable start, fresh-process context, renewed file approval, and continuation
+after process loss. Missing history returned a specific error; missing cwd was
+accepted by Codex, confirming the local preflight requirement. MCP startup occurs
+on resume before work. The available older version initialized without a model
+call. No conflicting product decision was found. Product-level LT1/LT2 and runtime
+reaping are not yet verified. The owner explicitly superseded the per-slice stop
+and initial live-call budget for this overnight run; calls remain purposeful.
+
+Strict review found no agreement blocker. The wording about killed work was
+corrected to an active Turn (the evidence does not guarantee text had begun).
+Runtime ownership review requires a committed token before job registration and
+a committed coalition/boot identity before provider exec; cleanup failure retains
+the record. These are implementation checks, not new product decisions.
