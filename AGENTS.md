@@ -9,7 +9,7 @@ This file is the entry point for every agent, in every harness and with every mo
 - **Docs:** product, glossary, architecture, decisions, roadmap, triaged T3 Code inventory, design style guide.
 - **UI:** the existing composite/fixture library plus a native Tauri session screen. The bounded first-Codex screen uses generated contracts and the real engine for workspace/model setup, streamed work and live approvals; other surfaces remain fixtures.
 - **Engine:** a Tokio engine with single-owner SQLite history for one Session/first Turn, completed Item persistence and truthful restart recovery; generated contracts, installed Codex 0.167.0 adapter and scripted peers. Durable-history evidence/review state is in `docs/durable-history-brief.md`; broader sessions, resume and Claude remain later work.
-- **Active package:** existing UI hover/keyboard-focus verification under `docs/ui-focus-brief.md`, the owner-authorized overnight reserve. Durable history and H-R1 are accepted/checkpointed at `b9901fe`; full step 5 remains partial. Ownership is in `docs/status.md`.
+- **Active package:** none. The overnight run reached a reviewed checkpoint: Codex corrections and durable history accepted; palette focus-return fix accepted, full physical hover/keyboard verification still open. `docs/status.md` records the next planning boundary and `docs/overnight-2026-11-12.md` the final report.
 
 `docs/status.md` has the current focus of each track. Read it before starting.
 
@@ -33,7 +33,7 @@ This file is the entry point for every agent, in every harness and with every mo
 | How the engine is shaped and why           | `docs/architecture.md`            |
 | Why something was decided                  | `docs/decisions.md`               |
 | Exact behavior of a domain                 | `docs/specs/`                     |
-| Active implementation package              | `docs/ui-focus-brief.md`          |
+| Last bounded implementation package        | `docs/ui-focus-brief.md`          |
 | Test priorities and acceptance evidence    | `docs/testing.md`                 |
 | Which T3 Code capabilities are kept        | `docs/reference/t3code-inventory.md` |
 | How to use the T3 Code and Orca checkouts  | `docs/reference/README.md`        |

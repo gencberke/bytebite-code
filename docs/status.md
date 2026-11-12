@@ -8,25 +8,34 @@ Every session updates its track's row and adds a handoff entry before it ends. K
 
 | Track | Paths it owns | Now | Next | Open questions for the owner |
 | --- | --- | --- | --- | --- |
-| Engine | `crates/`, `apps/desktop/src-tauri/`, `docs/specs/` for engine domains, `docs/architecture.md` | Durable-history subset accepted after H-R1 correction: single-owner SQLite, completed Items, atomic command/effect boundary and truthful recovery. | No engine assignment. Provider resume/subsequent messages need the next product plan. | No new product decision; broader step 5 remains partial. |
-| UI | `apps/desktop/src/` except generated contract types, `docs/design/`, `docs/reference/orca-screens.md` | Restored-history, expired/uncertain receipts and storage-error presentation delivered and native-verified in the vertical slice. Earlier extra CUA capture remains unverified. | Verify/correct the bounded existing hover/focus debt under `ui-focus-brief.md`; broader U2 stays separate. | Sphyrna's own `/` commands; Keep computer awake needs a capability outside the inventory (`reference/orca-screens.md`, answer 15). |
+| Engine | `crates/`, `apps/desktop/src-tauri/`, `docs/specs/` for engine domains, `docs/architecture.md` | First Codex and durable-history subset accepted after independent corrections/review; H1–H6 verified. | Plan subsequent messages and native Codex resume with the owner; no implementation assigned. | Agree the next provider-history/resume boundary and treatment of existing first-slice history. |
+| UI | `apps/desktop/src/` except generated contract types, `docs/design/`, `docs/reference/orca-screens.md` | Palette focus-return fix and bounded fixture diagnostics accepted. Component observations passed; physical hover/Tab/context-menu acceptance remains unverified. | Establish a usable real native input surface, then finish the retained hover/focus debt; broader U2 remains separate. | Morning visual inspection; existing `/` commands and Keep awake decisions remain later. |
 
 Shared docs, edited by one session at a time: `AGENTS.md`, `docs/roadmap.md`, `docs/decisions.md`, `docs/glossary.md`, `docs/product.md`, `docs/status.md`, `docs/working-agreement.md`, `docs/testing.md`, `docs/walking-skeleton-brief.md`, `docs/first-codex-brief.md`, `docs/durable-history-brief.md`, `docs/ui-focus-brief.md`, `docs/workflows/`, `docs/reference/t3code-inventory.md`.
 
 ## Active package and coordination
 
-- **Package:** existing UI hover/keyboard-focus verification, the first overnight reserve package. Exact F1–F6 scope/acceptance is in `ui-focus-brief.md`; no new product/UI design decision.
-- **Ownership:** the same implementation chat owns the bounded existing composites, native fixture harness and directly relevant docs listed in the brief. Engine/provider/storage/contracts are frozen. Coordination owns scope/review and `overnight-2026-11-12.md`.
-- **Coordination:** source/runtime review before acceptance and local checkpoint. No provider calls, resume, second message, multi-Session work or broad U2 redesign.
+- **Package:** none active. Overnight source work is frozen and reviewed; no subsequent package is dispatched.
+- **Ownership:** implementation chat is idle. Coordination completed scope/review and final checkpoints. The normal track ownership above resumes for future assignments; no competing writer is active.
+- **Review boundary:** the UI correction is accepted, but full F1–F6 physical-input acceptance and owner visual inspection are open. Full step 5 also remains partial; resume/subsequent messages are not implemented.
 
 ## Repository
 
-- Reviewed baseline: `27b69fa` (`engine: checkpoint reviewed Codex desktop baseline`). It includes the existing foundation/UI plus accepted skeleton/Codex work. Accepted durable history is `b9901fe` on `codex/durable-history`, after plan `0089911`. The UI reserve continues on that branch with one implementation writer; no branch switch by coordination.
+- Reviewed baseline: `27b69fa` (`engine: checkpoint reviewed Codex desktop baseline`). It includes the existing foundation/UI plus accepted skeleton/Codex work. Accepted durable history is `b9901fe` on `codex/durable-history`, after plan `0089911`. The reviewed UI reserve checkpoint follows on that same branch. No push/PR was made.
 - The owner authorized local commits at meaningful reviewed package boundaries for the overnight run. Coordination owns staging/commits after source freeze; push/PR remain unauthorized. Keep the single implementation writer and recorded path ownership.
 
 ## Handoffs
 
 Newest first. Remove entries older than the last ten.
+
+- **2026-11-12, coordination (overnight safe stop).**
+  - Independently reviewed and accepted the bounded palette fix/fixture diagnostics; all 286 source hashes and final native build match. Root checks and 26 A/C/H regressions pass; 16 component variants pass separately from their explicitly unverified physical-input criteria.
+  - No further clear, low-risk implementation package remains: UI input needs a real native surface, and the next engine slice needs a resume discussion. No repeated blocked probes. Final outcomes, six Luna/medium Turns and cleanup are in `overnight-2026-11-12.md`.
+
+- **2026-11-12, implementation (UI reserve partially delivered).**
+  - Corrected reproduced palette opener-focus loss; native fixture component checks passed in 16 theme/motion variants, with 130 action-linked screenshots. Root check and all 26 A/C/H variants passed; no provider calls in this package.
+  - Physical hover/Tab/keyboard criteria remain unverified: the driver synthesizes DOM input, and one bounded Codex CUA attempt could not access the staged host. Exact evidence and residuals are in `ui-focus-brief.md`; backlog stays open.
+  - Sources frozen for coordination review; no implementation stage/commit/push/PR, next package or OS permission change.
 
 - **2026-11-12, coordination (durable history accepted).**
   - Inspected all 283 final source hashes, transaction/ownership/recovery paths and native/live evidence. Reproduced H-R1 in the actual app, then accepted its terminal-work correction after red/green native restart review. Final check and 26 A/C/H variants passed; H6 used two total Luna/medium Turns.
@@ -62,13 +71,3 @@ Newest first. Remove entries older than the last ten.
 - **2026-11-12, coordination (first Codex assignment authorized).**
   - Owner requested the prepared package in the existing implementation chat, retaining GPT-6.1 Sol / max. Temporary connected ownership is active; scope remains D-21 to D-23 and `first-codex-brief.md`.
   - Implementation must deliver C1–C6 and L1–L4 evidence before this coordination chat reviews it. No new chat, commit or subsequent slice is authorized.
-
-- **2026-11-11, coordination (first Codex package prepared).**
-  - Owner accepted workspace-write/on-request with no extra approval for normal project writes (D-23). `specs/first-codex-turn.md` fixes the bounded first-Turn/file/approval lifecycle.
-  - Prepared `first-codex-brief.md`, recorded versioned protocol findings and added separate deterministic/live acceptance policy. No provider code, real-provider calls or application tests ran during this docs-only preparation.
-  - Package is ready for assignment, not dispatched. Full live file-write/allow/deny/Stop evidence is required before closing step 4; persistence and other providers remain later work.
-
-- **2026-11-11, coordination (skeleton closed; Codex scope chosen).**
-  - Both correction findings closed. The original race now passes 3/3 independent attempts; native A1–A6 passed independently again. Evidence is in `walking-skeleton-brief.md`, coordination acceptance.
-  - Owner chose Codex app-server first and included file writing/approval flow (D-21, D-22). Exact permission and Request semantics still need agreement in the next spec.
-  - Step 3 is done, step 4 is planning. Implementation is idle; no further work, commit or provider call has been dispatched.

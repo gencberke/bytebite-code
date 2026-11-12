@@ -17,21 +17,29 @@ type Palette = 'neutral' | 'warm' | 'cool'
 
 const nextPalette: Record<Palette, Palette> = { neutral: 'warm', warm: 'cool', cool: 'neutral' }
 
-type GalleryLocation = { fileId: string | null; theme: Theme; motion: Motion; palette: Palette }
+type GalleryLocation = { fileId: string | null; stateId: string | null; theme: Theme; motion: Motion; palette: Palette }
 
 function readLocation(): GalleryLocation {
   const params = new URLSearchParams(window.location.search)
   return {
     fileId: params.get('file'),
+    stateId: params.get('state'),
     theme: params.get('theme') === 'dark' ? 'dark' : 'light',
-    motion: params.get('motion') === 'full' || params.get('motion') === 'reduced' ? (params.get('motion') as Motion) : 'system',
-    palette: params.get('palette') === 'warm' || params.get('palette') === 'cool' ? (params.get('palette') as Palette) : 'neutral'
+    motion:
+      params.get('motion') === 'full' || params.get('motion') === 'reduced'
+        ? (params.get('motion') as Motion)
+        : 'system',
+    palette:
+      params.get('palette') === 'warm' || params.get('palette') === 'cool'
+        ? (params.get('palette') as Palette)
+        : 'neutral'
   }
 }
 
-function writeLocation({ fileId, theme, motion, palette }: GalleryLocation) {
+function writeLocation({ fileId, stateId, theme, motion, palette }: GalleryLocation) {
   const params = new URLSearchParams()
   if (fileId) params.set('file', fileId)
+  if (stateId) params.set('state', stateId)
   params.set('theme', theme)
   if (motion !== 'system') params.set('motion', motion)
   if (palette !== 'neutral') params.set('palette', palette)
@@ -72,16 +80,13 @@ export function FixtureGallery() {
     selected
       .load()
       .then((module) => !cancelled && setLoad({ status: 'ready', module }))
-      .catch(
-        (error: unknown) =>
-          !cancelled && setLoad({ status: 'error', message: String(error) })
-      )
+      .catch((error: unknown) => !cancelled && setLoad({ status: 'error', message: String(error) }))
     return () => {
       cancelled = true
     }
   }, [selected])
 
-  const select = (fileId: string) => setLocation((current) => ({ ...current, fileId }))
+  const select = (fileId: string) => setLocation((current) => ({ ...current, fileId, stateId: null }))
   const toggleTheme = () =>
     setLocation((current) => ({
       ...current,
@@ -92,36 +97,34 @@ export function FixtureGallery() {
     <div className="flex h-dvh">
       <nav className="flex w-72 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
         <div className="flex h-9 items-center justify-between border-b border-sidebar-border px-3">
-          <span className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">
-            Fixtures
-          </span>
+          <span className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">Fixtures</span>
           <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={() => setLocation((current) => ({ ...current, motion: nextMotion[current.motion] }))}
-            aria-label="Switch motion"
-            className="text-muted-foreground"
-          >
-            Motion: {location.motion}
-          </Button>
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={() => setLocation((current) => ({ ...current, palette: nextPalette[current.palette] }))}
-            aria-label="Switch color theme"
-            className="text-muted-foreground"
-          >
-            {location.palette}
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            onClick={toggleTheme}
-            aria-label={location.theme === 'dark' ? 'Switch to light' : 'Switch to dark'}
-          >
-            {location.theme === 'dark' ? <Sun /> : <Moon />}
-          </Button>
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => setLocation((current) => ({ ...current, motion: nextMotion[current.motion] }))}
+              aria-label="Switch motion"
+              className="text-muted-foreground"
+            >
+              Motion: {location.motion}
+            </Button>
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => setLocation((current) => ({ ...current, palette: nextPalette[current.palette] }))}
+              aria-label="Switch color theme"
+              className="text-muted-foreground"
+            >
+              {location.palette}
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              onClick={toggleTheme}
+              aria-label={location.theme === 'dark' ? 'Switch to light' : 'Switch to dark'}
+            >
+              {location.theme === 'dark' ? <Sun /> : <Moon />}
+            </Button>
           </div>
         </div>
         <ul className="flex-1 overflow-y-auto p-1.5">
@@ -144,13 +147,21 @@ export function FixtureGallery() {
         </ul>
       </nav>
       <main className="flex-1 overflow-auto p-6" data-fixture-state={load.status}>
-        <FixtureFileView load={load} hasSelection={selected !== null} />
+        <FixtureFileView load={load} hasSelection={selected !== null} stateId={location.stateId} />
       </main>
     </div>
   )
 }
 
-function FixtureFileView({ load, hasSelection }: { load: LoadState; hasSelection: boolean }) {
+function FixtureFileView({
+  load,
+  hasSelection,
+  stateId
+}: {
+  load: LoadState
+  hasSelection: boolean
+  stateId: string | null
+}) {
   if (!hasSelection) {
     return <p className="text-sm text-muted-foreground">Select a fixture file.</p>
   }
@@ -161,19 +172,19 @@ function FixtureFileView({ load, hasSelection }: { load: LoadState; hasSelection
 
   return (
     <div className="flex flex-col gap-6">
-      {Object.entries(load.module).map(([name, fixture]) => (
-        <section key={name} className="flex flex-col gap-2">
-          <h2 className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">
-            {name}
-          </h2>
-          <div
-            className="inline-block self-start rounded-xl border bg-background p-4 text-foreground"
-            style={fixture.width ? { width: fixture.width } : undefined}
-          >
-            {fixture.render()}
-          </div>
-        </section>
-      ))}
+      {Object.entries(load.module)
+        .filter(([name]) => !stateId || name === stateId)
+        .map(([name, fixture]) => (
+          <section key={name} className="flex flex-col gap-2">
+            <h2 className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">{name}</h2>
+            <div
+              className="inline-block self-start rounded-xl border bg-background p-4 text-foreground"
+              style={fixture.width ? { width: fixture.width } : undefined}
+            >
+              {fixture.render()}
+            </div>
+          </section>
+        ))}
     </div>
   )
 }

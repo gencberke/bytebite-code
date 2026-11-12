@@ -1,3 +1,4 @@
+import { SessionInteractionDemo } from './session-interaction-demo'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { SidebarFrame } from '@/fixtures/sidebar-frame'
 import { SessionCard } from './session-card'
@@ -38,3 +39,5 @@ export const shortPreviewAndLongTitle = defineFixture({
     </SidebarFrame>
   )
 })
+
+export const keyboardAndPointer = defineFixture({ render: () => <SessionInteractionDemo variant="card" /> })

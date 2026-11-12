@@ -14,11 +14,13 @@ if (!process.argv.includes('--runner')) {
     JSON.stringify(
       {
         status: 'unverified',
-        suite: process.argv.includes('--live')
-          ? 'live-codex'
-          : process.argv.includes('--codex')
-            ? 'codex'
-            : 'deterministic'
+        suite: process.argv.includes('--ui-focus')
+          ? 'ui-focus'
+          : process.argv.includes('--live')
+            ? 'live-codex'
+            : process.argv.includes('--codex')
+              ? 'codex'
+              : 'deterministic'
       },
       null,
       2
@@ -45,7 +47,7 @@ if (!process.argv.includes('--runner')) {
     await mkdir(stagedRun)
     await writeFile(join(run, 'staging.json'), JSON.stringify(stage, null, 2))
     console.log(
-      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'A1–A6 and C1–C6'} in native WebKit`
+      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'A1–A6 and C1–C6'} in native WebKit`
     )
     result = spawnSync(
       process.execPath,
@@ -57,6 +59,7 @@ if (!process.argv.includes('--runner')) {
         join(stage.bin, 'sphyrna-desktop'),
         ...(process.argv.includes('--live') ? ['--live'] : process.argv.includes('--codex') ? ['--codex'] : []),
         ...(process.argv.includes('--history') ? ['--history'] : []),
+        ...(process.argv.includes('--ui-focus') ? ['--ui-focus'] : []),
         ...(process.argv.includes('--case') ? ['--case', process.argv[process.argv.indexOf('--case') + 1]] : [])
       ],
       {
@@ -80,7 +83,10 @@ if (!process.argv.includes('--runner')) {
       if (!failure && result?.status === 0) throw cleanupError
     }
   }
-  console.log(`Native acceptance ${result.status === 0 ? 'passed' : 'FAILED'}: ${run}`)
+  const recorded = JSON.parse(await readFile(join(run, 'results.json'), 'utf8'))
+  console.log(
+    `Native acceptance ${result.status === 0 ? 'passed' : recorded.status === 'unverified' ? 'UNVERIFIED' : 'FAILED'}: ${run}`
+  )
   process.exit(result.status ?? 1)
 }
 const run = process.argv[process.argv.indexOf('--runner') + 1]
@@ -104,7 +110,16 @@ await copyFile('apps/desktop/src-tauri/tauri.acceptance.conf.json', join(run, 't
 const service = await import('@wdio/tauri-service')
 const results = []
 try {
-  if (process.argv.includes('--history')) {
+  if (process.argv.includes('--ui-focus')) {
+    const { runUiFocusAcceptance } = await import('../tests/native/ui-focus.mjs')
+    await runUiFocusAcceptance({
+      service,
+      binary,
+      run: join(run, 'ui-focus'),
+      only: process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : undefined
+    })
+    results.push({ suite: 'ui-focus', status: 'passed', results: 'ui-focus/results.json' })
+  } else if (process.argv.includes('--history')) {
     const { runHistoryAcceptance } = await import('../tests/native/durable-history.mjs')
     const directory = join(run, 'history')
     await runHistoryAcceptance({
@@ -154,7 +169,16 @@ try {
   console.error(error)
   await writeFile(
     join(run, 'results.json'),
-    JSON.stringify({ status: 'failed', completed: results, error: String(error) }, null, 2)
+    JSON.stringify(
+      {
+        status: error.code === 'NATIVE_INPUT_UNVERIFIED' ? 'unverified' : 'failed',
+        completed: results,
+        error: String(error),
+        ...(process.argv.includes('--ui-focus') ? { cases: 'ui-focus/results.json' } : {})
+      },
+      null,
+      2
+    )
   )
   process.exitCode = 1
 }

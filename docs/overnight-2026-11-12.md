@@ -1,6 +1,7 @@
 # Overnight coordination — 2026-11-12
 
-Status: agreed by the owner on 2026-11-12. Finish/review R1–R4, then implement
+Status: closed at a safe reviewed boundary on 2026-11-12, approximately 06:00
+Europe/Istanbul, under the owner's early-stop allowance. Original scope: finish/review R1–R4, then implement
 the first durable-history slice after its spec/brief is concrete. Deadline 08:00
 Europe/Istanbul. Persist completed messages, not streaming fragments. Actual
 provider test Turns use GPT-6 Luna / medium without a numeric cap; avoid waste.
@@ -261,3 +262,48 @@ mid-package. No automatic next-slice dispatch after the agreed cutoff.
   verification and only demonstrated fixes under existing rules. Same chat/branch,
   no provider work or new design. Connected UI/harness/docs ownership released to
   implementation; coordinator keeps this plan and independent review.
+
+- **05:14 Istanbul, UI reserve prerequisite:** the installed native WebDriver's
+  special-key path dispatches untrusted KeyboardEvent objects without Tab default
+  focus movement; repeated Tab did not reach the palette opener. This is a runner
+  limit, not a proven component defect. Coordination allowed one bounded existing
+  Sphyrna Computer Use/AX attempt without new app identity or OS permission change.
+  No UserNotificationCenter control. If unavailable, true keyboard/hover criteria
+  remain unverified; synthetic Arrow/Esc observations are labelled component event
+  handling only. Do not expand into driver/host work or mark the debt closed.
+
+## Final outcome and morning boundary
+
+- First Codex R1–R4 accepted, with concurrent-discovery correction and generated
+  test staging. Baseline checkpoint `27b69fa`; exact review is linked from
+  `first-codex-brief.md`. The observed Documents-consent blocker no longer stalls
+  isolated test runs; normal protected-folder development permissions remain an
+  OS prerequisite and were not broadened.
+- Durable-history subset accepted at `b9901fe`, after coordination independently
+  reproduced and returned H-R1. Completed messages, truthful recovery, single-owner
+  SQLite and atomic command/effect boundaries are verified. Full step 5 is not done.
+- UI reserve: the bounded palette focus-return fix and diagnostic runner are
+  accepted; physical hover/Tab/context-menu verification is not. All 286 final
+  source hashes match. Root check/26 A/C/H regressions pass; 16 fixture component
+  variants pass while full-input results remain unverified with exit 1. Review:
+  `artifacts/review/ui-focus-coordination/review.md`. Owner visual inspection
+  remains open; screenshots are indexed at `artifacts/review/ui-focus/screenshots.html`.
+- Actual new native live calls from the agreed overnight start: **6 Turns**, all
+  `gpt-6-luna` / `medium`: correction L1–L4, initial H6 and one normalization-fix
+  H6 repeat. Source trace ledger: `artifacts/overnight-2026-11-12/live-turn-ledger.json`.
+  UI work used no provider/model calls.
+- No additional clear, low-risk implementation package is appropriate now. The
+  remaining UI criteria need a usable native input surface; the next engine
+  package is subsequent messages/native resume and needs a product/spec discussion.
+  No new provider, multi-Session flow, settings design, driver patch or permissions
+  change is inferred. The owner allowed stopping at this boundary; do not fill
+  the remaining time with repeated blocked probes or redundant tests.
+- All test apps/owned stages were cleaned. Coordination releases only its verified
+  temporary caffeinate process when closing; the release receipt is retained in
+  `artifacts/overnight-2026-11-12/`. Codex remains open; no permanent power/security
+  settings were changed. Local checkpoints only, no push or PR.
+
+Recommended next conversation: choose the subsequent-message/Codex-resume scope
+and provider-history behavior; separately resolve the native input prerequisite
+and inspect the saved UI evidence. No implementation is preauthorized by this
+recommendation.

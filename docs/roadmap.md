@@ -2,7 +2,7 @@
 
 Steps are done in order. Each has an output and a condition for being done. Update the status column in the same change that completes a step.
 
-**Now:** steps 3 and 4 and the first durable-history subset of step 5 are accepted after independent review and corrections. Completed messages and truthful recovery are implemented; provider resume/subsequent messages remain the next unscheduled product slice. The bounded UI hover/focus debt is the overnight reserve candidate; broader U2 remains open. See `status.md` for assignments.
+**Now:** steps 3 and 4 and the first durable-history subset of step 5 are accepted after independent review and corrections. Completed messages and truthful recovery are implemented; provider resume/subsequent messages remain the next unscheduled product slice. The overnight UI reserve corrected palette focus return and added honest fixture diagnostics; physical hover/keyboard acceptance remains open, as does broader U2. See `status.md` for assignments.
 
 The first release includes every capability marked Keep in the inventory and the Keep parts of Partial rows (D-13). Later rows and parts are not included; they are revisited after the first release. The first release is built in three milestones (D-16), listed at the end of this file.
 
@@ -69,8 +69,8 @@ Runs alongside the engine steps and is owned by the UI track in `status.md`. UI 
 | # | Stage | Status |
 | --- | --- | --- |
 | U1 | Screen map and component foundation | done (hover and focus check left as debt, `design/ui-backlog.md`) |
-| U2 | Shell and screens | partial: native skeleton screen only |
-| U3 | Engine wiring | partial: walking-skeleton flow only |
+| U2 | Shell and screens | partial: native first-Turn setup/history; broader surfaces remain fixtures |
+| U3 | Engine wiring | partial: first Codex Turn and durable-history subset |
 
 - **U1. Screen map and component foundation.** Output: `reference/orca-screens.md`, and composites with fixtures for the M1 surfaces (session list, session view, timeline Items, Requests, turn changes, composer). Done when every M1 surface in `orca-screens.md` has a composite whose fixtures pass the `ui-composite.md` checks, and the remaining work is in `design/ui-backlog.md`.
 - **U2. Shell and screens.** Starts when step 3 creates the Tauri shell. Output: `apps/desktop/src/screens/` laying out the composites in the shell; the WebKit check from the backlog. Done when the app opens the session view in Tauri on fixture data.

@@ -81,6 +81,7 @@ Run from the repository root:
 | `pnpm test:codex:live` | Explicit L1–L4 against installed Codex and existing sign-in; bounded model calls in disposable folders. `--built` reuses the acceptance binary for a matched deterministic/live delivery. |
 | `pnpm test:native --history` | Only deterministic H1–H5; `--case H2` (or another exact H case id) focuses one case. |
 | `pnpm test:native --history --live --case H6` | One actual gpt-6-luna / medium file-writing Turn, Quit/relaunch and zero-replay trace. Explicit only; never part of `pnpm check`. |
+| `pnpm test:native --ui-focus` | Explicit F1–F6 native fixture inspection, isolated from provider work. `--built --case F5` reuses the acceptance binary and focuses the palette regression. Full physical-input prerequisites must pass; otherwise exits nonzero as `unverified`. |
 | `pnpm contracts` / `pnpm contracts:check` | Regenerate types / fail on stale committed output before checking frontend consumers. |
 | `pnpm lint` / `pnpm format:check` | Focused static checks. Formatting covers Rust and the new/touched UI package paths, not an unrelated bulk reformat of U1. |
 
@@ -185,6 +186,31 @@ recorded as fixture cleanup, not application crash-containment proof. Residual
 transport sockets have no copyable payload: the archive preserves their relative
 names in `fixtures/transport-sockets.json`, all regular fixtures/SQL/traces, and
 only then removes the owned stage. No OS permission or security setting changes.
+
+## Native fixture input limits
+
+The fixture gallery accepts `state=<namedExport>` alongside `file`, `theme` and
+`motion`. Use it to isolate an interactive state from default-open sibling
+dialogs/popovers. F1–F6 record target, fixture URL, actual observed focus/hover,
+opacity and screenshots after finite animations/paint, using the same-byte native
+host and isolated stores. No engine/provider work is required for these fixtures.
+
+On this host, embedded driver 1.5.1 generates untrusted DOM input events. Synthetic
+Tab does not traverse focus, pointer movement does not establish CSS `:hover`,
+and ordinary button keyboard activation/context-menu defaults are unavailable.
+Click also explicitly focuses its target. Therefore passing component Arrow/Escape
+handlers, autofocus/return-focus checks or click observations do not prove physical
+keyboard reachability or hover appearance. Tests may read DOM/computed state but
+must not inject focus/classes and count that as keyboard acceptance. Native UI/IPC
+regressions retain their actual-app boundary; this limitation qualifies the input
+modality they exercise.
+
+`--ui-focus` records independent `componentChecks` separately from full case
+status. Missing input prerequisites produce `unverified` and exit 1, never a
+passing skip. The palette focus-return regression has a preserved native red/green
+result; full-input/owner-inspection residuals and the bounded Codex CUA attempt
+are documented in `ui-focus-brief.md`. Keep fixture inspection distinct from a
+connected product user flow and from owner visual approval.
 
 ## Review and completion
 
