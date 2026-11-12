@@ -331,8 +331,12 @@ impl sphyrna_provider::Provider for CloseBeforeIngest {
     async fn inspect(
         &self,
         workspace: PathBuf,
+        registry: Option<Arc<dyn sphyrna_provider::RuntimeRegistry>>,
     ) -> Result<sphyrna_contracts::ProviderAvailability, String> {
-        self.inner.inspect(workspace).await
+        self.inner.inspect(workspace, registry).await
+    }
+    fn reap_runtime(&self, token: &str) -> Result<(), String> {
+        self.inner.reap_runtime(token)
     }
     async fn run(
         &self,

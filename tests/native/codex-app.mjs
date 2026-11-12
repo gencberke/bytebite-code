@@ -297,6 +297,8 @@ export class CodexApp {
         this.result.quitResponse = String(error)
       })
     await this.gone()
+    const { pid: hostPid } = JSON.parse(await readFile(join(this.control, 'host.json'), 'utf8'))
+    await until(() => !alive(hostPid), 'host completed shutdown before driver teardown', 10000)
     await this.service.cleanupWdioSession(this.browser)
     this.browser = undefined
   }

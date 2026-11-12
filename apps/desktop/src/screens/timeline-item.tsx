@@ -46,7 +46,10 @@ export function TimelineItem({ item, active }: { item: Item; active: boolean }) 
               target: work.changes.length ? work.changes.map((c) => c.path).join(', ') : work.title,
               status,
               command: item.kind === 'commandExecution' ? work.title : undefined,
-              output: work.output || work.changes.map((c) => `${c.path}\n${c.diff}`).join('\n')
+              output:
+                (work.outputDroppedBytes
+                  ? `[Output truncated: ${work.outputDroppedBytes === 4294967295 ? 'at least ' : ''}${work.outputDroppedBytes} bytes dropped]\n`
+                  : '') + (work.output || work.changes.map((c) => `${c.path}\n${c.diff}`).join('\n'))
             }
           ]
         }}

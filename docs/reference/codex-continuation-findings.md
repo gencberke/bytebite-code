@@ -11,3 +11,23 @@ Observed 2026-11-13 with installed `codex-cli 0.167.0` on macOS arm64 and the ex
 - **Another version.** An already installed `codex-cli 0.166.0` accepted the same `initialize` request and returned an ordinary result, followed by `initialized`; no thread or model Turn was run on it. This is not evidence that its continuation behavior or full protocol is compatible.
 
 The findings support native ID resume under the observed conditions and do not contradict the existing owner decisions. The exact persistence and enforcement behavior on other versions, other approval types, managed policy conflicts, and hook configurations remain unverified. The application-level LT1/LT2 tests and actual owned-runtime reaping are still required.
+
+## Application acceptance follow-up
+
+The first LT1 exposed an ignored-notification correlation bug after resume.
+The corrected live run (`artifacts/native/2026-11-12T22-51-10.785Z/`) confirms
+that `thread/tokenUsage/updated` can carry the previous completed Turn's ID
+between a new `turn/start` request and its response. Unhandled notifications
+without an RPC id are ignored before current-Turn correlation; state-changing
+notifications and blocking requests remain strictly correlated. Telemetry trace
+records only method, thread ID and Turn ID. The scripted reproduction is red
+on the preceding binary (`22-46-09.129Z`) and green after the correction
+(`22-47-10.391Z`). Two actual file-writing Turns then completed across Quit and
+relaunch on the same provider conversation.
+
+Application-level final LT1/LT2 passed at
+`artifacts/native/2026-11-12T22-57-02.475Z/`, including real detached work alive
+before reopening and gone after application startup. L2 passed at
+`artifacts/native/2026-11-12T22-57-46.972Z/`; exact build and call accounting are in
+`../session-continuation-brief.md`. Earlier statements about pending application
+acceptance describe the Step 1 investigation boundary.

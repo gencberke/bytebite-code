@@ -1,6 +1,6 @@
 # Session continuation
 
-Status: agreed (2026-11-13, under the owner's conditional overnight authorization; protocol findings are consistent with the accepted decisions)
+Status: implemented (2026-11-13; strict-reviewed under the owner's overnight authorization; deterministic T1–T8, headless invariants and live LT1/LT2/L2 passed; evidence in `../session-continuation-brief.md`).
 Source: D-24, D-26, D-28, D-29; inventory O1, O3, O6, O9, O10 (recovery only),
 O18, P1, P7 and S4; `session-foundation.md`, which this builds on. The installed
 `codex-cli 0.167.0` stable schema (generated 2026-11-12) has `thread/resume`,
@@ -47,7 +47,7 @@ conversation from saved Items.
 | Provider version not in the tested list | Setup or a send | A visible warning names the version. Starting work is refused until the user acknowledges it; afterwards work proceeds for this application run and the warning stays visible. A failed handshake, missing sign-in or policy conflict still blocks. |
 | Active Turn | The provider reports activity the adapter does not model and that waits on nothing | Shown as a notice Item; the Turn continues. |
 | Active Turn | A request that blocks on an answer Sphyrna cannot give | Unchanged: explicit capability error and bounded cleanup. |
-| Active Turn | Command output grows past the bound | Keep the most recent part, show a marker with how much was dropped, continue. |
+| Active Turn | Command output grows past the bound | Keep the most recent 8 MiB (the existing frame bound, D-29), show a marker with how much was dropped, continue. The individual JSON frame guard remains separate. |
 
 After Quit or loss and relaunch, a continuable Session is read without the
 provider, as today. Continuing is always an explicit send.
@@ -126,4 +126,4 @@ None for the owner. Answers of 2026-11-13, already applied above:
 4. An untested-version acknowledgement lasts for the application run.
 5. Sessions created between the foundation and this package have no reference and stay read-only.
 
-The Step 1 investigation settled the required points without a conflicting owner decision. Missing workspace is checked locally: the observed provider accepted a nonexistent cwd on resume. The available 0.166.0 initialization succeeded, but full continuation on that version remains unverified and requires the untested-version warning. Application acceptance is still required.
+The Step 1 investigation settled the required points without a conflicting owner decision. Missing workspace is checked locally: the observed provider accepted a nonexistent cwd on resume. The available 0.166.0 initialization succeeded, but full continuation on that version remains unverified and requires the untested-version warning. Application acceptance passed; the delivery record is in `../session-continuation-brief.md`.

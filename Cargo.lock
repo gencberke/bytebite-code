@@ -3352,6 +3352,7 @@ dependencies = [
 name = "sphyrna-engine"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
  "libc",
  "rusqlite",
  "serde",

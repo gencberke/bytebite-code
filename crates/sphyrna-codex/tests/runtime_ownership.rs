@@ -86,6 +86,9 @@ async fn detached_work_is_owned_across_reparenting_for_terminal_stop_and_quit() 
         let request = StartRequest {
             workspace: dir.path().into(),
             text: "ownership fixture".into(),
+            conversation_reference: None,
+            acknowledged_versions: vec![],
+            runtime_registry: None,
             model_selection: ModelSelection {
                 provider: "Codex".into(),
                 model: "scripted-model".into(),
@@ -169,5 +172,69 @@ async fn detached_work_is_owned_across_reparenting_for_terminal_stop_and_quit() 
     assert!(
         results.iter().all(|(_, passed)| *passed),
         "detached cleanup failures: {results:?}"
+    );
+}
+
+// A failed durable identity update must not let the launcher execute the peer.
+#[tokio::test(flavor = "current_thread")]
+async fn failed_runtime_identity_commit_blocks_provider_execution() {
+    use sphyrna_provider::RuntimeRegistry;
+    use std::sync::{Arc, Mutex};
+    #[derive(Default)]
+    struct Registry {
+        attempts: Mutex<Vec<serde_json::Value>>,
+        removed: Mutex<Vec<String>>,
+    }
+    impl RuntimeRegistry for Registry {
+        fn store(&self, _id: &str, token: &str) -> Result<(), String> {
+            let mut attempts = self.attempts.lock().unwrap();
+            attempts.push(serde_json::from_str(token).unwrap());
+            if attempts.len() == 2 {
+                Err("simulated durable write failure".into())
+            } else {
+                Ok(())
+            }
+        }
+        fn remove(&self, id: &str) -> Result<(), String> {
+            self.removed.lock().unwrap().push(id.into());
+            Ok(())
+        }
+    }
+    let dir = TempDir::new().unwrap();
+    let provider = CodexProvider::new(peer(dir.path(), "ordinary"));
+    let registry = Arc::new(Registry::default());
+    let (_controls, rx) = mpsc::unbounded_channel();
+    let (events, _received) = mpsc::unbounded_channel();
+    let result = provider
+        .run(
+            StartRequest {
+                workspace: dir.path().into(),
+                text: "must not run".into(),
+                model_selection: ModelSelection {
+                    provider: "Codex".into(),
+                    model: "scripted-model".into(),
+                    effort: Some("low".into()),
+                },
+                conversation_reference: None,
+                acknowledged_versions: vec![],
+                runtime_registry: Some(registry.clone()),
+            },
+            rx,
+            events,
+        )
+        .await;
+    assert!(result.is_err_and(|error| error.contains("simulated durable write failure")));
+    let attempts = registry.attempts.lock().unwrap();
+    assert_eq!(attempts.len(), 2);
+    assert!(attempts[0]["root"].is_null());
+    assert!(
+        attempts[1]["root"]["coalition"]
+            .as_u64()
+            .is_some_and(|n| n > 0)
+    );
+    assert_eq!(registry.removed.lock().unwrap().len(), 1);
+    assert!(
+        !dir.path().join("peer.jsonl").exists(),
+        "provider executed before durable ownership"
     );
 }

@@ -109,7 +109,7 @@ async fn older_inspection_cannot_replace_a_newer_success_or_resurrect_a_newer_fa
         let older_provider = provider.clone();
         let older_workspace = root.join("workspace");
         let mut older = InspectionTask(tokio::spawn(async move {
-            older_provider.inspect(older_workspace).await
+            older_provider.inspect(older_workspace, None).await
         }));
         // Both inspections run as independent callers. The guard aborts the
         // older task on assertion/timeout so its owned runtime is also dropped.
@@ -130,7 +130,7 @@ async fn older_inspection_cannot_replace_a_newer_success_or_resurrect_a_newer_fa
         // A fresh retry must finish without waiting for the older held RPC.
         let newer = timeout(
             Duration::from_secs(5),
-            provider.inspect(root.join("workspace")),
+            provider.inspect(root.join("workspace"), None),
         )
         .await
         .unwrap();
@@ -157,6 +157,9 @@ async fn older_inspection_cannot_replace_a_newer_success_or_resurrect_a_newer_fa
                 StartRequest {
                     workspace: root.join("workspace"),
                     text: "discovery fixture".into(),
+                    conversation_reference: None,
+                    acknowledged_versions: vec![],
+                    runtime_registry: None,
                     model_selection: ModelSelection {
                         provider: "Codex".into(),
                         model: "scripted-model".into(),
@@ -200,7 +203,7 @@ async fn older_inspection_cannot_replace_a_newer_success_or_resurrect_a_newer_fa
         } else {
             result
                 .as_ref()
-                .is_err_and(|error| error == "Check Codex setup before starting work")
+                .is_err_and(|error| error.contains("Codex is not available"))
                 && work_executable.is_null()
                 && contents.is_none()
         };
@@ -232,11 +235,19 @@ async fn accepted_turn_keeps_its_executable_when_the_next_draft_inspection_fails
         None,
         vec![],
     ));
-    provider.inspect(root.join("workspace")).await.unwrap();
+    provider
+        .inspect(root.join("workspace"), None)
+        .await
+        .unwrap();
     // Capture occurs synchronously during acceptance, before run() can first poll.
     let accepted = provider.for_turn();
     std::fs::remove_file(link).unwrap();
-    assert!(provider.inspect(root.join("workspace")).await.is_err());
+    assert!(
+        provider
+            .inspect(root.join("workspace"), None)
+            .await
+            .is_err()
+    );
     std::fs::write(root.join("accepted/continue"), "release").unwrap();
     let (_control, rx) = mpsc::unbounded_channel();
     let (events, mut received) = mpsc::unbounded_channel();
@@ -246,6 +257,9 @@ async fn accepted_turn_keeps_its_executable_when_the_next_draft_inspection_fails
             StartRequest {
                 workspace: root.join("workspace"),
                 text: "accepted before next draft".into(),
+                conversation_reference: None,
+                acknowledged_versions: vec![],
+                runtime_registry: None,
                 model_selection: ModelSelection {
                     provider: "Codex".into(),
                     model: "scripted-model".into(),

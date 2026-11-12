@@ -39,8 +39,8 @@ pub(crate) fn normalize(
                 json!({"decision":"accept"}),
             );
             add(
-                "Allow for session".into(),
-                "Use Codex's session-scoped command approval cache for future prompts.".into(),
+                "Allow for this Turn".into(),
+                "Use Codex's approval cache for this Turn.".into(),
                 json!({"decision":"acceptForSession"}),
             );
             if let Some(amendment) = p
@@ -100,13 +100,11 @@ pub(crate) fn normalize(
                 json!({"decision":"accept"}),
             );
             add(
-                "Allow for session".into(),
+                "Allow for this Turn".into(),
                 p.get("grantRoot")
                     .and_then(Value::as_str)
-                    .map(|root| format!("Grant write access under {root} for this Codex session."))
-                    .unwrap_or_else(|| {
-                        "Allow future changes to these files for this Codex session.".into()
-                    }),
+                    .map(|root| format!("Grant write access under {root} for this Turn."))
+                    .unwrap_or_else(|| "Allow future changes to these files for this Turn.".into()),
                 json!({"decision":"acceptForSession"}),
             );
             add(
@@ -124,9 +122,7 @@ pub(crate) fn normalize(
                 "Provider-proposed file changes".into(),
                 p.get("grantRoot")
                     .and_then(Value::as_str)
-                    .map(|s| {
-                        format!("Requested write root: {s}; session grant follows Codex semantics")
-                    })
+                    .map(|s| format!("Requested write root: {s}; grant lasts at most this Turn"))
                     .unwrap_or_else(|| "Only the proposed files".into()),
             )
         }
@@ -140,8 +136,8 @@ pub(crate) fn normalize(
                 json!({"permissions":permissions,"scope":"turn"}),
             );
             add(
-                "Allow for session".into(),
-                "Grant exactly the requested permissions for this Codex session.".into(),
+                "Allow for this Turn".into(),
+                "Grant exactly the requested permissions for this Turn.".into(),
                 json!({"permissions":permissions,"scope":"session"}),
             );
             add(

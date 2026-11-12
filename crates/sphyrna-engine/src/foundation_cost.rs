@@ -128,4 +128,62 @@ fn proportional_cost_with_real_store_and_large_history() {
                 || (r.0 == "sessions" && r.1 == session_id))
     );
     assert!(written_bytes < 12000);
+
+    // Once command output hits its bound, further fragments must still avoid
+    // SQLite writes and carry only the fragment, even while dropping a prefix.
+    engine.ingest(
+        &session_id,
+        &turn_id,
+        ProviderEvent::OutputDelta {
+            reference: "bounded-output".into(),
+            text: "é".repeat(32),
+            trim_start_bytes: 0,
+        },
+    );
+    let before: i64 = db
+        .query_row("SELECT count(*) FROM audit", [], |r| r.get(0))
+        .unwrap();
+    while subscription.events.try_recv().is_ok() {}
+    for _ in 0..300 {
+        engine.ingest(
+            &session_id,
+            &turn_id,
+            ProviderEvent::OutputDelta {
+                reference: "bounded-output".into(),
+                text: "é".repeat(16),
+                trim_start_bytes: 32,
+            },
+        );
+        let event = subscription.events.try_recv().unwrap();
+        assert!(serde_json::to_vec(&event).unwrap().len() < 512);
+    }
+    let after: i64 = db
+        .query_row("SELECT count(*) FROM audit", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        before, after,
+        "bounded fragments must not write accumulated output"
+    );
+    let detail = engine.detail(&session_id).unwrap();
+    let work = detail
+        .session
+        .items
+        .iter()
+        .find(|item| item.provider_reference.as_deref() == Some("bounded-output"))
+        .unwrap()
+        .work
+        .as_ref()
+        .unwrap();
+    assert_eq!(work.output, "é".repeat(32));
+    assert_eq!(work.output_dropped_bytes, 300 * 32);
+    let saved: String = db
+        .query_row(
+            "SELECT payload FROM items WHERE id=?1",
+            [&detail.session.items.last().unwrap().id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let saved: Item = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved.work.as_ref().unwrap().output_dropped_bytes, 0);
+    assert!(saved.work.as_ref().unwrap().output.is_empty());
 }

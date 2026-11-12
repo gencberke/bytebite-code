@@ -1,3 +1,4 @@
+mod continuation;
 mod history_store;
 mod provider_ingest;
 mod session_state;
@@ -6,11 +7,11 @@ use history_store::HistoryStore;
 use session_state::SessionState;
 use sphyrna_contracts::*;
 use sphyrna_provider::{
-    Provider, ProviderControl, ResponsePermit, StartRequest,
+    Provider, ProviderControl, ResponsePermit, RuntimeRegistry, StartRequest,
     protocol::{Outcome, ProviderEvent},
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex, Weak},
     time::{SystemTime, UNIX_EPOCH},
@@ -38,6 +39,8 @@ pub struct HistorySnapshot {
 struct Runtime {
     controls: mpsc::UnboundedSender<ProviderControl>,
     task: Option<JoinHandle<()>>,
+    turn_id: String,
+    setup_generation: u64,
 }
 impl Drop for Runtime {
     fn drop(&mut self) {
@@ -58,10 +61,13 @@ struct State {
     setup_generation: u64,
     setup_job: Option<JoinHandle<()>>,
     response_permits: HashMap<String, HashMap<String, ResponsePermit>>,
+    acknowledged_versions: HashSet<String>,
+    runtime_recovery_error: Option<String>,
 }
 impl State {
     fn snapshot(&self) -> Snapshot {
         Snapshot {
+            runtime_recovery_error: self.runtime_recovery_error.clone(),
             sequence: self.sequence,
             sessions: self
                 .order
@@ -78,6 +84,8 @@ impl State {
                 if let Some(state) = self.sessions.get_mut(&session.id) {
                     state.summary = session.clone();
                     state.detail.last_activity_at_ms = session.last_activity_at_ms;
+                    state.detail.provider_conversation_reference =
+                        session.provider_conversation_reference.clone();
                 } else {
                     self.order.insert(0, session.id.clone());
                     self.sessions
@@ -113,6 +121,7 @@ impl State {
                 item_id,
                 field,
                 fragment,
+                trim_start_bytes,
             } => {
                 let s = self.sessions.get_mut(session_id).unwrap();
                 let item = &mut s.detail.items[s.items[item_id]];
@@ -121,12 +130,19 @@ impl State {
                     ContentField::Output => {
                         if let Some(work) = &mut item.work {
                             work.output.push_str(fragment);
+                            let trim = *trim_start_bytes as usize;
+                            work.output.drain(..trim);
+                            work.output_dropped_bytes =
+                                work.output_dropped_bytes.saturating_add(*trim_start_bytes);
                         }
                     }
                 }
             }
             EntityUpdate::DraftChanged { setup } => self.setup = setup.clone(),
             EntityUpdate::StorageChanged { storage } => self.storage = Some(storage.clone()),
+            EntityUpdate::RuntimeRecoveryChanged { error } => {
+                self.runtime_recovery_error = error.clone()
+            }
         }
     }
 }
@@ -135,6 +151,64 @@ struct Inner {
     updates: broadcast::Sender<EngineEvent>,
     provider: Arc<dyn Provider>,
     fixture_workspace: PathBuf,
+}
+struct StoreRuntimeRegistry {
+    inner: Weak<Inner>,
+    pending: Mutex<HashSet<String>>,
+}
+impl StoreRuntimeRegistry {
+    fn new(inner: Weak<Inner>) -> Self {
+        Self {
+            inner,
+            pending: Mutex::new(HashSet::new()),
+        }
+    }
+}
+impl RuntimeRegistry for StoreRuntimeRegistry {
+    fn store(&self, id: &str, token: &str) -> Result<(), String> {
+        self.update(|store| store.store_runtime(id, token))?;
+        self.pending.lock().unwrap().insert(id.to_string());
+        Ok(())
+    }
+    fn remove(&self, id: &str) -> Result<(), String> {
+        self.update(|store| store.remove_runtime(id))?;
+        self.pending.lock().unwrap().remove(id);
+        Ok(())
+    }
+}
+impl StoreRuntimeRegistry {
+    fn update(
+        &self,
+        operation: impl FnOnce(&mut HistoryStore) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let inner = self
+            .inner
+            .upgrade()
+            .ok_or("Application is no longer available")?;
+        let mut state = inner.state.lock().unwrap();
+        let result = state
+            .store
+            .as_mut()
+            .ok_or("History is unavailable".to_string())
+            .and_then(operation);
+        if let Err(error) = &result {
+            Engine(inner.clone()).fail_storage(&mut state, error);
+        }
+        result
+    }
+}
+impl Drop for StoreRuntimeRegistry {
+    fn drop(&mut self) {
+        if self.pending.get_mut().unwrap().is_empty() {
+            return;
+        }
+        if let Some(inner) = self.inner.upgrade() {
+            let mut state = inner.state.lock().unwrap();
+            Engine(inner.clone()).publish(&mut state, EntityUpdate::RuntimeRecoveryChanged {
+                error: Some("Provider work could not be cleaned up. Restart the application to retry cleanup.".into()),
+            });
+        }
+    }
 }
 #[derive(Clone)]
 pub struct Engine(Arc<Inner>);
@@ -180,6 +254,8 @@ impl Engine {
     ) -> Self {
         let descriptor = provider.descriptor();
         let setup = descriptor.requires_setup.then(|| SetupState {
+            untested_version: None,
+            acknowledged_version: None,
             workspace: workspace.to_string_lossy().into(),
             provider: descriptor.name,
             checking: false,
@@ -206,9 +282,13 @@ impl Engine {
             setup_generation: 0,
             setup_job: None,
             response_permits: HashMap::new(),
+            acknowledged_versions: HashSet::new(),
+            runtime_recovery_error: None,
         };
+        let mut owned = vec![];
         let loaded = store.and_then(|mut store| {
             let (saved,receipts) = store.load()?;
+            owned = store.owned_runtimes()?;
             state.sequence = saved.sequence;
             state.receipts = receipts;
             for session in saved.sessions { state.order.push(session.id.clone()); state.sessions.insert(session.id.clone(),SessionState::loaded(session)); }
@@ -230,12 +310,51 @@ impl Engine {
                 })
             }
         }
-        Self(Arc::new(Inner {
+        if !owned.is_empty() && state.store.is_some() {
+            state.runtime_recovery_error =
+                Some("Cleaning up work from the previous application run".into());
+        }
+        let engine = Self(Arc::new(Inner {
             state: Mutex::new(state),
             updates,
             provider,
             fixture_workspace: workspace,
-        }))
+        }));
+        if !owned.is_empty() && engine.0.state.lock().unwrap().store.is_some() {
+            // Keep the single-store lock until the recovery worker has finished.
+            let inner = engine.0.clone();
+            let provider = engine.0.provider.clone();
+            std::thread::spawn(move || {
+                for (id, token) in owned {
+                    let result = provider.reap_runtime(&token).and_then(|()| {
+                        let mut state = inner.state.lock().unwrap();
+                        state
+                            .store
+                            .as_mut()
+                            .ok_or("History is unavailable")?
+                            .remove_runtime(&id)
+                    });
+                    if let Err(error) = result {
+                        let mut state = inner.state.lock().unwrap();
+                        Engine(inner.clone()).publish(
+                            &mut state,
+                            EntityUpdate::RuntimeRecoveryChanged {
+                                error: Some(format!(
+                                    "Could not clean up previous provider work: {error}"
+                                )),
+                            },
+                        );
+                        return;
+                    }
+                }
+                let mut state = inner.state.lock().unwrap();
+                Engine(inner.clone()).publish(
+                    &mut state,
+                    EntityUpdate::RuntimeRecoveryChanged { error: None },
+                );
+            });
+        }
+        engine
     }
     pub fn snapshot(&self) -> HistorySnapshot {
         let s = self.0.state.lock().unwrap();
@@ -272,6 +391,28 @@ impl Engine {
     fn storage_failed(state: &State) -> bool {
         state.storage.as_ref().is_some_and(|s| s.error.is_some())
     }
+    fn fail_storage(&self, state: &mut State, error: &str) {
+        let storage = StorageState {
+            path: state
+                .storage
+                .as_ref()
+                .map(|s| s.path.clone())
+                .unwrap_or_else(|| ":memory:".into()),
+            error: Some(format!("History write failed: {error}")),
+        };
+        for permits in state.response_permits.values() {
+            for permit in permits.values() {
+                permit.revoke();
+            }
+        }
+        for runtime in state.runtimes.values() {
+            let _ = runtime.controls.send(ProviderControl::Shutdown);
+        }
+        if let Some(job) = state.setup_job.take() {
+            job.abort();
+        }
+        self.publish(state, EntityUpdate::StorageChanged { storage });
+    }
     fn publish(&self, state: &mut State, update: EntityUpdate) {
         state.sequence = state
             .sequence
@@ -303,26 +444,7 @@ impl Engine {
                 .ok_or("History is unavailable".to_string())
                 .and_then(|s| s.commit(sequence, &changes, receipt));
             if let Err(error) = result {
-                let storage = StorageState {
-                    path: state
-                        .storage
-                        .as_ref()
-                        .map(|s| s.path.clone())
-                        .unwrap_or_else(|| ":memory:".into()),
-                    error: Some(format!("History write failed: {error}")),
-                };
-                for permits in state.response_permits.values() {
-                    for permit in permits.values() {
-                        permit.revoke();
-                    }
-                }
-                for runtime in state.runtimes.values() {
-                    let _ = runtime.controls.send(ProviderControl::Shutdown);
-                }
-                if let Some(job) = state.setup_job.take() {
-                    job.abort();
-                }
-                self.publish(state, EntityUpdate::StorageChanged { storage });
+                self.fail_storage(state, &error);
                 return false;
             }
         }
@@ -359,14 +481,45 @@ impl Engine {
                     effort,
                     ..
                 } => {
-                    effect = self.configure(
-                        &mut state,
-                        &mut receipt,
-                        &mut changes,
-                        workspace,
-                        model,
-                        effort,
-                    );
+                    if let Some(error) = &state.runtime_recovery_error {
+                        receipt.error = Some(error.clone());
+                    } else {
+                        effect = self.configure(
+                            &mut state,
+                            &mut receipt,
+                            &mut changes,
+                            workspace,
+                            model,
+                            effort,
+                        );
+                    }
+                }
+                Command::AcknowledgeVersion {
+                    provider_instance,
+                    version,
+                    ..
+                } => {
+                    if provider_instance != "default"
+                        || !state
+                            .setup
+                            .as_ref()
+                            .is_some_and(|s| s.untested_version.as_ref() == Some(&version))
+                    {
+                        receipt.error =
+                            Some("This provider version is not awaiting acknowledgement".into());
+                    } else {
+                        let mut setup = state.setup.clone().unwrap();
+                        setup.acknowledged_version = Some(version.clone());
+                        changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
+                        receipt.accepted = true;
+                        effect = Some(Effect::AcknowledgeVersion { version });
+                    }
+                }
+                Command::SendMessage {
+                    session_id, text, ..
+                } => {
+                    effect =
+                        self.send_message(&state, &mut receipt, &mut changes, session_id, text);
                 }
                 Command::AnswerRequest {
                     session_id,
@@ -389,7 +542,9 @@ impl Engine {
                         .as_ref()
                         .map(|s| PathBuf::from(&s.workspace))
                         .unwrap_or_else(|| self.0.fixture_workspace.clone());
-                    if text.trim().is_empty() {
+                    if let Some(error) = &state.runtime_recovery_error {
+                        receipt.error = Some(error.clone());
+                    } else if text.trim().is_empty() {
                         receipt.error = Some("Enter a message".into());
                     } else if state.setup.as_ref().is_some_and(|s| {
                         s.checking
@@ -399,6 +554,10 @@ impl Engine {
                     }) {
                         receipt.error =
                             Some("Complete provider setup before sending a message".into());
+                    } else if Self::version_blocked(&state) {
+                        receipt.error = Some(
+                            "Acknowledge the untested provider version before starting work".into(),
+                        );
                     } else if !workspace.is_dir() {
                         receipt.error = Some("Choose an existing workspace directory".into());
                     } else {
@@ -430,6 +589,7 @@ impl Engine {
                                 provider: descriptor.name,
                                 provider_instance: "default".into(),
                                 provider_conversation_reference: None,
+                                continuation_unavailable_reason: Some("This Session cannot be continued because its provider conversation was not confirmed".into()),
                                 created_at_ms: timestamp,
                                 last_activity_at_ms: timestamp,
                                 latest_turn_status: TurnStatus::Working,
@@ -480,6 +640,15 @@ impl Engine {
                                     workspace: PathBuf::from(workspace),
                                     text,
                                     model_selection: selection,
+                                    conversation_reference: None,
+                                    acknowledged_versions: state
+                                        .acknowledged_versions
+                                        .iter()
+                                        .cloned()
+                                        .collect(),
+                                    runtime_registry: Some(Arc::new(StoreRuntimeRegistry::new(
+                                        Arc::downgrade(&self.0),
+                                    ))),
                                 },
                             });
                         }
@@ -556,6 +725,7 @@ impl Engine {
                 let engine = Arc::downgrade(&self.0);
                 let provider = self.0.provider.for_turn();
                 let target = session_id.clone();
+                let runtime_turn = turn_id.clone();
                 let task = tokio::spawn(async move {
                     Self::run_provider(engine, provider, target, turn_id, request, control_rx)
                         .await;
@@ -565,8 +735,13 @@ impl Engine {
                     Runtime {
                         controls,
                         task: Some(task),
+                        turn_id: runtime_turn,
+                        setup_generation: state.setup_generation,
                     },
                 );
+            }
+            Effect::AcknowledgeVersion { version } => {
+                state.acknowledged_versions.insert(version);
             }
             Effect::Interrupt { session_id } => {
                 revoke(state, &session_id);
@@ -600,28 +775,31 @@ impl Engine {
         controls: mpsc::UnboundedReceiver<ProviderControl>,
     ) {
         let (sender, mut receiver) = mpsc::unbounded_channel();
-        let provider = provider.run(request, controls, sender);
         let ingest = |event| {
             if let Some(inner) = engine.upgrade() {
                 Self(inner).ingest(&session_id, &turn_id, event);
             }
         };
-        tokio::pin!(provider);
-        // Ingest serially, without a provider I/O await in the command path.
-        let result = loop {
-            tokio::select! {
-                biased;
-                event = receiver.recv() => match event {
-                    Some(event) => ingest(event),
-                    None => break provider.await,
-                },
-                result = &mut provider => break result,
+        let result = {
+            let provider = provider.run(request, controls, sender);
+            tokio::pin!(provider);
+            // Ingest serially, without a provider I/O await in the command path.
+            let result = loop {
+                tokio::select! {
+                    biased;
+                    event = receiver.recv() => match event {
+                        Some(event) => ingest(event),
+                        None => break provider.await,
+                    },
+                    result = &mut provider => break result,
+                }
+            };
+            // Drain frames accepted before process completion before detecting missing terminal.
+            while let Ok(event) = receiver.try_recv() {
+                ingest(event);
             }
+            result
         };
-        // Drain frames accepted before process completion before detecting missing terminal.
-        while let Ok(event) = receiver.try_recv() {
-            ingest(event);
-        }
         if let Err(error) = result {
             ingest(ProviderEvent::Terminal {
                 outcome: Outcome::Failed { message: error },
@@ -685,6 +863,9 @@ impl Engine {
     }
 }
 enum Effect {
+    AcknowledgeVersion {
+        version: String,
+    },
     Inspect {
         generation: u64,
         workspace: PathBuf,
@@ -757,6 +938,7 @@ fn recovery(state: &State, notice: &str) -> Vec<EntityUpdate> {
                 if let Some(work) = &mut item.work {
                     work.status = WorkStatus::Unconfirmed;
                     work.output.clear();
+                    work.output_dropped_bytes = 0;
                     for change in &mut work.changes {
                         change.diff.clear();
                     }
@@ -780,5 +962,7 @@ fn recovery(state: &State, notice: &str) -> Vec<EntityUpdate> {
     changes
 }
 
+#[cfg(test)]
+mod continuation_tests;
 #[cfg(test)]
 mod foundation_cost;

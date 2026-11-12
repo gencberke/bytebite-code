@@ -1,7 +1,11 @@
 //! macOS runtime ownership: a private launchd job gives fork/exec descendants an
 //! inherited kernel coalition, independent of current parents and process groups.
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use sphyrna_provider::RuntimeRegistry;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Identity {
@@ -194,18 +198,135 @@ mod mac {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
+    #[derive(Serialize, Deserialize)]
+    struct Token {
+        boot_session: String,
+        directory: PathBuf,
+        target: String,
+        root: Option<Identity>,
+    }
+    fn boot() -> Result<String, String> {
+        let mut value = [0u8; 64];
+        let mut size = value.len();
+        let status = unsafe {
+            libc::sysctlbyname(
+                c"kern.bootsessionuuid".as_ptr(),
+                value.as_mut_ptr().cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if status != 0 || size == 0 || size > value.len() {
+            return Err(format!(
+                "Could not identify this boot: {}",
+                io::Error::last_os_error()
+            ));
+        }
+        let value = std::str::from_utf8(&value[..size])
+            .map_err(|e| e.to_string())?
+            .trim_end_matches('\0');
+        if value.len() != 36 || !value.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+            return Err("Invalid boot session identity".into());
+        }
+        Ok(value.into())
+    }
+    fn target_missing(target: &str) -> Result<bool, String> {
+        let mut child = Command::new("/bin/launchctl")
+            .args(["print", target])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) if status.success() => return Ok(false),
+                Ok(Some(status)) if status.code() == Some(113) => return Ok(true),
+                Ok(Some(status)) => {
+                    return Err(format!(
+                        "Could not inspect Codex runtime ownership: {status}"
+                    ));
+                }
+                Err(e) => return Err(e.to_string()),
+                _ => {}
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("Codex runtime ownership inspection timed out".into());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
     pub(crate) struct Job {
         pub root: Identity,
         directory: PathBuf,
         target: String,
         started: bool,
         cleaned: bool,
+        boot: String,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
     }
     impl Job {
+        fn record(&self) -> Result<(), String> {
+            if let Some(registry) = &self.registry {
+                let token = Token {
+                    boot_session: self.boot.clone(),
+                    directory: self.directory.clone(),
+                    target: self.target.clone(),
+                    root: (self.root.coalition != 0).then(|| self.root.clone()),
+                };
+                registry.store(
+                    &self.target,
+                    &serde_json::to_string(&token).map_err(|e| e.to_string())?,
+                )?;
+            }
+            Ok(())
+        }
+        pub fn reap(token: &str) -> Result<(), String> {
+            let token: Token = serde_json::from_str(token)
+                .map_err(|e| format!("Invalid owned runtime record: {e}"))?;
+            let current_boot = boot()?;
+            if token.boot_session != current_boot {
+                return Ok(());
+            }
+            let name = token
+                .directory
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or("Invalid owned runtime directory")?;
+            let expected = format!("gui/{}/dev.sphyrna.runtime.{name}", unsafe {
+                libc::geteuid()
+            });
+            if !name.starts_with("sphyrna-runtime-")
+                || !token.directory.is_absolute()
+                || token.target != expected
+            {
+                return Err("Invalid owned runtime identity".into());
+            }
+            let mut job = Self {
+                root: token.root.unwrap_or(Identity {
+                    pid: 0,
+                    unique_id: 0,
+                    pid_version: 0,
+                    coalition: 0,
+                }),
+                directory: token.directory,
+                target: token.target,
+                started: true,
+                cleaned: false,
+                boot: current_boot,
+                registry: None,
+            };
+            job.cleanup()
+        }
         pub async fn spawn(
             executable: &Path,
             workspace: &Path,
             arguments: &[&str],
+            registry: Option<Arc<dyn RuntimeRegistry>>,
         ) -> Result<(Self, Input, Output), String> {
             let own = identity(std::process::id())
                 .ok_or("Codex runtime ownership is unavailable on this macOS version")?;
@@ -249,7 +370,12 @@ mod mac {
                 target,
                 started: false,
                 cleaned: false,
+                boot: boot()?,
+                registry,
             };
+            // Persist the unique job before registration, then its kernel identity
+            // before the launcher is allowed to execute the provider.
+            job.record()?;
             let input_listener = UnixListener::bind(job.directory.join("stdin.sock"))
                 .map_err(|e| format!("Could not bind private Codex transport: {e}"))?;
             let output_listener = UnixListener::bind(job.directory.join("stdout.sock"))
@@ -299,6 +425,7 @@ mod mac {
                 return Err("Codex runtime did not receive isolated kernel ownership".into());
             }
             job.root = root;
+            job.record()?;
             let bootstrap = Bootstrap {
                 executable: executable.as_os_str().as_bytes().to_vec(),
                 arguments: arguments.iter().map(|a| a.as_bytes().to_vec()).collect(),
@@ -370,17 +497,28 @@ mod mac {
                     std::thread::sleep(Duration::from_millis(5));
                 }
             }
-            if self.started
-                && let Err(e) = launchctl(&["bootout", &self.target])
-            {
-                error.get_or_insert(e);
+            if self.started {
+                match target_missing(&self.target) {
+                    Ok(false) => {
+                        if let Err(e) = launchctl(&["bootout", &self.target]) {
+                            error.get_or_insert(e);
+                        }
+                    }
+                    Ok(true) => {}
+                    Err(e) => {
+                        error.get_or_insert(e);
+                    }
+                }
+            }
+            if let Some(error) = error {
+                return Err(error);
+            }
+            if let Some(registry) = &self.registry {
+                registry.remove(&self.target)?;
             }
             self.cleaned = true;
             let _ = std::fs::remove_dir_all(&self.directory);
-            match error {
-                Some(error) => Err(error),
-                None => Ok(()),
-            }
+            Ok(())
         }
     }
     impl Drop for Job {
@@ -447,7 +585,11 @@ mod unsupported {
             _: &Path,
             _: &Path,
             _: &[&str],
+            _: Option<Arc<dyn RuntimeRegistry>>,
         ) -> Result<(Self, Input, Output), String> {
+            Err("Codex runtime ownership is currently supported only on macOS".into())
+        }
+        pub fn reap(_: &str) -> Result<(), String> {
             Err("Codex runtime ownership is currently supported only on macOS".into())
         }
         pub fn members(&self) -> Result<Vec<Identity>, String> {

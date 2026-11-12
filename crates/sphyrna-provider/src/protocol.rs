@@ -11,6 +11,13 @@ pub enum PeerCommand {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ProviderEvent {
+    ConversationConfirmed {
+        reference: String,
+    },
+    VersionDetected {
+        version: String,
+        tested: bool,
+    },
     Text {
         text: String,
     },
@@ -28,6 +35,8 @@ pub enum ProviderEvent {
     OutputDelta {
         reference: String,
         text: String,
+        #[serde(default)]
+        trim_start_bytes: u32,
     },
     ItemUpdated {
         #[serde(default)]

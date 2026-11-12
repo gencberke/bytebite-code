@@ -22,6 +22,7 @@ fn saved_item(item: &Item) -> Item {
         item.text.clear();
         if let Some(work) = &mut item.work {
             work.output.clear();
+            work.output_dropped_bytes = 0;
             for change in &mut work.changes {
                 change.diff.clear();
             }
@@ -43,8 +44,9 @@ CREATE TABLE sessions (id TEXT PRIMARY KEY, payload TEXT NOT NULL);
 CREATE TABLE turns (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id), position INTEGER NOT NULL, payload TEXT NOT NULL, UNIQUE(session_id,position));
 CREATE TABLE items (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id), turn_id TEXT NOT NULL REFERENCES turns(id), position INTEGER NOT NULL, payload TEXT NOT NULL, UNIQUE(session_id,position));
 CREATE TABLE requests (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id), turn_id TEXT NOT NULL REFERENCES turns(id), payload TEXT NOT NULL);
-CREATE INDEX requests_session ON requests(session_id);
-PRAGMA user_version=2;";
+CREATE INDEX requests_session ON requests(session_id);";
+
+const RUNTIME_SCHEMA: &str = "CREATE TABLE owned_runtimes (id TEXT PRIMARY KEY, token TEXT NOT NULL); PRAGMA user_version=3;";
 
 impl HistoryStore {
     pub fn memory() -> Result<Self, String> {
@@ -80,9 +82,9 @@ impl HistoryStore {
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .map_err(|e| e.to_string())?;
-        if version > 2 {
+        if version > 3 {
             return Err(format!(
-                "History schema {version} is newer than supported schema 2"
+                "History schema {version} is newer than supported schema 3"
             ));
         }
         if version == 0 {
@@ -156,6 +158,13 @@ impl HistoryStore {
                 )
                 .map_err(|e| e.to_string())?;
             }
+            tx.execute_batch(RUNTIME_SCHEMA)
+                .map_err(|e| e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())?;
+        } else if version == 2 {
+            let tx = connection.transaction().map_err(|e| e.to_string())?;
+            tx.execute_batch(RUNTIME_SCHEMA)
+                .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
         }
         connection
@@ -234,6 +243,26 @@ impl HistoryStore {
         tx.execute("UPDATE metadata SET sequence=?1 WHERE id=1", [sequence])
             .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())
+    }
+    pub fn owned_runtimes(&self) -> Result<Vec<(String, String)>, String> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT id,token FROM owned_runtimes ORDER BY rowid")
+            .map_err(|e| e.to_string())?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())
+    }
+    pub fn store_runtime(&mut self, id: &str, token: &str) -> Result<(), String> {
+        self.connection.execute("INSERT INTO owned_runtimes VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET token=excluded.token", params![id, token]).map(|_| ()).map_err(|e| e.to_string())
+    }
+    pub fn remove_runtime(&mut self, id: &str) -> Result<(), String> {
+        self.connection
+            .execute("DELETE FROM owned_runtimes WHERE id=?1", [id])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 }
 fn json(value: &impl Serialize) -> Result<String, String> {
@@ -400,7 +429,7 @@ mod tests {
                 .connection
                 .pragma_query_value(None, "user_version", |r| r.get(0))
                 .unwrap();
-            assert_eq!(version, 2);
+            assert_eq!(version, 3);
             for table in ["projection", "events", "effects"] {
                 assert!(
                     store
@@ -409,6 +438,18 @@ mod tests {
                         .is_err()
                 );
             }
+            drop(store);
+            // A v2 store has the same entity tables, but no runtime table or
+            // continuation reason. Preserve its data while adding schema v3.
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch("DROP TABLE owned_runtimes; PRAGMA user_version=2; UPDATE sessions SET payload=json_remove(payload,'$.continuationUnavailableReason');").unwrap();
+            drop(db);
+            let migrated = HistoryStore::open(dir.path()).unwrap();
+            let (v3, v3_receipts) = migrated.load().unwrap();
+            assert_eq!(v3.sessions, before.sessions);
+            assert_eq!(v3_receipts, receipts);
+            assert_eq!(v3.sequence, before.sequence);
+            assert!(migrated.owned_runtimes().unwrap().is_empty());
         }
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("history.sqlite3");
@@ -424,6 +465,19 @@ mod tests {
                 .unwrap()
                 .contains("already exists")
         );
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+
+        // A conflict at the last migration step must also leave the original v1
+        // tables and data untouched, not a partially migrated schema v2.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.sqlite3");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(COMPLETED).unwrap();
+        db.execute_batch("CREATE TABLE owned_runtimes (fault TEXT)")
+            .unwrap();
+        drop(db);
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(HistoryStore::open(dir.path()).is_err());
         assert_eq!(std::fs::read(path).unwrap(), bytes);
     }
 }

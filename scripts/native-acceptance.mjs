@@ -6,6 +6,8 @@ import { createHash } from 'node:crypto'
 import { stageProcesses, cleanupStage, preserveFixtures } from './process-staging.mjs'
 
 const selectedCase = process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : undefined
+if (/^(LT|T)\d/.test(selectedCase ?? '') && !process.argv.includes('--continuation'))
+  process.argv.push('--continuation')
 if (selectedCase?.startsWith('N') && !process.argv.includes('--foundation')) process.argv.push('--foundation')
 
 if (!process.argv.includes('--runner')) {
@@ -19,13 +21,15 @@ if (!process.argv.includes('--runner')) {
         status: 'unverified',
         suite: process.argv.includes('--ui-focus')
           ? 'ui-focus'
-          : process.argv.includes('--foundation')
-            ? 'foundation'
-            : process.argv.includes('--live')
-              ? 'live-codex'
-              : process.argv.includes('--codex')
-                ? 'codex'
-                : 'deterministic'
+          : process.argv.includes('--continuation')
+            ? 'continuation'
+            : process.argv.includes('--foundation')
+              ? 'foundation'
+              : process.argv.includes('--live')
+                ? 'live-codex'
+                : process.argv.includes('--codex')
+                  ? 'codex'
+                  : 'deterministic'
       },
       null,
       2
@@ -52,7 +56,7 @@ if (!process.argv.includes('--runner')) {
     await mkdir(stagedRun)
     await writeFile(join(run, 'staging.json'), JSON.stringify(stage, null, 2))
     console.log(
-      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--foundation') ? 'N1–N5' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'A1–A6, C1–C6, H1–H5 and N1–N5'} in native WebKit`
+      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--continuation') ? (process.argv.includes('--live') ? 'LT1–LT2' : 'T1–T8') : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--foundation') ? 'N1–N5' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'A1–A6, C1–C6, H1–H5, N1–N5 and T1–T8'} in native WebKit`
     )
     result = spawnSync(
       process.execPath,
@@ -65,6 +69,7 @@ if (!process.argv.includes('--runner')) {
         ...(process.argv.includes('--live') ? ['--live'] : process.argv.includes('--codex') ? ['--codex'] : []),
         ...(process.argv.includes('--history') ? ['--history'] : []),
         ...(process.argv.includes('--foundation') ? ['--foundation'] : []),
+        ...(process.argv.includes('--continuation') ? ['--continuation'] : []),
         ...(process.argv.includes('--ui-focus') ? ['--ui-focus'] : []),
         ...(process.argv.includes('--case') ? ['--case', process.argv[process.argv.indexOf('--case') + 1]] : [])
       ],
@@ -125,6 +130,16 @@ try {
       only: process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : undefined
     })
     results.push({ suite: 'ui-focus', status: 'passed', results: 'ui-focus/results.json' })
+  } else if (process.argv.includes('--continuation')) {
+    const { runContinuationAcceptance } = await import('../tests/native/session-continuation.mjs')
+    await runContinuationAcceptance({
+      service,
+      binary,
+      run: join(run, 'continuation'),
+      only: selectedCase,
+      live: process.argv.includes('--live') || selectedCase?.startsWith('LT')
+    })
+    results.push({ suite: 'continuation', status: 'passed', results: 'continuation/results.json' })
   } else if (process.argv.includes('--foundation')) {
     const { runFoundationAcceptance } = await import('../tests/native/session-foundation.mjs')
     await runFoundationAcceptance({
@@ -185,6 +200,9 @@ try {
       const { runFoundationAcceptance } = await import('../tests/native/session-foundation.mjs')
       await runFoundationAcceptance({ service, binary, run: join(run, 'foundation') })
       results.push({ suite: 'foundation', status: 'passed', results: 'foundation/results.json' })
+      const { runContinuationAcceptance } = await import('../tests/native/session-continuation.mjs')
+      await runContinuationAcceptance({ service, binary, run: join(run, 'continuation') })
+      results.push({ suite: 'continuation', status: 'passed', results: 'continuation/results.json' })
     }
   }
   await writeFile(join(run, 'results.json'), JSON.stringify({ status: 'passed', suites: results }, null, 2))

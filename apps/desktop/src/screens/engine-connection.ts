@@ -68,7 +68,13 @@ export function connectEngine(
           : [update.session, ...snapshot.sessions]
       } else if (update.kind === 'draftChanged') snapshot.setup = update.setup
       else if (update.kind === 'storageChanged') snapshot.storage = update.storage
-      if (update.kind === 'sessionChanged' || update.kind === 'draftChanged' || update.kind === 'storageChanged')
+      else if (update.kind === 'runtimeRecoveryChanged') snapshot.runtimeRecoveryError = update.error
+      if (
+        update.kind === 'sessionChanged' ||
+        update.kind === 'draftChanged' ||
+        update.kind === 'storageChanged' ||
+        update.kind === 'runtimeRecoveryChanged'
+      )
         onSnapshot(snapshot)
       if (pending) pending.push(event)
       else applyDetail(event)

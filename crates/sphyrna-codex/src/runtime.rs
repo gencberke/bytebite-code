@@ -1,5 +1,7 @@
 use crate::runtime_job::{Input, Job, Output};
 use serde_json::{Value, json};
+use sphyrna_provider::RuntimeRegistry;
+use std::sync::Arc;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -27,6 +29,7 @@ impl Runtime {
         executable: &Path,
         workspace: &Path,
         trace_dir: Option<PathBuf>,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<Self, String> {
         let (job, input, output) = Job::spawn(
             executable,
@@ -41,6 +44,7 @@ impl Runtime {
                 "-c",
                 "approvals_reviewer=\"user\"",
             ],
+            registry,
         )
         .await?;
         let root_pid = job.root.pid;
@@ -129,6 +133,9 @@ impl Runtime {
         self.rpc("sphyrna:init", "initialize", json!({"clientInfo":{"name":"sphyrna","title":"Sphyrna","version":"0.0.0"},"capabilities":{"experimentalApi":false}})).await?;
         self.write(&json!({"method":"initialized"})).await
     }
+    pub fn root_exited(&self) -> bool {
+        self.job.root_exited()
+    }
     pub fn observe_children(&mut self) -> bool {
         if let Ok(members) = self.job.members() {
             for process in members {
@@ -167,7 +174,11 @@ impl Runtime {
                 && method != "serverRequest/resolved"
                 && method != "error"
             {
-                return;
+                if message["params"]["turnId"].is_null() && message["params"]["threadId"].is_null()
+                {
+                    return;
+                }
+                message = json!({"method":method,"params":{"threadId":message["params"]["threadId"],"turnId":message["params"]["turnId"]}});
             }
             if let Some(item) = message.pointer_mut("/params/item")
                 && !matches!(

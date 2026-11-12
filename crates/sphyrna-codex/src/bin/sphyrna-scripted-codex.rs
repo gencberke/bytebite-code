@@ -63,7 +63,9 @@ async fn main() {
     if std::env::args().any(|a| a == "--version") {
         println!(
             "codex-cli {}",
-            if scenario == "setup" && !dir.join("protocol-ready").exists() {
+            if scenario == "untested-version" || dir.join("untested-version").exists() {
+                "0.166.0"
+            } else if scenario == "setup" && !dir.join("protocol-ready").exists() {
                 "0.1.0"
             } else {
                 "0.167.0"
@@ -71,7 +73,8 @@ async fn main() {
         );
         return;
     }
-    let thread = "native-thread";
+    let mut thread = String::new();
+    let mut resumed = false;
     let turn = "native-turn";
     let mut workspace = std::env::current_dir().unwrap();
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
@@ -102,7 +105,10 @@ async fn main() {
                 let Some(line)=line.unwrap() else{return;};let message:Value=serde_json::from_str(&line).unwrap();
                 journal(&dir,"received",message.clone());let id=message["id"].clone();let p=&message["params"];
                 match message["method"].as_str(){
-                    Some("initialize")=>send(json!({"id":id,"result":{"userAgent":"Scripted Codex/0.167.0","codexHome":dir,"platformFamily":std::env::consts::FAMILY,"platformOs":std::env::consts::OS}})).await,
+                    Some("initialize")=>{
+                        if dir.join("handshake-failure").exists() {send(json!({"id":id,"error":{"code":-32603,"message":"scripted handshake failed"}})).await;}
+                        else {send(json!({"id":id,"result":{"userAgent":"Scripted Codex/0.167.0","codexHome":dir,"platformFamily":std::env::consts::FAMILY,"platformOs":std::env::consts::OS}})).await;}
+                    },
                     Some("initialized")=>{},
                     Some("account/read")=>send(json!({"id":id,"result":{"account":if scenario=="setup" && !dir.join("auth-ready").exists(){Value::Null}else{json!({"type":"chatgpt","email":"fixture@example.invalid","planType":"plus"})},"requiresOpenaiAuth":true}})).await,
                     Some("config/read") if scenario=="setup-hold"=>journal(&dir,"setup-held",json!({})),
@@ -111,17 +117,40 @@ async fn main() {
                     Some("config/read")=>send(json!({"id":id,"result":{"config":{"approval_policy":"on-request","approvals_reviewer":"user","sandbox_mode":"workspace-write"},"origins":{},"fixturePadding":if scenario=="setup"{"x".repeat(128*1024)}else{String::new()}}})).await,
                     Some("model/list")=>send(json!({"id":id,"result":{"data":[{"id":"scripted-model","model":"scripted-model","displayName":"Scripted Codex model","description":if scenario=="setup"{"Fixture model catalog. ".repeat(8192)}else{"Deterministic native protocol model".into()},"hidden":false,"isDefault":true,"defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Fixture effort"}]}],"nextCursor":null}})).await,
                     Some("thread/start")=>{
+                        if dir.join("start-failure").exists() { send(json!({"id":id,"error":{"code":-32603,"message":"scripted conversation start failed"}})).await; continue; }
                         assert_eq!(p["approvalPolicy"],"on-request");assert_eq!(p["approvalsReviewer"],"user");assert_eq!(p["sandbox"],"workspace-write");
                         workspace=PathBuf::from(p["cwd"].as_str().unwrap());
-                        send(json!({"id":id,"result":{"thread":{"id":thread,"sessionId":thread,"cliVersion":"0.167.0","createdAt":0,"updatedAt":0,"cwd":workspace,"ephemeral":true,"modelProvider":"openai","preview":"","projectId":null,"source":"appServer","status":{"type":"idle"},"turns":[]},"modelProvider":"openai","model":p["model"],"cwd":workspace,"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":{"type":"workspaceWrite","networkAccess":false,"writableRoots":[]}}})).await;
+                        thread=format!("native-thread-{}",std::process::id());
+                        if p["ephemeral"] == false { std::fs::write(dir.join(format!("conversation-{thread}")), workspace.to_string_lossy().as_bytes()).unwrap(); }
+                        journal(&dir,"conversation-started",json!({"id":thread,"ephemeral":p["ephemeral"]}));
+                        send(json!({"id":id,"result":{"thread":{"id":thread,"sessionId":thread,"cliVersion":"0.167.0","createdAt":0,"updatedAt":0,"cwd":workspace,"ephemeral":p["ephemeral"],"modelProvider":"openai","preview":"","projectId":null,"source":"appServer","status":{"type":"idle"},"turns":[]},"modelProvider":"openai","model":p["model"],"cwd":workspace,"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":{"type":"workspaceWrite","networkAccess":false,"writableRoots":[]}}})).await;
+                    },
+                    Some("thread/resume")=>{
+                        thread=p["threadId"].as_str().unwrap().to_owned();
+                        journal(&dir,"conversation-resume",json!({"id":thread,"params":p}));
+                        if dir.join("resume-missing").exists() || !dir.join(format!("conversation-{thread}")).exists() {
+                            send(json!({"id":id,"error":{"code":-32600,"message":format!("no rollout found for thread id {thread}")}})).await;
+                            continue;
+                        }
+                        assert_eq!(p["approvalPolicy"],"on-request");assert_eq!(p["approvalsReviewer"],"user");assert_eq!(p["sandbox"],"workspace-write");
+                        workspace=PathBuf::from(p["cwd"].as_str().unwrap());resumed=true;
+                        // Resume can report conversation telemetry for an earlier Turn.
+                        notify("thread/tokenUsage/updated",json!({"threadId":thread,"turnId":"completed-prior-turn","tokenUsage":{"total":{},"last":{}}})).await;
+                        let network=dir.join("resume-mismatch").exists();
+                        send(json!({"id":id,"result":{"thread":{"id":thread,"sessionId":thread,"cliVersion":"0.167.0","createdAt":0,"updatedAt":0,"cwd":workspace,"ephemeral":false,"modelProvider":"openai","preview":"","projectId":null,"source":"appServer","status":{"type":"idle"},"turns":[]},"modelProvider":"openai","model":p["model"],"cwd":workspace,"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":{"type":"workspaceWrite","networkAccess":network,"writableRoots":[]}}})).await;
                     },
                     Some("turn/start")=>{
-                        assert_eq!(p["sandboxPolicy"]["networkAccess"],false);assert_eq!(p["threadId"],thread);
+                        assert_eq!(p["sandboxPolicy"]["networkAccess"],false);assert_eq!(p["threadId"],thread.as_str());
                         send(json!({"id":id,"result":{"turn":{"id":turn,"status":"inProgress","items":[]}}})).await;
                         active=true;journal(&dir,"turn-started",json!({"cwd":workspace,"model":p["model"]}));
                         notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&workspace,"inProgress")})).await;
                         notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":"Codex peer is working."})).await;
                         notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("work","commandExecution",&workspace,"inProgress")})).await;
+                        if scenario == "continuation-output" {
+                            notify("item/started",json!({"threadId":thread,"turnId":turn,"item":{"id":"new-kind","type":"futureActivity","summary":"fixture activity"}})).await;
+                            for _ in 0..130 { notify("item/commandExecution/outputDelta",json!({"threadId":thread,"turnId":turn,"itemId":"work","delta":"x".repeat(65536)})).await; }
+                            notify("item/commandExecution/outputDelta",json!({"threadId":thread,"turnId":turn,"itemId":"work","delta":"TAIL_MARKER_T8"})).await;
+                        }
                         if scenario == "history-crash" {
                             let mut complete=item("assistant","agentMessage",&workspace,"completed");complete["text"]=json!("Completed before application loss.");
                             notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":complete})).await;
@@ -139,7 +168,7 @@ async fn main() {
                             notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":complete})).await;
                             journal(&dir,"terminal-history-ready",json!({}));
                         }
-                        if scenario.starts_with("detached-") || scenario=="running" {
+                        if scenario.starts_with("detached-") || scenario=="running" || (scenario=="continuation-detached" && resumed) {
                             let script = "import os,sys,time\nfrom pathlib import Path\nd=Path(sys.argv[1])\nwhile not (d/'detach-now').exists():time.sleep(.005)\np=os.fork()\nif p==0:\n os.setsid();p=os.fork()\n if p:os._exit(0)\n for fd in (0,1,2):os.close(fd)\n (d/'detached.pid').write_text(str(os.getpid()))\n while not (d/'after-cleanup').exists():time.sleep(.005)\n (d/'after-cleanup.txt').write_text('escaped work ran after cleanup')\n time.sleep(120);os._exit(0)\nos.waitpid(p,0)\n";
                             let mut child=std::process::Command::new("/usr/bin/python3").args(["-c",script,dir.to_str().unwrap()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(std::fs::File::create(dir.join("detached-error.txt")).unwrap()).spawn().unwrap();
                             std::thread::spawn(move || { let _=child.wait(); });
@@ -167,7 +196,7 @@ async fn main() {
                     if scenario=="correlation" {notify("serverRequest/resolved",json!({"threadId":thread,"requestId":"7"})).await;}
                     notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"interrupted","error":null,"items":[]}})).await;active=false;journal(&dir,"terminal",json!("interrupted"));continue;
                 }
-                if scenario=="history-crash" { continue; }
+                if scenario=="history-crash" || (scenario=="continuation-detached" && resumed && dir.join("hold-resume").exists()) { continue; }
                 if scenario.starts_with("history-terminal-") {
                     if !dir.join("continue").exists(){continue;}
                     let mut stale_command=item("work","commandExecution",&workspace,"inProgress");stale_command["aggregatedOutput"]=json!("UNFINISHED_TERMINAL_STALE_COMMAND");
@@ -183,7 +212,7 @@ async fn main() {
                     notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":outcome,"error":null,"items":[stale_command,stale_file,unfinished_command,unfinished_file,final_message,confirmed_command,confirmed_file,failed_command,declined_file]}})).await;
                     active=false;journal(&dir,"terminal",json!(outcome));continue;
                 }
-                let requires_approval=!scenario.starts_with("detached-") && !matches!(scenario.as_str(),"ordinary"|"setup"|"running"|"closed-input");
+                let requires_approval=!scenario.starts_with("detached-") && !matches!(scenario.as_str(),"ordinary"|"setup"|"running"|"closed-input"|"continuation-detached"|"untested-version"|"continuation-output");
                 if requires_approval && !approval_sent {
                     if approval_kind=="fileChange" {notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("approval-work","fileChange",&workspace,"inProgress")})).await;}
                     let mut params=json!({"threadId":thread,"turnId":turn,"itemId":if approval_kind=="fileChange"{"approval-work"}else{"work"},"startedAtMs":0,"reason":"Access requires a provider-native decision"});
@@ -234,7 +263,9 @@ async fn main() {
                     notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":recovered})).await;
                 }
                 if requires_approval && approval_kind=="fileChange" {notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("approval-work","fileChange",&workspace,if allowed{"completed"}else{"declined"})})).await;}
-                notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("work","commandExecution",&workspace,if allowed{"completed"}else{"declined"})})).await;
+                let mut completed_work=item("work","commandExecution",&workspace,if allowed{"completed"}else{"declined"});
+                if scenario=="continuation-output" {completed_work["aggregatedOutput"]=Value::Null;}
+                notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":completed_work})).await;
                 notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&workspace,"completed")})).await;
                 notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
                 active=false;journal(&dir,"terminal",json!("completed"));

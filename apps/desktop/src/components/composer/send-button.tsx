@@ -26,7 +26,7 @@ const modeLabel = {
 
 /**
  * Send, Stop and Stopping share one slot, so the toolbar never shifts. A typed draft keeps
- * Send while a turn runs; Stop shows only when there is nothing to send.
+ * Send while a turn runs when sending is enabled; otherwise Stop remains available.
  */
 export function SendButton({
   turn,
@@ -38,7 +38,7 @@ export function SendButton({
   onSend,
   onStop
 }: SendButtonProps) {
-  if (turn !== 'idle' && !hasDraft) {
+  if (turn !== 'idle' && (!hasDraft || disabledReason !== undefined)) {
     const stopping = turn === 'stopping'
     return (
       <Button

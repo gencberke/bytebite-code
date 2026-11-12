@@ -2,21 +2,24 @@
 
 Status: sketch for discussion. It fixes the shape and the boundaries; exact behavior is settled per domain in `specs/`. Terms are defined in `glossary.md`.
 
-Step 3 and the first Codex Turn are accepted under their specs (D-17 to D-23). The first bounded durable-history subset is implemented and accepted under `specs/durable-history.md` (D-24/D-25). Broader session management, provider resume and checkpoints below remain targets. Workspace file changes persist independently of app history.
+Step 3 and the first Codex Turn are accepted under their specs (D-17 to D-23). The first bounded durable-history subset is implemented and accepted under `specs/durable-history.md` (D-24/D-25). Session foundation and native Codex continuation are implemented; broader Project management and checkpoints below remain targets. Acceptance state is recorded in their briefs. Workspace file changes persist independently of app history.
 
 ## Current durable-history boundary
 
 `crates/sphyrna-engine/src/history_store.rs` owns pinned rusqlite 0.41.1 with
-bundled SQLite 3.54.1. Schema v2 stores Session summaries, ordered Turn/Item rows,
-Requests, command receipts and a sequence. D-27 removes the stored event log and
+bundled SQLite 3.54.1. Schema v3 stores Session summaries, ordered Turn/Item rows,
+Requests, command receipts, owned-runtime records and a sequence. D-27 removes the stored event log and
 process-bound effect intents. Version 1 migrates from its saved projection in one
 transaction, preserving identities, order, completed bodies and receipts. The
-provider instance is `default`; provider conversation references remain empty.
+provider instance is `default`; new durable Codex conversations retain their
+confirmed reference. Earlier Sessions without a reference remain read-only.
 
 One engine lock serializes the single SQLite writer. A transition prepares only
 changed entities, commits their saved subset and the receipt, then applies and
 publishes them before dispatching provider effects. Streaming text/output appends
 publish only their fragment and do no SQL after their Item metadata exists.
+Bounded output adds a UTF-8 prefix-trim count; engine and renderer keep the 8 MiB
+tail and dropped-byte count without resending accumulated output.
 Failed writes leave the last committed entities intact, expose the storage error,
 reject new work/answers and release all active runtimes best-effort.
 
@@ -48,7 +51,24 @@ with unavailable providers/workspaces. `Engine::new` is an explicit SQLite-memor
 constructor for focused tests; the native host always opens its file store.
 
 `specs/session-foundation.md` and `session-foundation-brief.md` own behavior and
-evidence. Follow-up, durable native conversation references and resume remain 1b.
+evidence. `specs/session-continuation.md` and `session-continuation-brief.md`
+extend this boundary: an explicit follow-up starts a new runtime, resumes the
+stored conversation and verifies model/workspace/policy before one new Turn.
+Prior Items and Requests are never replayed; no replacement thread is created.
+
+Runtime registry callbacks commit the exact launchd label before registration,
+then the validated coalition and boot-session UUID before the private launcher
+executes Codex. Both setup inspection and Turn runtimes use this boundary.
+Cleanup removes a record only after confirmed coalition/job cleanup; failure
+keeps it and blocks new work. Launch reaping runs outside the engine lock, so
+history is readable immediately. Setup and sends wait until reaping succeeds.
+The boot UUID prevents selecting a reused coalition after reboot.
+
+Untested CLI versions require an in-memory acknowledgement for the default
+provider instance and exact version. The version is rechecked on send; a changed
+version may fail the accepted Turn before provider work, preserving the user's
+text. A Turn's late version report cannot overwrite a newer setup generation.
+Acknowledgements are not restored from receipts or saved history.
 
 ## What we take from T3 Code
 

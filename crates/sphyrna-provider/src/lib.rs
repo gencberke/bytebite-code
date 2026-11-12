@@ -12,11 +12,20 @@ use std::{
 };
 use tokio::sync::mpsc;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct StartRequest {
     pub workspace: PathBuf,
     pub text: String,
     pub model_selection: ModelSelection,
+    pub conversation_reference: Option<String>,
+    pub acknowledged_versions: Vec<String>,
+    pub runtime_registry: Option<Arc<dyn RuntimeRegistry>>,
+}
+
+/// Durable store-owned records fence runtime launch and recovery.
+pub trait RuntimeRegistry: Send + Sync {
+    fn store(&self, id: &str, token: &str) -> Result<(), String>;
+    fn remove(&self, id: &str) -> Result<(), String>;
 }
 
 #[derive(Clone, Debug)]
@@ -65,8 +74,16 @@ pub trait Provider: Send + Sync {
             runtime_mode: "Scripted peer".into(),
         }
     }
-    async fn inspect(&self, _workspace: PathBuf) -> Result<ProviderAvailability, String> {
+    async fn inspect(
+        &self,
+        _workspace: PathBuf,
+        _registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<ProviderAvailability, String> {
         Err("Provider does not require setup".into())
+    }
+    /// End only the runtime named by a durable store-owned token.
+    fn reap_runtime(&self, _token: &str) -> Result<(), String> {
+        Err("Provider cannot reap owned runtime".into())
     }
     /// Own and reap the runtime and its work before returning, including errors/shutdown.
     async fn run(

@@ -4,6 +4,15 @@ Status: implemented (coordination accepted R1–R4 and the concurrent-discovery 
 
 The original in-memory lifetime/relaunch expectations below are historical. D-24/D-25 and `durable-history.md` supersede that boundary; current A6/C6 restore truthful interrupted history while retaining the original runtime-cleanup guarantees.
 
+`session-continuation.md` now owns the agreed subsequent-message behavior:
+durable native conversations, fresh-runtime resume with explicit policy checks,
+application-owned crash cleanup, untested-version acknowledgement (D-28), and
+non-blocking unsupported activity/output truncation (D-29). Those rules supersede
+the original first-message limit and exact-version refusal below. Session-scoped
+approval choices say "Allow for this Turn", since the observed file grant did not
+survive fresh-runtime resume. Blocking unsupported requests still fail explicitly.
+The 1b brief records implementation/acceptance status.
+
 Source: D-21 to D-23; the accepted walking-skeleton lifecycle; inventory O3, O6,
 O7 (live approvals only), O8 (one Codex runtime mode), P1, P3/P4 (bounded setup),
 P7 and X19. Protocol and T3 Code evidence is recorded in

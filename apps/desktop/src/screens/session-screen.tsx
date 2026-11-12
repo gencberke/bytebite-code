@@ -35,6 +35,9 @@ export function SessionScreen() {
   const workspace = workspaceDraft.value
   const storageError = snapshot?.storage?.error
   const setup = snapshot?.setup
+  const versionWarning = setup?.untestedVersion
+  const versionBlocked = !!versionWarning && setup?.acknowledgedVersion !== versionWarning
+  const recoveryError = snapshot?.runtimeRecoveryError
   useEffect(() => {
     if (setup) setWorkspaceDraft((current) => (current.checked ? { value: setup.workspace, checked: true } : current))
   }, [setup?.workspace])
@@ -61,12 +64,16 @@ export function SessionScreen() {
   useShortcuts({ 'toggle-sidebar': () => setCollapsed((value) => !value) })
 
   const send = async () => {
-    if (submitting.current || selected || !snapshot || !draft.trim()) return
+    if (submitting.current || active || !snapshot || !draft.trim()) return
     submitting.current = true
     setSending(true)
     setError(undefined)
     try {
-      const receipt = await dispatch({ kind: 'startSession', commandId: crypto.randomUUID(), text: draft })
+      const receipt = await dispatch(
+        selected
+          ? { kind: 'sendMessage', commandId: crypto.randomUUID(), sessionId: selected, text: draft }
+          : { kind: 'startSession', commandId: crypto.randomUUID(), text: draft }
+      )
       if (!receipt.accepted) setError(receipt.error ?? 'Message was rejected')
       else {
         setDraft('')
@@ -123,19 +130,44 @@ export function SessionScreen() {
       setError(String(error))
     }
   }
+  const acknowledgeVersion = async () => {
+    if (!versionWarning) return
+    try {
+      const receipt = await dispatch({
+        kind: 'acknowledgeVersion',
+        commandId: crypto.randomUUID(),
+        providerInstance: 'default',
+        version: versionWarning
+      })
+      if (!receipt.accepted) setError(receipt.error ?? 'Version acknowledgement was rejected')
+    } catch (error) {
+      setError(String(error))
+    }
+  }
+  const continuationReason = selected
+    ? snapshot?.sessions.find((row) => row.id === selected)?.continuationUnavailableReason
+    : undefined
   const unavailable = !snapshot
     ? 'Connecting to the engine…'
     : storageError
       ? 'History is unavailable'
-      : sending
-        ? 'Sending…'
-        : selected
-          ? 'Follow-up messages are not available yet'
-          : setup && (!setup.selection || setup.checking || setup.error)
-            ? 'Complete provider setup before sending'
-            : setup && !workspaceDraft.checked
-              ? 'Check Codex for the selected workspace before sending'
-              : undefined
+      : recoveryError
+        ? recoveryError
+        : sending
+          ? 'Sending…'
+          : versionBlocked
+            ? 'Acknowledge the untested Codex version before sending'
+            : selected && !session
+              ? 'Loading Session…'
+              : selected && continuationReason
+                ? continuationReason
+                : active
+                  ? 'Wait for this Turn to finish, or stop it'
+                  : !selected && setup && (!setup.selection || setup.checking || setup.error)
+                    ? 'Complete provider setup before sending'
+                    : !selected && setup && !workspaceDraft.checked
+                      ? 'Check Codex for the selected workspace before sending'
+                      : undefined
 
   return (
     <AppShell
@@ -193,6 +225,25 @@ export function SessionScreen() {
                     body: `${storageError} · ${snapshot?.storage?.path}`
                   }}
                 />
+              </div>
+            ) : null}
+            {recoveryError ? (
+              <div data-slot="runtime-recovery-error">
+                <TonedNotice notice={{ tone: 'error', title: 'Runtime recovery', body: recoveryError }} />
+              </div>
+            ) : null}
+            {versionWarning ? (
+              <div data-slot="version-warning" className="flex flex-col gap-2">
+                <PlainNotice>
+                  Codex {versionWarning} has not been tested with this app. Compatibility is unverified.
+                </PlainNotice>
+                {versionBlocked ? (
+                  <Button variant="outline" onClick={() => void acknowledgeVersion()}>
+                    Use this version for this app run
+                  </Button>
+                ) : (
+                  <PlainNotice>Acknowledged for this app run.</PlainNotice>
+                )}
               </div>
             ) : null}
             {!storageError && !selected && setup ? (
@@ -255,7 +306,10 @@ export function SessionScreen() {
                           ))}
                         {!active &&
                         session.items.some(
-                          (item) => !item.completed && (item.kind === 'assistantMessage' || item.kind === 'reasoning')
+                          (item) =>
+                            item.turnId === turn.id &&
+                            !item.completed &&
+                            (item.kind === 'assistantMessage' || item.kind === 'reasoning')
                         ) ? (
                           <PlainNotice>Unfinished message content was not saved.</PlainNotice>
                         ) : null}
@@ -319,6 +373,11 @@ export function SessionScreen() {
             >
               {session?.workspace ?? setup?.workspace ?? ''}
             </p>
+            {selected && continuationReason ? (
+              <Button variant="ghost" onClick={() => select()}>
+                New session
+              </Button>
+            ) : null}
             <Composer
               draft={draft}
               onDraftChange={setDraft}
@@ -326,7 +385,7 @@ export function SessionScreen() {
               sendMode="send"
               disabledReason={unavailable}
               readOnly={unavailable !== undefined}
-              placeholderText={unavailable ?? 'Send a first message'}
+              placeholderText={unavailable ?? (selected ? 'Send a message' : 'Send a first message')}
               trailingControls={
                 <span className="text-xs">{turn?.modelSelection.model ?? setup?.selection?.model}</span>
               }

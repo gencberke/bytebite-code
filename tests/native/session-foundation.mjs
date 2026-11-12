@@ -89,7 +89,7 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
         }
         const old = app.old.projection.sessions[0]
         const migrated = await save(app, 'migrated')
-        assert.equal(migrated.schema, 2)
+        assert.equal(migrated.schema, 3)
         assert.deepEqual(migrated.receipts, app.old.receipts)
         const actual = migrated.history.sessions[0]
         assert.equal(actual.id, old.id)
@@ -97,7 +97,11 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
         if (kind === 'completed') {
           assert.deepEqual(
             actual.items,
-            old.items.map((item, position) => ({ ...item, position }))
+            old.items.map((item, position) => ({
+              ...item,
+              position,
+              work: item.work ? { ...item.work, outputDroppedBytes: 0 } : null
+            }))
           )
           assert.deepEqual(
             actual.turns,

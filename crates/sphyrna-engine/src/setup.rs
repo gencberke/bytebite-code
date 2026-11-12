@@ -67,8 +67,9 @@ impl Engine {
         }
         let weak = Arc::downgrade(&self.0);
         let provider = self.0.provider.clone();
+        let registry: Arc<dyn RuntimeRegistry> = Arc::new(StoreRuntimeRegistry::new(weak.clone()));
         state.setup_job = Some(tokio::spawn(async move {
-            let result = provider.inspect(path).await;
+            let result = provider.inspect(path, Some(registry)).await;
             if let Some(inner) = weak.upgrade() {
                 let mut state = inner.state.lock().unwrap();
                 if state.closing
@@ -77,10 +78,16 @@ impl Engine {
                 {
                     return;
                 }
+                let acknowledged_versions = state.acknowledged_versions.clone();
                 let setup = state.setup.as_mut().unwrap();
                 setup.checking = false;
                 match result {
                     Ok(availability) => {
+                        setup.untested_version =
+                            (!availability.tested).then(|| availability.version.clone());
+                        setup.acknowledged_version = acknowledged_versions
+                            .contains(&availability.version)
+                            .then(|| availability.version.clone());
                         match select(&availability, &setup.provider, model, effort) {
                             Ok(selection) => setup.selection = Some(selection),
                             Err(error) => setup.error = Some(error),

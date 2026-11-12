@@ -99,6 +99,8 @@ pub struct SessionSummary {
     pub provider_conversation_reference: Option<String>,
     pub created_at_ms: f64,
     pub last_activity_at_ms: f64,
+    #[serde(default)]
+    pub continuation_unavailable_reason: Option<String>,
     pub latest_turn_status: TurnStatus,
     pub latest_model_selection: ModelSelection,
     pub pending_requests: u32,
@@ -116,6 +118,9 @@ impl Session {
             provider_conversation_reference: self.provider_conversation_reference.clone(),
             created_at_ms: self.created_at_ms,
             last_activity_at_ms: self.last_activity_at_ms,
+            continuation_unavailable_reason: self.provider_conversation_reference.is_none().then(
+                || "This Session has no provider conversation and cannot be continued".into(),
+            ),
             latest_turn_status: turn.status,
             latest_model_selection: turn.model_selection.clone(),
             pending_requests: self
@@ -144,6 +149,7 @@ pub struct StorageState {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pub runtime_recovery_error: Option<String>,
     pub storage: Option<StorageState>,
     // u32 is represented exactly by both JSON and JavaScript. No u64/bigint seam.
     pub sequence: u32,
@@ -185,12 +191,17 @@ pub enum EntityUpdate {
         item_id: String,
         field: ContentField,
         fragment: String,
+        #[serde(default)]
+        trim_start_bytes: u32,
     },
     DraftChanged {
         setup: Option<SetupState>,
     },
     StorageChanged {
         storage: StorageState,
+    },
+    RuntimeRecoveryChanged {
+        error: Option<String>,
     },
 }
 
@@ -227,6 +238,16 @@ pub enum Command {
         request_id: String,
         option_id: String,
     },
+    SendMessage {
+        command_id: String,
+        session_id: String,
+        text: String,
+    },
+    AcknowledgeVersion {
+        command_id: String,
+        provider_instance: String,
+        version: String,
+    },
     StartSession {
         command_id: String,
         text: String,
@@ -243,6 +264,8 @@ impl Command {
         match self {
             Self::Configure { command_id, .. }
             | Self::AnswerRequest { command_id, .. }
+            | Self::SendMessage { command_id, .. }
+            | Self::AcknowledgeVersion { command_id, .. }
             | Self::StartSession { command_id, .. }
             | Self::Interrupt { command_id, .. } => command_id,
         }
@@ -274,12 +297,15 @@ pub struct ModelInfo {
 pub struct ProviderAvailability {
     pub executable: String,
     pub version: String,
+    pub tested: bool,
     pub models: Vec<ModelInfo>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SetupState {
+    pub untested_version: Option<String>,
+    pub acknowledged_version: Option<String>,
     pub workspace: String,
     pub provider: String,
     pub checking: bool,
@@ -314,6 +340,8 @@ pub struct WorkItem {
     pub title: String,
     pub status: WorkStatus,
     pub output: String,
+    #[serde(default)]
+    pub output_dropped_bytes: u32,
     pub changes: Vec<FileChange>,
 }
 

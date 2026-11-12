@@ -15,6 +15,33 @@ impl Engine {
         if !turn.status.is_active() {
             return;
         }
+        if let ProviderEvent::VersionDetected { version, tested } = &event {
+            // A Turn's provider was bound at acceptance. A later draft inspection
+            // belongs to a newer generation and must not be overwritten by it.
+            let current = state.runtimes.get(session_id).is_some_and(|runtime| {
+                runtime.turn_id == turn_id && runtime.setup_generation == state.setup_generation
+            });
+            if current && let Some(mut setup) = state.setup.clone() {
+                if setup
+                    .availability
+                    .as_ref()
+                    .is_some_and(|a| a.version != *version)
+                {
+                    setup.availability = None;
+                    setup.selection = None;
+                }
+                setup.untested_version = (!tested).then(|| version.clone());
+                setup.acknowledged_version = state
+                    .acknowledged_versions
+                    .contains(version)
+                    .then(|| version.clone());
+                self.publish(
+                    &mut state,
+                    EntityUpdate::DraftChanged { setup: Some(setup) },
+                );
+            }
+            return;
+        }
         let mut changes = vec![];
         let mut durable = true;
         let mut summary = session.summary.clone();
@@ -22,6 +49,41 @@ impl Engine {
         let terminal = matches!(&event, ProviderEvent::Terminal { .. });
         let resolved = matches!(&event, ProviderEvent::RequestResolved { .. });
         match event {
+            ProviderEvent::VersionDetected { .. } => unreachable!(),
+            ProviderEvent::ConversationConfirmed { reference } => {
+                if reference.is_empty() {
+                    return;
+                }
+                if let Some(existing) = &session.detail.provider_conversation_reference {
+                    if existing != &reference {
+                        // Never replace a conversation with another provider handle.
+                        if let Some(runtime) = state.runtimes.get(session_id) {
+                            let _ = runtime.controls.send(ProviderControl::Shutdown);
+                        }
+                        drop(state);
+                        self.ingest(
+                            session_id,
+                            turn_id,
+                            ProviderEvent::Terminal {
+                                outcome: Outcome::Failed {
+                                    message: "Provider confirmed a different conversation".into(),
+                                },
+                            },
+                        );
+                    }
+                    return;
+                }
+                summary.provider_conversation_reference = Some(reference);
+                summary.continuation_unavailable_reason = None;
+                summary.last_activity_at_ms = now();
+                self.transition(
+                    &mut state,
+                    vec![EntityUpdate::SessionChanged { session: summary }],
+                    None,
+                    true,
+                );
+                return;
+            }
             ProviderEvent::Text { text } => {
                 durable = append(
                     session,
@@ -29,7 +91,7 @@ impl Engine {
                     None,
                     ItemKind::AssistantMessage,
                     text,
-                    ContentField::Text,
+                    (ContentField::Text, 0),
                     &mut changes,
                 );
             }
@@ -44,18 +106,22 @@ impl Engine {
                     Some(reference),
                     item_kind,
                     text,
-                    ContentField::Text,
+                    (ContentField::Text, 0),
                     &mut changes,
                 );
             }
-            ProviderEvent::OutputDelta { reference, text } => {
+            ProviderEvent::OutputDelta {
+                reference,
+                text,
+                trim_start_bytes,
+            } => {
                 durable = append(
                     session,
                     turn_id,
                     Some(reference),
                     ItemKind::CommandExecution,
                     text,
-                    ContentField::Output,
+                    (ContentField::Output, trim_start_bytes),
                     &mut changes,
                 );
             }
@@ -170,7 +236,11 @@ impl Engine {
                     Outcome::Completed => TurnStatus::Completed,
                     Outcome::Interrupted => TurnStatus::Interrupted,
                     Outcome::Failed { message } => {
-                        turn.error = Some(message);
+                        turn.error = Some(if turn.position > 0 {
+                            format!("{message} This Turn may exist only in Sphyrna history.")
+                        } else {
+                            message
+                        });
                         TurnStatus::Failed
                     }
                 };
@@ -223,10 +293,10 @@ fn append(
     reference: Option<String>,
     kind: ItemKind,
     fragment: String,
-    field: ContentField,
+    (field, trim_start_bytes): (ContentField, u32),
     changes: &mut Vec<EntityUpdate>,
 ) -> bool {
-    if fragment.is_empty() {
+    if fragment.is_empty() && trim_start_bytes == 0 {
         return false;
     }
     let existing = existing_item(session, turn_id, reference.as_deref());
@@ -242,6 +312,7 @@ fn append(
                 title: "Command".into(),
                 status: WorkStatus::Running,
                 output: String::new(),
+                output_dropped_bytes: 0,
                 changes: vec![],
             });
         }
@@ -257,6 +328,7 @@ fn append(
         item_id,
         field,
         fragment,
+        trim_start_bytes,
     });
     existing.is_none()
 }

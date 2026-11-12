@@ -32,7 +32,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       }
       await check(/not available/)
       await copyFile(app.scriptedExecutable, app.executable)
-      await check(/Unsupported Codex protocol/)
+      await check(/not signed in/)
       await app.gate('protocol-ready')
       await check(/not signed in/)
       await app.gate('auth-ready')

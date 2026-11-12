@@ -273,8 +273,10 @@ cleanup receipts and executable hashes are part of acceptance evidence.
   compiling, the default store location, GUI-launch executable discovery, the
   native folder chooser, Cmd-Q and window close. A2 checks ignored late output
   without a settle window.
-- A forced host kill leaves the launchd-owned runtime for the fixture to remove.
-  Reaping it in the product is part of roadmap package 1b.
+- Historical H crash helpers retain emergency fixture cleanup. Package 1b T5/LT2
+  instead kill only the host, observe surviving work, and prove application reaping
+  before fixture teardown. Quit helpers wait for the host PID to exit after provider
+  cleanup, so WebDriver teardown cannot interrupt the final history commit.
 
 ## Session foundation acceptance
 
@@ -283,7 +285,7 @@ check. `pnpm test:native --foundation` focuses that suite; `--case N1` through
 `--case N5` focuses a case. N1 has completed/pending/failure variants. Existing
 relaunch/reload cases select a Session from the real sidebar before inspecting
 history. H5 uses a receipts trigger after entity writes and a schema greater than
-v2 for the newer-store rejection.
+the current schema for the newer-store rejection.
 
 Genuine v1 SQL stores and capture provenance are committed under
 `tests/fixtures/session-foundation/`. They came from the production engine and
@@ -301,3 +303,31 @@ renderer regression for indexed fragment notifications, unchanged rows and
 sequence-fenced detail refresh; it runs in the aggregate before native acceptance.
 Package results and live
 H6/L2 evidence are recorded in `session-foundation-brief.md`.
+
+## Session continuation acceptance
+
+`tests/native/session-continuation.mjs` adds T1–T8 to the default aggregate native
+run. `pnpm test:native --continuation --case T5` focuses a deterministic case;
+`pnpm test:native --continuation --live --case LT1` selects an explicit live case.
+`--built` reuses the current acceptance binary. No default check starts a model.
+The authoritative results, exact build hash and live count are recorded in
+`session-continuation-brief.md`.
+
+T1–T8 cover native follow-up, provider-free relaunch, legacy read-only history,
+resume failures/retry, owned crash cleanup, cross-Turn approvals, untested-version
+acknowledgement and cumulative output truncation/unknown activity. Adverse stale
+commands use the real Tauri dispatch seam; ordinary flows use UI controls.
+The scripted peer retains conversation files across its processes. T5 observes
+an unrelated sentinel and another store's live runtime surviving cleanup.
+
+Headless checks add duplicate follow-up across restart, terminal/cleanup ordering,
+and real process loss after confirmation is enqueued but before its store commit.
+The last case kills a dedicated child test process while ingestion is locked;
+production code has no crash hook. A controlled version/setup race verifies a
+late run observation cannot invalidate a newer draft. Existing ownership checks
+inject failure in the second durable-token write before provider exec. Existing
+cost coverage now checks truncated UTF-8 fragments cause no per-delta SQL writes.
+
+A command's retained output is capped at 8 MiB; the drop count saturates at u32
+maximum and the UI then says "at least". A single JSON protocol frame over 8 MiB
+still fails the transport guard; this is distinct from cumulative command output.

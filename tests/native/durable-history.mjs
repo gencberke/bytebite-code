@@ -48,8 +48,12 @@ async function noNewProvider(app, before) {
   assert.deepEqual(await app.records(), before, 'reading restored history must not launch or contact a provider')
   assert.equal(await app.browser.$('[aria-label="Approval request"]').isExisting(), false)
   assert.equal(await app.browser.$('button[aria-label="Stop the agent"]').isExisting(), false)
-  assert.equal(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
-  assert.match(await app.browser.$('textarea[aria-label="Message"]').getAttribute('placeholder'), /Follow-up messages/)
+  const continuable = inspect(app).history.sessions.some((session) => session.providerConversationReference)
+  assert.equal(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), !continuable)
+  assert.match(
+    await app.browser.$('textarea[aria-label="Message"]').getAttribute('placeholder'),
+    continuable ? /Send a message/ : /cannot be continued/
+  )
 }
 export async function crash(app) {
   const { pid } = JSON.parse(await readFile(join(app.control, 'host.json'), 'utf8'))
@@ -264,6 +268,7 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
           title: 'Read fixture.txt and write the requested file',
           status: 'succeeded',
           output: 'CONFIRMED_TERMINAL_OUTPUT',
+          outputDroppedBytes: 0,
           changes: []
         },
         confirmedFileComplete: true,
@@ -399,7 +404,7 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
           if (kind === 'corrupt') await writeFile(database(app), 'deliberately corrupt SQLite fixture\n')
           else {
             const db = new DatabaseSync(database(app))
-            db.exec('CREATE TABLE future(value); PRAGMA user_version=3;')
+            db.exec('CREATE TABLE future(value); PRAGMA user_version=4;')
             db.close()
           }
           app.result.beforeHash = createHash('sha256')

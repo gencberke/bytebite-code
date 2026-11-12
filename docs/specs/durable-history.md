@@ -18,6 +18,18 @@ H5 now checks entity rows and receipts in one transaction. Launch shows the draf
 history is opened explicitly from the list. The descriptions below retain the
 original package boundary and are historical where these shapes differ.
 
+## Recovery extended by Session continuation
+
+`session-continuation.md` extends recovery with schema v3 owned-runtime records.
+Before provider work, the application durably records the exact job and then its
+validated coalition/boot identity; a later launch reaps only those records before
+allowing work. Reading saved history remains provider-free and does not wait for
+reaping. Failed reaping keeps its record and refuses new work. This does not undo
+workspace effects or prove they stopped at the instant of host loss. H cases keep
+the original history checks; T5/LT2 own proof of application reaping, separately
+from the older crash fixture's emergency teardown. The composer can send on
+Sessions with a confirmed provider reference; older Sessions remain read-only.
+
 ## Purpose and scope
 
 Keep the current Session and its first Turn readable after Sphyrna quits or

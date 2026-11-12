@@ -8,17 +8,17 @@ Every session updates its track's row and adds a handoff entry before it ends. K
 
 | Track | Paths it owns | Now | Next | Open questions for the owner |
 | --- | --- | --- | --- | --- |
-| Engine | `crates/`, `apps/desktop/src-tauri/`, `docs/specs/` for engine domains, `docs/architecture.md` | 1a implemented and strict-reviewed; 33 deterministic native variants, headless/migration/cost checks and live H6/L2 passed. Evidence: `session-foundation-brief.md`. | 1b protocol investigation, then implement only if it confirms existing decisions; conditional overnight authorization below. | None. |
+| Engine | `crates/`, `apps/desktop/src-tauri/`, `docs/specs/` for engine domains, `docs/architecture.md` | 1a and 1b implemented and strict-reviewed; final 41 deterministic variants, headless invariants and live LT1/LT2/L2 passed. Evidence: `session-foundation-brief.md`, `session-continuation-brief.md`. | Group 2 from its reviewed brief. | None. |
 | UI | `apps/desktop/src/` except generated contract types, `docs/design/`, `docs/reference/orca-screens.md` | Palette focus-return fix and bounded fixture diagnostics accepted. Component observations passed; physical hover/Tab/context-menu acceptance remains unverified. | Establish a usable real native input surface, then finish the retained hover/focus debt; broader U2 remains separate. | Owner visual inspection; existing `/` commands and Keep awake decisions remain later. |
 
 Shared docs, edited by one session at a time: `AGENTS.md`, `docs/roadmap.md`, `docs/decisions.md`, `docs/glossary.md`, `docs/product.md`, `docs/status.md`, `docs/working-agreement.md`, `docs/testing.md`, `docs/walking-skeleton-brief.md`, `docs/first-codex-brief.md`, `docs/durable-history-brief.md`, `docs/ui-focus-brief.md`, `docs/independent-review-2026-11-12.md`, `docs/session-foundation-brief.md`, `docs/session-continuation-brief.md`, `docs/m1-investigations.md`, `docs/workflows/`, `docs/reference/t3code-inventory.md`.
 
 ## Active package and coordination
 
-- **Package:** 1a committed at `3af77e6`; 1b Step 1 protocol investigation is active (2026-11-13). Product implementation waits on findings and the conditional agreement boundary.
-- **Ownership exception:** this implementation chat owns `crates/`, `apps/desktop/src-tauri/`, `apps/desktop/src/screens/`, `apps/desktop/src/generated/`, `tests/`, `scripts/` and the brief's engine/shared documentation. Composites change only for missing real-list/multi-Turn props. No competing writer on any path. The main agent owns product changes, specs and combined/native checks. A bounded protocol worker owns only `docs/reference/codex-continuation-findings.md` and `artifacts/session-continuation/protocol/`; no other live/model caller runs concurrently. 1a strict review/re-review finished with no residual findings. The owner authorized local reviewed commits on `codex/durable-history`, no push/tag/PR. Overnight authorization: continue at package boundaries after strict review. For 1b, protocol findings consistent with existing owner decisions may settle verify points and enable implementation. Group 2 brief may proceed after strict review if faithful to its agreed spec. New product decisions block the affected package. No Claude/packaging investigations. Later owner authorization permits needed gpt-6-luna / medium verification calls without the initial two-call cap; each run still needs a specific evidence purpose.
+- **Package:** 1a committed at `3af77e6`; 1b Step 1 completed and strict-reviewed at `92c9a74`; spec agreed under conditional authorization. Implementation, strict re-review and all final deterministic/live acceptance are complete (2026-11-13); Group 2 is ready.
+- **Ownership exception:** this implementation chat owns `crates/`, `apps/desktop/src-tauri/`, `apps/desktop/src/screens/`, `apps/desktop/src/generated/`, `tests/`, `scripts/` and the brief's engine/shared documentation. Composer changes are bounded to read-only reasons and preserving Stop while sending is disabled; version warnings and verified approval labels stay in their owning mappings/screen. No competing writer on any path. The main agent owns contracts, UI screens, shared docs and combined/native checks. Bounded workers own the engine crate, the provider/Codex adapter (excluding its scripted peer binary), and the scripted peer/new continuation native scenarios respectively. The completed protocol worker owns no active writes. Only the main agent runs model/native checks. 1a strict review/re-review finished with no residual findings. The owner authorized local reviewed commits on `codex/durable-history`, no push/tag/PR. Overnight authorization: continue at package boundaries after strict review. For 1b, protocol findings consistent with existing owner decisions may settle verify points and enable implementation. Group 2 brief may proceed after strict review if faithful to its agreed spec. New product decisions block the affected package. No Claude/packaging investigations. Later owner authorization permits needed gpt-6-luna / medium verification calls without the initial two-call cap; each run still needs a specific evidence purpose.
 - **Repository note:** review fixes and the documentation set are committed on `codex/durable-history` after `7665f69`; no push or PR.
-- **Review boundary:** the UI correction is accepted, but full F1–F6 physical-input acceptance and owner visual inspection are open. Full step 5 also remains partial; resume/subsequent messages are not implemented.
+- **Review boundary:** the UI correction is accepted, but full F1–F6 physical-input acceptance and owner visual inspection are open. Codex resume/subsequent messages are accepted; Claude remains outside the delivered provider scope.
 - **Planning:** `roadmap.md`, "Readiness to M1", lists each remaining package with its spec, brief and what must precede it. Groups 3 to 7 wait on evidence or owner answers and have no spec yet.
 
 ## Repository
@@ -29,6 +29,11 @@ Shared docs, edited by one session at a time: `AGENTS.md`, `docs/roadmap.md`, `d
 ## Handoffs
 
 Newest first. Remove entries older than the last ten.
+
+- **2026-11-13, implementation (1b complete).**
+  - Durable native Codex continuation, exact owned-runtime recovery, per-run version acknowledgement and bounded incremental output are implemented. Strict review and regression corrections completed with no residual blocker.
+  - Final aggregate/41 native variants and same-binary live LT1/LT2/L2 passed. Actual detached work survived host loss and was reaped by application startup. Evidence, failed diagnostic attempts and seventeen 1b Luna/medium Turns: `session-continuation-brief.md`.
+  - Group 2 brief is agreed after strict review under conditional overnight authority; no new owner decision. No Claude/packaging investigation, push, tag or PR.
 
 - **2026-11-13, implementation (1a complete, overnight continuation).**
   - Schema v2 migration/entity writes, indexed Session/runtime state, fragment updates and real Session list/detail are implemented. Strict-review connect/renderer/configuration-race findings were fixed and re-reviewed; no residual finding or owner decision.
@@ -68,7 +73,3 @@ Newest first. Remove entries older than the last ten.
 - **2026-11-12, coordination (durable-history assignment).**
   - Published the owner-approved completed-message and SQLite choices as D-24/D-25, precise recovery/transaction spec and H1–H6 acceptance. The same implementation chat receives connected ownership; no new chat or agent.
   - First Codex is checkpointed at `27b69fa`. Passing checks is not acceptance; the new package must freeze sources and return evidence for independent review. No provider resume or full step-5 closure.
-
-- **2026-11-12, coordination (first Codex accepted).**
-  - Source/evidence review accepted R1–R4 and the later concurrent-discovery revision. All 277 delivered hashes matched; final aggregate/native gates passed. Test staging handles the observed Documents-consent prerequisite; ordinary development permissions and extra CUA capture remain separate limits.
-  - Coordinator owns checkpoint and next spec/brief preparation. Owner-approved durable-history choices, commit authority, reserve scope and 08:00 cutoff are in `overnight-2026-11-12.md`.

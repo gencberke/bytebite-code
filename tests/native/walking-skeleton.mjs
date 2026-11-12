@@ -144,6 +144,8 @@ export async function runAcceptance({ service, binary, run, workspaceRoot }) {
         })
       const pids = [...new Set((await journal(control)).map((entry) => entry.pid))]
       for (const pid of pids) await until(() => !alive(pid), `provider ${pid} reaped on explicit quit`, 7000)
+      const { pid: hostPid } = JSON.parse(await readFile(join(control, 'host.json'), 'utf8'))
+      await until(() => !alive(hostPid), 'host completed shutdown before driver teardown', 10000)
       await service.cleanupWdioSession(browser)
       browser = undefined
     }

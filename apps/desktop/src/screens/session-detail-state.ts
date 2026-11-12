@@ -53,6 +53,18 @@ export class SessionDetailState {
   apply(event: EngineEvent) {
     if (!this.detail || event.sequence <= this.detail.sequence) return false
     const update = event.update
+    if (update.kind === 'sessionChanged' && update.session.id === this.detail.session.id) {
+      this.detail = {
+        ...this.detail,
+        sequence: event.sequence,
+        session: {
+          ...this.detail.session,
+          providerConversationReference: update.session.providerConversationReference,
+          lastActivityAtMs: update.session.lastActivityAtMs
+        }
+      }
+      return true
+    }
     if (!('sessionId' in update) || update.sessionId !== this.detail.session.id) return false
     this.detail = { ...this.detail, sequence: event.sequence, session: { ...this.detail.session } }
     const session = this.detail.session
@@ -68,12 +80,25 @@ export class SessionDetailState {
       case 'contentAppended': {
         const item = this.item(update.itemId)
         if (!item) throw new Error('Content arrived before its Item')
+        const output = item.work ? item.work.output + update.fragment : ''
+        const trimmedOutput = update.trimStartBytes
+          ? new TextDecoder().decode(new TextEncoder().encode(output).subarray(update.trimStartBytes))
+          : output
         this.changeItem(
           update.field === 'text'
             ? { ...item, text: item.text + update.fragment }
             : {
                 ...item,
-                work: item.work ? { ...item.work, output: item.work.output + update.fragment } : null
+                work: item.work
+                  ? {
+                      ...item.work,
+                      output: trimmedOutput,
+                      outputDroppedBytes: Math.min(
+                        4294967295,
+                        (item.work.outputDroppedBytes ?? 0) + (update.trimStartBytes ?? 0)
+                      )
+                    }
+                  : null
               }
         )
         return false
