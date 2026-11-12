@@ -13,6 +13,11 @@ Each explicit setup retry searches PATH and ordinary macOS install locations
 again. Work uses the executable selected by the successful inspection. It does not install,
 update, log in, or edit user configuration.
 
+The current first-Turn thread starts with `ephemeral: true`, and the runtime is
+shut down after the Turn. SQLite history preserves Sphyrna's completed Items; it
+does not establish a resumable native provider conversation. Subsequent Turns
+and native resume require a separate slice.
+
 Launch fixes workspace-write/on-request/user approvals and restricted command
 network access. Thread setup must confirm the chosen workspace, model and policy,
 with no extra writable roots. Turn start reuses that verified sandbox, preserving

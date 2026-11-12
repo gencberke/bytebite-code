@@ -1,6 +1,6 @@
 # Durable-history implementation brief
 
-Status: implemented and delivered for coordination source/evidence review on 2026-11-12. Sources frozen; no implementation commit. Step 5 remains partial.
+Status: implemented and accepted after H-R1 correction (2026-11-12), checkpointed in `b9901fe`. H1–H6 are accepted; full step 5 remains partial. The final "Coordination acceptance" section records evidence and limits; assignment/delivery sections below are historical.
 Scope: `specs/durable-history.md`, the first bounded subset of roadmap step 5.
 
 ## Goal and context

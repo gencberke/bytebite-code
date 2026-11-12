@@ -48,7 +48,7 @@ Done when: the agreed acceptance matrix passes in the running Tauri app, the rel
 
 ## 4. First real provider
 
-Codex is first, using app-server over stdio (D-21), with file writing and approvals (D-22) under workspace-write/on-request (D-23). Behavior and acceptance are agreed in `specs/first-codex-turn.md`; the bounded assignment is `first-codex-brief.md`. Establish protocol compatibility through implementation evidence and investigate the later Claude path separately. The first release must support both Codex and Claude Code (D-9).
+Codex is first, using app-server over stdio (D-21), with file writing and approvals (D-22) under workspace-write/on-request (D-23). Behavior and acceptance are agreed in `specs/first-codex-turn.md`; the bounded assignment is `first-codex-brief.md`. Establish protocol compatibility through implementation evidence. The Claude protocol investigation was not done in this step; it is scheduled under "Parallel, document-only work" below. The first release must support both Codex and Claude Code (D-9).
 
 Output: an adapter that satisfies shared lifecycle conformance with the fake provider, plus the spec's scripted and real-provider native acceptance, including real file effects and approvals. Delivery and corrections, including the concurrent-discovery follow-up, are accepted. Evidence and actual build/platform limits are in `first-codex-brief.md`.
 
@@ -85,3 +85,86 @@ D-16. Ids refer to `reference/t3code-inventory.md`; for a Partial row only its K
 | M1: daily use | One session with Codex or Claude Code, from first message to revert, surviving restart. | Engine and sessions: O1–O10, O11, O18, O21, O24. Providers: P1–P4, P7, P8, P15, X19. Storage: S1–S4. Work history: C1, C2 (turn diff), C3, G1. App: CL2, CL11, X13, X15, X21, X20 (display detail level), R3 (project view). |
 | M2: orchestration | Several sessions working together, and the features that keep several sessions manageable. | O12–O17, O20, X1, R1, G2, P18, O22, CL7, X20 (window-close setting), R3 (activity view), R4, R6. |
 | M3: visibility and polish | Capabilities that stand on their own and can be added in any order. | O19, O23, P6, P16, C2 (line comments), CL9, X8, X12, X16, X17, X20 (appearance), R5. |
+
+## M1 delivery plan
+
+Planning update, 2026-11-12. This breaks the existing M1 scope into a recommended
+delivery order; it does not dispatch implementation or settle open product
+behavior. Each numbered group may need smaller spec/implementation/review
+packages. Complete a bounded package and review its evidence before opening the
+next. UI wiring travels with each engine slice, not in a final integration batch.
+
+**Accepted base:** one Session and its first Codex Turn, real file operations and
+live approvals, Stop/failure/Quit, completed-Item SQLite history and truthful
+restart recovery. These are bounded subsets of the M1 rows, not completion of
+their full scope. History can be read after restart but cannot receive another
+message. Provider-reported file changes are not checkpoint-based turn diffs.
+
+| Order | Remaining work and inventory coverage | Observable completion boundary |
+| --- | --- | --- |
+| 1a | **Storage and contract foundation (D-27).** Reshape O1, O18 and S1–S4 for many Sessions and Turns: schema v2 with Session/Turn/Item/Request rows, migration that keeps v1 history readable and non-resumable (D-26), Item-level live updates, provider runtimes keyed by Session, a stored provider-instance reference (default instance), and the minimal sidebar path to start and select a Session. | Existing A/C/H regressions pass on the new store; a real v1 store migrates without loss; a second Session is created, selected and restored after restart. No follow-up message yet. |
+| 1b | **Subsequent messages and native Codex resume.** Extend O1, O3, O6, O9, O10, O18 and P1/P7 to multiple Turns in one Session; retain a durable provider conversation reference and define runtime reuse/release. Reap owned runtimes left by a lost application run before continuing. Carries the Codex daily-use hardening in D-28 and D-29. | Send a follow-up using the same provider conversation, quit/relaunch, read history without provider availability, then explicitly continue. Stop/crash and missing native history produce truthful states without duplicate work, replayed approvals or a second runtime on the same conversation. |
+| 2 | **Projects and saved Sessions.** O2, O24 and R3 Project view: create/list/rename/delete, session/project pinning, project order, folder-only Sessions and promotion into a Project. Extend storage, snapshots and the real sidebar beyond the singleton. | Create independent Sessions, navigate between them, restart and reopen the correct history/workspace. Delete semantics are agreed before implementation. Concurrent orchestration and Activity view remain M2. |
+| 3 | **Provider instances and Claude Code.** P1–P4, P7/P8 and X19: investigate Claude's supported protocol, implement its adapter, instance/account isolation, installation/sign-in checks, user environment and model/option discovery. Extend existing Codex setup to the same agreed instance boundary. | Both providers pass their relevant running-app first/follow-up/restart/approval/Stop flows with real installed providers. Capability and instance limitations remain visible; unsupported operations are not simulated. |
+| 4 | **Complete conversation controls.** O3, O5–O11 and O18: queue/steer, questions as well as approvals, permission/plan modes, plans/tasks, model/option changes and runtime transitions. Finish capability-specific recovery and stream behavior. | User actions reach the chosen provider with correct ordering; queue/steer/Stop and Request races preserve truthful results. Retain Requests across restart only when still answerable. O10's user-controlled automatic continuation needs a separately agreed setting/behavior within this group; it never replays dead-process effects. |
+| 5 | **Checkpoints and turn diffs.** C1, C2's M1 part, O4 and G1's M1 part: Git baseline/capture, branch display, turn settlement and real workspace-derived diffs. Specify pre-existing changes, capture failures and the non-Git-to-Git boundary (D-8). | A Turn's diff matches actual workspace changes and its checkpoint; capture failure is visible. Non-Git Sessions continue to work with unavailable checkpoint operations clearly shown. Diff line comments and worktree management retain their later milestone assignments. |
+| 6 | **Revert.** C3: restore workspace and Session history to an agreed checkpoint, with provider rollback/resume consistency and protection for unrelated local changes. | Real files, visible history and the next provider Turn agree after revert and restart. Provider limitations, dirty-workspace policy and partial failure/recovery are specified and exercised before acceptance. |
+| 7 | **Remaining daily-use flows.** O21, P15, CL11, X13, X15, X21 and X20's display-detail part: file/image attachments and supported document text, reported token/context usage, editor links, generated titles with the agreed global model setting/fallback and manual rename, local error logs and detail settings. | Each feature works through the native UI with durable state where appropriate. File/line links open the selected editor; unsupported attachments/usage and title failures are explicit. Fixture controls are not counted as implementation. |
+| 8 | **M1 acceptance and review.** Close the connected CL2/U2/U3 surface and retained physical-input verification gaps for M1, then verify the combined milestone. | On both Codex and Claude, a real native flow covers first message → follow-up → restart/resume → file work/diff → revert → further work. Focused failure/recovery evidence and real keyboard/hover observations complement it. Coordination inspects scope, source and evidence independently before declaring M1 complete. |
+
+M1's “one session” goal is a complete daily workflow, not a one-record database
+limit. It requires **both Codex and Claude Code** (P7/P8, D-9), plus ordinary
+Project/Session management; it does not pull M2's fork, delegation, concurrent
+orchestration, worktrees or window-close setting forward. Search, outside-session
+import, provider updates and appearance polish keep their M3 assignments.
+
+### Package 1: accepted direction and remaining spec
+
+Revised 2026-11-12 after the independent review (`independent-review-2026-11-12.md`);
+the owner approved its recommendations.
+
+- **Why 1a comes first.** D-26 keeps old history while a new Session is created,
+  so the store, contracts and sidebar must hold more than one Session before any
+  follow-up can be sent. The current store rewrites the whole application history
+  on every commit and the live stream resends the whole Session on every delta;
+  both are reshaped once, for many Sessions and Turns, instead of once per package
+  (D-27). General Project/Session management (group 2) stays separate.
+- **Before the 1b spec:** record a short protocol investigation in `reference/`,
+  as was done for the first Codex Turn. The installed 0.167.0 stable schema has
+  `thread/resume`, `turn/steer`, `thread/fork` and `thread/revert` (history only,
+  no file changes); runtime behavior is unverified. Establish what happens when
+  the native history or workspace is missing, whether policy is re-applied on
+  resume, and whether a session-scoped approval grant survives resume.
+- **Failure behavior:** preserve the history and show an explicit
+  unavailable/retry state; never silently start a context-free replacement
+  conversation, and never present saved Items as a resumable provider conversation.
+
+### Parallel, document-only work
+
+Neither item changes product code or blocks 1a.
+
+- **Claude protocol findings.** M1 cannot close without Claude (D-9) and its
+  protocol is unknown. Investigate now so the provider boundary reshaped in 1a/1b
+  is not fitted to Codex alone; implementation stays in group 3. Output: a findings
+  file in `reference/` covering transport, approvals, interrupt, resume, rollback
+  and what remains unverified.
+- **Packaging investigation.** The app runs only through `pnpm dev`
+  (`bundle.active` is false). Establish what an installable macOS `.app` with a
+  stable code identity needs: the adjacent runtime launcher, protected-folder
+  consent, and GUI-launch environment (X19). A bundled app is also the accessible
+  native surface the open hover/keyboard verification needs. Build the installable
+  app right after 1b so daily use starts before the remaining groups.
+
+### Notes for later groups
+
+- **Group 3:** deliver the Claude adapter on the default instance first; several
+  instances per provider (P2) need a settings store, which the inventory makes a
+  dependency (P2 depends on X20) and which no earlier group provides.
+- **Group 4:** provider questions come first; today a question fails the Turn.
+  Queue/steer, modes and automatic continuation follow.
+- **Group 5:** one active Turn per workspace in M1 (D-30), so a Turn's diff has
+  one author.
+- **CL2:** its window-close setting is delivered in M2 with CL7 and X20, not in M1.
+
+No implementation slice is assigned by this plan. The next step is the 1a spec
+and the owner's agreement on it.

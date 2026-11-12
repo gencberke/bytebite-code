@@ -257,3 +257,22 @@ This avoids the observed rebuilt launchd helper Documents-consent prerequisite
 without changing production runtime policy or macOS security settings. Normal
 development launches from protected folders can still require consent. Stage
 cleanup receipts and executable hashes are part of acceptance evidence.
+
+## Known evidence limits (independent review, 2026-11-12)
+
+- The first `pnpm test:engine` run after a clean build failed once in
+  `accepted_unsubmitted_answer_is_durable_uncertain_and_never_replayed`: the
+  store reopened in the same process had no Session. Four later runs passed. The
+  reopen now asserts the store error first, so a repeat names its cause. The
+  likely cause, not confirmed, is the ownership lock being held briefly by a
+  process another parallel test was starting. Treat a cold-build failure here as
+  this open item, not as a new regression, until the cause is confirmed.
+- H4 now asserts that no storage error is shown after reopening following Quit
+  and after a forced kill. Before, an unchanged store alone passed that step.
+- `pnpm test:codex:live --case L2` now runs only that case.
+- Still not exercised by any test: the ordinary (non-acceptance) binary beyond
+  compiling, the default store location, GUI-launch executable discovery, the
+  native folder chooser, Cmd-Q and window close. A2 checks ignored late output
+  without a settle window.
+- A forced host kill leaves the launchd-owned runtime for the fixture to remove.
+  Reaping it in the product is part of roadmap package 1b.

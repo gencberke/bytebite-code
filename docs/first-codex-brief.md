@@ -1,6 +1,6 @@
 # First Codex implementation brief
 
-Status: four review corrections assigned to the same implementation chat (2026-11-12). Initial C1–C6 and real L1–L4 passed; step 4 remains in review until correction verification and re-review.
+Status: implemented and accepted after R1–R4 and the concurrent-discovery follow-up (2026-11-12), checkpointed in `27b69fa`. Step 4 is complete. The final "Coordination acceptance" section records evidence and limits; assignment/delivery sections below are historical.
 
 ## Goal and authority
 

@@ -1,6 +1,6 @@
 # What the UI needs from the engine
 
-Most UI surfaces are built ahead of the engine on fixture data. The bounded first-Codex screen now maps workspace/model/effort setup, first-message Session/Turn/work Items, live approvals/receipts, lifecycle/error states and reconnects from `crates/sphyrna-contracts/src/lib.rs` through generated types; the broader needs below remain for later slices (`../first-codex-brief.md`). This file lists, surface by surface, what each composite will need from the engine: the data it shows, the commands it sends and the states it can be in. The engine track reads it when it writes a spec or a contract; the UI track updates it when a surface changes.
+Most UI surfaces are built ahead of the engine on fixture data. The bounded first-Codex screen now maps workspace/model/effort setup, first-message Session/Turn/work Items, live approvals/receipts, lifecycle/error states and reconnects from `crates/sphyrna-contracts/src/lib.rs` through generated types (`../first-codex-brief.md`). Saved completed Items, truthful restart recovery and storage-error presentation are also wired (`../durable-history-brief.md`); the broader needs below remain for later slices. This file lists, surface by surface, what each composite will need from the engine: the data it shows, the commands it sends and the states it can be in. The engine track reads it when it writes a spec or a contract; the UI track updates it when a surface changes.
 
 It is a list of needs, not a contract. Contracts are Rust types in the contracts crate and their TypeScript is generated (`../architecture.md`, "UI and engine seam"). Each surface's view types are in its `apps/desktop/src/components/<feature>/<feature>-view.ts`; a mapping module turns contracts into those view types (roadmap U3). The engine does not have to match the view types field by field. Formatting (relative times, sizes, "2m") stays on the UI side unless a row says otherwise.
 
@@ -34,7 +34,7 @@ Ids in brackets are rows in `../reference/t3code-inventory.md`. M1 to M3 are the
 | --- | --- | --- |
 | Turns | Per turn: its user message, Items in order, status (working, stopping, completed, interrupted, failed), duration, model, token count. | The turn bar reads "Worked for 1m 2s · model · 12k tokens". |
 | User message | Text, attachments, time, delivery: sending, sent or failed. | |
-| Assistant message | Markdown text, streamed while it arrives. | The UI fades in words; partial text is open question 3 in architecture. |
+| Assistant message | Markdown text, streamed while it arrives. | The UI fades in words. Streaming text is live-only until explicit Item completion; completed content is saved under D-24 and `../specs/durable-history.md`. |
 | Reasoning | Text and a label such as "Thought for 12s", when the provider shares it. | Shown hidden, folded or open by the X20 setting, which is UI-side. |
 | Tool calls | Per call: kind (command, read, list, search, edit, web, mcp, other), verb, target, status (running, succeeded, failed, interrupted, declined, outcome unconfirmed), exit code, duration, command, output. Consecutive calls group into a run with a summary sentence. | Grouping and the summary can be the mapping's job. |
 | File changes | Per turn: changed files with additions, deletions and hunks. | The turn changes card and the diff view (C2). |
@@ -45,7 +45,7 @@ Ids in brackets are rows in `../reference/t3code-inventory.md`. M1 to M3 are the
 
 ## Requests
 
-`components/session-requests/`. [O8, D-7] M1.
+`components/session-requests/`. [O7, O8, D-7] M1.
 
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |

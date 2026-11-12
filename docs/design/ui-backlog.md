@@ -17,7 +17,7 @@ UI work that is agreed or noticed but not done yet. Remove an entry in the same 
 | Runtime mode set | The fixtures use Orca's four modes as placeholders until the D-7 spec settles the shared set; the connected Codex screen uses D-23's one verified fixed mode. | `composer-samples.ts`. |
 | Session search: wiring | The palette is built on sample results; searching, ranking and snippets are the engine's (O19). Find within the open session is not designed. | `SessionSearchPalette`, `session-search-view.ts`. |
 | Status bar: keep awake and resource figures | The bar is built (orca-screens.md, Status bar). Keeping the computer awake needs a shell or engine capability that is not in the inventory; the resource figures need the engine. | `KeepAwakeMenu`, `ResourceUsageIndicator`. |
-| Sidebar width persistence and window drag | The width resets on reload; `data-tauri-drag-region` is set on the titlebars but untested until the Tauri shell exists. | `AppShell`, `SidebarResizeHandle`. |
+| Sidebar width persistence and window drag | The width resets on reload; titlebars have `data-tauri-drag-region`, but native window dragging remains unverified. | `AppShell`, `PanelResizeHandle`. |
 | New session: Add project and recent folders | Project CRUD/recent-folder management remains outside the first Codex package. | `ProviderSetup` now uses the verified native folder dialog; the broader `ProjectPicker` callbacks still need their own domain. |
 | Changes panel: line comments | Comments on diff lines sent to the agent wait on the C2 spec. | orca-screens.md, Diff view, "Line comments". |
 | Changes panel: revert wording and effects | The dialog copy states what C3 says; what exactly is restored waits on the C3 spec. | `RevertDialog`. |
@@ -26,8 +26,8 @@ UI work that is agreed or noticed but not done yet. Remove an entry in the same 
 | Plan approval after plan mode | Providers ask to leave plan mode with their own Request; its options wait on the D-7 and O8 specs. | `PlanCard` shows the plan; the Request card would follow it. |
 | Settings: provider instance setup | Adding or configuring an instance waits on the P2 spec. | `ProviderSettings` lists and checks instances only. |
 | Settings: archiving | O20 keeps configurable automatic archiving; its triggers are not specified. | |
-| Settings: macOS notification permission | The permission prompt and its card need the Tauri shell. | Orca: `settings/notifications/NotificationsPane.tsx`. |
+| Settings: macOS notification permission | Native notification permission integration remains unwired. | Orca: `settings/notifications/NotificationsPane.tsx`. |
 | Shortcuts in the app | The fixtures bind ⌘B and ⌘⇧D only. ⌘N, ⌘K, ⌘, ⌘↑/⌘↓, ⌘1/⌘2 and Esc need the screen layer that owns those actions. | `lib/shortcuts.ts`, `useShortcuts`. |
 | `/` menu: Sphyrna's own commands | The owner agreed on the menu; which commands Sphyrna offers is not chosen. The samples reuse Plan, Model and Fork. | `composer-samples.ts`, `slashMenu`. |
-| Transparency with the native material | The switches and the shell's see-through surfaces exist; the macOS material (U2) needs the Tauri window, and contrast over the real material is unchecked. The app-shell fixtures stand a blurred backdrop (`fixtures/assets/desktop-backdrop.svg`) in for it. | `AppShell` `translucentSidebar`, `translucentConversation`. |
+| Transparency with the native material | The switches and the shell's see-through surfaces exist; native macOS material integration and contrast verification remain open. The app-shell fixtures stand a blurred backdrop (`fixtures/assets/desktop-backdrop.svg`) in for it. | `AppShell` `translucentSidebar`, `translucentConversation`. |
 | Color themes: accent choice and the app setting | Warm and Cool exist as token overrides; only the gallery sets `data-palette` today. Choosing an accent is later (answer 18). | `main.css`, Color themes. |

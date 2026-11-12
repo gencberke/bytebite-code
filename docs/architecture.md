@@ -2,7 +2,7 @@
 
 Status: sketch for discussion. It fixes the shape and the boundaries; exact behavior is settled per domain in `specs/`. Terms are defined in `glossary.md`.
 
-Step 3 and the first Codex Turn are accepted under their specs (D-17 to D-23). The first bounded durable-history subset is implemented under `specs/durable-history.md` (D-24/D-25), pending coordination review. Broader session management, provider resume and checkpoints below remain targets. Workspace file changes persist independently of app history.
+Step 3 and the first Codex Turn are accepted under their specs (D-17 to D-23). The first bounded durable-history subset is implemented and accepted under `specs/durable-history.md` (D-24/D-25). Broader session management, provider resume and checkpoints below remain targets. Workspace file changes persist independently of app history.
 
 ## Current durable-history boundary
 
@@ -26,6 +26,13 @@ ownership rather than silently running without a lock. Do not rename/replace a
 live store externally. SQLite uses DELETE rollback journaling, FULL synchronous
 writes and a 250 ms busy timeout. This establishes application-process crash
 consistency, not an additional hardware power-loss guarantee.
+
+This subset is not yet the write path sketched below. There is no decider: a
+command changes the snapshot under the state lock and the changed snapshot is
+committed. The projection is one JSON document for the whole application, and
+each `events` row is a full copy of it; nothing reads `events` or `effects` back
+except the consistency check and retirement. Live updates carry the whole
+Session. D-27 replaces this shape before follow-up messages.
 
 The saved projection excludes provider setup/authentication and clears unfinished
 message/reasoning text, command output and change-body fragments before any SQL
@@ -76,7 +83,7 @@ Read at the pinned commit (`reference/README.md`), mainly `packages/contracts/sr
                                       git (checkpoints)
 ```
 
-The Tauri shell is a thin host: it forwards commands to the engine and engine events to the web view. The engine can run and be tested without it. Whether running sessions continue after the window closes is configurable (D-11); process lifetime and explicit quit behavior require a spec.
+The Tauri shell is a thin host: it forwards commands to the engine and engine events to the web view. The engine can run and be tested without it. Configurable window-close background behavior remains a target (D-11, milestone M2). Explicit Quit follows `specs/durable-history.md` and awaits runtime cleanup before closing.
 
 ## Crates
 

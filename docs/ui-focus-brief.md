@@ -1,7 +1,9 @@
 # Existing UI hover and keyboard-focus verification
 
-Status: partially delivered for coordination review, 2026-11-12. Physical hover
-and keyboard acceptance remain unverified; the backlog is open.
+Status: bounded palette focus-return fix and fixture diagnostics accepted after
+coordination review (2026-11-12), checkpointed in `7665f69`. Physical hover and
+keyboard acceptance remain unverified; the backlog is open. Assignment/delivery
+sections below are historical; the final coordination section records acceptance.
 Base: accepted durable history `b9901fe`, with assignment at `3717127`. This
 targets already recorded U1 verification debt; it does not design a new UI or close broader U2.
 

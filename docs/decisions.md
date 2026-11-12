@@ -100,6 +100,8 @@ Status: accepted
 
 Use SQLite with migrations for local durable application data. Choose the Rust library, ownership locking, maintenance and retention details in the persistence spec. Event log retention remains a separate open question; session history must remain durable.
 
+D-24/D-25 settle the first subset's persistence boundary, library and ownership; longer-term maintenance and retention remain separate work.
+
 ## D-15: Use Session for the unit of work
 
 Status: accepted
@@ -119,6 +121,8 @@ D-13 sets what the first release contains; it does not set the order. The first 
 Each milestone ends with a working app. Moving a capability between milestones is a roadmap change, not a new decision.
 
 Cost accepted: some M1 contracts will be extended in M2, for example a session gaining a parent.
+
+"One session" in M1 means one complete single-session workflow, not a one-record limit: M1 includes ordinary Project and Session management (`roadmap.md`, "M1 delivery plan"). Sessions working together remain M2.
 
 ## D-17: The walking skeleton is an in-memory process-to-UI slice
 
@@ -237,3 +241,77 @@ Pin a compatible library version (locally checked: rusqlite 0.41.1); no ORM or
 connection pool is needed. Ownership and crash-consistency details are specified
 in `specs/durable-history.md`. This resolves the SQLite-library choice left open
 by D-14, not a new persistence backend or general recovery framework.
+
+## D-26: Preserve existing history; use native resume for new Sessions
+
+Status: accepted
+
+Owner accepted on 2026-11-12: preserve existing first-slice history as readable,
+clearly non-resumable history. Starting with the next Codex slice, new Sessions
+must use durable native provider conversations to support subsequent messages
+and resume after app restart. Current first-slice Codex threads are ephemeral;
+saved Sphyrna Items must not be presented as an existing resumable provider
+conversation or discarded to enable the new flow.
+
+This settles compatibility direction, not implementation details or completion.
+The next spec must define schema migration, the minimal new-Session entry path
+alongside old history, provider conversation references, runtime lifecycle and
+resume failure behavior. The completed-Item persistence boundary from D-24
+remains in force. Queue/steer, automatic continuation and general Project/Session
+management retain their separate planned packages in `roadmap.md`.
+
+No implementation package is dispatched by this decision. The owner requested
+an independent review of completed work and the M1 plan before further delivery.
+
+## D-27: Reshape storage and the live stream before resume
+
+Status: accepted
+
+Owner approved on 2026-11-12, following the independent review
+(`independent-review-2026-11-12.md`). The first durable-history store keeps the
+whole application history in one JSON projection and writes a full copy of it as
+an event on every commit; the live stream resends the whole Session on every
+update. That was sufficient for one Session and one Turn and does not carry M1.
+
+Before follow-up messages, move to schema v2 with Session/Turn/Item/Request rows
+and Item-level live updates, designed once for many Sessions and Turns. Migrate
+v1 without loss (D-26). Store a provider-instance reference with each Session
+from the start, using a default instance until P2 exists. The package also adds
+the minimal path to start and select a Session, because D-26 requires a new
+Session beside old history.
+
+Open, for the 1a spec: whether `events` becomes a real Item-level event log or is
+removed until something reads it, and the same question for the unread `effects`
+intents. Removing saved events needs the owner's explicit agreement, because D-24
+promises no pruning of persisted events.
+
+## D-28: Codex versions outside the tested list run with a visible warning
+
+Status: accepted
+
+Owner approved on 2026-11-12. The adapter currently refuses every Codex version
+except the one it was verified against, so a routine CLI update stops the app.
+Keep a list of tested versions. A version outside it is allowed only with an
+explicit, visible warning before work starts; it is never accepted silently and
+never reported as verified. Exact detection, wording and what still blocks
+(for example a failed handshake or policy conflict) belong to the 1b spec.
+
+## D-29: Non-blocking unsupported provider activity is shown, not fatal
+
+Status: accepted
+
+Owner approved on 2026-11-12. A provider request that blocks on an answer
+Sphyrna cannot give still fails explicitly (`specs/first-codex-turn.md`). Activity
+that does not block, such as a tool kind the adapter does not model, is shown as
+a notice and the Turn continues. Command output beyond the frame bound is
+truncated with a visible marker instead of failing the Turn. The spec and its
+scripted acceptance change together with the implementation in 1b.
+
+## D-30: One active Turn per workspace in M1
+
+Status: accepted
+
+Owner approved on 2026-11-12. Until worktrees arrive in M2 (G2), two Sessions
+may share a workspace but only one Turn runs in it at a time, so checkpoint
+diffs and revert have a single author. How a second submission is refused or
+held is specified with the Session-management package.

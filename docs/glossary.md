@@ -10,6 +10,7 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | -------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | Project        | A workspace record rooted at a directory.                                                                 |                                                                                       |
 | Workspace root | The project's base directory.                                                                             |                                                                                       |
+| Workspace      | The directory a session works in: a project's workspace root, a worktree, or a folder without a project.  | Docs and contracts use this for the folder a provider runtime is started in.         |
 | Worktree       | A separate Git checkout a session can use instead of the project's main checkout.                          |                                                                                       |
 | Session        | The durable conversation and work history in a project or directly in a folder. It outlives any provider process. | T3 Code calls this a Thread (D-15). |
 | Turn           | One user-to-agent cycle: a user message, the agent's work, and the follow-up work that settles it.        | T3 Code's contracts call this a Run. Sphyrna uses Turn (D-12). |

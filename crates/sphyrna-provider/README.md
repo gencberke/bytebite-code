@@ -5,7 +5,7 @@ first-message text/model selection, receives Interrupt/Shutdown/Answer controls,
 and emits normalized work/approval/terminal events. Inspection and a small
 descriptor allow setup without branching on provider names in the engine. It has
 no dependency on the engine or Tauri. The real Codex implementation lives in
-`../sphyrna-codex/`; the fake JSONL protocol below remains unchanged.
+`../sphyrna-codex/`; the fake JSONL protocol below includes explicit message completion for durable history.
 `ProcessProvider` owns the fake child, its pipes, termination and reaping. This is
 not a proposed Codex/Claude wire protocol.
 
@@ -18,10 +18,15 @@ The `sphyrna-fake-provider` binary uses UTF-8 JSON Lines over stdin/stdout:
 
 ```json
 {"kind":"text","text":"The fake provider is streaming."}
+{"kind":"textCompleted","text":"The fake provider is streaming. Completed through the real engine."}
 {"kind":"terminal","outcome":{"kind":"completed"}}
 {"kind":"terminal","outcome":{"kind":"interrupted"}}
 {"kind":"terminal","outcome":{"kind":"failed","message":"A useful error"}}
 ```
+
+`text` is a live delta; `textCompleted` supplies the full authoritative message
+and marks the Item complete for persistence. A terminal outcome alone does not
+complete unfinished Items (`../../docs/specs/durable-history.md`).
 
 Only one terminal outcome belongs to a run. The adapter stops accepting frames at
 that terminal; the engine also rejects all updates after settlement. An interrupt
