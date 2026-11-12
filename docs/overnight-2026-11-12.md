@@ -255,3 +255,9 @@ mid-package. No automatic next-slice dispatch after the agreed cutoff.
   One H6 normalization repeat also passes on the identical final build; total H6
   usage is two Luna/medium Turns. Coordination owns checkpoint and the next bounded
   reserve brief. No unresolved product decision; full step 5 remains partial.
+
+- **05:05 Istanbul:** durable history checkpointed as `b9901fe`. The first reserve
+  package is concrete in `ui-focus-brief.md`: native fixture F1–F6 hover/focus
+  verification and only demonstrated fixes under existing rules. Same chat/branch,
+  no provider work or new design. Connected UI/harness/docs ownership released to
+  implementation; coordinator keeps this plan and independent review.

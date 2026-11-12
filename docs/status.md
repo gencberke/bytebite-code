@@ -8,20 +8,20 @@ Every session updates its track's row and adds a handoff entry before it ends. K
 
 | Track | Paths it owns | Now | Next | Open questions for the owner |
 | --- | --- | --- | --- | --- |
-| Engine | `crates/`, `apps/desktop/src-tauri/`, `docs/specs/` for engine domains, `docs/architecture.md` | Durable-history subset accepted after H-R1 correction: single-owner SQLite, completed Items, atomic command/effect boundary and truthful recovery. | Checkpoint the reviewed package; provider resume/subsequent messages need the next product plan. | No new product decision; broader step 5 remains partial. |
-| UI | `apps/desktop/src/` except generated contract types, `docs/design/`, `docs/reference/orca-screens.md` | Restored-history, expired/uncertain receipts and storage-error presentation delivered and native-verified in the vertical slice. Earlier extra CUA capture remains unverified. | Prepare the bounded existing hover/focus verification debt; broader U2 stays separate. | Sphyrna's own `/` commands; Keep computer awake needs a capability outside the inventory (`reference/orca-screens.md`, answer 15). |
+| Engine | `crates/`, `apps/desktop/src-tauri/`, `docs/specs/` for engine domains, `docs/architecture.md` | Durable-history subset accepted after H-R1 correction: single-owner SQLite, completed Items, atomic command/effect boundary and truthful recovery. | No engine assignment. Provider resume/subsequent messages need the next product plan. | No new product decision; broader step 5 remains partial. |
+| UI | `apps/desktop/src/` except generated contract types, `docs/design/`, `docs/reference/orca-screens.md` | Restored-history, expired/uncertain receipts and storage-error presentation delivered and native-verified in the vertical slice. Earlier extra CUA capture remains unverified. | Verify/correct the bounded existing hover/focus debt under `ui-focus-brief.md`; broader U2 stays separate. | Sphyrna's own `/` commands; Keep computer awake needs a capability outside the inventory (`reference/orca-screens.md`, answer 15). |
 
-Shared docs, edited by one session at a time: `AGENTS.md`, `docs/roadmap.md`, `docs/decisions.md`, `docs/glossary.md`, `docs/product.md`, `docs/status.md`, `docs/working-agreement.md`, `docs/testing.md`, `docs/walking-skeleton-brief.md`, `docs/first-codex-brief.md`, `docs/durable-history-brief.md`, `docs/workflows/`, `docs/reference/t3code-inventory.md`.
+Shared docs, edited by one session at a time: `AGENTS.md`, `docs/roadmap.md`, `docs/decisions.md`, `docs/glossary.md`, `docs/product.md`, `docs/status.md`, `docs/working-agreement.md`, `docs/testing.md`, `docs/walking-skeleton-brief.md`, `docs/first-codex-brief.md`, `docs/durable-history-brief.md`, `docs/ui-focus-brief.md`, `docs/workflows/`, `docs/reference/t3code-inventory.md`.
 
 ## Active package and coordination
 
-- **Package:** durable-history H1–H6 and H-R1 accepted. Sources frozen for local checkpoint; no current implementation writer. The existing UI hover/focus debt is the next bounded reserve candidate.
-- **Ownership:** coordination owns acceptance/docs/checkpoint and next brief preparation. Implementation waits for the next assignment; no competing writer changes delivered paths.
-- **Coordination:** actual review remains mandatory. No provider resume, second message or multi-Session work is assigned; full step 5 remains incomplete.
+- **Package:** existing UI hover/keyboard-focus verification, the first overnight reserve package. Exact F1–F6 scope/acceptance is in `ui-focus-brief.md`; no new product/UI design decision.
+- **Ownership:** the same implementation chat owns the bounded existing composites, native fixture harness and directly relevant docs listed in the brief. Engine/provider/storage/contracts are frozen. Coordination owns scope/review and `overnight-2026-11-12.md`.
+- **Coordination:** source/runtime review before acceptance and local checkpoint. No provider calls, resume, second message, multi-Session work or broad U2 redesign.
 
 ## Repository
 
-- Reviewed baseline: `27b69fa` (`engine: checkpoint reviewed Codex desktop baseline`). It includes the existing foundation/UI plus accepted skeleton/Codex work. The reviewed durable-history package is on `codex/durable-history`, based on plan commit `0089911`; coordination is creating its accepted checkpoint.
+- Reviewed baseline: `27b69fa` (`engine: checkpoint reviewed Codex desktop baseline`). It includes the existing foundation/UI plus accepted skeleton/Codex work. Accepted durable history is `b9901fe` on `codex/durable-history`, after plan `0089911`. The UI reserve continues on that branch with one implementation writer; no branch switch by coordination.
 - The owner authorized local commits at meaningful reviewed package boundaries for the overnight run. Coordination owns staging/commits after source freeze; push/PR remain unauthorized. Keep the single implementation writer and recorded path ownership.
 
 ## Handoffs
