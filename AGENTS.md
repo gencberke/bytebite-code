@@ -31,6 +31,9 @@ recorded acceptance of an older build does not verify today's tree.
   with no product markup/layout/copy of their own. Use tokens from
   `apps/desktop/src/styles/main.css`. Visible changes follow the parity workflow
   before owner testing, including independent design review.
+- **Modes:** develop journeys research-first in separate mock and real modes of
+  the same UI; mock evidence never proves real behavior. Track stages on the
+  [journey board](docs/journeys.md).
 - **Tests:** prioritize real behavior and integration evidence. Select checks by
   change impact; full suites are not automatic. Avoid source-text assertions and
   tests that mirror implementation; regression tests must fail without the fix.
@@ -54,6 +57,7 @@ recorded acceptance of an older build does not verify today's tree.
 
 | Trigger | Required reading for that task |
 | --- | --- |
+| Build or integrate a journey | [Journey workflow](docs/workflows/journey.md), [journey board](docs/journeys.md), active milestone plan and affected dossier. |
 | Change product scope, behavior or terms | Relevant [product](docs/product.md), [glossary](docs/glossary.md), [roadmap](docs/roadmap.md), inventory and decisions via the [map](docs/README.md); affected domain spec. |
 | Implement engine behavior | [Engine workflow](docs/workflows/engine-slice.md), affected [spec](docs/specs/README.md), relevant [architecture](docs/architecture.md) boundaries. |
 | Change anything visible | Relevant [style guide](docs/design/STYLEGUIDE.md), [surface](docs/design/surfaces.md), [checkpoint](docs/design/ui-implementation-checkpoint.md), and [parity workflow](docs/workflows/ui-parity.md). New/changed composites also use [UI composite](docs/workflows/ui-composite.md). |

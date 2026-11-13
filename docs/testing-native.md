@@ -12,7 +12,7 @@ results here are not fresh acceptance evidence.
 
 ## Actual-app boundary
 
-Acceptance uses the actual Tauri binary and its webview. It enters text, clicks controls and reads visible outcomes through the ordinary screen/controller path. It must not stub `invoke`, swap the engine for a JavaScript store, inject prebuilt domain events into the screen, or use direct backend calls in place of the UI action being tested.
+Real-mode acceptance uses the actual Tauri binary and its webview. It enters text, clicks controls and reads visible outcomes through the ordinary screen/controller path. It must not stub `invoke`, swap the engine for a JavaScript store, inject prebuilt domain events into the screen, or use direct backend calls in place of the UI action being tested.
 
 The external provider may be the scripted fake child process. Its scenarios control output, waits, terminal events, errors and process exit. Scenario configuration belongs to development/test setup, not product UI. Keep the adapter, contracts, command path, state updates and subscription code real.
 

@@ -8,13 +8,17 @@ implementing session; the design reviewer must be independent of that implemente
 
 ## Process
 
-1. Identify affected supported states from the spec/contracts. Omit unsupported
+1. In real mode, identify affected supported states from the spec/contracts. Omit unsupported
    controls without separate advance permission; list each omission for owner
    acceptance of the pass. Never fake a capability or leave a disabled placeholder.
    A supported state without an approved fixture needs design and owner approval.
+   Mock mode may simulate current-milestone capabilities, is visibly marked, and
+   keeps unsupported/failure states truthful to its capability profile.
 2. Pin the approved revision, fixture export and reference capture. Missing approval
    identity requires an owner decision; never invent it or edit the fixture just
-   to make implementation appear compliant.
+   to make implementation appear compliant. An explicitly authorized unattended
+   run may pin a provisional working revision and list it for owner review;
+   this is not approval.
 3. Capture fixture and native app in the same state, viewport and theme, light/dark.
    Use scripted external peers, not live model calls. Cover affected narrow-width,
    motion, real-data, hover/focus/disabled states; extend capture support or record
@@ -60,3 +64,17 @@ Report the most visible issue first: plain consequence, surface/state, fixture/a
 observations, both capture paths, likely cause with file/line and classification.
 List compared, matching and unavailable states. Missing captures or an unapproved
 baseline cannot pass.
+
+## Journey reference chain
+
+The approved fixture defines one composite state; an accepted mock journey defines
+how shared composites work together. Both sources render the same composites.
+Capture fixture/mock pairs for composite parity and mock/real pairs for integrated
+journey states, at the same viewport/theme. Identity includes the commit, scenario,
+capability profile and captures. Changed shared UI or transitions require fresh
+review; earlier acceptance is never silently transferred.
+
+Missing designs may be built as **pending** composites from existing tokens under
+an authorized journey assignment. List each in the journey board's owner review
+queue. Owner acceptance, independent comparison, mock behavior and real behavior
+remain separate; the ongoing mock-first run may proceed while acceptance is pending.

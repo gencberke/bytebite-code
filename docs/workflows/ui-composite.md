@@ -17,9 +17,17 @@ if source investigation is needed. Check new capability scope against the invent
    full/reduced motion for animations. Run `pnpm --dir apps/desktop check` and
    other [impact-selected checks](../testing.md). Search touched files for raw
    hex colors, `text-[`, `rounded-[` and `shadow-[`; use approved tokens instead.
-4. Show the design to the owner; record decisions in surfaces and pin approval
+4. For an authorized mock-first journey, build design gaps as **pending**
+   composites using existing tokens and list them for owner review on the
+   [journey board](../journeys.md). Preserve existing approved fixture versions;
+   never change a reference to obtain parity.
+5. Show the design to the owner; record decisions in surfaces and pin approval
    revision/export/capture in the checkpoint. Record copied/adapted material in
    [third-party notices](../../THIRD_PARTY_NOTICES.md) and residuals in backlog.
+
+Pending composites may make a mock journey walkable; this does not close design
+acceptance. The [journey reference chain](ui-parity.md#journey-reference-chain)
+keeps fixture/mock and mock/real comparisons distinct.
 
 Composite completion requires approved affected fixtures and passing relevant
 checks. Connected features also require their actual native flow and

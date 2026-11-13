@@ -9,6 +9,7 @@ file, not every document in a category.
 | Need | Owner |
 | --- | --- |
 | Product scope, terms, delivery order | [Product](product.md), [glossary](glossary.md), [roadmap](roadmap.md), [capability inventory](reference/t3code-inventory.md) |
+| Journey stages, evidence and owner review | [Journey board](journeys.md) |
 | Current work / unresolved findings | [Status](status.md) / [backlog](backlog.md) |
 | Agreed behavior / technical boundaries | Domain [specs](specs/README.md) / [architecture](architecture.md) |
 | Visual rules and engine requirements | [Style guide](design/STYLEGUIDE.md), [surfaces](design/surfaces.md), [engine needs](design/engine-needs.md) |

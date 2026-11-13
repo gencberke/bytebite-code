@@ -5,6 +5,7 @@ contains common rules. Each workflow adds only its task-specific steps.
 
 | Task | Workflow |
 | --- | --- |
+| Research, mock or integrate a connected journey | [Journey development](journey.md) |
 | Investigate T3 Code or Orca | [Reference port](reference-port.md) |
 | Write/change a behavior specification | [Spec](spec.md) |
 | Implement engine behavior | [Engine slice](engine-slice.md) |

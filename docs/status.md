@@ -5,41 +5,37 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
 
 ## Now
 
-- Codex multi-Session foundation, continuation and Project organization have
-  accepted functional deliveries. Later hardening has evidence but no passing
-  aggregate. Existing dirty UI fixes are source-inspected, not freshly verified.
-- The owner rejected the connected UI on 2026-11-13. A first parity pass on the
-  dirty tree is captured and reviewed but not accepted; see the
-  [checkpoint](design/ui-implementation-checkpoint.md).
-- Owner direction (D-40, 2026-11-14): Sphyrna is developed mock-first by journey,
-  with research first. The [plan](plans/mock-first-app.md) is queued: it covers
-  the move to this structure and M1 delivery as an outcome ladder (safe base,
-  structure and pilot, walkable M1 mock, research dossiers, engine foundations,
-  real integration, M1 candidate, M1 delivered). Ten M1 journeys and the owner's
-  refinements are in D-39; exact Revert keeps its gate. The owner assigned it on
-  2026-11-14 as an unattended run with no deadline: one coordinating session
-  with subagents, local commits, live turns on two named models. M1 is the
-  target and the walkable mock is the first outcome to see.
-- Paging's first visual draft was rejected. D-38 now clarifies only ordinary
-  upward loading: latest 2–3 Turns, a small top-edge loading indicator, then an
-  older Turn prepended without a jump. The [replacement draft](design/paging-states.md)
-  awaits review; the technical spec/contract remain draft.
-  It remains unimplemented and not dispatched. Claude provider support and
-  packaging remain [queued investigations](plans/m1-investigations.md).
+- Active unattended [mock-first M1 run](plans/mock-first-app.md), completion owner:
+  coordinating Codex session. Current rung: **R0 complete; R1 next**. First viewing
+  outcome: R2, all ten walkable journeys; then continue toward R6.
+- Existing dirty work was preserved unchanged in documentation checkpoint
+  `1fd09b7` and product checkpoint `0b2c1e7`. The clean tree was confirmed.
+  Fresh native baseline passed skeleton/Codex/history/foundation/continuation,
+  PJ3/PJ4 and migration/rollback. PJ1/PJ2/PJ5/PJ6 remain unverified because the
+  native folder chooser was not exercised; aggregate exit 1. A subsequent focused
+  PJ1 run passed with three actual native chooser selections; PJ2/PJ5/PJ6 remain
+  open. See the board.
+- [Journey board](journeys.md) owns stage/evidence and owner review state.
+  Mock entry is not implemented yet. PC-01 uses `0b2c1e7` as a provisional
+  [working visual baseline](design/mock-first-baseline.md); no fixture approval
+  or new parity acceptance is claimed.
+- Exact Revert remains behind C3 after breadth. Owner choices remain provisional;
+  no spec is newly agreed, no fixture approved, and no packaging is authorized.
 
-## Next work and ownership
+## Active ownership
 
-| Responsibility | Paths when assigned | Next step |
+| Owner | Exclusive writes | Current work |
 | --- | --- | --- |
-| Engine | `crates/`, `apps/desktop/src-tauri/`, generated contracts, engine specs/architecture | Review the simplified paging draft and reconcile the draft [spec](specs/paged-history.md)/[contract](specs/paged-history-contract.md) before assigning the [plan](plans/paged-history-brief.md). The rejected body-navigation/copy/render-index expansion is withdrawn. |
-| UI | Desktop source except generated types; design docs and review adapters | First parity pass captured and reviewed ([checkpoint](design/ui-implementation-checkpoint.md)). D-37 settled UI-6, approval options and the Connection details row. Pending designs are reviewed with mock journeys. PAR-2 and automatic provider checks are agreed, with specs/implementation still needed (D-39). UI-1 needs a host resync hook. The active [mock-first plan](plans/mock-first-app.md) reorders this work by journey. |
+| Coordinating session | UI/mock, native harness and runs, shared docs, integrations and commits | R1 source/controller boundary and pilot; R2 stays first priority. |
+| engine_foundations | Engine, host, generated contracts, engine specs/tests in isolated checkouts | E1 ready, held for review/integration. E4 advancing independently; E2/E3/E5 assigned. Sole generated-contract writer. No native runs. |
+| research_core | J03/J05/J02/J04/J07/J10 dossiers in isolated checkout | Breadth first; finished files held for coordinator review. |
+| research_provider | E6 findings and J01/J06/J08/J09 dossiers in isolated checkout | Claude facts and journey breadth/depth; no adapter claim. |
 
-These rows describe responsibilities, not live chat reservations. Record actual
-writers and one completion owner when starting a task; one session may hold both.
-Confirm concurrent writers before editing. This checkout contains existing
-uncommitted product work; inspect it rather than relying on an old build hash.
+No other live writers are assigned by this run. Prior assignments and handoffs
+below are historical context. Native acceptance never overlaps; worker writes
+are reviewed and integrated before the completion owner commits.
 
-Latest handoff (planning, 2026-11-14): an independent review of the mock-first
+Previous planning handoff (2026-11-14, before this run): an independent review of the mock-first
 plan was accepted by the owner and the plan was rewritten (D-40). Documentation
 only: no product source changed, nothing was run except `pnpm docs:check`, and
 nothing is committed. The owner then filled in the run assignment. Next: the

@@ -73,3 +73,17 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Handoff    | A context summary transferred between sessions. Fork results can be transferred back to their source session; transfer details remain to be specified. |
 | Fork       | A new session that starts from a point in another session.                                      |
 | Subagent   | Work a turn delegates. Provider-native subagents live inside the provider; a delegated task is a child session the engine owns, on any provider. |
+
+## Journey development
+
+| Term | Meaning |
+| --- | --- |
+| Journey | A connected product flow with states, transitions and cross-surface consequences; the unit of development and acceptance. |
+| Mock mode | Visibly marked development environment using a simulated world and the shared product UI; never opens real stores or providers. |
+| Real mode | Product operation backed by the engine, storage and actual providers; exposes only supported capabilities. |
+| Source | Domain data/action boundary consumed by shared application controllers; implemented separately for mock and real modes. |
+| Mock world | One authoritative in-memory set of related simulated entities, owned outside React screens. |
+| Scenario | A reproducible starting world, capability profile and scheduled external behavior. |
+| Capability profile | The operations and availability represented by a scenario or source. |
+| Dossier | A journey's evidence-qualified research, with breadth before its mock and depth before its real package. |
+| Accepted reference | Owner-accepted fixture or mock journey identified by commit, state/scenario, capability profile and captures. |
