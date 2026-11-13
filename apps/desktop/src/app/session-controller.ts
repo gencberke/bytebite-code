@@ -1,0 +1,328 @@
+import type { Command, Project, SessionDetail, Snapshot } from '../generated/contracts'
+import type { PlatformSource } from '../app-source/platform-source'
+import type { SessionConnection, SessionSource } from '../app-source/session-source'
+import type { ComposerBlock } from '../components/composer/composer-availability'
+
+export type SessionControllerState = {
+  snapshot?: Snapshot
+  detail?: SessionDetail
+  selected?: string
+  draftProjectId: string | null
+  workspaceDraft: { value: string; checked: boolean }
+  drafts: Record<string, string>
+  selectionPending: boolean
+  configurePending: boolean
+  sending: boolean
+  error?: string
+}
+
+/** Application-lifetime ordering and drafts, shared by real and mock sources. */
+export class SessionController {
+  private state: SessionControllerState = {
+    draftProjectId: null,
+    workspaceDraft: { value: '', checked: true },
+    drafts: {},
+    selectionPending: true,
+    configurePending: false,
+    sending: false
+  }
+  private closed = false
+  private listeners = new Set<() => void>()
+  private selectionQueue: Promise<void> = Promise.resolve()
+  private selectionGeneration = 0
+  private configureQueue: Promise<void> = Promise.resolve()
+  private configureGeneration = 0
+  private desiredSelection?: string
+  private desiredProjectId: string | null = null
+  private inFlightSelection?: { id?: string; removed: boolean }
+  private knownProjects = new Set<string>()
+  readonly connection: SessionConnection
+  readonly source: SessionSource
+  readonly platform: PlatformSource
+
+  constructor(source: SessionSource, platform: PlatformSource) {
+    this.source = source
+    this.platform = platform
+    this.connection = source.connect({
+      snapshot: (snapshot) => {
+        const current = new Set(snapshot.projects.map((project) => project.id))
+        const removed =
+          this.state.draftProjectId &&
+          this.knownProjects.has(this.state.draftProjectId) &&
+          !current.has(this.state.draftProjectId)
+        if (removed) this.desiredProjectId = null
+        this.knownProjects = current
+        this.update({
+          snapshot,
+          ...(removed ? { draftProjectId: null } : {}),
+          ...(snapshot.setup && this.state.workspaceDraft.checked
+            ? { workspaceDraft: { value: snapshot.setup.workspace, checked: true } }
+            : {})
+        })
+      },
+      detail: (detail) => this.update({ detail }),
+      error: this.setError,
+      removed: (id) => this.removed(id)
+    })
+    // A renderer start selects the draft; navigating/remounting a screen never reconnects.
+    void this.select()
+  }
+
+  read = () => this.state
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+  private update(value: Partial<SessionControllerState>) {
+    if (this.closed) return
+    this.state = { ...this.state, ...value }
+    for (const notify of this.listeners) notify()
+  }
+  setError = (error?: string) => this.update({ error })
+  commandId = () => this.source.commandId()
+  setDraft = (value: string) => {
+    this.update({ drafts: { ...this.state.drafts, [this.state.selected ?? '']: value } })
+  }
+  editWorkspace = (value: string) => {
+    this.desiredProjectId = null
+    this.update({ draftProjectId: null, workspaceDraft: { value, checked: false } })
+  }
+
+  private removed(id: string) {
+    if (this.inFlightSelection?.id === id) this.inFlightSelection.removed = true
+    if (this.desiredSelection === id) {
+      const invalidated = ++this.selectionGeneration
+      this.desiredSelection = undefined
+      this.update({ selected: undefined })
+      void this.connection.select()
+      if (this.state.selectionPending) {
+        this.selectionQueue = this.selectionQueue.finally(() => {
+          if (this.selectionGeneration === invalidated) this.update({ selectionPending: false })
+        })
+      }
+    } else if (this.state.selected === id) this.update({ selected: undefined })
+  }
+
+  select = (id?: string): Promise<void> => {
+    if (this.closed) return Promise.resolve()
+    this.desiredSelection = id
+    this.update({ selectionPending: true })
+    const generation = ++this.selectionGeneration
+    this.selectionQueue = this.selectionQueue
+      .catch(() => {})
+      .then(async () => {
+        if (this.closed) return
+        const flight = { id, removed: false }
+        this.inFlightSelection = flight
+        try {
+          const receipt = await this.source.submit({
+            kind: 'selectSession',
+            commandId: this.commandId(),
+            sessionId: id ?? null
+          })
+          if (this.closed || flight.removed) return
+          if (!receipt.accepted) {
+            if (generation === this.selectionGeneration) this.setError(receipt.error ?? 'Selection was rejected')
+            return
+          }
+          this.update({ selected: id, ...(generation === this.selectionGeneration ? { error: undefined } : {}) })
+          void this.connection.select(id)
+        } finally {
+          if (this.inFlightSelection === flight) this.inFlightSelection = undefined
+        }
+      })
+      .catch((error: unknown) => {
+        if (generation === this.selectionGeneration) this.setError(String(error))
+      })
+      .finally(() => {
+        if (generation === this.selectionGeneration) this.update({ selectionPending: false })
+      })
+    return this.selectionQueue
+  }
+
+  action = async (command: Command) => {
+    try {
+      const receipt = await this.source.submit(command)
+      if (!receipt.accepted) this.setError(receipt.error ?? 'Action was rejected')
+      return receipt.accepted
+    } catch (error) {
+      this.setError(String(error))
+      return false
+    }
+  }
+
+  get block(): ComposerBlock | undefined {
+    const { snapshot, detail, selected, selectionPending, configurePending, sending, workspaceDraft } = this.state
+    const setup = snapshot?.setup
+    const provider = setup?.provider ?? 'Codex'
+    const turn = detail?.session.turns.at(-1)
+    const reason = selected
+      ? snapshot?.sessions.find((row) => row.id === selected)?.continuationUnavailableReason
+      : undefined
+    if (!snapshot) return { kind: 'connecting' }
+    if (snapshot.storage?.error) return { kind: 'history-unavailable' }
+    if (snapshot.runtimeRecoveryError)
+      return { kind: 'engine', reason: snapshot.runtimeRecoveryError, continuable: true }
+    if (selectionPending) return { kind: 'switching' }
+    if (configurePending) return { kind: 'updating-target' }
+    if (sending) return { kind: 'sending' }
+    if (setup?.untestedVersion && setup.acknowledgedVersion !== setup.untestedVersion)
+      return { kind: 'version-unacknowledged', provider }
+    if (selected && !detail?.session) return { kind: 'loading-session' }
+    if (selected && reason) return { kind: 'engine', reason, continuable: false }
+    if (turn?.status === 'working' || turn?.status === 'stopping') return { kind: 'turn-working' }
+    if (!selected && setup && !workspaceDraft.value) return { kind: 'no-target' }
+    if (!selected && setup && (!setup.selection || setup.checking || setup.error))
+      return { kind: 'setup-incomplete', provider }
+    if (!selected && setup && !workspaceDraft.checked) return { kind: 'target-unchecked', provider }
+    return undefined
+  }
+
+  send = async () => {
+    if (this.block) return
+    const { selected, drafts } = this.state
+    const key = selected ?? ''
+    const text = drafts[key] ?? ''
+    if (!text.trim()) return
+    const selectionGeneration = this.selectionGeneration
+    this.update({ sending: true, error: undefined })
+    try {
+      const receipt = await this.source.submit(
+        selected
+          ? { kind: 'sendMessage', commandId: this.commandId(), sessionId: selected, text }
+          : { kind: 'startSession', commandId: this.commandId(), text }
+      )
+      if (!receipt.accepted) this.setError(receipt.error ?? 'Message was rejected')
+      else {
+        const current = this.state.drafts
+        this.update({ drafts: { ...current, [key]: current[key] === text ? '' : (current[key] ?? '') } })
+        if (!selected && receipt.sessionId) {
+          // A late first-message receipt must not take navigation back from the user.
+          void this.select(selectionGeneration === this.selectionGeneration ? receipt.sessionId : this.desiredSelection)
+        }
+      }
+    } catch (error) {
+      this.setError(String(error))
+    } finally {
+      this.update({ sending: false })
+    }
+  }
+
+  stop = async () => {
+    const session = this.state.detail?.session
+    const turn = session?.turns.at(-1)
+    if (session && turn?.status === 'working')
+      await this.action({ kind: 'interrupt', commandId: this.commandId(), sessionId: session.id, turnId: turn.id })
+  }
+
+  configure = (
+    model: string | null = null,
+    effort: string | null = null,
+    path = this.state.workspaceDraft.value,
+    projectId = this.state.draftProjectId
+  ) => {
+    const generation = ++this.configureGeneration
+    this.update({ configurePending: true })
+    this.configureQueue = this.configureQueue
+      .catch(() => {})
+      .then(async () => {
+        if (this.closed) return
+        const receipt = await this.source.submit({
+          kind: 'configure',
+          commandId: this.commandId(),
+          workspace: path,
+          projectId,
+          model,
+          effort
+        })
+        if (generation !== this.configureGeneration) return
+        this.setError(receipt.accepted ? undefined : (receipt.error ?? 'Setup was rejected'))
+        if (receipt.accepted)
+          this.update({
+            workspaceDraft: {
+              ...this.state.workspaceDraft,
+              checked: this.state.workspaceDraft.value === path && this.desiredProjectId === projectId
+            }
+          })
+      })
+      .catch((error: unknown) => {
+        if (generation === this.configureGeneration) this.setError(String(error))
+      })
+      .finally(() => {
+        if (generation === this.configureGeneration) this.update({ configurePending: false })
+      })
+    return this.configureQueue
+  }
+
+  openDraft = async (project?: Project) => {
+    const pending = this.select()
+    const generation = this.selectionGeneration
+    await pending
+    if (generation !== this.selectionGeneration || this.state.selected !== undefined) return
+    if (project) await this.chooseTarget(project.root, project.id)
+  }
+  chooseTarget = async (path: string, projectId: string | null) => {
+    this.desiredProjectId = projectId
+    this.update({ draftProjectId: projectId, workspaceDraft: { value: path, checked: false } })
+    await this.configure(null, null, path, projectId)
+  }
+  chooseFolder = async () => {
+    try {
+      const path = await this.platform.chooseWorkspace()
+      if (path) await this.chooseTarget(path, null)
+    } catch (error) {
+      this.setError(String(error))
+    }
+  }
+  addProject = async () => {
+    try {
+      const path = await this.platform.chooseWorkspace()
+      if (!path) return
+      const receipt = await this.source.submit({ kind: 'addProject', commandId: this.commandId(), folder: path })
+      if (!receipt.accepted || !receipt.projectId) {
+        this.setError(receipt.error ?? 'Project could not be added')
+        return
+      }
+      await this.chooseTarget(path, receipt.projectId)
+    } catch (error) {
+      this.setError(String(error))
+    }
+  }
+  answer = async (requestId: string, optionId: string) => {
+    const session = this.state.detail?.session
+    if (session)
+      await this.action({
+        kind: 'answerRequest',
+        commandId: this.commandId(),
+        sessionId: session.id,
+        requestId,
+        optionId
+      })
+  }
+  acknowledgeVersion = async () => {
+    const version = this.state.snapshot?.setup?.untestedVersion
+    if (version)
+      await this.action({
+        kind: 'acknowledgeVersion',
+        commandId: this.commandId(),
+        providerInstance: 'default',
+        version
+      })
+  }
+  quit = async () => {
+    try {
+      await this.platform.quit()
+    } catch (error) {
+      this.setError(String(error))
+    }
+  }
+  close() {
+    this.closed = true
+    this.selectionGeneration++
+    this.configureGeneration++
+    this.connection.close()
+    this.listeners.clear()
+  }
+}

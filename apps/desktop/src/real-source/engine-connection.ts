@@ -1,6 +1,5 @@
-import { SessionDetailState } from './session-detail-state'
+import { SessionDetailState } from '@/app/session-detail-state'
 import { Channel, invoke } from '@tauri-apps/api/core'
-import { open } from '@tauri-apps/plugin-dialog'
 import type {
   Command,
   CommandReceipt,
@@ -156,10 +155,4 @@ export function connectEngine(
       selectionGeneration++
     }
   }
-}
-export function quitApp() {
-  return invoke<void>('quit_app')
-}
-export function chooseWorkspace() {
-  return open({ directory: true, multiple: false })
 }

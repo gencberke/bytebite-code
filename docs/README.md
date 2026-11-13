@@ -32,6 +32,9 @@ Run from the repository root. Test selection and commands live in testing.
 | Command | Use |
 | --- | --- |
 | `pnpm install` | Install pinned workspace dependencies. |
+| `pnpm dev:mock` | Open the isolated browser mock at `/mock.html`; no provider or real store. |
+| `pnpm test:app` | Check shared controller/world ordering and reset behavior. |
+| `pnpm test:native --mock` | Walk mock journeys in the isolated native WebKit host and capture them. |
 | `pnpm dev` | Run the ordinary native app with installed Codex. |
 | `pnpm --dir apps/desktop fixtures` | Open the design fixture gallery. |
 | `pnpm contracts` / `pnpm contracts:check` | Generate Rust-derived UI types / reject stale output. |

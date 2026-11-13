@@ -1,5 +1,6 @@
 import { SquarePen } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { usePresentationTime } from '@/lib/presentation-clock'
 import type { Command, Project, SessionSummary } from '@/generated/contracts'
 import { SidebarContent } from '@/components/app-shell/sidebar-content'
 import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
@@ -10,6 +11,7 @@ import { SessionRow } from '@/components/session-list/session-row'
 import { orderedProjects, orderedSessions, projectView, sessionRow } from './session-list-mapping'
 
 type Props = {
+  commandId: () => string
   projects: Project[]
   sessions: SessionSummary[]
   selected?: string
@@ -34,13 +36,10 @@ export function SessionSidebar({
   onNew,
   sessionActions,
   onCommand,
-  modelLabel
+  modelLabel,
+  commandId
 }: Props) {
-  const [, setClock] = useState(0)
-  useEffect(() => {
-    const timer = window.setInterval(() => setClock((value) => value + 1), 60_000)
-    return () => window.clearInterval(timer)
-  }, [])
+  const now = usePresentationTime()
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [renamingProject, setRenamingProject] = useState<string>()
   const [removing, setRemoving] = useState<Project>()
@@ -68,7 +67,6 @@ export function SessionSidebar({
   const groups = orderedProjects(projects)
   const pinned = ordered.filter((s) => s.pinned)
   const folders = ordered.filter((s) => !s.pinned && !s.projectId)
-  const commandId = () => crypto.randomUUID()
   const renderSession = (session: SessionSummary, underProject = false) => {
     const view = { pinned: session.pinned, unread: session.unread }
     const actions = sessionActions(session)
@@ -80,7 +78,7 @@ export function SessionSidebar({
           data-unread={session.unread}
         >
           <SessionRow
-            session={sessionRow(session, modelLabel)}
+            session={sessionRow(session, modelLabel, now)}
             current={selected === session.id}
             underProject={underProject}
             onSelect={() => onSelect(session.id)}

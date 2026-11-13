@@ -1,0 +1,54 @@
+import type { SessionSource } from '../app-source/session-source'
+import { SessionDetailState } from '../app/session-detail-state.ts'
+import type { MockWorld } from './mock-world'
+
+export function createMockSessionSource(world: MockWorld): SessionSource {
+  return {
+    commandId: world.id,
+    submit: world.submit,
+    connect(observer) {
+      const state = new SessionDetailState()
+      let selected: string | undefined
+      let closed = false
+      const stop = world.listen((events) => {
+        if (closed) return
+        for (const event of events) {
+          const update = event.update
+          if (update.kind === 'sessionRemoved') {
+            if (selected === update.sessionId) {
+              selected = undefined
+              state.reset()
+              observer.detail(undefined)
+            }
+            observer.removed(update.sessionId)
+          }
+          if (state.apply(event)) observer.detail(state.read())
+        }
+        if (
+          events.some(({ update }) =>
+            ['sessionChanged', 'sessionRemoved', 'projectChanged', 'projectRemoved', 'draftChanged'].includes(
+              update.kind
+            )
+          )
+        )
+          observer.snapshot(world.snapshot())
+      })
+      observer.snapshot(world.snapshot())
+      return {
+        items: state,
+        async select(id) {
+          if (closed) return
+          selected = id
+          const detail = id ? world.detail(id) : undefined
+          state.reset(detail)
+          observer.detail(detail)
+          if (id && !detail) observer.removed(id)
+        },
+        close() {
+          closed = true
+          stop()
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,541 @@
+import type {
+  ApprovalRequest,
+  Command,
+  CommandReceipt,
+  EngineEvent,
+  EntityUpdate,
+  Item,
+  Project,
+  Session,
+  SessionSummary,
+  SetupState,
+  Snapshot,
+  Turn
+} from '../generated/contracts'
+import { answer, interimReply, prompt, reasoning } from '../components/session-timeline/timeline-samples.ts'
+import { describedCommandApproval } from '../components/session-requests/request-samples.ts'
+import { MockClock } from './mock-clock.ts'
+
+export type PilotStage = 'launch' | 'working' | 'approval' | 'settled'
+export type MockProfile = 'ready' | 'unavailable' | 'failure'
+const selection = { provider: 'Codex', model: 'gpt-6-luna', effort: 'medium' }
+
+/** One connected world. Nothing in this module can reach the host or filesystem. */
+export class MockWorld {
+  readonly clock = new MockClock()
+  readonly sessions = new Map<string, Session>()
+  readonly projects = new Map<string, Project>()
+  private listeners = new Set<(events: EngineEvent[]) => void>()
+  private sequence = 0
+  private setupGeneration = 0
+  private nextId = 0
+  private selected?: string
+  private receipts = new Map<string, CommandReceipt>()
+  setup: SetupState
+  stage: PilotStage = 'launch'
+
+  readonly runId: number
+  profile: MockProfile
+  constructor(runId: number, profile: MockProfile = 'ready') {
+    this.runId = runId
+    this.profile = profile
+    this.projects.set('ledger', {
+      id: 'ledger',
+      name: 'Ledger API',
+      root: '/mock/ledger-api',
+      pinned: false,
+      position: 0
+    })
+    this.setup = {
+      projectId: null,
+      workspace: '/mock/workspaces/new-session',
+      provider: 'Codex',
+      checking: false,
+      selection,
+      runtimeMode: 'Workspace write · Ask on request',
+      untestedVersion: null,
+      acknowledgedVersion: null,
+      availability: {
+        executable: 'Mock Codex',
+        version: '0.167.0',
+        tested: true,
+        models: [
+          {
+            id: 'gpt-6-luna',
+            label: 'GPT-6 Luna',
+            efforts: ['low', 'medium', 'high'],
+            defaultEffort: 'medium',
+            isDefault: true
+          }
+        ]
+      },
+      error: profile === 'unavailable' ? 'Codex is unavailable in this scenario. Retry the check.' : null
+    }
+    const saved = this.createSession('Inspect the project notes', '/mock/ledger-api', 'ledger')
+    this.addTurn(saved.id, 'Inspect the project notes', true)
+    this.sessions.set(saved.id, { ...this.sessions.get(saved.id)!, title: 'Project notes', unread: false })
+  }
+
+  id = () => `mock-${this.runId}-${++this.nextId}`
+  listen(listener: (events: EngineEvent[]) => void) {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+  summary(session: Session): SessionSummary {
+    const turn = session.turns.at(-1)
+    return {
+      ...session,
+      latestTurnStatus: turn?.status ?? 'completed',
+      latestModelSelection: turn?.modelSelection ?? selection,
+      pendingRequests: session.requests.filter((request) => request.status === 'pending').length,
+      continuationUnavailableReason:
+        this.profile === 'unavailable' ? 'Provider is unavailable; saved history remains readable.' : null
+    }
+  }
+  snapshot(): Snapshot {
+    return {
+      sequence: this.sequence,
+      projects: [...this.projects.values()],
+      sessions: [...this.sessions.values()].map((s) => this.summary(s)),
+      setup: this.setup,
+      storage: null,
+      runtimeRecoveryError: null
+    }
+  }
+  detail(id: string) {
+    const session = this.sessions.get(id)
+    return session ? structuredClone({ sequence: this.sequence, session }) : undefined
+  }
+  private publish(updates: EntityUpdate[]) {
+    // First commit the complete transition, then publish it: every reader sees one world.
+    for (const update of updates) {
+      if (update.kind === 'projectChanged') this.projects.set(update.project.id, update.project)
+      else if (update.kind === 'projectRemoved') this.projects.delete(update.projectId)
+      else if (update.kind === 'sessionRemoved') this.sessions.delete(update.sessionId)
+      else if (update.kind === 'draftChanged' && update.setup) this.setup = update.setup
+      else if ('sessionId' in update) {
+        const session = this.sessions.get(update.sessionId)
+        if (!session) continue
+        if (update.kind === 'turnChanged')
+          session.turns = [...session.turns.filter((v) => v.id !== update.turn.id), update.turn].sort(
+            (a, b) => a.position - b.position
+          )
+        if (update.kind === 'itemChanged')
+          session.items = [...session.items.filter((v) => v.id !== update.item.id), update.item].sort(
+            (a, b) => a.position - b.position
+          )
+        if (update.kind === 'requestChanged')
+          session.requests = [...session.requests.filter((v) => v.id !== update.request.id), update.request]
+        if (update.kind === 'contentAppended')
+          session.items = session.items.map((item) =>
+            item.id !== update.itemId
+              ? item
+              : update.field === 'text'
+                ? { ...item, text: item.text + update.fragment }
+                : { ...item, work: item.work ? { ...item.work, output: item.work.output + update.fragment } : null }
+          )
+      }
+    }
+    const events = updates.map((update) => ({
+      sequence: ++this.sequence,
+      update:
+        update.kind === 'sessionChanged'
+          ? { kind: 'sessionChanged' as const, session: this.summary(this.sessions.get(update.session.id)!) }
+          : update
+    }))
+    for (const listener of this.listeners) listener(events)
+  }
+  private changed(session: Session): EntityUpdate {
+    return { kind: 'sessionChanged', session: this.summary(session) }
+  }
+  private createSession(text: string, workspace = this.setup.workspace, projectId = this.setup.projectId): Session {
+    const session: Session = {
+      id: this.id(),
+      title: text.slice(0, 64),
+      workspace,
+      projectId,
+      provider: 'Codex',
+      providerInstance: 'default',
+      providerConversationReference: this.id(),
+      createdAtMs: this.clock.now(),
+      lastActivityAtMs: this.clock.now(),
+      pinned: false,
+      unread: false,
+      turns: [],
+      items: [],
+      requests: []
+    }
+    this.sessions.set(session.id, session)
+    return session
+  }
+  private item(session: Session, turn: Turn, kind: Item['kind'], text: string, completed = true): Item {
+    return {
+      id: this.id(),
+      sessionId: session.id,
+      turnId: turn.id,
+      kind,
+      text,
+      completed,
+      createdAtMs: this.clock.now(),
+      position: session.items.length,
+      providerReference: null,
+      work: null
+    }
+  }
+  private addTurn(id: string, text: string, settled = false) {
+    const session = this.sessions.get(id)!
+    const turn: Turn = {
+      id: this.id(),
+      sessionId: id,
+      position: session.turns.length,
+      modelSelection: { ...(session.turns.at(-1)?.modelSelection ?? this.setup.selection!) },
+      runtimeMode: session.turns.at(-1)?.runtimeMode ?? this.setup.runtimeMode,
+      status: settled ? 'completed' : 'working',
+      error: null,
+      startedAtMs: this.clock.now(),
+      settledAtMs: settled ? this.clock.now() + 1000 : null
+    }
+    session.lastActivityAtMs = this.clock.now()
+    session.unread = this.selected !== id
+    session.turns.push(turn)
+    const user = this.item(session, turn, 'userMessage', text)
+    session.items.push(user)
+    if (settled) {
+      session.items.push(this.item(session, turn, 'assistantMessage', answer.text))
+      return turn
+    }
+    this.stage = 'working'
+    this.publish([
+      this.changed(session),
+      { kind: 'turnChanged', sessionId: id, turn },
+      { kind: 'itemChanged', sessionId: id, item: user }
+    ])
+    this.clock.schedule(400, () => {
+      if (!this.working(id, turn.id)) return
+      const thinking = this.item(session, turn, 'reasoning', reasoning.text)
+      this.publish([{ kind: 'itemChanged', sessionId: id, item: thinking }])
+      const message = this.item(session, turn, 'assistantMessage', '', false)
+      this.publish([{ kind: 'itemChanged', sessionId: id, item: message }])
+      const fragments = interimReply.text.match(/.{1,12}/g) ?? []
+      fragments.forEach((fragment, index) =>
+        this.clock.schedule(100 * index, () => {
+          if (this.working(id, turn.id))
+            this.publish([
+              { kind: 'contentAppended', sessionId: id, itemId: message.id, field: 'text', fragment, trimStartBytes: 0 }
+            ])
+        })
+      )
+      this.clock.schedule(700, () => {
+        if (!this.working(id, turn.id)) return
+        this.publish([
+          { kind: 'itemChanged', sessionId: id, item: { ...message, text: interimReply.text, completed: true } }
+        ])
+        const tool = {
+          ...this.item(session, turn, 'commandExecution', ''),
+          work: {
+            title: 'git log -3 --oneline',
+            status: 'succeeded' as const,
+            output: '9143148 Initial demo files',
+            outputDroppedBytes: 0,
+            changes: []
+          }
+        }
+        this.publish([{ kind: 'itemChanged', sessionId: id, item: tool }])
+      })
+    })
+    this.clock.schedule(1800, () => this.requestApproval(id, turn.id))
+    return turn
+  }
+  private working(id: string, turnId: string) {
+    return this.sessions.get(id)?.turns.some((turn) => turn.id === turnId && turn.status === 'working')
+  }
+  private requestApproval(id: string, turnId: string) {
+    if (!this.working(id, turnId)) return
+    const session = this.sessions.get(id)!
+    const sample = describedCommandApproval
+    const request: ApprovalRequest = {
+      id: this.id(),
+      turnId,
+      providerReference: this.id(),
+      itemId: null,
+      title: sample.title,
+      subject: sample.subject ?? '',
+      isCommand: true,
+      reason: sample.reason ?? '',
+      scope: session.workspace,
+      details: '{"command":"cargo sqlx migrate run --source migrations"}',
+      options: sample.options.map((option) => ({ ...option, detail: option.detail ?? '' })),
+      status: 'pending',
+      selectedOption: null,
+      responseSubmitted: false,
+      uncertain: false
+    }
+    session.requests.push(request)
+    session.unread = this.selected !== id
+    this.stage = 'approval'
+    this.publish([{ kind: 'requestChanged', sessionId: id, request }, this.changed(session)])
+  }
+  private settle(id: string, turnId: string, status: Turn['status'] = 'completed') {
+    const session = this.sessions.get(id)
+    const turn = session?.turns.find((t) => t.id === turnId)
+    if (!session || !turn || (turn.status !== 'working' && turn.status !== 'stopping')) return
+    const settled: Turn = {
+      ...turn,
+      status,
+      settledAtMs: this.clock.now(),
+      error:
+        status === 'failed'
+          ? 'The provider stopped unexpectedly. Your message and saved history remain available.'
+          : null
+    }
+    session.turns = session.turns.map((t) => (t.id === turnId ? settled : t))
+    session.unread = this.selected !== id
+    session.lastActivityAtMs = this.clock.now()
+    const updates: EntityUpdate[] = []
+    if (status === 'completed')
+      updates.push({
+        kind: 'itemChanged',
+        sessionId: id,
+        item: this.item(session, settled, 'assistantMessage', answer.text)
+      })
+    for (const request of session.requests.filter((r) => r.turnId === turnId && r.status === 'pending'))
+      updates.push({
+        kind: 'requestChanged',
+        sessionId: id,
+        request: { ...request, status: 'cancelled', responseSubmitted: false }
+      })
+    updates.push({ kind: 'turnChanged', sessionId: id, turn: settled }, this.changed(session))
+    this.stage = 'settled'
+    this.publish(updates)
+  }
+  seed(stage: PilotStage) {
+    if (stage === 'launch') return
+    const session = this.createSession(prompt.text)
+    this.addTurn(session.id, prompt.text)
+    if (stage === 'approval' || stage === 'settled') this.clock.advance(1800)
+    if (stage === 'settled') this.settle(session.id, session.turns[0]!.id)
+    return session.id
+  }
+
+  submit = async (command: Command): Promise<CommandReceipt> => {
+    const prior = this.receipts.get(command.commandId)
+    if (prior) return prior
+    const receipt: CommandReceipt = {
+      commandId: command.commandId,
+      accepted: true,
+      sessionId: null,
+      turnId: null,
+      projectId: null,
+      error: null
+    }
+    const reject = (error: string) => {
+      receipt.accepted = false
+      receipt.error = error
+    }
+    const session = 'sessionId' in command && command.sessionId ? this.sessions.get(command.sessionId) : undefined
+    if ('sessionId' in command && command.sessionId && !session) reject('Session not found')
+    else
+      switch (command.kind) {
+        case 'selectSession':
+          this.selected = command.sessionId ?? undefined
+          if (session) {
+            session.unread = false
+            this.publish([this.changed(session)])
+          }
+          break
+        case 'configure': {
+          const generation = ++this.setupGeneration
+          this.publish([
+            {
+              kind: 'draftChanged',
+              setup: {
+                ...this.setup,
+                workspace: command.workspace,
+                projectId: command.projectId,
+                checking: true,
+                error: null
+              }
+            }
+          ])
+          this.clock.schedule(400, () => {
+            if (generation !== this.setupGeneration) return
+            this.publish([
+              {
+                kind: 'draftChanged',
+                setup: {
+                  ...this.setup,
+                  checking: false,
+                  selection: {
+                    ...selection,
+                    model: command.model ?? selection.model,
+                    effort: command.effort ?? selection.effort
+                  },
+                  error:
+                    this.profile === 'unavailable' ? 'Codex is unavailable in this scenario. Retry the check.' : null
+                }
+              }
+            ])
+          })
+          break
+        }
+        case 'startSession':
+        case 'sendMessage': {
+          if (this.profile === 'unavailable') {
+            reject('Provider is unavailable')
+            break
+          }
+          if (!command.text.trim()) {
+            reject('Write a message first')
+            break
+          }
+          if (session?.turns.some((t) => t.status === 'working' || t.status === 'stopping')) {
+            reject('Work is already active')
+            break
+          }
+          const workspace = session?.workspace ?? this.setup.workspace
+          if (
+            [...this.sessions.values()].some(
+              (other) =>
+                other.workspace === workspace &&
+                other.turns.some((t) => t.status === 'working' || t.status === 'stopping')
+            )
+          ) {
+            reject('Another Session is already working in this workspace')
+            break
+          }
+          const target = session ?? this.createSession(command.text)
+          receipt.sessionId = target.id
+          receipt.turnId = this.addTurn(target.id, command.text).id
+          break
+        }
+        case 'answerRequest': {
+          const request = session!.requests.find((r) => r.id === command.requestId)
+          if (
+            !request ||
+            request.status !== 'pending' ||
+            request.responseSubmitted ||
+            !request.options.some((o) => o.id === command.optionId)
+          ) {
+            reject('Request is no longer answerable')
+            break
+          }
+          this.publish([
+            {
+              kind: 'requestChanged',
+              sessionId: session!.id,
+              request: { ...request, responseSubmitted: true, selectedOption: command.optionId }
+            }
+          ])
+          this.clock.schedule(500, () => {
+            if (!this.working(session!.id, request.turnId)) return
+            this.publish([
+              {
+                kind: 'requestChanged',
+                sessionId: session!.id,
+                request: { ...request, status: 'resolved', responseSubmitted: false, selectedOption: command.optionId }
+              },
+              this.changed(session!)
+            ])
+            this.clock.schedule(1200, () =>
+              this.settle(session!.id, request.turnId, this.profile === 'failure' ? 'failed' : 'completed')
+            )
+          })
+          break
+        }
+        case 'interrupt': {
+          const turn = session!.turns.find((t) => t.id === command.turnId)
+          if (!turn || turn.status !== 'working') {
+            reject('Work is no longer running')
+            break
+          }
+          const stopping: Turn = { ...turn, status: 'stopping' }
+          session!.turns = session!.turns.map((t) => (t.id === turn.id ? stopping : t))
+          this.publish([{ kind: 'turnChanged', sessionId: session!.id, turn: stopping }, this.changed(session!)])
+          this.clock.schedule(500, () => this.settle(session!.id, turn.id, 'interrupted'))
+          break
+        }
+        case 'renameSession':
+          session!.title = command.title
+          this.publish([this.changed(session!)])
+          break
+        case 'pinSession':
+          session!.pinned = command.pinned
+          this.publish([this.changed(session!)])
+          break
+        case 'markSession':
+          session!.unread = command.unread
+          this.publish([this.changed(session!)])
+          break
+        case 'deleteSession':
+          if (session!.turns.some((t) => t.status === 'working' || t.status === 'stopping'))
+            reject('Stop active work before deleting this session')
+          else this.publish([{ kind: 'sessionRemoved', sessionId: session!.id }])
+          break
+        case 'addProject':
+        case 'promoteFolder': {
+          const existing = [...this.projects.values()].find((p) => p.root === command.folder)
+          const project = existing ?? {
+            id: this.id(),
+            root: command.folder,
+            name: command.folder.split('/').at(-1) || 'Project',
+            pinned: false,
+            position: this.projects.size
+          }
+          receipt.projectId = project.id
+          const updates: EntityUpdate[] = [{ kind: 'projectChanged', project }]
+          if (command.kind === 'promoteFolder')
+            for (const s of this.sessions.values())
+              if (s.workspace === command.folder) {
+                s.projectId = project.id
+                updates.push(this.changed(s))
+              }
+          this.publish(updates)
+          break
+        }
+        case 'renameProject':
+        case 'pinProject':
+        case 'moveProject':
+        case 'removeProject': {
+          const project = this.projects.get(command.projectId)
+          if (!project) {
+            reject('Project not found')
+            break
+          }
+          if (command.kind === 'removeProject') {
+            const updates: EntityUpdate[] = [{ kind: 'projectRemoved', projectId: project.id }]
+            for (const s of this.sessions.values())
+              if (s.projectId === project.id) {
+                s.projectId = null
+                updates.push(this.changed(s))
+              }
+            this.publish(updates)
+          } else
+            this.publish([
+              {
+                kind: 'projectChanged',
+                project: {
+                  ...project,
+                  ...(command.kind === 'renameProject'
+                    ? { name: command.name }
+                    : command.kind === 'pinProject'
+                      ? { pinned: command.pinned }
+                      : { position: command.position })
+                }
+              }
+            ])
+          break
+        }
+        case 'acknowledgeVersion':
+          this.publish([{ kind: 'draftChanged', setup: { ...this.setup, acknowledgedVersion: command.version } }])
+          break
+      }
+    this.receipts.set(command.commandId, receipt)
+    return receipt
+  }
+  close() {
+    this.clock.close()
+    this.listeners.clear()
+  }
+}

@@ -4,15 +4,24 @@ Updated: 2026-11-14. Completion owner: coordinating Codex session. The
 [active plan](plans/mock-first-app.md) owns scope/assignment; the
 [journey workflow](workflows/journey.md) owns method and evidence classes.
 
-Current boundary: **R0 complete; R1 next**. R2 (all ten walkable mock journeys) is the
+Current boundary: **R1 complete; R2 next**. R2 (all ten walkable mock journeys) is the
 first owner-viewing outcome; work then continues toward R6. R7 requires owner
 acceptance and packaging authority. A stage below is filled only from observed
 evidence; historical real deliveries do not establish today's assembled pass.
 
 ## Open the mock
 
-Not available yet. R1 adds `mock.html` and the documented run command. No mock
-may open the user's real store or workspace, or start a real provider.
+Run `pnpm dev:mock`, then open `http://127.0.0.1:5177/mock.html`.
+The current pilot uses the same screens as real mode: send, answer the approval,
+continue, Stop, switch Sessions, rename and pin. The visible **Mock** tools can
+pause/advance time, reset or choose unavailable/failed behavior. URL parameters
+`stage=launch|working|approval|settled`, `profile=ready|unavailable|failure`,
+`autoplay=0`, `theme=dark` and `motion=reduced` reopen reproducible seed states.
+Reload starts a fresh seeded world, not the preceding interaction state.
+
+This is R1, not the complete ten-journey R2 mock. The entry uses only in-memory
+state and simulated platform actions; it never opens the real store/workspace
+or starts a provider.
 
 ## Journey stages
 
@@ -25,9 +34,9 @@ evidence before real integration.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | J01 — Launch and providers | [Ready](reference/journey-j01-providers-findings.md) | Preliminary; gaps recorded | Not started | Pending owner | Not started | Codex manual setup only (historical) | Partial baseline; see evidence | Pending owner |
 | J02 — Projects and Sessions | [Ready](reference/journey-j02-projects-findings.md) | Preliminary; gaps recorded | Not started | Pending owner | Not started | Projects and same-root promotion (historical) | Partial baseline; see evidence | Pending owner |
-| J03 — Conversation and work | [Ready](reference/journey-j03-conversation-findings.md) | Preliminary; gaps recorded | Not started | Pending owner | Not started | Messages, tools and outcomes (historical) | Partial baseline; see evidence | Pending owner |
-| J04 — Control ongoing work | [Ready](reference/journey-j04-work-control-findings.md) | Preliminary; gaps recorded | Not started | Pending owner | Not started | Stop only (historical) | Partial baseline; see evidence | Pending owner |
-| J05 — Approvals and questions | [Ready](reference/journey-j05-requests-findings.md) | Preliminary; gaps recorded | Not started | Pending owner | Not started | Codex approvals only (historical) | Partial baseline; see evidence | Pending owner |
+| J03 — Conversation and work | [Ready](reference/journey-j03-conversation-findings.md) | Preliminary; gaps recorded | Pilot messages/work/settlement | Pending owner | Not started | Messages, tools and outcomes | Partial baseline; see evidence | Pending owner |
+| J04 — Control ongoing work | [Ready](reference/journey-j04-work-control-findings.md) | Preliminary; gaps recorded | Pilot Stop | Pending owner | Not started | Stop only | Partial baseline; see evidence | Pending owner |
+| J05 — Approvals and questions | [Ready](reference/journey-j05-requests-findings.md) | Preliminary; gaps recorded | Pilot approval/receipt | Pending owner | Not started | Codex approvals only | Partial baseline; see evidence | Pending owner |
 | J06 — History and recovery | [Ready](reference/journey-j06-recovery-findings.md) | Preliminary; gaps recorded | Not started | Pending owner | Not started | Full history, resume and recovery (historical) | Partial baseline; see evidence | Pending owner |
 | J07 — Attachments and editor links | [Ready](reference/journey-j07-attachments-findings.md) | Preliminary; gaps recorded | Not started | Pending owner | Not started | Not connected (historical) | Not implemented | Pending owner |
 | J08 — Git and changes | [Ready](reference/journey-j08-changes-findings.md) | Preliminary; gaps recorded | Not started | Pending owner | Not started | Not connected (historical) | Not implemented | Pending owner |
@@ -39,14 +48,14 @@ evidence before real integration.
 | Slice | Owner | State / evidence | Integration |
 | --- | --- | --- | --- |
 | E1 Settings storage | engine_foundations | Worker checks passed; awaiting coordinator review/integration | Not connected; contract provisional |
-| E2 Provider registry/capabilities | engine_foundations | Assigned after E1; shared contract writer | Not connected |
+| E2 Provider registry/capabilities | engine_foundations | In progress atop E1; shared contract writer | Not connected |
 | E3 Automatic provider checks | engine_foundations | Assigned after E2 | Not connected |
-| E4 Git capture/diff | engine_foundations | In progress in separate checkout | Not connected |
-| E5 Queue/questions | engine_foundations | Assigned | Not connected |
-| E6 Claude protocol findings | research_provider | [Findings](reference/claude-protocol-findings.md): CLI 2.1.311, one Haiku 5.5 text stream observed; control wire/peer still incomplete | No adapter claimed |
+| E4 Git capture/diff | engine_foundations | Worker real-Git checks passed; held for coordinator review | Not connected |
+| E5 Queue/questions | research_provider | In progress in separate checkout; no generated TS writes | Not connected |
+| E6 Claude protocol findings | research_provider | [Findings](reference/claude-protocol-findings.md): CLI 2.1.311, one Haiku 5.5 text stream observed; scripted peer passed worker checks, held for integration; live interactive fidelity remains unverified | No adapter claimed |
 
-The engine lane advances one slice at a time where shared code/contracts would
-conflict. Research and coordinator mock work run in parallel. Only the coordinator
+Engine slices use isolated checkouts; one owner writes generated contracts and
+the coordinator resolves overlapping engine edits before integration. Research and coordinator mock work run in parallel. Only the coordinator
 runs native acceptance, integrates completed work and commits the combined tree.
 
 ## Owner review queue
@@ -85,11 +94,47 @@ M3 appearance leakage and target-design-versus-code evidence qualification befor
 integration. Pinned reference heads were checked directly. This proves research
 availability, not a walkable mock, depth completeness or provider support.
 
+## R1 structure and pilot evidence
+
+Source boundary, shared controller/cache, injected clock and isolated mock entry
+are implemented. Five `pnpm test:app` checks pass; independent review reproduced
+and closed R1-CR1 (follow-up options) and R1-CR2 (workspace reservation), proving
+the added test fails when each fix is removed. The late-send/navigation and reset
+checks pass. The existing indexed-detail cost check passes: 300 active Item
+notifications, zero old Item notifications and zero timeline invalidations.
+
+- Initial mock attempt [23:28](../artifacts/native/2026-11-13T23-28-27.107Z/mock/pilot/result.json)
+  failed at an incorrect Stop selector after successful approval/settlement.
+  The harness now waits for follow-up admission, uses the actual action label,
+  and captures failures before navigating back for host cleanup.
+- Final [mock pilot](../artifacts/native/2026-11-13T23-42-31.244Z/mock/results.json)
+  passes; native store unchanged and provider trace empty. Binary SHA-256
+  `4783eed7b45dd624649aefc6fa778a2f8684515b3320dcb20477184220c56a29`.
+  An earlier 23:36 run mislabeled its host metadata as “no mocks”; the
+  final runner metadata correctly labels the simulated entry. Independent
+  inspection also found theme-transition captures were taken too early; the
+  harness now drains finite animations like the real parity harness.
+- [Real aggregate](../artifacts/native/2026-11-13T23-33-43.683Z/results.json)
+  matches the before baseline: skeleton/Codex/history/foundation/continuation,
+  PJ3/PJ4 and migration/rollback pass; PJ1/PJ2/PJ5/PJ6 chooser coverage unverified,
+  aggregate exit 1. Binary SHA-256
+  `b37791da957f3be9ffc71a9eb9e6fb23cb31f6ef13dba3bea99d6c95cd3900dd`.
+  Subsequent source changes affect only mock scope text and tool placement.
+- Focused [PJ1](../artifacts/native/2026-11-13T23-38-08.406Z/projects/results.json)
+  passes with three actual native NSOpenPanel selections, visible Projects,
+  duplicate-root handling and restart checks on the final R1 binary.
+- Real [main captures](../artifacts/native/2026-11-13T23-37-11.766Z/ui-parity/main/result.json)
+  and [approval captures](../artifacts/native/2026-11-13T23-37-42.944Z/ui-parity/approval/result.json)
+  pass. [Calibration](design/mock-first-calibration.md) records comparison and
+  differences in scenario data, separately from owner acceptance.
+- UI types/build, lint, touched-file format, docs and whitespace pass.
+  Repository `pnpm format:check` still flags the unchanged
+  `src/fixtures/fixture-gallery.tsx` checkpoint formatting; no fixture was edited.
+
 ## Current work and next boundary
 
-Coordinator: R0 settlement, baseline recording and independent documentation
-continuation review are complete. Review found no blocking issue; its board-link
-correction is applied. `pnpm docs:check` and whitespace checks pass. Next: R1 shared source/platform boundary, controllers, deterministic
-mock runtime and pilot calibration. Research workers deliver breadth before each
-mock journey and depth before its real package. Engine results remain unconnected
-until reviewed and integrated; no unfinished delegated edit enters a commit.
+Independent R1 code/design and permanent-document continuation reviews passed.
+R1 is complete at the `ui: Establish the shared-source mock pilot` commit. Extend
+J03/J05 first for R2. All ten breadth dossiers are available. Completed depth
+research and E1/E4/E6 worker outputs are held for integration without displacing
+the first viewing outcome. E2 and E5 advance in parallel; E3 follows E2.

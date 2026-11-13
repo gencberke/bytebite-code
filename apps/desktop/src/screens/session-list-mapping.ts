@@ -3,7 +3,8 @@ import type { ProjectColor, ProjectView, SessionRowView } from '@/components/ses
 
 export function sessionRow(
   session: SessionSummary,
-  modelLabel: (model: string) => string
+  modelLabel: (model: string) => string,
+  now: number
 ): Omit<SessionRowView, 'project'> {
   const pending = session.pendingRequests > 0
   const state = pending
@@ -19,15 +20,15 @@ export function sessionRow(
     title: session.title,
     unread: session.unread,
     state,
-    timeLabel: relativeTime(session.lastActivityAtMs),
+    timeLabel: relativeTime(session.lastActivityAtMs, now),
     childCount: 0,
     model: modelLabel(session.latestModelSelection.model),
     provider: { name: session.provider, mark: session.provider === 'Codex' ? 'codex' : undefined }
   }
 }
 
-function relativeTime(timestamp: number): string {
-  const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000))
+function relativeTime(timestamp: number, now: number): string {
+  const minutes = Math.max(0, Math.floor((now - timestamp) / 60_000))
   if (minutes < 1) return 'now'
   if (minutes < 60) return `${minutes}m`
   const hours = Math.floor(minutes / 60)

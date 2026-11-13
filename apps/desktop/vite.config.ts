@@ -30,6 +30,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         app: fileURLToPath(new URL('./index.html', import.meta.url)),
+        mock: fileURLToPath(new URL('./mock.html', import.meta.url)),
         fixtures: fileURLToPath(new URL('./fixtures.html', import.meta.url))
       }
     }

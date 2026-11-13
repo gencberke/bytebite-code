@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { usePresentationTime } from '@/lib/presentation-clock'
 import { Button } from '@/components/ui/button'
 import { TonedNotice } from './notice-row'
 import type { TonedNoticeView } from './timeline-view'
@@ -15,7 +15,12 @@ type InterruptedTurnNoticeProps = {
 }
 
 /** A turn cut off by a restart: Continue, or a countdown with Continue now and Cancel. */
-export function InterruptedTurnNotice({ notice, autoContinueAt, onContinue, onCancelAutoContinue }: InterruptedTurnNoticeProps) {
+export function InterruptedTurnNotice({
+  notice,
+  autoContinueAt,
+  onContinue,
+  onCancelAutoContinue
+}: InterruptedTurnNoticeProps) {
   const seconds = useSecondsUntil(autoContinueAt)
 
   if (autoContinueAt === undefined || seconds === undefined) {
@@ -55,11 +60,6 @@ export function InterruptedTurnNotice({ notice, autoContinueAt, onContinue, onCa
 
 /** Whole seconds left until `at`, updated each second; 0 once it has passed. */
 function useSecondsUntil(at: number | undefined): number | undefined {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (at === undefined) return
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [at])
+  const now = usePresentationTime()
   return at === undefined ? undefined : Math.max(0, Math.ceil((at - now) / 1000))
 }

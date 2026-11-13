@@ -74,165 +74,8 @@ research protocol and reference/evidence rules (settled in R0).
 
 # Part 2 — Technical structure (lasting)
 
-## Modes and boundaries
-
-- **Separate modes, shared UI.** Mock mode owns a consistent simulated world; real
-  mode owns real state and exposes only its supported capabilities. No
-  per-capability mock fallback inside real mode. One set of screens and
-  composites; no mock-specific layout, copy or interaction.
-- **Isolation.** Mock actions never invoke real providers or mutate real app
-  history or workspaces. Mock code is not part of the real application entry.
-  Real failures and missing capabilities stay observable.
-- **Incremental contracts.** Durable contracts stay Rust-generated. Where a
-  generated contract exists, both sources speak it, so existing mappers are reused
-  unchanged. For a capability without a contract, the source interface defines a
-  *provisional* type that is the proposal for the Rust contract and is replaced
-  by the generated type during real integration. No permanent third type layer.
-- **A boundary, not a monolithic file.** Source selection is explicit, per domain,
-  and added as journeys need it. No speculative layers for capabilities not being
-  built.
-
-## Shared app and source boundary
-
-```text
-Shared product UI: screens, composites and interactions
-                         |
-      Shared application layer: controllers, view mapping, read caches
-                         |
-             Domain data and action interfaces
-                         |
-          +--------------+--------------+
-          |                             |
-       MockSource                   RealSource
-   World + scenarios            Real data/command mapping
-                                        |
-                            Generated contracts / Tauri
-                                        |
-                            Engine, providers and storage
-```
-
-The boundary expresses application needs such as sending a message, answering a
-Request or loading older history. Tauri command names, connection sequences and
-provider protocols stay inside the real implementation. An illustrative Session
-interface, not a final payload specification:
-
-```ts
-interface SessionSource {
-  control(sessionId: string): Readable<SessionControlData>
-  history(sessionId: string): Readable<HistoryWindowData>
-  items: ItemReader
-
-  select(sessionId: string | null): Promise<CommandAdmission>
-  send(input: SendMessageInput): Promise<CommandAdmission>
-  answer(input: RequestAnswerInput): Promise<CommandAdmission>
-  stop(input: TurnTarget): Promise<CommandAdmission>
-  loadOlder(sessionId: string): Promise<void>
-}
-```
-
-- Control data holds the current actionable state; history describes the loaded
-  window. Stop, composer availability and pending Requests never depend on which
-  historical Turns are visible.
-- `CommandAdmission` is acceptance or rejection, not completion. Progress, Request
-  resolution and terminal outcomes arrive as source updates. Transport uncertainty
-  stays distinguishable from a confirmed rejection.
-- Selection stays an explicit action (the engine marks the Session read); reading
-  a cached window must not perform that mutation.
-- Capability differences are expressed as data, available actions and their
-  reasons. A not-yet-integrated feature is absent in real mode and tracked on the
-  board.
-- Relative time, icons, grouping and other presentation rules stay in shared
-  mappers. Mock and real never acquire separate formatting rules.
-- Folder and file selection, file access, editor opening and window operations go
-  through a platform boundary with a simulated implementation in mock mode.
-
-## State ownership and application lifetime
-
-| State | Owner | Examples |
-| --- | --- | --- |
-| Authoritative domain state | Real engine, or `MockWorld` in mock mode | Projects, Sessions, Turns, Requests, queue, saved settings. |
-| UI read cache | Shared application layer | Session list projections, loaded history windows, Item content. Derived; never invents an outcome. |
-| Interaction state | Shared controllers or the component | Selected view, drafts, open menus, scroll position. A settings form draft is distinct from the saved setting. |
-| Scenario execution state | Mock runtime only | Scenario stage, awaited answer, scheduled events, simulation clock, deterministic identifiers. |
-
-Use small domain stores with the existing `useSyncExternalStore` pattern; no new
-state-management dependency. Keep Item-level subscriptions and separate structural
-changes from text fragments. Create the source at application startup outside
-React screens; navigation and remounts neither restart work nor recreate the
-world. Controllers own selection and send ordering and drafts independently of
-the mode.
-
-## Mock world and scenarios
-
-`MockWorld` holds one connected set of entities with stable identities. Shared
-transition functions handle commands and simulated external observations and
-apply related changes together before publishing: answering a Request changes its
-receipt, Session attention and the subsequent work at once. No surface keeps its
-own authoritative copy.
-
-| Scenario part | Responsibility |
-| --- | --- |
-| Starting world | Seed Projects, Sessions, history and relationships; fixture samples are the natural seed. |
-| Capability profile | Supported operations and provider availability. |
-| External behavior | How submitted work produces text, tools, Requests, delays, failures and terminal outcomes. |
-
-Scenarios are typed TypeScript modules and small state transitions: no scenario
-language, no workflow framework. Fixture-local demo controllers are not the
-application runtime. Ordinary user actions stay usable throughout a scenario; the
-owner never advances screenshots or types magic prompt text.
-
-Runtime scope, deliberately small:
-
-- In memory, with a controllable clock, deterministic identifiers and an ordered
-  event queue. Shared presentation timing reads the same clock (the direct clock
-  calls in `screens/session-screen.tsx`, `session-list-mapping.ts`,
-  `session-sidebar.tsx` and `interrupted-turn-notice.tsx` move behind it).
-- Reset creates a new run identity; scheduled work from an earlier run cannot
-  mutate the new world. Components own no provider-simulation timers.
-- A scenario and its stage are addressable from the URL, so any state can be
-  reopened and captured reproducibly. A reload reopens that address.
-- "Application restart" is a world transition that drops live work and expires
-  Requests as the product promises. It is not evidence about real persistence.
-- A development panel selects and resets the world, controls time and triggers
-  defined failures. It is separate from product navigation.
-- **Deferred:** persisting a development run across reloads (IndexedDB) and a
-  native host mode that skips the engine. Add them when a concrete need appears.
-
-## Hosting and isolation
-
-- **Browser:** a third Vite entry, `mock.html`, beside `index.html` and
-  `fixtures.html`, with its own composition root. The real entry never imports
-  mock code. This is the fast iteration and owner-viewing path.
-- **Native webview:** the existing acceptance build with an isolated
-  `SPHYRNA_DATA_DIR`, navigated to `/mock.html` the way the parity harness opens
-  `/fixtures.html`. The host still constructs its engine on the isolated store;
-  the mock page never calls it. This gives WebKit rendering and captures
-  without a host change.
-- **Invariant:** a mock run never opens the user's real store and never starts a
-  provider. The ordinary application path keeps its real source with no fallback
-  to simulation.
-
-Proposed code placement, concept-named (adjust within repository rules):
-`apps/desktop/src/app-source/` for domain interfaces and provisional types,
-`apps/desktop/src/real-source/` for the engine connection and platform
-operations, `apps/desktop/src/mock/` for world, scenarios, clock and the
-development panel, with composition roots under `apps/desktop/src/app/`.
-
-## Checks
-
-- **Mock journeys:** a `mock` selection in the native harness replays each journey
-  through visible controls in the same webview and saves captures. A journey
-  assertion is written once and, where the observable flow is shared, reused for
-  the real run with its own setup and additional effect assertions.
-- **Narrow tests** for named risks: cross-surface consistency after a command,
-  stale scheduled events after reset, work continuing during navigation,
-  switching Sessions during a send. A small standard test runner for world and
-  controller logic is a permitted development dependency; record it when added.
-- **Real mode** keeps the existing policy unchanged: native acceptance with only
-  the external provider scripted. Mock evidence never substitutes for it and
-  proves nothing about connection races, process cleanup or storage effects.
-- **Mock/real comparison** of the same state replaces fixture/app pairing once a
-  journey's mock is accepted; fixture/mock pairing guards the composites.
+The permanent [desktop application architecture](../architecture.md#desktop-application-modes)
+owns modes, sources, state ownership, runtime isolation and checks (settled in R1).
 
 # Part 3 — M1 delivery
 
@@ -648,35 +491,30 @@ this plan are replaced by links.
 
 ## Implementation review
 
-- **State:** R0 documentation reviewed; product implementation has not started.
-- **Last review:** independent Sol xhigh review of the R0 diff from `0b2c1e7`,
-  2026-11-14. No blocking findings; board-link navigation correction applied.
-  Fresh continuation check identified the owner, current rung, writers, C3 gate,
-  provisional authority, evidence distinctions and safe R1 next step correctly.
-- **Checks:** independent `pnpm docs:check` and `git diff --check` passed;
-  completion owner repeated both after correction.
-- **Open findings:** PJ2/PJ5/PJ6 physical chooser coverage; product and design
-  implementation review still required at their own boundaries.
+- **State:** R1 code/design and permanent-document continuation review complete; no open findings.
+- **Code review:** Sol xhigh found R1-CR1 (follow-up option inheritance) and
+  R1-CR2 (same-workspace admission). Both fixed and independently closed; the
+  added behavior check fails when either fix is removed in memory.
+- **Checks:** five controller/world checks, existing indexed-detail check,
+  native mock pilot, real main/approval parity and actual-picker PJ1 pass.
+  Real aggregate matches the before baseline with physical PJ2/PJ5/PJ6 gaps.
+  UI types/build, lint, touched formatting, docs and whitespace pass; unchanged
+  fixture-gallery formatting still prevents repository format:check passing.
+- **Visual record:** [calibration](../design/mock-first-calibration.md).
+  No owner acceptance or fixture approval is claimed.
+- **R0 review:** independent document continuation review passed at `bc31d07`;
+  the board-link correction was applied.
 
 ## Next step
 
-R0 complete at `bc31d07`; R1 is in progress. All ten breadth dossiers are
-integrated on the [board](../journeys.md). Depth remains preliminary. Completion owner: coordinating Codex session.
+R0 complete at `bc31d07`; R1 is complete in the `ui: Establish the shared-source
+mock pilot` commit. Advance R2 in order
+J03/J05, J02, J04, J06, J01, J08, J10, J07, J09. Completion owner: coordinating
+Codex session. The [board](../journeys.md) owns evidence and open review items.
 
-- Preserved existing docs unchanged in `1fd09b7`, product unchanged in `0b2c1e7`.
-- Fresh deterministic native baseline against `0b2c1e7` passed skeleton, Codex,
-  history, foundation, continuation, PJ3/PJ4 and migration/rollback. PJ1/PJ2/PJ5/
-  PJ6 remain unverified (native chooser not exercised); aggregate exit 1. The
-  [board](../journeys.md#evidence-and-commits) links results and build identity.
-  Focused PJ1 subsequently passed with actual native chooser selections; PJ2/
-  PJ5/PJ6 remain open.
-- Minimum documentation settlement and the 134-state working fixture register
-  are complete. `pnpm docs:check` and whitespace checks pass. Independent
-  continuation review found no blocking issue; its board-link correction is
-  applied. Next boundary: R1 source boundary, shared controller and pilot.
-- Parallel owners: `research_core` owns J03/J05/J02/J04/J07/J10 dossiers;
-  `research_provider` owns E6 findings and J01/J06/J08/J09 dossiers;
-  `engine_foundations` owns E1–E5 sequentially and is the sole generated-contract
-  writer. E1 is held for integration; E4 advances in a separate checkout.
-  Researchers deliver depth additions after their breadth files are integrated.
-  The coordinator owns UI, native harness/runs, shared docs, integration and commits.
+E1 and E4 are held for integration. `engine_foundations` advances E2 then E3 and
+is the sole generated-contract writer. `research_provider` advances E5 Rust in a
+separate checkout with no generated TS writes; E6 peer and depth research are
+held. The coordinator resolves overlaps, checks decisive evidence and runs the
+combined checks. Native acceptance never overlaps. No delegated result postpones
+R2. C3 remains the sole owner gate that blocks implementation beyond breadth.

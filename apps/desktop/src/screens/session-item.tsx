@@ -1,6 +1,6 @@
 import { memo, useCallback, useSyncExternalStore } from 'react'
 import { TimelineItem } from './timeline-item'
-import type { SessionDetailState } from './session-detail-state'
+import type { ItemReader } from '@/app-source/session-source'
 
 export const SessionItem = memo(function SessionItem({
   id,
@@ -9,7 +9,7 @@ export const SessionItem = memo(function SessionItem({
   showControls = false
 }: {
   id: string
-  source: SessionDetailState
+  source: ItemReader
   active: boolean
   showControls?: boolean
 }) {

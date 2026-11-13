@@ -4,7 +4,7 @@ import { ToolLine } from '@/components/session-timeline/tool-line'
 import { toolRunSummary } from '@/components/session-timeline/tool-call-wording'
 import type { Item } from '@/generated/contracts'
 import { SessionItem } from './session-item'
-import type { SessionDetailState } from './session-detail-state'
+import type { ItemReader } from '@/app-source/session-source'
 import { toolCall, workStatus } from './timeline-item'
 
 type WorkGroup = { kind: 'item'; id: string } | { kind: 'tools'; ids: string[] }
@@ -43,7 +43,7 @@ const GroupedTool = memo(function GroupedTool({
   expanded
 }: {
   id: string
-  source: SessionDetailState
+  source: ItemReader
   active: boolean
   expanded: boolean
 }) {
@@ -68,7 +68,7 @@ const ToolGroup = memo(function ToolGroup({
   active
 }: {
   ids: string[]
-  source: SessionDetailState
+  source: ItemReader
   active: boolean
 }) {
   const store = useMemo(() => {
@@ -145,7 +145,7 @@ export function SessionTurnWork({
   active
 }: {
   groups: WorkGroup[]
-  source: SessionDetailState
+  source: ItemReader
   active: boolean
 }) {
   return groups.map((group) =>

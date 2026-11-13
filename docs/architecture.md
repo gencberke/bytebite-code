@@ -4,6 +4,181 @@ Status: current implementation boundaries and target architecture. Exact behavio
 
 Step 3 and the first Codex Turn are accepted under their specs (D-17 to D-23). The first bounded durable-history subset is implemented and accepted under [durable-history.md](specs/durable-history.md) (D-24/D-25). Session foundation and native Codex continuation are implemented; Project management is implemented and accepted in Group 2; checkpoints remain a target. Acceptance state is recorded in their briefs. Workspace file changes persist independently of app history.
 
+## Desktop application modes
+
+R1 introduces shared `SessionController` and indexed `SessionDetailState` under
+`src/app`, a `SessionSource` under `src/app-source`, and real/mock composition
+roots. The current Session source transports the existing generated commands,
+snapshots and events; additional domain interfaces arrive with their journeys.
+Selection/configuration queues, send admission and per-Session drafts live in
+the controller. `SessionScreen` composes the same composites in both modes.
+`real-source` owns Tauri connection and platform calls; `mock` owns only an
+in-memory world. `index.html`, `fixtures.html` and `mock.html` are separate Vite
+entries. The browser mock needs no native host. The acceptance host uses only
+its disposable store when rendering the mock entry.
+
+The pilot covers existing messages, approvals, Stop and organization. The design
+below also describes the incremental boundary for the remaining M1 journeys;
+those capabilities are not claimed as implemented by this extraction.
+
+### Modes and boundaries
+
+- **Separate modes, shared UI.** Mock mode owns a consistent simulated world; real
+  mode owns real state and exposes only its supported capabilities. No
+  per-capability mock fallback inside real mode. One set of screens and
+  composites; no mock-specific layout, copy or interaction.
+- **Isolation.** Mock actions never invoke real providers or mutate real app
+  history or workspaces. Mock code is not part of the real application entry.
+  Real failures and missing capabilities stay observable.
+- **Incremental contracts.** Durable contracts stay Rust-generated. Where a
+  generated contract exists, both sources speak it, so existing mappers are reused
+  unchanged. For a capability without a contract, the source interface defines a
+  *provisional* type that is the proposal for the Rust contract and is replaced
+  by the generated type during real integration. No permanent third type layer.
+- **A boundary, not a monolithic file.** Source selection is explicit, per domain,
+  and added as journeys need it. No speculative layers for capabilities not being
+  built.
+
+### Shared app and source boundary
+
+```text
+Shared product UI: screens, composites and interactions
+                         |
+      Shared application layer: controllers, view mapping, read caches
+                         |
+             Domain data and action interfaces
+                         |
+          +--------------+--------------+
+          |                             |
+       MockSource                   RealSource
+   World + scenarios            Real data/command mapping
+                                        |
+                            Generated contracts / Tauri
+                                        |
+                            Engine, providers and storage
+```
+
+The boundary expresses application needs such as sending a message, answering a
+Request or loading older history. Tauri command names, connection sequences and
+provider protocols stay inside the real implementation. An illustrative Session
+interface, not a final payload specification:
+
+```ts
+interface SessionSource {
+  control(sessionId: string): Readable<SessionControlData>
+  history(sessionId: string): Readable<HistoryWindowData>
+  items: ItemReader
+
+  select(sessionId: string | null): Promise<CommandAdmission>
+  send(input: SendMessageInput): Promise<CommandAdmission>
+  answer(input: RequestAnswerInput): Promise<CommandAdmission>
+  stop(input: TurnTarget): Promise<CommandAdmission>
+  loadOlder(sessionId: string): Promise<void>
+}
+```
+
+- Control data holds the current actionable state; history describes the loaded
+  window. Stop, composer availability and pending Requests never depend on which
+  historical Turns are visible.
+- `CommandAdmission` is acceptance or rejection, not completion. Progress, Request
+  resolution and terminal outcomes arrive as source updates. Transport uncertainty
+  stays distinguishable from a confirmed rejection.
+- Selection stays an explicit action (the engine marks the Session read); reading
+  a cached window must not perform that mutation.
+- Capability differences are expressed as data, available actions and their
+  reasons. A not-yet-integrated feature is absent in real mode and tracked on the
+  board.
+- Relative time, icons, grouping and other presentation rules stay in shared
+  mappers. Mock and real never acquire separate formatting rules.
+- Folder and file selection, file access, editor opening and window operations go
+  through a platform boundary with a simulated implementation in mock mode.
+
+### State ownership and application lifetime
+
+| State | Owner | Examples |
+| --- | --- | --- |
+| Authoritative domain state | Real engine, or `MockWorld` in mock mode | Projects, Sessions, Turns, Requests, queue, saved settings. |
+| UI read cache | Shared application layer | Session list projections, loaded history windows, Item content. Derived; never invents an outcome. |
+| Interaction state | Shared controllers or the component | Selected view, drafts, open menus, scroll position. A settings form draft is distinct from the saved setting. |
+| Scenario execution state | Mock runtime only | Scenario stage, awaited answer, scheduled events, simulation clock, deterministic identifiers. |
+
+Use small domain stores with the existing `useSyncExternalStore` pattern; no new
+state-management dependency. Keep Item-level subscriptions and separate structural
+changes from text fragments. Create the source at application startup outside
+React screens; navigation and remounts neither restart work nor recreate the
+world. Controllers own selection and send ordering and drafts independently of
+the mode.
+
+### Mock world and scenarios
+
+`MockWorld` holds one connected set of entities with stable identities. Shared
+transition functions handle commands and simulated external observations and
+apply related changes together before publishing: answering a Request changes its
+receipt, Session attention and the subsequent work at once. No surface keeps its
+own authoritative copy.
+
+| Scenario part | Responsibility |
+| --- | --- |
+| Starting world | Seed Projects, Sessions, history and relationships; fixture samples are the natural seed. |
+| Capability profile | Supported operations and provider availability. |
+| External behavior | How submitted work produces text, tools, Requests, delays, failures and terminal outcomes. |
+
+Scenarios are typed TypeScript modules and small state transitions: no scenario
+language, no workflow framework. Fixture-local demo controllers are not the
+application runtime. Ordinary user actions stay usable throughout a scenario; the
+owner never advances screenshots or types magic prompt text.
+
+Runtime scope, deliberately small:
+
+- In memory, with a controllable clock, deterministic identifiers and an ordered
+  event queue. Shared presentation timing reads the same clock (presentation timestamps and interrupted notices share the injected clock).
+- Reset creates a new run identity; scheduled work from an earlier run cannot
+  mutate the new world. Components own no provider-simulation timers.
+- A scenario and its stage are addressable from the URL, so any state can be
+  reopened and captured reproducibly. A reload reopens that address.
+- "Application restart" is a world transition that drops live work and expires
+  Requests as the product promises. It is not evidence about real persistence.
+- A development panel selects and resets the world, controls time and triggers
+  defined failures. It is separate from product navigation.
+- **Deferred:** persisting a development run across reloads (IndexedDB) and a
+  native host mode that skips the engine. Add them when a concrete need appears.
+
+### Hosting and isolation
+
+- **Browser:** a third Vite entry, `mock.html`, beside `index.html` and
+  `fixtures.html`, with its own composition root. The real entry never imports
+  mock code. This is the fast iteration and owner-viewing path.
+- **Native webview:** the existing acceptance build with an isolated
+  `SPHYRNA_DATA_DIR`, navigated to `/mock.html` the way the parity harness opens
+  `/fixtures.html`. The host still constructs its engine on the isolated store;
+  the mock page never calls it. This gives WebKit rendering and captures
+  without a host change.
+- **Invariant:** a mock run never opens the user's real store and never starts a
+  provider. The ordinary application path keeps its real source with no fallback
+  to simulation.
+
+Code placement:
+`apps/desktop/src/app-source/` for domain interfaces and provisional types,
+`apps/desktop/src/real-source/` for the engine connection and platform
+operations, `apps/desktop/src/mock/` for world, scenarios, clock and the
+development panel, with composition roots under `apps/desktop/src/app/`.
+
+### Checks
+
+- **Mock journeys:** a `mock` selection in the native harness replays each journey
+  through visible controls in the same webview and saves captures. A journey
+  assertion is written once and, where the observable flow is shared, reused for
+  the real run with its own setup and additional effect assertions.
+- **Narrow tests** for named risks: cross-surface consistency after a command,
+  stale scheduled events after reset, work continuing during navigation,
+  switching Sessions during a send. A small standard test runner for world and
+  controller logic is a permitted development dependency; record it when added.
+- **Real mode** keeps the existing policy unchanged: native acceptance with only
+  the external provider scripted. Mock evidence never substitutes for it and
+  proves nothing about connection races, process cleanup or storage effects.
+- **Mock/real comparison** of the same state replaces fixture/app pairing once a
+  journey's mock is accepted; fixture/mock pairing guards the composites.
+
 ## Current durable-history boundary
 
 `crates/sphyrna-engine/src/history_store.rs` owns pinned rusqlite 0.41.1 with
@@ -86,7 +261,7 @@ without a recorded Session association cannot be attributed retroactively.
 
 Selection remains ephemeral but is ordered through an engine command so selecting
 and clearing unread shares the same lock/commit order as Request and settlement
-updates. The screen serializes selection requests before detail reads; connection
+updates. The shared Session controller serializes selection requests before detail reads; connection
 resync only reloads detail and does not reapply selection or clear a manual mark.
 Starting a Session selects it before provider events. Unselected settlement or
 new Requests update durable unread. Project grouping, pin ordering and Session

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { SessionDetailState } from '../apps/desktop/src/screens/session-detail-state.ts'
+import { SessionDetailState } from '../apps/desktop/src/app/session-detail-state.ts'
 
 // Review regression: a content fragment must not notify/reparse earlier Markdown
 // or rebuild the timeline. The native N3 case separately proves the actual UI path.

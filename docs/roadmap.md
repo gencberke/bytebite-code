@@ -17,19 +17,23 @@ current behavior is described by domain, not by replaying those assignments.
 Claude provider support remains required for M1. UI functional delivery does not
 establish parity: every visible change follows [UI parity](workflows/ui-parity.md).
 
-## UI track
+## Journey delivery
 
-| Stage | Completion condition |
-| --- | --- |
-| U1 — composite foundation | M1 surfaces have approved fixtures; remaining physical-input debt is explicit in backlog. |
-| U2 — shell and screens | Real native working surfaces match the approved design state by state. |
-| U3 — engine wiring | Each delivered domain uses real engine data and passes its affected native flows and parity gate. |
+The [journey board](journeys.md) replaces the former U1–U3 progress tracks.
+Each milestone begins with research breadth; every real package begins with
+research depth. Follow the [journey workflow](workflows/journey.md): breadth,
+walkable mock, owner reference review, mock depth, real connection and real
+verification. Mock behavior, visual comparison and owner acceptance remain
+separate evidence. A pending owner review does not block the authorized
+provisional run, except the C3 depth gate.
 
-Engine and UI responsibilities may be held by one session or divided across any
-models (D-36). Record interface/path ownership and one completion owner in the
-package plan or status. A visible feature closes on affected behavior in the
-assembled app plus design parity, not separate slice passes. Future capabilities
-in fixtures do not count as implemented product behavior.
+M1 maps J01 to package 3; J02 to packages 2/7; J03–J05 to packages 1/4;
+J06 to package 1 and paging; J07/J10 to package 7; J08 to package 5; J09 to
+conditional package 6. Package 8 checks their assembled result. The
+[active plan](plans/mock-first-app.md) orders breadth before real depth.
+Engine and UI responsibilities may be held by one session or divided across
+models (D-36); the completion owner checks the assembled app. Fixture-only
+controls do not establish real behavior.
 
 ## First release milestones
 
@@ -65,7 +69,7 @@ supported UI with each slice, rather than leaving all UI work until the end.
 | 5 | **Checkpoints and turn diffs.** C1, C2's M1 part, O4 and G1's M1 part: Git baseline/capture, branch display, turn settlement and real workspace-derived diffs. Specify pre-existing changes, capture failures and the non-Git-to-Git boundary (D-8). | A Turn's diff matches actual workspace changes and its checkpoint; capture failure is visible. Non-Git Sessions continue to work with unavailable checkpoint operations clearly shown. Diff line comments and worktree management retain their later milestone assignments. |
 | 6 | **Revert, conditional.** C3: first bound storage, provider rollback and recovery effort (D-39). The owner permits deferral if disproportionate. If retained, restore workspace and Session history to before the selected Turn after a recoverable backup of affected current files. | Real files, visible history and the next provider Turn agree after revert and restart. Backup failure changes neither files nor conversation; later partial failure has an explicit recovery path. An agent undo prompt is not equivalent acceptance. |
 | 7 | **Remaining daily-use flows.** O21, P15, CL11, X13, X15, X21 and X20's display-detail part: file/image attachments and supported document text, reported token/context usage, editor links, generated titles with the agreed global model setting/fallback and manual rename, local error logs and detail settings. | Each feature works through the native UI with durable state where appropriate. File/line links open the selected editor; unsupported attachments/usage and title failures are explicit. Fixture controls are not counted as implementation. |
-| 8 | **M1 acceptance and review.** Close the connected CL2/U2/U3 surface and retained physical-input verification gaps for M1, then verify the combined milestone. | On both Codex and Claude, a real native flow covers first message → follow-up → restart/resume → file work/diff → further work; include exact revert if C3 is retained after its gate. Focused failure/recovery evidence and real keyboard/hover observations complement it. The completion owner obtains independent inspection of scope, source and evidence before declaring M1 complete; no permanent coordination chat is required. |
+| 8 | **M1 acceptance and review.** Close the connected CL2 journey surfaces and retained physical-input verification gaps for M1, then verify the combined milestone. | On both Codex and Claude, a real native flow covers first message → follow-up → restart/resume → file work/diff → further work; include exact revert if C3 is retained after its gate. Focused failure/recovery evidence and real keyboard/hover observations complement it. The completion owner obtains independent inspection of scope, source and evidence before declaring M1 complete; no permanent coordination chat is required. |
 
 M1's “one session” goal is a complete daily workflow, not a one-record database
 limit. It requires **both Codex and Claude Code** (P7/P8, D-9), plus ordinary
@@ -82,9 +86,8 @@ import, provider updates and appearance polish keep their M3 assignments.
   [spec](specs/paged-history.md)/[contract](specs/paged-history-contract.md)
   before dispatching the [plan](plans/paged-history-brief.md). No retention,
   body-navigation or clipboard redesign is implied.
-- **Claude and packaging:** [investigations](plans/m1-investigations.md) are queued
-  for a separate request. Existing engine-reuse findings are input, not a completed
-  Claude protocol investigation. Packaging needs an owner choice of code identity;
+- **Claude and packaging:** the active mock-first run authorizes Claude protocol
+  investigation and implementation under its run assignment. [Findings](reference/claude-protocol-findings.md) distinguish read, observed and synthetic evidence. Packaging needs an owner choice of code identity;
   its earlier proposed slot after 1b was not executed and is not a current dispatch.
 - **Group 3:** investigate then agree Claude with continuation from the start;
   default instance first. Multiple instances require the P2/settings boundary.

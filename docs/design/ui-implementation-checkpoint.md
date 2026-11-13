@@ -29,7 +29,7 @@ First parity pass, 2026-11-13, dirty tree on HEAD `eb28811`. Evidence: [`artifac
 | Narrow window (760 px) | Unchanged. | Captured. | `narrow` is paired with `settledSession` only; there is no approved narrow fixture. | Not accepted. |
 | Center header / folder identity | No change. The title-less header stays. | Not applicable. | PAR-2 open design question. | No new placement approved. |
 
-Owner decisions needed before acceptance (UI-6, approval options, the Connection details row and the cut-off reply were settled by D-37):
+The [journey board](../journeys.md) owns the current review queue; this checkpoint retains visual evidence. Historical owner decisions pending at this parity pass (UI-6, approval options, the Connection details row and the cut-off reply were settled by D-37):
 
 - the pinned baseline revision: the owner wants a design walk-through first, surface by surface, and then a revision they approve (2026-11-13);
 - approving or rejecting each pending fixture;
@@ -49,4 +49,8 @@ copy jobs/limits and new approval/resync appearances are withdrawn. No paging
 source, native behavior, implementation review or parity is claimed; preserve
 all existing unrelated open decisions above.
 
-Only supported capabilities enter parity; unsupported controls are absent, not simulated. Codex launch/continuation, Project and Session organization, work timeline and approvals are connected; broader settings, search/Activity, archive/fork, queue/steer, attachments and complete diff/revert remain fixture-only or unimplemented. Consult the [backlog](../backlog.md) and [engine needs](engine-needs.md) for their status and dependencies.
+In real mode only supported capabilities enter parity; unsupported controls are absent. Mock capabilities follow the journey board and never stand in for real verification. Codex launch/continuation, Project and Session organization, work timeline and approvals are connected; broader settings, search/Activity, archive/fork, queue/steer, attachments and complete diff/revert remain fixture-only or unimplemented. Consult the [backlog](../backlog.md) and [engine needs](engine-needs.md) for their status and dependencies.
+
+## R1 shared-source calibration
+
+[Mock/real calibration](mock-first-calibration.md) records the 2026-11-14 pilot captures and their limits. The journey board owns current progress; this is not owner acceptance of the older fixtures.
