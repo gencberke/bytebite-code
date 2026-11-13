@@ -660,7 +660,8 @@ this plan are replaced by links.
 
 ## Next step
 
-R0 complete at this documentation boundary; current work moves to R1. Completion owner: coordinating Codex session.
+R0 complete at `bc31d07`; R1 is in progress. All ten breadth dossiers are
+integrated on the [board](../journeys.md). Depth remains preliminary. Completion owner: coordinating Codex session.
 
 - Preserved existing docs unchanged in `1fd09b7`, product unchanged in `0b2c1e7`.
 - Fresh deterministic native baseline against `0b2c1e7` passed skeleton, Codex,
@@ -676,5 +677,6 @@ R0 complete at this documentation boundary; current work moves to R1. Completion
 - Parallel owners: `research_core` owns J03/J05/J02/J04/J07/J10 dossiers;
   `research_provider` owns E6 findings and J01/J06/J08/J09 dossiers;
   `engine_foundations` owns E1–E5 sequentially and is the sole generated-contract
-  writer. Each works in a separate checkout and holds completed files for review.
+  writer. E1 is held for integration; E4 advances in a separate checkout.
+  Researchers deliver depth additions after their breadth files are integrated.
   The coordinator owns UI, native harness/runs, shared docs, integration and commits.

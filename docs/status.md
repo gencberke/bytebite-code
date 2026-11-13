@@ -6,7 +6,7 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
 ## Now
 
 - Active unattended [mock-first M1 run](plans/mock-first-app.md), completion owner:
-  coordinating Codex session. Current rung: **R0 complete; R1 next**. First viewing
+  coordinating Codex session. Current rung: **R1 in progress**, after R0 `bc31d07`. First viewing
   outcome: R2, all ten walkable journeys; then continue toward R6.
 - Existing dirty work was preserved unchanged in documentation checkpoint
   `1fd09b7` and product checkpoint `0b2c1e7`. The clean tree was confirmed.
@@ -15,6 +15,9 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
   native folder chooser was not exercised; aggregate exit 1. A subsequent focused
   PJ1 run passed with three actual native chooser selections; PJ2/PJ5/PJ6 remain
   open. See the board.
+- All ten breadth dossiers are integrated and reviewed for scope/evidence;
+  depth is preliminary. E6 has one bounded Haiku 5.5 stream observation, not
+  interactive-provider parity. E1 awaits assembled review; E4 is in progress.
 - [Journey board](journeys.md) owns stage/evidence and owner review state.
   Mock entry is not implemented yet. PC-01 uses `0b2c1e7` as a provisional
   [working visual baseline](design/mock-first-baseline.md); no fixture approval

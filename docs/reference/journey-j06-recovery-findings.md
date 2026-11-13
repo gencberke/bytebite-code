@@ -1,0 +1,103 @@
+# J06 — History and recovery findings
+
+Breadth ready for the M1 mock; depth is provisional until the remaining recovery
+source trace is complete. Research date: 2026-11-14. **Read** means inspected,
+**observed** means run in this investigation, **inferred** means a conclusion or
+recommendation. No runtime or provider was run for this dossier.
+
+Sources: Sphyrna `0b2c1e79371260b101d9bf5bf71d806b987c17e9`;
+T3 Code `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`;
+Orca `668089d638c0b72ddf43384696438f61b3b72193`. Both reference checkouts
+matched their pins; reference paths are relative to the checkout.
+
+The cited T3 `feature-lifecycles.md` declares **target V2 behavior**, not a claim
+that every described path is implemented. Its design is read evidence for breadth;
+real packages require implementation/provider traces in depth. Where code and
+that document differ, the concrete implementation is recorded separately.
+
+## Rows and scope
+
+- **Read:** O10, O18 and S1–S4 in [inventory](t3code-inventory.md) and J06 in
+  [the plan](../plans/mock-first-app.md) keep provider-independent durable
+  history, bounded older reads and recovery of interrupted Turns/Requests.
+  Startup continuation is user-controlled and off by default; deliberate Stop
+  is never automatically restarted. Latest 2–3 Turns and top-edge prepend with
+  a stable reading anchor are the agreed breadth target.
+
+## Breadth: states, transitions and presentation
+
+- **Read:** T3 `docs/orchestration-v2/feature-lifecycles.md` distinguishes
+  reopening persisted application history, resuming a provider conversation and
+  recreating a lost runtime. Its recovery flow discards the live runtime handle,
+  retains the native reference and resumes before the next provider work.
+  [Paging findings](t3code-history-paging-findings.md) document cursor-based
+  bounded reads and independent current control state in T3.
+- **Read:** [surfaces](../design/surfaces.md) and
+  [paging draft](../design/paging-states.md) show latest Turns first and a small
+  top-edge spinner/message on reaching the loaded top; an older Turn is prepended
+  without shifting the reading anchor. That replacement visual draft is pending
+  review, not an approved fixture.
+- **Inferred:** Mock flow: open a saved Session with no provider running; inspect
+  latest history; scroll to the top, see loading, then an older Turn appears while
+  the same content stays under the reader. Reload preserves the selected saved
+  Session. Simulate an app restart during work: show an interruption, not a
+  completed answer; an eligible automatic continuation exposes Continue now and
+  Cancel during the countdown, then work resumes only if not cancelled.
+- **Read:** Orca presentation references are documented in
+  [orca-screens](orca-screens.md) and
+  [orca-timeline-findings](orca-timeline-findings.md); Sphyrna's
+  `apps/desktop/src/components/session-timeline/interrupted-turn-notice.tsx`
+  implements a notice and optional countdown, with the engine owning continuation.
+
+## Provider constraints
+
+- **Read:** [session continuation](../specs/session-continuation.md) establishes
+  Codex resume using its stored provider reference and original workspace, model
+  and verified policy; history remains readable with no provider, and a Session
+  with no confirmed reference is read-only. Missing provider history fails a
+  follow-up without making a replacement conversation.
+- **Inferred:** Claude native resume and interrupted-work eligibility are unknown
+  until the separate protocol findings; mock capabilities cannot establish them.
+
+## Sphyrna today
+
+- **Read:** [session continuation](../specs/session-continuation.md) and
+  [durable history](../specs/durable-history.md) describe the implemented Codex
+  continuation and persisted completed content; automatic continuation is not
+  implemented. [Paging findings](t3code-history-paging-findings.md) note the
+  current store loads full history and the proposed paged contract is draft.
+  [The plan](../plans/mock-first-app.md) preserves live partial text versus
+  completed durable content; a mock reload must not claim all partial text persisted.
+
+## Proposed source read model and actions
+
+- **Inferred:** Source supplies selected Session identity, saved Turn overviews and
+  content pages, older cursor/loading/error, current control state, continuation
+  eligibility and reason, interrupted outcome and optional authoritative deadline.
+  Actions: load older, retry, continue now, cancel scheduled continuation, send a
+  fresh message. Preserve cursor/anchor and request identity through navigation.
+- **Inferred:** Keep renderer reconnection separate from application restart:
+  reconnect refreshes its authoritative snapshot; process loss must resolve
+  interrupted work and no longer answerable Requests before offering continuation.
+
+## Open choices and recommendation
+
+- **Inferred:** Recommend storing the continuation deadline in the mock world,
+  not a component timer, so navigation and retry share one countdown. Provider
+  support and actual restart eligibility must gate it. Alternative client-owned
+  countdown risks divergent transitions and can be replaced without changing UI.
+- **Read:** [paged-history.md](../specs/paged-history.md) and
+  [paged-history-contract.md](../specs/paged-history-contract.md) are draft and
+  must be reconciled with the simplified D-38 interaction before real integration.
+
+## Depth: failure, recovery and provider semantics
+
+- **Read:** T3 `docs/orchestration-v2/feature-lifecycles.md` treats a Stop
+  acknowledgement as a request, not terminal evidence; its interrupted/failed
+  checkpoint may instead be recorded missing/error. Sphyrna's continuation spec
+  forbids replaying old work, reopening old Requests, or duplicating Items.
+- **Inferred:** A failed older read should retain already loaded content and allow
+  retry at the same cursor. A storage error must be distinct from no history;
+  restart/process loss, missing native history and unanswerable Requests are
+  separate causes. Exact persistence-failure and automatic-continuation policy
+  remains to be specified and provider-tested.

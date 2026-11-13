@@ -1,0 +1,98 @@
+# J08 — Git and changes findings
+
+Breadth ready for the M1 mock; depth is provisional until the detailed checkpoint
+trace is complete. Research date: 2026-11-14. **Read** means inspected,
+**observed** means run during this investigation, **inferred** means a conclusion
+or recommendation. No Git or provider behavior was run for this dossier.
+
+Sources: Sphyrna `0b2c1e79371260b101d9bf5bf71d806b987c17e9`;
+T3 Code `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`;
+Orca `668089d638c0b72ddf43384696438f61b3b72193`. Both reference checkouts
+matched their pins; reference paths are relative to the checkout.
+
+The cited T3 `feature-lifecycles.md` declares **target V2 behavior**, not a claim
+that every described path is implemented. Its design is read evidence for breadth;
+real packages require implementation/provider traces in depth. Where code and
+that document differ, the concrete implementation is recorded separately.
+
+## Rows and scope
+
+- **Read:** C1, C2 Turn diff, G1 and O4 in
+  [inventory](t3code-inventory.md) and J08 in
+  [the plan](../plans/mock-first-app.md) require initial and post-Turn checkpoints
+  where Git is available, per-Turn and aggregate workspace diffs, explicit
+  capture failure and continued Session use without Git. Initialize Git starts
+  tracking from that point; it does not reconstruct pre-Git checkpoints.
+  C2's line comments are not listed as a J08 breadth requirement.
+
+## Breadth: states, transitions and presentation
+
+- **Read:** T3 `docs/orchestration-v2/feature-lifecycles.md` describes a
+  pre-Turn baseline and post-provider-terminal stream flush, checkpoint capture
+  and diff before settlement. `docs/internals/overview.md` distinguishes
+  provider duration from late finalization and describes hidden Git refs, not
+  commits on the user's branch. Diff is from checkpoints, not provider reports
+  (C2).
+- **Read:** Orca
+  `src/renderer/src/components/native-chat/tools/diffs/NativeChatTurnDiffRollup.tsx`
+  renders file counts, additions/deletions, collapsible file rows and partial
+  indication; `NativeChatDiffView.tsx` presents add/delete/context/meta lines.
+  Sphyrna's [surface choices](../design/surfaces.md) and
+  `apps/desktop/src/components/changes-panel/` use a right-side Changes panel,
+  scope picker, file disclosure, counts, wrapping, and load-large-diff action.
+- **Inferred:** Mock flow: run Turns in a Git folder; open the panel, inspect
+  aggregate changes, select one Turn and expand a file's hunks; switching scope
+  changes files/counts coherently. During capture show finalizing separately from
+  provider work, then ready. A non-Git Session can still run; panel explains
+  why no checkpoints exist and Initialize Git starts future tracking.
+- **Read:** Existing `changes-panel.fixture.tsx` samples ready with files,
+  empty, loading, error and no Git; `changed-file-section.tsx` supports added,
+  modified, deleted, renamed and on-demand large diffs. These are fixture
+  behaviors, not connected Git evidence.
+
+## Provider constraints
+
+- **Read:** C1/C2 derive workspace state from Git checkpoints, independent of
+  provider-reported file edits. **Inferred:** Both Codex and Claude can display
+  checkpoint-derived changes when the workspace is eligible; neither provider's
+  native file-change messages prove a complete workspace diff. Execution and
+  finalization integration with each provider remains unverified.
+
+## Sphyrna today
+
+- **Read:** [the plan](../plans/mock-first-app.md) says there is no Git/checkpoint
+  engine yet. `changes-panel.tsx`, `changes-view.ts` and fixtures provide
+  presentation only. [Engine reuse findings](engine-reuse-findings.md) records a
+  previous disposable Git experiment and explicitly does not establish production
+  size/performance budgets or restore safety.
+
+## Proposed source read model and actions
+
+- **Inferred:** Read Git eligibility and initialization/capture status, scope
+  identity and boundary, file path/prior path/change kind/counts, diff availability
+  (ready, empty, loading, too large, binary, error), and Turn finalizing/settled
+  state with checkpoint result. Actions: select scope, load file diff, retry,
+  Initialize Git. A scope should communicate its actual available baseline.
+- **Inferred:** Checkpoint attribution needs boundaries and concurrency policy:
+  workspace changes between snapshots can include user/other-process edits, so do
+  not label every line as an agent-authored change.
+
+## Open choices and recommendation
+
+- **Inferred:** Recommend snapshot-to-snapshot language such as workspace changes,
+  with explicit unavailable/partial state instead of treating missing capture as
+  an empty diff. Alternative per-provider edit reporting can omit external effects.
+- **Inferred:** Recommend Initialize Git create an explicit new baseline and mark
+  earlier Turns untracked; exact baseline capture, ignored files, binary/large
+  handling, shared workspace concurrency and retention require a spec and owner
+  review.
+
+## Depth: failure, recovery and provider semantics
+
+- **Read:** T3 lifecycle docs say interrupted/failed work may still have a
+  meaningful checkpoint; otherwise an error/missing summary is stored. The
+  overview requires provider duration not to include late checkpoint work.
+- **Inferred:** Capture failure must settle visibly as a checkpoint failure rather
+  than claim no changes or strand the Turn indefinitely; retry semantics and
+  durable evidence require a Sphyrna spec. Initializing Git may fail or be
+  cancelled without retroactively asserting historical checkpoints.
