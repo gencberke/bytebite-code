@@ -18,8 +18,18 @@ Both are MIT licensed. Anything copied or adapted is recorded in `/THIRD_PARTY_N
 
 ## Files here
 
-- `t3code-inventory.md`: every T3 Code capability with a keep / cut / later decision by the owner. Written in roadmap step 1; the decision column is filled in step 2.
-- `orca-screens.md`: which Orca layout and component patterns carry which Sphyrna concept.
-- `orca-composer-findings.md`, `orca-timeline-findings.md`: Orca detail behind the composer and timeline sections of `orca-screens.md`.
-- `codex-first-provider-findings.md`: versioned CLI/schema, official-protocol preparation and native implementation observations for the first Codex slice, with the pinned T3 Code approval behavior.
-- `<reference>-<topic>-findings.md`: further findings, written as `../workflows/reference-port.md` describes.
+- [t3code-inventory.md](t3code-inventory.md): every T3 Code capability with a keep / cut / later decision by the owner. Written in roadmap step 1; the decision column is filled in step 2.
+- [orca-screens.md](orca-screens.md): which Orca layout and component patterns carry which Sphyrna concept.
+- [orca-composer-findings.md](orca-composer-findings.md), [orca-timeline-findings.md](orca-timeline-findings.md): Orca detail behind the composer and timeline sections of [orca-screens.md](orca-screens.md).
+- [codex-first-provider-findings.md](codex-first-provider-findings.md): versioned CLI/schema, official-protocol preparation and native implementation observations for the first Codex slice, with the pinned T3 Code approval behavior.
+- [t3code-history-paging-findings.md](t3code-history-paging-findings.md): bounded reads, control-state separation and reference limits informing the proposed paged-history package.
+- `<reference>-<topic>-findings.md`: further findings, written as [reference-port.md](../workflows/reference-port.md) describes.
+
+- [Codex continuation findings](codex-continuation-findings.md): protocol and application acceptance boundaries.
+- [Engine reuse findings](engine-reuse-findings.md): pinned external engines/SDKs and Harness Bridge; not a dispatched provider implementation.
+
+The inventory is the deliberate exception to external-reference-only content:
+it owns the owner's Keep/Later/Cut scope decisions. Current Sphyrna visual rules
+live in [surface designs](../design/surfaces.md); original owner-answer provenance
+is archived. The [upstream style index](../design/orca-reference/README.md) gives
+working local links without modifying the copied upstream documents.

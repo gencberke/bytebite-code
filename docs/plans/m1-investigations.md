@@ -1,26 +1,32 @@
 # M1 investigations
 
-Two bounded, document-only investigations from `roadmap.md`, "Parallel,
-document-only work". Each ends in a findings file and a list of owner
+Status: queued (2026-11-13); not dispatched. This is retained scope for a future request, not current execution or model-call authority.
+
+Two bounded investigations from the [roadmap](../roadmap.md). Each ends in a findings file and a list of owner
 decisions. Neither changes product code, installs anything, signs in, or edits
-user or system configuration. Both can run while package 1a is implemented, in
-a separate session that touches only the files named here.
+user or system configuration. Both can run independently of the completed foundation packages,
+once explicitly assigned, in one or several sessions that touch only the named files.
 
 Prepared 2026-11-13, not dispatched.
+
+## Implementation review
+
+- **State:** not applicable — document-only investigations, no product implementation.
+- **Last review:** none for implementation.
+- **Open findings:** not applicable to implementation; investigation questions remain below.
 
 ## A. Claude Code protocol
 
 **Why.** Claude Code is required in the first release (D-9) and its integration
-path is unknown. The provider boundary is being reshaped in packages 1a and 1b
-with only Codex as evidence. Knowing Claude's shape now keeps that boundary from
-being fitted to one provider. D-1 names the trigger to watch: driving a harness
+path is unknown. The accepted provider boundary has Codex implementation evidence; Claude's
+protocol still needs direct investigation before Group 3. D-1 names the trigger to watch: driving a harness
 from Rust must not mean rebuilding large parts of an official SDK.
 
-**Start from.** `reference/t3code-inventory.md` (row P8, "Harness protocols" and
+**Start from.** [t3code-inventory.md](../reference/t3code-inventory.md) (row P8, "Harness protocols" and
 "Rust libraries", including its "Could not verify" list),
-`reference/codex-first-provider-findings.md` as the model for the output,
+[codex-first-provider-findings.md](../reference/codex-first-provider-findings.md) as the model for the output,
 `crates/sphyrna-provider/src/` for the current boundary, and
-`specs/session-continuation.md` for what a provider must support.
+[session-continuation.md](../specs/session-continuation.md) for what a provider must support.
 
 **Establish, each with its source and whether it was observed or only read:**
 
@@ -41,14 +47,14 @@ from Rust must not mean rebuilding large parts of an official SDK.
 8. How descendant processes are owned and whether the existing macOS ownership
    mechanism applies unchanged.
 
-Local observation is allowed only with a Claude Code installation and sign-in
+If a future dispatch authorizes live observation, use only a Claude Code installation and sign-in
 that already exist, in disposable folders, and with at most four model turns.
 If none is installed, the findings stay documentation-based and say so.
 
 **Output.** `reference/claude-provider-findings.md`; a recommendation of one
 path with its cost and risks; a table of the provider boundary's operations
 against Codex and Claude, marking what differs; open decisions for the owner.
-Update `architecture.md` open question 4 and inventory row P8's note. No
+Update the Claude open question in [architecture.md](../architecture.md) and inventory row P8's note. No
 decision entry is written without the owner.
 
 ## B. Installable application
@@ -57,13 +63,13 @@ decision entry is written without the owner.
 use, a few friends, and the open physical hover and keyboard verification all
 need a real `.app`. Earlier evidence already shows two obstacles: a rebuilt
 launcher started from a protected folder waits on a macOS consent prompt
-(`first-codex-brief.md`, "Discovery overlap revision"), and an app started from
+([first-codex-brief.md](../archive/first-codex-brief.md), "Discovery overlap revision"), and an app started from
 the Dock does not inherit the shell's PATH (X19).
 
 **Start from.** `apps/desktop/src-tauri/tauri.conf.json`,
-`scripts/native-build.mjs`, `crates/sphyrna-codex/README.md` (launcher and
+`scripts/native-build.mjs`, [README.md](../../crates/sphyrna-codex/README.md) (launcher and
 ownership), `crates/sphyrna-codex/src/runtime_job.rs` (where the launcher is
-looked up), `testing.md` ("macOS generated-process staging"), and Tauri's
+looked up), [native process staging](../testing-native.md#macos-generated-process-staging), and Tauri's
 current bundling documentation.
 
 **Establish:**
@@ -83,12 +89,14 @@ current bundling documentation.
    app, and how a development build and an installed build avoid sharing one
    store.
 6. Whether the bundled app is reachable by the accessibility and computer-use
-   tooling that the bare executable was not (`ui-focus-brief.md`).
+   tooling that the bare executable was not ([ui-focus-brief.md](../archive/ui-focus-brief.md)).
 
-Building an unsigned or ad-hoc bundle into an ignored directory and launching it
-locally is allowed. Changing signing settings, keychains, privacy permissions or
+If a separate dispatch authorizes it, build/launch only an unsigned or ad-hoc
+disposable bundle in an ignored directory. Changing signing settings, keychains, privacy permissions or
 anything outside the repository is not.
 
 **Output.** `reference/packaging-findings.md` with the observations, a proposed
 build command and bundle layout, the list of what the owner must decide or
-obtain, and a proposed small implementation package to follow package 1b.
+obtain, and a proposed bounded implementation package once the owner chooses its path.
+
+Current prerequisites: [roadmap](../roadmap.md), [status](../status.md), and [engine reuse findings](../reference/engine-reuse-findings.md). Proposed future outputs named above do not exist yet.

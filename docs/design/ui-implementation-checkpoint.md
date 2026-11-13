@@ -1,121 +1,52 @@
 # UI implementation checkpoint
 
-Status: implemented and verified alignment pass; owner visual review is pending. Requested on 2026-11-13, after accepted Group 2.
-Baseline: `6fe747e`. Functional acceptance is not visual parity.
+The owner rejected the connected sidebar, Session card, composer and conversation flow on 2026-11-13. No parity pass has been accepted and no difference has been approved. The [workflow](../workflows/ui-parity.md) defines the evidence and owner review required; [backlog](../backlog.md) tracks open work. The full earlier evidence is in [the archived checkpoint](../archive/ui-alignment-2026-11-13.md).
 
-This document owns app/design parity. `ui-backlog.md` owns remaining UI work;
-`engine-needs.md` owns missing engine capabilities. Future alignment passes run
-when the owner schedules them after engine batches (`../working-agreement.md`).
+The four stages are distinct: **source change** records code inspection; **runtime behavior verification** observes the changed build running; **visual comparison** compares matching fixture/app captures independently; **owner acceptance** records the owner's decision. An earlier build's evidence cannot establish a later dirty-tree change. A matching visual comparison alone is not owner acceptance.
 
-## Delivered boundary
+First parity pass, 2026-11-13, dirty tree on HEAD `eb28811`. Evidence: [`artifacts/native/2026-11-13T15-14-15.580Z/ui-parity`](../../artifacts/native/2026-11-13T15-14-15.580Z/ui-parity/results.json), produced by `pnpm test:native --ui-parity` (scripted Codex peer, native WebKit, 1280x850, light and dark). Each `pairs/<id>-<theme>.png` puts the fixture and the app side by side. On the same tree, the full native suite (`artifacts/native/2026-11-13T15-11-18.408Z`) passed the skeleton, codex, history, foundation and continuation suites, and PJ3, PJ4 and the migration cases. PJ1, PJ2, PJ5 and PJ6 ran their assertions but stay unverified until the real folder chooser is exercised (`SPHYRNA_MANUAL_PICKER=1`). Three independent design reviews (sidebar/chrome, composer/launch, conversation) re-checked the fixes. Artifacts are git-ignored: a later tree needs a rerun.
 
-Existing Codex launch/continuation, Project/Session organization, timeline,
-approvals and failure/recovery presentation use the approved composites and
-`STYLEGUIDE.md` / `../reference/orca-screens.md`. Engine behavior and generated
-contracts are unchanged. A fixture control is not an implemented capability.
+"Matches" below means the reviewer found no unlisted difference against that fixture. A fixture marked *pending* was added after the owner-reviewed set (apparently `7665f69`; not yet confirmed) and cannot carry approval until the owner approves it.
 
-| Working surface/state | Design reference | Applied alignment | Evidence/status |
-| --- | --- | --- | --- |
-| New Session, ready | `new-session/new-session.fixture.tsx`; owner answer 8 | Centered launch choices and composer. Workspace/CLI diagnostics moved into a collapsed Connection details disclosure; setup errors remain visible and actionable. | Native launch light/dark/full/reduced captures; C1 setup and retry. |
-| Draft model/effort | Composer two-step ModelOptionsPicker | Real provider catalog in the composer pill, model search then effort panel. Same-model inspection preserves effort; configuration ordering fences and mounted effort input preserve sequential changes. | Native live discovery and physical effort changes passed; final native focus-transition check passed (`final-focus-fixed/`). |
-| Saved Session model/effort | Composer picker; frozen configuration in current Session spec | Same pill shows recorded model/effort and explains that this Session's configuration is fixed. | Physical open/Escape checked; continuation gates retained. |
-| Shell/titlebar/status | AppShell and StatusBar | Icon More actions contains real Session actions and Quit Sphyrna; status shows the actual working count. Technical boilerplate removed. | Native connected captures and quit cleanup. |
-| Project/Session sidebar | ProjectGroup, SessionRow, SidebarNavButton | Fixed New session navigation above the scrolling list, Projects section, aligned title indentation, relative activity times, actions revealed on hover/focus/open menu. | PJ1–PJ6 and migration/rollback passed in the final combined run. Physical row hover, Tab/Return menu activation, right-click and Escape focus return observed. |
-| Working/settled Turn | SessionTurn, ToolRun, ToolLine | Work and interim replies fold separately from the final answer. Adjacent tools group under a disclosure. Requests/notices and uncertain/failed work remain visible; per-Item fragment subscriptions retained. | C1 regression red on baseline, green on candidate. Physical Space folds work without hiding final answer. |
-| Approval and receipt | ApprovalCard, AwaitingRequestRow, RequestReceipt | Live dock and awaiting row use existing designs. Receipt no longer renders an empty time separator. Native provider options/meaning retained. | One Luna/medium protected-path Turn: Tab/Enter Allow once; absent effect before, exact file after, receipt observed. |
-| Setup/version/storage/recovery errors | LaunchConnection, TonedNotice, agreed failure specs | Routine setup is compact; actionable setup errors and persistent recovery/version/storage notices retained. | C1 fixtures/retries passed; version, storage and recovery scenarios passed in the combined run. |
-| Narrow/theme/motion | Tokens and existing composites | The settled conversation was inspected at 760 px; long output wraps and timeline scrolls independently of composer. Narrow approval/other states are not claimed from this capture. | Connected 1280×850 and 760×700 captures, light/dark × full/reduced. Owner review pending. |
+| Surface / state | Source change | Runtime behavior verification | Visual comparison (pair id) | Owner acceptance |
+| --- | --- | --- | --- | --- |
+| Sidebar: pinned section, Project groups, Recents, Session rows | Composites only. Owner's [D-37](../decisions.md#d-37-project-groups-recents-approval-options-and-launch-connection): no Project count or chevron, the tile starts at the section label, and projectless Sessions sit under Recents. Row actions overlay the time on hover. Project tile colours are distinct. Model labels come from the catalog. | Verified (main case; PJ2 asserts the Recents placement). | `sidebar-full`, `sidebar-working` against the D-37-updated `projectView`. Search, branch and child count are absent (unsupported). | Not accepted. UI-6 settled by D-37. |
+| Collapsed Project group, Project bar | Clicking the Project bar folds the group (D-37). It has `aria-expanded`/`aria-controls`, hover and open-menu backgrounds, and gets focus back after a rename. | Folding verified. Focus after rename was not exercised natively. | `sidebar-collapsed-group` against pending `projectGroupFolded`. With no chevron, only the missing rows show that a group is folded (owner's choice). The rename field shifts the name about 7 px. | Not accepted. |
+| Session row menu, Remove Project dialog | `SessionMenuButton` and `RemoveProjectDialog` composites. Project menu has icons and a separator before Remove. | Verified (open, rename, pin, remove). | `sidebar-row-menu` matches pending `rowActionsMenuOpen`. The keyboard-opened menu highlights "Rename" (capture method). Project menu (`main/project-menu-*`) has no fixture. | Not accepted. |
+| Status bar | Working-Session count only. | Verified. | `status-bar`: CPU/memory and keep-awake are absent (unsupported). The bar is empty when nothing is working. | Not accepted. |
+| Composer in a Session: idle, working, stopping, working draft | `ComposerBlock` reasons in the composite. Typing is allowed while working (UI-3). Drafts are kept per Session (UI-5). | UI-3 and UI-5 asserted in the main case. The UI-5 send/switch race was not exercised. | `composer-idle`, `composer-working`, `composer-working-draft`, `composer-stopping` match pending `codexSession*`. | Not accepted. |
+| Composer that cannot continue | Read-only with an engine reason and a "New session" action. | Not reached in a native case. | Fixture only (pending `codexSessionCannotContinue`). | Not accepted. |
+| Model picker | Unchanged. | Verified. | `composer-model-open` matches `modelPickerOpen` in anatomy. Rows have no descriptions because the contract carries none ([engine needs](engine-needs.md)). | Not accepted. |
+| Launch: Project, folder, no folder | The picker's empty-folder copy and the no-target reason are in composites. | Verified. | `launch-project` and `launch-folder` match. The owner kept the collapsed "Connection details" row (D-37). The no-folder state (`main/launch-first-*`) has no fixture. | Not accepted. |
+| Launch: Connection details open, untested version | Empty lines are dropped. The version title drops the binary name. | Verified (version case). | `launch-connection` (ready, checked) matches pending `readyDetailsOpen` (D-37). Before approval, the reviewer questions the heavy full-width Check Codex button, raw mode wording, and an editable Workspace field next to the picker. The resolved path stays, because it differs from the typed one under symlinks. `launch-version` matches pending `stateNotices`. | Not accepted. |
+| Turn: working, settled folded and expanded, runs open, file changes | Tool-call wording composite. The answer is the last completed reply. Hour times without a leading zero. | Verified. | `turn-working`, `turn-settled-folded`, `turn-settled-expanded`, `turn-runs-open`, `turn-file-changes` match. Token count is absent (no data). | Not accepted. |
+| Turn: failed, interrupted | `TurnOutcomeNotice`. Interrupted without an error shows one notice. | Verified (failure and interrupt cases). | Folded `turn-failed-notice` and `turn-interrupted` match pending `turnOutcomes`. The reply streams in as it arrives. After a failure or interruption, the opened Turn keeps the cut-off text, while a relaunch does not show it; the owner chose to keep it ([D-37](../decisions.md#d-37-project-groups-recents-approval-options-and-launch-connection) item 6). | Not accepted. |
+| Approval: pending, Details open, sending | Option buttons are labels only; the provider's option explanations are under Details (D-37). | Verified. | `approval-dock` and `window-approval` match the layout and focus ring. `approval-details-open` against pending `optionDescriptionsInDetails`. `approval-submitted` matches `sendingAnswer`, including the ring: the card takes focus back when the chosen option is disabled. With Details open, the raw provider JSON below the option list is cut at the 288 px scrolling body; the owner kept it for now (2026-11-13), to revisit if it causes trouble. | Not accepted. |
+| Approval receipt | Receipt keeps the subject and answer (UI-4). It can say delivery is uncertain. | UI-4 asserted in the live flow. Not checked after a relaunch. | `approval-receipt` matches. The settle time is absent ([engine needs](engine-needs.md)). | Not accepted. |
+| Storage, runtime-recovery and action errors | `state-notices.tsx` composites. | Not reached natively. | Fixture only (pending `stateNotices`). | Not accepted. |
+| Resync while streaming (UI-1) | Buffered events survive the detail reread. | Not verified. It needs a host hook to force `resyncRequired` ([engine needs](engine-needs.md)). | Not applicable. | Not accepted. |
+| Window chrome, titlebar More menu | More menu = Session items + Quit. | Quit was not exercised. | `window-settled`, `window-new-session`. PAR-1: the reserved inset may sit under a native title bar (host-owned). The More menu was not captured. | Not accepted. |
+| Narrow window (760 px) | Unchanged. | Captured. | `narrow` is paired with `settledSession` only; there is no approved narrow fixture. | Not accepted. |
+| Center header / folder identity | No change. The title-less header stays. | Not applicable. | PAR-2 open design question. | No new placement approved. |
 
-“Applied” means connected product code, not approval of every pixel by the owner.
-The sections below make remaining differences explicit.
+Owner decisions needed before acceptance (UI-6, approval options, the Connection details row and the cut-off reply were settled by D-37):
 
-## Intentional capability limits
+- the pinned baseline revision: the owner wants a design walk-through first, surface by surface, and then a revision they approve (2026-11-13);
+- approving or rejecting each pending fixture;
+- PAR-2;
+- approved-difference candidates: search, branch/child count, Fork/Changes, settings, CPU/memory, keep-awake, approval X/Esc, receipt time, token count.
 
-- Codex is the only implemented provider. Its launch control is fixed; no fake
-  provider choice, account management or settings shortcut is shown.
-- The current Session spec freezes model/effort after the first Turn. Draft
-  configuration works; in-Session switching remains a later engine package.
-- Project/folder selection works. Git status and worktree choices are absent;
-  the app does not infer “not a Git repository” from missing engine data.
-- Search/Activity, archive/fork, attachments, queue/steer, general permission
-  modes, usage/context, settings and native material remain fixture-only or
-  unimplemented. They are not counted as app parity.
-- Provider-reported file changes are visible, but the complete Turn diff/revert
-  product flow is not implemented. File/editor opening remains later work.
-- Approval close/Escape is not invented as a response: the native provider's
-  actual options remain authoritative, including Cancel turn when provided.
+The earlier 2026-11-13T09-20 run is superseded. No fixture edit can silently redefine the baseline.
 
-## Verification and remaining gaps
+## Paging drafts, separate from the connected parity pass
 
-Evidence is under repository-relative `artifacts/` paths (local, not committed):
+2026-11-13 correction: the owner rejected the eight-state paging preview. Its
+successful preview checks are evidence of a rejected prototype, not acceptance.
+D-38 now records the clarified single flow: latest 2–3 Turns, a small top-edge
+loading indicator, then an older Turn prepended without a reading-position jump.
+The [replacement draft](paging-states.md) awaits review. Manual body navigation,
+copy jobs/limits and new approval/resync appearances are withdrawn. No paging
+source, native behavior, implementation review or parity is claimed; preserve
+all existing unrelated open decisions above.
 
-- Baseline: `artifacts/native/2026-11-13T07-33-47.995Z/`.
-- Genuine folding regression: `artifacts/ui-alignment/red-folding/` and
-  `red-folding.log`; baseline binaries/hashes in `baseline-bin/manifest.json`.
-  The old app exposes failed work despite its collapsed Turn bar. Candidate C1
-  passes at `artifacts/native/2026-11-13T08-04-08.150Z/`.
-- Live/appearance/input: `artifacts/ui-alignment/visual/UI-L2/`, its `result.json`,
-  trace and `../staging.json`; physical observations in
-  `artifacts/ui-alignment/physical-observations.md`. One gpt-6-luna / medium Turn.
-  This candidate precedes the final model-transition focus/order corrections;
-  final-build passive discovery/focus evidence is recorded separately below.
-- Initial diagnostic attempts are retained: `red/` timed out before setup gates
-  were released (not a regression red); first C1 at
-  `artifacts/native/2026-11-13T08-01-45.206Z/` used an obsolete first-tool-group
-  assertion (harness corrected); the first aggregate at
-  `artifacts/check/2026-11-13T08-15-48.149Z/` caught a prefer-const lint error,
-  corrected before the final aggregate. The next aggregate
-  (`artifacts/check/2026-11-13T08-16-45.779Z/`) passed A/C/H, then found the old
-  DOM/persisted Item-order comparison. Sorting only the DOM membership assertion
-  retains the independent exact persisted-order check. The focused foundation
-  retry (`artifacts/native/2026-11-13T08-20-05.726Z/`) then found the New session
-  selector included its new shortcut label. Scoped navigation selectors corrected
-  it; N4 passed at `artifacts/native/2026-11-13T08-21-10.667Z/`.
-  The next combined run (`artifacts/native/2026-11-13T08-25-40.071Z/`) passed
-  all 41 A/C/H/N/T variants, then found the equivalent old DOM-order assertion
-  in Project migration. Its membership comparison was corrected too; exact
-  persisted migration/history comparisons remain unchanged.
-- Final physical model navigation: `artifacts/ui-alignment/final-focus-fixed/`
-  passes Search → focused effort slider → model Search → same-model effort
-  preservation → Escape focus return, using installed Codex discovery with zero
-  Turns. `final-visual/UI-focus/result.json` retains the failed initial focus
-  attempt; deferred thumb focus corrected it. Targeted fixture states are captured
-  in the final focus run in both themes and motion settings.
-- Strict source review found and rechecked grouped streaming, model/effort
-  ordering/preservation, focus transitions and uncertain-result wording. No
-  residual correctness finding. Source review does not replace native evidence.
-
-The old broad F1–F6 physical-input debt is **not** closed by this pass. The working
-Session row's Tab/Return menu activation and Escape return passed in
-`artifacts/ui-alignment/row-focus/` on the final aggregate binary. AX represents
-its nested trigger as the outer row; the follow-up confirms actual activation
-rather than treating that representation as a keyboard failure. Palette, all
-fixture-only hover states, native window drag, sidebar width persistence and
-broader U2 coverage remain in `ui-backlog.md`.
-
-Final combined gate: `SPHYRNA_MANUAL_PICKER=1 pnpm check` passed at
-`artifacts/check/2026-11-13T08-29-35.568Z/`; all **49** native variants passed at
-`artifacts/native/2026-11-13T08-30-21.845Z/`, including **eight actual NSOpenPanel
-selections**. Host SHA-256:
-`6fd4788870d5552eaaf967d52e2982b830722ba9269c7b07fa49ec256c76bb55`.
-The live Turn, corrected focus check and final aggregate are separately hashed
-runs; their staging manifests preserve that distinction. Raw-token audit and
-`git diff --check` passed. No new engine behavior, dependency or copied reference
-source; no live Turn beyond the one bounded approval run.
-
-Owner review: inspect the native launch, settled/expanded Turn, approval and
-Project sidebar screenshots. No new product decision is needed to use the
-implemented flows; owner visual acceptance is still pending.
-
-## Visual review entry points
-
-- [Native launch, light](../../artifacts/ui-alignment/visual/UI-L2/launch-light-full.png)
-- [Native settled Turn, dark](../../artifacts/ui-alignment/visual/UI-L2/settled-dark-reduced.png)
-- [Native live approval, light](../../artifacts/ui-alignment/visual/UI-L2/approval-light-reduced.png)
-- [Final Project sidebar and expanded work](../../artifacts/native/2026-11-13T08-30-21.845Z/projects/PJ2/completed.png)
-- [Composer effort reference in the native gallery](../../artifacts/ui-alignment/final-focus-fixed/UI-focus/fixture-codexSessionEffortPanel-light-reduced.png)
-- [Project controls reference in the native gallery](../../artifacts/ui-alignment/final-focus-fixed/UI-focus/fixture-projectGroupControls-dark-reduced.png)
-
-Gallery references include future capabilities; compare only the supported
-boundary above. Motion/theme attributes were set for each capture; the gallery's
-own toolbar label can retain its URL's initial value.
+Only supported capabilities enter parity; unsupported controls are absent, not simulated. Codex launch/continuation, Project and Session organization, work timeline and approvals are connected; broader settings, search/Activity, archive/fork, queue/steer, attachments and complete diff/revert remain fixture-only or unimplemented. Consult the [backlog](../backlog.md) and [engine needs](engine-needs.md) for their status and dependencies.

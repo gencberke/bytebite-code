@@ -1,3 +1,9 @@
+> Historical record, archived 2026-11-13. Original location: `docs/specs/first-codex-turn.md`.
+> The body preserves the assignment/observations from that time, including superseded
+> statuses and original-context source/artifact paths. It grants no current execution,
+> commit, messaging or model-call authority. Current successors and finding dispositions:
+> [archive index](../README.md), [current status](../../status.md), [open work](../../backlog.md).
+
 # First Codex Turn
 
 Status: implemented (coordination accepted R1–R4 and the concurrent-discovery follow-up on 2026-11-12; evidence and platform/manual-capture limits in `../first-codex-brief.md`).

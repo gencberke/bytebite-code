@@ -1,6 +1,6 @@
 # Orca composer findings
 
-Detail behind the composer sections of `orca-screens.md`, condensed from a read of Orca. Read at `668089d6` (the pinned commit; the checkout had not moved). Owner answers in `orca-screens.md` override anything here.
+Detail behind the composer sections of [orca-screens.md](orca-screens.md), condensed from a read of Orca. Read at `668089d6` (the pinned commit; the checkout had not moved). Current [Sphyrna surface designs](../design/surfaces.md) override reference observations here.
 
 ## Composer
 - Files: NC/composer/NativeChatComposerPane.tsx, editor/NativeChatComposerField.tsx (markup), editor/NativeChatPromptEditor.tsx (TipTap), editor/use-native-chat-composer-keydown.ts, controls/NativeChatComposerActions.tsx, controls/NativeChatComposerToolbar.tsx, submit/native-chat-composer-send-state.ts, controls/native-chat-composer-placeholder.ts.

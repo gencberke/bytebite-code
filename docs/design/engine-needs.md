@@ -1,16 +1,16 @@
 # What the UI needs from the engine
 
-Most UI surfaces are built ahead of the engine on fixture data. The bounded first-Codex screen now maps workspace/model/effort setup, first-message Session/Turn/work Items, live approvals/receipts, lifecycle/error states and reconnects from `crates/sphyrna-contracts/src/lib.rs` through generated types (`../first-codex-brief.md`). Saved completed Items, truthful restart recovery and storage-error presentation are also wired (`../durable-history-brief.md`); Session foundation now wires the real newest-first Session list, per-row state/approval attention, New session draft, selection and ordered detail through entity updates (`../session-foundation-brief.md`); native continuation now enables follow-up on confirmed conversations, read-only reasons otherwise, per-run untested-version acknowledgement and runtime-recovery errors (`../session-continuation-brief.md`); accepted Group 2 wires Project organization, Session rename/pin/unread/delete and the real target picker (acceptance in `../projects-and-sessions-brief.md`); the broader needs below remain for later slices. This file lists, surface by surface, what each composite will need from the engine: the data it shows, the commands it sends and the states it can be in. The engine track reads it when it writes a spec or a contract; the UI track updates it when a surface changes.
+This is the data and capability needs list for UI composites. The connected scope and parity evidence are in [the checkpoint](ui-implementation-checkpoint.md); open work is tracked in [the backlog](../backlog.md). The engine track checks these needs when writing a spec or contract; the UI track updates them as surfaces change.
 
-It is a list of needs, not a contract. Contracts are Rust types in the contracts crate and their TypeScript is generated (`../architecture.md`, "UI and engine seam"). Each surface's view types are in its `apps/desktop/src/components/<feature>/<feature>-view.ts`; a mapping module turns contracts into those view types (roadmap U3). The engine does not have to match the view types field by field. Formatting (relative times, sizes, "2m") stays on the UI side unless a row says otherwise.
+It is a list of needs, not a contract. Contracts are Rust types in the contracts crate and their TypeScript is generated ([architecture.md](../architecture.md), "UI and engine seam"). Each surface's view types are in its `apps/desktop/src/components/<feature>/<feature>-view.ts`; a mapping module turns contracts into those view types (roadmap U3). The engine does not have to match the view types field by field. Formatting (relative times, sizes, "2m") stays on the UI side unless a row says otherwise.
 
-Ids in brackets are rows in `../reference/t3code-inventory.md`. M1 to M3 are the milestones in `../roadmap.md`.
+Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.md). M1 to M3 are the milestones in [roadmap.md](../roadmap.md).
 
 ## How to use this file
 
 - **Engine track:** when a spec or a contract covers a surface below, check it against the row. A need the spec rejects or changes goes back to the owner or the UI track, not silently dropped.
 - **UI track:** when a composite needs something new from the engine, add it here in the same change. When a need is met by a contract, link the contract and keep the row until the surface is wired.
-- **States marked placeholder** come from samples, not a spec. The spec decides them; the UI follows (`../architecture.md`, "States must agree").
+- **States marked placeholder** come from samples, not a spec. The spec decides them; the UI follows ([architecture.md](../architecture.md), "States must agree").
 
 ## Sessions and the sidebar
 
@@ -24,7 +24,7 @@ Ids in brackets are rows in `../reference/t3code-inventory.md`. M1 to M3 are the
 | Pinning, unread, rename, archive, delete | Rename/pin/read/delete commands are wired. Archive and optional worktree removal remain later. | Group 2 deletes Sphyrna history only, preserving workspace files and provider history. Generated titles remain X13. |
 | Projects | Id, name, color from the fixed project palette, initials. | Color and initials can be UI-derived if the engine has no field for them. |
 | Fork | A command from a session, optionally from a point in it. | Orchestration, "Fork". |
-| Live updates | Changes to any of the above arrive as events, without a reload. [O18] | The snapshot-plus-sequence subscription. |
+| Live updates | Changes to any of the above arrive as events, without a reload. [O18] | The snapshot-plus-sequence subscription. A deterministic native regression for a resync while a Session streams (UI-1/TEST-6) needs an acceptance-only way to make the host send `resyncRequired`; the UI cannot force subscription lag. |
 
 ## Session timeline
 
@@ -34,9 +34,9 @@ Ids in brackets are rows in `../reference/t3code-inventory.md`. M1 to M3 are the
 | --- | --- | --- |
 | Turns | Per turn: its user message, Items in order, status (working, stopping, completed, interrupted, failed), duration, model, token count. | The turn bar reads "Worked for 1m 2s · model · 12k tokens". |
 | User message | Text, attachments, time, delivery: sending, sent or failed. | |
-| Assistant message | Markdown text, streamed while it arrives. | The UI fades in words. Streaming text is live-only until explicit Item completion; completed content is saved under D-24 and `../specs/durable-history.md`. |
+| Assistant message | Markdown text, streamed while it arrives. | The UI fades in words. Streaming text is live-only until explicit Item completion; completed content is saved under D-24 and [durable-history.md](../specs/durable-history.md). |
 | Reasoning | Text and a label such as "Thought for 12s", when the provider shares it. | Shown hidden, folded or open by the X20 setting, which is UI-side. |
-| Tool calls | Per call: kind (command, read, list, search, edit, web, mcp, other), verb, target, status (running, succeeded, failed, interrupted, declined, outcome unconfirmed), exit code, duration, command, output. Consecutive calls group into a run with a summary sentence. | Connected mapping groups adjacent calls and keeps per-Item streaming subscriptions; parity evidence is in `ui-implementation-checkpoint.md`. |
+| Tool calls | Per call: kind (command, read, list, search, edit, web, mcp, other), verb, target, status (running, succeeded, failed, interrupted, declined, outcome unconfirmed), exit code, duration, command, output. Consecutive calls group into a run with a summary sentence. | Connected mapping groups adjacent calls and keeps per-Item streaming subscriptions; parity evidence is in [ui-implementation-checkpoint.md](ui-implementation-checkpoint.md). |
 | File changes | Per turn: changed files with additions, deletions and hunks. | The turn changes card and the diff view (C2). |
 | Tasks and plans | A task list (pending, in progress, done) and a plan in markdown, when the provider sends them. | |
 | Notices | Model change, provider error with raw details, interrupted turn. | |
@@ -52,7 +52,7 @@ Ids in brackets are rows in `../reference/t3code-inventory.md`. M1 to M3 are the
 | Approval | Title, subject (command or path), reason, access scope, raw details, option references and consequence details. | Wired for bounded Codex command/file/permission approvals. Retain native option ids/order when supplied; decision variants use stable references mapped to exact native payloads. |
 | Question | One or more questions: prompt, options with descriptions, multi-select, free text allowed, optional. | |
 | Answer | A command with the chosen option ids and free text per question. | |
-| Receipt | After it settles: resolved, cancelled or expired, with the answers worded. | "No longer answerable" for expired (answer 5). |
+| Receipt | After it settles: resolved, cancelled or expired, with the answers worded, and the time it settled. | "No longer answerable" for expired (answer 5). The approval contract has no settle time, so connected receipts omit the time the design shows. |
 | Plan approval | Leaving plan mode is the provider's own Request. | Options wait on the D-7 and O8 specs. |
 
 ## Composer
@@ -66,7 +66,7 @@ Ids in brackets are rows in `../reference/t3code-inventory.md`. M1 to M3 are the
 | Queued messages | List with id and text; steer one now, delete one. | Editing and reordering wait (backlog). |
 | Runtime mode | The provider's modes with label and description, and the current one. | Fixed Codex workspace-write/on-request/user is wired under D-23; a general mode set still waits on D-7. |
 | Plan mode | Whether the provider supports an interaction mode, and the current one. | |
-| Models | Per provider instance: models with label, description, effort levels (with the default), fast mode support, and other session options (select or toggle). | Connected draft uses the two-step picker: model, then effort. Saved Sessions show frozen configuration under the current spec; in-Session switching remains later work. |
+| Models | Per provider instance: models with label, description, effort levels (with the default), fast mode support, and other session options (select or toggle). | Connected draft uses the two-step picker: model, then effort. Saved Sessions show frozen configuration under the current spec; in-Session switching remains later work. The setup contract carries no model description, so connected picker rows show labels only. |
 | Context usage | Used and window size in tokens, and whether it is an estimate. | Shown once reported (P15). |
 | Attachments | Accept images and files; per attachment a status (pending, ready, unavailable) and a preview for images. | O21. |
 | Skills | The provider's skills: id, token ("/code-review"), label, description, scope; and a loading state. | P18. Sphyrna's own `/` commands are not chosen yet. |
@@ -109,9 +109,9 @@ Ids in brackets are rows in `../reference/t3code-inventory.md`. M1 to M3 are the
 
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
-| Resource usage | CPU and memory of Sphyrna and the provider processes it runs, in total and per live session. | Not in the inventory yet; the owner asked for it. |
+| Resource usage | CPU and memory of Sphyrna and the provider processes it runs, in total and per live session. | X16, moved from M3 to M2 by D-39; measurement still needs a spec. |
 | Working sessions | The number of sessions with a running turn. | Derivable from session states. |
-| Keep computer awake | Mode (on, agent, off) and whether it is active now; setting the mode. | Not in the inventory; needs a shell or engine capability. |
+| Keep computer awake | Mode (on, agent, off) and whether it is active now; setting the mode. | R7/M2 (D-39); needs a shell/engine capability and lifecycle spec. |
 
 ## Settings
 
@@ -120,4 +120,12 @@ Ids in brackets are rows in `../reference/t3code-inventory.md`. M1 to M3 are the
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
 | Stored settings | Sidebar view and activity order, keep running when the window closes, auto-continue, theme, color theme, motion, transparency (two switches and an amount), detail levels, notifications. | Some are UI-only; where they are stored is the engine's or the shell's call. |
-| Provider instances | Per instance: command, status (ready with version, not found, signed out with a hint), and a check-again command. | Adding and configuring an instance waits on the P2 spec. |
+| Provider instances | Per instance: command, status (ready with version, not found, signed out with a hint), and a check-again command. | P2/P4: automatic startup/settings-change checks plus create/edit/remove flow still need specs and designs. |
+| Title generation | One global provider-instance/model selection; generating, fallback and manually renamed title states. | X13/D-39: separate from the coding conversation; first-message fallback and manual rename are preserved. |
+| Editor and local logs | Preferred editor and actionable file/line-open failures; access to local error logs. | CL11/X21/X15, M1. The settings surfaces are still missing. |
+
+## Window
+
+| Need | Shape the UI expects | Notes |
+| --- | --- | --- |
+| Overlay titlebar | The window draws no title bar of its own; the macOS traffic lights sit over the shell's 36 px header, which reserves their inset and is the drag region. | PAR-1. The host configuration has no overlay/hidden title (`src-tauri/tauri.conf.json`), so the reserved inset may sit under a native title bar. Host-owned. |

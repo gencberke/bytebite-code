@@ -1,0 +1,309 @@
+# Paged history: engine–UI contract
+
+Status: draft, 2026-11-13; unimplemented. The owner clarified ordinary upward
+conversation loading after rejecting the first visual drafts (D-38). The latest
+three Turns open initially; the top edge loads one older Turn with a small
+indicator. This remains a proposed technical seam, not blanket approval of nested
+body UX or a current generated API. Reconcile technical details before dispatch.
+
+## Ownership and compatibility
+
+The engine owns Rust contracts, their generated TypeScript and the Tauri read
+bridge. The UI responsibility owns their mapping into view types, the client history store,
+rendering and interaction. No handwritten production TypeScript contract types,
+UI-owned database reads, fake IPC implementation or provider-specific paging.
+These responsibilities may share one session or be split across models (D-36);
+the technical boundary and common contract revision remain the same.
+
+App and engine ship together. Replace the production full-detail `read_session`
+path when the new screen is connected; do not keep a hidden full-history fallback
+or call it from paging code. Engine/fixture work can land before UI wiring in an
+isolated branch, but the schema/read-path cutover is delivered with both tracks
+integrated. Test-only full-store inspection remains diagnostics, never the UI's
+data source. Existing state-changing commands and their receipt shapes stay intact.
+
+## Common vocabulary
+
+All payload fields use camelCase. The shapes below are language-neutral contract
+definitions; implementation generates their TypeScript from Rust.
+
+| Name | Shape and meaning |
+| --- | --- |
+| `epoch` | Opaque engine-run identity, also returned by `connect`. Different epochs never share read results, cursors or sequence fences. |
+| `sequence` | Existing exactly representable unsigned 32-bit global event sequence. A read fence, not a history position or a new durable event log. |
+| `HistoryCursor` | Opaque string, at most 4 KiB. Encodes a version, epoch, Session, collection/parent and exclusive stable ordering boundary. Validated by the engine; not parsed or manufactured by the UI. |
+| `HistoryWindow` | One of `first`, `latest`, `before {cursor}`, `after {cursor}`, `around {anchorId}`. No numeric page number, OFFSET or client-selected unbounded limit. |
+| `HistoryPage<T>` | `{epoch, sequence, sessionId, parentId, collectionRevision, entries, beforeCursor, afterCursor, hasOlder, hasNewer}`. `parentId` is null for Turn pages and identifies the Turn/Item for nested pages. `collectionRevision` is null for append-ordered Turn/Item/Request collections and identifies a file-list revision. Entries are ascending in canonical order. |
+| Page edges | Both boundary cursors are present for a nonempty page, including a current end page. `hasOlder`/`hasNewer` describe existence at `sequence`; a later live insertion can change it. An empty valid collection has null cursors and both flags false. |
+| `HistoryTextValue` | `{preview, complete, byteLength, textRef}`. `preview` is a raw UTF-8 prefix, not formatted UI copy. If complete, it is the entire value and no fetch is needed. `textRef` is always present, including empty/inline values, so later fragments have an identity and base revision. Empty is distinct from incomplete. |
+| `HistoryTextRef` | `{id, revision}`: an opaque source/field identity and opaque content revision bound to the epoch and Session. Never an arbitrary filesystem path, SQL selector or provider conversation reference. |
+| Byte sizes/offsets | Exact nonnegative decimal strings; UI must not coerce them to imprecise JavaScript numbers. Row positions/counts and sequence retain their existing checked integer representation. |
+
+History cursors navigate immutable entity ordering; they do not pin an old
+database snapshot or imply historical MVCC. Each page is current at its own
+sequence. Body revisions prevent mixing versions of a mutable value. Refuse a
+wrong Session, parent, collection, malformed or expired cursor; do not restart
+from the beginning on the caller's behalf.
+
+## Read operations
+
+These are read-only Tauri operations run on blocking host workers. Their engine
+methods contain no Tauri/UI types. Success is wrapped with epoch/sequence as
+specified; failure uses the typed errors below. They accept no command id and
+write no command receipt or selection/read marker.
+
+| Operation | Input | Success |
+| --- | --- | --- |
+| `read_session_control` | `sessionId` | `SessionControl` |
+| `read_session_history` | `sessionId`, `window` | `HistoryPage<TurnOverview>` |
+| `read_turn_items` | `sessionId`, `turnId`, `collection` (`all` or `notices`), `window` | `HistoryPage<HistoryItem>` |
+| `read_turn_requests` | `sessionId`, `turnId`, `window` | `HistoryPage<HistoryRequest>` |
+| `read_item_changes` | `sessionId`, `itemId`, `window` | `HistoryPage<HistoryFileChange>` |
+| `read_history_text` | `sessionId`, `textRef`, `window` | `HistoryTextChunk` |
+
+The selected Session initially uses `latest`. Expanding settled work starts at
+`first`; live work can follow `latest`. Requests, notices and changed-file lists
+start at `first` and load forward. The `notices` collection supplies the existing
+outside-the-fold notice surface without fetching every work Item; it shares Item
+identities with `all`, and cursors bind the collection. Item, Request and file
+pages use `around` with an entity/part ID. Text windows
+are `head`, `tail`, `before {cursor}`, `after {cursor}`, or
+`around {byteOffset}`; text cursors bind the exact text revision. No "read all"
+variant is exposed. Empty valid content returns an explicit empty complete chunk.
+
+### Session control state
+
+`SessionControl` contains `epoch`, `sequence`, `sessionId`, the current
+`SessionSummary`, `latestTurn` as a `TurnOverview`, `runtimePresent` (including
+cleanup), and the current pending `ApprovalRequest` records. Existing global
+setup, storage and runtime-recovery state remains in `Snapshot`.
+
+Use this state with existing readiness rules for model, Send, Stop and approvals.
+The last Turn in a scrolled page is never the source of those controls. Pending
+Requests carry their real complete action/subject/options and submission state;
+the user must not approve a clipped or guessed operation. Response permits stay
+engine-owned. A Request that settles leaves the actionable set and remains a
+historical receipt. Loading its history cannot restore its permit.
+
+This control set is proportional to current actionable work, not old history.
+Its size is measured separately from page budgets; there is no blanket constant
+memory claim for arbitrary active-work/control payloads.
+
+### Turn overviews
+
+`TurnOverview` contains:
+
+- Existing Turn identity, Session, immutable position, status and timestamps.
+- Model provider/id/effort and runtime-mode values, plus error when present, as
+  `HistoryTextValue` fields. They are raw stored values; UI label formatting stays
+  in the mapping. The actual continuation uses engine metadata, never previews.
+- `userMessage`: its `HistoryItem` header; `finalAssistantMessage`: its header or
+  null. The final reply is the last assistant Item of a terminal Turn under the
+  current rule; while working it is null. These are bounded headers, not bodies.
+- `itemCount`, `requestCount`, `noticeCount`, and `hasUnfinishedContent`. These are
+  authoritative across the entire Turn and updated transactionally when needed.
+
+Counts and message references must be available without reading all Item bodies.
+They prevent a partial work page from choosing the wrong final reply, hiding an
+unsaved-content warning or claiming there are no old receipts/notices. A page of
+Turn overviews is not evidence that any of its work collections is fully loaded.
+
+### Historical Items, Requests and file changes
+
+`HistoryItem` contains the existing app ids, Session/Turn ids, immutable position,
+kind, completion, timestamp and `text: HistoryTextValue`; optional work contains
+`title: HistoryTextValue`, status, `output: HistoryTextValue`, the existing
+`outputDroppedBytes`/saturation meaning, and `changeCount`. It contains no inline
+file-change array. Provider references remain engine metadata, not UI ordering
+keys. Large command titles/text must also use the text-value representation.
+
+`HistoryRequest` contains id, Turn id, optional Item id, immutable Request
+position, status, `hasSelectedOption`, response-submitted/uncertain flags, and
+title/subject/selected-option label as `HistoryTextValue`. It does not embed the
+original option array or create a new historical inspection surface. Historical
+options are never actionable. The engine preserves the complete original Request;
+the bounded historical projection is not a rewritten durable record.
+
+`HistoryFileChange` contains an Item-owned part id/position stable within its
+file-list revision, path and change
+kind as `HistoryTextValue`, and a diff text reference/value. Path identity is not
+guessed from a truncated preview. Counts or detailed diff parsing are derived
+only from content that is actually loaded; unloaded content is never "no changes".
+File descriptors use their original array order, preserved by migration. A
+replacement/reorder of the provider's file list changes its collection revision;
+old file-page cursors/part references return `staleContent` and the UI reloads
+that list. Never join a new file list onto old index-based entries.
+
+Current receipt placement stays within its Turn, after work/notices as the
+existing composites prescribe. Missing `itemId` is valid. Request order preserves
+the current stored order and does not pretend to be an Item's timeline position.
+
+### Text chunks and bounds
+
+`HistoryTextChunk` contains `{epoch, sequence, sessionId, textRef, startByte,
+endByte, totalBytes, text, beforeCursor, afterCursor, hasEarlier, hasLater}`.
+Offsets are relative to the retained text at that revision. Every boundary is
+a Unicode scalar boundary; concatenating contiguous chunks of the same revision
+reconstructs the exact retained text. A requested offset inside a multi-byte
+scalar is aligned by the engine and the actual returned bounds are explicit.
+An out-of-range offset is an error, not an empty value. Empty text permits zero.
+An inline preview is already the prefix range of that same revision; a head
+chunk replaces/merges overlapping bytes and is never concatenated after the
+preview as duplicate text.
+
+Initial engineering budgets, enforced by the engine and verified by encoding
+tests (not user settings):
+
+| Read/projection | Maximum |
+| --- | --- |
+| Turn page | Latest/around: at most 3 overviews; before/after: at most 1 overview; 256 KiB UTF-8 encoded response |
+| Item, Request or file descriptor page | 100 entries, 256 KiB UTF-8 encoded response |
+| Text preview | 512 UTF-8 bytes per value |
+| Text chunk | 64 KiB source UTF-8 bytes; encoded response at most 512 KiB including JSON escaping |
+| Single content fragment on the UI wire | 64 KiB source UTF-8 bytes; larger incoming provider fragments are split in order |
+
+Count all envelope/context/preview bytes in a page, not just the main entries.
+Stop before either page budget is exceeded; a nonempty valid collection must
+make progress. Required headers are themselves bounded: unbounded source text
+is represented by a preview/reference, never admitted as one oversized entry.
+The engine must select headers/content ranges before decoding complete bodies.
+Do not read a giant JSON Item and clip it only when returning the response.
+
+The UI starts with a 16 MiB encoded-content cache budget and 1,000 historical
+entry limit, whichever is reached first. Evict complete offscreen ranges and
+content chunks, not the anchor or visible rows; render a bounded viewport with
+overscan. The global list, live control state and active-work storage are measured
+separately. Record retained encoded bytes, entry/node counts and actual RSS;
+serialized-byte budgets are not exact heap-size guarantees. Tuning these constants
+requires updated contract tests/evidence, not a new user-facing setting.
+
+### Confirmed top-edge interaction
+
+`latest` opens the most recent three Turn overviews (or fewer if unavailable).
+At the loaded top edge, `before` reads the single preceding Turn. Use a small
+spinner/short loading message at that edge while pending. Do not replace the
+conversation or introduce a full-pane loading screen. Install the older Turn
+in canonical order while restoring the previously visible entity and its pixel
+offset. One in-flight request per edge/generation prevents duplicate prepends.
+An error leaves the window intact with local Retry; `hasOlder=false` ends loading.
+
+The former eight-state preview was rejected. Manual body Previous/Next controls,
+copy progress/cancel/16 MiB limits, and a new semantic render/clipboard API are
+withdrawn from this active draft. Existing copy and approval behavior is not
+redesigned by history paging. Internal nested/text-read definitions above remain
+technical proposals: preserve the normal content presentation and reconcile the
+large-body/rendering boundary before implementation, without treating a raw byte
+slice as an independent Markdown document or diff hunk. No specific semantic
+index, parser replacement or new dependency is agreed here.
+
+## Live updates and consistent reads
+
+Keep one ordered connection and its gap/resync mechanism. `connect` remains
+summary-only and gains `epoch`. Page reads never replace its global sequence.
+No persisted event log is added.
+
+The wire projection changes together with generated contracts:
+
+- `TurnChanged` carries a `TurnOverview`; updates to overview counts/message
+  references are emitted when those facts change, not on every text fragment.
+- `ItemChanged` carries a `HistoryItem` header. Completion/replacement publishes
+  new text descriptors/revisions, never the full completed message/output/diff.
+- `RequestChanged` keeps the full current Request required for existing live
+  action semantics, with a bounded `HistoryRequest` projection for loaded
+  receipts. This active-control payload is measured outside historical budgets.
+- Existing Session/Project/setup/storage/recovery events retain their role. Add
+  `SessionControlChanged {sessionId, runtimePresent}` for cleanup occupancy
+  changes that cannot be inferred from terminal Turn status alone.
+- `ContentAppended` identifies the text source, previous/new revisions, fragment,
+  retained byte length and existing UTF-8 trim count; it remains sequenced. The
+  same event states enough resulting descriptor information to invalidate a
+  partial loaded range without fetching a complete Item. A non-append replacement
+  or file-list change invalidates affected descriptors/chunks through ItemChanged.
+
+The content update fields are `sessionId`, `itemId`, `field` (`text` or `output`),
+`previousRevision`, `value` (the resulting `HistoryTextValue`, including its new
+revision), `fragment`, `trimStartBytes`, and `outputDroppedBytes` (null for text).
+Apply the append first, then trim the stated UTF-8 prefix; the dropped-byte count
+retains its existing saturating meaning. Splitting a large provider update must
+produce exactly the same retained text/drop count as that operation, with valid
+scalar boundaries at every step. Do not apply the original trim independently to
+each emitted piece.
+
+Controls consume latest Turn, Request and runtime changes even when the visible
+history is old. Use immutable Turn position to identify the latest Turn; never
+let an older page response demote it. Removing/settling Requests updates the live
+action set independently of any historical receipt cache.
+
+Each read merges durable data and transient live state under one authoritative
+sequence fence. An initial implementation may use the existing engine lock for
+bounded reads; measure stream/lock delay. A later parallel-reader design must
+prove the same fence. A database-only result stamped with a newer global sequence
+is invalid if it omits live-only fragments at that sequence.
+The same scope rule applies to a control read: its fence replaces only control
+records, not page or text fences. Newer Session-summary/control events win over a
+delayed control response.
+
+The client merge algorithm is part of the contract:
+
+1. Give each selection/resync a local generation. Every pending page/body request
+   records that generation, epoch, Session, parent and requested range.
+2. Keep consuming global events in sequence while a page read is pending. Apply
+   them to existing control/resident state and retain a bounded replay buffer for
+   the pending read. Do not pause live controls behind historical I/O.
+3. On response at S, discard it if its generation/identity is stale. Install only
+   its covered records/ranges, retaining any resident entity state newer than S.
+   Replay buffered events after S into that covered range. Do not advance the
+   fence of any other page/body or skip its events at or before S.
+4. Track resident records by identity and immutable order, not array append order.
+   Track text ranges separately from metadata. Apply a fragment only if its base
+   revision and loaded range make the append/trim valid; otherwise update the
+   descriptor, invalidate the affected range and read the needed window again.
+5. For unloaded Items/collections, preserve global event continuity but do not
+   invent an empty body or buffer history indefinitely. Subsequent reads are
+   authoritative. A new Turn may mark a retained end as having newer data without
+   forcing all intervening Turns into an old viewport.
+6. Bound pending replay to 512 events or 2 MiB encoded bytes for the selected
+   view, whichever comes first. Overflow invalidates the pending reads and
+   requests a fresh bounded resync; it is not silent event loss. Limit concurrent
+   page requests and surface repeated inability to resync instead of growing
+   memory or retrying indefinitely.
+
+For example, an older-page response at sequence 103 must not overwrite a resident
+Item already updated by event 105, nor discard events 101–103 that another loaded
+range still needs. A text response at revision R followed by a fragment based on
+R is merged once; a fragment based on a different revision invalidates that
+range instead of being appended to an invented prefix.
+
+On a global gap, acquire a fresh connection snapshot and control state, invalidate
+stale page/body generations, and reread around the retained anchor. Keep the old
+display visibly refreshing until replacement is coherent; never apply buffered
+events onto stale arrays. If the anchor is in a Turn's work or text, reload that
+Turn overview and its bounded nested range. Deletion clears all related views.
+
+## Typed errors
+
+| Code | Meaning / client action |
+| --- | --- |
+| `sessionNotFound` | Deleted/missing Session; invalidate its view. |
+| `entityNotFound` | Parent/anchor/text entity no longer exists; refresh that parent. No fabricated empty receipt/body. |
+| `invalidCursor` | Malformed, wrong Session/collection/parent or invalid range. Keep valid data; refresh the appropriate window. |
+| `expiredCursor` | Wrong engine epoch or unsupported cursor version; discard cursors and reopen around a known entity or latest. |
+| `staleContent` | Expected text revision changed; refresh its descriptor and needed chunk. |
+| `storageUnavailable` | Storage failure under the existing global policy; no repair or fallback. |
+
+Errors carry a readable diagnostic and relevant app identities, but no SQL or
+provider-private configuration. Tauri transport failure remains a client read
+error; it must not be converted into a successful empty page.
+
+## Cutover checklist
+
+Engine first supplies generated shapes, real-store read evidence, wire fixtures
+for empty/partial/error/live races, and the ownership/migration notes in the
+brief. UI work can build fixtures/mappings against that agreed seam while engine
+implementation proceeds. Neither track declares the package complete separately:
+the completion owner verifies PH acceptance, affected retained regressions selected
+by [change impact](../testing.md#select-checks-by-change-impact), and applicable UI
+parity on the assembled native app. The same gate applies when one session owns
+both sides; it does not require a full suite by default.
+No new production bridge is exposed with a handwritten UI approximation, and no
+old full-detail caller remains at final cutover.

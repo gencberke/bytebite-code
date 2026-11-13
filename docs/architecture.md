@@ -1,8 +1,8 @@
 # Architecture
 
-Status: sketch for discussion. It fixes the shape and the boundaries; exact behavior is settled per domain in `specs/`. Terms are defined in `glossary.md`.
+Status: current implementation boundaries and target architecture. Exact behavior is settled per domain in [specs](specs/README.md); terms are defined in [glossary](glossary.md). Prior acceptance evidence is recorded in [testing](testing.md); this documentation update is not a fresh run.
 
-Step 3 and the first Codex Turn are accepted under their specs (D-17 to D-23). The first bounded durable-history subset is implemented and accepted under `specs/durable-history.md` (D-24/D-25). Session foundation and native Codex continuation are implemented; Project management is implemented and accepted in Group 2; checkpoints remain a target. Acceptance state is recorded in their briefs. Workspace file changes persist independently of app history.
+Step 3 and the first Codex Turn are accepted under their specs (D-17 to D-23). The first bounded durable-history subset is implemented and accepted under [durable-history.md](specs/durable-history.md) (D-24/D-25). Session foundation and native Codex continuation are implemented; Project management is implemented and accepted in Group 2; checkpoints remain a target. Acceptance state is recorded in their briefs. Workspace file changes persist independently of app history.
 
 ## Current durable-history boundary
 
@@ -50,11 +50,7 @@ saving truthful interrupted state. Completed history and receipts remain readabl
 with unavailable providers/workspaces. `Engine::new` is an explicit SQLite-memory
 constructor for focused tests; the native host always opens its file store.
 
-`specs/session-foundation.md` and `session-foundation-brief.md` own behavior and
-evidence. `specs/session-continuation.md` and `session-continuation-brief.md`
-extend this boundary: an explicit follow-up starts a new runtime, resumes the
-stored conversation and verifies model/workspace/policy before one new Turn.
-Prior Items and Requests are never replayed; no replacement thread is created.
+[Session lifecycle](specs/session-lifecycle.md), [durable history](specs/durable-history.md) and [continuation](specs/session-continuation.md) own current behavior. An explicit follow-up starts a fresh runtime and resumes the stored conversation; prior Items and Requests are not replayed and no replacement conversation is created. Startup currently loads all Sessions, Turns, Items, Requests and receipts; detail reads clone the selected Session.
 
 Runtime registry callbacks commit the exact launchd label before registration,
 then the validated coalition and boot-session UUID before the private launcher
@@ -62,13 +58,19 @@ executes Codex. Both setup inspection and Turn runtimes use this boundary.
 Cleanup removes a record only after confirmed coalition/job cleanup; failure
 keeps it and blocks new work. Launch reaping runs outside the engine lock, so
 history is readable immediately. Setup and sends wait until reaping succeeds.
-The boot UUID prevents selecting a reused coalition after reboot.
+The boot UUID prevents selecting a reused coalition after reboot. Cleanup retains its process scans; scanning on every message or at a fixed 200 ms interval is no longer used. The current ownership mechanism uses macOS private APIs; packaging remains open.
 
 Untested CLI versions require an in-memory acknowledgement for the default
-provider instance and exact version. The version is rechecked on send; a changed
-version may fail the accepted Turn before provider work, preserving the user's
-text. A Turn's late version report cannot overwrite a newer setup generation.
-Acknowledgements are not restored from receipts or saved history.
+provider instance and exact version. Before accepting a message, a Turn-bound
+provider checks its executable version outside the engine lock; no provider
+runtime starts. The engine then rechecks the command receipt, current state and
+setup generation under the lock before committing. An unacknowledged version
+refuses the command without a Turn or message Item, preserving the composer draft
+(D-33). Preparation is retained by that bound provider for execution; a later
+draft inspection cannot replace its executable. Missing-provider failures still
+settle an accepted Turn as specified. A Turn's late version report cannot
+overwrite a newer setup generation. Acknowledgements are not restored from
+receipts or saved history. Opening history alone performs no version probe.
 
 ## Project organization and selection
 
@@ -98,7 +100,7 @@ configuration still performs the existing provider setup.
 
 ## What we take from T3 Code
 
-Read at the pinned commit (`reference/README.md`), mainly `packages/contracts/src/orchestrationV2.ts`, `packages/provider-core/src/server/ProviderAdapter.ts`, `docs/internals/overview.md` and `docs/orchestration-v2/`. These are the ideas that make its session handling work, restated without its implementation:
+Read at the pinned commit ([README.md](reference/README.md)), mainly `packages/contracts/src/orchestrationV2.ts`, `packages/provider-core/src/server/ProviderAdapter.ts`, `docs/internals/overview.md` and `docs/orchestration-v2/`. These are the ideas that make its session handling work, restated without its implementation:
 
 1. **The app owns identity.** Projects, sessions, turns and items have ids we allocate. A provider's ids are stored as references for resuming and correlating, never as identity.
 2. **Sessions are durable, provider runtimes are disposable.** A session survives provider crashes and app restarts, and stays with its provider in the currently planned releases. A provider runtime is opened when a turn needs one and released when idle.
@@ -124,7 +126,7 @@ Engine: prepare changes -> SQLite entity rows + receipt -> publish / effect
 ```
 
 
-The Tauri shell is a thin host: it forwards commands to the engine and engine events to the web view. The engine can run and be tested without it. Configurable window-close background behavior remains a target (D-11, milestone M2). Explicit Quit follows `specs/durable-history.md` and awaits runtime cleanup before closing.
+The Tauri shell is a thin host: it forwards commands to the engine and engine events to the web view. The engine can run and be tested without it. Configurable window-close background behavior remains a target (D-11, milestone M2). Explicit Quit follows [durable-history.md](specs/durable-history.md) and awaits runtime cleanup before closing.
 
 ## Crates
 
@@ -142,14 +144,16 @@ Production dependencies preserve these boundaries: the engine never depends on a
 
 ## UI and engine seam
 
-The UI and the engine are built by separate tracks (`status.md`), so the boundary between them is fixed here.
+UI and engine boundaries hold whether one session or several build them. Assign
+responsibilities in [status.md](status.md) or the active plan under D-36; changing
+the model or chat organization does not change the architecture below.
 
 - **Contracts belong to the engine.** Ids, entities, commands and events are Rust types in the contracts crate. Their TypeScript types are generated (D-3) and never edited in the UI.
 - **View types belong to the UI.** Each feature's `<feature>-view.ts` describes what a composite shows, for example a formatted time or a delivery state. View types are not engine state and do not have to match contracts one to one.
-- **One mapping per feature.** When a screen is wired to the engine, one module per feature maps contracts to view types. Composites never import contract types or engine stores; screens hold the wiring (`design/STYLEGUIDE.md`, "Layers").
-- **States must agree.** A state a view type shows, such as a Request being expired or a message failing to send, must come from a glossary term or a spec. Until the spec exists, the state is a placeholder, listed in `design/ui-backlog.md` (for example, the runtime mode set before the D-7 spec). When a spec fixes the states, the views follow in the same change or get a backlog entry.
+- **One mapping per feature.** When a screen is wired to the engine, one module per feature maps contracts to view types. Composites never import contract types or engine stores; screens hold the wiring ([STYLEGUIDE.md](design/STYLEGUIDE.md), "Layers").
+- **States must agree.** A state a view type shows, such as a Request being expired or a message failing to send, must come from a glossary term or a spec. Until the spec exists, the state is a placeholder, listed in [backlog](backlog.md) (for example, the runtime mode set before the D-7 spec). When a spec fixes the states, the views follow in the same change or get a backlog entry.
 - **Samples are not contracts.** Fixture samples show what the UI can display. They are not evidence of engine behavior.
-- **What the UI needs** from the engine, surface by surface, is listed in `design/engine-needs.md`. Check a spec or contract against it.
+- **What the UI needs** from the engine, surface by surface, is listed in [engine-needs.md](design/engine-needs.md). Check a spec or contract against it.
 
 ## Simplifications against T3 Code
 
@@ -170,12 +174,38 @@ T3 Code has three separate mechanisms. Switching providers inside a session is d
 
 ## Open questions
 
-For the owner, before or during the step that needs them:
+Checkpoint detection and initial baselines for folders that become Git repositories, worktree management, and the Claude provider protocol remain open. See [backlog](backlog.md) for the current work and decision boundaries.
 
-1. **Turn or Run — resolved.** Sphyrna uses Turn for a user-to-agent cycle (D-12).
-2. **Event log — resolved for this boundary.** D-27 removes the stored log and effect intents. Saved history and command receipts are never pruned automatically; a log returns only when a capability needs to read it.
-3. **Streaming text — resolved for the first subset.** Completed messages only (D-24), with durable Turn/Request metadata and truthful interrupted recovery. Unfinished text remains live-only. T3 Code’s different throttled persistence is recorded in the inventory.
-4. **Provider implementation order and protocols — partially resolved.** Codex comes first over app-server stdio (D-21), with file writing and approvals (D-22), using workspace-write/on-request (D-23). Its bounded behavior is agreed in `specs/first-codex-turn.md`; 0.167.0 runtime compatibility is verified on macOS arm64 (`first-codex-brief.md`); other versions/OSes are unverified. Claude's protocol is still open; both providers remain required in the first release (D-9).
-5. **Projects without Git.** Sessions can run in non-Git folders without checkpoints, checkpoint-based turn diffs or revert. Checkpoint tracking starts when the folder becomes a Git repository; detection and the initial baseline require a spec.
-6. **Worktree per session.** A worktree is optional when starting a session. Worktree management details require a spec.
-7. **Rust choices for the skeleton — resolved for step 3.** Tokio (D-18), ts-rs (D-19), in-memory state (D-17). For step 5, rusqlite with bundled SQLite, one engine writer and an application-local store are accepted (D-25); exact boundaries are in `specs/durable-history.md`.
+## Paged history (planned)
+
+The owner selected paged history over a separate full-detail lazy-loading stage
+on 2026-11-13. D-34 also accepts detecting cold corruption on first access while
+retaining the existing storage-error policy. D-38's correction clarifies simple
+upward conversation loading after the broad visual draft was rejected. The
+technical spec/contract and implementation plan remain draft. This is planned behavior, not the
+current store/read implementation described above.
+
+The domain behavior lives in [paged-history.md](specs/paged-history.md), the exact read/event seam
+in [the contract](specs/paged-history-contract.md), and engine/UI/integration responsibilities in
+[the draft brief](plans/paged-history-brief.md). Summary startup and indexed command-receipt lookup are
+included in that package. Turn overviews, nested work/receipt pages and versioned
+text chunks prevent a long Session, one large Turn or one output from forcing a
+full history load; authoritative live controls remain independent of the viewport.
+
+The active visual proposal is only a small top-edge loading indicator followed
+by the preceding Turn, preserving the viewport anchor. The semantic render-index,
+manual body-navigation and clipboard-job expansion is withdrawn. Reconcile the
+remaining internal read/render proposal with ordinary content presentation and
+review the [replacement draft](design/paging-states.md) before application work.
+
+Preserve the single writer, atomic migration/receipts, completed-content-only
+persistence and owned-runtime recovery. Reads need real index bounds and live
+sequence fences; clipping a full decoded Session or retaining every visited page
+would not satisfy the design. Active provider-work memory and the full list of
+Session summaries are measured separately from cold historical content.
+
+The earlier two-stage brainstorm is superseded by this one integrated paging
+proposal. No retention/deletion policy, provider context compaction, dependency
+replacement or history implementation has been introduced. Acceptance and read/
+memory measurements are specified in the new package; no performance result is
+claimed before implementation.

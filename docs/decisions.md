@@ -32,7 +32,7 @@ Status: accepted
 
 The engine crates do not depend on Tauri or on any UI type. The UI talks to the engine only through commands and an event subscription defined in the contracts crate; TypeScript types are generated from those Rust types, never written by hand.
 
-This keeps the engine testable without a window, which is how agents verify engine work. It is not a step toward remote access (see `product.md`, non-goals): there is no network listener, no auth, no second client.
+This keeps the engine testable without a window, which is how agents verify engine work. It is not a step toward remote access (see [product.md](product.md), non-goals): there is no network listener, no auth, no second client.
 
 ## D-4: Specs follow triage, and work proceeds in vertical slices
 
@@ -44,7 +44,7 @@ We do not specify T3 Code end to end. Order: capability inventory, owner triage 
 
 Status: accepted
 
-`apps/desktop/src/styles/main.css` and `docs/design/STYLEGUIDE.md` are adapted from Orca at the pinned commit. Orca's information architecture (worktrees, terminals, tabs) is not adopted; Sphyrna's structure follows the session-first model.
+`apps/desktop/src/styles/main.css` and [STYLEGUIDE.md](design/STYLEGUIDE.md) are adapted from Orca at the pinned commit. Orca's information architecture (worktrees, terminals, tabs) is not adopted; Sphyrna's structure follows the session-first model.
 
 ## D-6: Sessions stay with their provider
 
@@ -112,7 +112,7 @@ Use Session for the durable conversation and work history the user works in. T3 
 
 Status: accepted
 
-D-13 sets what the first release contains; it does not set the order. The first release is built in three milestones, listed in `roadmap.md`, so that Sphyrna is usable for daily work long before every kept capability exists:
+D-13 sets what the first release contains; it does not set the order. The first release is built in three milestones, listed in [roadmap.md](roadmap.md), so that Sphyrna is usable for daily work long before every kept capability exists:
 
 - M1, daily use: one session with Codex or Claude Code, from first message to revert, surviving restart.
 - M2, orchestration: several sessions working together (fork, subagents, delegation, session-to-session messaging) and the attention features that make several sessions manageable.
@@ -122,13 +122,13 @@ Each milestone ends with a working app. Moving a capability between milestones i
 
 Cost accepted: some M1 contracts will be extended in M2, for example a session gaining a parent.
 
-"One session" in M1 means one complete single-session workflow, not a one-record limit: M1 includes ordinary Project and Session management (`roadmap.md`, "M1 delivery plan"). Sessions working together remain M2.
+"One session" in M1 means one complete single-session workflow, not a one-record limit: M1 includes ordinary Project and Session management ([roadmap.md](roadmap.md), "M1 delivery plan"). Sessions working together remain M2.
 
 ## D-17: The walking skeleton is an in-memory process-to-UI slice
 
 Status: accepted
 
-Owner accepted on 2026-11-11. Implement session creation from the first message, streamed output, successful completion, interruption and failure using a scripted fake provider in a separate child process. The exact scope and acceptance criteria are in `specs/walking-skeleton.md`.
+Owner accepted on 2026-11-11. Implement session creation from the first message, streamed output, successful completion, interruption and failure using a scripted fake provider in a separate child process. The exact scope and acceptance criteria are in [walking-skeleton.md](archive/specs/walking-skeleton.md).
 
 Application state lives in the engine's memory for this step. Reloading the UI reconnects to that live engine; quitting and restarting the application loses the state. SQLite integration, migrations and restart recovery remain in roadmap step 5. This is a temporary exception to the durable-session target, not a change to D-14 or the first-release requirement.
 
@@ -156,7 +156,7 @@ Status: accepted
 
 Owner requested on 2026-11-11. Prioritize a small set of meaningful acceptance tests against the running application. Use real UI actions, the Tauri bridge, the engine and a separate fake provider process; replace only the external provider boundary. Static checks remain required quality gates, while narrow code tests are justified by concrete risks and regressions. Do not grow tests that merely inspect source text, repeat implementation or duplicate stronger evidence.
 
-The testing policy and reporting requirements live in `testing.md`. The first implementation package includes the test infrastructure itself, not just a testing plan. A passing build or fixture gallery cannot close a user-flow acceptance criterion.
+The testing policy and reporting requirements live in [testing.md](testing.md). The first implementation package includes the test infrastructure itself, not just a testing plan. A passing build or fixture gallery cannot close a user-flow acceptance criterion.
 
 ## D-21: Codex is the first real-provider integration
 
@@ -206,8 +206,8 @@ different cases. Never weaken managed policy or edit global configuration to
 make a launch/test succeed. This is one provider-native runtime mode for the
 first slice, not a claim of equivalent modes across providers under D-7.
 
-Exact behavior and acceptance are in `specs/first-codex-turn.md`; protocol evidence
-is in `reference/codex-first-provider-findings.md`. The owner authorized preparing
+Exact behavior and acceptance are in [first-codex-turn.md](archive/specs/first-codex-turn.md); protocol evidence
+is in [codex-first-provider-findings.md](reference/codex-first-provider-findings.md). The owner authorized preparing
 the spec and implementation package; dispatch is a separate coordination action.
 
 ## D-24: Persist completed messages with truthful recovery
@@ -224,7 +224,7 @@ provider start, approval resend or other process-bound effect replay on recovery
 
 No history/event pruning in this subset. Provider resume, subsequent messages and
 multiple Sessions remain separate later packages. Exact transactional boundaries
-and running-app acceptance live in `specs/durable-history.md`; completing this
+and running-app acceptance live in [durable-history.md](specs/durable-history.md); completing this
 subset does not complete roadmap step 5.
 
 D-27 later removes the stored event log; the no-pruning rule continues to cover saved history and receipts.
@@ -241,7 +241,7 @@ corrupt/newer/unusable store, and never silently fall back to in-memory history.
 
 Pin a compatible library version (locally checked: rusqlite 0.41.1); no ORM or
 connection pool is needed. Ownership and crash-consistency details are specified
-in `specs/durable-history.md`. This resolves the SQLite-library choice left open
+in [durable-history.md](specs/durable-history.md). This resolves the SQLite-library choice left open
 by D-14, not a new persistence backend or general recovery framework.
 
 ## D-26: Preserve existing history; use native resume for new Sessions
@@ -260,7 +260,7 @@ The next spec must define schema migration, the minimal new-Session entry path
 alongside old history, provider conversation references, runtime lifecycle and
 resume failure behavior. The completed-Item persistence boundary from D-24
 remains in force. Queue/steer, automatic continuation and general Project/Session
-management retain their separate planned packages in `roadmap.md`.
+management retain their separate planned packages in [roadmap.md](roadmap.md).
 
 No implementation package is dispatched by this decision. The owner requested
 an independent review of completed work and the M1 plan before further delivery.
@@ -270,7 +270,7 @@ an independent review of completed work and the M1 plan before further delivery.
 Status: accepted
 
 Owner approved on 2026-11-12, following the independent review
-(`independent-review-2026-11-12.md`). The first durable-history store keeps the
+([independent-review-2026-11-12.md](archive/independent-review-2026-11-12.md)). The first durable-history store keeps the
 whole application history in one JSON projection and writes a full copy of it as
 an event on every commit; the live stream resends the whole Session on every
 update. That was sufficient for one Session and one Turn and does not carry M1.
@@ -288,7 +288,7 @@ the existing ones. Session history, Requests and command receipts are kept
 unchanged. This narrows D-24's "no pruning" to what is still stored: saved
 history and receipts are never pruned automatically. An event log returns when a
 capability needs to read one. A runtime record that a later run does read is
-introduced with resume (`specs/session-continuation.md`).
+introduced with resume ([session-continuation.md](specs/session-continuation.md)).
 
 ## D-28: Codex versions outside the tested list run with a visible warning
 
@@ -306,7 +306,7 @@ never reported as verified. Exact detection, wording and what still blocks
 Status: accepted
 
 Owner approved on 2026-11-12. A provider request that blocks on an answer
-Sphyrna cannot give still fails explicitly (`specs/first-codex-turn.md`). Activity
+Sphyrna cannot give still fails explicitly ([first-codex-turn.md](archive/specs/first-codex-turn.md)). Activity
 that does not block, such as a tool kind the adapter does not model, is shown as
 a notice and the Turn continues. Command output beyond the frame bound is
 truncated with a visible marker instead of failing the Turn. The spec and its
@@ -334,3 +334,288 @@ Cost accepted: a start-up delay on every message, and provider grants that live
 in the runtime, such as a session-scoped approval, may last one Turn. Such an
 option keeps its place and is labelled with its real lifetime. Keeping an idle
 runtime for reuse is reconsidered with conversation controls (roadmap group 4).
+
+## D-32: Approved composites are the visual contract of the connected app
+
+Status: accepted
+
+Amendment (2026-11-13): D-36 supersedes item 5's mandatory separate-session
+organization. UI responsibility and all design/independent-review requirements
+remain; one session may implement both engine and UI.
+
+Amendment (2026-11-14): D-40 scopes item 3 to real mode. The explicit mock mode
+may simulate capabilities of the current milestone; the real app still shows no
+faked or placeholder control.
+
+Owner decided on 2026-11-13, after comparing the running app with the approved
+fixtures and rejecting it: the sidebar, session card, composer and conversation
+flow still differ. The owner judges the product by eye, not by code, and the
+designs were made to be followed exactly.
+
+1. For every capability the engine supports, the connected app shows the
+   approved composite in the state of its fixture: the same anatomy, order,
+   spacing, type, icons, copy and states. Close is not parity.
+2. Screen code (`apps/desktop/src/screens/`) maps contracts to view types and
+   composes composites. It holds no product markup, layout or copy of its own.
+   A supported state without an approved fixture is designed and shown to the
+   owner first ([ui-composite.md](workflows/ui-composite.md)), not improvised in the screen.
+3. A control whose capability the engine lacks is absent, never faked and never
+   a disabled placeholder. Each absence and every other deliberate difference is
+   listed as an approved difference with the owner's approval; an unlisted
+   difference is a defect.
+4. A change to what the connected screen shows is not handed to the owner for
+   testing until its parity pass is done ([ui-parity.md](workflows/ui-parity.md)). Functional
+   acceptance still proves behavior only.
+5. The UI track owns parity and runs as its own session, separate from the
+   engine track. The engine track makes no visual choice: when a package must
+   wire a screen for its acceptance, it uses existing composites unchanged and
+   hands the surface to the UI track.
+6. Each pass is checked by an independent design review (the design-reviewer
+   role in [ui-parity.md](workflows/ui-parity.md)). The implementer's own judgment is not the
+   evidence, and the owner's eye is the final acceptance.
+
+This replaces owner-scheduled alignment passes: parity is part of done for any
+change the owner can see.
+
+## D-33: Version acknowledgement precedes message acceptance
+
+Status: accepted
+
+Owner approved on 2026-11-13 during 1a, 1b and Group 2 hardening. When the
+provider version is untested and not acknowledged for this application run,
+refuse the send before creating a Turn or message Item and keep the text in the
+composer draft. This includes the first follow-up after relaunch and a version
+change after setup. It clarifies D-28 and is an exception to the general rule
+that a follow-up unable to start is retained as a failed Turn. History remains
+readable without contacting the provider. UI presentation remains the UI track's
+responsibility; engine acceptance and test evidence belong to this hardening.
+
+## D-34: Page saved history and detect cold corruption on access
+
+Status: accepted (direction and error policy; implementation is not dispatched)
+
+Amendment (2026-11-13): D-36 supersedes the model-bound/separate-session
+assignment described below. Paging behavior, error policy and draft status are unchanged.
+
+Owner chose paged history on 2026-11-13 and requested a spec, an engine–UI
+contract and separate work for the engine and Claude UI. Opening a Session should
+load recent history, with older history loaded as needed; large content and
+resident pages must not turn that into a full-history load. Summary startup and
+indexed receipt lookup are part of this direction, not a separate full-detail
+lazy-loading delivery.
+
+The owner explicitly accepted detecting a corrupt unopened historical record on
+first access, instead of validating all old content at every launch. Once found,
+keep the existing explicit storage-error and block-new-work/answers policy; no
+silent skipping, repair, replacement or automatic pruning. D-24/D-25/D-27 and
+provider-native continuation guarantees remain unchanged. This improves loading
+and resident memory, not disk retention.
+
+Proposed behavior, exact read seam and split delivery are in
+[paged-history.md](specs/paged-history.md), [paged-history-contract.md](specs/paged-history-contract.md) and [paged-history-brief.md](plans/paged-history-brief.md).
+Those drafts are not evidence of implementation or approval of new UI visuals.
+
+## D-35: Repository-owned shared memory and maintained document lifecycle
+
+Status: accepted
+
+Owner accepted on 2026-11-13 after documentation/source investigation and a
+comparison with primary agentic-repository guidance. The repository is the
+shared development memory across chats and harnesses. AGENTS remains the common
+entry point, CLAUDE imports it, and the documentation map routes to one owner per
+fact. Current specifications describe accepted behavior; source inspection and
+observed acceptance are distinct. Historical package instructions never renew
+old execution, commit or model-call authority.
+
+Substantial work has one active plan. At closure, current knowledge moves to its
+owner document, residual findings to the shared backlog, and delivery/review
+records to the archive. Small changes do not require a new brief. Documentation
+upkeep belongs to each authorized change; structural checks supplement semantic
+review. Read-only discussions/reviews do not automatically write memory.
+
+The owner requested an Obsidian project card for personal product context and
+links, without mirroring technical state. It is optional to a development agent.
+The approved UI reference must be identifiable by revision and fixture/capture;
+matching a newly edited fixture does not silently replace prior approval (D-32).
+Reports to the owner explain before/after experience, benefit, observed checks
+and remaining uncertainty; engineering details stay available in the repo.
+
+The [documentation map](README.md), [maintenance workflow](workflows/documentation.md)
+and [working agreement](working-agreement.md) carry the operating rules. This
+acceptance authorizes documentation cleanup, not pending product packages.
+
+## D-36: Model-independent responsibilities, combined completion and impact-based checks
+
+Status: accepted
+
+Owner approved on 2026-11-13. Engine, UI and integration are responsibilities
+assigned per feature, not permanent Codex/Claude or separate-chat assignments.
+One session may own all of them; multiple sessions may split or explicitly
+transfer paths without competing writers. A separate coordination chat is not
+required. This supersedes D-32 item 5's separate-session requirement and D-34's
+model-bound work allocation, preserving technical boundaries and UI parity.
+
+Every feature has one completion owner, normally its implementer when there is
+one session. Cross-layer work closes only when the affected flow is verified in
+the assembled real application, relevant integration checks pass, and visible
+changes meet design parity. Separate passing slices, fixtures or static checks
+cannot close the shared feature. Independent design review and owner acceptance
+remain distinct even when one session implements both sides.
+
+D-20's behavioral-evidence priority remains. Select tests and quality checks by
+changed behavior, shared dependencies and concrete risk. A full suite is not
+mandatory after each feature, package or handoff; justify broader runs when the
+impact warrants them. Preserve agreed acceptance obligations, report evidence
+limits and failures, and do not rerun unchanged suites already covered by an
+aggregate. No live-model authority follows from this policy.
+
+Operating details live in [feature ownership](working-agreement.md#feature-ownership-and-handoffs)
+and [test selection](testing.md#select-checks-by-change-impact). This is a
+workflow change; no pending implementation package is dispatched by it.
+
+2026-11-13 follow-up: the owner requested a compact implementation-review record
+inside each plan: reviewer/date, reviewed scope/revision, result and open findings.
+Relevant later code changes mark it as needing review again while preserving
+the prior evidence. The [plan convention](plans/README.md#implementation-review)
+defines the record; no separate tracking system or automatic review dispatch is added.
+
+## D-37: Project groups, Recents, approval options and launch connection
+
+Status: accepted
+
+Owner decided on 2026-11-13 while reviewing the first parity pairs:
+
+1. A Project group shows no Session count; it told the owner nothing useful.
+   This settles UI-6 by removing the count.
+2. There is no chevron. Clicking the Project bar (tile and name) folds or unfolds
+   the group. The tile starts at the edge of the section label above it, and
+   Session rows in a group start where the Project name starts.
+3. Sessions without a Project are listed in a **Recents** section below
+   Projects, newest first.
+4. Approval options are labels only, as in the design. A provider's explanation
+   of each option appears under Details.
+5. The launch view keeps the collapsed Connection details row. Its open state
+   gets its own fixture, which the owner still has to approve.
+6. A reply streams in as it arrives. When the Turn fails or is interrupted, the
+   opened Turn keeps showing the cut-off text the owner already saw, even though
+   it is not saved and a relaunch will not show it.
+
+The fixtures were updated for these choices; the decision, not parity, is the
+reason for the change.
+
+## D-38: Explicit large-body navigation, whole-reply copy and paging drafts first
+
+Status: superseded by the owner's clarification below. The broad draft was rejected.
+
+Clarification, 2026-11-13: the owner meant normal upward conversation paging:
+open with the latest 2–3 Turns; reaching the loaded top shows a small loading
+message/spinner, then prepends the preceding Turn without moving the reading
+anchor. The initial implementation default is three Turns and one older Turn per
+request. The owner explicitly rejected the eight-state visual draft and did not
+accept its body-part navigator, clipboard redesign/limit or expanded screens.
+The spec/contract are technical drafts again; reconcile them with this simple
+interaction before dispatch. The replacement draft also awaits visual review.
+
+The following records the earlier proposal/interpretation, superseded above:
+
+Owner approved the proposed interactions on 2026-11-13 and requested the spec,
+contract and technical rendering gap be updated, with new paging-state drafts
+shown before application implementation. Conversation history loads at its
+scroll edges; very large individual messages/output/diffs use explicit earlier
+and later content controls with truthful partial/loading/error states. Reading
+old history preserves the anchor while current controls and approvals remain
+reachable; returning to latest is deliberate.
+
+Copy reply continues to mean the entire retained raw reply, including unloaded
+content, with preparation progress, cancellation and honest failure. Partial
+content must never produce a successful whole-copy confirmation. The host's
+finite preparation budget and rendering/index details are engineering constraints
+specified in the [contract](specs/paged-history-contract.md), not an approved
+truncation/retention policy or a claim of measured performance.
+
+The [spec](specs/paged-history.md) records accepted behavior. The
+[paging design drafts](design/paging-states.md) are proposals for owner review,
+not approved fixtures, a replacement for the prior baseline, runtime evidence or
+authority to implement the application. Existing unrelated UI/parity choices
+remain open under D-32. No code, schema migration, live-model run, commit or
+implementation review is authorized or completed by this documentation/design task.
+
+## D-39: M1 mock coverage and owner refinements
+
+Status: accepted, with the explicit C3 gate below
+
+Owner, 2026-11-13: the [mock-first plan](plans/mock-first-app.md#m1-journey-coverage)
+records the agreed ten-journey M1 scope and remaining design/spec work. This is
+planning authority, not product implementation or visual acceptance.
+
+- Projectless Sessions start in app-managed per-Session workspaces without a
+  folder picker; existing workspaces remain. A Session can move into a new or
+  existing Project. Existing-Project adoption previews and merges its files into
+  the Project root, asking about conflicts. Preserve identity/history and verify
+  provider continuation in the new workspace before mutation.
+- Provider checks are automatic at startup and relevant settings changes, with
+  explanation/retry on failure. Missing/disputed designs are approved in mock
+  journeys after implementer investigation and verification.
+- Queues advance on normal completion and retain accepted messages but pause on
+  Stop, failure or application restart. Queued selections are retained. Queue
+  editing/reordering is outside M1. Automatic continuation remains off by default
+  with the agreed countdown and must not restart deliberately stopped work.
+- Attachment targets are text/code, common images, text-containing PDF and DOCX;
+  OCR and spreadsheet/presentation interpretation are deferred.
+- Prefer one global provider-instance/model for title generation as an independent
+  operation. This supersedes X13's requirement to use the Session's own provider;
+  it does not relax D-6 for the coding conversation. Preserve manual rename and
+  shortened-first-message fallback. Per-provider title models are only a permitted
+  contingency if a concrete constraint prevents the preferred global selection.
+- Resource usage X16 moves from M3 to M2. Keep awake and Sphyrna's own slash
+  commands also belong to M2; the command set still needs design.
+
+The owner permits dropping application Revert if storage or implementation effort
+is disproportionate. C3 remains a conditional M1 target pending a bounded cost
+and provider/recovery assessment, not an approved removal. If retained, Revert
+first backs up affected current files; backup failure changes neither files nor
+conversation. The intended target is before the selected Turn, with the selected
+and later Turns removed from active conversation. An agent instruction to undo
+work is an ordinary Turn and does not inherit exact Revert guarantees. C1/C2
+checkpoint and diff scope remain unchanged by this gate.
+
+## D-40: Mock-first development by journey, with research first
+
+Status: accepted
+
+Owner, 2026-11-13 (direction) and 2026-11-14 (after an independent review of the
+[mock-first plan](plans/mock-first-app.md), whose recommendations the owner
+accepted in full). This decides how Sphyrna is developed; it dispatches nothing.
+
+1. Each milestone is developed as connected journeys: research, a running mock
+   experience, then real integration package by package through the same screens
+   and composites. M1, then M2, then M3.
+2. Research opens every milestone and journey: how T3 Code and Orca handle the
+   milestone's inventory rows. Use this repository's research documents first,
+   then the pinned `../t3code` and `../orca` checkouts, then the web where needed.
+3. The mock is built in two passes. Breadth makes every journey of the milestone
+   walkable; depth adds a journey's failure, cancellation and recovery states
+   just before its real integration, from provider facts.
+4. Mock and real are separate modes of one UI. Mock mode may simulate any
+   capability of the current milestone and is visibly marked. Real mode stays
+   truthful: D-32 item 3, the testing rule against replacing the engine, and
+   product principle 3 apply to the real app. Composites remain the visual
+   contract (D-32) and real features still close under D-36.
+5. The mock runtime stays small: in memory, deterministic clock and identifiers,
+   resettable, with states addressable for capture. Persisting a development run
+   and a native host mode that skips the engine are deferred until needed. A
+   mock run never opens the user's real store or starts a provider.
+6. Where a generated contract exists, both sources use it. A capability without
+   one gets a provisional source type that is replaced by the generated contract
+   during real integration.
+7. An accepted reference is a commit with its scenario and captures. Progress is
+   tracked on one journey board rather than per surface, package or chat.
+8. The lasting method and technical structure move from the plan into the
+   workflow, architecture, testing, parity, product, roadmap, glossary and AGENTS
+   documents when the plan takes effect; the plan then holds only the milestone
+   assignment.
+
+The owner assigned the plan as an unattended run with M1 as the target and a
+walkable mock app as the first outcome to see. Its authority (sessions, commits,
+live-model turns, dependencies) is stated in the plan's run assignment, not by
+this entry.

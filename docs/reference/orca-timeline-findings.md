@@ -1,6 +1,6 @@
 # Orca timeline findings
 
-Detail behind the timeline sections of `orca-screens.md`, condensed from a read of Orca. Read at `668089d6` (the pinned commit; the checkout had not moved). Owner answers in `orca-screens.md` override anything here.
+Detail behind the timeline sections of [orca-screens.md](orca-screens.md), condensed from a read of Orca. Read at `668089d6` (the pinned commit; the checkout had not moved). Current [Sphyrna surface designs](../design/surfaces.md) override reference observations here.
 
 ## Structure
 - Virtualized list (NC/viewport/virtualization), row gap 20px (gap-5). Skip virtualization at first.

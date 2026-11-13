@@ -41,6 +41,8 @@ SOFTWARE.
 - Source: https://github.com/pingdotgg/t3code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`
 - License: MIT, Copyright (c) 2026 T3 Tools Inc.
 - Used as a behavioral reference for the engine, including the independently written lifecycle and testing descriptions in `docs/specs/walking-skeleton.md`, `docs/specs/first-codex-turn.md`, `docs/reference/codex-first-provider-findings.md` and `docs/testing.md`. No code or document text has been copied. If code or documents are copied later, list the files here and include its license text.
+- History paging was also investigated for the independently written `docs/reference/t3code-history-paging-findings.md`, `docs/specs/paged-history.md` and `docs/paged-history-contract.md`; no source or document text was copied, and T3's transport/service layout and oversized-row exception are not adopted.
+- Checkpoint storage/rollback, scratch promotion and separate title generation informed the independently written M1 planning follow-up in `docs/reference/engine-reuse-findings.md` and `docs/plans/mock-first-app.md`; no source or document text was copied.
 
 ## OpenAI Codex protocol
 

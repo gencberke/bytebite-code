@@ -2,7 +2,7 @@
 
 Read on 2026-11-11 during coordination. These are preparation findings, not a
 claim that a real Codex Turn has run through Sphyrna. Decisions live in D-21 to
-D-23; behavior lives in `../specs/first-codex-turn.md`.
+D-23; the original boundary is in the [archived first-Codex spec](../archive/specs/first-codex-turn.md), and current behavior lives in [Codex](../specs/codex.md).
 
 ## Primary sources and local evidence
 
@@ -21,7 +21,7 @@ D-23; behavior lives in `../specs/first-codex-turn.md`.
 - T3 Code checkout matched `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`.
   Read `docs/orchestration-v2/feature-lifecycles.md` (Approvals, Stop) and
   `docs/internals/providers.md` (Protocol traps), alongside Sphyrna's existing
-  `t3code-inventory.md`. No upstream source was copied or modified.
+  [t3code-inventory.md](t3code-inventory.md). No upstream source was copied or modified.
 
 ## Observed protocol seam
 
@@ -105,7 +105,7 @@ file-change approval for an existing workspace `.codex` directory, `grantRoot:
 null`, native numeric request id `0`. The target was absent before an `accept`
 response and contained the requested line after native resolution/completion.
 These were bounded development probes, not substitutes for the final L1–L4 gate;
-full results and build identity belong to `../first-codex-brief.md`.
+full results and build identity belong to [first-codex-brief.md](../archive/first-codex-brief.md).
 
 Live file-add Items carried the complete file body in `diff`, without leading
 `+` markers. The mapping handles add/delete bodies separately from update patch
@@ -113,7 +113,7 @@ lines, and it labels only provider-reported completed edits as Created/Edited.
 A terminal Turn with unfinished work shows an unconfirmed operation outcome;
 command failure can remain an Item outcome while the provider recovers its Turn.
 
-The implemented seam is in `../../crates/sphyrna-codex/README.md`: passive setup,
+The implemented seam is in [README.md](../../crates/sphyrna-codex/README.md): passive setup,
 fixed policy verification, framing/control bounds, native-id correlation and
 owned process cleanup. Explicit retry repeats PATH/common macOS install-location
 discovery; work uses the successful inspection's resolved executable. The macOS

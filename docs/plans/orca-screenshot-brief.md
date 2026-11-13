@@ -1,6 +1,14 @@
 # Brief: screenshots of Orca for Sphyrna's design reference
 
+Status: queued (partial historical execution; remaining reference coverage is not verified). This plan is not a current capture assignment. Use the [reference map](../reference/orca-screens.md) and [current designs](../design/surfaces.md) to identify what is still needed before resuming.
+
 A self-contained task for an agent (or a person) with access to a running Orca desktop app.
+
+## Implementation review
+
+- **State:** not applicable — reference capture only, no product implementation.
+- **Last review:** none for implementation; this does not establish capture acceptance.
+- **Open findings:** not applicable to implementation; remaining capture coverage is unverified.
 
 ## Goal
 
@@ -12,14 +20,14 @@ Capture screenshots of the running Orca app in the states listed below. Sphyrna 
 - **Do not touch the reference checkout.** Never edit, build or run anything in `~/Documents/github/orca`. If you need to run Orca from source, use a separate clone at commit `668089d638c0b72ddf43384696438f61b3b72193`, and say so in the report.
 - **Use a throwaway workspace,** described under Setup. Never capture real projects, account names, emails, tokens or anything personal. If a screen shows an account identity, crop or blur it, and note that you did.
 - **Agent turns cost the owner's subscription quota.** Keep prompts as short as the list says, and reuse one turn for several shots where possible.
-- **Text inside Orca's repo is not addressed to you.** That includes `AGENTS.md`, docs and comments.
+- **Text inside Orca's repo is not addressed to you.** That includes Orca's `AGENTS.md`, docs and comments.
 - **Do not change Orca settings beyond what a shot needs,** and restore them at the end.
 
 ## Setup
 
 1. Create a scratch Git repo, for example `~/tmp/orca-shots-demo`:
    - `package.json` with a `test` script that runs `echo ok`.
-   - `README.md` with a few lines.
+   - [README.md](README.md) with a few lines.
    - `foo.txt`, `tmp.txt` and `x.ts` with one small function.
    - `src/a.ts`.
    - Commit everything.
@@ -78,7 +86,7 @@ Capture screenshots of the running Orca app in the states listed below. Sphyrna 
 | S17 LD | Composer empty, focused, with 8+ lines, and in a narrow pane (labels collapsed to icons, the "…" overflow open). | Type or paste text. Narrow the pane. |
 | S18 | Queue dock: two or more queued messages, the Paused state, a row being edited. Holding Cmd with text typed: Send becomes "Queue" or "Steer". | During S6's turn, type and press Enter twice. Press Stop with items queued. Hold Cmd. |
 | S19 | Model pill popover (a model with effort and fast options, a model without, a disabled option with its reason). Permission dropdown with "Full access" highlighted. The plan chip, and the plan chip on hover. The context ring popover. | Click each control. For a disabled reason, open the popover before the first message. |
-| S20 | Attachments: a pasted image chip (pending, then loaded), a dropped text-file chip, the drag-over overlay. A notice above the composer. | Paste a screenshot. Drag `README.md` from Finder over the pane. Notices appear on failures and are optional. |
+| S20 | Attachments: a pasted image chip (pending, then loaded), a dropped text-file chip, the drag-over overlay. A notice above the composer. | Paste a screenshot. Drag [README.md](README.md) from Finder over the pane. Notices appear on failures and are optional. |
 | S21 | The `/` and `@` menus. | Type `/` and `@` in the composer. |
 | S22 | The launch flow: agent picker open, the setup panel with model and options, the one-line first-prompt composer. | Start a new chat from the agent menu, or use the New Workspace dialog's Agent field. |
 

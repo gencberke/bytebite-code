@@ -1,0 +1,150 @@
+# Historical records
+
+Assignments, milestone specifications, delivery evidence and review snapshots.
+They preserve what was asked or observed at that time. They are not current
+instructions, permissions, product specs or a second live backlog. Start at
+[status](../status.md) and the [documentation map](../README.md).
+
+Bodies retain original source/artifact paths and statuses; read their historical
+notice. Raw evidence under `artifacts/` is local and ignored by Git, so another
+checkout may need a transfer or rerun. The recorded result and build identity
+remain useful provenance; absence is never a fresh pass. A later correction is
+a dated annotation or successor link, not silent rewriting of an observation.
+
+## Accepted packages and coordination
+
+| Record | Current successor / retained evidence |
+| --- | --- |
+| [Walking skeleton delivery](walking-skeleton-brief.md) | [Session lifecycle](../specs/session-lifecycle.md); A1–A6, review corrections and native runner origin. |
+| [First Codex delivery](first-codex-brief.md) | [Codex](../specs/codex.md); C/L, R1–R4, discovery overlap and platform evidence. |
+| [Durable history delivery](durable-history-brief.md) | [Durable history](../specs/durable-history.md); H1–H6 and H-R1 terminal Item correction. |
+| [Session foundation delivery](session-foundation-brief.md) | Session lifecycle/history; N1–N6, migration and proportional-cost evidence. |
+| [Continuation delivery](session-continuation-brief.md) | [Continuation](../specs/session-continuation.md); T/LT, version policy, recovery and live ledger. Header's “active” status is historical; final acceptance closed the package. |
+| [Projects and Sessions delivery](projects-and-sessions-brief.md) | [Projects and Sessions](../specs/projects-and-sessions.md); PJ/migration and actual folder-picker follow-up. |
+| [Focus delivery](ui-focus-brief.md) | [Testing F1–F6](../testing-native.md#physical-fixture-acceptance-still-required), backlog U-03; accepted bounded palette fix, broader physical-input debt remains. |
+| [Overnight coordination](overnight-2026-11-12.md) | Closed one-night assignment and authority, not permission to resume work or commit. |
+| [Previous status/handoffs](coordination-2026-11-13.md) | Current [status](../status.md); preserves prior package checkpoints and handoff history. |
+| [UI alignment report](ui-alignment-2026-11-13.md) | Current [parity checkpoint](../design/ui-implementation-checkpoint.md); functional observations do not override owner's rejection. |
+| [UI design answers and original map](ui-design-answers-2026-11-13.md) | Current [surface designs](../design/surfaces.md) and [Orca reference](../reference/orca-screens.md). Later answer 20 supersedes provider brand color; title-less center header remains agreed. |
+| [Previous UI backlog](ui-backlog-2026-11-13.md) | All retained work is now in [backlog](../backlog.md), U-01–26 and parity IDs. |
+| [Testing record through hardening](testing-evidence-2026-11-13.md) | Current [testing policy](../testing.md). Contains exact hardening build hash, 48-case broad pass plus focused PJ6, causal live LT2, negative checks and failed aggregate/static attempts. |
+
+## Review disposition
+
+The original reviews remain [2026-11-12](independent-review-2026-11-12.md) and
+[2026-11-13](independent-review-2026-11-13.md). Their “open unless fixed” / “remove
+resolved rows” instructions are historical. The following mapping prevents
+archival from losing work; current open states live only in backlog/checkpoint.
+
+| Original IDs | Disposition at the 2026-11-13 documentation/source audit |
+| --- | --- |
+| Nov 12 #1, #2, #3, #8 | Addressed by accepted foundation: entity writes, removal of unused stored events/effects, multi-Session state and fragments. Foundation evidence above. Full detail loading remains a separate ENG-2 issue. |
+| Nov 12 #4, #5, #6 | Addressed by continuation/hardening: warned versions, owned runtime recovery, nonblocking activity notices and bounded command output. Blocking unsupported requests and single-frame limits remain current Codex constraints. |
+| Nov 12 #7, #12, #14 | Recorded fixed: provider-owned approval subject, meaningful H4 ownership assertion and live case selector. Original review/test records preserve the evidence. |
+| Nov 12 #9 | Hot-path whole-system scanning removed in current source; cleanup still scans. Do not claim all process scanning disappeared. |
+| Nov 12 #10 | Retained as ENG-PLATFORM: macOS/private interfaces and long loop maintenance are not completely resolved. |
+| Nov 12 #11, #13 | Retained as TEST-COLD and TEST-PRODUCTION. Later passing runs did not establish a flaky failure cause or ordinary-binary coverage. |
+| Nov 12 plan findings | 1a/1b dependency split delivered. Claude/packaging investigations remain queued; settings/instances and later-group gates remain in roadmap. |
+| Nov 13 UI-1–5 | Relevant fixes present in dirty source; current native verification still required. Never closed solely by this documentation audit. |
+| Nov 13 UI-6, PAR-1–4, TEST-6 | Transferred to backlog/checkpoint; PAR-2 reconciles the review with the owner's title-less header decision. |
+| Nov 13 ENG-1, TEST-1–5 | Recorded addressed by engine hardening; exact positive/negative and live evidence in the testing record above. |
+| Nov 13 ENG-2 | Open; paging draft does not close it or authorize retention changes. |
+
+## Superseded milestone specifications
+
+These preserve the original accepted package and its acceptance matrix. Current
+specs integrate the surviving guarantees without their obsolete one-Turn/in-memory
+limits: [spec index](../specs/README.md).
+
+- [Walking skeleton](specs/walking-skeleton.md) → current Session lifecycle, A cases.
+- [First Codex Turn](specs/first-codex-turn.md) → current Codex, C/L cases.
+- [Durable history first subset](specs/durable-history.md) → current durable history, H cases.
+- [Session foundation](specs/session-foundation.md) → current lifecycle/history, N cases.
+
+## Documentation migration verification
+
+2026-11-13: owner authorized the shared-memory restructuring and Obsidian project
+card. Current source was compared with the documents, original records preserved,
+open work transferred and the design review protocol made harness-independent.
+
+- **Preservation:** all 19 archived source bodies match their pre-migration
+  working-tree copies byte-for-byte after the historical notice. Six upstream
+  reference copies are unchanged. All 258 snapshotted application, crate and test
+  source files retain their pre-migration hashes. This comparison starts from the
+  existing dirty tree at HEAD `eb2881137f8ddc165c1435f952f896451b7ca773`, not a
+  claim that the checkout matched that commit. Decisions and original acceptance
+  matrices remain available; current specs carry their surviving obligations.
+- **Structure/tooling:** `pnpm docs:check` passed for 45 owned documents. Node
+  syntax, focused ESLint/Prettier and whitespace checks passed. Temporary fixtures
+  confirmed that broken links, unreachable current documents and completed plans
+  left under `plans/` fail; valid navigation and queued plans pass.
+- **Fresh context:** a read-only agent given only the repo path and a continuation
+  question correctly identified the engine/UI next steps, draft/authorization
+  gates, source-versus-observed-versus-approved boundaries, owner decisions and
+  shared path ownership. It used no chat history or vault. Its finding about
+  unsupported-control omissions was reconciled with D-32: omit without separate
+  advance permission, list the omission for the owner's parity acceptance. The
+  focused recheck found no remaining contradiction.
+- **Obsidian:** the optional `projects/sphyrna/sphyrna.md` card was created and
+  linked from the vault's Projects index. Its repo links resolve; it duplicates
+  no technical status and is not required for continuation.
+
+This verifies the documentation migration, not product behavior, visual parity,
+every historical requirement exhaustively, or a separate harness's actual startup
+configuration. Native, engine and live-provider acceptance were not rerun for this
+documentation/tooling change. Moving a record does not change its original result;
+no product code was changed and no commit was made in this task.
+
+## Later documentation handoffs
+
+The following handoffs moved from status during startup simplification; they
+record completed work, not current assignments.
+
+- **2026-11-13 — development workflow updated (D-36).** Engine/UI/integration
+  responsibilities can share one session or be split across any models. Shared
+  features close on affected combined behavior and parity evidence. Tests are
+  selected by impact; no automatic full suite per feature or duplicated aggregate
+  run. This updates work organization, not product scope or acceptance results.
+  Documentation navigation and consistency checks passed; no app run was needed.
+
+- **2026-11-13 — documentation system migration completed.** Current rules,
+  draft plans, open work and historical evidence now have separate homes in the
+  [map](../README.md). Existing decisions and original records were preserved; the
+  [backlog](../backlog.md) carries residuals without promoting source fixes to runtime
+  acceptance. The optional Obsidian project card links to the repo. Navigation,
+  tooling and preservation checks passed. A fresh-context agent identified the
+  safe engine/UI continuation from the repo alone; its one reported ambiguity
+  was clarified and rechecked against D-32. See [migration evidence](../archive/README.md#documentation-migration-verification)
+  for limits. No product code, current behavior acceptance or commit changed.
+  Earlier coordination is in the [archived handoff record](../archive/coordination-2026-11-13.md).
+
+## Startup simplification verification
+
+2026-11-13: owner requested a shorter task-directed reading path while preserving
+the document structure, decisions, open work and working practices.
+
+- **Reading load:** the four previous common entry documents contained 3,650
+  whitespace-delimited words (AGENTS 812, status 569, working agreement 1,604,
+  map 665). The mandatory common start is now AGENTS + status: 634 + 234 = 868
+  words, 76.2% less. Relevant task/spec/design reading is additional; this is a
+  document-word comparison, not a token, runtime or comprehension benchmark.
+  Working agreement is 625 words; the map is 315. Testing policy went from 4,828
+  to 706 words, with execution detail in [native testing](../testing-native.md).
+- **Preservation:** all 17 operational/evidence sections of the prior testing
+  page remain in the new guide (whitespace-normalized body comparison). Its two
+  general policy sections were condensed and semantically checked. Decisions,
+  roadmap, product, glossary, current specs and historical bodies match the start
+  of this change; backlog differs only in the F1–F6 navigation link. Old status
+  handoffs remain immediately above. The 276 snapshotted app/crate/test/script
+  and harness-adapter files are unchanged.
+- **Checks:** documentation navigation passed for 46 owned documents; whitespace
+  checks passed. A fresh read-only agent, without conversation/vault access,
+  correctly handled current readiness, solo engine+UI delivery, two same-model
+  sessions with a changed contract, and a small sidebar parity correction. It
+  identified required ownership/assembly, impact-based checks and the missing
+  approved visual baseline. It did not need archive bodies or the detailed
+  native operations guide to answer those planning questions.
+
+This confirms the reading paths and these continuation scenarios. It does not
+verify actual harness startup/loading, runtime behavior or owner visual acceptance.
+No application/provider run, product-code change or commit was made in this task.

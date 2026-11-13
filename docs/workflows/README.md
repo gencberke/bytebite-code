@@ -1,13 +1,16 @@
 # Workflows
 
-Step-by-step recipes for recurring kinds of work. Each one is plain Markdown so that any harness and any model can follow it. Pick the one that matches the task before starting; `../working-agreement.md` applies to all of them.
+Choose the relevant recipe; do not read the whole directory. [AGENTS](../../AGENTS.md)
+contains common rules. Each workflow adds only its task-specific steps.
 
-| Workflow | Use when |
+| Task | Workflow |
 | --- | --- |
-| `reference-port.md` | Reading T3 Code or Orca to learn how something behaves or looks |
-| `spec.md` | Writing or changing a domain spec |
-| `engine-slice.md` | Implementing a kept engine domain (roadmap step 6, from step 3 on) |
-| `ui-composite.md` | Building or changing a UI composite |
-| `review.md` | Reviewing a change or a set of docs |
+| Investigate T3 Code or Orca | [Reference port](reference-port.md) |
+| Write/change a behavior specification | [Spec](spec.md) |
+| Implement engine behavior | [Engine slice](engine-slice.md) |
+| Create/change a UI composite | [UI composite](ui-composite.md) |
+| Change a connected app's appearance | [UI parity](ui-parity.md) |
+| Close an authorized change or reorganize docs | [Documentation maintenance](documentation.md) |
+| Judge an existing change or document | [Review](review.md) |
 
-If a task fits none of them and recurs, add a workflow in the same change.
+Add a recipe only for a recurring task with distinct steps, not for each chat.

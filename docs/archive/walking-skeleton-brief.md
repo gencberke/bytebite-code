@@ -1,3 +1,9 @@
+> Historical record, archived 2026-11-13. Original location: `docs/walking-skeleton-brief.md`.
+> The body preserves the assignment/observations from that time, including superseded
+> statuses and original-context source/artifact paths. It grants no current execution,
+> commit, messaging or model-call authority. Current successors and finding dispositions:
+> [archive index](README.md), [current status](../status.md), [open work](../backlog.md).
+
 # Walking skeleton implementation brief
 
 Status: accepted after coordination re-review (2026-11-11). Roadmap step 3 is complete. The coordination chat owns scope and review; the implementation chat has stopped after this package.

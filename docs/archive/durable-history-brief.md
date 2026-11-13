@@ -1,3 +1,9 @@
+> Historical record, archived 2026-11-13. Original location: `docs/durable-history-brief.md`.
+> The body preserves the assignment/observations from that time, including superseded
+> statuses and original-context source/artifact paths. It grants no current execution,
+> commit, messaging or model-call authority. Current successors and finding dispositions:
+> [archive index](README.md), [current status](../status.md), [open work](../backlog.md).
+
 # Durable-history implementation brief
 
 Status: implemented and accepted after H-R1 correction (2026-11-12), checkpointed in `b9901fe`. H1–H6 are accepted; full step 5 remains partial. The final "Coordination acceptance" section records evidence and limits; assignment/delivery sections below are historical.

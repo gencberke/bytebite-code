@@ -1,11 +1,11 @@
 # Projects and Sessions
 
 Status: implemented (2026-11-13); agreed behavior verified by final native acceptance
-Source: inventory O2 (Keep parts except the Activity view), O24 and R3 (Project
-view); D-8, D-15, D-30; `../reference/orca-screens.md`, "Sidebar structure
-(owner's reference)", "New session flow" and owner answers 3, 8, 12, 13 and 17;
-`../design/engine-needs.md`, "Sessions and the sidebar" and "New session";
-`session-foundation.md` and `session-continuation.md`, which this builds on.
+Source: inventory O2 (Keep parts except Activity), O24 and R3 Project view;
+D-8, D-15, D-30; current [surface designs](../design/surfaces.md),
+[engine needs](../design/engine-needs.md), [Session lifecycle](session-lifecycle.md)
+and [continuation](session-continuation.md). Original UI answer provenance remains
+in the [archived design record](../archive/ui-design-answers-2026-11-13.md).
 
 ## Purpose
 
@@ -51,10 +51,10 @@ below. Two Projects never share a workspace root.
 ## List order
 
 1. Pinned Sessions from every Project, newest first.
-2. Project groups: pinned Projects, then the rest, each in manual order. A group's header shows the Project and its Session count. Inside a group, Sessions are ordered by when they were started, newest first; activity never moves a Session.
-3. Sessions without a Project, newest first, below the groups with no heading.
+2. Project groups: pinned Projects, then the rest, each in manual order. A group's header shows the Project, without a count ([D-37](../decisions.md#d-37-project-groups-recents-approval-options-and-launch-connection)). Inside a group, Sessions are ordered by when they were started, newest first; activity never moves a Session.
+3. Sessions without a Project, newest first, in a Recents section below the groups.
 
-A group can be collapsed; that is view state and is not stored.
+A group is collapsed or expanded by clicking its header; that is view state and is not stored.
 
 ## Commands and events
 
@@ -96,7 +96,7 @@ Actual app, real store, scripted peers.
 | Id | Scenario | Required evidence |
 | --- | --- | --- |
 | PJ1 | Projects | Add two Projects, rename one, pin one, move one; adding an existing folder selects the existing Project. Order and names are identical after Quit and relaunch and in the store. |
-| PJ2 | Sessions in targets | Start Sessions in a Project, in a second Project and in a plain folder. The list shows the groups, counts and the folder Session below them; each Session's history opens under the right entry after relaunch. |
+| PJ2 | Sessions in targets | Start Sessions in a Project, in a second Project and in a plain folder. The list shows the groups and the folder Session under Recents below them; each Session's history opens under the right entry after relaunch. |
 | PJ3 | Session operations | Rename, pin, unpin; a Turn settling in an unselected Session marks it unread and selecting clears it; manual mark works. No provider traffic from any of these. |
 | PJ4 | Promotion | Two Sessions in one plain folder: promote, both join the new Project with identical ids and history; a continuable one still continues. |
 | PJ5 | Delete and remove | A deleted Session is gone from the list and the store after relaunch while its workspace files are unchanged and no provider was contacted; delete is refused while its Turn is active. Removing a Project leaves its Sessions listed without a Project, with identical history. |
@@ -126,5 +126,5 @@ None. Owner answers of 2026-11-13, already applied above:
 The implementation follows this spec without a new product decision. Product
 and harness strict review found no residual correctness finding. Actual native
 folder input subsequently closed PJ1/PJ2/PJ5/PJ6; all 49 native variants and the
-combined check passed. See `../projects-and-sessions-brief.md`, "Native input
+combined check passed. See [Projects and Sessions delivery record](../archive/projects-and-sessions-brief.md), "Native input
 follow-up", for exact evidence and preserved earlier verification gaps.

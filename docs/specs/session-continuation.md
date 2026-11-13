@@ -1,11 +1,11 @@
 # Session continuation
 
-Status: implemented (2026-11-13; strict-reviewed under the owner's overnight authorization; deterministic T1–T8, headless invariants and live LT1/LT2/L2 passed; evidence in `../session-continuation-brief.md`).
+Status: implemented (2026-11-13; strict-reviewed under the owner's overnight authorization; deterministic T1–T8, headless invariants and live LT1/LT2/L2 passed; evidence in [continuation delivery record](../archive/session-continuation-brief.md)).
 Source: D-24, D-26, D-28, D-29; inventory O1, O3, O6, O9, O10 (recovery only),
-O18, P1, P7 and S4; `session-foundation.md`, which this builds on. The installed
+O18, P1, P7 and S4; [session lifecycle](session-lifecycle.md), which this builds on. The installed
 `codex-cli 0.167.0` stable schema (generated 2026-11-12) has `thread/resume`,
 `thread/read`, `thread/fork`, `turn/steer` and `thread/revert`. Observed runtime behavior and limits are recorded in
-`../reference/codex-continuation-findings.md`. Explicit resume parameters and
+[codex-continuation-findings.md](../reference/codex-continuation-findings.md). Explicit resume parameters and
 effective-policy verification remain required; resume itself can start MCP servers.
 
 ## Purpose
@@ -24,7 +24,7 @@ conversation from saved Items.
 | Entity | Identity and what changes here |
 | --- | --- |
 | Provider conversation reference | The provider's handle for a Session's conversation, stored with the Session together with the provider instance it belongs to. A reference, never an identity. Written once, when the provider confirms the conversation exists. |
-| Session | **Continuable** when it has a reference; otherwise readable only. Sessions from before this package, and a Session whose first Turn ended before the provider confirmed a conversation, have none and never gain one. |
+| Session | **Continuable** when it has a reference; otherwise readable only. Legacy Sessions without a reference, and a Session whose first Turn ended before the provider confirmed a conversation, have none and never gain one. |
 | Turn | A Session has Turns in order. Each records its own model selection and runtime mode. At most one is active. |
 | Provider runtime | Started for a Turn and released when that Turn settles. A follow-up starts a new runtime and resumes the conversation (D-31). |
 | Owned-runtime record | A durable note of a runtime this store's application run has started, enough for a later run to find and end it. Written before provider work can begin and removed when cleanup is confirmed. |
@@ -41,10 +41,10 @@ conversation from saved Items.
 | Follow-up starting | Provider or its sign-in is unavailable, or the workspace no longer exists | The workspace case is refused before a Turn is created. The others fail the new Turn with an actionable message; the user's message stays in history. |
 | Follow-up starting | The provider no longer has the conversation | The Turn fails and says the provider conversation is no longer available. No replacement conversation is started. The Session keeps its reference; a later attempt behaves the same way. |
 | Follow-up starting | The provider reports a different model, workspace or policy than requested | The Turn fails with the existing enforcement-conflict message. Work does not start in another mode. |
-| Follow-up active | Updates, approvals, Stop, terminal | As in `first-codex-turn.md`, for this Turn. Requests of earlier Turns stay settled. |
+| Follow-up active | Updates, approvals, Stop, terminal | As in [Codex](codex.md), for this Turn. Requests of earlier Turns stay settled. |
 | Turn settles | Any outcome | Release the runtime and remove its owned-runtime record once cleanup is confirmed. An interrupted or failed Turn does not stop the Session from being continued. |
 | Owned-runtime records exist | Launch | Before any work can start, end every recorded runtime and what it launched, then remove the records. Recovery of Turns and Requests is unchanged. Reading history does not wait on this. |
-| Provider version not in the tested list | Setup or a send | A visible warning names the version. Starting work is refused until the user acknowledges it; afterwards work proceeds for this application run and the warning stays visible. A failed handshake, missing sign-in or policy conflict still blocks. |
+| Provider version not in the tested list | Setup or a send | A visible warning names the version. Before accepting a new or continued message, check the executable version without starting a provider runtime. Until that exact version is acknowledged, refuse the command without creating a Session, Turn or message Item; the text stays in the composer draft (D-33). Afterwards work proceeds for this application run and the warning stays visible. A failed handshake, missing sign-in or policy conflict still blocks. |
 | Active Turn | The provider reports activity the adapter does not model and that waits on nothing | Shown as a notice Item; the Turn continues. |
 | Active Turn | A request that blocks on an answer Sphyrna cannot give | Unchanged: explicit capability error and bounded cleanup. |
 | Active Turn | Command output grows past the bound | Keep the most recent 8 MiB (the existing frame bound, D-29), show a marker with how much was dropped, continue. The individual JSON frame guard remains separate. |
@@ -73,7 +73,7 @@ ownership token, and a way to end a runtime from its token alone.
 6. A session-scoped approval is labelled "Allow for this Turn". The observed file grant did not survive a new runtime/resume; the label never promises persistence across Turns. Other approval kinds remain provider-native, with the same conservative lifetime label.
 7. An untested version is never used silently and never shown as verified. The acknowledgement does not outlive the application run.
 8. Non-blocking unsupported activity and oversized output never fail a Turn; a blocking unsupported request always does.
-9. All durability, ordering, isolation and ownership invariants of `session-foundation.md` and `durable-history.md` hold for every Turn.
+9. All durability, ordering, isolation and ownership invariants of [session lifecycle](session-lifecycle.md) and [durable-history.md](durable-history.md) hold for every Turn.
 
 ## Failure modes
 
@@ -90,12 +90,12 @@ scripted Codex peer, extended to keep conversations across runtimes.
 | Id | Scenario | Required evidence |
 | --- | --- | --- |
 | T1 | Follow-up | Second message in a Session: the peer sees a resume of the stored reference and one new turn, no new conversation. Two Turns shown in order with stable ids. |
-| T2 | Restart, then continue | Quit, relaunch with the provider removed: history readable, zero provider traffic. Restore the provider and send: one resume, no replay of earlier approvals or work. |
+| T2 | Restart, then continue | Quit, relaunch and select history with the provider both removed and restored: history readable, zero provider traffic including version probes before a send. Then send: one resume, no replay of earlier approvals or work. |
 | T3 | Not continuable | A migrated first-schema Session and a Session whose first Turn ended before confirmation: read-only composer with the explanation; a send command is refused with no provider traffic. |
 | T4 | Resume failures | Conversation missing, enforcement mismatch on resume, provider missing: a failed Turn with the specific message, the user's message kept, no replacement conversation in the peer's journal, and a later attempt possible. Missing workspace is refused before a Turn exists. |
 | T5 | Loss and reaping | Kill the host during a follow-up whose runtime has detached work. On relaunch the application itself ends that work before any send: its processes are gone, an unrelated sentinel and a runtime recorded by a different store are alive. Then a follow-up succeeds on one runtime. Fixture teardown is not counted as the evidence. |
 | T6 | Approvals across Turns | An approval in the second Turn resolves there only; the first Turn's settled and expired Requests are unchanged; a stale answer to them is refused. The session-scoped choice shows its verified lifetime. |
-| T7 | Untested version | Peer reports a version outside the list: warning shown, send refused, acknowledge, work proceeds with the warning still visible; after relaunch the warning asks again. A failed handshake still blocks. |
+| T7 | Untested version | Peer reports a version outside the list: warning shown, exact version refusal, unchanged Turn/message history and provider-work journal, draft retained. Acknowledge and resend: one new Turn with the warning still visible. After relaunch repeat the refusal and acknowledgement; also change the version after setup. A failed handshake still blocks with its own error. |
 | T8 | Unsupported activity and large output | Peer emits an unmodelled non-blocking Item and output past the bound: notice, truncation marker, completed Turn. The existing blocking-capability case still fails. |
 
 Headless tests add only what the UI cannot force: a duplicate send across
@@ -107,7 +107,7 @@ Real provider, explicit and bounded:
 | Id | Scenario | Required evidence |
 | --- | --- | --- |
 | LT1 | Real follow-up after restart | A file-writing first Turn, Quit and relaunch, a second file-writing Turn. The trace shows a resume of the same conversation and both files are correct on disk. |
-| LT2 | Real loss | Kill the host during real work, relaunch, confirm the application ended the old runtime, continue successfully. |
+| LT2 | Real loss | Start real detached work. Freeze the observed owned runtime and worker before host loss so provider cleanup cannot race the measurement, then kill the host. The worker remains alive before relaunch. Require the new application's successful kernel SIGKILL observation for that worker in the recorded runtime coalition, then its disappearance and removal of owned-runtime records before a successful follow-up. Fixture teardown is not the cleanup evidence. |
 
 ## Differences from the reference
 
@@ -122,8 +122,8 @@ None for the owner. Answers of 2026-11-13, already applied above:
 
 1. One runtime per Turn, released when the Turn settles; every follow-up resumes (D-31). Keeping an idle runtime is deferred to conversation controls (roadmap group 4).
 2. If a session-scoped approval then lasts one Turn, the provider's option stays and is labelled with its real lifetime.
-3. A follow-up that cannot start is recorded as a failed Turn, so the user's text is kept.
+3. A follow-up that cannot start is recorded as a failed Turn, so the user's text is kept. Owner clarified on 2026-11-13 (D-33): missing version acknowledgement is a pre-acceptance refusal instead; no Turn is created and the text remains a draft. Missing workspace remains the existing pre-acceptance refusal.
 4. An untested-version acknowledgement lasts for the application run.
 5. Sessions created between the foundation and this package have no reference and stay read-only.
 
-The Step 1 investigation settled the required points without a conflicting owner decision. Missing workspace is checked locally: the observed provider accepted a nonexistent cwd on resume. The available 0.166.0 initialization succeeded, but full continuation on that version remains unverified and requires the untested-version warning. Application acceptance passed; the delivery record is in `../session-continuation-brief.md`.
+The Step 1 investigation settled the required points without a conflicting owner decision. Missing workspace is checked locally: the observed provider accepted a nonexistent cwd on resume. The available 0.166.0 initialization succeeded, but full continuation on that version remains unverified and requires the untested-version warning. Application acceptance passed; the delivery record is in [continuation delivery record](../archive/session-continuation-brief.md).

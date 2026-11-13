@@ -15,7 +15,8 @@
     "format:check": "node scripts/format.mjs",
     "format": "node scripts/format.mjs --write",
     "test:codex:native": "node scripts/native-acceptance.mjs --codex",
-    "test:codex:live": "node scripts/native-acceptance.mjs --live"
+    "test:codex:live": "node scripts/native-acceptance.mjs --live",
+    "docs:check": "node scripts/documentation-check.mjs"
   },
   "devDependencies": {
     "webdriverio": "9.31.9",

@@ -1,0 +1,77 @@
+# Session lifecycle
+
+Status: implemented. This describes current agreed behavior; past acceptance evidence is in [testing](../testing.md), and this documentation change does not constitute a fresh run.
+
+A Session is an app-owned durable conversation in a workspace, with ordered Turns, Items and Requests. Provider ids are references. A Turn has a user message, selection and terminal outcome; only one Turn per Session and per canonical workspace may be active. Different workspaces can work concurrently. Queueing and steering are not implemented. [Continuation](session-continuation.md) governs subsequent sends and [Projects and Sessions](projects-and-sessions.md) governs organization.
+
+## Commands and live state
+
+The draft selects a Project or folder and provider setup. A valid first send accepts once, allocates a Session, Turn and user Item, selects the Session, and starts its owned runtime after durable acceptance. The draft retains its target and selection. A busy or missing workspace is refused before creation. Command ids make retries return the same durable receipt without repeating effects. Accepted means accepted, not completed.
+
+Connect supplies summaries, draft and storage state at a sequence and subscribes to subsequent changes. A detail read returns the selected Session's complete Turns, Items and Requests at its own sequence. The client fences updates at that sequence; no update is lost or applied twice. A stream gap causes reconnect and reread. Selection does not stop other runtimes; on launch the new-session view is shown. Reading history starts no provider work. [Paged history](paged-history.md) is a draft and is not the implemented read boundary.
+
+Entity updates identify their Session and carry one changed entity. Text and command-output deltas carry only the appended fragment; stable Item ids and order survive updates and restart. A final authoritative Item reconciles content without duplicate text. Commands, Stop and answers address the named Session and never affect another Session's runtime. Writes and provider waits do not block the window thread.
+
+## Settlement, failure and recovery
+
+A provider terminal event settles a Turn exactly once. Stop requests interruption and shows Stopping until terminal evidence; a completion racing Stop remains completion. Late output and repeated Stop cannot reopen or overwrite a terminal Turn. Launch, protocol or process failure settles failed with a useful error and retains accepted live output; no transport failure may leave a Turn indefinitely active. Requests become unanswerable when their live response path closes. [Codex](codex.md) describes approval and protocol behavior.
+
+Renderer reload restores the same state and continues streaming without relaunching the provider. Explicit Quit rejects new work and awaits cleanup of owned runtimes, saving truthful interrupted state. On application loss, startup recovery interrupts active Turns and expires live Requests across Sessions, idempotently; completed history remains readable. Owned-runtime recovery precedes new provider work, but does not block reading history. See [durable history](durable-history.md) for persistence and failure guarantees. Prior workspace effects are not undone.
+
+## Invariants and boundaries
+
+- Session/Turn/Item ids and Item positions are assigned once and never reused;
+  order survives restart and migration. Summaries carry workspace, provider,
+  latest Turn/model and pending Request count; Project list ordering follows
+  [Projects and Sessions](projects-and-sessions.md).
+- A selected detail read and stream share a sequence fence: updates at or before
+  the read are not reapplied and later updates are not lost. Selecting another
+  Session does not itself require reconnecting the subscription.
+- Fragment size and the cost of applying a provider update follow the changed
+  content, not total stored history. Completion writes only affected entities;
+  no earlier Item or unrelated Session is rewritten. Full initial/detail reads
+  are a separate current limitation, addressed by the paging draft.
+- Provider I/O must not block the command path needed by Stop. Native and
+  headless paths share real contracts, engine and provider behavior; a fake
+  frontend store cannot satisfy acceptance. Fake-peer controls gate the external
+  peer only, not engine state.
+- Pending Requests make an unselected Session show attention. UI state derives
+  from engine observations, never an invented completion/error to advance a fixture.
+- Closing a macOS window is not assumed to quit the application. D-11 background
+  window-close behavior belongs to its later domain; current lifetime acceptance
+  uses explicit Quit/relaunch.
+
+## Acceptance obligations
+
+A scenarios use the actual app, real IPC and engine with an external scripted fake; input and controls are operated through the UI. Historical evidence and execution requirements are in [testing](../testing.md). No current-run result is implied here.
+
+| Id | Required observable behavior |
+| --- | --- |
+| A1 | First send streams partial assistant text, completes with complete final text and ends working state, with one Session and Turn. |
+| A2 | Stop during gated streaming shows Stopping until terminal interruption; accepted text remains and no late text is appended. |
+| A3 | A provider failure is visible, prior text remains and working/stopping state ends. |
+| A4 | Unexpected provider exit visibly fails and settles without a hang; the process is gone. |
+| A5 | Renderer reload during a gated stream preserves Session, Turn and Items; streaming finishes without duplicates or provider relaunch. |
+| A6 | Explicit Quit during a live Turn cleans the child; relaunch restores truthful interrupted history under the current persistence rules. |
+
+Headless checks cover duplicate commands, Stop/completion ordering and a raced snapshot/subscription handoff. The connected screen's light/dark, motion and focus inspection does not substitute for native behavior acceptance.
+
+## Acceptance
+
+Existing A1–A6, C1–C6 and H1–H5 keep passing through the new commands and
+store; H5's transaction case checks the new rows and the receipt. New cases use
+the actual app, a real store and the scripted external peers unless marked
+headless.
+
+| Id | Scenario | Required evidence |
+| --- | --- | --- |
+| N1 | Open stores written by the first schema | A completed Turn with an approval receipt shows identical ids, text, order, selection and outcome, with no provider traffic; the file is at the new schema. A store captured with an active Turn and a pending Request migrates and then recovers exactly as H2/H3 expect. A migration forced to fail midway leaves the file byte-identical and shows the error. |
+| N2 | New Session beside old history | From a migrated store: New session, setup, first message. The new Session works while the old one stays readable; selecting each shows its own history. After Quit and relaunch the new-session view is shown and both Sessions are listed and open with the same ids. |
+| N3 | Switching while streaming | During an active Turn, select another Session and return, and reload the renderer once. No Item is missing or duplicated; a pending approval answered after returning reaches the right runtime once. The other row shows that it needs the user while unselected. |
+| N4 | Two workspaces, one workspace | Turns run at the same time in two workspaces; Stop on one leaves the other to complete, with approvals correlated to their own Session. Starting a Session in a busy workspace is refused visibly and starts nothing. |
+| N5 | Loss with several Sessions | Kill the host with one Turn active and another Session completed. Relaunch interrupts only the active one; a second relaunch is identical. |
+| N6 | Proportional cost (headless, real store) | With a large seeded history, audit INSERT/UPDATE/DELETE across every product table, including receipts, owned runtimes and metadata. Prepared-Item deltas write nothing; completing the measured Item updates only that Item, its Session and sequence metadata. A long stream of deltas produces updates whose size follows the fragment, and finishes within a bound the first implementation misses by a wide margin. Record the measured numbers. |
+
+One real-provider run of H6 and of L2 on the delivered build confirms that the
+changed ingest path still carries real Codex work and a real approval.
+

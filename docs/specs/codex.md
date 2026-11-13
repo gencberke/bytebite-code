@@ -1,0 +1,147 @@
+# Codex
+
+Status: implemented for the normal macOS provider. Historical acceptance and its limits are recorded in [testing](../testing.md); this documentation change is not a fresh acceptance run. Codex 0.167.0 is the tested version; other versions require the per-run acknowledgement described in [continuation](session-continuation.md). Other platforms and versions are not thereby verified.
+
+Codex uses the installed CLI and existing sign-in. Setup detects missing CLI, sign-in or incompatible protocol and reports actionable errors; it neither installs the CLI nor copies credentials or launches a login flow. Passive checks do not create a conversation or launch hooks/MCP work. Setup can be retried. Workspace selection accepts ordinary non-Git folders; the live model catalog and supported effort options determine the effective selection recorded on each Turn, without sending a fixture name or a wire value of `default`. Provider file changes are not checkpoint-derived diffs.
+
+A first send requests a durable provider conversation and stores its reference when the provider confirms it; without confirmation the Session remains readable but cannot continue. A later send starts a fresh runtime and resumes that reference, with workspace, model and policy verified; it never substitutes a new conversation. See [continuation](session-continuation.md) for recovery and sends. Before accepting a first or follow-up message, an unacknowledged untested executable version is refused without creating a Session, Turn or message Item, preserving the draft (D-33). The version probe happens outside the engine lock and receipt/setup state is revalidated before acceptance.
+
+## Runtime mode
+
+D-23 fixes Codex `workspace-write` with `on-request`; approvals are directed to
+the user. Set this for the launched work rather than inheriting a possibly broader
+user default. Do not edit the user's global configuration or replace managed
+policy. If the requested mode cannot be enforced, show the conflict and do not
+silently broaden access or run in another mode.
+
+Normal allowed workspace writes run without an additional Sphyrna approval.
+Codex enforces its own protected paths and writable-root rules; this is not a
+promise that every path beneath the workspace is writable. Keep command-network
+access at the provider's restricted default; network escalation uses its native
+approval path. This is distinct from Codex's connection to its model service.
+Prompts and paths in messages are not permission grants.
+
+On an approval, display the actual command/path or network target, reason and
+requested scope. Preserve native decisions and parameter payloads, including the
+scope of an offered session grant or rule amendment. Show their consequences in
+the option labels/details. Never promote a one-time answer into a broader grant,
+invent an allow rule or automatically select the first affirmative option.
+Provider-supplied option ids/order survive normalization; where the wire supplies
+a decision variant rather than an option id, the adapter retains an exact mapping
+from the displayed option reference to its valid native response. Labels are not
+protocol values. A permission grant cannot exceed the requested permission set.
+
+## Protocol and lifecycle
+
+App ids identify Sessions, Turns, Items and Requests; native ids correlate work and responses. The owned Codex app-server process normalizes native events into provider-neutral updates. Assistant messages, reasoning, commands, tools, output and file changes keep stable Item identities. An individual operation may remain unconfirmed even when the Turn settles; normal tool failure does not necessarily fail the Turn. Terminal evidence, not idle, start or interrupt acknowledgement, settles a Turn. Renderer reload retains live state without replaying a response.
+
+Pending approval is observable engine state. It makes the UI show attention and
+the approval card while keeping Stop available; it does not settle the Turn.
+The composer follows the Session continuation state.
+
+## States and transitions
+
+| Current state | Trigger | Result |
+| --- | --- | --- |
+| Setup incomplete | Select workspace / refresh availability | Validate the selection and surface install/auth/policy/compatibility errors without starting model work. |
+| Ready, no Session | Submit first message | Accept once, allocate app ids, launch the owned runtime, apply the selected workspace/model and fixed mode, then start one native Turn. |
+| Active Turn | Provider Item/text/output update | Update the corresponding stable Item; preserve order and reconcile final content without duplicating streamed deltas. |
+| Active Turn | Supported approval request | Create one pending Request; show its target, reason and choices; the gated operation must not run before a permitting native response. |
+| Pending Request | User chooses a valid option | Accept a response command once, disable competing answers and send the mapped response to the matching live runtime. A command receipt is not proof of provider execution. |
+| Response submitted | Provider resolves its response path | Resolve the Request and retain the chosen response in a receipt. Tool/Item outcome still determines whether the operation actually ran or succeeded. |
+| Pending Request | User declines | Send the native denial; do not perform the denied operation. The provider may continue its Turn. Denial is not automatically a failed Turn. |
+| Pending Request | User chooses a native cancel option | Send that option with its native semantics; keep the Turn active until terminal evidence. |
+| Active Turn, including approval waiting | Stop | Stop accepting Request answers, show Stopping and request native interruption. Pending approvals become cancelled/unanswerable; do not send a granting response as cleanup. |
+| Active/Stopping Turn | Provider terminal evidence | Flush accepted updates, settle once with the reported outcome and retire remaining live response paths. Completion racing Stop remains completion. |
+| Pending Request without a submitted answer | Provider clears its response path / runtime is lost | Make it unanswerable; show an expired receipt ("No longer answerable"), or cancelled when caused by explicit cancellation. Do not claim the user approved it. |
+| Any response path | Duplicate response / wrong Request / answer after closure | Return the existing receipt for the same command; reject a new invalid or competing response without another native write. |
+| Active Turn | Protocol/process/launch failure | Fail usefully, retain accepted text and reported work, expire live Requests, and clean up the owned runtime. Do not imply disk changes were reverted. |
+| Any live engine state | Renderer reload | Restore the same Session/Turn/Items/Requests and response-in-flight state, then consume ordered updates. Do not relaunch the provider or resend an answer. |
+| Any state | Explicit app quit | Reject new commands, stop and reap owned processes, then exit. Relaunch restores truthful saved history; disk changes remain. |
+
+If a response may have been written but its resolution cannot be confirmed, make
+that uncertainty visible and retire the dead response path. Do not retry it on a
+new runtime or report execution success from the local click alone. Late native
+events cannot reopen a settled Turn or make a closed Request answerable.
+
+## Commands, events and invariants
+
+Commands cover setup selection/refresh, message submission, answering a
+Request, Stop and the snapshot/subscription boundary. State-changing
+commands carry command ids and app-owned target ids. Adapter events normalize
+native messages into provider-neutral engine vocabulary. Screens map generated
+contracts into view types; composites receive no provider protocol objects.
+
+1. Duplicate first submission produces one Session/Turn/runtime, and one Request
+   response can be forwarded at most once. Several pending Requests remain
+   separately correlated; answering one must not resolve or grant another.
+2. A terminal event, not start/interrupt/approval acknowledgement or an idle status,
+   settles the Turn. Accepted final text and Items survive racing controls.
+3. Pending approvals are never treated as consent. No additional Sphyrna gate is
+   inserted for ordinary allowed writes, and no implicit escalation is inserted
+   to avoid a provider approval.
+4. Reload preserves identity, order and answerability without missing/duplicate
+   Items or stale buttons. The engine is the authority for pending/submitted state.
+5. A missing live response path cannot be answered. A stale answer cannot execute
+   an operation after Stop, terminal settlement or process loss.
+6. Pipe writes, handshake/control waits and shutdown are bounded. Model reasoning,
+   command execution or a human's pending approval must not inherit the fake
+   provider's 30-second output-idle failure rule. Observe process loss separately;
+   Stop remains usable during legitimate silence and while waiting on approval.
+7. Explicit quit and terminal/error cleanup leave no owned provider or launched
+   work behind and never terminate unrelated user Codex processes. Verify process
+   ownership rather than killing by executable name.
+8. Declining or stopping does not roll back already-performed allowed edits. UI
+   claims about changed files and test assertions distinguish proposed from
+   completed work and inspect actual disk effects where required.
+
+## Acceptance
+
+All native scenarios operate the real Tauri UI, generated contracts, engine and
+production Codex adapter. Deterministic scenarios replace only the external
+Codex executable with a scripted native-protocol child. They do not substitute
+the generic fake adapter for the Codex adapter, mock IPC or inject engine state.
+Reuse the skeleton's runner, cleanup and artifact conventions ([testing](../testing.md)).
+
+| Id | Deterministic native scenario | Required observations |
+| --- | --- | --- |
+| C1 | Setup, first message and ordinary allowed write | Missing CLI/auth/unsupported protocol is actionable; valid setup starts once. Partial text/work is visible, normal write has no approval card, final text and file contents are correct. |
+| C2 | Approval waits, renderer reload, then allow | No gated disk effect before response. Same pending Request and runtime survive reload; a visible choice unblocks the intended operation once and leaves a truthful receipt/result. |
+| C3 | Deny approval | Correct denial reaches the external peer; forbidden effect remains absent, Request closes, provider can report its remaining outcome without a fabricated success. |
+| C4 | Stop while approval is pending | Stop remains usable; Stopping is visible, answer controls become inactive, no grant is sent, terminal outcome and text/work are retained. |
+| C5 | Runtime/protocol failure with pending work | Useful visible error, no active/answerable orphan Request, retained output and reaped processes. |
+| C6 | Explicit quit during running work, then relaunch | Owned runtime and its work are gone; truthful interrupted saved history on relaunch, prior file effects remain accurately understood. |
+
+Headless checks add only the ordering/correlation that ordinary UI cannot force:
+competing/duplicate answers, numeric/string RPC ids and multiple pending Requests,
+resolution racing Stop/terminal, and final output after closed input. Keep shared
+lifecycle conformance for the existing fake and the Codex adapter; reuse scenarios
+where possible and retain the skeleton regressions. No coverage quota or broad
+component-unit suite is required.
+
+Real-provider acceptance is a separate explicit, bounded command. Use the installed Codex and existing account in disposable
+workspaces; do not run it automatically on every `pnpm check`.
+
+| Id | Real Codex through the native app | Required observations |
+| --- | --- | --- |
+| L1 | Read a fixture and create/update a named ordinary workspace file | Real selected model/runtime, streamed work, correct content on disk, no extra approval for the ordinary write, truthful Completed state. |
+| L2 | A genuine provider approval, allow | Visible native approval, gated effect absent before response and present after permission, correlated Request receipt and operation outcome. |
+| L3 | A genuine provider approval, deny | Visible denial reaches Codex; the denied effect stays absent and Request closes without a hang or silent privilege expansion. |
+| L4 | Stop during active provider work | Native interrupt and terminal behavior observed, accepted text/work retained, owned process cleanup verified. |
+
+For L2/L3 choose a harmless test operation demonstrably outside ordinary granted
+access or in a provider-protected path. A sibling directory under a generally
+writable temporary root is not evidence that approval was required. Record the
+effective sandbox and target; do not force approval by changing the user's global
+settings. Prompt instructions alone do not prove permission enforcement. No exact
+model prose assertion is needed: assert visible lifecycle and real side effects.
+
+Missing authentication, quota/network failure, unavailable native automation or
+failure to elicit a real approval leaves the affected L scenario unverified and
+the slice open. Report the blocker; never replace that evidence with a scripted
+result. Bound calls and retries, retain version/model/build identity, and separate
+live results from deterministic results. Inspect approval/receipt/tool states in
+native light/dark and full/reduced motion, including keyboard focus.
+
+
+Unsupported nonblocking activity becomes a notice and the Turn continues; an unsupported blocking request fails explicitly with bounded cleanup, never silently grants or hangs. Command output retains its most recent 8 MiB and a dropped-byte marker. The separate 8 MiB JSON frame guard fails an oversized frame. Long reasoning, commands and human approval waits do not inherit a short output-idle timeout.

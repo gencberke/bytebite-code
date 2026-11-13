@@ -1,3 +1,9 @@
+> Historical record, archived 2026-11-13. Original location: `docs/session-foundation-brief.md`.
+> The body preserves the assignment/observations from that time, including superseded
+> statuses and original-context source/artifact paths. It grants no current execution,
+> commit, messaging or model-call authority. Current successors and finding dispositions:
+> [archive index](README.md), [current status](../status.md), [open work](../backlog.md).
+
 # Session foundation implementation brief
 
 Status: implemented and strict-reviewed (2026-11-13); all required deterministic

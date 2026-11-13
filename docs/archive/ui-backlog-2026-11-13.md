@@ -1,3 +1,9 @@
+> Historical record, archived 2026-11-13. Original location: `docs/design/ui-backlog.md`.
+> The body preserves the assignment/observations from that time, including superseded
+> statuses and original-context source/artifact paths. It grants no current execution,
+> commit, messaging or model-call authority. Current successors and finding dispositions:
+> [archive index](README.md), [current status](../status.md), [open work](../backlog.md).
+
 # UI backlog
 
 UI work that is agreed or noticed but not done yet. Remove an entry in the same change that does it.

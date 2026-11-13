@@ -1,3 +1,9 @@
+> Historical record, archived 2026-11-13. Original location: `docs/first-codex-brief.md`.
+> The body preserves the assignment/observations from that time, including superseded
+> statuses and original-context source/artifact paths. It grants no current execution,
+> commit, messaging or model-call authority. Current successors and finding dispositions:
+> [archive index](README.md), [current status](../status.md), [open work](../backlog.md).
+
 # First Codex implementation brief
 
 Status: implemented and accepted after R1–R4 and the concurrent-discovery follow-up (2026-11-12), checkpointed in `27b69fa`. Step 4 is complete. The final "Coordination acceptance" section records evidence and limits; assignment/delivery sections below are historical.

@@ -12,7 +12,7 @@ It is a new implementation informed by both, not a fork of either. The engine is
 ## Principles
 
 1. **Session first.** The durable conversation and its work history is the center of the product. Session history must survive app restarts in the first release, and sessions can resume when supported by the provider. Everything else (diffs, terminals, git) is seen through a session.
-2. **Provider choice.** In the currently planned releases, a session stays with its provider. Within the session, the user can change the model and options such as reasoning effort when the provider supports them.
+2. **Provider choice.** In the currently planned releases, a session stays with its provider. Within the session, the user can change the model and options such as reasoning effort when the provider supports them. Title generation is a separate application operation and may use the one globally selected provider/model without changing the session's provider or conversation (D-39).
 3. **The engine owns the truth.** The UI is a view over engine state and never holds state the engine does not know about.
 4. **Small on purpose.** Built for a small group’s daily work. A feature without a place in that work is not built.
 5. **First-class providers.** Codex and Claude Code are both required in the first release. Every supported provider is a first-class integration; differences in capabilities are reflected honestly rather than favoring a provider.
@@ -32,7 +32,7 @@ Decided by the owner:
 
 Switching providers within a session and handing over its context is deferred for possible future consideration.
 
-Everything else T3 Code does follows its row in `reference/t3code-inventory.md`: Keep is built, Later is not built until it is revisited after the first release, and Later is not the same as cut.
+Everything else T3 Code does follows its row in [t3code-inventory.md](reference/t3code-inventory.md): Keep is built, Later is not built until it is revisited after the first release, and Later is not the same as cut.
 
 ## Owner
 

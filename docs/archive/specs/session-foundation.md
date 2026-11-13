@@ -1,3 +1,9 @@
+> Historical record, archived 2026-11-13. Original location: `docs/specs/session-foundation.md`.
+> The body preserves the assignment/observations from that time, including superseded
+> statuses and original-context source/artifact paths. It grants no current execution,
+> commit, messaging or model-call authority. Current successors and finding dispositions:
+> [archive index](../README.md), [current status](../../status.md), [open work](../../backlog.md).
+
 # Session foundation
 
 Status: implemented (2026-11-13; strict-reviewed, N1–N6 and retained A/C/H gates plus live H6/L2 passed; evidence in `../session-foundation-brief.md`)
@@ -8,6 +14,10 @@ reference reading was needed; T3 Code sources are those already named in
 `durable-history.md`.
 
 ## Purpose
+
+Planned extension: `paged-history.md` proposes replacing the complete-detail read
+and eager resident history with bounded pages and independent live control state.
+Its contract/brief are drafts; the implemented boundary below has not changed.
 
 Make the engine, the store and the live stream carry many Sessions, each with
 many Turns, at a cost that follows the size of a change and not the size of the
@@ -116,7 +126,7 @@ headless.
 | N3 | Switching while streaming | During an active Turn, select another Session and return, and reload the renderer once. No Item is missing or duplicated; a pending approval answered after returning reaches the right runtime once. The other row shows that it needs the user while unselected. |
 | N4 | Two workspaces, one workspace | Turns run at the same time in two workspaces; Stop on one leaves the other to complete, with approvals correlated to their own Session. Starting a Session in a busy workspace is refused visibly and starts nothing. |
 | N5 | Loss with several Sessions | Kill the host with one Turn active and another Session completed. Relaunch interrupts only the active one; a second relaunch is identical. |
-| N6 | Proportional cost (headless, real store) | With a large seeded history, completing one Item writes only its own rows and its Turn and Session rows, observed in the database. A long stream of deltas produces updates whose size follows the fragment, and finishes within a bound the first implementation misses by a wide margin. Record the measured numbers. |
+| N6 | Proportional cost (headless, real store) | With a large seeded history, audit INSERT/UPDATE/DELETE across every product table, including receipts, owned runtimes and metadata. Prepared-Item deltas write nothing; completing the measured Item updates only that Item, its Session and sequence metadata. A long stream of deltas produces updates whose size follows the fragment, and finishes within a bound the first implementation misses by a wide margin. Record the measured numbers. |
 
 One real-provider run of H6 and of L2 on the delivered build confirms that the
 changed ingest path still carries real Codex work and a real approval.

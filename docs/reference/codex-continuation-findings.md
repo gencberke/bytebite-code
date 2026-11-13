@@ -29,5 +29,5 @@ Application-level final LT1/LT2 passed at
 `artifacts/native/2026-11-12T22-57-02.475Z/`, including real detached work alive
 before reopening and gone after application startup. L2 passed at
 `artifacts/native/2026-11-12T22-57-46.972Z/`; exact build and call accounting are in
-`../session-continuation-brief.md`. Earlier statements about pending application
+[session-continuation-brief.md](../archive/session-continuation-brief.md). Earlier statements about pending application
 acceptance describe the Step 1 investigation boundary.

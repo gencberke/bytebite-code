@@ -2,20 +2,24 @@
 
 One spec per engine or UI domain. A spec describes behavior precisely enough to implement and test without opening the reference repositories.
 
-A spec is written only for a capability marked **keep** in `../reference/t3code-inventory.md`. Code that changes specified behavior updates the spec in the same change.
+A spec is written only for a capability marked **keep** in [t3code-inventory.md](../reference/t3code-inventory.md). Code that changes specified behavior updates the spec in the same change.
 
 ## Index
 
+Implemented identifies a domain with an accepted implementation baseline, not a fresh run of later working-tree edits; [testing](../testing.md) records evidence and limits.
+
 | Spec | Status | Covers |
 | ---- | ------ | ------ |
-| [Walking skeleton](walking-skeleton.md) | implemented | Step 3: in-memory Session/Turn lifecycle, streamed Items, fake provider process, Stop/failure, UI reconnection and actual-app acceptance. |
-| [First Codex Turn](first-codex-turn.md) | implemented | Step 4: one real Codex coding Turn, workspace-write/on-request, file operations, live approvals and deterministic plus real-provider native acceptance. Delivery and all four review corrections accepted, including the concurrent-discovery follow-up. |
-| [Durable history](durable-history.md) | implemented | First subset of step 5: completed-message storage, truthful crash recovery, ownership and non-destructive SQLite failure; no provider resume or subsequent message. |
-| [Session foundation](session-foundation.md) | agreed | Roadmap package 1a: store, contracts and live stream for many Sessions and Turns, migration from the first schema, starting and selecting Sessions. |
-| [Session continuation](session-continuation.md) | draft | Roadmap package 1b: follow-up messages and Codex resume after restart, reaping of lost runtimes, untested versions (D-28) and unsupported activity (D-29). Protocol points await the brief's investigation. |
-| [Projects and Sessions](projects-and-sessions.md) | agreed | Roadmap group 2: Projects, Sessions with or without a Project, promotion, rename, pin, unread, delete and the Project view. |
+| [Session lifecycle](session-lifecycle.md) | implemented | Multi-Session commands, live detail, sequencing, settlement and recovery; A/N obligations. |
+| [Codex](codex.md) | implemented | Setup, protocol, approvals, version policy and C/L obligations. |
+| [Durable history](durable-history.md) | implemented | Schema v4, completed content, transactions, migration and H obligations. |
+| [Session continuation](session-continuation.md) | implemented | Fresh-runtime resume, ownership recovery and T/LT obligations. |
+| [Projects and Sessions](projects-and-sessions.md) | implemented | Project and Session organization and PJ obligations. |
+| [Paged history](paged-history.md) | draft, unimplemented | Owner clarified simple upward conversation paging after rejecting the broad visual draft (D-38). Review the [replacement draft](../design/paging-states.md) and reconcile the technical [contract](paged-history-contract.md) before dispatching the [plan](../plans/paged-history-brief.md). |
 
-Status is one of: `draft` (being written), `agreed` (owner accepted, ready to implement), `implemented` (code and tests match).
+Original package-era [walking skeleton](../archive/specs/walking-skeleton.md), [first Codex Turn](../archive/specs/first-codex-turn.md), [durable history](../archive/specs/durable-history.md) and [Session foundation](../archive/specs/session-foundation.md) are historical records, not current specifications.
+
+Status is `draft` (being written), `agreed` (owner accepted, ready to implement), or `implemented` (required acceptance was observed for the recorded baseline; later changes still need their affected checks).
 
 ## Template
 

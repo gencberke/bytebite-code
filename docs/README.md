@@ -1,0 +1,40 @@
+# Documentation map
+
+Lookup index, not a startup reading list. [AGENTS](../AGENTS.md) routes each task;
+[status](status.md) gives today's handoff. Read the relevant section of the owning
+file, not every document in a category.
+
+## One home per fact
+
+| Need | Owner |
+| --- | --- |
+| Product scope, terms, delivery order | [Product](product.md), [glossary](glossary.md), [roadmap](roadmap.md), [capability inventory](reference/t3code-inventory.md) |
+| Current work / unresolved findings | [Status](status.md) / [backlog](backlog.md) |
+| Agreed behavior / technical boundaries | Domain [specs](specs/README.md) / [architecture](architecture.md) |
+| Visual rules and engine requirements | [Style guide](design/STYLEGUIDE.md), [surfaces](design/surfaces.md), [engine needs](design/engine-needs.md) |
+| Observed visual parity and owner acceptance | [UI checkpoint](design/ui-implementation-checkpoint.md) |
+| Work, handoffs and owner decisions | [Working agreement](working-agreement.md), task [workflows](workflows/README.md) |
+| Check selection / execution details | [Testing policy](testing.md) / [native testing guide](testing-native.md) |
+| Substantial package assignment | One [plan](plans/README.md); no plan per chat or routine edit |
+| Why a choice was made / previous observations | [Decisions](decisions.md) / [archive](archive/README.md) |
+| Findings from other projects | [References](reference/README.md) |
+
+Specs/design define intended behavior; code shows implementation; observations
+apply to their recorded build. Later accepted decisions supersede earlier ones;
+review suggestions do not. Update the owning fact when it changes. Preserve
+history and residual work through [documentation maintenance](workflows/documentation.md).
+
+## Development commands
+
+Run from the repository root. Test selection and commands live in testing.
+
+| Command | Use |
+| --- | --- |
+| `pnpm install` | Install pinned workspace dependencies. |
+| `pnpm dev` | Run the ordinary native app with installed Codex. |
+| `pnpm --dir apps/desktop fixtures` | Open the design fixture gallery. |
+| `pnpm contracts` / `pnpm contracts:check` | Generate Rust-derived UI types / reject stale output. |
+
+Harness adapters such as the [Claude design-review agent](../.claude/agents/design-reviewer.md)
+point to shared workflows. Obsidian contains optional personal thoughts/links;
+no shared technical rule or acceptance state belongs only there or in a private chat.

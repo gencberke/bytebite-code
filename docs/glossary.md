@@ -2,7 +2,7 @@
 
 The words this project uses, in code, docs and conversation. Most are adopted from T3 Code so its documents stay readable next to ours; where we differ, the last column says so.
 
-A term listed here does not mean its capability is in scope. Scope is decided in `reference/t3code-inventory.md`.
+A term listed here does not mean its capability is in scope. Scope is decided in [t3code-inventory.md](reference/t3code-inventory.md).
 
 ## Conversation
 
@@ -47,6 +47,12 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Outbox effect   | A recorded side effect in the reference architecture. Sphyrna does not retain process-bound effect intents (D-27). |
 | Command receipt | A durable record of a command's result, so a retried command is not applied twice.                         |
 | Snapshot        | Current state of a session or of the session list, with the sequence number it is valid at.                  |
+| Session control state | Current latest-Turn, runtime and actionable-Request state, independent of the visible historical page. Proposed paged-history contract. |
+| History page | A bounded ordered read of Turn overviews or a Turn's Items/Requests, with explicit coverage and older/newer boundaries. |
+| Turn overview | Bounded Turn metadata and authoritative message references/counts used without loading all of its work. |
+| History cursor | An opaque engine-issued boundary for reading a history collection; it is not a provider reference or a loaded-array index. |
+| History text | A versioned historical text field available in bounded UTF-8 chunks, including a message, command output or diff. |
+| Reading anchor | A visible entity/content position plus its viewport offset, held by the UI to preserve the user's place. |
 | Fake provider   | A scripted provider used in tests. It replays a fixed sequence of adapter events.                          |
 
 ## Agents

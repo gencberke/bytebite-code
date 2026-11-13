@@ -1,13 +1,21 @@
 # Engine slice
 
-Implementing one agreed engine domain. Applies from roadmap step 3 on.
+Read when implementing engine behavior. Use the affected domain [spec](../specs/README.md)
+and [architecture](../architecture.md) boundaries; ownership follows the
+[working agreement](../working-agreement.md#feature-ownership-and-handoffs).
 
-1. Start only from a spec with status `agreed` (`spec.md`). If behavior you need is not in it, ask the owner and update the spec; do not invent it in code.
-2. Extend the contracts first: ids, entities, commands and events, using glossary terms. Regenerate the TypeScript types; never edit them by hand.
-3. Read `../testing.md`. Write the fake provider script that drives the behavior, including failure and cancel paths, across the real process boundary.
-4. Establish the running-app acceptance path early. Cover user flows through real UI actions, IPC and engine code. Add a small number of headless engine integration tests for invariants that need protocol, ordering or race control; one scenario may cover several invariants. Narrow code tests need a concrete risk or regression, not a test-per-function target.
-5. Implement in the engine crates. Engine crates never depend on Tauri or UI types; adapter crates never depend on the engine (`../architecture.md`).
-6. If the UI shows this domain, check its view types against the new contracts (`../architecture.md`, "UI and engine seam"). Add a mapping, or a `../design/ui-backlog.md` entry if the UI change belongs to the UI track.
-7. Run the repo check command from `AGENTS.md` and the required app acceptance scenarios. Record runtime evidence and remaining gaps. Set the spec status to `implemented` only when the required behavior is verified.
-
-Done when: the check command and required app acceptance pass, the invariants have meaningful coverage, the evidence is reproducible, and the spec status is `implemented`.
+1. Start from agreed behavior or an authorized extension of an implemented spec.
+   Resolve consequential unspecified behavior with the owner, then update the spec.
+2. Change contracts first where needed; generate TypeScript. Agree the UI seam
+   before its consumer diverges. Engine and adapter dependencies stay independent.
+3. Select [checks by impact](../testing.md#select-checks-by-change-impact) early.
+   Reuse external scripted peers for affected failure/cancel/order scenarios;
+   use focused engine integration for invariants UI input cannot reliably force.
+4. Implement the engine path and connect the view mapping within assigned UI
+   ownership. If another session must wire it, record that dependency and handoff;
+   the shared feature remains incomplete. One session may implement both sides.
+5. Verify the affected native flow on the assembled app; visible changes follow
+   [parity](ui-parity.md). Record build identity, selected checks/results and gaps.
+   Mark a new spec implemented only after its agreed acceptance is observed.
+6. Complete [documentation closeout](documentation.md). A slice pass is a partial
+   delivery until its shared behavior and applicable parity are verified.

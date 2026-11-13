@@ -1,3 +1,9 @@
+> Historical record, archived 2026-11-13. Original location: `docs/projects-and-sessions-brief.md`.
+> The body preserves the assignment/observations from that time, including superseded
+> statuses and original-context source/artifact paths. It grants no current execution,
+> commit, messaging or model-call authority. Current successors and finding dispositions:
+> [archive index](README.md), [current status](../status.md), [open work](../backlog.md).
+
 # Projects and Sessions implementation brief
 
 Status: agreed after strict review under the owner's conditional overnight authorization (2026-11-13). Implemented and accepted after actual native folder-picker follow-up and final combined checks (2026-11-13).

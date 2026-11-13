@@ -1,3 +1,9 @@
+> Historical record, archived 2026-11-13. Original location: `docs/independent-review-2026-11-12.md`.
+> The body preserves the assignment/observations from that time, including superseded
+> statuses and original-context source/artifact paths. It grants no current execution,
+> commit, messaging or model-call authority. Current successors and finding dispositions:
+> [archive index](README.md), [current status](../status.md), [open work](../backlog.md).
+
 # Independent review — 2026-11-12
 
 Scope: the accepted walking skeleton, first Codex Turn, durable-history subset

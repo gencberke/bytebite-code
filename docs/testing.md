@@ -1,368 +1,75 @@
 # Testing
 
-Owner policy, accepted on 2026-11-11 (D-20). The primary behavioral evidence is a small set of acceptance tests against the running application. Test count and coverage percentages are not goals.
+Read this policy when choosing checks or evaluating evidence for a change. Owner
+policy D-20 prioritizes a small set of acceptance tests against the running app;
+test counts and coverage percentages are not goals. For setup, commands, case
+requirements and historical evidence, use the [native testing guide](testing-native.md).
 
-## Evidence and responsibility
+## Select checks by change impact
 
-| Check | What it proves | What it does not prove |
-| --- | --- | --- |
-| Native app acceptance | A user action crosses the real UI, Tauri IPC, engine and provider-process boundary and produces the expected visible result. | Compatibility with real providers that have not yet been integrated. |
-| Real-provider native acceptance | The same native path works with the installed provider, account and enforced policy, including actual file effects. | Deterministic coverage of every ordering/failure or compatibility with untested provider versions. |
-| Headless engine integration | Command, adapter, event, lifecycle and subscription behavior with the real engine and scripted provider process. | Window, WebKit, focus or UI wiring behavior. |
-| Fixture inspection | Layout, states, light/dark appearance, motion, hover and focus for the affected composites. | Backend integration or a complete product flow. |
-| Narrow executable code test | A named protocol/serialization risk, difficult invariant or reproduced regression. | A replacement for app acceptance. |
-| Format, lint, compile and type checks | Source consistency and compiler/type constraints. | Correct runtime behavior. |
+D-36: identify changed behavior, shared dependencies and concrete failure risks,
+then select the smallest checks that prove them and all agreed acceptance criteria.
+Record the choice and reason in the existing plan or delivery evidence. Expand it
+when implementation reveals broader impact. No feature, package, merge or handoff
+automatically requires a full suite; do not weaken acceptance to reduce a run.
 
-Use the strongest relevant evidence without repeating the same assertions at every layer. One acceptance scenario may protect several invariants. Keep targeted engine tests where deterministic event ordering or failures are hard to expose through UI actions.
-
-Do not add tests that search source text for strings/imports, check implementation-shaped snapshots, assert private function calls, or merely repeat getters, types or trivial rendering. A proposed narrow test must name the bug or invariant it protects. A regression test must fail without its fix. Do not add a broad component-unit suite by default.
-
-## Actual-app boundary
-
-Acceptance uses the actual Tauri binary and its webview. It enters text, clicks controls and reads visible outcomes through the ordinary screen/controller path. It must not stub `invoke`, swap the engine for a JavaScript store, inject prebuilt domain events into the screen, or use direct backend calls in place of the UI action being tested.
-
-The external provider may be the scripted fake child process. Its scenarios control output, waits, terminal events, errors and process exit. Scenario configuration belongs to development/test setup, not product UI. Keep the adapter, contracts, command path, state updates and subscription code real.
-
-Test setup can choose a scenario and a temporary workspace. Read-only backend diagnostics may support an assertion, but cannot substitute for the required visible outcome. No API credentials, paid model calls or edits to the user's projects are needed for skeleton acceptance.
-
-## First real-provider gate
-
-The agreed `specs/first-codex-turn.md` adds two complementary forms of native
-evidence. Deterministic C scenarios run the **production Codex adapter** against
-a scripted external peer speaking the validated Codex protocol. Keep UI, IPC,
-engine and adapter real; substituting the generic fake adapter cannot validate
-Codex request routing. Preserve the existing fake-provider lifecycle regressions.
-
-L scenarios run the actual installed Codex through the native UI, with the
-existing account and disposable files. Real file contents and observed native
-approval/denial are required; model prose alone is insufficient. Keep these calls
-explicit and bounded rather than adding model usage to every default check.
-Record live and scripted results separately, including effective policy, CLI/model,
-source/build identity, actual disk effects and owned-process cleanup. Do not log
-credentials or mutate global account/configuration settings for a test.
-
-Implemented commands for this package:
-
-| Command | Required role |
+| Change | Relevant evidence |
 | --- | --- |
-| `pnpm test:codex:native` | Focused C scenarios using the shared native runner and scripted Codex peer. |
-| `pnpm test:codex:live` | Explicit L scenarios using the real installed Codex and existing account. |
-| `pnpm check` | Continue existing static/engine checks and include required deterministic native scenarios for both adapters; no paid/live calls. |
+| Documentation | Navigation, whitespace and semantic consistency; check tooling if changed. No app run. |
+| Appearance | Affected fixture/app states, themes and parity comparison; native interaction when layout, focus or hit targets affect behavior. |
+| UI and engine user flow | The affected flow on the assembled native app and adjacent behavior sharing its path. |
+| Persistence, protocol, cancellation, concurrency or recovery | Real-store/process integration for affected invariants and failures, plus native flows for user-visible effects. |
+| Broad shared infrastructure, migration, uncertain impact or release | Broader regression justified by dependencies; use the aggregate when a smaller selection cannot establish confidence. |
 
-A green deterministic aggregate is necessary but cannot close the Codex package
-without its live gate. Missing prerequisites, quota/auth failures or an approval
-that was never elicited remain failed/unverified live criteria. No silent skip,
-scripted substitute or unlimited retry may turn them green. Use focused headless
-tests for native RPC correlation and response/terminal races that UI cannot force;
-do not duplicate ordinary flows across new unit suites.
+Select relevant format, lint, compile, contract and type checks as quality gates;
+they supplement behavior evidence. Explain why `pnpm check` is needed when selected:
+it includes engine and native checks, so do not immediately rerun those unchanged
+suites. Repeat or broaden only for changed inputs, a failure or a concrete unresolved
+risk. Existing acceptance scenarios are obligations and regression assets, not a
+requirement to rerun every historical case after each change.
 
-## Runner and artifacts
+## Evidence and completion
 
-- Start with a native launch-and-interact smoke test before expanding the suite. Validate the tool on this host instead of assuming that a browser test reaches the native app.
-- Prefer the currently documented WebdriverIO Tauri service with its embedded WebDriver for the macOS skeleton. Verify compatible package versions and plugin configuration during implementation. Use test-only build/launch configuration; the automation listener and permissions must be absent from the normal app build.
-- Do not enable IPC mocking for acceptance. A Vite/Chrome browser mode is useful for isolated UI work but is not native acceptance.
-- Wait for observable conditions with bounded timeouts; do not depend on arbitrary sleeps. Use fake-provider gates where lifecycle ordering needs to be controlled. Each run owns its temporary directory and child processes and cleans them up on success and failure.
-- Save the tested build/configuration, scenario results, relevant logs and failure screenshots to an ignored artifact directory. Keep reproducible commands and a concise result table in the implementation report; do not commit bulky recordings or machine-specific artifacts.
-- A runner unable to open or control the native app reports failure or an unmet prerequisite. It must not silently skip scenarios while returning an overall passing result. Record manual native observations separately if automation is blocked, and leave the automated criterion open.
-- Expose a focused acceptance command and an aggregate repo check command that includes required native acceptance. Internal fast checks may be invoked separately during development. The aggregate must report unmet native prerequisites clearly rather than claiming full verification.
+Actual native-app acceptance is the primary user-flow proof. Exercise the real
+Tauri app and webview through visible controls, IPC, engine and provider-process
+boundary; assert visible outcomes. Keep internal components and boundaries real.
+Only the external provider may be scripted for deterministic ordering and failure
+control. Do not mock `invoke`, replace the engine with a UI store, inject domain
+events, or substitute backend calls for the UI action. Read-only diagnostics may
+support, but not replace, visible assertions. Fixture inspection proves appearance,
+not integration; headless real-process tests can protect ordering and failures that
+UI actions cannot reliably schedule. Static checks do not prove runtime behavior.
 
-The shared runner originated in the walking-skeleton package. Commands are below; skeleton evidence lives in `walking-skeleton-brief.md` and Codex C/L evidence in `first-codex-brief.md`.
+Use narrow tests for a named protocol risk, difficult invariant or reproduced
+regression, and ensure a regression test fails without its fix. Avoid source-text
+assertions, implementation-shaped snapshots, private-call assertions and tests that
+merely repeat trivial types, getters or rendering. Do not duplicate the same flow at
+every layer or add a broad component-unit suite by default.
 
-## Commands and prerequisites
+One completion owner checks the assembled source/build and runs affected combined
+checks whether one session or several delivered the feature. Separate UI and engine
+passes cannot close a shared user flow. Reuse applicable observations only with their
+build identity and limits. Apply required visual parity and all agreed acceptance
+criteria; record each scenario as passed, failed or unverified with command and
+evidence location. Investigate and retain failures; a focused pass is not an
+aggregate pass. Manual observations, fixture inspection and automated native runs
+must be distinguished. Missing required evidence stays open, and historical evidence
+does not establish acceptance of a changed build.
 
-Run from the repository root:
+Live-provider checks are explicit and bounded. When provider compatibility is at
+issue, use the applicable installed-provider gate and record actual file effects,
+observed approvals, effective policy, CLI/model, build identity and process cleanup;
+model prose alone is insufficient. Missing prerequisites, quota/auth failures or
+an approval never elicited remain failed or unverified, not silently skipped or
+replaced by scripted evidence. See [live gates](testing-native.md#first-real-provider-gate).
 
-| Command | Checks |
-| --- | --- |
-| `pnpm check` | Rust format/clippy, UI format/lint, normal host compile without acceptance, generated-type freshness, engine integration and wire serialization, then native build + A1–A6, C1–C6 and deterministic H1–H5/N1–N5. The native build runs the UI typecheck and Vite production build, including the fixture gallery. |
-| `pnpm test:native` | Builds both external peers and the real Tauri binary, then drives A, C, deterministic H and foundation N suites through the bundled frontend with embedded WebDriver. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
-| `pnpm test:engine` | Real-process lifecycle/approval/discovery/ownership regressions, real SQLite rollback/restart invariants and contract wire serialization. |
-| `pnpm test:codex:native` | Build and run only C1–C6 with the production Codex adapter and external native-protocol peer. |
-| `pnpm test:codex:live` | Explicit L1–L4 against installed Codex and existing sign-in; bounded model calls in disposable folders. `--built` reuses the acceptance binary for a matched deterministic/live delivery. |
-| `pnpm test:native --history` | Only deterministic H1–H5; `--case H2` (or another exact H case id) focuses one case. |
-| `pnpm test:native --history --live --case H6` | One actual gpt-6-luna / medium file-writing Turn, Quit/relaunch and zero-replay trace. Explicit only; never part of `pnpm check`. |
-| `pnpm test:native --ui-focus` | Explicit F1–F6 native fixture inspection, isolated from provider work. `--built --case F5` reuses the acceptance binary and focuses the palette regression. Full physical-input prerequisites must pass; otherwise exits nonzero as `unverified`. |
-| `pnpm contracts` / `pnpm contracts:check` | Regenerate types / fail on stale committed output before checking frontend consumers. |
-| `pnpm lint` / `pnpm format:check` | Focused static checks. Formatting covers Rust and the new/touched UI package paths, not an unrelated bulk reformat of U1. |
+## Command routes
 
-Install with `pnpm install`. Verified locally on 2026-11-11: macOS arm64,
-Rust/Cargo 1.99.1 with rustfmt/clippy, Xcode, Node 26.9.0, pnpm 12.18.0,
-Tauri 2.12.5 / CLI 2.12.4, ts-rs 12.0.1, Tokio 1.54.1,
-`@wdio/tauri-service` and `tauri-plugin-wdio-webdriver` 1.5.1,
-WebdriverIO 9.31.9. Native capabilities report WebKit 605.1.15 and macOS.
-An interactive desktop and a free loopback ports 4445 (main) and 4446 (H4 second host) are required. The service
-owns the launched application. Do not launch two acceptance runs concurrently.
-The root scripts add `~/.cargo/bin` only to child-command PATH.
-
-The implementation uses the service's standalone `startWdioSession` API rather
-than a separate WDIO/Mocha runner. Only the embedded plugin is needed: tests use
-ordinary element actions, WebDriver execution for presentation/DOM observations,
-and the real application commands. The richer mocking/IPC plugin is not installed.
-The `acceptance` Cargo feature registers the embedded HTTP server;
-`tauri.acceptance.conf.json` alone adds its capability. Both are absent from the
-ordinary `pnpm dev` build. Scenario/gate environment variables and the panic
-artifact hook are also compiled only with `acceptance`.
-
-`artifacts/native/<UTC-run-id>/` contains the tested binary SHA-256 and config,
-build/WebDriver logs, per-scenario results/screenshots, and child PID/stage logs.
-`artifacts/native/latest-run.txt` points to the latest attempt. Unrun scenarios
-remain `unverified` on a build/runner failure; failed setup is a nonzero command.
-`artifacts/check/<UTC-run-id>/` contains each aggregate step's log and result.
-Deterministic runs have separate `skeleton/`, `codex/` and `history/` results; explicit live runs use `live/`. Codex condition bounds are 15s (45s passive setup, 180s live work), and owned-process checks are 10s. Each Codex result includes actual disk effects, visible state, native response correlation and owned PIDs. Model prose is never the file/permission oracle. All artifacts are ignored by Git. The initial native-tooling smoke is separately
-saved under `artifacts/native-smoke/` and is not counted as A1.
-
-Native terminal assertions require a displayed turn bar and the appropriate
-user-visible result prefix (Worked for / Interrupted after / Failed after), with
-elapsed time left variable. Failed alerts must be displayed. The gated Stop also
-checks visible Stopping text; A6 checks restored interrupted history after explicit Quit/relaunch, with the
-accepted user message retained and unfinished assistant text omitted (D-24). Per-scenario result JSON records the observed visible text in addition
-to engine-state diagnostics.
-
-The scenarios create temporary workspaces and gate only the external peer.
-They wait for visible state/text or a peer stage, with 12s condition bounds,
-30s native startup and 5s WebDriver requests without retries. Peer cleanup is
-bounded at 7s. Explicit Quit is the normal teardown; a failure also attempts Quit
-before emergency service teardown/PID cleanup, and leaked children fail the run.
-Presentation inspection waits for finite animations and paint frames, not sleeps.
-The fake protocol, frame bounds and watchdog defaults are documented in
-`../crates/sphyrna-provider/README.md`.
-
-The engine tests add controls not available in the UI: duplicate first-message
-and Stop delivery; updates buffered across the snapshot/subscription handoff;
-completion racing Stop and late output; spawn, malformed-protocol, idle and
-interrupt-ack timeout failures. A fourth Unix regression pauses the single runtime
-thread while the real Rust fake child flushes pending final output and closes its
-input, then queues Stop before resuming. It checks full text plus Completed,
-missing-terminal EOF, stalled stdout, malformed output and responsive shutdown,
-including child reaping. This regression fails on the pre-correction adapter. One wire test protects serde discriminator/camel
-case drift and JavaScript-exact u32 sequence representation. It is not a component
-unit suite. Native acceptance covers ordinary user flows instead of repeating
-them across layers.
-
-The correction package extends these existing tests rather than adding a parser
-unit suite: C1 uses isolated normal executable-search inputs and configuration /
-catalog frames larger than 128 KiB; C2-file expands real update hunks and retains
-add/delete bodies; C6 quits double-forked/reparented work with an unrelated live
-sentinel and a gated delayed disk effect. Headless tests force the unsent-selection
-closure race and terminal/Stop/Quit reparenting while the adapter cannot observe
-the intermediate forks. The Codex launcher is built alongside the peers/host.
-Live fixture setup selects the owner's requested model/effort through the actual
-menu and rejects unavailable catalog values before submitting model work.
-
-## Durable-history acceptance
-
-`tests/native/durable-history.mjs` uses the same actual Tauri host, UI commands,
-SQLite store and external scripted Codex peer as the existing runner. Every
-scenario has an isolated `SPHYRNA_DATA_DIR` inside its disposable stage; that
-selector exists only in acceptance builds. The normal host resolves its own
-application-local directory. A6/C6 retain runtime-cleanup assertions and now
-expect restored interrupted history rather than an empty relaunch.
-
-H1 restores exact completed content/IDs/order/approval receipt after Quit,
-relaunch and renderer reload with both CLI/workspace missing. H2 completes one
-message then streams a distinct unfinished message/output; SIGKILL targets the
-actual private-fixture host PID. SQL payloads and database bytes must omit those
-fragments, recovery must preserve the completed Item, and a second relaunch must
-be identical. H3 crashes pending and submitted/unresolved Requests separately;
-expired receipts retain uncertainty and never offer or resend answers. H4 drives
-three real second hosts against direct, symlink and hardlink aliases and checks
-release after Quit and SIGKILL. H5 preserves corrupt/newer/unusable store bytes
-and uses a real SQLite trigger failure to roll back entity/receipt writes before any thread/Turn can start. H6 explicitly selects the live
-catalog model/effort, verifies exact file output and reopens the saved Turn with
-zero additional provider traffic.
-
-Headless real-process checks force boundaries the UI cannot schedule precisely:
-accepted-but-not-yet-written response selection, duplicate receipt across restart,
-stale historical answer rejection, and actual SQLite failures during message,
-answer and completed-Item transactions. They inspect real rows and protocol logs;
-there is no mocked store or source-text assertion. Native cases remain the main
-proof of restart user flows.
-
-A killed host does not run its shutdown path. Crash-fixture teardown separately
-bootouts only the staged launchd jobs whose private plist matches that exact
-workspace and staged launcher, then verifies their known PIDs are gone. This is
-recorded as fixture cleanup, not application crash-containment proof. Residual
-transport sockets have no copyable payload: the archive preserves their relative
-names in `fixtures/transport-sockets.json`, all regular fixtures/SQL/traces, and
-only then removes the owned stage. No OS permission or security setting changes.
-
-## Native fixture input limits
-
-The fixture gallery accepts `state=<namedExport>` alongside `file`, `theme` and
-`motion`. Use it to isolate an interactive state from default-open sibling
-dialogs/popovers. F1–F6 record target, fixture URL, actual observed focus/hover,
-opacity and screenshots after finite animations/paint, using the same-byte native
-host and isolated stores. No engine/provider work is required for these fixtures.
-
-On this host, embedded driver 1.5.1 generates untrusted DOM input events. Synthetic
-Tab does not traverse focus, pointer movement does not establish CSS `:hover`,
-and ordinary button keyboard activation/context-menu defaults are unavailable.
-Click also explicitly focuses its target. Therefore passing component Arrow/Escape
-handlers, autofocus/return-focus checks or click observations do not prove physical
-keyboard reachability or hover appearance. Tests may read DOM/computed state but
-must not inject focus/classes and count that as keyboard acceptance. Native UI/IPC
-regressions retain their actual-app boundary; this limitation qualifies the input
-modality they exercise.
-
-`--ui-focus` records independent `componentChecks` separately from full case
-status. Missing input prerequisites produce `unverified` and exit 1, never a
-passing skip. The palette focus-return regression has a preserved native red/green
-result; full-input/owner-inspection residuals and the bounded Codex CUA attempt
-are documented in `ui-focus-brief.md`. Keep fixture inspection distinct from a
-connected product user flow and from owner visual approval.
-
-## Review and completion
-
-The package spec owns the acceptance matrix. Its report records each scenario as passed, failed or unverified, with the command and evidence location. Distinguish automated native acceptance from manual native checks and fixture inspection. Do not mark the roadmap step or spec implemented while a required acceptance criterion is unverified.
-
-The implementation session runs combined checks once its connected changes are ready. Coordination reviews the result against the agreed scope before assigning the next package. Repeat or broaden checks when a change, failure or unresolved risk warrants it, rather than running every suite after every edit.
-
-## References checked
-
-- T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `docs/orchestration-v2/testing-strategy.md`: real orchestration with substitutions at external boundaries, and a few high-value integration scenarios. The local checkout matched the pin on 2026-11-11. Sphyrna does not adopt its Effect services or replay framework; real-provider transcript replay remains Later (P17).
-- [Tauri testing](https://v2.tauri.app/develop/tests/) and [WebDriver](https://v2.tauri.app/develop/tests/webdriver/), read 2026-11-11: the documented embedded WebdriverIO route includes macOS; direct `tauri-driver` usage has different platform limits.
-- [WebdriverIO Tauri setup](https://webdriver.io/docs/desktop-testing/tauri) and [plugins](https://webdriver.io/docs/desktop-testing/tauri/plugin-setup): implementation references. Their actual compatibility must be established by the native smoke test.
-
-## Codex ordering evidence
-
-The four Codex integration scenarios in
-`../crates/sphyrna-codex/tests/approval_lifecycle.rs` use the real engine and
-production adapter with an external peer. They force the following orderings
-that ordinary UI actions cannot reliably schedule:
-
-- Multiple Requests with native numeric `7` and string `"7"`, duplicate and
-  competing answers, exact rule-amendment payload, independent resolution and a
-  late resolution racing Stop.
-- Accepted but unsent answer immediately followed by Stop on a single runtime
-  thread: the revoked answer must never reach the peer.
-- A peer that has flushed final content and exited before Stop is consumed:
-  pipe-write failure cannot discard Completed or authoritative final text.
-- Quit while passive setup is silent: shutdown must await the cancelled task's
-  runtime release before returning to the host. The new test failed before the
-  await fix and passed afterward; red/green logs are linked in the brief.
-
-The generic fake's earlier closed-input regression remains unchanged. Native C
-scenarios own ordinary setup/allow/deny/reload/Stop/failure/quit flows; L scenarios
-own installed-provider compatibility, protected-path enforcement and real disk
-effects. These ordering checks supplement those flows without a unit-test quota.
-
-## macOS generated-process staging
-
-The engine and native runners use `scripts/process-staging.mjs` to copy generated
-executables into a private temporary directory and verify their SHA-256 identity.
-Disposable workspaces/control/output follow a child-only TMPDIR. Logs and fixture
-copies return to `artifacts/`, then the owned stage is removed on success or failure.
-This avoids the observed rebuilt launchd helper Documents-consent prerequisite
-without changing production runtime policy or macOS security settings. Normal
-development launches from protected folders can still require consent. Stage
-cleanup receipts and executable hashes are part of acceptance evidence.
-
-## Known evidence limits (independent review, 2026-11-12)
-
-- The first `pnpm test:engine` run after a clean build failed once in
-  `accepted_unsubmitted_answer_is_durable_uncertain_and_never_replayed`: the
-  store reopened in the same process had no Session. Four later runs passed. The
-  reopen now asserts the store error first, so a repeat names its cause. The
-  likely cause, not confirmed, is the ownership lock being held briefly by a
-  process another parallel test was starting. Treat a cold-build failure here as
-  this open item, not as a new regression, until the cause is confirmed.
-- H4 now asserts that no storage error is shown after reopening following Quit
-  and after a forced kill. Before, an unchanged store alone passed that step.
-- `pnpm test:codex:live --case L2` now runs only that case.
-- Still not exercised by any test: the ordinary (non-acceptance) binary beyond
-  compiling, the default store location, GUI-launch executable discovery, the
-  native folder chooser, Cmd-Q and window close. A2 checks ignored late output
-  without a settle window.
-- Historical H crash helpers retain emergency fixture cleanup. Package 1b T5/LT2
-  instead kill only the host, observe surviving work, and prove application reaping
-  before fixture teardown. Quit helpers wait for the host PID to exit after provider
-  cleanup, so WebDriver teardown cannot interrupt the final history commit.
-
-## Session foundation acceptance
-
-`tests/native/session-foundation.mjs` adds N1–N5 to the default native/aggregate
-check. `pnpm test:native --foundation` focuses that suite; `--case N1` through
-`--case N5` focuses a case. N1 has completed/pending/failure variants. Existing
-relaunch/reload cases select a Session from the real sidebar before inspecting
-history. H5 uses a receipts trigger after entity writes and a schema greater than
-the current schema for the newer-store rejection.
-
-Genuine v1 SQL stores and capture provenance are committed under
-`tests/fixtures/session-foundation/`. They came from the production engine and
-Codex adapter at `7665f69` with an external scripted peer. Migration rollback uses
-a real conflicting destination table after earlier DDL in the same transaction;
-the entire original file must remain byte-identical.
-
-N6 is a focused real-store engine test. It seeds 1,000 historical Items (2,048,000
-text bytes), then measures 300 32-byte provider deltas and a completed Item.
-SQLite audit triggers record exactly which rows/bytes are written. The old build
-fails the fragment-size regression; same-host measurements and the old benchmark
-source are in `artifacts/session-foundation/cost/`. This measures engine ingestion
-and serialized updates, not native rendering throughput. `tests/session-detail-cost.mjs` is the focused
-renderer regression for indexed fragment notifications, unchanged rows and
-sequence-fenced detail refresh; it runs in the aggregate before native acceptance.
-Package results and live
-H6/L2 evidence are recorded in `session-foundation-brief.md`.
-
-## Session continuation acceptance
-
-`tests/native/session-continuation.mjs` adds T1–T8 to the default aggregate native
-run. `pnpm test:native --continuation --case T5` focuses a deterministic case;
-`pnpm test:native --continuation --live --case LT1` selects an explicit live case.
-`--built` reuses the current acceptance binary. No default check starts a model.
-The authoritative results, exact build hash and live count are recorded in
-`session-continuation-brief.md`.
-
-T1–T8 cover native follow-up, provider-free relaunch, legacy read-only history,
-resume failures/retry, owned crash cleanup, cross-Turn approvals, untested-version
-acknowledgement and cumulative output truncation/unknown activity. Adverse stale
-commands use the real Tauri dispatch seam; ordinary flows use UI controls.
-The scripted peer retains conversation files across its processes. T5 observes
-an unrelated sentinel and another store's live runtime surviving cleanup.
-
-Headless checks add duplicate follow-up across restart, terminal/cleanup ordering,
-and real process loss after confirmation is enqueued but before its store commit.
-The last case kills a dedicated child test process while ingestion is locked;
-production code has no crash hook. A controlled version/setup race verifies a
-late run observation cannot invalidate a newer draft. Existing ownership checks
-inject failure in the second durable-token write before provider exec. Existing
-cost coverage now checks truncated UTF-8 fragments cause no per-delta SQL writes.
-
-A command's retained output is capped at 8 MiB; the drop count saturates at u32
-maximum and the UI then says "at least". A single JSON protocol frame over 8 MiB
-still fails the transport guard; this is distinct from cumulative command output.
-
-## Projects and Sessions acceptance
-
-`tests/native/projects-and-sessions.mjs` adds PJ1–PJ6 and two genuine v3 migration
-cases to the default native run. Use `pnpm test:native --projects` or
-`--case PJ1` through `PJ6`; `--case PJMigration` runs success and rollback.
-Fixtures under `tests/fixtures/projects-and-sessions/` are an unchanged logical
-dump from the accepted 1b native N2 run, with provenance and hashes.
-
-Project creation needs the real macOS folder chooser, beyond the embedded
-WebDriver's DOM input. `SPHYRNA_MANUAL_PICKER=1 pnpm check` (or the focused native
-command) opts into an actual-input handoff: same-byte executables are linked into
-a temporary copy of the existing acceptance app identity. No signing or OS
-permission change occurs. `artifacts/native/picker-request.json` identifies each
-pending folder and bundle. The operator uses native input to select that folder,
-observes the applied result, then writes the matching request id with status
-`applied` to `picker-response.json`. The harness independently waits for the
-stored Project and archives both records. Without actual input, related cases
-remain unverified and the aggregate fails; direct real bridge setup is only
-partial connected evidence, never a substitute UI pass.
-
-PJ3 also holds a real SelectSession fetch transport request behind a local
-promise, then forwards its original arguments to the actual bridge. It supplies no fake
-receipt or state. This controlled scheduling verifies Send stays disabled while
-selection is pending and that no provider work begins; the original bridge and
-queued call are restored/released in finally. Ordinary PJ operations still use
-the actual visible controls.
-
-Group 2's initial Computer Use attempt failed with ScreenCaptureKit -3811. The
-2026-11-13 follow-up successfully performed all actual folder selections, and
-`SPHYRNA_MANUAL_PICKER=1 pnpm check` passed all 49 native variants. Evidence and
-the historical unverified runs remain in `projects-and-sessions-brief.md`.
-Default runs without actual picker input still honestly report the applicable
-cases unverified; previous successful evidence is not substituted into a run.
-Existing physical hover/keyboard debt stays open.
+Run from the repository root. `pnpm docs:check` plus whitespace checks covers
+ordinary documentation changes; changed checker tooling needs its focused checks.
+`pnpm test:native` runs deterministic native scenarios; `pnpm test:engine` runs
+real-process and store integration; `pnpm check` aggregates quality, engine and
+native checks without live models. Use `pnpm test:codex:native` for scripted Codex
+and `pnpm test:codex:live` only for explicit live evidence. The
+[command catalog and prerequisites](testing-native.md#commands-and-prerequisites)
+lists focused scenarios, physical-input requirements and artifact locations.

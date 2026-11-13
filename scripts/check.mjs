@@ -18,6 +18,7 @@ const run = (name, command, args) => {
     process.exit(result.status ?? 1)
   }
 }
+run('documentation', 'pnpm', ['docs:check'])
 run('rust-format', 'cargo', ['fmt', '--all', '--check'])
 run('ui-format', 'pnpm', ['format:check'])
 run('rust-lint', 'cargo', ['clippy', '--workspace', '--all-targets', '--all-features', '--', '-D', 'warnings'])

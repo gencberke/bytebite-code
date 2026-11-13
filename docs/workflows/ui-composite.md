@@ -1,19 +1,27 @@
 # UI composite
 
-Building or changing a product piece of the UI (`../design/STYLEGUIDE.md`, "Layers").
+Use for creating/changing a composite. Read the relevant [surface](../design/surfaces.md)
+and [style-guide](../design/STYLEGUIDE.md) sections. Consult the [Orca map](../reference/orca-screens.md)
+and findings only where current design leaves a question; use [reference port](reference-port.md)
+if source investigation is needed. Check new capability scope against the inventory.
 
-1. Read the matching section of `../reference/orca-screens.md`, then the detail behind it in `../reference/orca-*-findings.md`. Read Orca itself only where those are silent (`reference-port.md`).
-2. Check the capability is Keep in `../reference/t3code-inventory.md`. Later work is only listed, not built.
-3. Put the composite in `apps/desktop/src/components/<feature>/`. Next to it:
-   - `<feature>-view.ts`: the view types the component takes as props. They describe what is shown, not engine state; no store and no engine model (`../architecture.md`, "UI and engine seam").
-   - `<feature>-samples.ts`: fixed sample data.
-   - `<name>.fixture.tsx`: one named export per meaningful state (`../design/STYLEGUIDE.md`, "Verifying UI work").
-4. Need a primitive? Add it with `pnpm dlx shadcn@latest add <name>` in `apps/desktop`, then fix the result as `STYLEGUIDE.md`, "Components", says: point the `cn` import at `@/lib/class-names` and run `pnpm remove cn`, and replace `shadow-md` and `shadow-lg` with `shadow-floating`.
-5. Use tokens only. A value no token covers becomes a token in `apps/desktop/src/styles/main.css` first, in light and dark.
-6. Verify in the gallery (`pnpm fixtures`) at a fixed viewport, in light and in dark. For animated pieces, check `motion=full` and `motion=reduced` too.
-7. Run `pnpm check` in `apps/desktop`. Search the changed files for raw values: hex colors, `text-[`, `rounded-[`, `shadow-[`. There should be none.
-   If the change wires a user flow to the engine, also run that flow in the actual Tauri app (`../testing.md`); fixture rendering and browser mocks do not prove it works.
-8. Show the owner the composite in the gallery. Record their changes in `../reference/orca-screens.md` ("Owner answers", or the composite's section) in the same change.
-9. Record anything copied or adapted from Orca in `THIRD_PARTY_NOTICES.md`. Add work that was agreed but not done to `../design/ui-backlog.md`; remove the entries this change completes.
+1. Keep `<feature>-view.ts`, `<feature>-samples.ts` and named state exports in
+   `*.fixture.tsx` beside the composite. Views describe presentation, not engine
+   state; composites do not import contracts/stores. Screens own the mapping.
+2. Follow style-guide layers/tokens. An uncovered value becomes a token in
+   `apps/desktop/src/styles/main.css`, with light/dark definitions.
+   For new shadcn primitives, run `pnpm dlx shadcn@latest add <name>` in
+   `apps/desktop`, use `@/lib/class-names`, remove the `cn` dependency and replace
+   `shadow-md`/`shadow-lg` with `shadow-floating` as the guide specifies.
+3. Inspect meaningful affected states at a fixed viewport in light/dark, and
+   full/reduced motion for animations. Run `pnpm --dir apps/desktop check` and
+   other [impact-selected checks](../testing.md). Search touched files for raw
+   hex colors, `text-[`, `rounded-[` and `shadow-[`; use approved tokens instead.
+4. Show the design to the owner; record decisions in surfaces and pin approval
+   revision/export/capture in the checkpoint. Record copied/adapted material in
+   [third-party notices](../../THIRD_PARTY_NOTICES.md) and residuals in backlog.
 
-Done when: every state has a fixture that looks right in light and dark, `pnpm check` passes, the raw-value search is empty, and the owner has seen it.
+Composite completion requires approved affected fixtures and passing relevant
+checks. Connected features also require their actual native flow and
+[UI parity](ui-parity.md); fixture rendering or browser mocks do not prove wiring.
+Finish with [documentation closeout](documentation.md).

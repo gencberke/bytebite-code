@@ -15,7 +15,7 @@ Monochrome and quiet. Neutral grays carry the chrome; color is reserved for stat
 Two identity exceptions to "color is for state":
 
 - A project's tile uses that project's color from the project palette tokens, and only on the tile.
-- A provider's mark uses that provider's brand colors. It is an asset, never a text or surface color, and every provider gets the same treatment.
+- Use the model maker's original mark (such as OpenAI or Claude), monochrome in the surrounding text color. Treat providers equally.
 
 ## Layers
 
@@ -157,4 +157,4 @@ Support light and dark modes, independently selectable sidebar and conversation 
 - **Project view:** list sessions under their respective projects; projectless sessions follow the project groups without a separate heading.
 - **Activity view:** offer ordering by last activity or by attention. Last-activity ordering uses date groups such as Today and Yesterday; working sessions appear separately while running, then return to their date group. Attention ordering uses Needs you, Working and Recent sections, with errors ahead of pending approvals within Needs you; other priority details remain open.
 
-A status bar may include an indicator for Sphyrna’s resource use with a settings button to its left; its exact design remains open. Mark sessions that need attention or have completed work in the sidebar. The owner’s reference card anatomy, state icons and remaining assumptions are documented in `docs/reference/orca-screens.md` under “Sidebar structure (owner’s reference)”; the visual look remains a separate design discussion.
+The chosen Activity switch and status bar anatomy are in [surfaces](surfaces.md). Resource measurement and keep-awake remain unresolved inventory dependencies; the design alone does not authorize them. Mark Sessions that need attention or have completed work in the sidebar.
