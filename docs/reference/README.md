@@ -33,3 +33,23 @@ it owns the owner's Keep/Later/Cut scope decisions. Current Sphyrna visual rules
 live in [surface designs](../design/surfaces.md); original owner-answer provenance
 is archived. The [upstream style index](../design/orca-reference/README.md) gives
 working local links without modifying the copied upstream documents.
+
+## M1 journey dossiers
+
+Breadth research precedes each mock journey; depth remains provisional until its
+real package's missing implementation/provider evidence is resolved. The
+[journey board](../journeys.md) owns progress, and the
+[journey workflow](../workflows/journey.md) defines evidence labels.
+
+- [J01 — Launch and providers findings](journey-j01-providers-findings.md)
+- [J02 — Projects and Sessions research](journey-j02-projects-findings.md)
+- [J03 — Conversation and work research](journey-j03-conversation-findings.md)
+- [J04 — Control ongoing work research](journey-j04-work-control-findings.md)
+- [J05 — Approvals and questions research](journey-j05-requests-findings.md)
+- [J06 — History and recovery findings](journey-j06-recovery-findings.md)
+- [J07 — Attachments and editor links research](journey-j07-attachments-findings.md)
+- [J08 — Git and changes findings](journey-j08-changes-findings.md)
+- [J09 — Exact Revert feasibility findings](journey-j09-revert-findings.md)
+- [J10 — Settings and shell research](journey-j10-settings-findings.md)
+
+- [Claude protocol investigation (E6)](claude-protocol-findings.md) — source findings and one bounded installed-CLI text-stream observation; no interactive adapter or native integration claim.
