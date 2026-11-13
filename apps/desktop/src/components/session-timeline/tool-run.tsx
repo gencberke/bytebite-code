@@ -1,4 +1,5 @@
 import { Check, Wrench } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { cn } from '@/lib/class-names'
 import { DisclosureRow } from './disclosure-row'
 import { useFold, useTimelineDetail } from './timeline-detail'
@@ -6,7 +7,15 @@ import type { ToolRunView } from './timeline-view'
 import { ToolLine, toolKindIcon } from './tool-line'
 
 /** Consecutive tool calls under one header sentence, folded or open as the detail setting says (X20). */
-export function ToolRun({ run, defaultExpanded }: { run: ToolRunView; defaultExpanded?: boolean }) {
+export function ToolRun({
+  run,
+  defaultExpanded,
+  renderCalls
+}: {
+  run: ToolRunView
+  defaultExpanded?: boolean
+  renderCalls?: (expanded: boolean) => ReactNode
+}) {
   const level = useTimelineDetail().toolCalls
   const [expanded, setExpanded] = useFold(defaultExpanded ?? level === 'open')
   const failed = run.calls.filter((call) => call.status === 'failed').length
@@ -36,13 +45,15 @@ export function ToolRun({ run, defaultExpanded }: { run: ToolRunView; defaultExp
         {settledClean && <Check aria-label="All succeeded" className="size-3 shrink-0" />}
       </DisclosureRow>
       {declined > 0 && <span className="text-xs text-chat-foreground-faint">{declined} declined</span>}
-      {expanded && (
-        <div className="ml-3 flex flex-col border-l border-chat-code-border pl-3">
-          {run.calls.map((call) => (
-            <ToolLine key={call.id} call={call} />
-          ))}
-        </div>
-      )}
+      {renderCalls
+        ? renderCalls(expanded)
+        : expanded && (
+            <div className="ml-3 flex flex-col border-l border-chat-code-border pl-3">
+              {run.calls.map((call) => (
+                <ToolLine key={call.id} call={call} />
+              ))}
+            </div>
+          )}
     </div>
   )
 }

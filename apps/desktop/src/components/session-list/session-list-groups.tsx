@@ -78,7 +78,9 @@ export function ProjectGroup({
           >
             {expanded ? <ChevronDown /> : <ChevronRight />}
           </Button>
-        ) : null}
+        ) : (
+          <span className="size-6 shrink-0" />
+        )}
         <ProjectTile project={project} />
         {renaming && onRenameCommit && onRenameCancel ? (
           <SessionTitleEditor
@@ -96,7 +98,7 @@ export function ProjectGroup({
             size="icon-xs"
             aria-label={`New session in ${project.name}`}
             onClick={onNewSession}
-            className="text-sidebar-secondary-foreground"
+            className="text-sidebar-secondary-foreground can-hover:opacity-0 can-hover:group-hover/project:opacity-100 can-hover:group-focus-within/project:opacity-100 can-hover:group-has-[[data-state=open]]/project:opacity-100"
           >
             <Plus />
           </Button>
@@ -104,7 +106,12 @@ export function ProjectGroup({
         {actions ? (
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-xs" aria-label={`Project actions: ${project.name}`}>
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={`Project actions: ${project.name}`}
+                className="can-hover:opacity-0 can-hover:group-hover/project:opacity-100 can-hover:group-focus-within/project:opacity-100 data-[state=open]:opacity-100"
+              >
                 <Ellipsis />
               </Button>
             </DropdownMenuTrigger>

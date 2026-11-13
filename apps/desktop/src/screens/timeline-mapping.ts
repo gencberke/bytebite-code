@@ -70,9 +70,11 @@ export function providerFileChange(change: FileChange): FileChangeView {
 }
 
 export function turnBar(turn: Turn, now: number): TurnBarView {
+  const seconds = Math.max(0, Math.floor(((turn.settledAtMs ?? now) - turn.startedAtMs) / 1000))
+  const minutes = Math.floor(seconds / 60)
   return {
     status: turn.status,
-    durationLabel: `${Math.max(0, Math.floor(((turn.settledAtMs ?? now) - turn.startedAtMs) / 1000))}s`,
+    durationLabel: minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`,
     model: turn.modelSelection.model
   }
 }

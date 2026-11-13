@@ -22,7 +22,9 @@ type ModelOptionsPickerProps = {
   fast?: FastModeView
   /** Other provider-neutral options, shown under the effort slider. */
   options: SessionOptionView[]
-  onModelChange: (id: string) => void
+  /** Why the configured model and options cannot be edited. */
+  disabledReason?: string
+  onModelChange: (id: string) => void | Promise<void>
   onEffortChange: (id: string) => void
   onFastChange: (enabled: boolean) => void
   onOptionChange: (id: string, value: string | boolean) => void
@@ -42,6 +44,7 @@ export function ModelOptionsPicker({
   effort,
   fast,
   options,
+  disabledReason,
   onModelChange,
   onEffortChange,
   onFastChange,
@@ -50,13 +53,16 @@ export function ModelOptionsPicker({
 }: ModelOptionsPickerProps) {
   const [open, setOpen] = useState(defaultOpen !== undefined)
   const [step, setStep] = useState<PickerStep>(defaultOpen ?? 'models')
+  const [changingModel, setChangingModel] = useState(false)
+  const [requestedModel, setRequestedModel] = useState<string>()
   const model = models.find((candidate) => candidate.id === modelId)
-  const effortLabel = model?.effortLevels?.find((level) => level.id === effort?.valueId)?.label
+  const effortLabel = model?.effortLevels?.find((level) => level.id === effort?.valueId)?.label ?? effort?.valueId
   const summary = [
     effortLabel,
-    model?.fastMode && fast?.enabled ? 'Fast' : undefined,
+    (model?.fastMode || !model) && fast?.enabled ? 'Fast' : undefined,
     ...options.map((option) => {
-      if (option.kind === 'select') return option.values.find((value) => value.id === option.valueId)?.label
+      if (option.kind === 'select')
+        return option.values.find((value) => value.id === option.valueId)?.label ?? option.valueId
       return option.value ? option.label : undefined
     })
   ].filter((label): label is string => label !== undefined)
@@ -65,8 +71,17 @@ export function ModelOptionsPicker({
   const hasSettings = (candidate: ModelView) =>
     (candidate.effortLevels?.length ?? 0) > 1 || candidate.fastMode === true || options.length > 0
 
-  const chooseModel = (candidate: ModelView) => {
-    onModelChange(candidate.id)
+  const chooseModel = async (candidate: ModelView) => {
+    if (changingModel) return
+    setRequestedModel(candidate.id)
+    if (candidate.id !== modelId || (requestedModel && candidate.id !== requestedModel)) {
+      setChangingModel(true)
+      try {
+        await onModelChange(candidate.id)
+      } finally {
+        setChangingModel(false)
+      }
+    }
     if (hasSettings(candidate)) setStep('effort')
     else setOpen(false)
   }
@@ -83,7 +98,7 @@ export function ModelOptionsPicker({
         <Button variant="ghost" size="xs" className="max-w-72" aria-label={`Model and options, ${providerName}`}>
           <ProviderMark provider={provider} />
           <span className="truncate">
-            <span className="text-chat-foreground">{model?.label ?? 'Model'}</span>
+            <span className="text-chat-foreground">{model?.label ?? (modelId || 'Model')}</span>
             {summary.map((label) => (
               <span key={label}> · {label}</span>
             ))}
@@ -97,8 +112,11 @@ export function ModelOptionsPicker({
         className="flex w-80 flex-col p-0"
         onFocusOutside={defaultOpen ? (event) => event.preventDefault() : undefined}
       >
-        {step === 'effort' && model ? (
+        {disabledReason ? (
+          <p className="p-3 text-xs text-muted-foreground">{disabledReason}</p>
+        ) : step === 'effort' && model && (!requestedModel || requestedModel === modelId) ? (
           <EffortPanel
+            autoFocus={defaultOpen === undefined}
             provider={provider}
             model={model}
             effort={effort}
@@ -111,16 +129,23 @@ export function ModelOptionsPicker({
           />
         ) : (
           <Command loop>
-            <CommandInput placeholder="Search models" />
+            <CommandInput autoFocus={defaultOpen === undefined} placeholder="Search models" />
             <CommandList className="max-h-72 p-1">
               <CommandEmpty>No model matches.</CommandEmpty>
               <CommandGroup heading={providerName}>
                 {models.map((candidate) => (
-                  <CommandItem key={candidate.id} value={`${candidate.label} ${candidate.id}`} onSelect={() => chooseModel(candidate)}>
+                  <CommandItem
+                    key={candidate.id}
+                    value={`${candidate.label} ${candidate.id}`}
+                    disabled={changingModel}
+                    onSelect={() => void chooseModel(candidate)}
+                  >
                     <ProviderMark provider={provider} className="self-start pt-0.5" />
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate">{candidate.label}</span>
-                      {candidate.description ? <span className="truncate text-xs text-muted-foreground">{candidate.description}</span> : null}
+                      {candidate.description ? (
+                        <span className="truncate text-xs text-muted-foreground">{candidate.description}</span>
+                      ) : null}
                     </span>
                     <Check className={cn('ml-auto', candidate.id !== modelId && 'invisible')} />
                   </CommandItem>

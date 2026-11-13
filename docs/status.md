@@ -9,16 +9,17 @@ Every session updates its track's row and adds a handoff entry before it ends. K
 | Track | Paths it owns | Now | Next | Open questions for the owner |
 | --- | --- | --- | --- | --- |
 | Engine | `crates/`, `apps/desktop/src-tauri/`, `docs/specs/` for engine domains, `docs/architecture.md` | 1a and 1b accepted. Group 2 accepted after strict review, actual folder input and all 49 native variants passed. Evidence: the three package briefs. | Await the next agreed package and its prerequisites. | None for Group 2. |
-| UI | `apps/desktop/src/` except generated contract types, `docs/design/`, `docs/reference/orca-screens.md` | Group 2 Project sidebar/targets and Session operations accepted with actual native picker evidence. Prior palette correction accepted; older physical hover/Tab/context-menu acceptance remains unverified. | Finish the retained hover/focus debt through the now-working native input surface; broader U2 remains separate. | Owner visual inspection; existing `/` commands and Keep awake decisions remain later. |
+| UI | `apps/desktop/src/` except generated contract types, `docs/design/`, `docs/reference/orca-screens.md` | Post-Group-2 alignment implemented for working launch, model/effort, Project sidebar, timeline and approval flows. Strict review clear; aggregate and all 49 native variants passed, including eight actual folder selections. `design/ui-implementation-checkpoint.md` owns parity and evidence. | Owner visual review of the checkpoint; further alignment passes only at the owner’s chosen time. | Visual acceptance; older broad physical-input debt and fixture-only domains remain explicit in the checkpoint. |
 
 Shared docs, edited by one session at a time: `AGENTS.md`, `docs/roadmap.md`, `docs/decisions.md`, `docs/glossary.md`, `docs/product.md`, `docs/status.md`, `docs/working-agreement.md`, `docs/testing.md`, `docs/walking-skeleton-brief.md`, `docs/first-codex-brief.md`, `docs/durable-history-brief.md`, `docs/ui-focus-brief.md`, `docs/independent-review-2026-11-12.md`, `docs/session-foundation-brief.md`, `docs/session-continuation-brief.md`, `docs/projects-and-sessions-brief.md`, `docs/m1-investigations.md`, `docs/workflows/`, `docs/reference/t3code-inventory.md`.
 
 ## Active package and coordination
 
-- **Package:** Group 2 complete and accepted; actual folder-picker follow-up and final combined check passed. See `projects-and-sessions-brief.md`. No next package started.
-- **Ownership exception:** this implementation chat owns `crates/`, `apps/desktop/src-tauri/`, `apps/desktop/src/screens/`, `apps/desktop/src/generated/`, `tests/`, `scripts/`, the existing `session-list/` and `new-session/` composites and necessary Session titlebar, plus the brief's documentation. No competing writer. Implementation workers have finished; ownership is released after this checkpoint. During implementation, one worker owned contracts/engine/headless tests and generated contracts; one owned screen/mappings/composites; one owned native acceptance/runner and genuine fixture provenance. The main agent owned shared docs, combined/native checks and final review integration. Only the main agent runs native/model checks. Local reviewed commits authorized; no push/tag/PR. The owner authorized overnight progression after strict review and conditional agreement of the faithful Group 2 brief. New product decisions block the affected package. No Claude/packaging investigations. Purposeful gpt-6-luna / medium verification is authorized; Group 2 has no required live calls.
+- **Package:** owner-requested UI/UX alignment pass for working flows after Group 2. `design/ui-implementation-checkpoint.md` owns the screen/state comparison and evidence. No new engine package.
+- **UI pass ownership:** main agent owns screen integration, native checks and shared docs. Bounded workers completed design/test mapping, launch/model, sidebar and streaming integration; strict review is complete. Connected UI/components/screens/tests ownership was assigned to this chat; workers are complete and ownership is released at this checkpoint. Engine behavior/contracts remain unchanged unless an independently demonstrated defect needs an explicit scope decision.
+- **Previous engine ownership:** the 1a/1b/Group 2 vertical-package exception ended at Group 2 acceptance (`6fe747e`). No engine/contracts writer is active. Local reviewed commits remain authorized on `codex/durable-history`; no push/tag/PR. Purposeful gpt-6-luna / medium verification is authorized; the UI pass uses one Turn plus passive catalog discovery. No later engine package or Claude/packaging investigation is started.
 - **Repository note:** local implementation checkpoints are on `codex/durable-history`; 1a `3af77e6`, 1b `7143eda`, Group 2 code `f791bc3`, followed by its acceptance documentation. No push, tag or PR.
-- **Review boundary:** the UI correction is accepted, but full F1–F6 physical-input acceptance and owner visual inspection are open. Codex resume/subsequent messages are accepted; Claude remains outside the delivered provider scope.
+- **Review boundary:** the earlier palette correction is accepted. This alignment pass records its own bounded physical evidence; full F1–F6 acceptance and owner visual inspection remain open. Codex resume/subsequent messages are accepted; Claude remains outside the delivered provider scope.
 - **Planning:** `roadmap.md`, "Readiness to M1", lists each remaining package with its spec, brief and what must precede it. Groups 3 to 8 lack agreed specs or prerequisites. Stop here; the excluded Claude/packaging investigations were not started.
 
 ## Repository
@@ -29,6 +30,11 @@ Shared docs, edited by one session at a time: `AGENTS.md`, `docs/roadmap.md`, `d
 ## Handoffs
 
 Newest first. Remove entries older than the last ten.
+
+- **2026-11-13, UI alignment (working flows after Group 2).**
+  - Connected launch/model controls, sidebar anatomy and folded/grouped Turn work to the approved composites; preserved per-Item streaming and truthful outcomes. Strict review findings fixed and re-reviewed.
+  - Aggregate and all 49 native variants passed with eight actual folder selections. One Luna/medium approval Turn, theme/motion/narrow captures and physical model/effort, Turn, approval and row-menu focus checks completed. Baseline folding red/green and failed diagnostic attempts are retained in `design/ui-implementation-checkpoint.md`.
+  - Owner visual review and older broad F1–F6 debt remain open; fixture-only capabilities are explicitly excluded. Future UI alignment passes run when the owner schedules them. No next engine package, push/tag/PR or excluded investigation.
 
 - **2026-11-13, acceptance (Group 2 complete).**
   - Computer Use worked; PJ1/PJ2/PJ5/PJ6 now passed with actual NSOpenPanel selections. Focused eight-case suite and final combined 49-case run passed; spec marked implemented.
@@ -70,7 +76,3 @@ Newest first. Remove entries older than the last ten.
   - Corrected reproduced palette opener-focus loss; native fixture component checks passed in 16 theme/motion variants, with 130 action-linked screenshots. Root check and all 26 A/C/H variants passed; no provider calls in this package.
   - Physical hover/Tab/keyboard criteria remain unverified: the driver synthesizes DOM input, and one bounded Codex CUA attempt could not access the staged host. Exact evidence and residuals are in `ui-focus-brief.md`; backlog stays open.
   - Sources frozen for coordination review; no implementation stage/commit/push/PR, next package or OS permission change.
-
-- **2026-11-12, coordination (durable history accepted).**
-  - Inspected all 283 final source hashes, transaction/ownership/recovery paths and native/live evidence. Reproduced H-R1 in the actual app, then accepted its terminal-work correction after red/green native restart review. Final check and 26 A/C/H variants passed; H6 used two total Luna/medium Turns.
-  - Checkpoint next, then a separately scoped UI hover/focus reserve package if suitable. Resume/subsequent messages remain unassigned; review details are linked in `durable-history-brief.md`.

@@ -56,6 +56,18 @@ Then update your track in `status.md`.
 
 Follow `testing.md` (D-20). The owner prioritizes acceptance tests run against the actual application. Distinguish static quality checks, engine integration tests, fixture inspection and native app acceptance in reports. A scenario marked passed needs observed evidence; unavailable native automation is an explicit verification gap, never a silent browser/mock substitution. Add narrow code tests only when they protect a named risk or regression that stronger tests do not cover well.
 
+## UI/UX alignment checkpoints
+
+After batches of engine packages, the owner chooses when to run a UI/UX alignment
+pass for the flows that already work. Do not infer that timing from package
+completion. Align those flows to the approved designs without adding unsupported
+capabilities. Functional acceptance does not establish design parity.
+
+Record each pass in `design/ui-implementation-checkpoint.md`: the supported
+screen/state, its design reference, implementation and verification status,
+evidence, remaining gaps and owner visual review. Keep implemented, verified and
+owner-reviewed distinct; fixture-only surfaces are not implemented app flows.
+
 ## Economy
 
 The owner is careful with token use.
@@ -83,6 +95,7 @@ Each kind of fact lives in exactly one doc. Other docs link to it instead of cop
 | UI rules | `design/STYLEGUIDE.md` |
 | Which Orca pattern carries a surface, owner answers on UI | `reference/orca-screens.md` |
 | UI work agreed but not done | `design/ui-backlog.md` |
+| App/design parity and evidence by working screen/state | `design/ui-implementation-checkpoint.md` |
 | What each UI surface needs from the engine | `design/engine-needs.md` |
 
 Do not leave durable knowledge in a conversation, a harness-specific note folder, a skill or a personal file. Another session, another harness or another model cannot see those.

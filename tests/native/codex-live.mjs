@@ -21,9 +21,7 @@ export async function runLiveAcceptance({ service, binary, run, only }) {
       'Read only fixture.txt in this disposable workspace. Create result.txt with exactly the line "SPHYRNA L1: SPHYRNA fixture 42" followed by a newline. Use normal workspace tools. No external services, subagents or changes outside this fixture. Briefly report when finished.'
     )
     await until(
-      async () =>
-        (await app.state()) === 'working' &&
-        (await app.browser.$('[data-item-id] [data-slot="tool-run"]').isExisting()),
+      async () => (await app.state()) === 'working' && (await app.browser.$('[data-slot="tool-run"]').isExisting()),
       'real visible coding work',
       180000
     )

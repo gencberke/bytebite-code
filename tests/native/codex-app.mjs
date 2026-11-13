@@ -106,17 +106,32 @@ export class CodexApp {
     await row.click()
     await this.browser.$('[data-turn-status]').waitForExist({ timeout: 15000 })
     if (id) assert.equal((await this.identity()).session, id)
+    await this.expandWork()
   }
   async newSession() {
-    await this.browser.$('button=New session').click()
+    await this.browser.$('nav[aria-label="Sidebar"]').$('button*=New session').click()
     await until(async () => !(await this.browser.$('[data-turn-status]').isExisting()), 'new-session view')
   }
+  async connectionDetails() {
+    const disclosure = this.browser.$('button=Connection details')
+    if ((await disclosure.getAttribute('aria-expanded')) !== 'true') await disclosure.click()
+  }
+  async checkCodex() {
+    await this.connectionDetails()
+    await this.browser.$('[data-slot="provider-setup"] label + button').click()
+  }
+  async expandWork() {
+    for (const bar of await this.browser.$$('[data-slot="turn-bar"][aria-expanded="false"]')) await bar.click()
+    for (const row of await this.browser.$$('[data-slot="tool-run"] > button[aria-expanded="false"]')) await row.click()
+  }
   async setup() {
+    await this.connectionDetails()
     await this.browser.$('input[aria-label="Workspace path"]').setValue(this.workspace)
-    await this.browser.$('button=Check Codex').click()
+    await this.checkCodex()
+    const picker = this.browser.$('button[aria-label="Model and options, Codex"]')
     await until(
       async () =>
-        (await this.browser.$('button[aria-label="Model"]').isExisting()) &&
+        (await picker.isExisting()) &&
         !(await this.browser.$('textarea[aria-label="Message"]').getProperty('readOnly')),
       'ready provider/workspace/model setup',
       45000
@@ -129,40 +144,39 @@ export class CodexApp {
       const model = catalog.find((entry) => entry.model === wanted.model)
       assert.ok(model, `Required live model ${wanted.model} is unavailable; no substitution`)
       assert.ok(model.supportedReasoningEfforts.some((entry) => entry.reasoningEffort === wanted.effort))
-      await this.browser.$('button[aria-label="Model"]').click()
-      await this.browser.keys('ArrowDown')
-      await this.browser.$('[role="menu"]').waitForDisplayed({ timeout: 5000 })
-      const models = await this.browser.$$('[role="menuitem"]')
-      for (const item of models)
-        if ((await item.getText()) === model.displayName) {
-          await item.click()
-          break
-        }
+      await picker.click()
+      await this.browser.$('input[placeholder="Search models"]').setValue(wanted.model)
+      const option = await until(async () => {
+        for (const item of await this.browser.$$('[role="option"]'))
+          if ((await item.getText()).includes(model.displayName)) return item
+      }, 'required live model option')
+      await option.click()
+      await until(
+        async () => !(await this.browser.$('textarea[aria-label="Message"]').getProperty('readOnly')),
+        'selected model configuration ready',
+        45000
+      )
+      const slider = this.browser.$('[role="slider"][aria-label="Effort"]')
+      await slider.waitForDisplayed({ timeout: 5000 })
+      await slider.click()
+      await this.browser.keys('Home')
+      const effortIndex = model.supportedReasoningEfforts.findIndex((entry) => entry.reasoningEffort === wanted.effort)
+      for (let i = 0; i < effortIndex; i++) await this.browser.keys('ArrowRight')
+      await until(
+        async () => (await slider.getAttribute('aria-valuetext')).toLowerCase() === wanted.effort,
+        'selected live effort'
+      )
+      await this.browser.keys('Escape')
       await until(
         async () =>
-          (await this.browser.$('button[aria-label="Model"]').getText()) === model.displayName &&
+          (await picker.getText()).includes(model.displayName) &&
           !(await this.browser.$('textarea[aria-label="Message"]').getProperty('readOnly')),
         'selected live model'
       )
-      await this.browser.$('button[aria-label="Reasoning effort"]').click()
-      await this.browser.keys('ArrowDown')
-      await this.browser.$('[role="menu"]').waitForDisplayed({ timeout: 5000 })
-      const efforts = await this.browser.$$('[role="menuitem"]')
-      for (const item of efforts)
-        if ((await item.getText()) === wanted.effort) {
-          await item.click()
-          break
-        }
-      await until(
-        async () =>
-          (await this.browser.$('button[aria-label="Reasoning effort"]').getText()) === 'Effort: medium' &&
-          !(await this.browser.$('textarea[aria-label="Message"]').getProperty('readOnly')),
-        'selected live effort'
-      )
       this.result.requestedModel = wanted
     }
-    this.result.model = await this.browser.$('button[aria-label="Model"]').getText()
-    this.result.effort = await this.browser.$('button[aria-label="Reasoning effort"]').getText()
+    this.result.model = await picker.getText()
+    this.result.effort = await picker.getText()
     this.result.resolvedWorkspace = await this.browser.$('[data-slot="resolved-workspace"]').getText()
     await this.capture('setup')
   }
@@ -219,7 +233,7 @@ export class CodexApp {
   async choose(label) {
     await this.browser.$(`button[aria-label=${JSON.stringify(label)}]`).click()
   }
-  async terminal(expected) {
+  async terminal(expected, { expand = true } = {}) {
     await until(
       async () => ['completed', 'interrupted', 'failed'].includes(await this.state()),
       'terminal state',
@@ -237,6 +251,7 @@ export class CodexApp {
       { completed: /^Worked for\b/, interrupted: /^Interrupted after\b/, failed: /^Failed after\b/ }[expected]
     )
     this.result.visibleOutcome = await bar.getText()
+    if (expand) await this.expandWork()
     this.result.finalText = await this.text()
     if (expected === 'failed') {
       const alert = this.browser.$('[role="alert"]')
@@ -290,8 +305,10 @@ export class CodexApp {
   }
   async close() {
     if (!this.browser) return
+    await this.browser.$('button[aria-label="More actions"]').click()
+    await this.browser.keys('ArrowDown')
     await this.browser
-      .$('button=Quit Sphyrna')
+      .$('[role="menuitem"]=Quit Sphyrna')
       .click()
       .catch((error) => {
         this.result.quitResponse = String(error)

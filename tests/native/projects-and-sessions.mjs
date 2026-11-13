@@ -52,7 +52,7 @@ async function add(app, path) {
   const responsePath = process.env.SPHYRNA_PICKER_RESPONSE
   const bundlePath = process.env.SPHYRNA_PICKER_BUNDLE
   if (!requestPath || !responsePath || !bundlePath) throw new Error('Manual picker staging paths are missing')
-  await app.browser.$('button=New session').click()
+  await app.browser.$('nav[aria-label="Sidebar"]').$('button*=New session').click()
   await app.browser.$('button[aria-label="Project"]').click()
   await app.browser.$('[role="option"]*=Add project').click()
   const request = { requestId: randomUUID(), case: app.id, folder: path, bundlePath, status: 'pending' }
@@ -123,7 +123,7 @@ async function rename(app, selector, value) {
   await app.browser.keys('Enter')
 }
 async function setupTarget(app) {
-  await app.browser.$('button=Check Codex').click()
+  await app.checkCodex()
   await until(
     async () => !(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly')),
     'target ready',
@@ -164,10 +164,7 @@ async function follow(app, text, count) {
 }
 async function detail(app, id, expected) {
   await app.selectSession(id)
-  assert.deepEqual(
-    (await app.identity()).items,
-    expected.items.map((item) => item.id)
-  )
+  assert.deepEqual((await app.identity()).items.toSorted(), expected.items.map((item) => item.id).sort())
   for (const item of expected.items.filter((item) => item.kind === 'assistantMessage' && item.text))
     assert.ok((await app.text()).includes(item.text))
 }

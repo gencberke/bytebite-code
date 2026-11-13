@@ -179,7 +179,11 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     assert.equal(await app.text(), 'Completed before application loss.')
     assert.equal((await app.identity()).session, session.id)
     assert.match(await app.browser.$('[role="alert"]').getText(), /Application lost/)
-    assert.match(await app.browser.$('[data-work-status="unknown"]').getText(), /Outcome unconfirmed/)
+    assert.ok(await app.browser.$('[data-work-status="unknown"]').isExisting())
+    assert.match(
+      (await app.browser.$$('[data-slot="tool-run"]').map((run) => run.getText())).join('\n'),
+      /outcome unconfirmed/i
+    )
     await noNewProvider(app, records)
     const recovered = await saveStore(app, 'recovered-store')
     assert.deepEqual(
@@ -279,7 +283,11 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
         declinedFileComplete: true,
         declinedFileStatus: 'declined'
       })
-      assert.match(await app.browser.$('[data-work-status="unknown"]').getText(), /Outcome unconfirmed/)
+      assert.ok(await app.browser.$('[data-work-status="unknown"]').isExisting())
+      assert.match(
+        (await app.browser.$$('[data-slot="tool-run"]').map((run) => run.getText())).join('\n'),
+        /outcome unconfirmed/i
+      )
       await app.capture('restored-terminal-completion')
       app.result.assertions.push(
         'Turn terminality does not complete in-progress command/file Items; SQL bytes/payloads omit unfinished fragments and stale entries cannot overwrite prior completed Items; final message and confirmed terminal work persist'

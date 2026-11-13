@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { ChevronRight, RotateCcw, Zap } from 'lucide-react'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import type { ProviderView } from '@/components/session-list/session-list-view'
@@ -10,6 +11,7 @@ import type { EffortView, FastModeView, ModelView, SessionOptionView } from './c
 import { EffortSlider } from './effort-slider'
 
 type EffortPanelProps = {
+  autoFocus?: boolean
   provider: ProviderView
   model: ModelView
   effort?: EffortView
@@ -22,13 +24,36 @@ type EffortPanelProps = {
 }
 
 /** The second step of the model picker: how hard the chosen model works, and its other options. */
-export function EffortPanel({ provider, model, effort, fast, options, onEffortChange, onFastChange, onOptionChange, onShowModels }: EffortPanelProps) {
+export function EffortPanel({
+  autoFocus = false,
+  provider,
+  model,
+  effort,
+  fast,
+  options,
+  onEffortChange,
+  onFastChange,
+  onOptionChange,
+  onShowModels
+}: EffortPanelProps) {
+  const panel = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!autoFocus) return
+    // Radix registers the slider thumb after the panel's first render.
+    const frame = requestAnimationFrame(() => {
+      const target =
+        panel.current?.querySelector<HTMLElement>('[role="slider"]:not([data-disabled])') ??
+        panel.current?.querySelector<HTMLElement>('button:not(:disabled)')
+      target?.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [autoFocus])
   const levels = model.effortLevels ?? []
   const current = levels.find((level) => level.id === effort?.valueId)
   const fallback = levels.find((level) => level.id === effort?.defaultId)
 
   return (
-    <div className="flex flex-col gap-3 p-3">
+    <div ref={panel} className="flex flex-col gap-3 p-3">
       <div className="grid grid-cols-[1.75rem_1fr_1.75rem] items-start gap-2">
         {model.fastMode && fast ? <FastToggle fast={fast} onFastChange={onFastChange} /> : <span />}
         <div className="flex min-w-0 flex-col items-center">
@@ -68,8 +93,15 @@ export function EffortPanel({ provider, model, effort, fast, options, onEffortCh
 
       {effort && levels.length > 1 ? (
         <div className="flex flex-col gap-1.5 px-1">
-          <EffortSlider levels={levels} valueId={effort.valueId} onValueChange={onEffortChange} disabled={effort.disabledReason !== undefined} />
-          {effort.disabledReason ? <p className="text-center text-xs text-muted-foreground">{effort.disabledReason}</p> : null}
+          <EffortSlider
+            levels={levels}
+            valueId={effort.valueId}
+            onValueChange={onEffortChange}
+            disabled={effort.disabledReason !== undefined}
+          />
+          {effort.disabledReason ? (
+            <p className="text-center text-xs text-muted-foreground">{effort.disabledReason}</p>
+          ) : null}
         </div>
       ) : null}
 

@@ -25,8 +25,9 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     'setup',
     async (app) => {
       const check = async (pattern) => {
+        await app.connectionDetails()
         await app.browser.$('input[aria-label="Workspace path"]').setValue(app.workspace)
-        await app.browser.$('button=Check Codex').click()
+        await app.checkCodex()
         await until(async () => pattern.test(await app.browser.$('[role="alert"]').getText()), 'actionable setup error')
         app.result.assertions.push(await app.browser.$('[role="alert"]').getText())
       }
@@ -53,10 +54,21 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       await app.partial()
       assert.equal(await app.browser.$('[aria-label="Approval request"]').isExisting(), false)
       await app.gate('continue')
-      await app.terminal('completed')
+      await app.terminal('completed', { expand: false })
+      const bar = app.browser.$('[data-slot="turn-bar"]')
+      assert.equal(await bar.getAttribute('aria-expanded'), 'false')
+      assert.equal(await app.browser.$('[data-work-status="failed"]').isExisting(), false)
+      assert.equal(await app.text(), 'Codex peer finished.')
+      await bar.click()
+      await app.expandWork()
+      assert.ok(await app.browser.$('[data-work-status="failed"]').isExisting())
+      await bar.click()
+      assert.equal(await app.browser.$('[data-work-status="failed"]').isExisting(), false)
+      assert.equal(await app.text(), 'Codex peer finished.')
+      await app.expandWork()
       assert.equal(await readFile(join(app.workspace, 'ordinary.txt'), 'utf8'), 'ordinary\n')
       assert.equal(await app.text(), 'Codex peer finished.')
-      assert.match(await app.browser.$('[data-work-status="failed"]').getText(), /Failed/)
+      assert.match((await app.browser.$$('[data-slot="tool-run"]').map((run) => run.getText())).join('\n'), /failed/i)
       assert.equal(
         (await jsonLines(join(app.control, 'peer.jsonl'))).filter((r) => r.stage === 'turn-started').length,
         1
@@ -75,7 +87,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       const origin = await app.browser.getUrl()
       for (const theme of ['light', 'dark']) {
         await app.browser.url(
-          new URL(`/fixtures.html?file=components/new-session/provider-setup&theme=${theme}&motion=reduced`, origin)
+          new URL(`/fixtures.html?file=components/new-session/launch-connection&theme=${theme}&motion=reduced`, origin)
             .href
         )
         await app.browser.$('[data-fixture-state="ready"]').waitForDisplayed({ timeout: 15000 })
@@ -86,7 +98,10 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
         }
       }
       await app.browser.url(origin)
-      await until(async () => await app.browser.$('button=Quit Sphyrna').isExisting(), 'return from setup fixtures')
+      await until(
+        async () => await app.browser.$('button[aria-label="More actions"]').isExisting(),
+        'return from setup fixtures'
+      )
     },
     (app) => {
       app.discoveryRoot = join(app.control, 'discovery')
@@ -262,7 +277,11 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       assert.match(await app.browser.$('[data-slot="request-receipt"]').getText(), /No longer answerable/)
       assert.ok((await app.text()).includes('Codex peer is working.'))
       assert.equal(await app.browser.$('[data-work-status="running"]').isExisting(), false)
-      assert.match(await app.browser.$('[data-work-status="unknown"]').getText(), /Outcome unconfirmed/)
+      assert.ok(await app.browser.$('[data-work-status="unknown"]').isExisting())
+      assert.match(
+        (await app.browser.$$('[data-slot="tool-run"]').map((run) => run.getText())).join('\n'),
+        /outcome unconfirmed/i
+      )
       await app.appearance('failed-work')
     })
   await scenario('C6', 'running', async (app) => {

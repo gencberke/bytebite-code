@@ -30,11 +30,13 @@ async function checkDetail(app, expected) {
   await app.selectSession(expected.id)
   const identity = await app.identity()
   assert.equal(identity.turn, expected.turns[0].id)
+  // Visual work/answer grouping differs from persisted order; every Item must remain present once.
   assert.deepEqual(
-    identity.items,
+    identity.items.toSorted(),
     expected.items
       .filter((item) => item.kind === 'userMessage' || item.completed || item.text || item.work)
       .map((item) => item.id)
+      .sort()
   )
   assert.deepEqual(
     identity.requests,

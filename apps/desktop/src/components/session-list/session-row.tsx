@@ -44,7 +44,7 @@ export function SessionRow({
       label={session.title}
       current={current}
       onSelect={onSelect}
-      className={cn('gap-0.5 py-1.5 pr-2', underProject ? 'pl-9' : 'pl-2', depthIndent[depth])}
+      className={cn('group/session gap-0.5 py-1.5 pr-2', underProject ? 'pl-14' : 'pl-2', depthIndent[depth])}
     >
       <div className="flex min-w-0 items-center gap-2">
         {renaming && onRenameCommit && onRenameCancel ? (
@@ -57,7 +57,11 @@ export function SessionRow({
         <SessionStateIcon state={session.state} />
         <span className="shrink-0 text-xs text-sidebar-secondary-foreground tabular-nums">{session.timeLabel}</span>
         {actions ? (
-          <div onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+          <div
+            className="can-hover:opacity-0 can-hover:group-hover/session:opacity-100 can-hover:group-focus-within/session:opacity-100 can-hover:group-has-[[data-state=open]]/session:opacity-100"
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+          >
             {actions}
           </div>
         ) : null}

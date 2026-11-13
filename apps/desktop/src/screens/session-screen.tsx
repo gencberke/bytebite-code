@@ -6,9 +6,21 @@ import { SessionSidebar } from './session-sidebar'
 import { SessionDropdownMenuItems, type SessionMenuActions } from '@/components/session-list/session-menu'
 import { DeleteSessionDialog } from '@/components/session-list/delete-session-dialog'
 import { ProjectPicker } from '@/components/new-session/project-picker'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+  DropdownMenuItem,
+  DropdownMenuSeparator
+} from '@/components/ui/dropdown-menu'
 import { SessionItem } from './session-item'
-import { ProviderSetup } from '@/components/new-session/provider-setup'
+import { LaunchConnection } from '@/components/new-session/launch-connection'
+import { NewSessionLaunch } from '@/components/new-session/new-session-launch'
+import { ModelOptionsPicker } from '@/components/composer/model-options-picker'
+import { ProviderMark } from '@/components/session-list/provider-mark'
+import { AwaitingRequestRow } from '@/components/session-requests/awaiting-request-row'
+import { TurnActivityLine } from '@/components/session-timeline/turn-activity-line'
+import { partitionTurnItems, SessionTurnWork } from './session-turn-content'
 import { providerSetup } from './setup-mapping'
 import { ApprovalCard } from '@/components/session-requests/approval-card'
 import { RequestReceipt } from '@/components/session-requests/request-receipt'
@@ -377,6 +389,94 @@ export function SessionScreen() {
                           ? 'Check Codex for the selected workspace before sending'
                           : undefined
 
+  const selection = selected ? turn?.modelSelection : setup?.selection
+  const selectedModel = setup?.availability?.models.find((model) => model.id === selection?.model)
+  const models = (setup?.availability?.models ?? []).map((model) => ({
+    id: model.id,
+    label: model.label,
+    effortLevels: model.efforts.map((id) => ({ id, label: id.charAt(0).toUpperCase() + id.slice(1) }))
+  }))
+  const notices = (
+    <>
+      {storageError ? (
+        <div data-slot="storage-error">
+          <TonedNotice
+            notice={{
+              tone: 'error',
+              title: 'History unavailable',
+              body: `${storageError} · ${snapshot?.storage?.path}`
+            }}
+          />
+        </div>
+      ) : null}
+      {recoveryError ? (
+        <div data-slot="runtime-recovery-error">
+          <TonedNotice notice={{ tone: 'error', title: 'Runtime recovery', body: recoveryError }} />
+        </div>
+      ) : null}
+      {versionWarning ? (
+        <div data-slot="version-warning" className="flex flex-col gap-2">
+          <PlainNotice>
+            Codex {versionWarning} has not been tested with this app. Compatibility is unverified.
+          </PlainNotice>
+          {versionBlocked ? (
+            <Button variant="outline" onClick={() => void acknowledgeVersion()}>
+              Use this version for this app run
+            </Button>
+          ) : (
+            <PlainNotice>Acknowledged for this app run.</PlainNotice>
+          )}
+        </div>
+      ) : null}
+    </>
+  )
+  const composer = (
+    <div className="flex flex-col gap-2">
+      {selected && continuationReason ? (
+        <Button
+          variant="ghost"
+          onClick={() => {
+            void openDraft()
+          }}
+        >
+          New session
+        </Button>
+      ) : null}
+      <Composer
+        draft={draft}
+        onDraftChange={setDraft}
+        turn={composerTurn(storageError ? undefined : turn)}
+        sendMode="send"
+        disabledReason={unavailable}
+        readOnly={unavailable !== undefined}
+        placeholderText={unavailable ?? (selected ? 'Send a message' : 'Send a first message')}
+        trailingControls={
+          selection ? (
+            <ModelOptionsPicker
+              provider={{ name: 'Codex', mark: 'codex' }}
+              models={models}
+              modelId={selection.model}
+              effort={
+                selection.effort
+                  ? { valueId: selection.effort, defaultId: selectedModel?.defaultEffort ?? selection.effort }
+                  : undefined
+              }
+              options={[]}
+              disabledReason={selected ? 'Model and options are fixed for this Session.' : undefined}
+              onModelChange={(model) => configure(model)}
+              onEffortChange={(effort) => void configure(setup?.selection?.model, effort)}
+              onFastChange={() => {}}
+              onOptionChange={() => {}}
+            />
+          ) : undefined
+        }
+        onSend={() => void send()}
+        onStop={() => void stop()}
+        autoFocus
+      />
+    </div>
+  )
+
   return (
     <AppShell
       className="h-dvh"
@@ -401,36 +501,41 @@ export function SessionScreen() {
       }
       titlebarActions={
         <>
-          {selectedSummary ? (
-            <DropdownMenu modal={false}>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon-sm" aria-label="More actions">
-                  <Ellipsis />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <SessionDropdownMenuItems
-                  view={{ pinned: selectedSummary.pinned, unread: selectedSummary.unread }}
-                  actions={sessionActions(selectedSummary)}
-                />
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : null}
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={() => void quitApp().catch((error: unknown) => setError(String(error)))}
-          >
-            Quit Sphyrna
-          </Button>
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon-sm" className="size-7 text-muted-foreground" aria-label="More actions">
+                <Ellipsis />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-48">
+              {selectedSummary ? (
+                <>
+                  <SessionDropdownMenuItems
+                    view={{ pinned: selectedSummary.pinned, unread: selectedSummary.unread }}
+                    actions={sessionActions(selectedSummary)}
+                  />
+                  <DropdownMenuSeparator />
+                </>
+              ) : null}
+              <DropdownMenuItem onSelect={() => void quitApp().catch((error: unknown) => setError(String(error)))}>
+                Quit Sphyrna
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </>
       }
       statusBar={
-        <StatusBar>
-          <span>
-            {setup ? 'Codex · Local history · Disk changes remain' : 'Scripted fake provider · Local history'}
-          </span>
-        </StatusBar>
+        <StatusBar
+          trailing={
+            <span>
+              {
+                allSessions.filter((row) => row.latestTurnStatus === 'working' || row.latestTurnStatus === 'stopping')
+                  .length
+              }{' '}
+              working
+            </span>
+          }
+        />
       }
     >
       <>
@@ -444,226 +549,216 @@ export function SessionScreen() {
             if (deleting) void action({ kind: 'deleteSession', commandId: crypto.randomUUID(), sessionId: deleting.id })
           }}
         />
-        <SessionView
-          timeline={
-            <>
-              <span data-engine-ready={snapshot ? 'true' : 'false'} />
-              {storageError ? (
-                <div data-slot="storage-error">
-                  <TonedNotice
-                    notice={{
-                      tone: 'error',
-                      title: 'History unavailable',
-                      body: `${storageError} · ${snapshot?.storage?.path}`
-                    }}
-                  />
-                </div>
-              ) : null}
-              {recoveryError ? (
-                <div data-slot="runtime-recovery-error">
-                  <TonedNotice notice={{ tone: 'error', title: 'Runtime recovery', body: recoveryError }} />
-                </div>
-              ) : null}
-              {versionWarning ? (
-                <div data-slot="version-warning" className="flex flex-col gap-2">
-                  <PlainNotice>
-                    Codex {versionWarning} has not been tested with this app. Compatibility is unverified.
-                  </PlainNotice>
-                  {versionBlocked ? (
-                    <Button variant="outline" onClick={() => void acknowledgeVersion()}>
-                      Use this version for this app run
-                    </Button>
-                  ) : (
-                    <PlainNotice>Acknowledged for this app run.</PlainNotice>
-                  )}
-                </div>
-              ) : null}
-              {!storageError && !selected && setup ? (
-                <>
-                  <ProjectPicker
-                    projects={allProjects.map(projectView)}
-                    location={
-                      currentProject
-                        ? { kind: 'project', project: projectView(currentProject) }
-                        : { kind: 'folder', path: workspace || 'Choose a folder' }
-                    }
-                    onProjectChange={(id) => {
-                      const project = allProjects.find((candidate) => candidate.id === id)
-                      if (project) void chooseTarget(project.root, id)
-                    }}
-                    recentFolders={recentFolders(allSessions)}
-                    onRecentFolder={(path) => {
-                      void chooseTarget(path, null)
-                    }}
-                    onChooseFolder={() => {
-                      void chooseWorkspace()
-                        .then((path) => {
-                          if (path) void chooseTarget(path, null)
-                        })
-                        .catch((error: unknown) => setError(String(error)))
-                    }}
-                    onAddProject={() => {
-                      void addProject()
-                    }}
-                  />
-                  <ProviderSetup
-                    view={providerSetup(setup)}
-                    workspace={workspace}
-                    onWorkspaceChange={(value) => {
-                      desiredProjectId.current = null
-                      setDraftProjectId(null)
-                      setWorkspaceDraft({ value, checked: false })
-                    }}
-                    onBrowse={() =>
-                      void chooseWorkspace()
-                        .then((path) => {
-                          if (path) {
-                            void chooseTarget(path, null)
-                          }
-                        })
-                        .catch((error: unknown) => setError(String(error)))
-                    }
-                    onRefresh={() => void configure()}
-                    onModelChange={(model) => void configure(model)}
-                    onEffortChange={(effort) => void configure(setup.selection?.model, effort)}
-                  />
-                </>
-              ) : null}
-              {!selected && !setup ? (
-                <PlainNotice>
-                  Send a first message to the scripted fake provider. Completed messages are saved locally.
-                </PlainNotice>
-              ) : null}
-              {session?.turns.map((turn) => {
-                const active = turn.status === 'working' || turn.status === 'stopping'
-                return (
-                  <div key={turn.id} data-session-id={session.id} data-turn-id={turn.id} data-turn-status={turn.status}>
-                    <SessionTurn
-                      user={session.items
-                        .filter((item) => item.turnId === turn.id && item.kind === 'userMessage')
-                        .map((item) => (
-                          <div key={item.id} data-item-id={item.id}>
-                            <UserMessage message={userMessage(item)} />
-                          </div>
-                        ))}
-                      bar={turnBar(turn, now)}
-                      work={null}
-                      answer={session.items
-                        .filter((item) => item.turnId === turn.id && item.kind !== 'userMessage')
-                        .map((item) => (
-                          <SessionItem
-                            key={item.id}
-                            id={item.id}
+        <span data-engine-ready={snapshot ? 'true' : 'false'} />
+        {!selected && setup && !storageError ? (
+          <NewSessionLaunch
+            location={
+              currentProject
+                ? { kind: 'project', project: projectView(currentProject) }
+                : { kind: 'folder', path: workspace || 'Choose a folder' }
+            }
+            gitKnown={false}
+            controls={
+              <>
+                <ProjectPicker
+                  projects={allProjects.map(projectView)}
+                  location={
+                    currentProject
+                      ? { kind: 'project', project: projectView(currentProject) }
+                      : { kind: 'folder', path: workspace || 'Choose a folder' }
+                  }
+                  onProjectChange={(id) => {
+                    const project = allProjects.find((candidate) => candidate.id === id)
+                    if (project) void chooseTarget(project.root, id)
+                  }}
+                  recentFolders={recentFolders(allSessions)}
+                  onRecentFolder={(path) => {
+                    void chooseTarget(path, null)
+                  }}
+                  onChooseFolder={() => {
+                    void chooseWorkspace()
+                      .then((path) => {
+                        if (path) void chooseTarget(path, null)
+                      })
+                      .catch((error: unknown) => setError(String(error)))
+                  }}
+                  onAddProject={() => {
+                    void addProject()
+                  }}
+                />
+                <Button variant="outline" size="sm" disabled aria-label="Provider">
+                  <ProviderMark provider={{ name: 'Codex', mark: 'codex' }} />
+                  Codex
+                </Button>
+              </>
+            }
+            composer={composer}
+            notice={
+              <>
+                {notices}
+                <LaunchConnection
+                  view={providerSetup(setup)}
+                  workspace={workspace}
+                  onWorkspaceChange={(value) => {
+                    desiredProjectId.current = null
+                    setDraftProjectId(null)
+                    setWorkspaceDraft({ value, checked: false })
+                  }}
+                  onRefresh={() => void configure()}
+                />
+                {error ? (
+                  <TonedNotice notice={{ tone: 'error', title: 'Could not complete the action', body: error }} />
+                ) : null}
+              </>
+            }
+          />
+        ) : (
+          <SessionView
+            timeline={
+              <>
+                {notices}
+                {session?.turns.map((turn) => {
+                  const active = turn.status === 'working' || turn.status === 'stopping'
+                  const items = session.items.filter((item) => item.turnId === turn.id)
+                  const parts = partitionTurnItems(items)
+                  return (
+                    <div
+                      key={turn.id}
+                      data-session-id={session.id}
+                      data-turn-id={turn.id}
+                      data-turn-status={turn.status}
+                    >
+                      <SessionTurn
+                        user={session.items
+                          .filter((item) => item.turnId === turn.id && item.kind === 'userMessage')
+                          .map((item) => (
+                            <div key={item.id} data-item-id={item.id}>
+                              <UserMessage message={userMessage(item)} />
+                            </div>
+                          ))}
+                        bar={turnBar(turn, now)}
+                        work={
+                          <SessionTurnWork
+                            groups={parts.work}
                             source={connection.current!.detailState}
                             active={active}
                           />
-                        ))}
-                      kept={
-                        <>
-                          {session.requests
-                            .filter((request) => request.turnId === turn.id && request.status !== 'pending')
-                            .map((request) => (
-                              <div key={request.id} data-request-id={request.id}>
-                                <RequestReceipt receipt={requestReceipt(request)} />
-                              </div>
-                            ))}
-                          {!active &&
-                          session.items.some(
-                            (item) =>
-                              item.turnId === turn.id &&
-                              !item.completed &&
-                              (item.kind === 'assistantMessage' || item.kind === 'reasoning')
-                          ) ? (
-                            <PlainNotice>Unfinished message content was not saved.</PlainNotice>
-                          ) : null}
-                          {turn.error ? (
-                            <TonedNotice
-                              notice={{
-                                tone: 'error',
-                                title: turn.status === 'interrupted' ? 'Turn interrupted' : 'Turn failed',
-                                body: turn.error
-                              }}
+                        }
+                        answer={
+                          parts.answer ? (
+                            <SessionItem
+                              id={parts.answer}
+                              source={connection.current!.detailState}
+                              active={active}
+                              showControls
                             />
-                          ) : turn.status === 'interrupted' ? (
-                            <PlainNotice>
-                              Interrupted. Completed messages are saved; unfinished content is not saved.
-                            </PlainNotice>
-                          ) : null}
-                        </>
-                      }
-                    />
-                  </div>
-                )
-              })}
-              {error ? (
-                <TonedNotice notice={{ tone: 'error', title: 'Could not complete the action', body: error }} />
-              ) : null}
-            </>
-          }
-          dock={
-            !storageError && session?.requests.some((request) => request.status === 'pending') ? (
-              <div className="flex max-h-96 flex-col gap-2 overflow-y-auto">
-                {session.requests
-                  .filter((request) => request.status === 'pending')
-                  .map((request) => (
-                    <div
-                      key={request.id}
-                      data-request-id={request.id}
-                      data-response-submitted={request.responseSubmitted}
-                    >
-                      <ApprovalCard
-                        request={approvalView(request)}
-                        submittingOptionId={request.selectedOption ?? undefined}
-                        onChoose={(optionId) => void answer(request.id, optionId)}
+                          ) : undefined
+                        }
+                        kept={
+                          <>
+                            {parts.kept.map((id) => (
+                              <SessionItem key={id} id={id} source={connection.current!.detailState} active={active} />
+                            ))}
+                            {!active &&
+                            items.some(
+                              (item) =>
+                                item.work &&
+                                ['unconfirmed', 'running', 'failed', 'declined', 'interrupted'].includes(
+                                  item.work.status
+                                )
+                            ) ? (
+                              <PlainNotice>
+                                Some work failed, was interrupted or has an unconfirmed outcome. Expand this Turn to
+                                inspect its outcomes.
+                              </PlainNotice>
+                            ) : null}
+                            {session.requests
+                              .filter((request) => request.turnId === turn.id && request.status === 'pending')
+                              .map((request) => (
+                                <AwaitingRequestRow
+                                  key={request.id}
+                                  kind="approval"
+                                  title={approvalView(request).title}
+                                />
+                              ))}
+                            {active &&
+                            !session.requests.some(
+                              (request) => request.turnId === turn.id && request.status === 'pending'
+                            ) ? (
+                              <TurnActivityLine label={turn.status === 'stopping' ? 'Stopping…' : 'Working…'} />
+                            ) : null}
+
+                            {session.requests
+                              .filter((request) => request.turnId === turn.id && request.status !== 'pending')
+                              .map((request) => (
+                                <div key={request.id} data-request-id={request.id}>
+                                  <RequestReceipt receipt={requestReceipt(request)} />
+                                </div>
+                              ))}
+                            {!active &&
+                            session.items.some(
+                              (item) =>
+                                item.turnId === turn.id &&
+                                !item.completed &&
+                                (item.kind === 'assistantMessage' || item.kind === 'reasoning')
+                            ) ? (
+                              <PlainNotice>Unfinished message content was not saved.</PlainNotice>
+                            ) : null}
+                            {turn.error ? (
+                              <TonedNotice
+                                notice={{
+                                  tone: 'error',
+                                  title: turn.status === 'interrupted' ? 'Turn interrupted' : 'Turn failed',
+                                  body: turn.error
+                                }}
+                              />
+                            ) : turn.status === 'interrupted' ? (
+                              <PlainNotice>
+                                Interrupted. Completed messages are saved; unfinished content is not saved.
+                              </PlainNotice>
+                            ) : null}
+                          </>
+                        }
                       />
-                      {request.selectedOption ? (
-                        <PlainNotice>
-                          {request.responseSubmitted
-                            ? 'Response submitted; waiting for provider resolution.'
-                            : 'Submitting response…'}
-                        </PlainNotice>
-                      ) : null}
                     </div>
-                  ))}
-              </div>
-            ) : undefined
-          }
-          composer={
-            <div className="flex flex-col gap-2">
-              <p
-                className="truncate px-1 text-xs text-chat-foreground-faint"
-                title={session?.workspace ?? setup?.workspace}
-              >
-                {session?.workspace ?? setup?.workspace ?? ''}
-              </p>
-              {selected && continuationReason ? (
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    void openDraft()
-                  }}
-                >
-                  New session
-                </Button>
-              ) : null}
-              <Composer
-                draft={draft}
-                onDraftChange={setDraft}
-                turn={composerTurn(storageError ? undefined : turn)}
-                sendMode="send"
-                disabledReason={unavailable}
-                readOnly={unavailable !== undefined}
-                placeholderText={unavailable ?? (selected ? 'Send a message' : 'Send a first message')}
-                trailingControls={
-                  <span className="text-xs">{turn?.modelSelection.model ?? setup?.selection?.model}</span>
-                }
-                onSend={() => void send()}
-                onStop={() => void stop()}
-                autoFocus
-              />
-            </div>
-          }
-        />
+                  )
+                })}
+                {error ? (
+                  <TonedNotice notice={{ tone: 'error', title: 'Could not complete the action', body: error }} />
+                ) : null}
+              </>
+            }
+            dock={
+              !storageError && session?.requests.some((request) => request.status === 'pending') ? (
+                <div className="flex max-h-96 flex-col gap-2 overflow-y-auto">
+                  {session.requests
+                    .filter((request) => request.status === 'pending')
+                    .map((request) => (
+                      <div
+                        key={request.id}
+                        data-request-id={request.id}
+                        data-response-submitted={request.responseSubmitted}
+                      >
+                        <ApprovalCard
+                          request={approvalView(request)}
+                          submittingOptionId={request.selectedOption ?? undefined}
+                          onChoose={(optionId) => void answer(request.id, optionId)}
+                        />
+                        {request.selectedOption ? (
+                          <PlainNotice>
+                            {request.responseSubmitted
+                              ? 'Response submitted; waiting for provider resolution.'
+                              : 'Submitting response…'}
+                          </PlainNotice>
+                        ) : null}
+                      </div>
+                    ))}
+                </div>
+              ) : undefined
+            }
+            composer={composer}
+          />
+        )}
       </>
     </AppShell>
   )

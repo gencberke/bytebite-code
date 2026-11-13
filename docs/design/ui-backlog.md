@@ -6,7 +6,7 @@ UI work that is agreed or noticed but not done yet. Remove an entry in the same 
 | --- | --- | --- |
 | Syntax highlighting in code blocks and tool output | `shiki` is a heavy dependency. Decide when the timeline is used for real code. | Orca uses `shiki` (`native-chat/markdown/code/NativeChatHighlightedCode.tsx`). Load it lazily so the first paint does not wait for it. |
 | File links open in the user's editor (CL11, X21) | References render as links and call `OpenFileContext`; opening the editor needs the shell (`engine-needs.md`, Session timeline). | `file-reference.ts`, `ChatMarkdown`. |
-| Hover and keyboard focus states | Partial native fixture inspection completed; physical hover/Tab/keyboard acceptance remains blocked by embedded-driver input limits. Check before U2 ends. | Session row/card, disclosure, copy, menu, palette and status observations plus one corrected palette focus-return defect: `../ui-focus-brief.md`. No owner visual approval; debt remains open. |
+| Hover and keyboard focus states | Computer Use now works. This alignment pass verifies a bounded subset; broader physical hover/Tab/keyboard acceptance remains open. Check before U2 ends. | Session row/card, disclosure, copy, menu, palette and status observations plus one corrected palette focus-return defect: `../ui-focus-brief.md`. Current physical observations and remaining coverage: `ui-implementation-checkpoint.md`. Owner visual approval remains pending. |
 | Broader WebKit rendering | The connected skeleton/Codex setup, approval, receipt and work surfaces were inspected in native WebKit, light/dark and full/reduced motion; native approval keyboard focus and the folder dialog were also checked with Codex Computer Use; this does not cover every U1 surface. | Evidence: `../walking-skeleton-brief.md` and `../first-codex-brief.md`. Remaining surfaces belong to U2. |
 | Broader U1 formatting | ESLint covers the UI; Prettier checks new/touched skeleton paths. Untouched U1 files retain their original formatting. | Root `pnpm check` owns the quality gate; no bulk cleanup in step 3. |
 | Motion setting in the app | `data-motion` on `<html>` already overrides the system setting (main.css). Only the gallery sets it today. | Part of the planned appearance options. |
@@ -34,3 +34,6 @@ UI work that is agreed or noticed but not done yet. Remove an entry in the same 
 Group 2 Project view/target-picker acceptance is complete, including actual native
 folder selection; evidence is in `../projects-and-sessions-brief.md`. Older
 physical hover/keyboard requirements remain open.
+
+The owner-requested post-Group-2 alignment pass is tracked in
+`ui-implementation-checkpoint.md`; it does not complete every U2 surface.

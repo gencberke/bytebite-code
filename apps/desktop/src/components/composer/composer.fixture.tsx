@@ -1,8 +1,17 @@
 import type { ReactNode } from 'react'
+import { providers } from '@/components/session-list/session-list-samples'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { ComposerDemo } from './composer-demo'
-import { attachments as sampleAttachments, contextUsage, contextUsageCritical, multilineDraft, queuedMessages } from './composer-samples'
+import {
+  attachments as sampleAttachments,
+  codexModels,
+  contextUsage,
+  contextUsageCritical,
+  multilineDraft,
+  queuedMessages
+} from './composer-samples'
+import { ModelOptionsPicker } from './model-options-picker'
 
 /** Leaves room above the composer, where its menus open. */
 function ComposerFrame({ children, menuRoom }: { children: ReactNode; menuRoom?: boolean }) {
@@ -41,7 +50,13 @@ export const workingStop = defineFixture({
 export const workingQueueAndSteer = defineFixture({
   render: () => (
     <ComposerFrame>
-      <ComposerDemo turn="working" canSteer queued={queuedMessages} draft="Use the secondary token for counts." usage={contextUsage} />
+      <ComposerDemo
+        turn="working"
+        canSteer
+        queued={queuedMessages}
+        draft="Use the secondary token for counts."
+        usage={contextUsage}
+      />
     </ComposerFrame>
   )
 })
@@ -114,6 +129,25 @@ export const codexSessionEffortPanel = defineFixture({
   render: () => (
     <ComposerFrame menuRoom>
       <ComposerDemo codex open="effort" />
+    </ComposerFrame>
+  )
+})
+
+export const frozenModelOptions = defineFixture({
+  render: () => (
+    <ComposerFrame>
+      <ModelOptionsPicker
+        provider={providers.codex}
+        models={codexModels}
+        modelId="codex-large"
+        effort={{ valueId: 'medium', defaultId: 'medium' }}
+        options={[]}
+        disabledReason="Set when the session starts."
+        onModelChange={() => {}}
+        onEffortChange={() => {}}
+        onFastChange={() => {}}
+        onOptionChange={() => {}}
+      />
     </ComposerFrame>
   )
 })

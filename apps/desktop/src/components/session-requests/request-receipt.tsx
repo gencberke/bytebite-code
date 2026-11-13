@@ -16,7 +16,7 @@ export function RequestReceipt({ receipt }: { receipt: RequestReceiptView }) {
         <span key={answer}>→ {answer}</span>
       ))}
       <span className="tabular-nums">
-        {statusLabel[receipt.status]} · {receipt.timeLabel}
+        {[statusLabel[receipt.status], receipt.timeLabel].filter(Boolean).join(' · ')}
       </span>
     </div>
   )

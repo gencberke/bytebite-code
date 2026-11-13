@@ -36,7 +36,7 @@ Ids in brackets are rows in `../reference/t3code-inventory.md`. M1 to M3 are the
 | User message | Text, attachments, time, delivery: sending, sent or failed. | |
 | Assistant message | Markdown text, streamed while it arrives. | The UI fades in words. Streaming text is live-only until explicit Item completion; completed content is saved under D-24 and `../specs/durable-history.md`. |
 | Reasoning | Text and a label such as "Thought for 12s", when the provider shares it. | Shown hidden, folded or open by the X20 setting, which is UI-side. |
-| Tool calls | Per call: kind (command, read, list, search, edit, web, mcp, other), verb, target, status (running, succeeded, failed, interrupted, declined, outcome unconfirmed), exit code, duration, command, output. Consecutive calls group into a run with a summary sentence. | Grouping and the summary can be the mapping's job. |
+| Tool calls | Per call: kind (command, read, list, search, edit, web, mcp, other), verb, target, status (running, succeeded, failed, interrupted, declined, outcome unconfirmed), exit code, duration, command, output. Consecutive calls group into a run with a summary sentence. | Connected mapping groups adjacent calls and keeps per-Item streaming subscriptions; parity evidence is in `ui-implementation-checkpoint.md`. |
 | File changes | Per turn: changed files with additions, deletions and hunks. | The turn changes card and the diff view (C2). |
 | Tasks and plans | A task list (pending, in progress, done) and a plan in markdown, when the provider sends them. | |
 | Notices | Model change, provider error with raw details, interrupted turn. | |
@@ -66,7 +66,7 @@ Ids in brackets are rows in `../reference/t3code-inventory.md`. M1 to M3 are the
 | Queued messages | List with id and text; steer one now, delete one. | Editing and reordering wait (backlog). |
 | Runtime mode | The provider's modes with label and description, and the current one. | Fixed Codex workspace-write/on-request/user is wired under D-23; a general mode set still waits on D-7. |
 | Plan mode | Whether the provider supports an interaction mode, and the current one. | |
-| Models | Per provider instance: models with label, description, effort levels (with the default), fast mode support, and other session options (select or toggle). | Two-step picker: model, then effort. |
+| Models | Per provider instance: models with label, description, effort levels (with the default), fast mode support, and other session options (select or toggle). | Connected draft uses the two-step picker: model, then effort. Saved Sessions show frozen configuration under the current spec; in-Session switching remains later work. |
 | Context usage | Used and window size in tokens, and whether it is an estimate. | Shown once reported (P15). |
 | Attachments | Accept images and files; per attachment a status (pending, ready, unavailable) and a preview for images. | O21. |
 | Skills | The provider's skills: id, token ("/code-review"), label, description, scope; and a loading state. | P18. Sphyrna's own `/` commands are not chosen yet. |

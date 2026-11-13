@@ -2,7 +2,7 @@
 
 Steps are done in order. Each has an output and a condition for being done. Update the status column in the same change that completes a step.
 
-**Now:** steps 3 and 4 and the first durable-history subset of step 5 are accepted after independent review and corrections. Completed messages and truthful recovery are implemented; package 1a (multi-Session storage/contracts/list foundation) is implemented and strict-reviewed with all required gates passed; 1b native Codex resume and subsequent messages are implemented and strict-reviewed, with all deterministic and live gates passed. Group 2 is implemented and accepted after actual folder-picker input and all 49 native variants passed (see `projects-and-sessions-brief.md`). The overnight UI reserve corrected palette focus return and added honest fixture diagnostics; physical hover/keyboard acceptance remains open, as does broader U2. See `status.md` for assignments.
+**Now:** steps 3 and 4 and the first durable-history subset of step 5 are accepted after independent review and corrections. Completed messages and truthful recovery are implemented; package 1a (multi-Session storage/contracts/list foundation) is implemented and strict-reviewed with all required gates passed; 1b native Codex resume and subsequent messages are implemented and strict-reviewed, with all deterministic and live gates passed. Group 2 is implemented and accepted after actual folder-picker input and all 49 native variants passed (see `projects-and-sessions-brief.md`). The overnight UI reserve corrected palette focus return and added honest fixture diagnostics; the later post-Group-2 pass aligns working flows and records verified/remaining design parity in `design/ui-implementation-checkpoint.md`. Owner visual review and broader physical U2 acceptance remain open. See `status.md` for assignments.
 
 The first release includes every capability marked Keep in the inventory and the Keep parts of Partial rows (D-13). Later rows and parts are not included; they are revisited after the first release. The first release is built in three milestones (D-16), listed at the end of this file.
 
@@ -64,13 +64,13 @@ One kept domain at a time: spec, owner agreement, implementation, verification. 
 
 ## UI track
 
-Runs alongside the engine steps and is owned by the UI track in `status.md`. UI work follows `workflows/ui-composite.md`. Until the engine exists, composites run on fixture data only.
+Runs alongside the engine steps and is owned by the UI track in `status.md`. UI work follows `workflows/ui-composite.md`. The owner schedules alignment passes after engine batches; `design/ui-implementation-checkpoint.md` records their concrete app/design boundary. Until the engine exists, composites run on fixture data only.
 
 | # | Stage | Status |
 | --- | --- | --- |
 | U1 | Screen map and component foundation | done (hover and focus check left as debt, `design/ui-backlog.md`) |
-| U2 | Shell and screens | partial: native first-Turn setup/history; broader surfaces remain fixtures |
-| U3 | Engine wiring | partial: first Codex Turn and durable-history subset |
+| U2 | Shell and screens | partial: connected Codex launch/continuation and Project/Session screens; parity checkpoint in `design/ui-implementation-checkpoint.md` |
+| U3 | Engine wiring | partial: accepted foundation, Codex continuation and Project/Session organization; later M1 domains remain |
 
 - **U1. Screen map and component foundation.** Output: `reference/orca-screens.md`, and composites with fixtures for the M1 surfaces (session list, session view, timeline Items, Requests, turn changes, composer). Done when every M1 surface in `orca-screens.md` has a composite whose fixtures pass the `ui-composite.md` checks, and the remaining work is in `design/ui-backlog.md`.
 - **U2. Shell and screens.** Starts when step 3 creates the Tauri shell. Output: `apps/desktop/src/screens/` laying out the composites in the shell; the WebKit check from the backlog. Done when the app opens the session view in Tauri on fixture data.

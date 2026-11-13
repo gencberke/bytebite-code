@@ -120,6 +120,7 @@ export async function runAcceptance({ service, binary, run, workspaceRoot }) {
         `visible ${expected} result text`
       )
       details.visibleTerminalResult = { visible: true, text: await bar.getText() }
+      if ((await bar.getAttribute('aria-expanded')) === 'false') await bar.click()
       if (expected === 'failed') {
         const alert = browser.$('[role="alert"]')
         await alert.waitForDisplayed({ timeout: 12000 })
@@ -135,8 +136,10 @@ export async function runAcceptance({ service, binary, run, workspaceRoot }) {
       await capture(expected)
     }
     const quit = async () => {
+      await browser.$('button[aria-label="More actions"]').click()
+      await browser.keys('ArrowDown')
       await browser
-        .$('button=Quit Sphyrna')
+        .$('[role="menuitem"]=Quit Sphyrna')
         .click()
         .catch((error) => {
           // Native exit can close the HTTP connection before click's response arrives.
@@ -326,6 +329,7 @@ export async function runAcceptance({ service, binary, run, workspaceRoot }) {
     assert.equal((await test.browser.$$('[data-slot="user-message"]')).length, 1)
     assert.equal((await test.browser.$$('[data-slot="assistant-message"]')).length, 0)
     assert.equal(await test.state(), 'interrupted')
+    await test.browser.$('[data-slot="turn-bar"][aria-expanded="false"]').click()
     assert.equal((await test.identity()).session, test.details.initialIdentity.session)
     assert.match(await test.browser.$('[role="alert"]').getText(), /Application closed/)
     test.details.visibleRelaunchResult = { visible: true, text: await test.browser.$('[role="alert"]').getText() }
@@ -346,7 +350,10 @@ export async function runAcceptance({ service, binary, run, workspaceRoot }) {
       await test.capture(`fixtures-${theme}`)
     }
     await test.browser.url(origin)
-    await until(async () => await test.browser.$('button=Quit Sphyrna').isExisting(), 'return from fixture gallery')
+    await until(
+      async () => await test.browser.$('button[aria-label="More actions"]').isExisting(),
+      'return from fixture gallery'
+    )
   })
   assert.equal(results.length, 6)
   assert.ok(results.every((result) => result.status === 'passed'))
