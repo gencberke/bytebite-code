@@ -1,6 +1,6 @@
 # Projects and Sessions
 
-Status: agreed (owner, 2026-11-13); implementation candidate present, acceptance incomplete
+Status: implemented (2026-11-13); agreed behavior verified by final native acceptance
 Source: inventory O2 (Keep parts except the Activity view), O24 and R3 (Project
 view); D-8, D-15, D-30; `../reference/orca-screens.md`, "Sidebar structure
 (owner's reference)", "New session flow" and owner answers 3, 8, 12, 13 and 17;
@@ -123,9 +123,8 @@ None. Owner answers of 2026-11-13, already applied above:
 
 ## Delivery status (2026-11-13)
 
-The candidate implements this spec without a new product decision. Strict review
-found no residual correctness finding after corrections. Keep status `agreed`
-until the required native folder-picker evidence completes: PJ1, PJ2, PJ5 and PJ6
-remain unverified as whole scenarios. Migration/rollback and PJ3/PJ4 have native
-evidence; the brief records the combined run, regression evidence and exact
-remaining input limitation. See `../projects-and-sessions-brief.md`.
+The implementation follows this spec without a new product decision. Product
+and harness strict review found no residual correctness finding. Actual native
+folder input subsequently closed PJ1/PJ2/PJ5/PJ6; all 49 native variants and the
+combined check passed. See `../projects-and-sessions-brief.md`, "Native input
+follow-up", for exact evidence and preserved earlier verification gaps.

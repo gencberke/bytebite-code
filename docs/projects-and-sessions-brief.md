@@ -1,6 +1,6 @@
 # Projects and Sessions implementation brief
 
-Status: agreed after strict review under the owner's conditional overnight authorization (2026-11-13). Implementation candidate delivered from accepted 1b; package acceptance remains blocked on native folder-picker input.
+Status: agreed after strict review under the owner's conditional overnight authorization (2026-11-13). Implemented and accepted after actual native folder-picker follow-up and final combined checks (2026-11-13).
 Scope: roadmap Group 2; `specs/projects-and-sessions.md` is agreed. The owner's
 conditional overnight authorization permits this brief to become agreed after a
 faithful strict review; that review found no scope or decision blocker. Implementation starts only after 1b is accepted; use its
@@ -257,3 +257,26 @@ combined check with that input available. Do not turn the existing partial
 results into passes or repeat blocked capture loops. Older physical UI debt
 remains separate. Groups 3–8 have no agreed specs or satisfied prerequisites; no
 later package, Claude/packaging investigation, push, tag or PR was started.
+
+### Native input follow-up (2026-11-13)
+
+Computer Use successfully controlled the actual NSOpenPanel on the unchanged
+`f791bc3` candidate. All eight Project-suite variants passed in
+`artifacts/native/2026-11-13T07-27-50.188Z/`. PJ1/PJ2/PJ5/PJ6 include respectively
+three/two/one/two actual folder selections. Each applied acknowledgement was
+written only after the accessibility tree showed the intended Project and
+resolved workspace; the harness independently verified persisted state and
+archived each request/response. No owner manual input, OS permission changes,
+product/test changes or live model calls were needed. Earlier failed/unverified
+records above remain historical evidence, not the current folder-input result.
+
+Final acceptance: `SPHYRNA_MANUAL_PICKER=1 pnpm check` passed with exit 0 at
+`artifacts/check/2026-11-13T07-33-01.722Z/`. All 49 native variants passed at
+`artifacts/native/2026-11-13T07-33-47.995Z/`: 41 existing A/C/H/N/T variants,
+PJ1–PJ6 and both migration variants. All eight actual picker selections were
+repeated in this combined run; no Group 2 acceptance case remains unverified.
+Host SHA-256: `e6be2de4d1fdc8807fc8e2089535315c8eb7ec8a1d9c1aee502743c729b6a613`.
+The spec is now implemented. Prior strict-reviewed product/test sources are
+unchanged; this follow-up changes only documentation. Historical blocked results
+remain above for provenance. Older physical hover/keyboard debt is not closed
+by these folder-selection checks. No new owner decision or later package.

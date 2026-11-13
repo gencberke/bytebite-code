@@ -18,7 +18,6 @@ UI work that is agreed or noticed but not done yet. Remove an entry in the same 
 | Session search: wiring | The palette is built on sample results; searching, ranking and snippets are the engine's (O19). Find within the open session is not designed. | `SessionSearchPalette`, `session-search-view.ts`. |
 | Status bar: keep awake and resource figures | The bar is built (orca-screens.md, Status bar). Keeping the computer awake needs a shell or engine capability that is not in the inventory; the resource figures need the engine. | `KeepAwakeMenu`, `ResourceUsageIndicator`. |
 | Sidebar width persistence and window drag | The width resets on reload; titlebars have `data-tauri-drag-region`, but native window dragging remains unverified. | `AppShell`, `PanelResizeHandle`. |
-| Project view and target picker: final acceptance | Group 2 candidate wires Project/Session operations, recent folders and native folder choice; PJ1/PJ2/PJ5/PJ6 remain unverified at actual native folder input; results and visual evidence are tracked in the package brief. | `../projects-and-sessions-brief.md`; no Activity view, fork, archive or worktrees. |
 | Changes panel: line comments | Comments on diff lines sent to the agent wait on the C2 spec. | orca-screens.md, Diff view, "Line comments". |
 | Changes panel: revert wording and effects | The dialog copy states what C3 says; what exactly is restored waits on the C3 spec. | `RevertDialog`. |
 | Changes panel: very large diffs | Large files load on request, but a long diff is not virtualized. | `ChangedFileSection`. |
@@ -31,3 +30,7 @@ UI work that is agreed or noticed but not done yet. Remove an entry in the same 
 | `/` menu: Sphyrna's own commands | The owner agreed on the menu; which commands Sphyrna offers is not chosen. The samples reuse Plan, Model and Fork. | `composer-samples.ts`, `slashMenu`. |
 | Transparency with the native material | The switches and the shell's see-through surfaces exist; native macOS material integration and contrast verification remain open. The app-shell fixtures stand a blurred backdrop (`fixtures/assets/desktop-backdrop.svg`) in for it. | `AppShell` `translucentSidebar`, `translucentConversation`. |
 | Color themes: accent choice and the app setting | Warm and Cool exist as token overrides; only the gallery sets `data-palette` today. Choosing an accent is later (answer 18). | `main.css`, Color themes. |
+
+Group 2 Project view/target-picker acceptance is complete, including actual native
+folder selection; evidence is in `../projects-and-sessions-brief.md`. Older
+physical hover/keyboard requirements remain open.

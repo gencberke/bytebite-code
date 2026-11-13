@@ -359,10 +359,10 @@ selection is pending and that no provider work begins; the original bridge and
 queued call are restored/released in finally. Ordinary PJ operations still use
 the actual visible controls.
 
-Group 2 remains a candidate: actual Computer Use selection of the staged app
-failed with ScreenCaptureKit `SCStreamErrorDomain -3811` before any applied picker
-acknowledgement. A separate same-byte acceptance-wrapper probe succeeded, but
-does not establish the Group 2 flows. Do not mark PJ1/PJ2/PJ5/PJ6 passed from their
-real-bridge setup alone. Final per-case evidence, headless results, the preserved
-N5 obsolete-expectation failure and bounded visual inspection are recorded in
-`projects-and-sessions-brief.md`. Existing physical hover/keyboard debt stays open.
+Group 2's initial Computer Use attempt failed with ScreenCaptureKit -3811. The
+2026-11-13 follow-up successfully performed all actual folder selections, and
+`SPHYRNA_MANUAL_PICKER=1 pnpm check` passed all 49 native variants. Evidence and
+the historical unverified runs remain in `projects-and-sessions-brief.md`.
+Default runs without actual picker input still honestly report the applicable
+cases unverified; previous successful evidence is not substituted into a run.
+Existing physical hover/keyboard debt stays open.

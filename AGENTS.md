@@ -7,9 +7,9 @@ This file is the entry point for every agent, in every harness and with every mo
 ## Current state
 
 - **Docs:** product, glossary, architecture, decisions, roadmap, triaged T3 Code inventory, design style guide.
-- **UI:** the composite/fixture library plus a native Tauri screen with Project grouping, Session operations, reusable Project/folder targets, streamed work and live approvals. Group 2 is a reviewed candidate with native picker acceptance still open; broader surfaces remain fixtures.
+- **UI:** the composite/fixture library plus a native Tauri screen with Project grouping, Session operations, reusable Project/folder targets, streamed work and live approvals. Group 2 is accepted with actual native picker evidence; broader surfaces remain fixtures.
 - **Engine:** a Tokio engine with single-owner SQLite schema v4 Project/Session/runtime rows, atomic legacy migration, indexed multi-Session state and fragment updates. Accepted Codex continuation uses durable native references, a fresh runtime per Turn and application-owned recovery; Claude remains later work.
-- **Active package:** Group 2 is checkpointed with acceptance blocked on real folder-picker input; see `docs/projects-and-sessions-brief.md`. Packages 1a and 1b are accepted. `docs/status.md` records the handoff. Full physical hover/keyboard verification remains open; Claude and packaging investigations have not been started.
+- **Active package:** Group 2 is implemented and accepted; see `docs/projects-and-sessions-brief.md`. Packages 1a and 1b are also accepted. `docs/status.md` records the handoff. Full physical hover/keyboard verification remains open; Claude and packaging investigations have not been started.
 
 `docs/status.md` has the current focus of each track. Read it before starting.
 

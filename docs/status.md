@@ -8,16 +8,16 @@ Every session updates its track's row and adds a handoff entry before it ends. K
 
 | Track | Paths it owns | Now | Next | Open questions for the owner |
 | --- | --- | --- | --- | --- |
-| Engine | `crates/`, `apps/desktop/src-tauri/`, `docs/specs/` for engine domains, `docs/architecture.md` | 1a and 1b accepted. Group 2 implementation and harness strict-reviewed; native folder-picker acceptance remains blocked. Evidence: the three package briefs. | Complete PJ1/PJ2/PJ5/PJ6 with real folder-picker input before Group 2 acceptance. | No new product decision; native input is unavailable. |
-| UI | `apps/desktop/src/` except generated contract types, `docs/design/`, `docs/reference/orca-screens.md` | Group 2 Project sidebar/targets and Session operations wired; native picker acceptance pending. Prior palette correction accepted; older physical hover/Tab/context-menu acceptance remains unverified. | Establish a usable real native input surface, then finish the retained hover/focus debt; broader U2 remains separate. | Owner visual inspection; existing `/` commands and Keep awake decisions remain later. |
+| Engine | `crates/`, `apps/desktop/src-tauri/`, `docs/specs/` for engine domains, `docs/architecture.md` | 1a and 1b accepted. Group 2 accepted after strict review, actual folder input and all 49 native variants passed. Evidence: the three package briefs. | Await the next agreed package and its prerequisites. | None for Group 2. |
+| UI | `apps/desktop/src/` except generated contract types, `docs/design/`, `docs/reference/orca-screens.md` | Group 2 Project sidebar/targets and Session operations accepted with actual native picker evidence. Prior palette correction accepted; older physical hover/Tab/context-menu acceptance remains unverified. | Finish the retained hover/focus debt through the now-working native input surface; broader U2 remains separate. | Owner visual inspection; existing `/` commands and Keep awake decisions remain later. |
 
 Shared docs, edited by one session at a time: `AGENTS.md`, `docs/roadmap.md`, `docs/decisions.md`, `docs/glossary.md`, `docs/product.md`, `docs/status.md`, `docs/working-agreement.md`, `docs/testing.md`, `docs/walking-skeleton-brief.md`, `docs/first-codex-brief.md`, `docs/durable-history-brief.md`, `docs/ui-focus-brief.md`, `docs/independent-review-2026-11-12.md`, `docs/session-foundation-brief.md`, `docs/session-continuation-brief.md`, `docs/projects-and-sessions-brief.md`, `docs/m1-investigations.md`, `docs/workflows/`, `docs/reference/t3code-inventory.md`.
 
 ## Active package and coordination
 
-- **Package:** Group 2 Projects and Sessions candidate checkpoint, from accepted 1b `7143eda`; acceptance blocked, not marked implemented. Product and harness strict review found no residual issue. See `projects-and-sessions-brief.md`.
+- **Package:** Group 2 complete and accepted; actual folder-picker follow-up and final combined check passed. See `projects-and-sessions-brief.md`. No next package started.
 - **Ownership exception:** this implementation chat owns `crates/`, `apps/desktop/src-tauri/`, `apps/desktop/src/screens/`, `apps/desktop/src/generated/`, `tests/`, `scripts/`, the existing `session-list/` and `new-session/` composites and necessary Session titlebar, plus the brief's documentation. No competing writer. Implementation workers have finished; ownership is released after this checkpoint. During implementation, one worker owned contracts/engine/headless tests and generated contracts; one owned screen/mappings/composites; one owned native acceptance/runner and genuine fixture provenance. The main agent owned shared docs, combined/native checks and final review integration. Only the main agent runs native/model checks. Local reviewed commits authorized; no push/tag/PR. The owner authorized overnight progression after strict review and conditional agreement of the faithful Group 2 brief. New product decisions block the affected package. No Claude/packaging investigations. Purposeful gpt-6-luna / medium verification is authorized; Group 2 has no required live calls.
-- **Repository note:** local implementation checkpoints are on `codex/durable-history`; 1a `3af77e6`, 1b `7143eda`, followed by the Group 2 candidate. No push, tag or PR.
+- **Repository note:** local implementation checkpoints are on `codex/durable-history`; 1a `3af77e6`, 1b `7143eda`, Group 2 code `f791bc3`, followed by its acceptance documentation. No push, tag or PR.
 - **Review boundary:** the UI correction is accepted, but full F1–F6 physical-input acceptance and owner visual inspection are open. Codex resume/subsequent messages are accepted; Claude remains outside the delivered provider scope.
 - **Planning:** `roadmap.md`, "Readiness to M1", lists each remaining package with its spec, brief and what must precede it. Groups 3 to 8 lack agreed specs or prerequisites. Stop here; the excluded Claude/packaging investigations were not started.
 
@@ -29,6 +29,11 @@ Shared docs, edited by one session at a time: `AGENTS.md`, `docs/roadmap.md`, `d
 ## Handoffs
 
 Newest first. Remove entries older than the last ten.
+
+- **2026-11-13, acceptance (Group 2 complete).**
+  - Computer Use worked; PJ1/PJ2/PJ5/PJ6 now passed with actual NSOpenPanel selections. Focused eight-case suite and final combined 49-case run passed; spec marked implemented.
+  - Product/test code unchanged; only acceptance documentation updated. Exact evidence and host hash: `projects-and-sessions-brief.md`, "Native input follow-up". No owner manual input, new decision, live model call or OS permission change.
+  - No subsequent package, push, tag or PR. Older physical hover/keyboard debt remains separate.
 
 - **2026-11-13, implementation (Group 2 candidate; acceptance blocked).**
   - Schema v4 Projects, durable Session organization/unread, grouped sidebar, target picker, menus and shortcuts are wired. Product and harness strict re-review found no residual correctness issue; no new product decision.
@@ -69,8 +74,3 @@ Newest first. Remove entries older than the last ten.
 - **2026-11-12, coordination (durable history accepted).**
   - Inspected all 283 final source hashes, transaction/ownership/recovery paths and native/live evidence. Reproduced H-R1 in the actual app, then accepted its terminal-work correction after red/green native restart review. Final check and 26 A/C/H variants passed; H6 used two total Luna/medium Turns.
   - Checkpoint next, then a separately scoped UI hover/focus reserve package if suitable. Resume/subsequent messages remain unassigned; review details are linked in `durable-history-brief.md`.
-
-- **2026-11-12, implementation (durable history delivered).**
-  - Single-owner SQLite, explicit Item completion, transactional command/receipt/effect boundary and truthful Quit/crash recovery are implemented. H1–H5, prior A/C regressions and combined checks passed; one actual H6 `gpt-6-luna` / `medium` Turn passed on the same binary with no replay.
-  - Source/build/store identities, rollback/crash/process evidence and limits are in `durable-history-brief.md`; separate 281-file baseline and delivery are under `artifacts/review/durable-history/`. Earlier evidence preserved; no OS permission changes.
-  - Sources frozen and ownership released for coordination review. No stage/commit/push/PR, new agent/chat or next package. Full step 5 remains partial.
