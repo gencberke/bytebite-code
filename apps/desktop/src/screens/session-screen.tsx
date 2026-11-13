@@ -1,42 +1,53 @@
 import { useEffect, useRef, useState } from 'react'
 import { AppShell } from '@/components/app-shell/app-shell'
+import { QuitMenuItem } from '@/components/app-shell/quit-menu-item'
 import { Composer } from '@/components/composer/composer'
-import { Ellipsis } from 'lucide-react'
-import { SessionSidebar } from './session-sidebar'
-import { SessionDropdownMenuItems, type SessionMenuActions } from '@/components/session-list/session-menu'
-import { DeleteSessionDialog } from '@/components/session-list/delete-session-dialog'
-import { ProjectPicker } from '@/components/new-session/project-picker'
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-  DropdownMenuItem,
-  DropdownMenuSeparator
-} from '@/components/ui/dropdown-menu'
-import { SessionItem } from './session-item'
+  cannotContinue,
+  composerBlockText,
+  composerReadOnly,
+  type ComposerBlock
+} from '@/components/composer/composer-availability'
+import { sessionOptionsFixedReason } from '@/components/composer/composer-view'
+import { ModelOptionsPicker } from '@/components/composer/model-options-picker'
 import { LaunchConnection } from '@/components/new-session/launch-connection'
 import { NewSessionLaunch } from '@/components/new-session/new-session-launch'
-import { ModelOptionsPicker } from '@/components/composer/model-options-picker'
-import { ProviderMark } from '@/components/session-list/provider-mark'
-import { AwaitingRequestRow } from '@/components/session-requests/awaiting-request-row'
-import { TurnActivityLine } from '@/components/session-timeline/turn-activity-line'
-import { partitionTurnItems, SessionTurnWork } from './session-turn-content'
-import { providerSetup } from './setup-mapping'
+import { ProjectPicker } from '@/components/new-session/project-picker'
+import { ProviderInstancePicker } from '@/components/new-session/provider-instance-picker'
+import { DeleteSessionDialog } from '@/components/session-list/delete-session-dialog'
+import { SessionDropdownMenuItems, type SessionMenuActions } from '@/components/session-list/session-menu'
 import { ApprovalCard } from '@/components/session-requests/approval-card'
+import { AwaitingRequestRow } from '@/components/session-requests/awaiting-request-row'
 import { RequestReceipt } from '@/components/session-requests/request-receipt'
-import { approvalView, requestReceipt } from './request-mapping'
-import { PlainNotice, TonedNotice } from '@/components/session-timeline/notice-row'
 import { SessionTurn } from '@/components/session-timeline/session-turn'
+import {
+  ActionErrorNotice,
+  RuntimeRecoveryNotice,
+  StorageErrorNotice,
+  TurnOutcomeNotice,
+  UntestedVersionNotice
+} from '@/components/session-timeline/state-notices'
+import { TurnActivityLine } from '@/components/session-timeline/turn-activity-line'
 import { UserMessage } from '@/components/session-timeline/user-message'
+import { SessionActions } from '@/components/session-view/session-actions'
 import { SessionView } from '@/components/session-view/session-view'
 import { StatusBar } from '@/components/status-bar/status-bar'
-import { Button } from '@/components/ui/button'
+import { WorkingSessionsCount } from '@/components/status-bar/working-sessions-count'
+import { DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import type { Command, Project, SessionDetail, SessionSummary, Snapshot } from '@/generated/contracts'
 import { useShortcuts } from '@/lib/use-shortcuts'
 import { composerTurn } from './composer-mapping'
 import { connectEngine, dispatch, quitApp, chooseWorkspace } from './engine-connection'
-import { orderedProjects, orderedSessions, projectView, recentFolders } from './session-list-mapping'
+import { approvalView, awaitingTitle, requestReceipt } from './request-mapping'
+import { SessionItem } from './session-item'
+import { SessionSidebar } from './session-sidebar'
+import { modelLabeller, orderedProjects, orderedSessions, projectView, recentFolders } from './session-list-mapping'
+import { partitionTurnItems, SessionTurnWork } from './session-turn-content'
+import { providerSetup } from './setup-mapping'
 import { turnBar, userMessage } from './timeline-mapping'
+
+/** The only provider instance today; the launch picker shows it as the choice it is. */
+const codexInstance = { id: 'default', provider: { name: 'Codex', mark: 'codex' as const } }
 
 export function SessionScreen() {
   const [snapshot, setSnapshot] = useState<Snapshot>()
@@ -60,7 +71,8 @@ export function SessionScreen() {
   const knownProjects = useRef(new Set<string>())
   const connection = useRef<ReturnType<typeof connectEngine>>(null)
   const [error, setError] = useState<string>()
-  const [draft, setDraft] = useState('')
+  // One draft per Session, and one for the new-session view.
+  const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [sending, setSending] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [workspaceDraft, setWorkspaceDraft] = useState({ value: '', checked: true })
@@ -84,6 +96,9 @@ export function SessionScreen() {
   }, [snapshot, draftProjectId])
   const [now, setNow] = useState(Date.now)
   const submitting = useRef(false)
+  const draftKey = selected ?? ''
+  const draft = drafts[draftKey] ?? ''
+  const setDraft = (value: string) => setDrafts((current) => ({ ...current, [draftKey]: value }))
   const session = detail?.session
   const turn = session?.turns.at(-1)
   const active = turn?.status === 'working' || turn?.status === 'stopping'
@@ -198,9 +213,8 @@ export function SessionScreen() {
       selectionPendingRef.current ||
       configurePendingRef.current ||
       selectedRef.current !== selected ||
-      unavailable ||
+      block ||
       submitting.current ||
-      active ||
       !snapshot ||
       !draft.trim()
     )
@@ -208,16 +222,19 @@ export function SessionScreen() {
     submitting.current = true
     setSending(true)
     setError(undefined)
+    const key = draftKey
+    const text = draft
     try {
       const receipt = await dispatch(
         selected
-          ? { kind: 'sendMessage', commandId: crypto.randomUUID(), sessionId: selected, text: draft }
-          : { kind: 'startSession', commandId: crypto.randomUUID(), text: draft }
+          ? { kind: 'sendMessage', commandId: crypto.randomUUID(), sessionId: selected, text }
+          : { kind: 'startSession', commandId: crypto.randomUUID(), text }
       )
       if (!receipt.accepted) setError(receipt.error ?? 'Message was rejected')
       else {
-        setDraft('')
-        void select(receipt.sessionId ?? undefined)
+        setDrafts((current) => ({ ...current, [key]: current[key] === text ? '' : (current[key] ?? '') }))
+        // Only a new Session is selected; a follow-up stays where the user is now.
+        if (!selected && receipt.sessionId) void select(receipt.sessionId)
       }
     } catch (error) {
       setError(String(error))
@@ -363,31 +380,34 @@ export function SessionScreen() {
   const continuationReason = selected
     ? snapshot?.sessions.find((row) => row.id === selected)?.continuationUnavailableReason
     : undefined
-  const unavailable = !snapshot
-    ? 'Connecting to the engine…'
+  const provider = setup?.provider ?? 'Codex'
+  const block: ComposerBlock | undefined = !snapshot
+    ? { kind: 'connecting' }
     : storageError
-      ? 'History is unavailable'
+      ? { kind: 'history-unavailable' }
       : recoveryError
-        ? recoveryError
+        ? { kind: 'engine', reason: recoveryError, continuable: true }
         : selectionPending
-          ? 'Switching session…'
+          ? { kind: 'switching' }
           : configurePending
-            ? 'Updating workspace…'
+            ? { kind: 'updating-target' }
             : sending
-              ? 'Sending…'
+              ? { kind: 'sending' }
               : versionBlocked
-                ? 'Acknowledge the untested Codex version before sending'
+                ? { kind: 'version-unacknowledged', provider }
                 : selected && !session
-                  ? 'Loading Session…'
+                  ? { kind: 'loading-session' }
                   : selected && continuationReason
-                    ? continuationReason
+                    ? { kind: 'engine', reason: continuationReason, continuable: false }
                     : active
-                      ? 'Wait for this Turn to finish, or stop it'
-                      : !selected && setup && (!setup.selection || setup.checking || setup.error)
-                        ? 'Complete provider setup before sending'
-                        : !selected && setup && !workspaceDraft.checked
-                          ? 'Check Codex for the selected workspace before sending'
-                          : undefined
+                      ? { kind: 'turn-working' }
+                      : !selected && setup && !workspace
+                        ? { kind: 'no-target' }
+                        : !selected && setup && (!setup.selection || setup.checking || setup.error)
+                          ? { kind: 'setup-incomplete', provider }
+                          : !selected && setup && !workspaceDraft.checked
+                            ? { kind: 'target-unchecked', provider }
+                            : undefined
 
   const selection = selected ? turn?.modelSelection : setup?.selection
   const selectedModel = setup?.availability?.models.find((model) => model.id === selection?.model)
@@ -396,86 +416,68 @@ export function SessionScreen() {
     label: model.label,
     effortLevels: model.efforts.map((id) => ({ id, label: id.charAt(0).toUpperCase() + id.slice(1) }))
   }))
+  const modelLabel = modelLabeller(setup)
   const notices = (
     <>
-      {storageError ? (
-        <div data-slot="storage-error">
-          <TonedNotice
-            notice={{
-              tone: 'error',
-              title: 'History unavailable',
-              body: `${storageError} · ${snapshot?.storage?.path}`
-            }}
-          />
-        </div>
-      ) : null}
-      {recoveryError ? (
-        <div data-slot="runtime-recovery-error">
-          <TonedNotice notice={{ tone: 'error', title: 'Runtime recovery', body: recoveryError }} />
-        </div>
-      ) : null}
+      {storageError ? <StorageErrorNotice error={storageError} path={snapshot?.storage?.path} /> : null}
+      {recoveryError ? <RuntimeRecoveryNotice error={recoveryError} /> : null}
       {versionWarning ? (
-        <div data-slot="version-warning" className="flex flex-col gap-2">
-          <PlainNotice>
-            Codex {versionWarning} has not been tested with this app. Compatibility is unverified.
-          </PlainNotice>
-          {versionBlocked ? (
-            <Button variant="outline" onClick={() => void acknowledgeVersion()}>
-              Use this version for this app run
-            </Button>
-          ) : (
-            <PlainNotice>Acknowledged for this app run.</PlainNotice>
-          )}
-        </div>
+        <UntestedVersionNotice
+          provider={provider}
+          version={versionWarning.replace(/^[^\d]*/, '')}
+          acknowledged={!versionBlocked}
+          onAcknowledge={() => void acknowledgeVersion()}
+        />
       ) : null}
     </>
   )
   const composer = (
-    <div className="flex flex-col gap-2">
-      {selected && continuationReason ? (
-        <Button
-          variant="ghost"
-          onClick={() => {
-            void openDraft()
-          }}
-        >
-          New session
-        </Button>
-      ) : null}
-      <Composer
-        draft={draft}
-        onDraftChange={setDraft}
-        turn={composerTurn(storageError ? undefined : turn)}
-        sendMode="send"
-        disabledReason={unavailable}
-        readOnly={unavailable !== undefined}
-        placeholderText={unavailable ?? (selected ? 'Send a message' : 'Send a first message')}
-        trailingControls={
-          selection ? (
-            <ModelOptionsPicker
-              provider={{ name: 'Codex', mark: 'codex' }}
-              models={models}
-              modelId={selection.model}
-              effort={
-                selection.effort
-                  ? { valueId: selection.effort, defaultId: selectedModel?.defaultEffort ?? selection.effort }
-                  : undefined
-              }
-              options={[]}
-              disabledReason={selected ? 'Model and options are fixed for this Session.' : undefined}
-              onModelChange={(model) => configure(model)}
-              onEffortChange={(effort) => void configure(setup?.selection?.model, effort)}
-              onFastChange={() => {}}
-              onOptionChange={() => {}}
-            />
-          ) : undefined
-        }
-        onSend={() => void send()}
-        onStop={() => void stop()}
-        autoFocus
-      />
-    </div>
+    <Composer
+      draft={draft}
+      onDraftChange={setDraft}
+      turn={composerTurn(storageError ? undefined : turn)}
+      sendMode="send"
+      disabledReason={block ? composerBlockText(block) : undefined}
+      readOnly={composerReadOnly(block)}
+      onStartNewSession={
+        cannotContinue(block)
+          ? () => {
+              void openDraft()
+            }
+          : undefined
+      }
+      trailingControls={
+        selection ? (
+          <ModelOptionsPicker
+            provider={codexInstance.provider}
+            models={models}
+            modelId={selection.model}
+            effort={
+              selection.effort
+                ? { valueId: selection.effort, defaultId: selectedModel?.defaultEffort ?? selection.effort }
+                : undefined
+            }
+            options={[]}
+            disabledReason={selected ? sessionOptionsFixedReason : undefined}
+            onModelChange={(model) => configure(model)}
+            onEffortChange={(effort) => void configure(setup?.selection?.model, effort)}
+            onFastChange={() => {}}
+            onOptionChange={() => {}}
+          />
+        ) : undefined
+      }
+      onSend={() => void send()}
+      onStop={() => void stop()}
+      autoFocus
+    />
   )
+  const location = currentProject
+    ? { kind: 'project' as const, project: projectView(currentProject, allProjects) }
+    : { kind: 'folder' as const, path: workspace }
+  const working = allSessions.filter(
+    (row) => row.latestTurnStatus === 'working' || row.latestTurnStatus === 'stopping'
+  ).length
+  const quit = () => void quitApp().catch((error: unknown) => setError(String(error)))
 
   return (
     <AppShell
@@ -497,17 +499,13 @@ export function SessionScreen() {
           }}
           sessionActions={sessionActions}
           onCommand={action}
+          modelLabel={modelLabel}
         />
       }
       titlebarActions={
-        <>
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" className="size-7 text-muted-foreground" aria-label="More actions">
-                <Ellipsis />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-48">
+        <SessionActions
+          moreMenu={
+            <>
               {selectedSummary ? (
                 <>
                   <SessionDropdownMenuItems
@@ -517,26 +515,12 @@ export function SessionScreen() {
                   <DropdownMenuSeparator />
                 </>
               ) : null}
-              <DropdownMenuItem onSelect={() => void quitApp().catch((error: unknown) => setError(String(error)))}>
-                Quit Sphyrna
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </>
-      }
-      statusBar={
-        <StatusBar
-          trailing={
-            <span>
-              {
-                allSessions.filter((row) => row.latestTurnStatus === 'working' || row.latestTurnStatus === 'stopping')
-                  .length
-              }{' '}
-              working
-            </span>
+              <QuitMenuItem onQuit={quit} />
+            </>
           }
         />
       }
+      statusBar={<StatusBar trailing={<WorkingSessionsCount count={working} />} />}
     >
       <>
         <DeleteSessionDialog
@@ -552,21 +536,13 @@ export function SessionScreen() {
         <span data-engine-ready={snapshot ? 'true' : 'false'} />
         {!selected && setup && !storageError ? (
           <NewSessionLaunch
-            location={
-              currentProject
-                ? { kind: 'project', project: projectView(currentProject) }
-                : { kind: 'folder', path: workspace || 'Choose a folder' }
-            }
+            location={location}
             gitKnown={false}
             controls={
               <>
                 <ProjectPicker
-                  projects={allProjects.map(projectView)}
-                  location={
-                    currentProject
-                      ? { kind: 'project', project: projectView(currentProject) }
-                      : { kind: 'folder', path: workspace || 'Choose a folder' }
-                  }
+                  projects={allProjects.map((project) => projectView(project, allProjects))}
+                  location={location}
                   onProjectChange={(id) => {
                     const project = allProjects.find((candidate) => candidate.id === id)
                     if (project) void chooseTarget(project.root, id)
@@ -586,10 +562,11 @@ export function SessionScreen() {
                     void addProject()
                   }}
                 />
-                <Button variant="outline" size="sm" disabled aria-label="Provider">
-                  <ProviderMark provider={{ name: 'Codex', mark: 'codex' }} />
-                  Codex
-                </Button>
+                <ProviderInstancePicker
+                  instances={[codexInstance]}
+                  instanceId={codexInstance.id}
+                  onInstanceChange={() => {}}
+                />
               </>
             }
             composer={composer}
@@ -606,9 +583,7 @@ export function SessionScreen() {
                   }}
                   onRefresh={() => void configure()}
                 />
-                {error ? (
-                  <TonedNotice notice={{ tone: 'error', title: 'Could not complete the action', body: error }} />
-                ) : null}
+                {error ? <ActionErrorNotice error={error} /> : null}
               </>
             }
           />
@@ -620,7 +595,9 @@ export function SessionScreen() {
                 {session?.turns.map((turn) => {
                   const active = turn.status === 'working' || turn.status === 'stopping'
                   const items = session.items.filter((item) => item.turnId === turn.id)
-                  const parts = partitionTurnItems(items)
+                  const parts = partitionTurnItems(items, active)
+                  const requests = session.requests.filter((request) => request.turnId === turn.id)
+                  const pending = requests.filter((request) => request.status === 'pending')
                   return (
                     <div
                       key={turn.id}
@@ -629,20 +606,54 @@ export function SessionScreen() {
                       data-turn-status={turn.status}
                     >
                       <SessionTurn
-                        user={session.items
-                          .filter((item) => item.turnId === turn.id && item.kind === 'userMessage')
+                        user={items
+                          .filter((item) => item.kind === 'userMessage')
                           .map((item) => (
                             <div key={item.id} data-item-id={item.id}>
                               <UserMessage message={userMessage(item)} />
                             </div>
                           ))}
-                        bar={turnBar(turn, now)}
+                        bar={turnBar(turn, now, modelLabel)}
                         work={
-                          <SessionTurnWork
-                            groups={parts.work}
-                            source={connection.current!.detailState}
-                            active={active}
-                          />
+                          <>
+                            <SessionTurnWork
+                              groups={parts.work}
+                              source={connection.current!.detailState}
+                              active={active}
+                            />
+                            {pending.map((request) => (
+                              <AwaitingRequestRow key={request.id} kind="approval" title={awaitingTitle(request)} />
+                            ))}
+                            {active && !pending.length ? (
+                              <TurnActivityLine label={turn.status === 'stopping' ? 'Stopping…' : 'Working…'} />
+                            ) : null}
+                          </>
+                        }
+                        kept={
+                          <>
+                            {parts.kept.map((id) => (
+                              <SessionItem key={id} id={id} source={connection.current!.detailState} active={active} />
+                            ))}
+                            {requests
+                              .filter((request) => request.status !== 'pending')
+                              .map((request) => (
+                                <div key={request.id} data-request-id={request.id}>
+                                  <RequestReceipt receipt={requestReceipt(request)} />
+                                </div>
+                              ))}
+                            {active ? null : (
+                              <TurnOutcomeNotice
+                                status={
+                                  turn.status === 'working' || turn.status === 'stopping' ? 'completed' : turn.status
+                                }
+                                error={turn.error ?? undefined}
+                                unsavedContent={items.some(
+                                  (item) =>
+                                    !item.completed && (item.kind === 'assistantMessage' || item.kind === 'reasoning')
+                                )}
+                              />
+                            )}
+                          </>
                         }
                         answer={
                           parts.answer ? (
@@ -654,84 +665,16 @@ export function SessionScreen() {
                             />
                           ) : undefined
                         }
-                        kept={
-                          <>
-                            {parts.kept.map((id) => (
-                              <SessionItem key={id} id={id} source={connection.current!.detailState} active={active} />
-                            ))}
-                            {!active &&
-                            items.some(
-                              (item) =>
-                                item.work &&
-                                ['unconfirmed', 'running', 'failed', 'declined', 'interrupted'].includes(
-                                  item.work.status
-                                )
-                            ) ? (
-                              <PlainNotice>
-                                Some work failed, was interrupted or has an unconfirmed outcome. Expand this Turn to
-                                inspect its outcomes.
-                              </PlainNotice>
-                            ) : null}
-                            {session.requests
-                              .filter((request) => request.turnId === turn.id && request.status === 'pending')
-                              .map((request) => (
-                                <AwaitingRequestRow
-                                  key={request.id}
-                                  kind="approval"
-                                  title={approvalView(request).title}
-                                />
-                              ))}
-                            {active &&
-                            !session.requests.some(
-                              (request) => request.turnId === turn.id && request.status === 'pending'
-                            ) ? (
-                              <TurnActivityLine label={turn.status === 'stopping' ? 'Stopping…' : 'Working…'} />
-                            ) : null}
-
-                            {session.requests
-                              .filter((request) => request.turnId === turn.id && request.status !== 'pending')
-                              .map((request) => (
-                                <div key={request.id} data-request-id={request.id}>
-                                  <RequestReceipt receipt={requestReceipt(request)} />
-                                </div>
-                              ))}
-                            {!active &&
-                            session.items.some(
-                              (item) =>
-                                item.turnId === turn.id &&
-                                !item.completed &&
-                                (item.kind === 'assistantMessage' || item.kind === 'reasoning')
-                            ) ? (
-                              <PlainNotice>Unfinished message content was not saved.</PlainNotice>
-                            ) : null}
-                            {turn.error ? (
-                              <TonedNotice
-                                notice={{
-                                  tone: 'error',
-                                  title: turn.status === 'interrupted' ? 'Turn interrupted' : 'Turn failed',
-                                  body: turn.error
-                                }}
-                              />
-                            ) : turn.status === 'interrupted' ? (
-                              <PlainNotice>
-                                Interrupted. Completed messages are saved; unfinished content is not saved.
-                              </PlainNotice>
-                            ) : null}
-                          </>
-                        }
                       />
                     </div>
                   )
                 })}
-                {error ? (
-                  <TonedNotice notice={{ tone: 'error', title: 'Could not complete the action', body: error }} />
-                ) : null}
+                {error ? <ActionErrorNotice error={error} /> : null}
               </>
             }
             dock={
-              !storageError && session?.requests.some((request) => request.status === 'pending') ? (
-                <div className="flex max-h-96 flex-col gap-2 overflow-y-auto">
-                  {session.requests
+              !storageError && session?.requests.some((request) => request.status === 'pending')
+                ? session.requests
                     .filter((request) => request.status === 'pending')
                     .map((request) => (
                       <div
@@ -744,17 +687,9 @@ export function SessionScreen() {
                           submittingOptionId={request.selectedOption ?? undefined}
                           onChoose={(optionId) => void answer(request.id, optionId)}
                         />
-                        {request.selectedOption ? (
-                          <PlainNotice>
-                            {request.responseSubmitted
-                              ? 'Response submitted; waiting for provider resolution.'
-                              : 'Submitting response…'}
-                          </PlainNotice>
-                        ) : null}
                       </div>
-                    ))}
-                </div>
-              ) : undefined
+                    ))
+                : undefined
             }
             composer={composer}
           />

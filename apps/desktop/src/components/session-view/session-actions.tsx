@@ -7,8 +7,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import type { ShortcutId } from '@/lib/shortcuts'
 
 type SessionActionsProps = {
-  changesOpen: boolean
-  onChangesOpenChange: (open: boolean) => void
+  changesOpen?: boolean
+  /** Absent while the changes panel is not available. */
+  onChangesOpenChange?: (open: boolean) => void
   /** Absent when the provider instance cannot fork. */
   onFork?: () => void
   /** The items of the "More" menu. The sidebar row's context menu repeats them. */
@@ -27,9 +28,11 @@ export function SessionActions({ changesOpen, onChangesOpenChange, onFork, moreM
           <GitFork />
         </TitlebarButton>
       ) : null}
-      <TitlebarButton label={changesOpen ? 'Hide changes' : 'Show changes'} pressed={changesOpen} shortcut="toggle-changes" onClick={() => onChangesOpenChange(!changesOpen)}>
-        <PanelRight />
-      </TitlebarButton>
+      {onChangesOpenChange ? (
+        <TitlebarButton label={changesOpen ? 'Hide changes' : 'Show changes'} pressed={changesOpen} shortcut="toggle-changes" onClick={() => onChangesOpenChange(!changesOpen)}>
+          <PanelRight />
+        </TitlebarButton>
+      ) : null}
       {moreMenu ? (
         <DropdownMenu modal={false}>
           <Tooltip>

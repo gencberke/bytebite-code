@@ -32,13 +32,12 @@ export const activityByLastActivity = defineFixture({
   )
 })
 
-function GroupControlsFixture() {
-  const [expanded, setExpanded] = useState(true)
+function GroupControlsFixture({ initiallyExpanded = true }: { initiallyExpanded?: boolean }) {
+  const [expanded, setExpanded] = useState(initiallyExpanded)
   return (
     <SidebarFrame>
       <ProjectGroup
         project={projects.sphyrna}
-        count={2}
         expanded={expanded}
         onToggle={() => setExpanded(!expanded)}
         onNewSession={() => {}}
@@ -58,3 +57,4 @@ function GroupControlsFixture() {
   )
 }
 export const projectGroupControls = defineFixture({ render: () => <GroupControlsFixture /> })
+export const projectGroupFolded = defineFixture({ render: () => <GroupControlsFixture initiallyExpanded={false} /> })

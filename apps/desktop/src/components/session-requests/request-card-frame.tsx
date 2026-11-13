@@ -19,12 +19,28 @@ type RequestCardFrameProps = {
  * (STYLEGUIDE, Components). It takes focus when it appears so Esc cancels right away;
  * focus lands on the card, not on an option, so Enter cannot approve by accident.
  */
-export function RequestCardFrame({ label, icon, title, onCancel, onKeyDown, busy, className, children }: RequestCardFrameProps) {
+export function RequestCardFrame({
+  label,
+  icon,
+  title,
+  onCancel,
+  onKeyDown,
+  busy,
+  className,
+  children
+}: RequestCardFrameProps) {
   const ref = useRef<HTMLElement>(null)
 
   useEffect(() => {
     ref.current?.focus({ preventScroll: true })
   }, [])
+
+  // The chosen option is disabled while the answer is sent; keep focus on the card, not the page.
+  useEffect(() => {
+    const active = document.activeElement
+    const lost = !ref.current?.contains(active) || (active instanceof HTMLButtonElement && active.disabled)
+    if (busy && lost) ref.current?.focus({ preventScroll: true })
+  }, [busy])
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === 'Escape' && onCancel && !busy) {
@@ -50,10 +66,19 @@ export function RequestCardFrame({ label, icon, title, onCancel, onKeyDown, busy
       )}
     >
       <header className="flex items-start gap-2 px-4 pt-3">
-        {icon && <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center text-muted-foreground">{icon}</span>}
+        {icon && (
+          <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center text-muted-foreground">{icon}</span>
+        )}
         <h3 className="line-clamp-2 min-w-0 flex-1 text-sm font-semibold">{title}</h3>
         {onCancel && (
-          <Button variant="ghost" size="icon-xs" aria-label="Cancel request" onClick={onCancel} disabled={busy} className="-mt-0.5 -mr-1.5 text-muted-foreground">
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label="Cancel request"
+            onClick={onCancel}
+            disabled={busy}
+            className="-mt-0.5 -mr-1.5 text-muted-foreground"
+          >
             <X />
           </Button>
         )}

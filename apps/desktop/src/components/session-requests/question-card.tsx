@@ -27,7 +27,14 @@ function isAnswered(answer: QuestionAnswer): boolean {
 }
 
 /** A question (or several) the agent asks. Digits pick options, Enter moves on, Esc cancels. */
-export function QuestionCard({ questions, submitting, onSubmit, onCancel, initialStep = 0, initialAnswers }: QuestionCardProps) {
+export function QuestionCard({
+  questions,
+  submitting,
+  onSubmit,
+  onCancel,
+  initialStep = 0,
+  initialAnswers
+}: QuestionCardProps) {
   const [step, setStep] = useState(initialStep)
   const [answers, setAnswers] = useState<QuestionAnswer[]>(
     () => initialAnswers ?? questions.map((question) => emptyAnswer(question.id))
@@ -154,14 +161,21 @@ export function QuestionCard({ questions, submitting, onSubmit, onCancel, initia
         <li className="flex items-center gap-3 px-4 py-2">
           {question.allowFreeText ? (
             <>
-              <span aria-hidden="true" className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+              <span
+                aria-hidden="true"
+                className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
+              >
                 <Pencil className="size-3.5" />
               </span>
               <input
                 value={answer.text}
                 disabled={submitting}
                 onChange={(event) =>
-                  update({ ...answer, text: event.target.value, optionIds: question.multiSelect ? answer.optionIds : [] })
+                  update({
+                    ...answer,
+                    text: event.target.value,
+                    optionIds: question.multiSelect ? answer.optionIds : []
+                  })
                 }
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') {

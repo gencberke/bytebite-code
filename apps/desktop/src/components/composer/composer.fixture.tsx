@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { providers } from '@/components/session-list/session-list-samples'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
@@ -12,6 +12,8 @@ import {
   queuedMessages
 } from './composer-samples'
 import { ModelOptionsPicker } from './model-options-picker'
+import { Composer } from './composer'
+import { sessionOptionsFixedReason, type ComposerTurnState } from './composer-view'
 
 /** Leaves room above the composer, where its menus open. */
 function ComposerFrame({ children, menuRoom }: { children: ReactNode; menuRoom?: boolean }) {
@@ -142,7 +144,7 @@ export const frozenModelOptions = defineFixture({
         modelId="codex-large"
         effort={{ valueId: 'medium', defaultId: 'medium' }}
         options={[]}
-        disabledReason="Set when the session starts."
+        disabledReason={sessionOptionsFixedReason}
         onModelChange={() => {}}
         onEffortChange={() => {}}
         onFastChange={() => {}}
@@ -193,6 +195,82 @@ export const skillPills = defineFixture({
           { id: 'write-tests', label: 'Write Tests' }
         ]}
         draft="Focus on the backpressure change."
+      />
+    </ComposerFrame>
+  )
+})
+
+/** The composer of a started Codex session today: no attachments, commands or queue yet. */
+function CodexSessionComposer({
+  turn = 'idle',
+  draft: initialDraft = '',
+  disabledReason,
+  readOnly,
+  newSession
+}: {
+  turn?: ComposerTurnState
+  draft?: string
+  disabledReason?: string
+  readOnly?: boolean
+  newSession?: boolean
+}) {
+  const [draft, setDraft] = useState(initialDraft)
+  return (
+    <Composer
+      draft={draft}
+      onDraftChange={setDraft}
+      turn={turn}
+      sendMode="send"
+      disabledReason={disabledReason}
+      readOnly={readOnly}
+      onStartNewSession={newSession ? () => undefined : undefined}
+      trailingControls={
+        <ModelOptionsPicker
+          provider={providers.codex}
+          models={codexModels}
+          modelId="codex-large"
+          effort={{ valueId: 'medium', defaultId: 'medium' }}
+          options={[]}
+          disabledReason={sessionOptionsFixedReason}
+          onModelChange={() => {}}
+          onEffortChange={() => {}}
+          onFastChange={() => {}}
+          onOptionChange={() => {}}
+        />
+      }
+      onSend={() => undefined}
+      onStop={() => undefined}
+    />
+  )
+}
+
+export const codexSessionIdle = defineFixture({
+  render: () => (
+    <ComposerFrame>
+      <CodexSessionComposer />
+    </ComposerFrame>
+  )
+})
+
+export const codexSessionWorkingDraft = defineFixture({
+  render: () => (
+    <ComposerFrame>
+      <CodexSessionComposer
+        turn="working"
+        draft="Also check the dark theme."
+        disabledReason="Wait for this turn to finish, or stop it"
+      />
+    </ComposerFrame>
+  )
+})
+
+export const codexSessionCannotContinue = defineFixture({
+  render: () => (
+    <ComposerFrame>
+      <CodexSessionComposer
+        disabledReason="This session started before conversations could be resumed, so it cannot continue."
+        readOnly
+        newSession
       />
     </ComposerFrame>
   )

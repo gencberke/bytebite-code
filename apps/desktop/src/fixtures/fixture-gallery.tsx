@@ -17,7 +17,15 @@ type Palette = 'neutral' | 'warm' | 'cool'
 
 const nextPalette: Record<Palette, Palette> = { neutral: 'warm', warm: 'cool', cool: 'neutral' }
 
-type GalleryLocation = { fileId: string | null; stateId: string | null; theme: Theme; motion: Motion; palette: Palette }
+type GalleryLocation = {
+  fileId: string | null
+  stateId: string | null
+  theme: Theme
+  motion: Motion
+  palette: Palette
+  /** One state alone, without the gallery's list and frame, for app/design capture pairs. */
+  bare: boolean
+}
 
 function readLocation(): GalleryLocation {
   const params = new URLSearchParams(window.location.search)
@@ -32,17 +40,19 @@ function readLocation(): GalleryLocation {
     palette:
       params.get('palette') === 'warm' || params.get('palette') === 'cool'
         ? (params.get('palette') as Palette)
-        : 'neutral'
+        : 'neutral',
+    bare: params.get('bare') === '1'
   }
 }
 
-function writeLocation({ fileId, stateId, theme, motion, palette }: GalleryLocation) {
+function writeLocation({ fileId, stateId, theme, motion, palette, bare }: GalleryLocation) {
   const params = new URLSearchParams()
   if (fileId) params.set('file', fileId)
   if (stateId) params.set('state', stateId)
   params.set('theme', theme)
   if (motion !== 'system') params.set('motion', motion)
   if (palette !== 'neutral') params.set('palette', palette)
+  if (bare) params.set('bare', '1')
   window.history.replaceState(null, '', `?${params.toString()}`)
 }
 
@@ -92,6 +102,17 @@ export function FixtureGallery() {
       ...current,
       theme: current.theme === 'dark' ? 'light' : 'dark'
     }))
+
+  if (location.bare && load.status === 'ready' && location.stateId) {
+    const fixture = load.module[location.stateId]
+    return (
+      <main data-fixture-state={fixture ? 'ready' : 'error'} className="h-dvh overflow-hidden bg-background text-foreground">
+        <div data-fixture-root className="inline-block" style={fixture?.width ? { width: fixture.width } : undefined}>
+          {fixture?.render()}
+        </div>
+      </main>
+    )
+  }
 
   return (
     <div className="flex h-dvh">

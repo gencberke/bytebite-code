@@ -1,24 +1,12 @@
-import { Ellipsis, Plus } from 'lucide-react'
+import { SquarePen } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Command, Project, SessionSummary } from '@/generated/contracts'
+import { SidebarContent } from '@/components/app-shell/sidebar-content'
 import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
 import { ProjectGroup, SessionSection } from '@/components/session-list/session-list-groups'
-import {
-  SessionContextMenu,
-  SessionDropdownMenuItems,
-  type SessionMenuActions
-} from '@/components/session-list/session-menu'
+import { RemoveProjectDialog } from '@/components/session-list/remove-project-dialog'
+import { SessionContextMenu, SessionMenuButton, type SessionMenuActions } from '@/components/session-list/session-menu'
 import { SessionRow } from '@/components/session-list/session-row'
-import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from '@/components/ui/dialog'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { orderedProjects, orderedSessions, projectView, sessionRow } from './session-list-mapping'
 
 type Props = {
@@ -31,6 +19,8 @@ type Props = {
   onNew: (project?: Project) => void
   sessionActions: (session: SessionSummary) => SessionMenuActions
   onCommand: (command: Command) => Promise<boolean>
+  /** The provider catalog's display name for a model id, when the catalog knows it. */
+  modelLabel: (model: string) => string
 }
 
 /** Project view; collapse is deliberately local view state. */
@@ -43,7 +33,8 @@ export function SessionSidebar({
   onSelect,
   onNew,
   sessionActions,
-  onCommand
+  onCommand,
+  modelLabel
 }: Props) {
   const [, setClock] = useState(0)
   useEffect(() => {
@@ -89,7 +80,7 @@ export function SessionSidebar({
           data-unread={session.unread}
         >
           <SessionRow
-            session={sessionRow(session)}
+            session={sessionRow(session, modelLabel)}
             current={selected === session.id}
             underProject={underProject}
             onSelect={() => onSelect(session.id)}
@@ -100,133 +91,100 @@ export function SessionSidebar({
                 onRenameDone
               )
             }}
-            actions={
-              <DropdownMenu modal={false}>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon-xs" aria-label={`Session actions: ${session.title}`}>
-                    <Ellipsis />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <SessionDropdownMenuItems view={view} actions={actions} />
-                </DropdownMenuContent>
-              </DropdownMenu>
-            }
+            actions={<SessionMenuButton title={session.title} view={view} actions={actions} />}
           />
         </div>
       </SessionContextMenu>
     )
   }
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <nav aria-label="Sidebar" className="shrink-0 px-1.5 pb-3">
+    <SidebarContent
+      nav={
         <SidebarNavButton
-          icon={Plus}
+          icon={SquarePen}
           label="New session"
           shortcut="new-session"
           current={!selected}
           onSelect={() => onNew()}
         />
-      </nav>
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-1.5 pt-0">
-        {pinned.length ? (
-          <SessionSection label="Pinned" count={pinned.length}>
-            {pinned.map((session) => renderSession(session))}
-          </SessionSection>
-        ) : null}
-        {groups.length ? (
-          <SessionSection label="Projects">
-            {groups.map((project) => {
-              const members = ordered.filter((session) => session.projectId === project.id)
-              const peers = groups.filter((candidate) => candidate.pinned === project.pinned)
-              const index = peers.findIndex((candidate) => candidate.id === project.id)
-              const move = (neighbor?: Project) => {
-                if (neighbor)
-                  void onCommand({
-                    kind: 'moveProject',
-                    commandId: commandId(),
-                    projectId: project.id,
-                    position: neighbor.position
+      }
+    >
+      {pinned.length ? (
+        <SessionSection label="Pinned" count={pinned.length}>
+          {pinned.map((session) => renderSession(session))}
+        </SessionSection>
+      ) : null}
+      {groups.length ? (
+        <SessionSection label="Projects">
+          {groups.map((project) => {
+            const members = ordered.filter((session) => session.projectId === project.id)
+            const peers = groups.filter((candidate) => candidate.pinned === project.pinned)
+            const index = peers.findIndex((candidate) => candidate.id === project.id)
+            const move = (neighbor?: Project) => {
+              if (neighbor)
+                void onCommand({
+                  kind: 'moveProject',
+                  commandId: commandId(),
+                  projectId: project.id,
+                  position: neighbor.position
+                })
+            }
+            return (
+              <ProjectGroup
+                key={project.id}
+                project={projectView(project, projects)}
+                expanded={!collapsed.has(project.id)}
+                onToggle={() =>
+                  setCollapsed((current) => {
+                    const next = new Set(current)
+                    if (next.has(project.id)) next.delete(project.id)
+                    else next.add(project.id)
+                    return next
                   })
-              }
-              return (
-                <ProjectGroup
-                  key={project.id}
-                  project={projectView(project)}
-                  count={members.length}
-                  expanded={!collapsed.has(project.id)}
-                  onToggle={() =>
-                    setCollapsed((current) => {
-                      const next = new Set(current)
-                      if (next.has(project.id)) next.delete(project.id)
-                      else next.add(project.id)
-                      return next
+                }
+                renaming={renamingProject === project.id}
+                onRenameCancel={() => setRenamingProject(undefined)}
+                onRenameCommit={(name) => {
+                  void onCommand({ kind: 'renameProject', commandId: commandId(), projectId: project.id, name }).then(
+                    () => setRenamingProject(undefined)
+                  )
+                }}
+                onNewSession={() => onNew(project)}
+                actions={{
+                  pinned: project.pinned,
+                  onRename: () => setRenamingProject(project.id),
+                  onPin: () => {
+                    void onCommand({
+                      kind: 'pinProject',
+                      commandId: commandId(),
+                      projectId: project.id,
+                      pinned: !project.pinned
                     })
-                  }
-                  renaming={renamingProject === project.id}
-                  onRenameCancel={() => setRenamingProject(undefined)}
-                  onRenameCommit={(name) => {
-                    void onCommand({ kind: 'renameProject', commandId: commandId(), projectId: project.id, name }).then(
-                      () => setRenamingProject(undefined)
-                    )
-                  }}
-                  onNewSession={() => onNew(project)}
-                  actions={{
-                    pinned: project.pinned,
-                    onRename: () => setRenamingProject(project.id),
-                    onPin: () => {
-                      void onCommand({
-                        kind: 'pinProject',
-                        commandId: commandId(),
-                        projectId: project.id,
-                        pinned: !project.pinned
-                      })
-                    },
-                    onMoveUp: () => move(peers[index - 1]),
-                    onMoveDown: () => move(peers[index + 1]),
-                    onRemove: () => setRemoving(project)
-                  }}
-                >
-                  {members.filter((session) => !session.pinned).map((session) => renderSession(session, true))}
-                </ProjectGroup>
-              )
-            })}
-          </SessionSection>
-        ) : null}
-        {folders.map((session) => renderSession(session))}
-        {!sessions.length && !projects.length ? (
-          <p className="px-2 text-xs text-sidebar-secondary-foreground">No sessions yet</p>
-        ) : null}
-      </div>
-      <Dialog
+                  },
+                  onMoveUp: () => move(peers[index - 1]),
+                  onMoveDown: () => move(peers[index + 1]),
+                  onRemove: () => setRemoving(project)
+                }}
+              >
+                {members.filter((session) => !session.pinned).map((session) => renderSession(session, true))}
+              </ProjectGroup>
+            )
+          })}
+        </SessionSection>
+      ) : null}
+      {folders.length ? (
+        <SessionSection label="Recents">{folders.map((session) => renderSession(session))}</SessionSection>
+      ) : null}
+      <RemoveProjectDialog
         open={!!removing}
         onOpenChange={(open) => {
           if (!open) setRemoving(undefined)
         }}
-      >
-        <DialogContent showCloseButton={false}>
-          <DialogHeader>
-            <DialogTitle>Remove “{removing?.name}”?</DialogTitle>
-            <DialogDescription>Sessions remain in their folder. No workspace files are removed.</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setRemoving(undefined)}>
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={() => {
-                if (removing)
-                  void onCommand({ kind: 'removeProject', commandId: commandId(), projectId: removing.id }).then(() =>
-                    setRemoving(undefined)
-                  )
-              }}
-            >
-              Remove
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
+        name={removing?.name ?? ''}
+        onConfirm={() => {
+          if (removing) void onCommand({ kind: 'removeProject', commandId: commandId(), projectId: removing.id })
+        }}
+      />
+    </SidebarContent>
   )
 }

@@ -1,6 +1,7 @@
 import { memo, useCallback, useMemo, useSyncExternalStore } from 'react'
 import { ToolRun } from '@/components/session-timeline/tool-run'
 import { ToolLine } from '@/components/session-timeline/tool-line'
+import { toolRunSummary } from '@/components/session-timeline/tool-call-wording'
 import type { Item } from '@/generated/contracts'
 import { SessionItem } from './session-item'
 import type { SessionDetailState } from './session-detail-state'
@@ -9,8 +10,11 @@ import { toolCall, workStatus } from './timeline-item'
 type WorkGroup = { kind: 'item'; id: string } | { kind: 'tools'; ids: string[] }
 
 /** Partition on structural changes only; streaming content stays in the Item subscriptions. */
-export function partitionTurnItems(items: Item[]) {
-  const answer = items.findLast((item) => item.kind === 'assistantMessage')?.id
+export function partitionTurnItems(items: Item[], active: boolean) {
+  // While the Turn works, every reply is part of its work, in order; once it settles, the
+  // last completed reply becomes the answer that stays visible under the fold. A reply cut
+  // off by a failure or Stop stays folded with the work, under its "not saved" notice.
+  const answer = active ? undefined : items.findLast((item) => item.kind === 'assistantMessage' && item.completed)?.id
   const kept = items.filter((item) => item.kind === 'notice').map((item) => item.id)
   const work: WorkGroup[] = []
   let adjacentTools = false
@@ -125,18 +129,12 @@ const ToolGroup = memo(function ToolGroup({
   if (!items.length) return null
   const calls = items.map((item) => toolCall({ ...item, work: { ...item.work!, output: ' ' } }, active))
   const live = calls.some((call) => call.status === 'running')
-  const unconfirmed = calls.filter((call) => call.status === 'unknown').length
-  const summary = `${calls.length} ${calls.length === 1 ? 'tool call' : 'tool calls'}${unconfirmed ? ` · ${unconfirmed} outcome unconfirmed` : ''}`
   return (
     <ToolRun
-      run={{ summary, calls, live }}
-      renderCalls={(expanded) => (
-        <div className={expanded ? 'ml-3 flex flex-col border-l border-chat-code-border pl-3' : undefined}>
-          {ids.map((id) => (
-            <GroupedTool key={id} id={id} source={source} active={active} expanded={expanded} />
-          ))}
-        </div>
-      )}
+      run={{ summary: toolRunSummary(calls, live), calls, live }}
+      renderCalls={(expanded) =>
+        ids.map((id) => <GroupedTool key={id} id={id} source={source} active={active} expanded={expanded} />)
+      }
     />
   )
 })

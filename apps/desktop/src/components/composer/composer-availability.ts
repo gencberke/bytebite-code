@@ -1,0 +1,59 @@
+// Why the composer cannot send right now, and how it says so. Screens map engine state onto
+// these reasons; the wording stays with the composer.
+
+export type ComposerBlock =
+  | { kind: 'connecting' }
+  | { kind: 'history-unavailable' }
+  | { kind: 'switching' }
+  | { kind: 'updating-target' }
+  | { kind: 'sending' }
+  | { kind: 'version-unacknowledged'; provider: string }
+  | { kind: 'loading-session' }
+  | { kind: 'turn-working' }
+  | { kind: 'no-target' }
+  | { kind: 'setup-incomplete'; provider: string }
+  | { kind: 'target-unchecked'; provider: string }
+  /** A reason the engine words itself, such as a Session that cannot be continued. */
+  | { kind: 'engine'; reason: string; continuable: boolean }
+
+export function composerBlockText(block: ComposerBlock): string {
+  switch (block.kind) {
+    case 'connecting':
+      return 'Connecting to the engine…'
+    case 'history-unavailable':
+      return 'History is unavailable'
+    case 'switching':
+      return 'Switching session…'
+    case 'updating-target':
+      return 'Updating workspace…'
+    case 'sending':
+      return 'Sending…'
+    case 'version-unacknowledged':
+      return `Choose to use this ${block.provider} version before sending`
+    case 'loading-session':
+      return 'Loading session…'
+    case 'turn-working':
+      return 'Wait for this turn to finish, or stop it'
+    case 'no-target':
+      return 'Choose a project or folder to start'
+    case 'setup-incomplete':
+      return `Complete ${block.provider} setup before sending`
+    case 'target-unchecked':
+      return `Check ${block.provider} for the selected folder before sending`
+    case 'engine':
+      return block.reason
+  }
+}
+
+/**
+ * Whether typing is pointless while blocked. A working turn only blocks sending: the next
+ * message can be drafted meanwhile.
+ */
+export function composerReadOnly(block: ComposerBlock | undefined) {
+  return block !== undefined && block.kind !== 'turn-working'
+}
+
+/** The engine's reason this Session can take no more messages; a new session is the way on. */
+export function cannotContinue(block: ComposerBlock | undefined) {
+  return block?.kind === 'engine' && !block.continuable
+}

@@ -1,7 +1,13 @@
-import { ChevronDown, ChevronRight, Ellipsis, Plus } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { ArrowDown, ArrowUp, Ellipsis, Pencil, Pin, PinOff, Plus, Trash2 } from 'lucide-react'
+import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger
+} from '@/components/ui/dropdown-menu'
 import { SessionTitleEditor } from './session-title-editor'
 import { ProjectTile } from './project-tile'
 import type { ProjectView } from './session-list-view'
@@ -28,11 +34,11 @@ export function SessionSection({ label, count, children }: { label: string; coun
  * A project and its sessions in the project view, after Codex: the project name and the
  * session titles share one size and weight and start at the same edge, so the tile alone
  * marks the project, and space between groups marks where one ends. Rows inside a group
- * take `underProject` to align with the name.
+ * take `underProject` to align with the name. The tile starts at the section label's edge;
+ * the project bar itself folds the group (owner's choice: no chevron, no count).
  */
 export function ProjectGroup({
   project,
-  count,
   onNewSession,
   children,
   expanded = true,
@@ -43,7 +49,6 @@ export function ProjectGroup({
   actions
 }: {
   project: ProjectView
-  count: number
   onNewSession?: () => void
   children: ReactNode
   expanded?: boolean
@@ -60,6 +65,14 @@ export function ProjectGroup({
     onRemove: () => void
   }
 }) {
+  const rowsId = useId()
+  const bar = useRef<HTMLButtonElement>(null)
+  const wasRenaming = useRef(renaming)
+  // Closing the name editor returns focus to the bar it replaced, not to the page.
+  useEffect(() => {
+    if (wasRenaming.current && !renaming) bar.current?.focus({ preventScroll: true })
+    wasRenaming.current = renaming
+  }, [renaming])
   return (
     <section
       aria-label={project.name}
@@ -67,30 +80,30 @@ export function ProjectGroup({
       data-project-id={project.id}
       className="flex flex-col gap-0.5 not-first:mt-3"
     >
-      <div className="group/project flex h-8 items-center gap-1 pr-1 pl-1 text-sidebar-foreground">
-        {onToggle ? (
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={`${expanded ? 'Collapse' : 'Expand'} ${project.name}`}
-            aria-expanded={expanded}
-            onClick={onToggle}
-          >
-            {expanded ? <ChevronDown /> : <ChevronRight />}
-          </Button>
-        ) : (
-          <span className="size-6 shrink-0" />
-        )}
-        <ProjectTile project={project} />
+      <div className="group/project flex h-8 items-center gap-1 rounded-md pr-1 text-sidebar-foreground can-hover:hover:bg-sidebar-row-hover has-[[data-state=open]]:bg-sidebar-row-hover">
         {renaming && onRenameCommit && onRenameCancel ? (
-          <SessionTitleEditor
-            title={project.name}
-            label="Project title"
-            onCommit={onRenameCommit}
-            onCancel={onRenameCancel}
-          />
+          <span className="flex min-w-0 flex-1 items-center gap-1 pl-2">
+            <ProjectTile project={project} />
+            <SessionTitleEditor
+              title={project.name}
+              label="Project title"
+              onCommit={onRenameCommit}
+              onCancel={onRenameCancel}
+            />
+          </span>
         ) : (
-          <span className="min-w-0 flex-1 truncate text-row">{project.name}</span>
+          <button
+            ref={bar}
+            type="button"
+            aria-expanded={onToggle ? expanded : undefined}
+            aria-controls={onToggle && expanded ? rowsId : undefined}
+            disabled={!onToggle}
+            onClick={onToggle}
+            className="flex h-full min-w-0 flex-1 items-center gap-1 rounded-md pl-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
+          >
+            <ProjectTile project={project} />
+            <span className="min-w-0 flex-1 truncate text-row">{project.name}</span>
+          </button>
         )}
         {onNewSession ? (
           <Button
@@ -115,20 +128,37 @@ export function ProjectGroup({
                 <Ellipsis />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={actions.onRename}>Rename</DropdownMenuItem>
-              <DropdownMenuItem onSelect={actions.onPin}>{actions.pinned ? 'Unpin' : 'Pin'}</DropdownMenuItem>
-              <DropdownMenuItem onSelect={actions.onMoveUp}>Move up</DropdownMenuItem>
-              <DropdownMenuItem onSelect={actions.onMoveDown}>Move down</DropdownMenuItem>
+            <DropdownMenuContent align="end" className="min-w-52">
+              <DropdownMenuItem onSelect={actions.onRename}>
+                <Pencil />
+                Rename
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={actions.onPin}>
+                {actions.pinned ? <PinOff /> : <Pin />}
+                {actions.pinned ? 'Unpin' : 'Pin'}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={actions.onMoveUp}>
+                <ArrowUp />
+                Move up
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={actions.onMoveDown}>
+                <ArrowDown />
+                Move down
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
               <DropdownMenuItem variant="destructive" onSelect={actions.onRemove}>
+                <Trash2 />
                 Remove…
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         ) : null}
-        <span className="w-4 text-right text-xs text-sidebar-secondary-foreground tabular-nums">{count}</span>
       </div>
-      {expanded ? children : null}
+      {expanded ? (
+        <div id={rowsId} className="contents">
+          {children}
+        </div>
+      ) : null}
     </section>
   )
 }

@@ -327,3 +327,186 @@ async fn stale_turn_version_does_not_replace_newer_setup() {
     );
     engine.shutdown().await;
 }
+
+#[derive(Clone, Default)]
+struct GatedPreflight {
+    inner: Scripted,
+    inspections: Arc<AtomicUsize>,
+    entered: Arc<AtomicUsize>,
+    gate: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+    block: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl GatedPreflight {
+    fn release(&self) {
+        let (lock, ready) = &*self.gate;
+        *lock.lock().unwrap() = true;
+        ready.notify_all();
+    }
+}
+
+#[async_trait]
+impl Provider for GatedPreflight {
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        Arc::new(self.clone())
+    }
+    fn descriptor(&self) -> sphyrna_provider::ProviderDescriptor {
+        sphyrna_provider::ProviderDescriptor {
+            name: "Codex".into(),
+            requires_setup: true,
+            runtime_mode: "mode".into(),
+        }
+    }
+    async fn inspect(
+        &self,
+        _workspace: PathBuf,
+        _registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<ProviderAvailability, String> {
+        let version = if self.inspections.fetch_add(1, Ordering::SeqCst) == 0 {
+            "A"
+        } else {
+            "B"
+        };
+        Ok(ProviderAvailability {
+            executable: version.into(),
+            version: version.into(),
+            tested: true,
+            models: vec![ModelInfo {
+                id: "model".into(),
+                label: "model".into(),
+                efforts: vec!["medium".into()],
+                default_effort: "medium".into(),
+                is_default: true,
+            }],
+        })
+    }
+    fn prepare_version(&self) -> Result<Option<ProviderVersion>, String> {
+        if self.block.load(Ordering::SeqCst) {
+            self.entered.fetch_add(1, Ordering::SeqCst);
+            let (lock, ready) = &*self.gate;
+            let mut released = lock.lock().unwrap();
+            while !*released {
+                released = ready.wait(released).unwrap();
+            }
+        }
+        Ok(Some(ProviderVersion {
+            version: "A".into(),
+            tested: true,
+        }))
+    }
+    async fn run(
+        &self,
+        request: StartRequest,
+        controls: mpsc::UnboundedReceiver<ProviderControl>,
+        events: mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<(), String> {
+        self.inner.run(request, controls, events).await
+    }
+}
+
+async fn preflight_fixture() -> (tempfile::TempDir, Arc<GatedPreflight>, Engine, String) {
+    let workspace = tempfile::tempdir().unwrap();
+    let provider = Arc::new(GatedPreflight::default());
+    let engine = Engine::new(workspace.path().into(), provider.clone());
+    assert!(
+        engine
+            .dispatch(Command::Configure {
+                command_id: "configure-a".into(),
+                project_id: None,
+                workspace: workspace.path().to_string_lossy().into(),
+                model: None,
+                effort: None,
+            })
+            .accepted
+    );
+    wait_for(|| {
+        engine
+            .snapshot()
+            .setup
+            .as_ref()
+            .and_then(|s| s.availability.as_ref())
+            .is_some_and(|a| a.version == "A")
+    })
+    .await;
+    let session = start(&engine).session_id.unwrap();
+    settled(&engine, &session).await;
+    provider.block.store(true, Ordering::SeqCst);
+    (workspace, provider, engine, session)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn blocked_preflight_allows_state_access_and_deduplicates_sends() {
+    let (_workspace, provider, engine, session) = preflight_fixture().await;
+    let first_engine = engine.clone();
+    let first_session = session.clone();
+    let first = tokio::task::spawn_blocking(move || send(&first_engine, "same", &first_session));
+    wait_for(|| provider.entered.load(Ordering::SeqCst) == 1).await;
+    let second_engine = engine.clone();
+    let second_session = session.clone();
+    let second = tokio::task::spawn_blocking(move || send(&second_engine, "same", &second_session));
+    // Release even on timeout so a regression cannot strand blocking workers.
+    let progress = timeout(Duration::from_secs(2), async {
+        wait_for(|| provider.entered.load(Ordering::SeqCst) == 2).await;
+        let snapshot_engine = engine.clone();
+        tokio::task::spawn_blocking(move || snapshot_engine.snapshot())
+            .await
+            .unwrap()
+    })
+    .await;
+    provider.release();
+    assert!(
+        progress.is_ok(),
+        "preflight blocked other sends or snapshot on the state lock"
+    );
+    let first = first.await.unwrap();
+    let second = second.await.unwrap();
+    assert!(first.accepted);
+    assert_eq!(first, second);
+    settled(&engine, &session).await;
+    assert_eq!(engine.detail(&session).unwrap().session.turns.len(), 2);
+    assert_eq!(provider.inner.calls.load(Ordering::SeqCst), 2);
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn changed_setup_during_preflight_refuses_stale_send() {
+    let (workspace, provider, engine, session) = preflight_fixture().await;
+    let send_engine = engine.clone();
+    let send_session = session.clone();
+    let pending = tokio::task::spawn_blocking(move || send(&send_engine, "pending", &send_session));
+    wait_for(|| provider.entered.load(Ordering::SeqCst) == 1).await;
+    let configure_engine = engine.clone();
+    let path = workspace.path().to_string_lossy().into_owned();
+    let configure = tokio::task::spawn_blocking(move || {
+        configure_engine.dispatch(Command::Configure {
+            command_id: "configure-b".into(),
+            project_id: None,
+            workspace: path,
+            model: None,
+            effort: None,
+        })
+    });
+    let result = timeout(Duration::from_secs(2), configure).await;
+    if result.is_err() {
+        provider.release();
+    }
+    assert!(result.unwrap().unwrap().accepted);
+    wait_for(|| {
+        engine
+            .snapshot()
+            .setup
+            .as_ref()
+            .and_then(|s| s.availability.as_ref())
+            .is_some_and(|a| a.version == "B")
+    })
+    .await;
+    let before = engine.snapshot().setup.unwrap();
+    provider.release();
+    let receipt = pending.await.unwrap();
+    assert!(!receipt.accepted);
+    assert!(receipt.error.unwrap().contains("setup changed"));
+    assert_eq!(engine.snapshot().setup.unwrap(), before);
+    assert_eq!(engine.detail(&session).unwrap().session.turns.len(), 1);
+    assert_eq!(provider.inner.calls.load(Ordering::SeqCst), 1);
+    engine.shutdown().await;
+}

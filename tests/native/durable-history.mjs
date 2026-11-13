@@ -50,10 +50,11 @@ async function noNewProvider(app, before) {
   assert.equal(await app.browser.$('button[aria-label="Stop the agent"]').isExisting(), false)
   const continuable = inspect(app).history.sessions.some((session) => session.providerConversationReference)
   assert.equal(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), !continuable)
-  assert.match(
-    await app.browser.$('textarea[aria-label="Message"]').getAttribute('placeholder'),
-    continuable ? /Send a message/ : /cannot be continued/
-  )
+  if (!continuable)
+    assert.match(
+      await app.browser.$('textarea[aria-label="Message"]').getAttribute('placeholder'),
+      /cannot be continued/
+    )
 }
 export async function crash(app) {
   const { pid } = JSON.parse(await readFile(join(app.control, 'host.json'), 'utf8'))
@@ -320,7 +321,7 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
       assert.equal(recovered.selectedOption, request.selectedOption)
       assert.equal(recovered.responseSubmitted, selected)
       const receipt = await app.browser.$('[data-slot="request-receipt"]').getText()
-      if (selected) assert.match(receipt, /unconfirmed/)
+      if (selected) assert.match(receipt, /The answer may not have reached the provider\./)
       await noNewProvider(app, records)
       await app.close()
       await app.open()

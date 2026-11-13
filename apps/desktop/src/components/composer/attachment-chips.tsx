@@ -54,7 +54,9 @@ function AttachmentChip({ attachment, number }: { attachment: AttachmentView; nu
         </>
       )}
       {attachment.kind === 'image' ? (
-        <span className="absolute bottom-0.5 left-0.5 rounded-xs bg-background/80 px-0.5 font-mono text-3xs text-foreground">#{number}</span>
+        <span className="absolute bottom-0.5 left-0.5 rounded-xs bg-background/80 px-0.5 font-mono text-3xs text-foreground">
+          #{number}
+        </span>
       ) : null}
       {attachment.status === 'pending' ? (
         <span className="absolute inset-0 flex items-center justify-center bg-background/60">

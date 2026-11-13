@@ -3,7 +3,8 @@ import { defineFixture } from '@/fixtures/define-fixture'
 import { SidebarFrame } from '@/fixtures/sidebar-frame'
 import { DeleteSessionDialog } from './delete-session-dialog'
 import { sessions } from './session-list-samples'
-import { SessionContextMenu, type SessionMenuView } from './session-menu'
+import { SessionContextMenu, SessionMenuButton, type SessionMenuView } from './session-menu'
+import { RemoveProjectDialog } from './remove-project-dialog'
 import { SessionRow } from './session-row'
 import type { SessionRowView } from './session-list-view'
 
@@ -80,6 +81,39 @@ export const deleteWithWorktree = defineFixture({
   render: () => (
     <SidebarFrame>
       <MenuRow session={sessions.backpressure} deleting />
+    </SidebarFrame>
+  )
+})
+
+export const rowActionsMenuOpen = defineFixture({
+  render: () => (
+    <SidebarFrame>
+      <div className="h-80">
+        <SessionRow
+          session={sessions.designReference}
+          actions={
+            <SessionMenuButton
+              title={sessions.designReference.title}
+              view={{ pinned: false, unread: true }}
+              actions={{
+                onRename: () => undefined,
+                onTogglePin: () => undefined,
+                onToggleUnread: () => undefined,
+                onDelete: () => undefined
+              }}
+              defaultOpen
+            />
+          }
+        />
+      </div>
+    </SidebarFrame>
+  )
+})
+
+export const removeProjectConfirm = defineFixture({
+  render: () => (
+    <SidebarFrame>
+      <RemoveProjectDialog open onOpenChange={() => undefined} name="ledger-api" onConfirm={() => undefined} />
     </SidebarFrame>
   )
 })

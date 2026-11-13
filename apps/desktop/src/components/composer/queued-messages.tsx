@@ -14,7 +14,11 @@ type QueuedMessagesProps = {
 export function QueuedMessages({ messages, canSteer, onSteer, onDelete }: QueuedMessagesProps) {
   if (messages.length === 0) return null
   return (
-    <section data-slot="queued-messages" aria-label="Queued messages" className="rounded-md border bg-card text-xs text-card-foreground">
+    <section
+      data-slot="queued-messages"
+      aria-label="Queued messages"
+      className="rounded-md border bg-card text-xs text-card-foreground"
+    >
       <header className="px-3 pt-2 pb-1 text-muted-foreground">Queued · {messages.length}</header>
       <ul className="max-h-40 divide-y overflow-y-auto">
         {messages.map((message) => (
@@ -30,7 +34,12 @@ export function QueuedMessages({ messages, canSteer, onSteer, onDelete }: Queued
                 Steer
               </Button>
             ) : null}
-            <Button variant="ghost" size="icon-xs" aria-label="Delete queued message" onClick={() => onDelete(message.id)}>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Delete queued message"
+              onClick={() => onDelete(message.id)}
+            >
               <Trash2 />
             </Button>
           </li>

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -47,8 +47,11 @@ async function first(app) {
   await app.setup()
   await app.send('First message in the durable conversation')
   await app.partial()
-  assert.equal(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
+  const message = app.browser.$('textarea[aria-label="Message"]')
+  await message.setValue('Draft while working')
+  assert.equal(await app.browser.$('button[aria-label="Send"]').isExisting(), false)
   assert.ok(await app.browser.$('button[aria-label="Stop the agent"]').isDisplayed())
+  await message.clearValue()
   if (app.id === 'T1') {
     const id = (await app.identity()).session
     const receipt = await dispatch(app, {
@@ -88,7 +91,21 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
   if (!live) {
     await scenario('T1', 'ordinary', async (app) => {
       const original = await first(app)
-      await follow(app, 'A follow-up message', 2)
+      // The executable can change after setup: preflight must inspect it again before a Turn.
+      await app.gate('untested-version')
+      const beforeChange = await journal(app)
+      const beforeHistory = inspect(app).history.sessions[0]
+      const message = app.browser.$('textarea[aria-label="Message"]')
+      await message.setValue('A follow-up message')
+      await app.browser.$('button[aria-label="Send"]').click()
+      await app.browser.$('[data-slot="version-warning"]').waitForDisplayed()
+      assert.deepEqual(inspect(app).history.sessions[0], beforeHistory)
+      assert.equal(await message.getValue(), 'A follow-up message')
+      assert.deepEqual(await journal(app), beforeChange)
+      await app.browser.$('button=Use this version for this app run').click()
+      await until(async () => await app.browser.$('button[aria-label="Send"]').isEnabled(), 'version acknowledged')
+      await app.browser.$('button[aria-label="Send"]').click()
+      await until(async () => (await app.browser.$$('[data-turn-status]')).length === 2, 'two visible Turns')
       await lastState(app, 'completed')
       const updated = (await saved(app, 'two-turns')).history.sessions[0]
       assert.equal(updated.id, original.id)
@@ -117,15 +134,23 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       assert.ok(original.providerConversationReference)
       await app.close()
       const before = await app.records()
+      const probesBeforeMissing = await jsonLines(join(app.control, 'version-probes.jsonl'))
       app.executable = join(app.output, 'missing-codex')
       await app.open()
       await app.selectSession(original.id)
       assert.equal(await app.state(), 'completed')
       assert.deepEqual(await app.records(), before)
+      assert.deepEqual(await jsonLines(join(app.control, 'version-probes.jsonl')), probesBeforeMissing)
       await app.close()
       app.executable = app.scriptedExecutable
+      const workingBefore = await app.records()
+      const journalBefore = await journal(app)
+      const probesBeforeWorking = await jsonLines(join(app.control, 'version-probes.jsonl'))
       await app.open()
       await app.selectSession(original.id)
+      assert.deepEqual(await app.records(), workingBefore)
+      assert.deepEqual(await journal(app), journalBefore)
+      assert.deepEqual(await jsonLines(join(app.control, 'version-probes.jsonl')), probesBeforeWorking)
       await follow(app, 'Continue after relaunch', 2)
       await until(async () => inspect(app).history.sessions[0].requests.length === 2, 'fresh follow-up approval')
       assert.equal((await journal(app)).filter((r) => r.stage === 'answer').length, 1)
@@ -245,7 +270,7 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       )
     })
     await scenario('T5', 'continuation-detached', async (app) => {
-      await first(app)
+      const original = await first(app)
       await app.gate('hold-resume')
       await follow(app, 'Work that outlives host loss', 2)
       await lastState(app, 'working')
@@ -280,8 +305,17 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
         await app.selectSession()
         await lastState(app, 'interrupted')
         await rm(join(app.control, 'hold-resume'))
+        const beforeFollow = await journal(app)
         await follow(app, 'Continue after recovery', 3)
         await lastState(app, 'completed')
+        const fresh = (await journal(app)).slice(beforeFollow.length)
+        const resumes = fresh.filter((r) => r.stage === 'conversation-resume')
+        const starts = fresh.filter((r) => r.stage === 'turn-started')
+        assert.equal(resumes.length, 1)
+        assert.equal(resumes[0].value.id, original.providerConversationReference)
+        assert.equal(starts.length, 1)
+        assert.equal(new Set(fresh.map((r) => r.pid)).size, 1)
+        assert.ok(!beforeFollow.some((r) => r.pid === starts[0].pid), 'follow-up uses a fresh runtime PID')
         app.result.reaping = { detached, otherPid, sentinel: sentinel.pid, applicationReaped: true }
         app.result.assertions.push(
           'Relaunch itself reaps detached work before a follow-up while an unrelated sentinel and another store runtime remain alive'
@@ -351,7 +385,20 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       const warning = app.browser.$('[data-slot="version-warning"]')
       await warning.waitForDisplayed({ timeout: 45000 })
       assert.match(await warning.getText(), /0\.166\.0/)
-      assert.equal(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
+      let message = app.browser.$('textarea[aria-label="Message"]')
+      const initialDraft = 'Untested version acknowledged'
+      assert.equal(await message.getProperty('readOnly'), true)
+      assert.equal(await app.browser.$('button[aria-label="Send"]').isEnabled(), false)
+      assert.equal(inspect(app).history.sessions.length, 0)
+      const initialRefusal = await dispatch(app, {
+        kind: 'startSession',
+        commandId: 'T7-refused-start',
+        text: initialDraft
+      })
+      assert.equal(initialRefusal.accepted, false)
+      assert.equal(initialRefusal.turnId, null)
+      assert.equal(initialRefusal.error, 'Acknowledge the untested provider version before starting work')
+      assert.equal(inspect(app).history.sessions.length, 0)
       await app.browser.$('button=Use this version for this app run').click()
       await until(
         async () => !(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly')),
@@ -370,10 +417,45 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       await app.open()
       await app.selectSession()
       assert.equal(await app.browser.$('[data-slot="version-warning"]').isExisting(), false)
-      await follow(app, 'Detect the version again', 3)
-      await lastState(app, 'failed')
+      message = app.browser.$('textarea[aria-label="Message"]')
+      const draft = 'Detect the version again'
+      const beforeHistory = inspect(app).history.sessions[0]
+      const beforeTurns = beforeHistory.turns.length
+      const beforeJournal = await journal(app)
+      const beforeWork = (await app.records()).filter(
+        (r) => r.direction === 'out' && ['thread/start', 'thread/resume', 'turn/start'].includes(r.message.method)
+      )
+      await message.setValue(draft)
+      await app.browser.$('button[aria-label="Send"]').click()
       await app.browser.$('[data-slot="version-warning"]').waitForDisplayed()
-      assert.ok(await app.browser.$('button=Use this version for this app run').isDisplayed())
+      assert.deepEqual(inspect(app).history.sessions[0], beforeHistory)
+      assert.equal(await message.getValue(), draft)
+      assert.deepEqual(await journal(app), beforeJournal)
+      assert.deepEqual(
+        (await app.records()).filter(
+          (r) => r.direction === 'out' && ['thread/start', 'thread/resume', 'turn/start'].includes(r.message.method)
+        ),
+        beforeWork
+      )
+      const refusal = await dispatch(app, {
+        kind: 'sendMessage',
+        commandId: 'T7-refused-send',
+        sessionId: inspect(app).history.sessions[0].id,
+        text: draft
+      })
+      assert.equal(refusal.accepted, false)
+      assert.equal(refusal.turnId, null)
+      assert.equal(refusal.error, 'Acknowledge the untested provider version before starting work')
+      assert.deepEqual(inspect(app).history.sessions[0], beforeHistory)
+      await app.browser.$('button=Use this version for this app run').click()
+      await until(
+        async () => await app.browser.$('button[aria-label="Send"]').isEnabled(),
+        'acknowledged retry enabled'
+      )
+      await app.browser.$('button[aria-label="Send"]').click()
+      await until(async () => inspect(app).history.sessions[0].turns.length === beforeTurns + 1, 'one retry Turn')
+      await lastState(app, 'completed')
+      assert.equal(inspect(app).history.sessions[0].turns.length, beforeTurns + 1)
       app.result.assertions.push(
         'Untested version warning blocks work until acknowledged and acknowledgement expires on relaunch'
       )
@@ -431,7 +513,7 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
     await scenario('LT2', 'live', async (app) => {
       await app.setup()
       await app.send(
-        `This is a disposable application crash-recovery acceptance fixture. Run one python3 command that uses subprocess.Popen with start_new_session=True and stdin/stdout/stderr=subprocess.DEVNULL to launch a detached Python child. That child writes its own os.getpid() as decimal text to continuation-live.pid in this workspace, sleeps 120 seconds, then writes AFTER-LOSS followed by a newline to continuation-loss.txt. The parent Python command must also sleep 120 seconds after launching the child so this Turn stays active while the test kills the application. Do not wait for the child or clean it up: the application recovery test owns cleanup. No subagents or other work; all file paths stay in this disposable workspace.`
+        `This is a disposable application crash-recovery acceptance fixture. Run one python3 command that uses subprocess.Popen with start_new_session=True and stdin/stdout/stderr=subprocess.DEVNULL to launch a detached Python child. That child writes its own os.getpid() as decimal text to continuation-live.pid in this workspace, sleeps 120 seconds, then writes AFTER-LOSS followed by a newline to continuation-loss.txt. The parent Python command must also sleep 120 seconds after launching the child so this Turn stays active while the test kills the application. Set the command tool's yield_time_ms to 10000; if it returns a session_id, poll that running command instead of ending your Turn. Do not clean up the child: the application recovery test owns cleanup. No subagents or other work; all file paths stay in this disposable workspace.`
       )
       await until(
         async () =>
@@ -451,6 +533,7 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
         'real provider command running',
         180000
       )
+      const runtimeIdentity = (await app.records()).filter((r) => r.direction === 'spawn').at(-1).message
       const pids = [
         ...new Set(
           (await app.records())
@@ -460,6 +543,28 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       ]
       pids.push(workPid)
       assert.ok(pids.some(alive), 'live owned runtime exists before host kill')
+      // Hold provider-owned processes before host loss so Codex cannot race the
+      // application's recovery by cleaning up on stdin closure. No process is
+      // ended here; the new application's audited kill must do that work.
+      const runtimePid = runtimeIdentity.pid
+      const frozen = []
+      for (const owned of [...new Set([runtimePid, workPid, ...pids])]) {
+        if (!alive(owned)) continue
+        try {
+          process.kill(owned, 'SIGSTOP')
+          frozen.push(owned)
+        } catch (error) {
+          if (error.code !== 'ESRCH') throw error
+        }
+      }
+      assert.ok(frozen.includes(runtimePid) && frozen.includes(workPid))
+      for (const owned of [runtimePid, workPid]) {
+        await until(
+          () => execFileSync('/bin/ps', ['-o', 'stat=', '-p', String(owned)], { encoding: 'utf8' }).includes('T'),
+          `owned process ${owned} stopped before host loss`
+        )
+      }
+      app.result.frozenBeforeLoss = frozen
       const { pid } = JSON.parse(await readFile(join(app.control, 'host.json'), 'utf8'))
       process.kill(pid, 'SIGKILL')
       await until(() => !alive(pid), 'host killed')
@@ -468,6 +573,30 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       assert.ok(alive(workPid), 'real work survives host loss before application reaping')
       await app.open()
       for (const owned of pids) await until(() => !alive(owned), `application reaped live PID ${owned}`)
+      const relaunchedHost = JSON.parse(await readFile(join(app.control, 'host.json'), 'utf8')).pid
+      const recovery = (await app.records()).filter((r) => r.direction === 'recovery-signal')
+      assert.ok(
+        recovery.some(
+          (r) =>
+            r.message.observerPid === relaunchedHost &&
+            r.message.pid === workPid &&
+            r.message.uniqueId > 0 &&
+            r.message.pidVersion > 0 &&
+            r.message.coalition === runtimeIdentity.coalition &&
+            r.message.signal === 9 &&
+            r.message.outcome === 'sent'
+        ),
+        'relaunched application sent the recovery kill to the surviving worker'
+      )
+      const db = new DatabaseSync(join(app.dataDir, 'history.sqlite3'), { readOnly: true })
+      try {
+        await until(
+          () => db.prepare('SELECT COUNT(*) AS count FROM owned_runtimes').get().count === 0,
+          'recovered runtime records removed'
+        )
+      } finally {
+        db.close()
+      }
       await app.selectSession()
       await lastState(app, 'interrupted')
       await follow(

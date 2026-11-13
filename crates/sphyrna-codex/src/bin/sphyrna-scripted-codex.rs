@@ -61,6 +61,12 @@ async fn main() {
         .expect("scripted peer requires control directory");
     std::fs::create_dir_all(&dir).unwrap();
     if std::env::args().any(|a| a == "--version") {
+        let mut probes = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("version-probes.jsonl"))
+            .unwrap();
+        writeln!(probes, "{}", json!({"pid":std::process::id()})).unwrap();
         println!(
             "codex-cli {}",
             if scenario == "untested-version" || dir.join("untested-version").exists() {

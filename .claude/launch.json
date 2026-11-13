@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "fixtures",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--dir", "apps/desktop", "exec", "vite", "--port", "5179", "--strictPort"],
+      "port": 5179
+    }
+  ]
+}

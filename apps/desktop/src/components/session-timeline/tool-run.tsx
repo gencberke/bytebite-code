@@ -6,6 +6,8 @@ import { useFold, useTimelineDetail } from './timeline-detail'
 import type { ToolRunView } from './timeline-view'
 import { ToolLine, toolKindIcon } from './tool-line'
 
+const callsClass = 'ml-3 flex flex-col border-l border-chat-code-border pl-3'
+
 /** Consecutive tool calls under one header sentence, folded or open as the detail setting says (X20). */
 export function ToolRun({
   run,
@@ -14,6 +16,7 @@ export function ToolRun({
 }: {
   run: ToolRunView
   defaultExpanded?: boolean
+  /** Renders the calls itself, given whether the run is open; the run keeps the indented column. */
   renderCalls?: (expanded: boolean) => ReactNode
 }) {
   const level = useTimelineDetail().toolCalls
@@ -45,15 +48,18 @@ export function ToolRun({
         {settledClean && <Check aria-label="All succeeded" className="size-3 shrink-0" />}
       </DisclosureRow>
       {declined > 0 && <span className="text-xs text-chat-foreground-faint">{declined} declined</span>}
-      {renderCalls
-        ? renderCalls(expanded)
-        : expanded && (
-            <div className="ml-3 flex flex-col border-l border-chat-code-border pl-3">
-              {run.calls.map((call) => (
-                <ToolLine key={call.id} call={call} />
-              ))}
-            </div>
-          )}
+      {renderCalls ? (
+        // Rendered folded too: a screen keeps per-call state subscriptions alive under the fold.
+        <div className={expanded ? callsClass : undefined}>{renderCalls(expanded)}</div>
+      ) : (
+        expanded && (
+          <div className={callsClass}>
+            {run.calls.map((call) => (
+              <ToolLine key={call.id} call={call} />
+            ))}
+          </div>
+        )
+      )}
     </div>
   )
 }

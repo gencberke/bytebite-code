@@ -1,7 +1,7 @@
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { ApprovalCard } from './approval-card'
-import { commandApproval, editApproval } from './request-samples'
+import { commandApproval, describedCommandApproval, editApproval } from './request-samples'
 
 export const fileEdit = defineFixture({
   render: () => (
@@ -15,6 +15,14 @@ export const commandWithReasonAndAccess = defineFixture({
   render: () => (
     <ChatFrame>
       <ApprovalCard request={commandApproval} onCancel={() => {}} />
+    </ChatFrame>
+  )
+})
+
+export const optionDescriptionsInDetails = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <ApprovalCard request={describedCommandApproval} defaultDetailsOpen onCancel={() => {}} />
     </ChatFrame>
   )
 })

@@ -63,10 +63,22 @@ pub struct ProviderDescriptor {
     pub runtime_mode: String,
 }
 
+#[derive(Clone, Debug)]
+pub struct ProviderVersion {
+    pub version: String,
+    pub tested: bool,
+}
+
 #[async_trait]
 pub trait Provider: Send + Sync {
     /// Freeze verified configuration for an accepted Turn, independent of later draft inspection.
     fn for_turn(&self) -> Arc<dyn Provider>;
+    /// Inspect only the executable version on a Turn-bound provider, before accepting
+    /// a message. Called off the UI thread and without the engine lock. The bound
+    /// provider retains the result so execution uses this preparation once.
+    fn prepare_version(&self) -> Result<Option<ProviderVersion>, String> {
+        Ok(None)
+    }
     fn descriptor(&self) -> ProviderDescriptor {
         ProviderDescriptor {
             name: "Scripted fake provider".into(),

@@ -10,14 +10,16 @@ export function LaunchConnection({
   view,
   workspace,
   onWorkspaceChange,
-  onRefresh
+  onRefresh,
+  defaultExpanded = false
 }: {
   view: ProviderSetupView
   workspace: string
   onWorkspaceChange: (value: string) => void
   onRefresh: () => void
+  defaultExpanded?: boolean
 }) {
-  const [expanded, setExpanded] = useState(false)
+  const [expanded, setExpanded] = useState(defaultExpanded)
   return (
     <div data-slot="provider-setup" className="flex flex-col gap-2">
       {view.checking ? <PlainNotice>Checking Codex…</PlainNotice> : null}
@@ -48,12 +50,14 @@ export function LaunchConnection({
           <Button variant="outline" size="sm" onClick={onRefresh} disabled={view.checking}>
             Check Codex
           </Button>
-          <p className="break-all font-mono">
-            {view.version} · {view.executable}
-          </p>
-          <p data-slot="resolved-workspace" className="break-all font-mono">
-            Resolved workspace: {view.workspace}
-          </p>
+          {view.version || view.executable ? (
+            <p className="break-all font-mono">{[view.version, view.executable].filter(Boolean).join(' · ')}</p>
+          ) : null}
+          {view.workspace ? (
+            <p data-slot="resolved-workspace" className="break-all font-mono">
+              Resolved workspace: {view.workspace}
+            </p>
+          ) : null}
           <p className="text-muted-foreground">{view.mode}. Files changed on disk remain after Stop or Quit.</p>
         </div>
       ) : null}

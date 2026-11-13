@@ -9,14 +9,23 @@ type ApprovalCardProps = {
   request: ApprovalRequestView
   /** The option being sent, while the answer is on its way. */
   submittingOptionId?: string
+  defaultDetailsOpen?: boolean
   onChoose?: (optionId: string) => void
   onCancel?: () => void
 }
 
 /** An approval the agent waits on, shown in the composer dock until answered. */
-export function ApprovalCard({ request, submittingOptionId, onChoose, onCancel }: ApprovalCardProps) {
-  const [detailsOpen, setDetailsOpen] = useState(false)
+export function ApprovalCard({
+  request,
+  submittingOptionId,
+  defaultDetailsOpen = false,
+  onChoose,
+  onCancel
+}: ApprovalCardProps) {
+  const [detailsOpen, setDetailsOpen] = useState(defaultDetailsOpen)
   const busy = submittingOptionId !== undefined
+  // The buttons carry labels only, as in the design; what each option does is in Details.
+  const described = request.options.filter((option) => option.detail)
 
   return (
     <RequestCardFrame
@@ -47,7 +56,7 @@ export function ApprovalCard({ request, submittingOptionId, onChoose, onCancel }
             <span className="font-mono text-chat-code break-all">{request.access}</span>
           </p>
         )}
-        {request.details && (
+        {(request.details || described.length > 0) && (
           <div className="flex flex-col">
             <button
               type="button"
@@ -64,7 +73,17 @@ export function ApprovalCard({ request, submittingOptionId, onChoose, onCancel }
                 )}
               />
             </button>
-            {detailsOpen && (
+            {detailsOpen && described.length > 0 && (
+              <dl className="flex flex-col gap-1 pt-1">
+                {described.map((option) => (
+                  <div key={option.id}>
+                    <dt className="inline text-foreground">{option.label}: </dt>
+                    <dd className="inline">{option.detail}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            {detailsOpen && request.details && (
               <pre className="pt-1 font-mono text-chat-code whitespace-pre-wrap break-all">{request.details}</pre>
             )}
           </div>
@@ -79,16 +98,12 @@ export function ApprovalCard({ request, submittingOptionId, onChoose, onCancel }
               aria-label={option.label}
               aria-description={option.detail}
               size="sm"
-              className={option.detail ? 'h-auto min-h-8 max-w-72 items-start py-2 whitespace-normal' : undefined}
               variant={index === 0 ? 'default' : 'outline'}
               disabled={busy}
               onClick={() => onChoose?.(option.id)}
             >
               {sending && <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />}
-              <span className="flex flex-col items-start gap-1 text-left">
-                <span>{option.label}</span>
-                {option.detail ? <span className="text-xs font-normal">{option.detail}</span> : null}
-              </span>
+              {option.label}
             </Button>
           )
         })}

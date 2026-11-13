@@ -272,6 +272,12 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     await projectAction(app, a, 'Rename')
     await rename(app, 'input[aria-label="Project title"]', 'Renamed project')
     a.name = 'Renamed project'
+    await until(() => projects(app).find((p) => p.id === a.id)?.name === a.name, 'renamed Project stored')
+    await until(
+      async () => (await app.browser.$(`[data-project-id="${a.id}"]`).getAttribute('aria-label')) === a.name,
+      'renamed Project visible'
+    )
+    assert.equal(await app.browser.$(`[data-project-id="${a.id}"] > div:first-child span.text-row`).getText(), a.name)
     await projectAction(app, b, 'Move up')
     await until(() => projects(app)[0]?.id === b.id, 'manual Project order changed')
     await projectAction(app, b, 'Pin')
@@ -283,6 +289,9 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     await app.open()
     assert.deepEqual(await app.browser.$$('[data-project-id]').map((e) => e.getAttribute('data-project-id')), visible)
     assert.deepEqual(projects(app), before.projects)
+    assert.equal(projects(app).find((p) => p.id === a.id)?.name, a.name)
+    assert.equal(await app.browser.$(`[data-project-id="${a.id}"]`).getAttribute('aria-label'), a.name)
+    assert.equal(await app.browser.$(`[data-project-id="${a.id}"] > div:first-child span.text-row`).getText(), a.name)
     assert.deepEqual(await app.records(), before.traffic)
     app.result.assertions.push('Rename, pin, move, duplicate root and Project order survive relaunch')
     if (process.env.SPHYRNA_MANUAL_PICKER !== '1') app.result.inputLimit = 'Native folder chooser was not exercised'
@@ -306,12 +315,14 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     assert.equal(before.history.sessions.find((s) => s.id === third).projectId, null)
     assert.equal((await app.browser.$$(`[data-project-id="${a.id}"] [data-session-row-id]`)).length, 1)
     assert.equal((await app.browser.$$(`[data-project-id="${b.id}"] [data-session-row-id]`)).length, 1)
-    for (const project of [a, b])
-      assert.equal(await app.browser.$(`[data-project-id="${project.id}"] .tabular-nums`).getText(), '1')
+    // The folder Session is listed under Recents, after every Project group.
     const placement = await app.browser.execute((id) => {
       const groups = [...document.querySelectorAll('[data-project-id]')]
       const row = document.querySelector(`[data-session-row-id="${id}"]`)
-      return groups.every((group) => Boolean(group.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING))
+      return (
+        Boolean(row?.closest('section[aria-label="Recents"]')) &&
+        groups.every((group) => Boolean(group.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING))
+      )
     }, third)
     assert.equal(placement, true)
     await app.close()

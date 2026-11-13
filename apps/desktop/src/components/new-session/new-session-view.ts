@@ -14,6 +14,7 @@ export type ProviderInstanceView = {
 /** Where the session works: the session's folder is a project, or a plain folder (O24). */
 export type LaunchLocationView =
   | { kind: 'project'; project: ProjectView; git?: GitCheckoutView }
+  /** An empty path: no folder is chosen yet. */
   | { kind: 'folder'; path: string; git?: GitCheckoutView }
 
 export type GitCheckoutView = {

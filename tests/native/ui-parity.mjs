@@ -1,0 +1,659 @@
+// Design parity captures (docs/workflows/ui-parity.md, step 3). The connected app is driven
+// into each supported state through the scripted Codex peer; the approved fixture is rendered
+// alone in the same native webview at the same viewport; both are saved in light and dark and
+// joined into side-by-side pairs for the owner. Captures are evidence, not acceptance.
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { randomUUID } from 'node:crypto'
+import { CodexApp, until } from './codex-app.mjs'
+
+const VIEWPORT = { width: 1280, height: 850 }
+const themes = ['light', 'dark']
+
+/** Regions the pairs crop from an app capture, measured at capture time in CSS pixels. */
+const regions = {
+  sidebar: 'aside[aria-label="Sessions"]',
+  window: 'html',
+  center: '[data-slot="app-shell"] > div:first-child > div',
+  timeline: '[data-slot="session-view"] > div:first-child',
+  composer: '[data-slot="composer"]',
+  dock: '[data-slot="session-view"] > div:last-child',
+  status: '[data-slot="status-bar"]',
+  titlebar: '[data-slot="app-shell"] header'
+}
+
+async function settle(browser) {
+  await browser.executeAsync((done) => {
+    document.body.getBoundingClientRect()
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((animation) => animation.effect?.getTiming().iterations !== Infinity)
+        .map((animation) => animation.finished.catch(() => {}))
+    ).then(() => requestAnimationFrame(() => requestAnimationFrame(done)))
+  })
+}
+
+async function measure(browser, selectors) {
+  return browser.execute((selectors) => {
+    const rects = {}
+    for (const [name, selector] of Object.entries(selectors)) {
+      const element = document.querySelector(selector)
+      if (!element) continue
+      const rect = element.getBoundingClientRect()
+      rects[name] = { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+    }
+    return rects
+  }, selectors)
+}
+
+async function dispatch(app, command) {
+  const [receipt] = await app.browser.execute(
+    async (value) => [await window.__TAURI_INTERNALS__.invoke('dispatch', { command: value })],
+    command
+  )
+  return receipt
+}
+
+/**
+ * Saves the current window in both themes with reduced motion, plus the region rects. Focus
+ * left by the driver's clicks is cleared first unless the state is an open menu.
+ */
+async function shot(app, name, { keepFocus = false } = {}) {
+  const { browser } = app
+  if (!keepFocus) await browser.execute(() => document.activeElement?.blur?.())
+  for (const theme of themes) {
+    await browser.execute((theme) => {
+      document.documentElement.classList.toggle('dark', theme === 'dark')
+      document.documentElement.dataset.motion = 'reduced'
+    }, theme)
+    await settle(browser)
+    await browser.saveScreenshot(join(app.output, `${name}-${theme}.png`))
+  }
+  await browser.execute(() => document.documentElement.classList.remove('dark'))
+  const rects = await measure(browser, regions)
+  app.result.captures.push({ name, rects })
+  await writeFile(join(app.output, 'captures.json'), JSON.stringify(app.result.captures, null, 2))
+}
+
+/** Opens a hover-revealed menu the way a keyboard user does when the click only focuses it. */
+async function openMenu(app, selector) {
+  await app.browser.$(selector).click()
+  if (!(await app.browser.$('[role="menu"][data-state="open"]').isExisting())) await app.browser.keys('ArrowDown')
+  await app.browser.$('[role="menu"][data-state="open"]').waitForDisplayed()
+}
+
+/** Opens settled Turns the way a reader does; their tool runs stay folded, as in the design. */
+async function openTurns(app) {
+  for (const bar of await app.browser.$$('[data-slot="turn-bar"][aria-expanded="false"]')) await bar.click()
+}
+
+const message = (app) => app.browser.$('textarea[aria-label="Message"]')
+
+/** The setup check opens Connection details; the launch states are compared with it closed. */
+async function closeConnectionDetails(app) {
+  const disclosure = app.browser.$('button=Connection details')
+  if ((await disclosure.isExisting()) && (await disclosure.getAttribute('aria-expanded')) === 'true')
+    await disclosure.click()
+}
+
+/** The window size includes its title bar; grow it until the page itself has the size. */
+async function viewport(browser, width, height) {
+  await browser.setWindowSize(width, height)
+  const inner = await browser.execute(() => ({ width: innerWidth, height: innerHeight }))
+  if (inner.height !== height || inner.width !== width)
+    await browser.setWindowSize(width * 2 - inner.width, height * 2 - inner.height)
+}
+
+async function ready(app) {
+  await until(
+    async () => !(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly')),
+    'composer ready',
+    45000
+  )
+}
+
+async function folderTarget(app, path) {
+  await app.newSession()
+  await app.connectionDetails()
+  await app.browser.$('input[aria-label="Workspace path"]').setValue(path)
+  await app.checkCodex()
+  await ready(app)
+  await closeConnectionDetails(app)
+}
+
+async function projectTarget(app, name) {
+  await app.browser.$(`button[aria-label="New session in ${name}"]`).click()
+  await until(
+    async () =>
+      !(await app.browser.$('[data-session-id]').isExisting()) &&
+      (await app.browser.$('button[aria-label="Project"]').getText()).includes(name),
+    `draft in ${name}`
+  )
+  await app.checkCodex()
+  await ready(app)
+  await closeConnectionDetails(app)
+}
+
+async function start(app, text) {
+  await app.send(text)
+  return (await app.identity()).session
+}
+
+async function settledTurns(app, count) {
+  await until(
+    async () =>
+      (await app.browser.$$('[data-turn-status]')).length === count &&
+      ['completed', 'failed', 'interrupted'].includes(
+        await (await app.browser.$$('[data-turn-status]')).at(-1).getAttribute('data-turn-status')
+      ),
+    `${count} settled Turns`
+  )
+}
+
+async function folders(names) {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'sphyrna-parity-')))
+  const paths = {}
+  for (const name of names) {
+    paths[name] = join(root, name)
+    await mkdir(join(paths[name], '.codex'), { recursive: true })
+    await writeFile(join(paths[name], 'fixture.txt'), 'SPHYRNA fixture 42\n')
+  }
+  return paths
+}
+
+export async function runUiParityCapture({ service, binary, run, only }) {
+  await mkdir(run, { recursive: true })
+  const results = []
+  const scenario = async (id, script, body) => {
+    if (only && only !== id) return
+    const app = new CodexApp(service, binary, run, id, script)
+    app.result.captures = []
+    try {
+      await app.run(async () => {
+        await viewport(app.browser, VIEWPORT.width, VIEWPORT.height)
+        app.result.viewport = await app.browser.execute(() => ({ width: innerWidth, height: innerHeight }))
+        await body(app)
+      })
+    } catch (error) {
+      // A state that cannot be reached is evidence too; the remaining scenarios still run.
+      failures.push(`${id}: ${error.message}`)
+    } finally {
+      results.push(app.result)
+      await writeFile(join(run, 'results.json'), JSON.stringify(results, null, 2))
+    }
+  }
+  const failures = []
+
+  // Launch view, sidebar organization, a streaming and a settled Turn, follow-up while working.
+  await scenario('main', 'ordinary', async (app) => {
+    const paths = await folders(['sphyrna', 'ledger-api', 'scratch'])
+    app.workspace = paths.scratch
+    await shot(app, 'launch-first')
+    await app.connectionDetails()
+    await app.browser.$('input[aria-label="Workspace path"]').setValue(paths.scratch)
+    await app.checkCodex()
+    await ready(app)
+    // Ready and checked, as in the readyDetailsOpen fixture.
+    await app.connectionDetails()
+    await shot(app, 'launch-connection-open')
+    await closeConnectionDetails(app)
+    await shot(app, 'launch-folder')
+    for (const name of ['sphyrna', 'ledger-api'])
+      if (!(await dispatch(app, { kind: 'addProject', commandId: randomUUID(), folder: paths[name] })).accepted)
+        throw new Error(`Project ${name} was not added`)
+    await projectTarget(app, 'sphyrna')
+    await shot(app, 'launch-project')
+    await app.browser.$('button[aria-label="Model and options, Codex"]').click()
+    await app.browser.$('input[placeholder="Search models"]').waitForDisplayed()
+    await shot(app, 'launch-model-open')
+    await app.browser.keys('Escape')
+
+    // First Turn held by the peer: streaming text and running work.
+    const design = await start(app, 'Design reference HTML')
+    await app.partial()
+    await shot(app, 'working')
+    // UI-3: the next message can be drafted while the Turn works; it cannot be sent yet.
+    assert.equal(await message(app).getProperty('readOnly'), false, 'message box is editable while a Turn works')
+    await message(app).setValue('Also check the dark theme.')
+    assert.equal(await message(app).getValue(), 'Also check the dark theme.')
+    assert.ok(await app.browser.$('button[aria-label="Stop the agent"]').isExisting(), 'Stop stays available')
+    await shot(app, 'working-draft')
+    await message(app).setValue('')
+    app.result.assertions.push('UI-3: draft typed while working; Stop remains the send slot')
+    await app.gate('continue')
+    await app.terminal('completed', { expand: false })
+    await shot(app, 'settled-folded')
+    await openTurns(app)
+    await shot(app, 'settled-expanded')
+    await app.expandWork()
+    await shot(app, 'settled-runs-open')
+
+    await projectTarget(app, 'sphyrna')
+    const engine = await start(app, 'Engine IPC sketch')
+    await settledTurns(app, 1)
+    await projectTarget(app, 'sphyrna')
+    const chart = await start(app, 'Pick a chart library')
+    await settledTurns(app, 1)
+    await projectTarget(app, 'ledger-api')
+    const payments = await start(app, 'Add idempotency keys to payments')
+    await settledTurns(app, 1)
+    await folderTarget(app, paths.scratch)
+    await start(app, 'Scratch notes on the release checklist')
+    await settledTurns(app, 1)
+    await dispatch(app, { kind: 'pinSession', commandId: randomUUID(), sessionId: chart, pinned: true })
+    await dispatch(app, { kind: 'markSession', commandId: randomUUID(), sessionId: design, unread: true })
+    await app.selectSession(payments)
+    for (const bar of await app.browser.$$('[data-slot="turn-bar"][aria-expanded="true"]')) await bar.click()
+    await shot(app, 'sidebar-full')
+
+    // UI-5: each Session keeps its own unsent draft.
+    await message(app).setValue('Draft for the payments session')
+    await app.selectSession(engine)
+    assert.equal(await message(app).getValue(), '', 'another Session starts without that draft')
+    await app.selectSession(payments)
+    assert.equal(await message(app).getValue(), 'Draft for the payments session')
+    await message(app).setValue('')
+    app.result.assertions.push('UI-5: drafts stay with their Session across switches')
+
+    // UI-2: a follow-up keeps the open timeline instead of selecting the Session again.
+    await rm(join(app.control, 'continue'), { force: true })
+    await app.selectSession(engine)
+    await app.browser.execute(() => document.querySelector('[data-turn-id]')?.setAttribute('data-parity-kept', 'yes'))
+    await message(app).setValue('Check the protocol tests too.')
+    await app.browser.$('button[aria-label="Send"]').click()
+    await until(async () => (await app.browser.$$('[data-turn-status]')).length === 2, 'follow-up Turn')
+    assert.ok(await app.browser.$('[data-parity-kept="yes"]').isExisting(), 'earlier Turn was not remounted')
+    assert.equal((await app.identity()).session, engine)
+    app.result.assertions.push('UI-2: follow-up appended without reselecting or remounting the timeline')
+    await shot(app, 'followup-working')
+    await app.selectSession(payments)
+    await shot(app, 'sidebar-with-working')
+    await app.gate('continue')
+
+    // The Project bar itself folds the group.
+    await app.browser.$('section[aria-label="ledger-api"] button[aria-expanded="true"]').click()
+    await shot(app, 'group-collapsed')
+    await app.browser.$('section[aria-label="ledger-api"] button[aria-expanded="false"]').click()
+    await openMenu(app, `[data-session-row-id="${engine}"] button[aria-label="Session actions: Engine IPC sketch"]`)
+    await shot(app, 'row-menu', { keepFocus: true })
+    await app.browser.keys('Escape')
+    await openMenu(app, 'button[aria-label="Project actions: sphyrna"]')
+    await shot(app, 'project-menu', { keepFocus: true })
+    await app.browser.keys('Escape')
+
+    await viewport(app.browser, 760, 700)
+    await shot(app, 'narrow-settled')
+    await viewport(app.browser, VIEWPORT.width, VIEWPORT.height)
+  })
+
+  // A live approval, then its receipt after the provider resolves it.
+  await scenario('approval', 'approval-command', async (app) => {
+    await app.setup()
+    await start(app, 'Add a comment to src/a.ts.')
+    await app.partial()
+    await app.approval()
+    // The card takes focus when it arrives; its ring is part of the approved state.
+    await shot(app, 'approval-pending', { keepFocus: true })
+    const details = app.browser.$('[data-slot="request-card"]').$('button=Details')
+    await details.click()
+    await shot(app, 'approval-details-open')
+    await details.click()
+    await app.choose('Allow once')
+    await until(async () => app.browser.$('[data-response-submitted="true"]').isExisting(), 'response submitted')
+    await shot(app, 'approval-submitted', { keepFocus: true })
+    await app.gate('resolution')
+    await app.terminal('completed', { expand: false })
+    await shot(app, 'approval-receipt-folded')
+    await app.expandWork()
+    await shot(app, 'approval-receipt-expanded')
+    // UI-4: the receipt names what was approved.
+    const receipt = await app.browser.$('[data-slot="request-receipt"]').getText()
+    assert.match(receipt, /approved\.txt/)
+    assert.match(receipt, /Allow once/)
+    app.result.assertions.push(`UI-4: receipt keeps its subject: ${receipt.replaceAll('\n', ' | ')}`)
+  })
+
+  // Stop while an approval waits: Stopping, the cancelled receipt, then Interrupted.
+  await scenario('interrupt', 'approval-command', async (app) => {
+    await app.setup()
+    await start(app, 'Run the migration check.')
+    await app.partial()
+    await app.approval()
+    await app.browser.$('button[aria-label="Stop the agent"]').click()
+    await until(async () => (await app.state()) === 'stopping', 'Stopping')
+    await shot(app, 'stopping')
+    await app.gate('interrupt-terminal')
+    await app.terminal('interrupted', { expand: false })
+    await shot(app, 'interrupted-folded')
+    await openTurns(app)
+    await shot(app, 'interrupted-expanded')
+  })
+
+  // The provider exits: a failed Turn with work whose outcome is unconfirmed.
+  await scenario('failure', 'failure', async (app) => {
+    await app.setup()
+    await start(app, "Map the ledger's settlement states")
+    await app.partial()
+    await app.approval()
+    await app.gate('continue')
+    await app.terminal('failed', { expand: false })
+    await shot(app, 'failed-folded')
+    await openTurns(app)
+    await shot(app, 'failed-expanded')
+  })
+
+  // An untested provider version must be acknowledged before the first message.
+  await scenario('version', 'untested-version', async (app) => {
+    await app.connectionDetails()
+    await app.browser.$('input[aria-label="Workspace path"]').setValue(app.workspace)
+    await app.checkCodex()
+    await until(async () => app.browser.$('[data-slot="version-warning"]').isExisting(), 'version warning', 45000)
+    await closeConnectionDetails(app)
+    await shot(app, 'version-warning')
+  })
+
+  // The approved fixtures in the same webview and viewport, then the pairs.
+  await scenario('fixtures', 'fixture-only', async (app) => {
+    const { browser } = app
+    const origin = await browser.getUrl()
+    const fixture = async (file, state) => {
+      const name = `${file.replaceAll('/', '_')}-${state}`
+      await browser.url(
+        new URL(`/fixtures.html?file=components/${file}&state=${state}&bare=1&motion=reduced`, origin).href
+      )
+      await browser.$('[data-fixture-root]').waitForExist({ timeout: 15000 })
+      if (state.endsWith('Open') || state === 'effortPanelOpen' || state === 'codexSessionEffortPanel')
+        await browser
+          .$('[data-state="open"]')
+          .waitForExist({ timeout: 5000 })
+          .catch(() => {})
+      // A fixture taller than the window is captured whole: grow the window to its content.
+      const content = await browser.execute(() => {
+        const root = document.querySelector('[data-fixture-root] > *')
+        return Math.ceil(Math.max(root?.scrollHeight ?? 0, root?.getBoundingClientRect().bottom ?? 0))
+      })
+      if (content > VIEWPORT.height) await viewport(browser, VIEWPORT.width, content)
+      for (const theme of themes) {
+        await browser.execute((theme) => document.documentElement.classList.toggle('dark', theme === 'dark'), theme)
+        await settle(browser)
+        await browser.saveScreenshot(join(app.output, `${name}-${theme}.png`))
+      }
+      const rects = await measure(browser, { root: '[data-fixture-root] > *', ...regions })
+      if (rects.root) rects.root.height = Math.max(rects.root.height, content - rects.root.y)
+      if (content > VIEWPORT.height) await viewport(browser, VIEWPORT.width, VIEWPORT.height)
+      app.result.captures.push({ name, rects })
+      await writeFile(join(app.output, 'captures.json'), JSON.stringify(app.result.captures, null, 2))
+    }
+    for (const [file, state] of fixtureStates) await fixture(file, state)
+
+    const captures = {}
+    for (const result of results)
+      for (const capture of result.captures ?? []) captures[capture.name] = { ...capture, dir: join(run, result.id) }
+    for (const capture of app.result.captures) captures[capture.name] = { ...capture, dir: app.output }
+    await mkdir(join(run, 'pairs'), { recursive: true })
+    for (const pair of pairs) {
+      const sides = [pair.design, pair.app].map(([name, region]) => ({ name, region, capture: captures[name] }))
+      if (sides.some((side) => !side.capture?.rects[side.region])) {
+        app.result.missingPairs ??= []
+        app.result.missingPairs.push(pair.id)
+        continue
+      }
+      for (const theme of themes) {
+        const images = []
+        for (const side of sides)
+          images.push({
+            data: (await readFile(join(side.capture.dir, `${side.name}-${theme}.png`))).toString('base64'),
+            rect: side.capture.rects[side.region],
+            page: side.capture.rects.window.width
+          })
+        const size = await browser.execute(
+          (images, labels, theme) => {
+            document.documentElement.classList.toggle('dark', theme === 'dark')
+            const gap = 16
+            const label = 28
+            const natural = images.reduce((sum, image) => sum + image.rect.width, gap * 3)
+            const scale = Math.min(
+              1,
+              (1280 - gap * 3) / (natural - gap * 3),
+              790 / Math.max(...images.map((i) => i.rect.height))
+            )
+            document.body.innerHTML = ''
+            document.body.style.cssText = `margin:0;padding:${gap}px;display:flex;gap:${gap}px;align-items:flex-start;background:${theme === 'dark' ? '#2a2a2a' : '#e8e8e8'};font:600 13px -apple-system,system-ui;color:${theme === 'dark' ? '#eee' : '#222'}`
+            images.forEach((image, index) => {
+              const column = document.createElement('div')
+              const caption = document.createElement('div')
+              caption.textContent = labels[index]
+              caption.style.cssText = `height:${label}px`
+              const frame = document.createElement('div')
+              const { x, y, width, height } = image.rect
+              frame.style.cssText = `width:${width * scale}px;height:${height * scale}px;overflow:hidden;position:relative;outline:1px solid ${theme === 'dark' ? '#555' : '#bbb'}`
+              const img = document.createElement('img')
+              img.src = `data:image/png;base64,${image.data}`
+              img.style.cssText = `position:absolute;left:${-x * scale}px;top:${-y * scale}px;width:${image.page * scale}px;max-width:none`
+              frame.append(img)
+              column.append(caption, frame)
+              document.body.append(column)
+            })
+            return {
+              width: Math.ceil(images.reduce((sum, image) => sum + image.rect.width * scale, gap * 3)),
+              height: Math.ceil(Math.max(...images.map((image) => image.rect.height)) * scale + label + gap * 2)
+            }
+          },
+          images,
+          ['Approved design', 'App'],
+          theme
+        )
+        await browser.setWindowSize(Math.max(size.width, 400), Math.max(size.height, 200))
+        // The window size includes its title bar; grow it until the page itself fits.
+        const inner = await browser.execute(() => innerHeight)
+        if (inner < size.height) await browser.setWindowSize(Math.max(size.width, 400), size.height * 2 - inner)
+        await until(
+          () => browser.execute(() => [...document.images].every((image) => image.complete && image.naturalWidth > 0)),
+          'pair images decoded'
+        )
+        await settle(browser)
+        await browser.saveScreenshot(join(run, 'pairs', `${pair.id}-${theme}.png`))
+      }
+    }
+    await browser.setWindowSize(VIEWPORT.width, VIEWPORT.height)
+    await browser.url(origin)
+    await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
+  })
+  if (failures.length) throw new Error(`Unreached parity states: ${failures.join('; ')}`)
+}
+
+/** Fixture states captured for the pairs. */
+const fixtureStates = [
+  ['app-shell/app-shell', 'settledSession'],
+  ['app-shell/app-shell', 'workingWithPendingApproval'],
+  ['app-shell/app-shell', 'newSession'],
+  ['session-list/sidebar-views', 'projectView'],
+  ['session-list/sidebar-views', 'projectGroupControls'],
+  ['session-list/sidebar-views', 'projectGroupFolded'],
+  ['session-list/session-row', 'readUnreadAndStates'],
+  ['session-list/session-menu', 'rightClickForMenu'],
+  ['session-list/session-menu', 'rowActionsMenuOpen'],
+  ['session-list/session-menu', 'removeProjectConfirm'],
+  ['composer/composer', 'codexSessionIdle'],
+  ['composer/composer', 'codexSessionWorkingDraft'],
+  ['composer/composer', 'codexSessionCannotContinue'],
+  ['session-timeline/plans-and-notices', 'stateNotices'],
+  ['session-timeline/plans-and-notices', 'turnOutcomes'],
+  ['session-requests/request-timeline', 'receiptDeliveryUncertain'],
+  ['composer/composer', 'idleEmpty'],
+  ['composer/composer', 'workingStop'],
+  ['composer/composer', 'stopping'],
+  ['composer/composer', 'sendDisabled'],
+  ['composer/composer', 'codexSessionEffortPanel'],
+  ['composer/composer', 'modelPickerOpen'],
+  ['composer/composer', 'frozenModelOptions'],
+  ['session-timeline/session-turn', 'settledFolded'],
+  ['session-timeline/session-turn', 'settledUnfolded'],
+  ['session-timeline/session-turn', 'working'],
+  ['session-timeline/session-turn', 'barStates'],
+  ['session-timeline/tool-run', 'openRunWithFailure'],
+  ['session-timeline/tool-run', 'unconfirmedOutcome'],
+  ['session-timeline/file-change', 'fileChangesFolded'],
+  ['session-timeline/plans-and-notices', 'notices'],
+  ['session-requests/approval-card', 'commandWithReasonAndAccess'],
+  ['session-requests/approval-card', 'sendingAnswer'],
+  ['session-requests/request-timeline', 'pendingInPlaceOfComposer'],
+  ['session-requests/request-timeline', 'receiptStates'],
+  ['new-session/new-session', 'folderWithoutGit'],
+  ['new-session/new-session', 'gitProjectReady'],
+  ['new-session/launch-connection', 'ready'],
+  ['new-session/launch-connection', 'readyDetailsOpen'],
+  ['session-requests/approval-card', 'optionDescriptionsInDetails'],
+  ['status-bar/status-bar', 'working']
+]
+
+const shotName = (file, state) => `${file.replaceAll('/', '_')}-${state}`
+
+/** Pair id → [design capture, region] and [app capture, region]. */
+const pairs = [
+  {
+    id: 'sidebar-full',
+    design: [shotName('app-shell/app-shell', 'settledSession'), 'sidebar'],
+    app: ['sidebar-full', 'sidebar']
+  },
+  {
+    id: 'sidebar-working',
+    design: [shotName('session-list/session-row', 'readUnreadAndStates'), 'root'],
+    app: ['sidebar-with-working', 'sidebar']
+  },
+  {
+    id: 'sidebar-collapsed-group',
+    design: [shotName('session-list/sidebar-views', 'projectGroupFolded'), 'root'],
+    app: ['group-collapsed', 'sidebar']
+  },
+  {
+    id: 'sidebar-row-menu',
+    design: [shotName('session-list/session-menu', 'rowActionsMenuOpen'), 'root'],
+    app: ['row-menu', 'sidebar']
+  },
+  {
+    id: 'window-settled',
+    design: [shotName('app-shell/app-shell', 'settledSession'), 'root'],
+    app: ['sidebar-full', 'window']
+  },
+  {
+    id: 'window-approval',
+    design: [shotName('app-shell/app-shell', 'workingWithPendingApproval'), 'root'],
+    app: ['approval-pending', 'window']
+  },
+  {
+    id: 'window-new-session',
+    design: [shotName('app-shell/app-shell', 'newSession'), 'root'],
+    app: ['launch-project', 'window']
+  },
+  {
+    id: 'composer-idle',
+    design: [shotName('composer/composer', 'codexSessionIdle'), 'root'],
+    app: ['settled-folded', 'dock']
+  },
+  { id: 'composer-working', design: [shotName('composer/composer', 'workingStop'), 'root'], app: ['working', 'dock'] },
+  {
+    id: 'composer-working-draft',
+    design: [shotName('composer/composer', 'codexSessionWorkingDraft'), 'root'],
+    app: ['working-draft', 'dock']
+  },
+  { id: 'composer-stopping', design: [shotName('composer/composer', 'stopping'), 'root'], app: ['stopping', 'dock'] },
+  {
+    id: 'composer-model-open',
+    design: [shotName('composer/composer', 'modelPickerOpen'), 'root'],
+    app: ['launch-model-open', 'center']
+  },
+  {
+    id: 'turn-settled-folded',
+    design: [shotName('session-timeline/session-turn', 'settledFolded'), 'root'],
+    app: ['settled-folded', 'timeline']
+  },
+  {
+    id: 'turn-settled-expanded',
+    design: [shotName('session-timeline/session-turn', 'settledUnfolded'), 'root'],
+    app: ['settled-expanded', 'timeline']
+  },
+  {
+    id: 'turn-working',
+    design: [shotName('session-timeline/session-turn', 'working'), 'root'],
+    app: ['working', 'timeline']
+  },
+  {
+    id: 'turn-file-changes',
+    design: [shotName('session-timeline/file-change', 'fileChangesFolded'), 'root'],
+    app: ['settled-runs-open', 'timeline']
+  },
+  {
+    id: 'turn-runs-open',
+    design: [shotName('session-timeline/tool-run', 'openRunWithFailure'), 'root'],
+    app: ['settled-runs-open', 'timeline']
+  },
+  {
+    id: 'turn-failed',
+    design: [shotName('session-timeline/tool-run', 'unconfirmedOutcome'), 'root'],
+    app: ['failed-expanded', 'timeline']
+  },
+  {
+    id: 'turn-failed-notice',
+    design: [shotName('session-timeline/plans-and-notices', 'turnOutcomes'), 'root'],
+    app: ['failed-folded', 'timeline']
+  },
+  {
+    id: 'turn-interrupted',
+    design: [shotName('session-timeline/plans-and-notices', 'turnOutcomes'), 'root'],
+    app: ['interrupted-folded', 'timeline']
+  },
+  {
+    id: 'approval-dock',
+    design: [shotName('session-requests/request-timeline', 'pendingInPlaceOfComposer'), 'root'],
+    app: ['approval-pending', 'center']
+  },
+  {
+    id: 'approval-details-open',
+    design: [shotName('session-requests/approval-card', 'optionDescriptionsInDetails'), 'root'],
+    app: ['approval-details-open', 'dock']
+  },
+  {
+    id: 'approval-submitted',
+    design: [shotName('session-requests/approval-card', 'sendingAnswer'), 'root'],
+    app: ['approval-submitted', 'dock']
+  },
+  {
+    id: 'approval-receipt',
+    design: [shotName('session-requests/request-timeline', 'receiptStates'), 'root'],
+    app: ['approval-receipt-expanded', 'timeline']
+  },
+  {
+    id: 'launch-folder',
+    design: [shotName('new-session/new-session', 'folderWithoutGit'), 'root'],
+    app: ['launch-folder', 'center']
+  },
+  {
+    id: 'launch-project',
+    design: [shotName('new-session/new-session', 'gitProjectReady'), 'root'],
+    app: ['launch-project', 'center']
+  },
+  {
+    id: 'launch-connection',
+    design: [shotName('new-session/launch-connection', 'readyDetailsOpen'), 'root'],
+    app: ['launch-connection-open', 'center']
+  },
+  {
+    id: 'launch-version',
+    design: [shotName('session-timeline/plans-and-notices', 'stateNotices'), 'root'],
+    app: ['version-warning', 'center']
+  },
+  {
+    id: 'status-bar',
+    design: [shotName('status-bar/status-bar', 'working'), 'root'],
+    app: ['sidebar-with-working', 'status']
+  },
+  {
+    id: 'narrow',
+    design: [shotName('app-shell/app-shell', 'settledSession'), 'root'],
+    app: ['narrow-settled', 'window']
+  }
+]

@@ -8,7 +8,7 @@ use history_store::HistoryStore;
 use session_state::SessionState;
 use sphyrna_contracts::*;
 use sphyrna_provider::{
-    Provider, ProviderControl, ResponsePermit, RuntimeRegistry, StartRequest,
+    Provider, ProviderControl, ProviderVersion, ResponsePermit, RuntimeRegistry, StartRequest,
     protocol::{Outcome, ProviderEvent},
 };
 use std::{
@@ -174,6 +174,11 @@ struct Inner {
     updates: broadcast::Sender<EngineEvent>,
     provider: Arc<dyn Provider>,
     fixture_workspace: PathBuf,
+}
+struct PreparedVersion {
+    provider: Arc<dyn Provider>,
+    generation: u64,
+    result: Result<Option<ProviderVersion>, String>,
 }
 struct StoreRuntimeRegistry {
     inner: Weak<Inner>,
@@ -481,6 +486,13 @@ impl Engine {
         true
     }
     pub fn dispatch(&self, command: Command) -> CommandReceipt {
+        self.dispatch_prepared(command, None)
+    }
+    fn dispatch_prepared(
+        &self,
+        command: Command,
+        prepared: Option<PreparedVersion>,
+    ) -> CommandReceipt {
         let mut state = self.0.state.lock().unwrap();
         if let Some(receipt) = state.receipts.get(command.id()) {
             return receipt.clone();
@@ -514,7 +526,7 @@ impl Engine {
         if state.closing {
             receipt.error = Some("Application is shutting down".into());
         } else {
-            match command {
+            match command.clone() {
                 Command::Configure {
                     workspace,
                     model,
@@ -717,10 +729,6 @@ impl Engine {
                     }) {
                         receipt.error =
                             Some("Complete provider setup before sending a message".into());
-                    } else if Self::version_blocked(&state) {
-                        receipt.error = Some(
-                            "Acknowledge the untested provider version before starting work".into(),
-                        );
                     } else {
                         let workspace = canonical.unwrap().to_string_lossy().into_owned();
                         if state.active_workspaces.contains_key(&workspace) {
@@ -855,6 +863,61 @@ impl Engine {
                 }
             }
         }
+        if matches!(effect, Some(Effect::Start { .. })) {
+            let Some(preflight) = prepared.as_ref() else {
+                let provider = self.0.provider.for_turn();
+                let generation = state.setup_generation;
+                drop(state);
+                let result = provider.prepare_version();
+                // Revalidate the command and its receipt after provider I/O. Other
+                // Sessions, selection and shutdown remain responsive while it waits.
+                return self.dispatch_prepared(
+                    command,
+                    Some(PreparedVersion {
+                        provider,
+                        generation,
+                        result,
+                    }),
+                );
+            };
+            let mut refusal = None;
+            if preflight.generation != state.setup_generation {
+                refusal = Some(
+                    "Provider setup changed while checking its version. Send the message again."
+                        .to_string(),
+                );
+            } else if let Ok(Some(version)) = &preflight.result
+                && !version.tested
+                && !state.acknowledged_versions.contains(&version.version)
+            {
+                refusal = Some(
+                    "Acknowledge the untested provider version before starting work".to_string(),
+                );
+            }
+            if let Some(error) = refusal {
+                changes.clear();
+                effect = None;
+                next_selection = None;
+                receipt.accepted = false;
+                receipt.turn_id = None;
+                receipt.session_id = match &command {
+                    Command::SendMessage { session_id, .. } => Some(session_id.clone()),
+                    _ => None,
+                };
+                receipt.error = Some(error);
+            }
+            if preflight.generation == state.setup_generation
+                && let Ok(Some(version)) = &preflight.result
+                && let Some(mut setup) = state.setup.clone()
+            {
+                setup.untested_version = (!version.tested).then(|| version.version.clone());
+                setup.acknowledged_version = state
+                    .acknowledged_versions
+                    .contains(&version.version)
+                    .then(|| version.version.clone());
+                changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
+            }
+        }
         if !self.transition(&mut state, changes, Some(&receipt), true) {
             receipt.accepted = false;
             receipt.session_id = None;
@@ -869,11 +932,11 @@ impl Engine {
             state.selected_session = selected;
         }
         if let Some(effect) = effect {
-            self.execute(&mut state, effect);
+            self.execute(&mut state, effect, prepared);
         }
         receipt
     }
-    fn execute(&self, state: &mut State, effect: Effect) {
+    fn execute(&self, state: &mut State, effect: Effect, prepared: Option<PreparedVersion>) {
         match effect {
             Effect::InvalidateTarget => {
                 state.setup_generation += 1;
@@ -894,7 +957,7 @@ impl Engine {
             } => {
                 let (controls, control_rx) = mpsc::unbounded_channel();
                 let engine = Arc::downgrade(&self.0);
-                let provider = self.0.provider.for_turn();
+                let provider = prepared.expect("Start was prepared before commit").provider;
                 let target = session_id.clone();
                 let runtime_turn = turn_id.clone();
                 let task = tokio::spawn(async move {

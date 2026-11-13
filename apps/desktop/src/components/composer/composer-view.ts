@@ -104,3 +104,6 @@ export type SlashMenuView = {
 
 /** A skill chosen from the `/` menu. It rides at the start of the next message. */
 export type SkillPillView = { id: string; label: string }
+
+/** Why a started session's model and options cannot change (they are fixed at its start). */
+export const sessionOptionsFixedReason = 'Set when the session starts.'

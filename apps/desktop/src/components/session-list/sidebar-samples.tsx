@@ -2,10 +2,22 @@
 // composites. Ordering logic belongs to the engine and the screen layer.
 import { SessionCard } from './session-card'
 import { ProjectGroup, SessionSection } from './session-list-groups'
-import { projects, sessions } from './session-list-samples'
+import { projects, providers, sessions } from './session-list-samples'
 import { SessionRow } from './session-row'
+import type { SessionRowView } from './session-list-view'
 
-/** Pinned, then project groups with sessions newest first. */
+/** A Session without a Project, listed under Recents. */
+const scratchNotes: Omit<SessionRowView, 'project'> = {
+  title: 'Scratch notes on the release checklist',
+  unread: false,
+  state: 'idle',
+  timeLabel: '1d',
+  childCount: 0,
+  model: 'GPT-6.1',
+  provider: providers.codex
+}
+
+/** Pinned, then project groups with sessions newest first, then Sessions without a Project. */
 export function ProjectViewSample({ withCurrent = true }: { withCurrent?: boolean }) {
   return (
     <>
@@ -13,20 +25,23 @@ export function ProjectViewSample({ withCurrent = true }: { withCurrent?: boolea
         <SessionRow session={sessions.question} />
       </SessionSection>
       <SessionSection label="Projects">
-        <ProjectGroup project={projects.sphyrna} count={3} onNewSession={() => undefined}>
+        <ProjectGroup project={projects.sphyrna} onNewSession={() => undefined}>
           <SessionRow underProject session={sessions.designReference} />
           <SessionRow underProject session={sessions.engineIpc} />
           <SessionRow underProject session={sessions.backpressure} />
         </ProjectGroup>
-        <ProjectGroup project={projects.ledger} count={3} onNewSession={() => undefined}>
+        <ProjectGroup project={projects.ledger} onNewSession={() => undefined}>
           <SessionRow underProject session={sessions.idempotency} current={withCurrent} />
           <SessionRow underProject session={sessions.flakyTest} />
           <SessionRow underProject session={sessions.settlementStates} />
         </ProjectGroup>
-        <ProjectGroup project={projects.thesis} count={2} onNewSession={() => undefined}>
+        <ProjectGroup project={projects.thesis} onNewSession={() => undefined}>
           <SessionRow underProject session={sessions.outline} />
           <SessionRow underProject session={sessions.relatedWork} />
         </ProjectGroup>
+      </SessionSection>
+      <SessionSection label="Recents">
+        <SessionRow session={scratchNotes} />
       </SessionSection>
     </>
   )

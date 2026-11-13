@@ -1,4 +1,16 @@
-import { Archive, GitFork, Mail, MailOpen, Pencil, Pin, PinOff, Trash2, type LucideIcon } from 'lucide-react'
+import {
+  Archive,
+  Ellipsis,
+  FolderPlus,
+  GitFork,
+  Mail,
+  MailOpen,
+  Pencil,
+  Pin,
+  PinOff,
+  Trash2,
+  type LucideIcon
+} from 'lucide-react'
 import type { ReactNode } from 'react'
 import {
   ContextMenu,
@@ -7,7 +19,14 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger
 } from '@/components/ui/context-menu'
-import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
+import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger
+} from '@/components/ui/dropdown-menu'
 
 export type SessionMenuView = {
   pinned: boolean
@@ -38,7 +57,9 @@ function entries(view: SessionMenuView, actions: SessionMenuActions): Entry[] {
       onSelect: actions.onToggleUnread
     },
     ...(actions.onFork ? [{ label: 'Fork', icon: GitFork, onSelect: actions.onFork }] : []),
-    ...(actions.onPromote ? [{ label: 'Make this folder a project', icon: Pencil, onSelect: actions.onPromote }] : []),
+    ...(actions.onPromote
+      ? [{ label: 'Make this folder a project', icon: FolderPlus, onSelect: actions.onPromote }]
+      : []),
     ...(actions.onArchive ? [{ label: 'Archive', icon: Archive, onSelect: actions.onArchive, groupStart: true }] : []),
     { label: 'Delete…', icon: Trash2, onSelect: actions.onDelete, destructive: true }
   ]
@@ -54,6 +75,33 @@ export function SessionDropdownMenuItems({ view, actions }: { view: SessionMenuV
       </DropdownMenuItem>
     </MenuEntry>
   ))
+}
+
+/** The row's own "…" button, revealed on hover or focus: the same actions as right-click. */
+export function SessionMenuButton({
+  title,
+  view,
+  actions,
+  defaultOpen
+}: {
+  title: string
+  view: SessionMenuView
+  actions: SessionMenuActions
+  /** Fixtures only. */
+  defaultOpen?: boolean
+}) {
+  return (
+    <DropdownMenu modal={false} defaultOpen={defaultOpen}>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon-xs" aria-label={`Session actions: ${title}`}>
+          <Ellipsis />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-52">
+        <SessionDropdownMenuItems view={view} actions={actions} />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
 }
 
 type SessionContextMenuProps = {

@@ -8,6 +8,13 @@ import { DockedTaskList } from './docked-task-list'
 import { InterruptedTurnNotice } from './interrupted-turn-notice'
 import { PlainNotice, TonedNotice } from './notice-row'
 import { PlanCard } from './plan-card'
+import {
+  ActionErrorNotice,
+  RuntimeRecoveryNotice,
+  StorageErrorNotice,
+  TurnOutcomeNotice,
+  UntestedVersionNotice
+} from './state-notices'
 import { SessionTurn } from './session-turn'
 import { TaskList } from './task-list'
 import { answer, bars, interruptedTurn, plan, prompt, providerError, settledRun, taskList } from './timeline-samples'
@@ -46,7 +53,9 @@ export const planCard = defineFixture({
   render: () => (
     <ChatFrame>
       <SessionTurn
-        user={<UserMessage message={{ ...prompt, text: 'Plan how to bound the PTY reader. Do not change code yet.' }} />}
+        user={
+          <UserMessage message={{ ...prompt, text: 'Plan how to bound the PTY reader. Do not change code yet.' }} />
+        }
         bar={{ ...bars.completed, durationLabel: '48s' }}
         work={<ToolRun run={settledRun} />}
         kept={<PlanCard plan={plan} />}
@@ -108,6 +117,40 @@ export const autoContinueCountdown = defineFixture({
   render: () => (
     <ChatFrame>
       <AutoContinueDemo />
+    </ChatFrame>
+  )
+})
+
+export const stateNotices = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <UntestedVersionNotice provider="Codex" version="0.168.0" acknowledged={false} onAcknowledge={() => undefined} />
+      <UntestedVersionNotice provider="Codex" version="0.168.0" acknowledged onAcknowledge={() => undefined} />
+      <StorageErrorNotice
+        error="The history store is already open in another Sphyrna window."
+        path="~/Library/Application Support/Sphyrna/history.sqlite3"
+      />
+      <RuntimeRecoveryNotice error="Process 4312 from the previous run did not exit." />
+      <ActionErrorNotice error="Another session is working in ~/code/ledger-api." />
+    </ChatFrame>
+  )
+})
+
+export const turnOutcomes = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <SessionTurn
+        user={<UserMessage message={prompt} />}
+        bar={bars.failed}
+        work={<ToolRun run={settledRun} />}
+        kept={<TurnOutcomeNotice status="failed" error="Codex exited before the turn finished." unsavedContent />}
+      />
+      <SessionTurn
+        user={<UserMessage message={prompt} />}
+        bar={bars.interrupted}
+        work={<ToolRun run={settledRun} />}
+        kept={<TurnOutcomeNotice status="interrupted" unsavedContent={false} />}
+      />
     </ChatFrame>
   )
 })

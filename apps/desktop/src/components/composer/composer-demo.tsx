@@ -4,7 +4,15 @@ import { useState } from 'react'
 import { providers } from '@/components/session-list/session-list-samples'
 import { Composer } from './composer'
 import { claudeModels, codexModels, runtimeModes, sessionOptions, slashMenu } from './composer-samples'
-import type { AttachmentView, ComposerTurnState, ContextUsageView, ModelView, QueuedMessageView, SessionOptionView, SkillPillView } from './composer-view'
+import type {
+  AttachmentView,
+  ComposerTurnState,
+  ContextUsageView,
+  ModelView,
+  QueuedMessageView,
+  SessionOptionView,
+  SkillPillView
+} from './composer-view'
 import { ContextUsageRing } from './context-usage-ring'
 import { InteractionModeToggle } from './interaction-mode-toggle'
 import { ModelOptionsPicker } from './model-options-picker'
@@ -42,7 +50,8 @@ export function ComposerDemo(props: ComposerDemoProps) {
   const [options, setOptions] = useState(sessionOptions)
   const [skills, setSkills] = useState(props.skills ?? [])
   const model = models.find((candidate) => candidate.id === modelId)
-  const defaultEffortId = model?.effortLevels?.find((level) => level.id === 'high')?.id ?? model?.effortLevels?.at(-1)?.id
+  const defaultEffortId =
+    model?.effortLevels?.find((level) => level.id === 'high')?.id ?? model?.effortLevels?.at(-1)?.id
   const working = turn !== 'idle'
 
   const changeOption = (id: string, value: string | boolean) =>
@@ -71,9 +80,16 @@ export function ComposerDemo(props: ComposerDemoProps) {
         attachments={attachments}
         onAttach={() => undefined}
         onRemoveAttachment={(id) => setAttachments((current) => current.filter((attachment) => attachment.id !== id))}
-        slashMenu={props.loadingSkills ? { items: slashMenu.items.filter((item) => item.kind === 'command'), loadingSkills: true } : slashMenu}
+        slashMenu={
+          props.loadingSkills
+            ? { items: slashMenu.items.filter((item) => item.kind === 'command'), loadingSkills: true }
+            : slashMenu
+        }
         onChooseSlashItem={(item) => {
-          if (item.kind === 'skill') setSkills((current) => (current.some((skill) => skill.id === item.id) ? current : [...current, { id: item.id, label: item.label }]))
+          if (item.kind === 'skill')
+            setSkills((current) =>
+              current.some((skill) => skill.id === item.id) ? current : [...current, { id: item.id, label: item.label }]
+            )
           if (item.id === 'plan') setPlanning(true)
         }}
         skills={skills}
@@ -88,7 +104,12 @@ export function ComposerDemo(props: ComposerDemoProps) {
         onStop={() => setTurn('stopping')}
         leadingControls={
           <>
-            <RuntimeModePicker modes={runtimeModes} modeId={modeId} onModeChange={setModeId} defaultOpen={props.open === 'modes'} />
+            <RuntimeModePicker
+              modes={runtimeModes}
+              modeId={modeId}
+              onModeChange={setModeId}
+              defaultOpen={props.open === 'modes'}
+            />
             <InteractionModeToggle planning={planning} onPlanningChange={setPlanning} shortcut="toggle-plan-mode" />
           </>
         }
@@ -119,4 +140,3 @@ export function ComposerDemo(props: ComposerDemoProps) {
     </div>
   )
 }
-

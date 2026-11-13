@@ -14,6 +14,12 @@ pub(crate) struct Identity {
     pub pid_version: u32,
     pub coalition: u64,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SignalOutcome {
+    Sent,
+    AlreadyGone,
+}
+
 #[cfg(target_os = "macos")]
 #[derive(Serialize, Deserialize)]
 struct Bootstrap {
@@ -98,17 +104,17 @@ mod mac {
             coalition: coal[0],
         })
     }
-    fn signal(identity: &Identity, signal: i32) -> io::Result<()> {
+    fn signal(identity: &Identity, signal: i32) -> io::Result<SignalOutcome> {
         let mut token = AuditToken { values: [0; 8] };
         token.values[5] = identity.pid;
         token.values[7] = identity.pid_version;
         let result = unsafe { proc_signal_with_audittoken(&token, signal) };
         if result == 0 {
-            Ok(())
+            Ok(SignalOutcome::Sent)
         } else {
             let error = io::Error::last_os_error();
             if error.raw_os_error() == Some(libc::ESRCH) {
-                Ok(())
+                Ok(SignalOutcome::AlreadyGone)
             } else {
                 Err(error)
             }
@@ -286,6 +292,12 @@ mod mac {
             Ok(())
         }
         pub fn reap(token: &str) -> Result<(), String> {
+            Self::reap_with_observer(token, &mut |_, _, _| {})
+        }
+        pub fn reap_with_observer(
+            token: &str,
+            observer: &mut dyn FnMut(&Identity, i32, SignalOutcome),
+        ) -> Result<(), String> {
             let token: Token = serde_json::from_str(token)
                 .map_err(|e| format!("Invalid owned runtime record: {e}"))?;
             let current_boot = boot()?;
@@ -320,7 +332,7 @@ mod mac {
                 boot: current_boot,
                 registry: None,
             };
-            job.cleanup()
+            job.cleanup_with_observer(observer)
         }
         pub async fn spawn(
             executable: &Path,
@@ -455,6 +467,12 @@ mod mac {
                 .is_none_or(|id| id.unique_id != self.root.unique_id)
         }
         pub fn cleanup(&mut self) -> Result<(), String> {
+            self.cleanup_with_observer(&mut |_, _, _| {})
+        }
+        fn cleanup_with_observer(
+            &mut self,
+            observer: &mut dyn FnMut(&Identity, i32, SignalOutcome),
+        ) -> Result<(), String> {
             if self.cleaned {
                 return Ok(());
             }
@@ -479,13 +497,15 @@ mod mac {
                     // Stop every current member before killing; newly forked members retain the
                     // same kernel coalition and are caught on the next pass, even after reparenting.
                     for process in &owned {
-                        if let Err(e) = signal(process, libc::SIGSTOP) {
-                            error = Some(e.to_string());
+                        match signal(process, libc::SIGSTOP) {
+                            Ok(outcome) => observer(process, libc::SIGSTOP, outcome),
+                            Err(e) => error = Some(e.to_string()),
                         }
                     }
                     for process in &owned {
-                        if let Err(e) = signal(process, libc::SIGKILL) {
-                            error = Some(e.to_string());
+                        match signal(process, libc::SIGKILL) {
+                            Ok(outcome) => observer(process, libc::SIGKILL, outcome),
+                            Err(e) => error = Some(e.to_string()),
                         }
                     }
                     if Instant::now() >= deadline {
@@ -566,6 +586,35 @@ mod mac {
             .exec();
         Err(format!("Could not execute Codex: {error}"))
     }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        struct ChildGuard(std::process::Child);
+        impl Drop for ChildGuard {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        #[test]
+        fn signal_reports_kernel_acceptance_and_already_gone() {
+            let mut owned = ChildGuard(Command::new("/bin/sleep").arg("120").spawn().unwrap());
+            let mut unrelated = ChildGuard(Command::new("/bin/sleep").arg("120").spawn().unwrap());
+            let owned_identity = identity(owned.0.id()).expect("child identity");
+            assert_eq!(
+                signal(&owned_identity, libc::SIGKILL).unwrap(),
+                SignalOutcome::Sent
+            );
+            owned.0.wait().unwrap();
+            assert_eq!(
+                signal(&owned_identity, libc::SIGKILL).unwrap(),
+                SignalOutcome::AlreadyGone
+            );
+            assert!(unrelated.0.try_wait().unwrap().is_none());
+        }
+    }
 }
 #[cfg(target_os = "macos")]
 pub use mac::launcher;
@@ -590,6 +639,12 @@ mod unsupported {
             Err("Codex runtime ownership is currently supported only on macOS".into())
         }
         pub fn reap(_: &str) -> Result<(), String> {
+            Err("Codex runtime ownership is currently supported only on macOS".into())
+        }
+        pub fn reap_with_observer(
+            _: &str,
+            _: &mut dyn FnMut(&Identity, i32, SignalOutcome),
+        ) -> Result<(), String> {
             Err("Codex runtime ownership is currently supported only on macOS".into())
         }
         pub fn members(&self) -> Result<Vec<Identity>, String> {

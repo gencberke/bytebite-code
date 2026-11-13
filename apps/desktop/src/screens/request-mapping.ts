@@ -15,13 +15,14 @@ export function requestReceipt(request: ApprovalRequest): RequestReceiptView {
   const selected = request.options.find((o) => o.id === request.selectedOption)
   return {
     title: request.title,
-    detail: request.uncertain
-      ? 'Response delivery or resolution is unconfirmed. This response path is no longer live.'
-      : request.status === 'resolved'
-        ? 'Provider closed the response path. Operation results are shown separately.'
-        : request.subject,
-    answers: selected ? [`Selected response: ${selected.label}`] : [],
+    detail: request.subject || undefined,
+    answers: selected ? [selected.label] : [],
     status: request.status === 'resolved' ? 'resolved' : request.status === 'cancelled' ? 'cancelled' : 'expired',
-    timeLabel: ''
+    deliveryUncertain: request.uncertain
   }
+}
+
+/** The timeline's one-line mark names the Request and what it is about, as the card does. */
+export function awaitingTitle(request: ApprovalRequest) {
+  return [request.title, request.subject].filter(Boolean).join(' ')
 }

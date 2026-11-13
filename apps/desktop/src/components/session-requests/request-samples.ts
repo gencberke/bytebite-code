@@ -33,6 +33,16 @@ export const commandApproval: ApprovalRequestView = {
   ]
 }
 
+/** A provider that explains each option, as Codex does. */
+export const describedCommandApproval: ApprovalRequestView = {
+  ...commandApproval,
+  options: [
+    { id: 'approve', label: 'Run once', detail: 'Run this command once with the requested access.' },
+    { id: 'approve-turn', label: 'Allow for this turn', detail: 'Allow it again until this turn ends.' },
+    { id: 'decline', label: 'Decline', detail: 'Do not run it; the agent may continue.' }
+  ]
+}
+
 export const colorQuestion: QuestionView = {
   id: 'color',
   header: 'Color',

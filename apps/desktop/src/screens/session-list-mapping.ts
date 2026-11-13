@@ -1,7 +1,10 @@
-import type { Project, SessionSummary } from '@/generated/contracts'
+import type { Project, SessionSummary, SetupState } from '@/generated/contracts'
 import type { ProjectColor, ProjectView, SessionRowView } from '@/components/session-list/session-list-view'
 
-export function sessionRow(session: SessionSummary): Omit<SessionRowView, 'project'> {
+export function sessionRow(
+  session: SessionSummary,
+  modelLabel: (model: string) => string
+): Omit<SessionRowView, 'project'> {
   const pending = session.pendingRequests > 0
   const state = pending
     ? 'needs-approval'
@@ -18,7 +21,7 @@ export function sessionRow(session: SessionSummary): Omit<SessionRowView, 'proje
     state,
     timeLabel: relativeTime(session.lastActivityAtMs),
     childCount: 0,
-    model: session.latestModelSelection.model,
+    model: modelLabel(session.latestModelSelection.model),
     provider: { name: session.provider, mark: session.provider === 'Codex' ? 'codex' : undefined }
   }
 }
@@ -33,10 +36,33 @@ function relativeTime(timestamp: number): string {
 }
 
 const colors: ProjectColor[] = ['teal', 'violet', 'amber', 'rose', 'sky', 'lime', 'orange', 'fuchsia']
-export function projectView(project: Project): ProjectView {
+function colorHash(id: string) {
   let hash = 0
-  for (const letter of project.id) hash = (hash * 31 + letter.charCodeAt(0)) >>> 0
-  const words = project.name.trim().split(/\s+/)
+  for (const letter of id) hash = (hash * 31 + letter.charCodeAt(0)) >>> 0
+  return hash
+}
+/**
+ * Each Project keeps its hashed colour unless an earlier Project already holds it; then it takes
+ * the next free one, so the groups stay apart by colour as in the design.
+ */
+function projectColor(project: Project, projects: Project[]): ProjectColor {
+  const taken = new Set<ProjectColor>()
+  for (const other of [...projects].sort((a, b) => a.id.localeCompare(b.id))) {
+    const start = colorHash(other.id) % colors.length
+    let index = start
+    for (let step = 0; step < colors.length && taken.has(colors[index]!); step++)
+      index = (start + step + 1) % colors.length
+    if (other.id === project.id) return colors[index]!
+    taken.add(colors[index]!)
+  }
+  return colors[colorHash(project.id) % colors.length]!
+}
+export function projectView(project: Project, projects: Project[]): ProjectView {
+  // "ledger-api" reads as two words, as in the design's tiles (LA).
+  const words = project.name
+    .trim()
+    .split(/[\s._-]+/)
+    .filter(Boolean)
   const initials =
     words.length > 1
       ? words
@@ -44,7 +70,7 @@ export function projectView(project: Project): ProjectView {
           .map((word) => word[0])
           .join('')
       : project.name.slice(0, 2)
-  return { id: project.id, name: project.name, initials, color: colors[hash % colors.length]! }
+  return { id: project.id, name: project.name, initials, color: projectColor(project, projects) }
 }
 
 /** The displayed order is based on creation time, never the activity that updates the row. */
@@ -59,4 +85,10 @@ export function orderedProjects(projects: Project[]) {
 export function recentFolders(sessions: SessionSummary[]) {
   const folders = sessions.filter((s) => !s.projectId).sort((a, b) => b.lastActivityAtMs - a.lastActivityAtMs)
   return [...new Set(folders.map((s) => s.workspace))]
+}
+
+/** The provider catalog names a model for display; an id the catalog no longer lists shows as itself. */
+export function modelLabeller(setup: SetupState | null | undefined) {
+  const models = setup?.availability?.models ?? []
+  return (model: string) => models.find((candidate) => candidate.id === model)?.label ?? model
 }

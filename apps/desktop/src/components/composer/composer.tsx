@@ -1,4 +1,4 @@
-import { Plus } from 'lucide-react'
+import { Plus, SquarePen } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -28,8 +28,10 @@ type ComposerProps = {
   alternateMode?: SendMode
   /** Why nothing can be sent now. Shown on Send. */
   disabledReason?: string
+  /** Typing is pointless: the box shows `disabledReason` in place of the placeholder. */
   readOnly?: boolean
-  placeholderText?: string
+  /** Offered in a read-only box whose session can take no more messages. */
+  onStartNewSession?: () => void
   attachments?: AttachmentView[]
   onAttach?: () => void
   onRemoveAttachment?: (id: string) => void
@@ -55,6 +57,9 @@ const placeholder: Record<ComposerTurnState, string> = {
   stopping: 'Queue a message to run after the stop'
 }
 
+/** Without mentions, commands or a queue, the placeholder promises none of them. */
+const plainPlaceholder = 'Ask anything'
+
 /**
  * The message box under the timeline. A card with attachments, the draft and a toolbar.
  * Enter sends, Shift+Enter breaks the line, Mod+Enter sends the alternate way, Esc stops.
@@ -67,7 +72,7 @@ export function Composer({
   alternateMode,
   disabledReason,
   readOnly,
-  placeholderText,
+  onStartNewSession,
   attachments = [],
   onAttach,
   onRemoveAttachment,
@@ -185,7 +190,7 @@ export function Composer({
         readOnly={readOnly}
         autoFocus={autoFocus}
         aria-label="Message"
-        placeholder={placeholderText ?? placeholder[turn]}
+        placeholder={readOnly && disabledReason ? disabledReason : slashMenu ? placeholder[turn] : plainPlaceholder}
         role={slashMenu ? 'combobox' : undefined}
         aria-autocomplete={slashMenu ? 'list' : undefined}
         aria-expanded={slashMenu ? menuOpen : undefined}
@@ -213,6 +218,12 @@ export function Composer({
             </Tooltip>
           ) : null}
           {leadingControls}
+          {readOnly && onStartNewSession ? (
+            <Button variant="ghost" size="sm" onClick={onStartNewSession}>
+              <SquarePen />
+              New session
+            </Button>
+          ) : null}
         </div>
         <div className="flex min-w-0 items-center gap-1.5">
           {trailingControls}

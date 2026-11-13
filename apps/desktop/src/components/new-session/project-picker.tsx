@@ -52,7 +52,9 @@ export function ProjectPicker({
       <PopoverTrigger asChild>
         <Button variant="outline" size="sm" className="max-w-56" aria-label="Project">
           {location.kind === 'project' ? <ProjectTile project={location.project} /> : <Folder />}
-          <span className="truncate">{location.kind === 'project' ? location.project.name : location.path}</span>
+          <span className="truncate">
+            {location.kind === 'project' ? location.project.name : location.path || 'Choose a folder'}
+          </span>
           <ChevronDown className="text-muted-foreground" />
         </Button>
       </PopoverTrigger>

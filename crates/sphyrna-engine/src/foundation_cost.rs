@@ -64,10 +64,25 @@ fn proportional_cost_with_real_store_and_large_history() {
         .turns[0]
         .status = TurnStatus::Working;
     let db = Connection::open(&path).unwrap();
-    db.execute_batch("CREATE TABLE audit (entity TEXT, id TEXT, bytes INTEGER);")
+    db.execute_batch("CREATE TABLE audit (entity TEXT, operation TEXT, id TEXT, bytes INTEGER);")
         .unwrap();
-    for table in ["sessions", "turns", "items", "requests"] {
-        db.execute_batch(&format!("CREATE TRIGGER audit_{table} AFTER UPDATE ON {table} BEGIN INSERT INTO audit VALUES ('{table}',NEW.id,length(NEW.payload)); END;")).unwrap();
+    for (table, id, value) in [
+        ("sessions", "id", "payload"),
+        ("turns", "id", "payload"),
+        ("items", "id", "payload"),
+        ("requests", "id", "payload"),
+        ("projects", "id", "payload"),
+        ("receipts", "command_id", "payload"),
+        ("owned_runtimes", "id", "token"),
+        ("metadata", "id", "sequence"),
+    ] {
+        for (operation, row) in [("INSERT", "NEW"), ("UPDATE", "NEW"), ("DELETE", "OLD")] {
+            db.execute_batch(&format!(
+                "CREATE TRIGGER audit_{table}_{operation} AFTER {operation} ON {table} \
+                 BEGIN INSERT INTO audit VALUES ('{table}','{operation}',{row}.{id},length({row}.{value})); END;"
+            ))
+            .unwrap();
+        }
     }
     let mut subscription = engine.subscribe();
     let started = Instant::now();
@@ -90,6 +105,13 @@ fn proportional_cost_with_real_store_and_large_history() {
         }
     }
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let delta_writes: i64 = db
+        .query_row("SELECT count(*) FROM audit", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        delta_writes, 0,
+        "prepared Item deltas must not write to SQLite"
+    );
     engine.ingest(
         &session_id,
         &turn_id,
@@ -101,17 +123,17 @@ fn proportional_cost_with_real_store_and_large_history() {
             work: None,
         },
     );
-    let rows: Vec<(String, String, i64)> = db
-        .prepare("SELECT entity,id,bytes FROM audit")
+    let rows: Vec<(String, String, String, i64)> = db
+        .prepare("SELECT entity,operation,id,bytes FROM audit")
         .unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .unwrap()
         .map(Result::unwrap)
         .collect();
-    let written_bytes: i64 = rows.iter().map(|r| r.2).sum();
+    let written_bytes: i64 = rows.iter().map(|r| r.3).sum();
     println!(
         "N6 {}",
-        serde_json::json!({"historyItems":1000,"historyTextBytes":2048000,"deltas":300,"fragmentBytes":32,"elapsedMs":elapsed_ms,"maxUpdateBytes":max_update,"totalUpdateBytes":update_bytes,"writtenBytes":written_bytes,"writtenRows":rows.iter().map(|r| (&r.0,&r.1)).collect::<Vec<_>>() })
+        serde_json::json!({"historyItems":1000,"historyTextBytes":2048000,"deltas":300,"fragmentBytes":32,"elapsedMs":elapsed_ms,"maxUpdateBytes":max_update,"totalUpdateBytes":update_bytes,"writtenBytes":written_bytes,"writtenRows":rows.iter().map(|r| (&r.0,&r.1,&r.2)).collect::<Vec<_>>() })
     );
     assert!(
         elapsed_ms < 1000.0,
@@ -121,11 +143,19 @@ fn proportional_cost_with_real_store_and_large_history() {
         max_update < 512,
         "delta update included accumulated content/history"
     );
-    assert_eq!(rows.len(), 2);
-    assert!(
-        rows.iter()
-            .all(|r| (r.0 == "items" && r.1 == "measured-item")
-                || (r.0 == "sessions" && r.1 == session_id))
+    let mut writes: Vec<_> = rows
+        .iter()
+        .map(|r| (r.0.as_str(), r.1.as_str(), r.2.as_str()))
+        .collect();
+    writes.sort_unstable();
+    assert_eq!(
+        writes,
+        vec![
+            ("items", "UPDATE", "measured-item"),
+            ("metadata", "UPDATE", "1"),
+            ("sessions", "UPDATE", session_id.as_str()),
+        ],
+        "unexpected completion writes"
     );
     assert!(written_bytes < 12000);
 

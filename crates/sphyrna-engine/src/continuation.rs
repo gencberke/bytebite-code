@@ -1,14 +1,6 @@
 use super::*;
 
 impl Engine {
-    pub(super) fn version_blocked(state: &State) -> bool {
-        state
-            .setup
-            .as_ref()
-            .and_then(|s| s.untested_version.as_ref())
-            .is_some_and(|version| !state.acknowledged_versions.contains(version))
-    }
-
     pub(super) fn send_message(
         &self,
         state: &State,
@@ -45,11 +37,6 @@ impl Engine {
             || state.runtimes.contains_key(&session_id)
         {
             receipt.error = Some("This Session is still working or cleaning up".into());
-            return None;
-        }
-        if Self::version_blocked(state) {
-            receipt.error =
-                Some("Acknowledge the untested provider version before starting work".into());
             return None;
         }
         let workspace = PathBuf::from(&session.detail.workspace);

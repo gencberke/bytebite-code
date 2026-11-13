@@ -44,9 +44,9 @@ export function SessionRow({
       label={session.title}
       current={current}
       onSelect={onSelect}
-      className={cn('group/session gap-0.5 py-1.5 pr-2', underProject ? 'pl-14' : 'pl-2', depthIndent[depth])}
+      className={cn('group/session gap-0.5 py-1.5 pr-2', underProject ? 'pl-8' : 'pl-2', depthIndent[depth])}
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="relative flex min-w-0 items-center gap-2">
         {renaming && onRenameCommit && onRenameCancel ? (
           <SessionTitleEditor title={session.title} onCommit={onRenameCommit} onCancel={onRenameCancel} />
         ) : (
@@ -55,10 +55,19 @@ export function SessionRow({
           </span>
         )}
         <SessionStateIcon state={session.state} />
-        <span className="shrink-0 text-xs text-sidebar-secondary-foreground tabular-nums">{session.timeLabel}</span>
+        <span
+          className={cn(
+            'shrink-0 text-xs text-sidebar-secondary-foreground tabular-nums',
+            // With a pointer, the actions take the time's place instead of narrowing the row.
+            actions &&
+              'can-hover:group-hover/session:invisible can-hover:group-focus-within/session:invisible can-hover:group-has-[[data-state=open]]/session:invisible'
+          )}
+        >
+          {session.timeLabel}
+        </span>
         {actions ? (
           <div
-            className="can-hover:opacity-0 can-hover:group-hover/session:opacity-100 can-hover:group-focus-within/session:opacity-100 can-hover:group-has-[[data-state=open]]/session:opacity-100"
+            className="flex can-hover:absolute can-hover:inset-y-0 can-hover:right-0 can-hover:items-center can-hover:opacity-0 can-hover:group-hover/session:opacity-100 can-hover:group-focus-within/session:opacity-100 can-hover:group-has-[[data-state=open]]/session:opacity-100"
             onClick={(event) => event.stopPropagation()}
             onKeyDown={(event) => event.stopPropagation()}
           >

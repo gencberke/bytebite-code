@@ -42,3 +42,13 @@ export const receiptStates = defineFixture({
     </ChatFrame>
   )
 })
+
+export const receiptDeliveryUncertain = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <RequestReceipt
+        receipt={{ ...receipts.expired, answers: ['Allow once'], timeLabel: undefined, deliveryUncertain: true }}
+      />
+    </ChatFrame>
+  )
+})

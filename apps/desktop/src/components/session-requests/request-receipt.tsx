@@ -15,6 +15,7 @@ export function RequestReceipt({ receipt }: { receipt: RequestReceiptView }) {
       {receipt.answers.map((answer) => (
         <span key={answer}>→ {answer}</span>
       ))}
+      {receipt.deliveryUncertain ? <span>The answer may not have reached the provider.</span> : null}
       <span className="tabular-nums">
         {[statusLabel[receipt.status], receipt.timeLabel].filter(Boolean).join(' · ')}
       </span>

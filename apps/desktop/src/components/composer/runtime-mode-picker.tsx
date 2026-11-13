@@ -45,7 +45,12 @@ export function RuntimeModePicker({ modes, modeId, onModeChange, defaultOpen }: 
           <ChevronDown />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="start" className="w-72" onFocusOutside={defaultOpen ? stayOpen : undefined}>
+      <DropdownMenuContent
+        side="top"
+        align="start"
+        className="w-72"
+        onFocusOutside={defaultOpen ? stayOpen : undefined}
+      >
         <DropdownMenuRadioGroup value={current.id} onValueChange={onModeChange}>
           {modes.map((mode) => {
             const Icon = modeIcon[mode.icon]

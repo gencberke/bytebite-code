@@ -11,7 +11,7 @@ use sphyrna_contracts::{
     FileChange, ItemKind, ModelInfo, ProviderAvailability, WorkItem, WorkStatus,
 };
 use sphyrna_provider::{
-    Provider, ProviderControl, ProviderDescriptor, RuntimeRegistry, StartRequest,
+    Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
     protocol::{Outcome, ProviderEvent},
 };
 use std::{
@@ -30,6 +30,7 @@ use tokio::{
 pub struct CodexProvider {
     executable: Arc<Mutex<ExecutableSelection>>,
     search: Option<ExecutableSearch>,
+    prepared_version: Arc<Mutex<Option<Result<String, String>>>>,
     pub trace_dir: Option<PathBuf>,
 }
 #[derive(Clone, Default)]
@@ -42,6 +43,7 @@ impl CodexProvider {
         Self {
             executable: Arc::new(Mutex::new(ExecutableSelection::default())),
             search: Some(search),
+            prepared_version: Arc::new(Mutex::new(None)),
             trace_dir: None,
         }
     }
@@ -52,9 +54,61 @@ impl CodexProvider {
                 path: Some(executable),
             })),
             search: None,
+            prepared_version: Arc::new(Mutex::new(None)),
             trace_dir: None,
         }
     }
+    fn resolve_executable(&self) -> Result<PathBuf, String> {
+        let selected = self.executable.lock().unwrap().path.clone();
+        match selected {
+            Some(path) if path.is_file() => Ok(path),
+            _ => self
+                .search
+                .as_ref()
+                .ok_or("Codex is not available. Install Codex and retry.")?
+                .resolve(),
+        }
+    }
+}
+
+fn version_before_acceptance(executable: &Path) -> Result<String, String> {
+    // Dispatch runs on a blocking host worker. Poll outside the engine lock and
+    // reap on timeout; retain this result for the subsequent execution path.
+    let mut child = std::process::Command::new(executable)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Codex is not available: {e}. Install Codex and retry setup."))?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => {
+                let output = child.wait_with_output().map_err(|e| e.to_string())?;
+                return parse_version(output);
+            }
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            result => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(match result {
+                    Err(error) => format!("Could not determine Codex version: {error}"),
+                    _ => "Codex version check timed out".into(),
+                });
+            }
+        }
+    }
+}
+
+fn parse_version(output: std::process::Output) -> Result<String, String> {
+    let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if !output.status.success() || value.is_empty() {
+        return Err(format!("Could not determine Codex version: {value}"));
+    }
+    Ok(value)
 }
 
 async fn version(executable: &Path) -> Result<String, String> {
@@ -68,11 +122,7 @@ async fn version(executable: &Path) -> Result<String, String> {
     .await
     .map_err(|_| "Codex version check timed out".to_string())?
     .map_err(|e| format!("Codex is not available: {e}. Install Codex and retry setup."))?;
-    let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if !output.status.success() || value.is_empty() {
-        return Err(format!("Could not determine Codex version: {value}"));
-    }
-    Ok(value)
+    parse_version(output)
 }
 fn tested_version(version: &str) -> bool {
     matches!(version, "codex-cli 0.167.0")
@@ -99,7 +149,21 @@ impl Provider for CodexProvider {
     fn for_turn(&self) -> Arc<dyn Provider> {
         let mut bound = self.clone();
         bound.executable = Arc::new(Mutex::new(self.executable.lock().unwrap().clone()));
+        bound.prepared_version = Arc::new(Mutex::new(None));
         Arc::new(bound)
+    }
+    fn prepare_version(&self) -> Result<Option<ProviderVersion>, String> {
+        let result = self.resolve_executable().and_then(|executable| {
+            self.executable.lock().unwrap().path = Some(executable.clone());
+            version_before_acceptance(&executable)
+        });
+        *self.prepared_version.lock().unwrap() = Some(result.clone());
+        result.map(|version| {
+            Some(ProviderVersion {
+                tested: tested_version(&version),
+                version,
+            })
+        })
     }
     fn descriptor(&self) -> ProviderDescriptor {
         ProviderDescriptor {
@@ -109,7 +173,31 @@ impl Provider for CodexProvider {
         }
     }
     fn reap_runtime(&self, token: &str) -> Result<(), String> {
-        runtime_job::Job::reap(token)
+        let Some(directory) = &self.trace_dir else {
+            return runtime_job::Job::reap(token);
+        };
+        runtime_job::Job::reap_with_observer(token, &mut |identity, signal, outcome| {
+            use std::io::Write;
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(directory.join("codex.jsonl"))
+            {
+                let outcome = match outcome {
+                    runtime_job::SignalOutcome::Sent => "sent",
+                    runtime_job::SignalOutcome::AlreadyGone => "alreadyGone",
+                };
+                let _ = writeln!(
+                    file,
+                    "{}",
+                    json!({"direction":"recovery-signal","message":{
+                        "observerPid":std::process::id(), "pid":identity.pid,
+                        "uniqueId":identity.unique_id, "pidVersion":identity.pid_version,
+                        "coalition":identity.coalition, "signal":signal, "outcome":outcome
+                    }})
+                );
+            }
+        })
     }
     async fn inspect(
         &self,
@@ -223,16 +311,25 @@ impl Provider for CodexProvider {
         mut controls: mpsc::UnboundedReceiver<ProviderControl>,
         events: mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<(), String> {
-        let selected = self.executable.lock().unwrap().path.clone();
-        let executable = match selected {
-            Some(path) if path.is_file() => path,
-            _ => self
-                .search
-                .as_ref()
-                .ok_or("Codex is not available. Install Codex and retry.")?
-                .resolve()?,
+        let prepared = self.prepared_version.lock().unwrap().clone();
+        let (executable, detected) = match prepared {
+            Some(result) => {
+                let detected = result?;
+                let executable = self
+                    .executable
+                    .lock()
+                    .unwrap()
+                    .path
+                    .clone()
+                    .ok_or("Prepared Codex executable is unavailable")?;
+                (executable, detected)
+            }
+            None => {
+                let executable = self.resolve_executable()?;
+                let detected = version(&executable).await?;
+                (executable, detected)
+            }
         };
-        let detected = version(&executable).await?;
         let tested = tested_version(&detected);
         events
             .send(ProviderEvent::VersionDetected {

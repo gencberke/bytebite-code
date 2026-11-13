@@ -3,18 +3,10 @@ import { FileChangeCard } from '@/components/session-timeline/file-change-card'
 import { PlainNotice } from '@/components/session-timeline/notice-row'
 import { ReasoningRow } from '@/components/session-timeline/reasoning-row'
 import { ToolRun } from '@/components/session-timeline/tool-run'
+import { toolCallVerb, toolRunSummary } from '@/components/session-timeline/tool-call-wording'
 import type { ToolCallView } from '@/components/session-timeline/timeline-view'
-import type { Item, WorkStatus } from '@/generated/contracts'
+import type { Item } from '@/generated/contracts'
 import { assistantMessage, providerFileChange } from './timeline-mapping'
-const label: Record<WorkStatus | 'unknown', string> = {
-  unconfirmed: 'Outcome unconfirmed',
-  running: 'Running',
-  succeeded: 'Completed',
-  failed: 'Failed',
-  declined: 'Declined',
-  interrupted: 'Interrupted',
-  unknown: 'Outcome unconfirmed'
-}
 export function workStatus(item: Item, active: boolean): ToolCallView['status'] {
   const status = item.work?.status
   return !status || status === 'unconfirmed' || (!active && status === 'running') ? 'unknown' : status
@@ -23,10 +15,11 @@ export function workStatus(item: Item, active: boolean): ToolCallView['status'] 
 export function toolCall(item: Item, active: boolean): ToolCallView {
   const work = item.work!
   const status = workStatus(item, active)
+  const kind = item.kind === 'fileChange' ? 'edit' : item.kind === 'commandExecution' ? 'command' : 'other'
   return {
     id: item.id,
-    kind: item.kind === 'fileChange' ? 'edit' : item.kind === 'commandExecution' ? 'command' : 'other',
-    verb: label[status],
+    kind,
+    verb: toolCallVerb(kind, status),
     target: work.changes.length ? work.changes.map((c) => c.path).join(', ') : work.title,
     status,
     command: item.kind === 'commandExecution' ? work.title : undefined,
@@ -60,20 +53,19 @@ export function TimelineItem({
   if (item.kind === 'fileChange' && work.status === 'succeeded')
     return (
       <div data-work-status={work.status} className="flex flex-col gap-1">
-        <PlainNotice>Provider-reported completed file changes</PlainNotice>
         {work.changes.map((change) => (
           <FileChangeCard key={change.path} file={providerFileChange(change)} />
         ))}
       </div>
     )
-  const status = workStatus(item, active)
+  const call = toolCall(item, active)
   return (
-    <div data-work-status={status}>
+    <div data-work-status={call.status}>
       <ToolRun
         run={{
-          summary: `${label[status]} · ${work.title}`,
-          live: status === 'running',
-          calls: [toolCall(item, active)]
+          summary: toolRunSummary([call], call.status === 'running'),
+          live: call.status === 'running',
+          calls: [call]
         }}
       />
     </div>

@@ -22,7 +22,12 @@ export function ContextUsageRing({ usage, defaultOpen }: ContextUsageRingProps) 
   return (
     <Popover defaultOpen={defaultOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon-sm" className={cn('size-7', critical && 'text-destructive')} aria-label={`Context ${percent}% used`}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className={cn('size-7', critical && 'text-destructive')}
+          aria-label={`Context ${percent}% used`}
+        >
           <svg viewBox="0 0 16 16" className="size-4 -rotate-90" aria-hidden="true">
             <circle cx="8" cy="8" r={RADIUS} fill="none" strokeWidth="2" className="stroke-current opacity-25" />
             <circle
@@ -39,13 +44,21 @@ export function ContextUsageRing({ usage, defaultOpen }: ContextUsageRingProps) 
           </svg>
         </Button>
       </PopoverTrigger>
-      <PopoverContent side="top" align="end" className="flex w-72 flex-col gap-2 p-3 text-xs" onFocusOutside={defaultOpen ? stayOpen : undefined}>
+      <PopoverContent
+        side="top"
+        align="end"
+        className="flex w-72 flex-col gap-2 p-3 text-xs"
+        onFocusOutside={defaultOpen ? stayOpen : undefined}
+      >
         <div className="flex items-baseline justify-between">
           <span className="font-medium text-foreground">Context</span>
           <span className={cn('tabular-nums text-muted-foreground', critical && 'text-destructive')}>{percent}%</span>
         </div>
         <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-          <div className={cn('h-full rounded-full bg-foreground', critical && 'bg-destructive')} style={{ width: `${percent}%` }} />
+          <div
+            className={cn('h-full rounded-full bg-foreground', critical && 'bg-destructive')}
+            style={{ width: `${percent}%` }}
+          />
         </div>
         <p className="tabular-nums text-muted-foreground">
           {usage.usedLabel} of {usage.windowLabel} tokens{usage.estimated ? ' (estimated)' : ''}

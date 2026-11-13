@@ -30,12 +30,19 @@ export function connectEngine(
   const applyDetail = (event: EngineEvent) => {
     if (detailState.apply(event)) onDetail(detailState.read())
   }
-  const select = async (id?: string) => {
+  /**
+   * Read the selected detail and replay the updates buffered meanwhile. A re-read after a
+   * resync keeps showing the old detail until the read arrives, and keeps what it buffered.
+   */
+  const select = async (id?: string, reread = false) => {
     selected = id
     const current = ++selectionGeneration
-    detailState.reset()
-    pending = id ? [] : undefined
-    onDetail(undefined)
+    if (reread && id) pending ??= []
+    else {
+      detailState.reset()
+      pending = id ? [] : undefined
+      onDetail(undefined)
+    }
     if (!id) return
     try {
       const read = await invoke<SessionDetail>('read_session', { sessionId: id })
@@ -118,6 +125,9 @@ export function connectEngine(
       if (!active()) return
       snapshot = initial
       onSnapshot(initial)
+      // Updates were missed before this snapshot: the open detail is stale until it is read
+      // again, so hold its updates instead of applying them to the old Items.
+      if (selected) pending ??= []
       for (const event of buffered) {
         if (!active()) return
         apply(event)
@@ -131,7 +141,7 @@ export function connectEngine(
         detailState.reset()
         onDetail(undefined)
         onSelectedRemoved(removed)
-      } else if (selected) void select(selected)
+      } else if (selected) void select(selected, true)
     } catch (error) {
       if (active()) onError(String(error))
     }

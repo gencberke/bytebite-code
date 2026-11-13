@@ -229,12 +229,7 @@ export async function runAcceptance({ service, binary, run, workspaceRoot }) {
         await test.browser.$('textarea[aria-label="Message"]').click()
         await test.browser.executeAsync((done) => {
           document.body.getBoundingClientRect()
-          Promise.all(
-            document
-              .getAnimations()
-              .filter((animation) => animation.effect?.getTiming().iterations !== Infinity)
-              .map((animation) => animation.finished.catch(() => {}))
-          ).then(() => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+          requestAnimationFrame(() => requestAnimationFrame(() => done()))
         })
         assert.equal(await test.browser.execute(() => document.activeElement?.getAttribute('aria-label')), 'Message')
         const animation = await test.browser

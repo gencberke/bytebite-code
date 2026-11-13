@@ -7,7 +7,10 @@ export function SkillPills({ skills, onRemove }: { skills: SkillPillView[]; onRe
   return (
     <ul className="flex flex-wrap gap-1.5 px-2 pt-1.5" aria-label="Skills">
       {skills.map((skill) => (
-        <li key={skill.id} className="flex h-6 items-center gap-1 rounded-md border bg-accent pr-0.5 pl-1.5 text-xs text-accent-foreground">
+        <li
+          key={skill.id}
+          className="flex h-6 items-center gap-1 rounded-md border bg-accent pr-0.5 pl-1.5 text-xs text-accent-foreground"
+        >
           <Package className="size-3 text-muted-foreground" aria-hidden="true" />
           {skill.label}
           {onRemove ? (
