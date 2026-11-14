@@ -1121,3 +1121,17 @@ cutover; old full-history screen/test consumers remain and desktop typecheck is
 not green. Earlier green preparation checks do not describe this intermediate
 tree. Both implementation checkouts remain isolated; no product commit or
 production schema/read change is made at this documentation boundary.
+
+
+Retention authority clarification: [D-37 item 6](decisions.md#d-37-project-groups-recents-approval-options-and-launch-connection)
+already explicitly requires showing accepted cut-off text in a failed/interrupted
+Turn until relaunch. The tentative PC-15 entry from `90ba9f1` is withdrawn: this
+is an existing owner decision, not a new approval request. The engine measurement
+(`/tmp/sphyrna-r5-retention-measure.txt`) ingested eight 32,768-byte partials
+through real engine transitions and SQLite, alternating failure/interruption.
+Resident unsaved Items/text grew from 1/32,768 to 8/262,144 and survived subsequent
+Turns; the first remained readable through the paging API. Restart left zero
+resident live Items/text bytes and an empty stored unfinished body. These are raw
+text-byte counts, not heap or RSS measurements. Saved-history cache bounds do not
+make this owner-selected volatile behavior constant in the number of interrupted
+Turns. No unfinished text was made durable and no retention policy was changed.

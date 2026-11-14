@@ -524,7 +524,6 @@ this plan are replaced by links.
 
 | PC-14 | Treat Codex's outcome-less question closure as insufficient to confirm our answer. Keep the accepted answer inspectable and delivery-uncertain after terminal settlement, even when the Turn completed. | Resolve on closure plus normal terminal, or prioritize native reads before answer controls. Neither establishes that the closure acknowledged this answer; it can predate the local write. The conservative choice preserves the existing confirmation requirement. | J05 provisional blocking subset. If verified provider evidence adds answer-specific acknowledgement, map that evidence to resolution, update adapter/native checks and replay receipt captures; never infer confirmation from timing alone. |
 
-| PC-15 | Preserve already accepted, unsaved partial output in volatile engine memory until restart, including terminal Turns, while bounding loaded saved history separately. | Evict old unsaved bodies with an explicit loss indication, or durably retain them under a revised durability policy. Both change existing promises; silent eviction or indirect persistence is not adopted. Measure repeated interrupted/failed Turns and report this memory limitation separately. | J06 provisional retention boundary, preserving existing lifecycle behavior. If the owner selects a different policy, revise the draft lifecycle/durability boundary and implement explicit eviction/recovery with affected native evidence; do not claim constant total engine memory meanwhile. |
 
 ## Implementation review
 

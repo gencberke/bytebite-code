@@ -41,7 +41,7 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
   typecheck, lint and formatting pass. Neither isolated checkpoint is integrated.
   The board owns the evidence and remaining gaps.
 - PC-01 keeps `0b2c1e7` as the working fixture baseline. Existing fixtures are
-  unchanged; new composites and PC-02–PC-15 await owner review. Exact Revert
+  unchanged; new composites and PC-02–PC-14 await owner review. Exact Revert
   stays breadth-only at C3. Specs remain draft; packaging is unauthorized.
 
 ## Active ownership
