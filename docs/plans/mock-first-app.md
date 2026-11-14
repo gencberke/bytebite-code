@@ -534,7 +534,7 @@ R0 complete at `bc31d07`; R1 at `141b480`; J03/J05 at `2d280fe`; J02 at `f98129f
 J04 at `d4cfa61`; J06 at `283c5d0`; J01 at `5f63748`; J08 at `3c35c53`; J10 at
 `86e2567`; J07 at `6101f2b`; J09 at `adc250b`. R2 is complete: the assembled mock
 suite passed on `adc250b` (recorded at `1d5fbc7`). R3 depth research is integrated.
-R4 foundations are committed at `bc81003`. The first R5 slice connects default
+R4 foundations are committed at `bc81003`. The first R5 slice, `e02c173`, connects default
 Codex automatic check state, transient cached catalog and actual capabilities to
 the shared provider UI. R5-J01-R1/R2 are independently closed with selected native
 verification. The [board](../journeys.md#r5-j01-automatic-provider-state) owns checks,
@@ -552,6 +552,7 @@ Concrete settings, account identity, real-source mapping and provider wire fidel
 remain R5 work. The coordinator alone writes generated contracts and runs native
 acceptance; each engine delegate has bounded isolated ownership. The bounded
 installed Codex question/steer probe completed separately from native acceptance;
-consolidate its observed subset and remaining unknowns before adapter integration.
+[observed subset and remaining unknowns](../reference/codex-controls-findings.md)
+are recorded before adapter integration.
 Specs stay draft, existing fixtures remain unchanged, and J09 stays breadth-only
 until owner C3.

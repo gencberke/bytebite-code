@@ -25,6 +25,7 @@ Both are MIT licensed. Anything copied or adapted is recorded in `/THIRD_PARTY_N
 - [t3code-history-paging-findings.md](t3code-history-paging-findings.md): bounded reads, control-state separation and reference limits informing the proposed paged-history package.
 - `<reference>-<topic>-findings.md`: further findings, written as [reference-port.md](../workflows/reference-port.md) describes.
 
+- [Codex controls findings](codex-controls-findings.md): versioned question and steer protocol evidence and a bounded installed-CLI observation; not Sphyrna acceptance.
 - [Codex continuation findings](codex-continuation-findings.md): protocol and application acceptance boundaries.
 - [Engine reuse findings](engine-reuse-findings.md): pinned external engines/SDKs and Harness Bridge; not a dispatched provider implementation.
 

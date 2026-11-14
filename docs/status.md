@@ -19,7 +19,7 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
   all ten mock cases, real restart and real main pass; R4-INT1–INT5 are closed.
   The [board](journeys.md#r4-engine-foundations) retains failures, identities,
   visual comparison and limits. Foundations are not complete connected journeys.
-- R5 first J01 slice is verified: automatic default Codex checks, real provider
+- R5 first J01 slice is committed at `e02c173`: automatic default Codex checks, real provider
   Settings and a labelled transient catalog after failed refresh. R5-J01-R1/R2
   are fixed and independently closed. Complete J01 still needs instance
   management, account identity and Claude support.
@@ -34,11 +34,12 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
 
 | Owner | Exclusive writes | Current work |
 | --- | --- | --- |
-| Coordinating session | Root UI/mock, generated contracts, native harness/runs, docs, integrations and commits | Close the first R5 J01 slice; integrate durable queue controls next. |
-| codex_controls_evidence | Temporary research outputs only | Consolidate J04/J05 protocol evidence; no product writes. |
+| Coordinating session | Root UI/mock, generated contracts, native harness/runs, docs, integrations and commits | Integrate durable queue controls and native verification. |
+| queue_source_integration | Isolated nonvisual queue/source/controller seam | Connect authoritative queue state and commands; root owns screens. |
+| codex_question_adapter | Isolated Codex adapter/peer/tests | Prepare blocking non-secret question subset; capability remains unavailable until integration. |
 
-Completed provider implementation/review and queue preparation have released
-ownership. The prepared queue source remains isolated until integration.
+Completed provider implementation/review and research have released ownership.
+Queue and question work remain isolated until the coordinator integrates them.
 
 Native acceptance never overlaps. Coordinator inspects decisive evidence and
 assembled source before local commits. No push/tag/PR. Checkpoints: `1fd09b7`

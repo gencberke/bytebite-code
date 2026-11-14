@@ -4,7 +4,7 @@ Updated: 2026-11-14. Completion owner: coordinating Codex session. The
 [active plan](plans/mock-first-app.md) owns scope/assignment; the
 [journey workflow](workflows/journey.md) owns method and evidence classes.
 
-Current boundary: **R4 complete at `bc81003`; R5 default-Codex slice verified; queue integration next**.
+Current boundary: **R4 complete at `bc81003`; R5 default-Codex slice committed at `e02c173`; queue integration next**.
 The walkable mock is ready for owner review; work continues toward R6. R7 requires owner
 acceptance and packaging authority. A stage below is filled only from observed
 evidence; historical real deliveries do not establish today's assembled pass.
@@ -691,7 +691,7 @@ fidelity, or advances J09 beyond C3 breadth.
 
 ## R5 J01 automatic provider state
 
-The default Codex instance now has a real provider source fed through the shared
+Committed at `e02c173`. The default Codex instance now has a real provider source fed through the shared
 sequence-fenced engine connection. Actual check/catalog/capability state reaches
 the existing provider Settings composite; unsupported management actions are absent.
 PC-08 provisionally retains a transient last-successful catalog labelled stale,
@@ -740,7 +740,8 @@ source, engine and selected native checks, with independent code/design review.
 Complete J01, visual parity and owner acceptance remain open. Next connect the
 prepared durable queue source to the shared controls, then provider questions and
 the remaining journey depth in dependency order. A bounded installed GPT-6 Luna
-medium probe is complete; its report is being consolidated into J04/J05 research.
+medium probe is complete; [versioned protocol findings](reference/codex-controls-findings.md)
+record its observed subset and limits in J04/J05 research.
 It does not establish app question/steer support.
 The coordinator alone writes generated contracts, runs native acceptance and
 commits the assembled tree. C3 still limits J09 to breadth, all new specs remain
