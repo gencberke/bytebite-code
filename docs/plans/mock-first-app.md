@@ -494,9 +494,11 @@ this plan are replaced by links.
 | PC-03 | Move conflicts offer Keep project file or Use session file, with no default. Cancel leaves the workspace alone. | Keep both with a new name or show an editable merge; these need more design and provider/file semantics. The current pair makes the agreed explicit root-merge choice walkable. | J02 mock only. Replace conflict view/options and source resolution mapping, replay move captures; real spec remains draft/unimplemented. |
 | PC-04 | Refuse moving a projectless Session whose source root is still used by another Session. | Copy into the destination while retaining the shared source, or explicitly migrate all affected Sessions. Moving the shared source for one Session would strand its siblings. | J02 mock only. Resolve ownership in the real move spec; replace the refusal with an owner-selected verified policy and reopen the shared-root tests. |
 
+| PC-05 | Mock permission choices are Read only / Workspace write / Full access; Plan is separate. Changes affect future Turns and each queued message captures its choices. Active work keeps its effective policy. | Immediate native mode updates may be possible per provider; Orca's fixture labels are not proof of identical enforcement. The mock avoids implying an active policy changed before confirmation. | J04 breadth only. Replace capability/mode mapping and timing after owner/provider evidence, replay queue/steer/mode captures and tests. No real settings/spec approval. |
+
 ## Implementation review
 
-- **State:** R1, J03/J05 and J02 code/design review complete; no open product findings.
+- **State:** R1, J03/J05, J02 and J04 code/design review complete; no open product findings.
   J02 native inputs are scripted; physical pointer/select remains unverified.
   The board owns current checks; the R1 record below is historical.
 - **Code review:** Sol xhigh found R1-CR1 (follow-up option inheritance) and
@@ -514,19 +516,19 @@ this plan are replaced by links.
 
 ## Next step
 
-R0 complete at `bc31d07`; R1 complete at `141b480`; J03/J05 breadth at `2d280fe`.
-J02 breadth closes in `ui: Make project and session journeys walkable`; R2 is 3/10.
-Advance J04 next, then J06, J01, J08, J10, J07, J09. Completion owner: coordinating
-Codex session. The [board](../journeys.md) owns checks, captures and owner review.
-Fourteen app checks, combined native mock walks and affected real PJ3 pass.
-Independent code/design review has no open product finding; physical pointer and
-select input remain unverified due to driver limitations. New fixtures are pending.
+R0 complete at `bc31d07`; R1 at `141b480`; J03/J05 at `2d280fe`; J02 at `f98129f`.
+J04 breadth closes in `ui: Make ongoing work controls walkable`; R2 is 4/10.
+Advance J06 next, then J01, J08, J10, J07, J09. Completion owner: coordinating
+Codex session. The [board](../journeys.md) owns build/check/capture evidence and
+owner review. Twenty-seven app checks, final native J04 walk and affected real
+T1 pass; current/next choices and pending dock remain provisional under PC-05.
+Existing fixtures are unchanged; narrow/physical-input/motion gaps remain explicit.
 
-E1/E2/E3/E5/E6 are frozen in isolated assembled checkouts with passing worker
-engine/contracts/process checks, held for coordinator review/integration.
-`research_provider` retains sole generated-contract ownership until integration.
-E3 is partial: concrete provider-settings edits and persisted external account
-identity are not implemented. `engine_foundations` fixes E4 follow-up review
-findings (case spelling and effective linked-worktree permissions), independently
-reviewed by `git_capture_review`. Native acceptance never overlaps. No delegated
-result postpones R2. C3 remains the gate on implementation beyond J09 breadth.
+E1/E2/E3/E5/E6 are held in isolated assembled checkouts. E3 passive probe cwd and
+descendant cleanup fixes pass worker combined checks and independent closure (11 scripted checks);
+its synchronous admission probe, actual provider settings and persisted external
+account identity remain gaps. E4 final frozen snapshot has independent review
+closure and 33 executed Git checks plus a conditional filesystem skip; it is not
+app-connected. `research_provider` retains sole generated-contract ownership until
+integration. Native acceptance never overlaps. No delegated result postpones R2.
+C3 remains the gate on implementation beyond J09 breadth.

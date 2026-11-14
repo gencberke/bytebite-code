@@ -17,6 +17,8 @@ import { describedCommandApproval } from '../components/session-requests/request
 import { MockClock } from './mock-clock.ts'
 import { MockConversation } from './mock-conversation.ts'
 import { MockWorkspaces } from './mock-workspaces.ts'
+import { MockWorkControl } from './mock-work-control.ts'
+import type { WorkOptions } from '../app-source/work-control-source'
 
 export type PilotStage = 'launch' | 'working' | 'approval' | 'question' | 'finalizing' | 'settled'
 export type MockProfile = 'ready' | 'unavailable' | 'failure'
@@ -30,6 +32,7 @@ export class MockWorld {
   readonly projects = new Map<string, Project>()
   readonly conversation?: MockConversation
   readonly workspaces?: MockWorkspaces
+  readonly workControl?: MockWorkControl
   private listeners = new Set<(events: EngineEvent[]) => void>()
   private sequence = 0
   private setupGeneration = 0
@@ -110,9 +113,35 @@ export class MockWorld {
             { kind: 'draftChanged', setup: this.setup }
           ])
       })
+    if (scenario === 'm1')
+      this.workControl = new MockWorkControl({
+        clock: this.clock,
+        id: this.id,
+        sessions: this.sessions,
+        unavailableReason: (id) => {
+          const session = this.sessions.get(id)
+          return session ? (this.summary(session).continuationUnavailableReason ?? undefined) : 'Session not found.'
+        },
+        start: (id, text, options) => {
+          const session = this.sessions.get(id)
+          if (
+            !session ||
+            this.summary(session).continuationUnavailableReason ||
+            [...this.sessions.values()].some(
+              (other) =>
+                other.workspace === session.workspace &&
+                other.turns.some((turn) => turn.status === 'working' || turn.status === 'stopping')
+            )
+          )
+            return false
+          this.addTurn(id, text, false, options)
+          return true
+        }
+      })
     const saved = this.createSession('Inspect the project notes', '/mock/ledger-api', 'ledger')
     this.addTurn(saved.id, 'Inspect the project notes', true)
     this.sessions.set(saved.id, { ...this.sessions.get(saved.id)!, title: 'Project notes', unread: false })
+    this.workControl?.started(saved.id)
   }
 
   id = () => `mock-${this.runId}-${++this.nextId}`
@@ -226,14 +255,20 @@ export class MockWorld {
       work: null
     }
   }
-  private addTurn(id: string, text: string, settled = false) {
+  private addTurn(id: string, text: string, settled = false, capturedOptions?: WorkOptions) {
     const session = this.sessions.get(id)!
+    const options =
+      capturedOptions ??
+      this.workControl?.options(id) ??
+      (this.workControl ? { selection: this.setup.selection!, ...this.workControl.read().draft } : undefined)
     const turn: Turn = {
       id: this.id(),
       sessionId: id,
       position: session.turns.length,
-      modelSelection: { ...(session.turns.at(-1)?.modelSelection ?? this.setup.selection!) },
-      runtimeMode: session.turns.at(-1)?.runtimeMode ?? this.setup.runtimeMode,
+      modelSelection: { ...(options?.selection ?? session.turns.at(-1)?.modelSelection ?? this.setup.selection!) },
+      runtimeMode: options
+        ? `${options.runtimeMode === 'read-only' ? 'Read only' : options.runtimeMode === 'full-access' ? 'Full access' : 'Workspace write'}${options.interactionMode === 'plan' ? ' · Plan' : ''}`
+        : (session.turns.at(-1)?.runtimeMode ?? this.setup.runtimeMode),
       status: settled ? 'completed' : 'working',
       error: null,
       startedAtMs: this.clock.now(),
@@ -254,6 +289,7 @@ export class MockWorld {
       { kind: 'turnChanged', sessionId: id, turn },
       { kind: 'itemChanged', sessionId: id, item: user }
     ])
+    this.workControl?.started(id)
     this.conversation?.started(id, turn.id)
     this.clock.schedule(400, () => {
       if (!this.working(id, turn.id)) return
@@ -301,7 +337,16 @@ export class MockWorld {
         }
       })
     })
-    this.clock.schedule(1800, () => this.requestApproval(id, turn.id))
+    this.clock.schedule(1800, () => {
+      if (
+        this.conversation &&
+        (options?.runtimeMode === 'read-only' ||
+          options?.runtimeMode === 'full-access' ||
+          options?.interactionMode === 'plan')
+      )
+        this.conversation.ask(id, turn.id)
+      else this.requestApproval(id, turn.id)
+    })
     return turn
   }
   private working(id: string, turnId: string) {
@@ -354,7 +399,19 @@ export class MockWorld {
       updates.push({
         kind: 'itemChanged',
         sessionId: id,
-        item: this.item(session, settled, 'assistantMessage', answer.text)
+        item: this.item(
+          session,
+          settled,
+          'assistantMessage',
+          [
+            turn.runtimeMode.includes('Plan') || turn.runtimeMode.includes('Read only')
+              ? 'Prepared the review and plan. No workspace files were changed.'
+              : answer.text,
+            ...(this.workControl?.read().sessions[id]?.appliedGuidance ?? []).map((text) => `Guidance applied: ${text}`)
+          ]
+            .filter(Boolean)
+            .join('\n\n')
+        )
       })
     for (const request of session.requests.filter((r) => r.turnId === turnId && r.status === 'pending'))
       updates.push({
@@ -366,6 +423,7 @@ export class MockWorld {
     this.stage = 'settled'
     this.conversation?.settled(turnId, status !== 'completed')
     this.publish(updates)
+    this.workControl?.settled(id, status)
   }
   seed(stage: PilotStage) {
     if (stage === 'launch') return
@@ -550,6 +608,7 @@ export class MockWorld {
           const stopping: Turn = { ...turn, status: 'stopping' }
           session!.turns = session!.turns.map((t) => (t.id === turn.id ? stopping : t))
           this.conversation?.interrupt(turn.id)
+          this.workControl?.stopping(session!.id)
           this.publish([
             ...session!.requests
               .filter((request) => request.turnId === turn.id && request.status === 'pending')
@@ -654,6 +713,7 @@ export class MockWorld {
     return receipt
   }
   close() {
+    this.workControl?.close()
     this.workspaces?.close()
     this.conversation?.close()
     this.clock.close()

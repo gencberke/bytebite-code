@@ -93,3 +93,33 @@ as well as initial animations; the earlier dark button artifact is resolved.
 Narrow windows, long file lists, motion sequences and physical pointer/select
 behavior remain unverified. PC-03/PC-04 await owner review. Nothing here establishes
 real files, actual generated titles, cross-root provider continuation or approval.
+
+
+## J04 breadth comparison
+
+Pending design, 2026-11-14. Final native run `2026-11-14T00-47-24.835Z`, binary
+`21320b36a4ff85c67686c04afd1dcf20bf6707d25fe570699cd9532eda58df39`.
+The coordinator inspected captured options, uncertainty/pause, Stop with a draft,
+settings rejection and the isolated uncertainty fixture in both theme contexts.
+Independent Sol xhigh review found the enabled Resume during active work; it is
+now disabled with visible timing copy and a native assertion. Final independent
+review inspected four fixture and six app captures with no open concrete layout
+finding. Sample effort casing differs (`Medium` in fixture / `medium` in mapping);
+this is not exact matched-state parity. A later same-binary walk at
+`2026-11-14T00-50-32.652Z` additionally verified changing effort through the picker;
+the coordinator inspected its captured-options dark image.
+
+| State | Connected mock | Pending fixture |
+| --- | --- | --- |
+| Queue paused after Stop | [Light](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/stopped-paused-draft-light.png), [dark](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/stopped-paused-draft-dark.png) | [Paused](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/fixture-paused-light.png) |
+| Unconfirmed steering | [Light](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/steer-uncertain-paused-light.png), [dark](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/steer-uncertain-paused-dark.png) | [Receipt](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/fixture-uncertain-dark.png) |
+| Captured versus next choices | [Light](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/captured-options-light.png), [dark](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/captured-options-dark.png) | Existing queue/model/permission composites; pending metadata rows |
+| Rejected mode change | [Light](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/settings-rejected-light.png), [dark](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/settings-rejected-dark.png) | Existing action-error notice |
+
+The dock reuses QueueMessages, buttons, notices and chat tokens. Plan and permission
+controls use existing composites; existing fixture versions are untouched. The
+standalone uncertainty fixture isolates the receipt while the connected capture
+also shows its paused queue; width/content differences are expected. Comparison
+is structural, not pixel parity. PC-05 is provisional. Narrow windows, long queues,
+physical input and motion sequences remain unverified; no owner approval or real
+provider enforcement is established.

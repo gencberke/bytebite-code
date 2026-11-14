@@ -79,6 +79,8 @@ export type AttachmentView = {
 export type QueuedMessageView = {
   id: string
   text: string
+  /** The immutable choices captured when this message was accepted. */
+  settingsLabel?: string
   /** A problem with this message, e.g. "Could not be sent. It stays queued." */
   caption?: string
 }

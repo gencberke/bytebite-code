@@ -49,6 +49,25 @@ export function MockDevelopmentPanel({
             {world.conversation ? <option value="finalizing">Finalizing changes</option> : null}
             <option value="settled">Settled</option>
           </select>
+          {world.workControl ? (
+            <label className="flex flex-col gap-1">
+              Work controls scenario
+              <select
+                aria-label="Work controls scenario"
+                className="w-full rounded-md border bg-input px-2 py-1"
+                defaultValue="ready"
+                onChange={(event) =>
+                  world.workControl!.setProfile(event.target.value as import('./mock-work-control').WorkControlProfile)
+                }
+              >
+                <option value="ready">Ready controls</option>
+                <option value="steer-unavailable">Steering unavailable</option>
+                <option value="steer-rejected">Steering rejected</option>
+                <option value="steer-uncertain">Steering delivery uncertain</option>
+                <option value="settings-rejected">Settings change rejected</option>
+              </select>
+            </label>
+          ) : null}
           {world.workspaces ? (
             <label className="flex flex-col gap-1">
               Workspace scenario

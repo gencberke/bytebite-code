@@ -482,9 +482,149 @@ async function runProjects({ service, binary, run }) {
   return app.result
 }
 
+async function runWorkControl({ service, binary, run }) {
+  const app = new CodexApp(service, binary, run, 'controls', 'ordinary')
+  await app.run(async () => {
+    const { browser } = app
+    const origin = await browser.getUrl()
+    await browser.$('[data-selection-pending="false"]').waitForExist()
+    const before = savedState(app)
+    const queue = () => browser.$('[data-slot="queued-messages"]')
+    const queueText = async (text) => {
+      await browser.$('textarea[aria-label="Message"]').setValue(text)
+      await browser.$('button[aria-label="Queue"]').click()
+    }
+    const profile = async (value) => {
+      await tools(browser, true)
+      await chooseSelect(browser, 'Work controls scenario', value)
+      await tools(browser, false)
+    }
+    try {
+      await browser.url(new URL('/mock.html?scenario=m1&stage=launch&autoplay=0&motion=reduced', origin).href)
+      await browser.$('[data-selection-pending="false"]').waitForExist()
+      await browser.setWindowSize(1280, 850)
+      const inner = await browser.execute(() => ({ width: innerWidth, height: innerHeight }))
+      await browser.setWindowSize(2560 - inner.width, 1700 - inner.height)
+      const saved = await browser.$('[data-session-row-id]').getAttribute('data-session-row-id')
+      await app.send('Implement the workspace update')
+      const active = (await app.identity()).session
+      await queueText('Verify the update with captured defaults')
+      await browser.$('button[aria-label="Permissions: Workspace write"]').click()
+      await browser.keys('ArrowDown')
+      await browser.$('[role="menuitemradio"]*=Read only').click()
+      await browser.$('button=Plan').click()
+      await browser.$('button[aria-label="Model and options, Codex"]').click()
+      await browser.$('[role="option"]*=GPT-6 Luna').click()
+      await browser.$('[role="slider"][aria-label="Effort"]').waitForDisplayed()
+      await browser.keys('End')
+      assert.equal(await browser.$('[role="slider"][aria-label="Effort"]').getAttribute('aria-valuetext'), 'High')
+      await browser.keys('Escape')
+      await queueText('Plan a read-only follow-up')
+      await queueText('Delete this queued message')
+      await (await queue().$$('button[aria-label="Delete queued message"]')).at(-1).click()
+      assert.equal((await queue().$$('li')).length, 2)
+      assert.match(await (await queue().$$('li'))[0].getText(), /Workspace write/)
+      assert.match(await (await queue().$$('li'))[1].getText(), /high · Read only · Plan/)
+      assert.match(await browser.$('[data-slot="work-options-status"]').getText(), /Current work:.*Workspace write/)
+      await capture(app, 'captured-options')
+      await app.selectSession(saved)
+      await browser.$('textarea[aria-label="Message"]').setValue('A separate saved draft')
+      await app.selectSession(active)
+      assert.equal((await queue().$$('li')).length, 2)
+      await profile('steer-uncertain')
+      await (await queue().$$('button=Steer'))[0].click()
+      await advance(browser, '500ms')
+      await browser.$('[data-steer-status="uncertain"]').waitForDisplayed()
+      assert.equal(await browser.$('button=Resume').isEnabled(), false)
+      assert.equal((await queue().$$('li')).length, 2)
+      await capture(app, 'steer-uncertain-paused')
+      await advance(browser)
+      await browser.$('button=Run once').click()
+      await advance(browser)
+      await browser.$('[data-question-request] button[aria-label="Cancel request"]').click()
+      await advance(browser)
+      await app.terminal('completed')
+      assert.equal((await browser.$$('[data-turn-status]')).length, 1)
+      await capture(app, 'completion-retains-uncertain-queue')
+      await browser.$('button=Resume').click()
+      await advance(browser, '500ms')
+      assert.equal((await browser.$$('[data-turn-status]')).length, 2)
+      assert.equal((await queue().$$('li')).length, 1)
+      assert.match(await browser.$('[data-slot="work-options-status"]').getText(), /Current work:.*Workspace write/)
+      await profile('steer-rejected')
+      await queue().$('button=Steer').click()
+      await advance(browser, '500ms')
+      await browser.$('[data-steer-status="rejected"]').waitForDisplayed()
+      assert.equal((await queue().$$('li')).length, 1)
+      await capture(app, 'steer-rejected')
+      await profile('ready')
+      await queue().$('button=Steer').click()
+      await advance(browser, '500ms')
+      await browser.$('[data-steer-status="applied"]').waitForDisplayed()
+      assert.equal(await queue().isExisting(), false)
+      assert.equal((await browser.$$('[data-turn-status]')).length, 2)
+      await capture(app, 'steer-confirmed')
+      await queueText('Read-only plan after Stop')
+      await browser.$('textarea[aria-label="Message"]').setValue('Keep this draft while stopping')
+      await browser.$('button=Stop').click()
+      await advance(browser, '500ms')
+      assert.equal(
+        await (await browser.$$('[data-turn-status]')).at(-1).getAttribute('data-turn-status'),
+        'interrupted'
+      )
+      assert.match(await browser.$('[data-slot="work-control"]').getText(), /Queue paused/)
+      assert.equal(await browser.$('textarea[aria-label="Message"]').getValue(), 'Keep this draft while stopping')
+      await capture(app, 'stopped-paused-draft')
+      await browser.$('button=Resume').click()
+      await advance(browser, '500ms')
+      assert.match(await browser.$('[data-slot="work-options-status"]').getText(), /Current work:.*Read only · Plan/)
+      await profile('steer-unavailable')
+      assert.match(await browser.$('[data-slot="work-control"]').getText(), /Steering is unavailable/)
+      await capture(app, 'plan-and-steer-unavailable')
+      await profile('settings-rejected')
+      await browser.$('button[aria-label="Permissions: Read only"]').click()
+      await browser.keys('ArrowDown')
+      await browser.$('[role="menuitemradio"]*=Full access').click()
+      await browser.$('p=Settings change was rejected.').waitForExist()
+      await browser.$('p=Settings change was rejected.').scrollIntoView()
+      assert.equal(await browser.$('button[aria-label="Permissions: Read only"]').isExisting(), true)
+      await capture(app, 'settings-rejected')
+      await advance(browser)
+      assert.equal(await browser.$('button=Run once').isExisting(), false)
+      await browser.$('[data-question-request] button[aria-label="Cancel request"]').click()
+      await advance(browser)
+      assert.equal(await (await browser.$$('[data-turn-status]')).at(-1).getAttribute('data-turn-status'), 'completed')
+      assert.match(await app.text(), /No workspace files were changed/)
+      await app.selectSession(saved)
+      assert.equal(await browser.$('textarea[aria-label="Message"]').getValue(), 'A separate saved draft')
+      assert.deepEqual(savedState(app), before)
+      assert.deepEqual(await app.records(), [])
+      app.result.assertions.push(
+        'Captured FIFO options, delete, background drafts, uncertain/rejected/confirmed steering, completion pause, Stop/resume, future modes and read-only Plan, unavailable steer and rejected settings; native store unchanged and zero provider traffic'
+      )
+      for (const state of ['paused', 'uncertain']) {
+        await browser.url(
+          new URL(`/fixtures.html?file=components/composer/work-control&state=${state}&bare=1&motion=reduced`, origin)
+            .href
+        )
+        await browser.$('[data-slot="work-control"]').waitForExist()
+        await capture(app, `fixture-${state}`)
+      }
+    } catch (error) {
+      await app.capture('controls-failure')
+      await writeFile(join(app.output, 'controls-failure-dom.html'), await browser.getPageSource())
+      throw error
+    } finally {
+      await browser.url(origin)
+      await browser.$('[data-engine-ready="true"]').waitForExist()
+    }
+  })
+  return app.result
+}
+
 export async function runMockJourneys({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
-  const cases = { pilot: runMockPilot, conversation: runConversation, projects: runProjects }
+  const cases = { pilot: runMockPilot, conversation: runConversation, projects: runProjects, controls: runWorkControl }
   assert.ok(!only || cases[only], `Unknown mock journey: ${only}`)
   const results = []
   for (const [name, execute] of Object.entries(cases)) {

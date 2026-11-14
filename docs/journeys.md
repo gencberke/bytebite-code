@@ -4,7 +4,7 @@ Updated: 2026-11-14. Completion owner: coordinating Codex session. The
 [active plan](plans/mock-first-app.md) owns scope/assignment; the
 [journey workflow](workflows/journey.md) owns method and evidence classes.
 
-Current boundary: **R1 complete (`141b480`); R2 in progress (3/10 breadth walks)**. R2 (all ten walkable mock journeys) is the
+Current boundary: **R1 complete (`141b480`); R2 in progress (4/10 breadth walks)**. R2 (all ten walkable mock journeys) is the
 first owner-viewing outcome; work then continues toward R6. R7 requires owner
 acceptance and packaging authority. A stage below is filled only from observed
 evidence; historical real deliveries do not establish today's assembled pass.
@@ -13,14 +13,15 @@ evidence; historical real deliveries do not establish today's assembled pass.
 
 Run `pnpm dev:mock`, then open `http://127.0.0.1:5177/mock.html`.
 The current mock uses the same screens as real mode: send, inspect work/plan/tasks,
-answer approval and questions, continue, Stop, switch Sessions, rename and pin. The visible **Mock** tools can
+answer approval and questions, queue/delete, steer, change future work options,
+continue, Stop/resume, switch Sessions, rename and pin. The visible **Mock** tools can
 pause/advance time, reset or choose unavailable/failed behavior. URL parameters
 `stage=launch|working|approval|question|finalizing|settled`, `profile=ready|unavailable|failure`,
 `autoplay=0`, `theme=dark` and `motion=reduced` reopen reproducible seed states.
 Use `scenario=pilot` for the original R1 approval-only walk. Reload starts a fresh
 seeded world, not the preceding interaction state.
 
-Three breadth journeys are walkable; the ten-journey R2 mock is not complete. The entry uses only in-memory
+Four breadth journeys are walkable; the ten-journey R2 mock is not complete. The entry uses only in-memory
 state and simulated platform actions; it never opens the real store/workspace
 or starts a provider.
 
@@ -36,7 +37,7 @@ evidence before real integration.
 | J01 — Launch and providers | [Ready](reference/journey-j01-providers-findings.md) | Preliminary; gaps recorded | Not started | Pending owner | Not started | Codex manual setup only (historical) | Partial baseline; see evidence | Pending owner |
 | J02 — Projects and Sessions | [Ready](reference/journey-j02-projects-findings.md) | Preliminary; gaps recorded | [Breadth walk passed](#r2-projects-and-sessions) | Pending owner | Not started | Projects and same-root promotion (historical) | Partial baseline; see evidence | Pending owner |
 | J03 — Conversation and work | [Ready](reference/journey-j03-conversation-findings.md) | Preliminary; gaps recorded | [Breadth walk passed](#r2-conversation-and-questions) | Pending owner | Not started | Messages, tools and outcomes | Partial baseline; see evidence | Pending owner |
-| J04 — Control ongoing work | [Ready](reference/journey-j04-work-control-findings.md) | Preliminary; gaps recorded | Pilot Stop | Pending owner | Not started | Stop only | Partial baseline; see evidence | Pending owner |
+| J04 — Control ongoing work | [Ready](reference/journey-j04-work-control-findings.md) | Preliminary; gaps recorded | [Breadth walk passed](#r2-work-controls) | Pending owner | Not started | Stop only | Partial baseline; see evidence | Pending owner |
 | J05 — Approvals and questions | [Ready](reference/journey-j05-requests-findings.md) | Preliminary; gaps recorded | [Breadth walk passed](#r2-conversation-and-questions) | Pending owner | Not started | Codex approvals only | Partial baseline; see evidence | Pending owner |
 | J06 — History and recovery | [Ready](reference/journey-j06-recovery-findings.md) | Preliminary; gaps recorded | Not started | Pending owner | Not started | Full history, resume and recovery (historical) | Partial baseline; see evidence | Pending owner |
 | J07 — Attachments and editor links | [Ready](reference/journey-j07-attachments-findings.md) | Preliminary; gaps recorded | Not started | Pending owner | Not started | Not connected (historical) | Not implemented | Pending owner |
@@ -50,8 +51,8 @@ evidence before real integration.
 | --- | --- | --- | --- |
 | E1 Settings storage | research_provider (assembly) | Combined E1/E2/E5 worker checks passed; held for coordinator review | Not connected; contract provisional |
 | E2 Provider registry/capabilities | research_provider (assembly) | Combined checks passed; identity/acknowledgement limits remain explicit | Not connected |
-| E3 Automatic provider checks | research_provider | Worker engine/process/contracts checks passed on assembled E1/E2/E5; actual provider-settings mutation remains unwired | Not connected |
-| E4 Git capture/diff | engine_foundations | Original capture-boundary gaps fixed and 27 worker Git tests passed; follow-up review found case spelling and linked-worktree permission gaps, fixes in progress | Not connected |
+| E3 Automatic provider checks | research_provider | Worker combined checks passed including owned passive version-probe cleanup/cwd fixes; independent closure review passed (11 scripted cases). Actual settings mutation and synchronous admission probe remain gaps | Not connected |
+| E4 Git capture/diff | engine_foundations | All capture and follow-up review findings closed; 33 executed Git checks plus one conditional filesystem skip on final frozen snapshot, held for integration | Not connected |
 | E5 Queue/questions | research_provider | Combined E1/E2/E5 checks and generated contracts passed in isolated checkout | Not connected |
 | E6 Claude protocol findings | research_provider | [Findings](reference/claude-protocol-findings.md): CLI 2.1.311, one Haiku 5.5 text stream observed; scripted peer passed worker checks, held for integration; live interactive fidelity remains unverified | No adapter claimed |
 
@@ -62,11 +63,12 @@ runs native acceptance, integrates completed work and commits the combined tree.
 ## Owner review queue
 
 1. PC-01: pin the working fixture revision; see the [complete fixture register](design/mock-first-baseline.md).
-2. Walk J02/J03/J05 now, then all ten once R2 is ready; no mock is accepted yet.
+2. Walk J02/J03/J04/J05 now, then all ten once R2 is ready; no mock is accepted yet.
    Review the pending conversation-artifacts finalizing/usage-unavailable designs
    and PC-02 question cancellation; see [comparison](design/mock-first-calibration.md#j03j05-breadth-comparison).
 3. Review J02 managed launch, project-adoption and workspace/title notices; PC-03/PC-04 cover conflict choices and shared roots. [Comparison](design/mock-first-calibration.md#j02-breadth-comparison).
-4. C3 exact Revert: evaluate cost/provider/recovery findings when available. J09
+4. Review J04 queue/steering receipts and current/next modes (PC-05); [comparison](design/mock-first-calibration.md#j04-breadth-comparison).
+5. C3 exact Revert: evaluate cost/provider/recovery findings when available. J09
    stays breadth-only until the owner resolves this gate.
 
 New pending composites and other provisional choices will be linked here as they
@@ -209,3 +211,51 @@ E1/E2/E3/E5/E6 assembled worker outputs are held for coordinator review/integrat
 E3 remains partial without concrete provider settings and persisted account
 identity. E4 follow-up review fixes proceed independently. Generated contracts
 have one worker writer; native runs have one coordinator owner.
+
+
+## R2 work controls
+
+J04 breadth closes in `ui: Make ongoing work controls walkable`. This is simulated
+behavior, not real queue/steer/provider-policy support. The optional source keeps
+real mode's fixed options and Stop behavior intact. Queued messages capture their
+selection and modes; completed work advances FIFO, Stop/failed/uncertain work
+retains and pauses it. Explicit Resume waits until active work ends. Guidance has
+submitting/applied/rejected/unconfirmed receipts; confirmed effects survive a later
+rejected instruction. Current and next settings remain distinct. PC-05 records
+mode semantics pending the owner/provider evidence.
+
+- `pnpm test:app`: 27 checks pass, including four controller/world flows and two
+  regression sequences observed failing without their fixes (confirmed guidance
+  lost after rejection; a stale pause surviving deletion of the entire queue).
+- `pnpm test:native --mock --case controls`: [passed](../artifacts/native/2026-11-14T00-47-24.835Z/mock/results.json),
+  binary `21320b36a4ff85c67686c04afd1dcf20bf6707d25fe570699cd9532eda58df39`.
+  Queue/delete, captured settings, background drafts, all steering receipts,
+  uncertainty pause, Stop/resume, Plan/read-only, unavailable steer and rejected
+  settings were walked. Native store unchanged; zero provider traffic; isolated
+  staging cleanup verified. Select scenario changes are scripted DOM change events,
+  not physical native-select evidence.
+- Additional same-binary [J04 walk](../artifacts/native/2026-11-14T00-50-32.652Z/mock/results.json)
+  passed with the real model/options picker and keyboard effort slider changing
+  Medium to High; the queued entry captured High while current work stayed Medium.
+- `pnpm test:native --built --continuation --case T1`: [real mode passed](../artifacts/native/2026-11-14T00-48-19.424Z/results.json)
+  on the same binary: first/follow-up admission, preserved provider conversation,
+  active-work blocking and visible Stop. This checks the shared controller/send path.
+- UI type/build, lint, touched formatting, indexed-detail cost, docs and whitespace
+  pass. Unchanged fixture-gallery formatting remains the prior repository-wide gap.
+  Temporary dependency hoist links pointed into an isolated checkout; two offline
+  reinstall attempts did not repair them. Relinking those generated paths to the
+  same root package versions restored typechecking; no manifests/source workaround.
+- Independent Sol xhigh code/design review found three issues: lost confirmed
+  guidance, stale empty-queue pause and enabled Resume while work was active.
+  All are source-fixed and behavior-verified; final visual comparison is recorded
+  in [calibration](design/mock-first-calibration.md#j04-breadth-comparison).
+- Failed native attempts retained: [00:44:07](../artifacts/native/2026-11-14T00-44-07.761Z/results.json)
+  (menu driver needed keyboard opening), [00:44:40](../artifacts/native/2026-11-14T00-44-40.804Z/results.json)
+  (test read transcript text for an action notice outside that region). The
+  [00:46:33 pass](../artifacts/native/2026-11-14T00-46-33.666Z/results.json) precedes
+  the Resume visual refinement; the final run above includes it.
+
+Pending composites: `work-control` dock (paused queue, captured choices and
+steering receipts). Existing fixtures are unchanged. Narrow layouts, physical
+pointer/select, full-motion sequences and real provider enforcement remain
+unverified; owner acceptance remains pending.

@@ -6,6 +6,7 @@ export function createMockSessionSource(world: MockWorld): SessionSource {
   return {
     conversation: world.conversation,
     workspaces: world.workspaces,
+    workControl: world.workControl,
     commandId: world.id,
     submit: world.submit,
     connect(observer) {

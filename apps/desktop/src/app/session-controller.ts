@@ -4,6 +4,8 @@ import type { SessionConnection, SessionSource } from '../app-source/session-sou
 import type { ComposerBlock } from '../components/composer/composer-availability'
 import type { ConversationState, QuestionAnswer, QuestionRequest } from '../app-source/conversation-source'
 import type { WorkspaceState } from '../app-source/workspace-source'
+import type { WorkControlState, WorkOptions } from '../app-source/work-control-source'
+import type { CommandReceipt } from '../generated/contracts'
 
 export type QuestionDraft = { step: number; answers: QuestionAnswer[] }
 
@@ -20,6 +22,7 @@ export type SessionControllerState = {
   error?: string
   conversation?: ConversationState
   workspaces?: WorkspaceState
+  workControl?: WorkControlState
   questionDrafts: Record<string, QuestionDraft>
 }
 
@@ -46,6 +49,7 @@ export class SessionController {
   private knownProjects = new Set<string>()
   private stopConversation?: () => void
   private stopWorkspaces?: () => void
+  private stopWorkControl?: () => void
   readonly connection: SessionConnection
   readonly source: SessionSource
   readonly platform: PlatformSource
@@ -66,6 +70,7 @@ export class SessionController {
           snapshot,
           ...this.conversationUpdate(),
           workspaces: this.source.workspaces?.read(),
+          workControl: this.source.workControl?.read(),
           ...(removed ? { draftProjectId: null } : {}),
           ...(snapshot.setup && this.state.workspaceDraft.checked
             ? { workspaceDraft: { value: snapshot.setup.workspace, checked: true } }
@@ -80,6 +85,7 @@ export class SessionController {
       this.update(this.conversationUpdate())
     })
     this.stopWorkspaces = source.workspaces?.subscribe(() => this.update({ workspaces: source.workspaces?.read() }))
+    this.stopWorkControl = source.workControl?.subscribe(() => this.update({ workControl: source.workControl?.read() }))
     // A renderer start selects the draft; navigating/remounting a screen never reconnects.
     void this.select()
   }
@@ -236,8 +242,8 @@ export class SessionController {
     return undefined
   }
 
-  send = async () => {
-    if (this.block) return
+  send = async (mode: 'send' | 'queue' | 'steer' = 'send') => {
+    if (this.block && !(this.block.kind === 'turn-working' && mode !== 'send' && this.source.workControl)) return
     const { selected, drafts } = this.state
     const key = selected ?? ''
     const text = drafts[key] ?? ''
@@ -245,11 +251,16 @@ export class SessionController {
     const selectionGeneration = this.selectionGeneration
     this.update({ sending: true, error: undefined })
     try {
-      const receipt = await this.source.submit(
-        selected
-          ? { kind: 'sendMessage', commandId: this.commandId(), sessionId: selected, text }
-          : { kind: 'startSession', commandId: this.commandId(), text }
-      )
+      const receipt =
+        selected && mode !== 'send' && this.source.workControl
+          ? await (mode === 'steer'
+              ? this.source.workControl.steer(selected, text, this.commandId())
+              : this.source.workControl.enqueue(selected, text, this.commandId()))
+          : await this.source.submit(
+              selected
+                ? { kind: 'sendMessage', commandId: this.commandId(), sessionId: selected, text }
+                : { kind: 'startSession', commandId: this.commandId(), text }
+            )
       if (!receipt.accepted) this.setError(receipt.error ?? 'Message was rejected')
       else {
         const current = this.state.drafts
@@ -266,6 +277,19 @@ export class SessionController {
     }
   }
 
+  workAction = async (action: () => Promise<CommandReceipt>) => {
+    try {
+      const receipt = await action()
+      this.setError(receipt.accepted ? undefined : (receipt.error ?? 'Work control rejected'))
+    } catch (error) {
+      this.setError(String(error))
+    }
+  }
+  configureWork = (patch: Partial<WorkOptions>) => {
+    const id = this.state.selected
+    if (id && this.source.workControl)
+      void this.workAction(() => this.source.workControl!.configure(id, patch, this.commandId()))
+  }
   stop = async () => {
     const session = this.state.detail?.session
     const turn = session?.turns.at(-1)
@@ -377,6 +401,7 @@ export class SessionController {
     }
   }
   close() {
+    this.stopWorkControl?.()
     this.stopWorkspaces?.()
     this.stopConversation?.()
     this.closed = true

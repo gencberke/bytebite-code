@@ -7,6 +7,10 @@ import { Composer } from '@/components/composer/composer'
 import { cannotContinue, composerBlockText, composerReadOnly } from '@/components/composer/composer-availability'
 import { sessionOptionsFixedReason } from '@/components/composer/composer-view'
 import { ModelOptionsPicker } from '@/components/composer/model-options-picker'
+import { RuntimeModePicker } from '@/components/composer/runtime-mode-picker'
+import { InteractionModeToggle } from '@/components/composer/interaction-mode-toggle'
+import { WorkControlDock } from '@/components/composer/work-control-dock'
+import type { WorkModes } from '@/app-source/work-control-source'
 import { ContextUsageRing } from '@/components/composer/context-usage-ring'
 import { LaunchConnection } from '@/components/new-session/launch-connection'
 import { NewSessionLaunch } from '@/components/new-session/new-session-launch'
@@ -48,6 +52,7 @@ import { partitionTurnItems, SessionTurnWork } from './session-turn-content'
 import { providerSetup } from './setup-mapping'
 import { turnBar, userMessage } from './timeline-mapping'
 import { conversationArtifacts, questionReceipt } from './conversation-mapping'
+import { workControlView, workModes } from './work-control-mapping'
 
 /** The only provider instance today; the launch picker shows it as the choice it is. */
 const codexInstance = { id: 'default', provider: { name: 'Codex', mark: 'codex' as const } }
@@ -89,7 +94,15 @@ export function SessionScreen({ controller }: { controller: SessionController })
   for (const request of conversation?.questions ?? []) {
     if (request.status === 'pending') questionCounts[request.sessionId] = (questionCounts[request.sessionId] ?? 0) + 1
   }
-  const block = controller.block
+  const control = selected ? state.workControl?.sessions[selected] : undefined
+  const controlModes = control?.next ?? (!selected ? state.workControl?.draft : undefined)
+  const configureModes = (patch: Partial<WorkModes>) =>
+    selected
+      ? controller.configureWork(patch)
+      : void controller.workAction(() => controller.source.workControl!.configureDraft(patch, controller.commandId()))
+  const workingTurn = turn?.status === 'working' || turn?.status === 'stopping'
+  const queueMode = !!control && (workingTurn || control.queue.length > 0)
+  const block = controller.block?.kind === 'turn-working' && control ? undefined : controller.block
   const provider = setup?.provider ?? 'Codex'
   const allSessions = orderedSessions(snapshot?.sessions ?? [])
   const allProjects = orderedProjects(snapshot?.projects ?? [])
@@ -136,7 +149,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   })
   const selectedSummary = snapshot?.sessions.find((row) => row.id === selected)
   const currentProject = allProjects.find((project) => project.id === draftProjectId)
-  const selection = selected ? turn?.modelSelection : setup?.selection
+  const selection = control?.next.selection ?? (selected ? turn?.modelSelection : setup?.selection)
   const selectedModel = setup?.availability?.models.find((model) => model.id === selection?.model)
   const models = (setup?.availability?.models ?? []).map((model) => ({
     id: model.id,
@@ -163,7 +176,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
       draft={draft}
       onDraftChange={setDraft}
       turn={composerTurn(storageError ? undefined : turn)}
-      sendMode="send"
+      sendMode={queueMode ? 'queue' : 'send'}
+      alternateMode={control?.canSteer && turn?.status === 'working' ? 'steer' : undefined}
       disabledReason={block ? composerBlockText(block) : undefined}
       readOnly={composerReadOnly(block)}
       onStartNewSession={
@@ -172,6 +186,21 @@ export function SessionScreen({ controller }: { controller: SessionController })
               void openDraft()
             }
           : undefined
+      }
+      leadingControls={
+        controlModes ? (
+          <>
+            <RuntimeModePicker
+              modes={workModes}
+              modeId={controlModes.runtimeMode}
+              onModeChange={(runtimeMode) => configureModes({ runtimeMode: runtimeMode as WorkModes['runtimeMode'] })}
+            />
+            <InteractionModeToggle
+              planning={controlModes.interactionMode === 'plan'}
+              onPlanningChange={(planning) => configureModes({ interactionMode: planning ? 'plan' : 'default' })}
+            />
+          </>
+        ) : undefined
       }
       trailingControls={
         selection ? (
@@ -186,9 +215,17 @@ export function SessionScreen({ controller }: { controller: SessionController })
                   : undefined
               }
               options={[]}
-              disabledReason={selected ? sessionOptionsFixedReason : undefined}
-              onModelChange={(model) => configure(model)}
-              onEffortChange={(effort) => void configure(setup?.selection?.model, effort)}
+              disabledReason={selected && !control ? sessionOptionsFixedReason : undefined}
+              onModelChange={(model) =>
+                control
+                  ? controller.configureWork({ selection: { ...control.next.selection, model } })
+                  : configure(model)
+              }
+              onEffortChange={(effort) =>
+                control
+                  ? controller.configureWork({ selection: { ...control.next.selection, effort } })
+                  : void configure(setup?.selection?.model, effort)
+              }
               onFastChange={() => {}}
               onOptionChange={() => {}}
             />
@@ -204,7 +241,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
           </>
         ) : undefined
       }
-      onSend={() => void send()}
+      onSend={(mode) => void send(mode)}
       onStop={() => void stop()}
       autoFocus
     />
@@ -469,6 +506,27 @@ export function SessionScreen({ controller }: { controller: SessionController })
             }
             dock={
               <>
+                {control && selected && !storageError ? (
+                  <WorkControlDock
+                    view={workControlView(control, turn, modelLabel, draft)}
+                    onResume={() =>
+                      void controller.workAction(() =>
+                        controller.source.workControl!.resume(selected, controller.commandId())
+                      )
+                    }
+                    onDelete={(id) =>
+                      void controller.workAction(() =>
+                        controller.source.workControl!.remove(selected, id, controller.commandId())
+                      )
+                    }
+                    onSteer={(id) =>
+                      void controller.workAction(() =>
+                        controller.source.workControl!.steerQueued(selected, id, controller.commandId())
+                      )
+                    }
+                    onStop={() => void stop()}
+                  />
+                ) : null}
                 {!storageError && session?.requests.some((request) => request.status === 'pending')
                   ? session.requests
                       .filter((request) => request.status === 'pending')
