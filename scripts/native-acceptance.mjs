@@ -94,7 +94,7 @@ if (!process.argv.includes('--runner')) {
     }
     await writeFile(join(run, 'staging.json'), JSON.stringify(stage, null, 2))
     console.log(
-      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--projects') ? 'PJ1–PJ6 and migration' : process.argv.includes('--continuation') ? (process.argv.includes('--live') ? 'LT1–LT2' : 'T1–T8') : process.argv.includes('--mock') ? 'Mock pilot journey' : process.argv.includes('--ui-parity') ? 'UI parity captures' : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--foundation') ? 'N1–N5' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'A1–A6, C1–C6, H1–H5, N1–N5, T1–T8 and PJ1–PJ6'} in native WebKit`
+      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--projects') ? 'PJ1–PJ6 and migration' : process.argv.includes('--continuation') ? (process.argv.includes('--live') ? 'LT1–LT2' : 'T1–T8') : process.argv.includes('--mock') ? 'Mock journey walkthroughs' : process.argv.includes('--ui-parity') ? 'UI parity captures' : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--foundation') ? 'N1–N5' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'A1–A6, C1–C6, H1–H5, N1–N5, T1–T8 and PJ1–PJ6'} in native WebKit`
     )
     result = spawnSync(
       process.execPath,

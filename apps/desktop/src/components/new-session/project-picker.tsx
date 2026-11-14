@@ -27,6 +27,7 @@ type ProjectPickerProps = {
   onRecentFolder?: (path: string) => void
   /** Fixtures only: render open and stay open when focus moves. */
   defaultOpen?: boolean
+  managed?: boolean
 }
 
 /** Where the new session works: one of the projects, or a plain folder. */
@@ -38,7 +39,8 @@ export function ProjectPicker({
   onAddProject,
   recentFolders = [],
   onRecentFolder,
-  defaultOpen
+  defaultOpen,
+  managed = false
 }: ProjectPickerProps) {
   const [open, setOpen] = useState(defaultOpen ?? false)
   const selectedId = location.kind === 'project' ? location.project.id : undefined
@@ -53,7 +55,11 @@ export function ProjectPicker({
         <Button variant="outline" size="sm" className="max-w-56" aria-label="Project">
           {location.kind === 'project' ? <ProjectTile project={location.project} /> : <Folder />}
           <span className="truncate">
-            {location.kind === 'project' ? location.project.name : location.path || 'Choose a folder'}
+            {location.kind === 'project'
+              ? location.project.name
+              : location.managed
+                ? 'Without a project'
+                : location.path || 'Choose a folder'}
           </span>
           <ChevronDown className="text-muted-foreground" />
         </Button>
@@ -99,9 +105,11 @@ export function ProjectPicker({
               <CommandItem value="without a project folder" onSelect={() => choose(onChooseFolder)}>
                 <FolderOpen />
                 <span className="flex min-w-0 flex-col">
-                  <span>Without a project…</span>
+                  <span>{managed ? 'Without a project' : 'Without a project…'}</span>
                   <span className="text-xs text-muted-foreground">
-                    Work in a folder. It can become a project later.
+                    {managed
+                      ? 'Start in a managed workspace. Move to a project later.'
+                      : 'Work in a folder. It can become a project later.'}
                   </span>
                 </span>
               </CommandItem>

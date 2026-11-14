@@ -11,13 +11,15 @@ export function LaunchConnection({
   workspace,
   onWorkspaceChange,
   onRefresh,
-  defaultExpanded = false
+  defaultExpanded = false,
+  managed = false
 }: {
   view: ProviderSetupView
   workspace: string
   onWorkspaceChange: (value: string) => void
   onRefresh: () => void
   defaultExpanded?: boolean
+  managed?: boolean
 }) {
   const [expanded, setExpanded] = useState(defaultExpanded)
   return (
@@ -42,11 +44,15 @@ export function LaunchConnection({
             Workspace
             <Input
               aria-label="Workspace path"
+              readOnly={managed}
               value={workspace}
               onChange={(event) => onWorkspaceChange(event.target.value)}
               placeholder="Choose a folder"
             />
           </label>
+          {managed ? (
+            <p className="text-muted-foreground">A separate workspace is created for each new session.</p>
+          ) : null}
           <Button variant="outline" size="sm" onClick={onRefresh} disabled={view.checking}>
             Check Codex
           </Button>

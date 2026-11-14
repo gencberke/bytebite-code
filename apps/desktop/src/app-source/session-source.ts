@@ -1,5 +1,6 @@
 import type { Command, CommandReceipt, Item, SessionDetail, Snapshot } from '../generated/contracts'
 import type { ConversationSource } from './conversation-source'
+import type { WorkspaceSource } from './workspace-source'
 
 /** The indexed content cache is shared by both sources; fragments notify only their Item. */
 export interface ItemReader {
@@ -24,6 +25,7 @@ export interface SessionConnection {
 /** Existing domain contracts cross this seam; native transport and setup stay behind it. */
 export interface SessionSource {
   readonly conversation?: ConversationSource
+  readonly workspaces?: WorkspaceSource
   connect(observer: SessionObserver): SessionConnection
   submit(command: Command): Promise<CommandReceipt>
   commandId(): string

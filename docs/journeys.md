@@ -4,7 +4,7 @@ Updated: 2026-11-14. Completion owner: coordinating Codex session. The
 [active plan](plans/mock-first-app.md) owns scope/assignment; the
 [journey workflow](workflows/journey.md) owns method and evidence classes.
 
-Current boundary: **R1 complete (`141b480`); R2 in progress (2/10 breadth walks)**. R2 (all ten walkable mock journeys) is the
+Current boundary: **R1 complete (`141b480`); R2 in progress (3/10 breadth walks)**. R2 (all ten walkable mock journeys) is the
 first owner-viewing outcome; work then continues toward R6. R7 requires owner
 acceptance and packaging authority. A stage below is filled only from observed
 evidence; historical real deliveries do not establish today's assembled pass.
@@ -20,7 +20,7 @@ pause/advance time, reset or choose unavailable/failed behavior. URL parameters
 Use `scenario=pilot` for the original R1 approval-only walk. Reload starts a fresh
 seeded world, not the preceding interaction state.
 
-Two breadth journeys are walkable; the ten-journey R2 mock is not complete. The entry uses only in-memory
+Three breadth journeys are walkable; the ten-journey R2 mock is not complete. The entry uses only in-memory
 state and simulated platform actions; it never opens the real store/workspace
 or starts a provider.
 
@@ -34,7 +34,7 @@ evidence before real integration.
 | Journey | Research breadth | Research depth | Mock walkable | Mock accepted | Mock complete | Real connected | Real verified | Owner accepted |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | J01 — Launch and providers | [Ready](reference/journey-j01-providers-findings.md) | Preliminary; gaps recorded | Not started | Pending owner | Not started | Codex manual setup only (historical) | Partial baseline; see evidence | Pending owner |
-| J02 — Projects and Sessions | [Ready](reference/journey-j02-projects-findings.md) | Preliminary; gaps recorded | Not started | Pending owner | Not started | Projects and same-root promotion (historical) | Partial baseline; see evidence | Pending owner |
+| J02 — Projects and Sessions | [Ready](reference/journey-j02-projects-findings.md) | Preliminary; gaps recorded | [Breadth walk passed](#r2-projects-and-sessions) | Pending owner | Not started | Projects and same-root promotion (historical) | Partial baseline; see evidence | Pending owner |
 | J03 — Conversation and work | [Ready](reference/journey-j03-conversation-findings.md) | Preliminary; gaps recorded | [Breadth walk passed](#r2-conversation-and-questions) | Pending owner | Not started | Messages, tools and outcomes | Partial baseline; see evidence | Pending owner |
 | J04 — Control ongoing work | [Ready](reference/journey-j04-work-control-findings.md) | Preliminary; gaps recorded | Pilot Stop | Pending owner | Not started | Stop only | Partial baseline; see evidence | Pending owner |
 | J05 — Approvals and questions | [Ready](reference/journey-j05-requests-findings.md) | Preliminary; gaps recorded | [Breadth walk passed](#r2-conversation-and-questions) | Pending owner | Not started | Codex approvals only | Partial baseline; see evidence | Pending owner |
@@ -50,8 +50,8 @@ evidence before real integration.
 | --- | --- | --- | --- |
 | E1 Settings storage | research_provider (assembly) | Combined E1/E2/E5 worker checks passed; held for coordinator review | Not connected; contract provisional |
 | E2 Provider registry/capabilities | research_provider (assembly) | Combined checks passed; identity/acknowledgement limits remain explicit | Not connected |
-| E3 Automatic provider checks | research_provider | In progress atop frozen engine assembly; sole generated-contract writer | Not connected |
-| E4 Git capture/diff | engine_foundations | Independent review found root/Git-directory replacement and ignored nested-repository gaps; five failing regressions reproduced, fixes in progress | Not connected |
+| E3 Automatic provider checks | research_provider | Worker engine/process/contracts checks passed on assembled E1/E2/E5; actual provider-settings mutation remains unwired | Not connected |
+| E4 Git capture/diff | engine_foundations | Original capture-boundary gaps fixed and 27 worker Git tests passed; follow-up review found case spelling and linked-worktree permission gaps, fixes in progress | Not connected |
 | E5 Queue/questions | research_provider | Combined E1/E2/E5 checks and generated contracts passed in isolated checkout | Not connected |
 | E6 Claude protocol findings | research_provider | [Findings](reference/claude-protocol-findings.md): CLI 2.1.311, one Haiku 5.5 text stream observed; scripted peer passed worker checks, held for integration; live interactive fidelity remains unverified | No adapter claimed |
 
@@ -62,10 +62,11 @@ runs native acceptance, integrates completed work and commits the combined tree.
 ## Owner review queue
 
 1. PC-01: pin the working fixture revision; see the [complete fixture register](design/mock-first-baseline.md).
-2. Walk J03/J05 now, then all ten once R2 is ready; no mock is accepted yet.
+2. Walk J02/J03/J05 now, then all ten once R2 is ready; no mock is accepted yet.
    Review the pending conversation-artifacts finalizing/usage-unavailable designs
    and PC-02 question cancellation; see [comparison](design/mock-first-calibration.md#j03j05-breadth-comparison).
-3. C3 exact Revert: evaluate cost/provider/recovery findings when available. J09
+3. Review J02 managed launch, project-adoption and workspace/title notices; PC-03/PC-04 cover conflict choices and shared roots. [Comparison](design/mock-first-calibration.md#j02-breadth-comparison).
+4. C3 exact Revert: evaluate cost/provider/recovery findings when available. J09
    stays breadth-only until the owner resolves this gate.
 
 New pending composites and other provisional choices will be linked here as they
@@ -161,10 +162,50 @@ plans or usage. Unconfirmed operations, expired/uncertain questions, restart
 answerability and full-motion/keyboard/narrow-window comparison remain for depth.
 New fixtures remain pending; no owner acceptance is claimed.
 
+## R2 Projects and Sessions
+
+J02 breadth is walkable in `ui: Make project and session journeys walkable`.
+New projectless Sessions get separate simulated workspaces. The Session menu
+opens an existing/new Project move preview, requires an explicit conflict choice,
+then updates workspace/membership while preserving identity, provider reference
+and history. Generated titles never replace a later manual rename; unavailable
+title models keep the first-message fallback. Missing folders, busy deletion,
+move failure/recovery and unsupported continuation are reachable in Mock tools.
+
+- Fourteen app checks pass. Independent code review closed stale selected
+  workspace, missing-Project first-message admission and shared-root move findings.
+  The actual integration regressions fail when each fix is removed in memory.
+- [Combined pilot, conversation and Projects walks](../artifacts/native/2026-11-14T00-25-42.275Z/mock/results.json)
+  pass; native store unchanged, zero provider traffic, staging cleanup verified.
+  Binary SHA-256 `adf236b383fe5bc6070260944ee3c9df1df341e5ef7a236e64cc9e59b6a578da`.
+- [Affected real PJ3](../artifacts/native/2026-11-14T00-25-00.544Z/projects/results.json)
+  passes on binary `b5a4638dc77d7680db3c28709506e00669c9e2afe060864a1cff89bcc9caa347`.
+  Later changes affect mock adoption title mapping and new pending fixture exports only.
+- UI types/build, lint, touched-file format, docs and whitespace pass. Existing
+  indexed-detail cost remains bounded. [Visual comparison](design/mock-first-calibration.md#j02-breadth-comparison)
+  is separate from owner acceptance and real move support.
+
+Retained failed attempts: 00:10 invalid descendant selector; 00:10:50 Rename
+clicked through the driver; 00:11:57 stale workspace (fixed); 00:13:57 and
+00:19:56 new-Session selectors (reused the existing helper); 00:16:34 and 00:19:05
+unsuccessful autofocus corrections (reverted); 00:18:14 build failed during that
+reversion; 00:21:11 native select default action absent; 00:22:51 missing-folder
+assertion read body text instead of the visible composer placeholder. Results
+remain under their timestamped `artifacts/native/2026-11-14T…` directories.
+No behavior assertion was weakened to claim success.
+
+The driver explicitly calls `el.focus()` after `el.click()`, explaining why
+Rename loses its editor under that driver. Existing native tests already use
+keyboard Rename. Selects use the real DOM control's change event; physical
+pointer/select behavior is unverified. Narrow/long-list and motion-sequence
+review, partial filesystem recovery and actual provider continuation at another
+root remain for depth/real integration. Only in-memory merges are established.
+
 ## Current work and next boundary
 
-R1 is complete at `141b480`; J03/J05 breadth is committed at this boundary. Advance
-R2 with J02, then J04/J06/J01/J08/J10/J07/J09. Completed depth research and the
-E1/E2/E5/E6 assembly are held for coordinator review/integration without displacing
-R2. E3 proceeds independently; E4 review fixes are in progress. Generated contracts
+R1 is complete at `141b480`; J03/J05 breadth at `2d280fe`; J02 at this boundary.
+Advance R2 with J04, then J06/J01/J08/J10/J07/J09. Completed depth research and
+E1/E2/E3/E5/E6 assembled worker outputs are held for coordinator review/integration.
+E3 remains partial without concrete provider settings and persisted account
+identity. E4 follow-up review fixes proceed independently. Generated contracts
 have one worker writer; native runs have one coordinator owner.

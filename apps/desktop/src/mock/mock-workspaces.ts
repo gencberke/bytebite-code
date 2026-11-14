@@ -1,0 +1,231 @@
+import type { WorkspaceChoice, WorkspaceMove, WorkspaceSource, WorkspaceState } from '../app-source/workspace-source'
+import type { Project, Session } from '../generated/contracts'
+import type { MockClock } from './mock-clock'
+
+export type WorkspaceProfile =
+  'ready' | 'missing-folder' | 'move-failure' | 'title-unavailable' | 'continuation-unsupported'
+type Context = {
+  clock: MockClock
+  id(): string
+  sessions: Map<string, Session>
+  projects: Map<string, Project>
+  changed(sessionIds: string[], projectIds?: string[]): void
+}
+
+/** Isolated simulation: paths and files never reach the host filesystem. */
+export class MockWorkspaces implements WorkspaceSource {
+  readonly managedLaunch = true as const
+  readonly managedWorkspace = '/mock/workspaces/new-session'
+  private state: WorkspaceState = { titles: {} }
+  private listeners = new Set<() => void>()
+  private files = new Map<string, Map<string, string>>([
+    ['/mock/ledger-api', new Map([['README.md', 'Ledger README']])]
+  ])
+  private titleVersions = new Map<string, number>()
+  private generation = 0
+  private live = true
+  private profile: WorkspaceProfile = 'ready'
+  private context: Context
+  constructor(context: Context) {
+    this.context = context
+  }
+  read = () => this.state
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+  private notify() {
+    for (const listener of this.listeners) listener()
+  }
+  private move(move?: WorkspaceMove, projectIds?: string[]) {
+    const previous = this.state.move
+    this.state = { ...this.state, move }
+    if (previous?.phase === 'moving' || move?.phase === 'moving') {
+      const sessionId = move?.sessionId ?? previous?.sessionId
+      if (sessionId) this.context.changed([sessionId], projectIds)
+    }
+    this.notify()
+  }
+  setProfile(profile: WorkspaceProfile) {
+    this.profile = profile
+    this.context.changed([...this.context.sessions.keys()])
+    this.notify()
+  }
+  workspaceUnavailableReason(workspace: string): string | undefined {
+    if (this.profile === 'missing-folder' && workspace !== this.managedWorkspace)
+      return 'Workspace folder is missing; saved history remains available.'
+    const move = this.state.move
+    if (move?.phase === 'moving' && (workspace === move.source || workspace === move.destination))
+      return 'Workspace move is in progress.'
+    return undefined
+  }
+  unavailableReason(sessionId: string): string | undefined {
+    const session = this.context.sessions.get(sessionId)
+    return session ? this.workspaceUnavailableReason(session.workspace) : undefined
+  }
+  managedPath() {
+    return `/mock/workspaces/${this.context.id()}`
+  }
+  started(sessionId: string) {
+    const session = this.context.sessions.get(sessionId)
+    if (!session) return
+    if (!this.files.has(session.workspace))
+      this.files.set(
+        session.workspace,
+        new Map([
+          ['README.md', 'Session README'],
+          ['notes.txt', 'Session notes']
+        ])
+      )
+    const version = (this.titleVersions.get(sessionId) ?? 0) + 1
+    this.titleVersions.set(sessionId, version)
+    this.state = { ...this.state, titles: { ...this.state.titles, [sessionId]: 'pending' } }
+    this.notify()
+    this.context.clock.schedule(1200, () => {
+      if (!this.live || this.titleVersions.get(sessionId) !== version) return
+      const current = this.context.sessions.get(sessionId)
+      if (!current) return
+      const unavailable = this.profile === 'title-unavailable'
+      if (!unavailable) {
+        const subject = current.title.trim().split(/\s+/).slice(0, 5).join(' ').slice(0, 48)
+        current.title = subject ? `Working on ${subject}` : 'New Session'
+      }
+      this.state = {
+        ...this.state,
+        titles: { ...this.state.titles, [sessionId]: unavailable ? 'fallback' : 'generated' }
+      }
+      if (!unavailable) this.context.changed([sessionId])
+      this.notify()
+    })
+  }
+  manuallyRenamed(sessionId: string) {
+    this.titleVersions.set(sessionId, (this.titleVersions.get(sessionId) ?? 0) + 1)
+    const titles = { ...this.state.titles }
+    delete titles[sessionId]
+    this.state = { ...this.state, titles }
+    this.notify()
+  }
+  private busy(path: string) {
+    return [...this.context.sessions.values()].some(
+      (session) =>
+        session.workspace === path &&
+        session.turns.some((turn) => turn.status === 'working' || turn.status === 'stopping')
+    )
+  }
+  private reason(move: WorkspaceMove): string | undefined {
+    const session = this.context.sessions.get(move.sessionId)
+    if (!session || session.workspace !== move.source || session.projectId !== null)
+      return 'Source Session or workspace changed.'
+    if (this.profile === 'missing-folder' || !this.files.has(move.source)) return 'Workspace folder is missing.'
+    if (this.profile === 'continuation-unsupported') return 'Provider continuation at the destination is unavailable.'
+    if (
+      [...this.context.sessions.values()].some(
+        (other) => other.id !== move.sessionId && other.workspace === move.source
+      )
+    )
+      return 'Other sessions use this workspace. Move is available only for a dedicated session workspace.'
+    if (this.busy(move.source)) return 'Stop active work before moving this Session.'
+    if (this.busy(move.destination)) return 'Destination workspace has active work.'
+    if (move.destination === move.source) return 'Source and destination are the same.'
+    if (move.projectId) {
+      if (this.context.projects.get(move.projectId)?.root !== move.destination)
+        return 'Destination Project changed or was removed.'
+    } else if ([...this.context.projects.values()].some((project) => project.root === move.destination))
+      return 'A Project already uses this destination.'
+    return undefined
+  }
+  async preview(sessionId: string, target: { projectId: string } | { name: string }) {
+    if (this.state.move?.phase === 'moving') return
+    const session = this.context.sessions.get(sessionId)
+    if (!session) return
+    const project = 'projectId' in target ? this.context.projects.get(target.projectId) : undefined
+    const name = 'name' in target ? target.name.trim() : undefined
+    const destination = project?.root ?? (name ? `/mock/projects/${name.toLowerCase().replace(/\s+/g, '-')}` : '')
+    const sourceFiles = this.files.get(session.workspace) ?? new Map<string, string>()
+    const destFiles = this.files.get(destination) ?? new Map<string, string>()
+    const move: WorkspaceMove = {
+      sessionId,
+      title: session.title,
+      source: session.workspace,
+      destination,
+      ...('projectId' in target ? { projectId: target.projectId } : { newProjectName: name }),
+      phase: 'preview',
+      files: [...sourceFiles.keys()].map((path) => ({ path, conflict: destFiles.has(path) }))
+    }
+    move.blockedReason =
+      'projectId' in target && !project
+        ? 'Destination Project not found.'
+        : name !== undefined && (!name || !/^[\p{L}\p{N}][\p{L}\p{N} _-]*$/u.test(name))
+          ? 'Enter a valid Project name.'
+          : this.reason(move)
+    this.move(move)
+  }
+  resolve(path: string, choice: WorkspaceChoice) {
+    const move = this.state.move
+    if (!move || (move.phase !== 'preview' && move.phase !== 'failed')) return
+    this.move({
+      ...move,
+      files: move.files.map((file) => (file.path === path && file.conflict ? { ...file, choice } : file))
+    })
+  }
+  async confirm() {
+    const move = this.state.move
+    if (!move || (move.phase !== 'preview' && move.phase !== 'failed')) return
+    const reason =
+      this.reason(move) ??
+      (move.files.some((file) => file.conflict && !file.choice) ? 'Choose how to resolve each conflict.' : undefined)
+    if (reason || (move.blockedReason && move.blockedReason === 'Enter a valid Project name.')) {
+      this.move({ ...move, blockedReason: reason ?? move.blockedReason })
+      return
+    }
+    const generation = ++this.generation
+    this.move({ ...move, phase: 'moving', blockedReason: undefined, error: undefined })
+    this.context.clock.schedule(800, () => {
+      if (!this.live || generation !== this.generation) return
+      const current = this.state.move
+      if (!current || current.phase !== 'moving') return
+      const error =
+        this.reason(current) ??
+        (this.profile === 'move-failure' ? 'Move failed; no files or Session details changed.' : undefined)
+      if (error) {
+        this.move({ ...current, phase: 'failed', error })
+        return
+      }
+      const source = this.files.get(current.source) ?? new Map<string, string>()
+      const destination = new Map(this.files.get(current.destination) ?? [])
+      for (const [path, contents] of source) {
+        const file = current.files.find((entry) => entry.path === path)
+        if (!destination.has(path) || file?.choice === 'use-session') destination.set(path, contents)
+      }
+      let projectId = current.projectId
+      if (!projectId) {
+        projectId = this.context.id()
+        this.context.projects.set(projectId, {
+          id: projectId,
+          name: current.newProjectName!,
+          root: current.destination,
+          pinned: false,
+          position: this.context.projects.size
+        })
+      }
+      this.files.set(current.destination, destination)
+      this.files.delete(current.source)
+      const session = this.context.sessions.get(current.sessionId)!
+      session.workspace = current.destination
+      session.projectId = projectId
+      this.move({ ...current, projectId, phase: 'moved' }, [projectId])
+    })
+  }
+  dismiss() {
+    if (this.state.move?.phase === 'moving') return
+    this.generation++
+    this.move(undefined)
+  }
+  close() {
+    this.live = false
+    this.generation++
+    this.listeners.clear()
+  }
+}

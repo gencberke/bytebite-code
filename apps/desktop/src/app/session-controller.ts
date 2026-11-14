@@ -3,6 +3,7 @@ import type { PlatformSource } from '../app-source/platform-source'
 import type { SessionConnection, SessionSource } from '../app-source/session-source'
 import type { ComposerBlock } from '../components/composer/composer-availability'
 import type { ConversationState, QuestionAnswer, QuestionRequest } from '../app-source/conversation-source'
+import type { WorkspaceState } from '../app-source/workspace-source'
 
 export type QuestionDraft = { step: number; answers: QuestionAnswer[] }
 
@@ -18,6 +19,7 @@ export type SessionControllerState = {
   sending: boolean
   error?: string
   conversation?: ConversationState
+  workspaces?: WorkspaceState
   questionDrafts: Record<string, QuestionDraft>
 }
 
@@ -43,6 +45,7 @@ export class SessionController {
   private inFlightSelection?: { id?: string; removed: boolean }
   private knownProjects = new Set<string>()
   private stopConversation?: () => void
+  private stopWorkspaces?: () => void
   readonly connection: SessionConnection
   readonly source: SessionSource
   readonly platform: PlatformSource
@@ -62,6 +65,7 @@ export class SessionController {
         this.update({
           snapshot,
           ...this.conversationUpdate(),
+          workspaces: this.source.workspaces?.read(),
           ...(removed ? { draftProjectId: null } : {}),
           ...(snapshot.setup && this.state.workspaceDraft.checked
             ? { workspaceDraft: { value: snapshot.setup.workspace, checked: true } }
@@ -75,6 +79,7 @@ export class SessionController {
     this.stopConversation = source.conversation?.subscribe(() => {
       this.update(this.conversationUpdate())
     })
+    this.stopWorkspaces = source.workspaces?.subscribe(() => this.update({ workspaces: source.workspaces?.read() }))
     // A renderer start selects the draft; navigating/remounting a screen never reconnects.
     void this.select()
   }
@@ -192,7 +197,7 @@ export class SessionController {
   action = async (command: Command) => {
     try {
       const receipt = await this.source.submit(command)
-      if (!receipt.accepted) this.setError(receipt.error ?? 'Action was rejected')
+      this.setError(receipt.accepted ? undefined : (receipt.error ?? 'Action was rejected'))
       return receipt.accepted
     } catch (error) {
       this.setError(String(error))
@@ -218,6 +223,10 @@ export class SessionController {
     if (setup?.untestedVersion && setup.acknowledgedVersion !== setup.untestedVersion)
       return { kind: 'version-unacknowledged', provider }
     if (selected && !detail?.session) return { kind: 'loading-session' }
+    const workspaceReason = !selected
+      ? this.source.workspaces?.workspaceUnavailableReason(workspaceDraft.value)
+      : undefined
+    if (workspaceReason) return { kind: 'engine', reason: workspaceReason, continuable: true }
     if (selected && reason) return { kind: 'engine', reason, continuable: false }
     if (turn?.status === 'working' || turn?.status === 'stopping') return { kind: 'turn-working' }
     if (!selected && setup && !workspaceDraft.value) return { kind: 'no-target' }
@@ -309,6 +318,8 @@ export class SessionController {
     await pending
     if (generation !== this.selectionGeneration || this.state.selected !== undefined) return
     if (project) await this.chooseTarget(project.root, project.id)
+    else if (this.source.workspaces?.managedLaunch)
+      await this.chooseTarget(this.source.workspaces.managedWorkspace, null)
   }
   chooseTarget = async (path: string, projectId: string | null) => {
     this.desiredProjectId = projectId
@@ -366,6 +377,7 @@ export class SessionController {
     }
   }
   close() {
+    this.stopWorkspaces?.()
     this.stopConversation?.()
     this.closed = true
     this.selectionGeneration++

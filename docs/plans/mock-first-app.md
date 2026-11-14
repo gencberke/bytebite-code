@@ -491,9 +491,14 @@ this plan are replaced by links.
 
 | PC-02 | A cancellable mock question closes its Request and lets the simulated Turn finalize; Stop interrupts the Turn separately. | Some providers may require cancellation to terminate work or may offer no cancellation. Capability and adapter evidence must decide actual availability. | J05 breadth only. Replace the source cancellation mapping and replay the journey after provider evidence; keep the existing QuestionCard and do not imply that cancelling granted an approval. |
 
+| PC-03 | Move conflicts offer Keep project file or Use session file, with no default. Cancel leaves the workspace alone. | Keep both with a new name or show an editable merge; these need more design and provider/file semantics. The current pair makes the agreed explicit root-merge choice walkable. | J02 mock only. Replace conflict view/options and source resolution mapping, replay move captures; real spec remains draft/unimplemented. |
+| PC-04 | Refuse moving a projectless Session whose source root is still used by another Session. | Copy into the destination while retaining the shared source, or explicitly migrate all affected Sessions. Moving the shared source for one Session would strand its siblings. | J02 mock only. Resolve ownership in the real move spec; replace the refusal with an owner-selected verified policy and reopen the shared-root tests. |
+
 ## Implementation review
 
-- **State:** R1 code/design and permanent-document continuation review complete; no open findings.
+- **State:** R1, J03/J05 and J02 code/design review complete; no open product findings.
+  J02 native inputs are scripted; physical pointer/select remains unverified.
+  The board owns current checks; the R1 record below is historical.
 - **Code review:** Sol xhigh found R1-CR1 (follow-up option inheritance) and
   R1-CR2 (same-workspace admission). Both fixed and independently closed; the
   added behavior check fails when either fix is removed in memory.
@@ -509,18 +514,19 @@ this plan are replaced by links.
 
 ## Next step
 
-R0 complete at `bc31d07`; R1 complete at `141b480`. J03/J05 breadth is complete
-in `ui: Make conversation and question journeys walkable`; R2 is 2/10. Advance
-J02 next, then J04, J06, J01, J08, J10, J07, J09. Completion owner: coordinating
-Codex session. The [board](../journeys.md) owns evidence and open review items.
-Eight app checks, both native mock walks and affected real approval pass;
-independent code/design review is closed. New conversation-artifacts fixtures are
-pending; full-motion, narrow/keyboard and depth failure states remain unverified.
+R0 complete at `bc31d07`; R1 complete at `141b480`; J03/J05 breadth at `2d280fe`.
+J02 breadth closes in `ui: Make project and session journeys walkable`; R2 is 3/10.
+Advance J04 next, then J06, J01, J08, J10, J07, J09. Completion owner: coordinating
+Codex session. The [board](../journeys.md) owns checks, captures and owner review.
+Fourteen app checks, combined native mock walks and affected real PJ3 pass.
+Independent code/design review has no open product finding; physical pointer and
+select input remain unverified due to driver limitations. New fixtures are pending.
 
-E1/E2/E5 and the E6 peer are frozen in an isolated assembled checkout with passing
-worker engine/contracts/process checks, held for coordinator review/integration.
-`research_provider` advances E3 and is the sole generated-contract writer.
-`engine_foundations` fixes the independently reproduced E4 capture-boundary gaps.
-The coordinator resolves overlaps, checks decisive evidence and runs combined
-checks. Native acceptance never overlaps. No delegated result postpones R2.
-C3 remains the sole owner gate that blocks implementation beyond breadth.
+E1/E2/E3/E5/E6 are frozen in isolated assembled checkouts with passing worker
+engine/contracts/process checks, held for coordinator review/integration.
+`research_provider` retains sole generated-contract ownership until integration.
+E3 is partial: concrete provider-settings edits and persisted external account
+identity are not implemented. `engine_foundations` fixes E4 follow-up review
+findings (case spelling and effective linked-worktree permissions), independently
+reviewed by `git_capture_review`. Native acceptance never overlaps. No delegated
+result postpones R2. C3 remains the gate on implementation beyond J09 breadth.

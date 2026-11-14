@@ -23,6 +23,10 @@ async function tools(browser, open) {
   if ((await toggle.getAttribute('aria-expanded')) !== String(open)) await toggle.click()
 }
 async function advance(browser, duration = '2s') {
+  if (await browser.$('[role=\"dialog\"]').isExisting()) {
+    await browser.keys(duration === '500ms' ? ['Alt', 'Shift', 'ArrowRight'] : ['Alt', 'ArrowRight'])
+    return
+  }
   await tools(browser, true)
   await browser.$(`button=Advance ${duration}`).click()
   await tools(browser, false)
@@ -34,14 +38,31 @@ async function capture(app, name) {
       document.documentElement.classList.toggle('dark', theme === 'dark')
       document.documentElement.dataset.motion = 'reduced'
     }, theme)
-    await app.browser.executeAsync((done) => {
-      document.body.getBoundingClientRect()
-      Promise.all(
-        document
+    await app.browser.executeAsync(async (done) => {
+      // Descendant transitions can begin after an inherited theme color changes.
+      for (let round = 0; round < 8; round++) {
+        document.body.getBoundingClientRect()
+        const animations = document
           .getAnimations()
-          .filter((animation) => animation.effect?.getTiming().iterations !== Infinity)
-          .map((animation) => animation.finished.catch(() => {}))
-      ).then(() => requestAnimationFrame(() => requestAnimationFrame(done)))
+          .filter(
+            (animation) =>
+              animation.effect?.getTiming().iterations !== Infinity &&
+              (animation.playState === 'running' || animation.pending)
+          )
+        await Promise.all(animations.map((animation) => animation.finished.catch(() => {})))
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        if (
+          !document
+            .getAnimations()
+            .some(
+              (animation) =>
+                animation.effect?.getTiming().iterations !== Infinity &&
+                (animation.playState === 'running' || animation.pending)
+            )
+        )
+          break
+      }
+      done()
     })
     await app.capture(`${name}-${theme}`)
   }
@@ -255,9 +276,215 @@ async function runConversation({ service, binary, run }) {
   return app.result
 }
 
+// The WebKit driver's option.click() does not perform the native select default action.
+// Drive the actual DOM control's change event; this is not physical-input evidence.
+async function chooseSelect(browser, label, value) {
+  await browser.execute(
+    (label, value) => {
+      const select = [...document.querySelectorAll('select')].find(
+        (element) => element.getAttribute('aria-label') === label
+      )
+      if (!select || ![...select.options].some((option) => option.value === value))
+        throw new Error('Select option missing')
+      select.value = value
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    },
+    label,
+    value
+  )
+}
+
+async function runProjects({ service, binary, run }) {
+  const app = new CodexApp(service, binary, run, 'projects', 'ordinary')
+  await app.run(async () => {
+    const { browser } = app
+    const origin = await browser.getUrl()
+    await browser.$('[data-selection-pending="false"]').waitForExist()
+    const before = savedState(app)
+    const menu = async (id, label) => {
+      await browser.$(`[data-session-row-id="${id}"] button[aria-label^="Session actions:"]`).click()
+      await browser.keys('ArrowDown')
+      if (label === 'Rename') {
+        await browser.keys('Home')
+        await browser.keys('Enter')
+      } else await browser.$(`[role="menuitem"]=${label}`).click()
+    }
+    const scenario = async (value) => {
+      await tools(browser, true)
+      await chooseSelect(browser, 'Workspace scenario', value)
+      await tools(browser, false)
+    }
+    const stop = async () => {
+      await browser.$('button[aria-label="Stop the agent"]').click()
+      await advance(browser, '500ms')
+    }
+    const newSession = async (text) => {
+      await app.newSession()
+      await browser.$('[data-selection-pending="false"]').waitForExist()
+      await advance(browser, '500ms')
+      await app.send(text)
+      return (await app.identity()).session
+    }
+    try {
+      await browser.url(new URL('/mock.html?scenario=m1&stage=launch&autoplay=0&motion=reduced', origin).href)
+      await browser.$('[data-selection-pending="false"]').waitForExist()
+      await browser.setWindowSize(1280, 850)
+      const inner = await browser.execute(() => ({ width: innerWidth, height: innerHeight }))
+      await browser.setWindowSize(2560 - inner.width, 1700 - inner.height)
+      assert.match(await browser.$('button[aria-label="Project"]').getText(), /Without a project/)
+      await capture(app, 'managed-launch')
+      await app.send('Create a clear project summary and keep the important details')
+      const first = (await app.identity()).session
+      await browser.$('[data-slot="workspace-session"]').waitForExist()
+      const source = (await browser.$('[data-slot="workspace-session"]').getText()).split('\n')[0]
+      assert.match(source, /\/mock\/workspaces\/mock-/)
+      await menu(first, 'Delete…')
+      await browser.$('[role="dialog"]').$('button=Delete').click()
+      await until(async () => (await browser.$('body').getText()).includes('Stop active work'), 'busy deletion refusal')
+      await capture(app, 'busy-delete-refused')
+      await menu(first, 'Rename')
+      await browser.$('input[aria-label="Session title"]').waitForDisplayed()
+      await browser.$('input[aria-label="Session title"]').setValue('My project notes')
+      await browser.keys('Enter')
+      await stop()
+      await advance(browser)
+      assert.match(await browser.$(`[data-session-row-id="${first}"]`).getText(), /My project notes/)
+      await menu(first, 'Pin')
+      await browser.$('[aria-label="Pinned"]').waitForExist()
+      await menu(first, 'Move to project…')
+      await browser.$('button=Preview move').click()
+      await browser.$('[data-slot="project-adoption"][data-phase="preview"]').waitForExist()
+      assert.equal(await browser.$('button=Move session').isEnabled(), false)
+      await capture(app, 'existing-project-conflict')
+      await browser.$('button=Keep project file').click()
+      await browser.$('button=Move session').click()
+      await browser.$('[data-phase="moving"]').waitForExist()
+      await capture(app, 'moving')
+      await advance(browser)
+      await browser.$('[data-phase="moved"]').waitForExist()
+      await capture(app, 'moved')
+      await browser.$('button=Done').click()
+      assert.equal((await app.identity()).session, first)
+      assert.match(await browser.$('[data-slot="workspace-session"]').getText(), /\/mock\/ledger-api/)
+      await app.send('Continue the same conversation after moving')
+      await until(async () => (await browser.$$('[data-turn-status]')).length === 2, 'continuation after move')
+      await stop()
+      await menu(first, 'Unpin')
+      await capture(app, 'adopted-session')
+      const second = await newSession('Prepare the next standalone workspace')
+      const secondPath = (await browser.$('[data-slot="workspace-session"]').getText()).split('\n')[0]
+      assert.notEqual(secondPath, source, 'each managed Session needs its own workspace')
+      await stop()
+      await scenario('move-failure')
+      await menu(second, 'Move to project…')
+      await chooseSelect(browser, 'Destination project', 'new')
+      await browser.$('input[aria-label="New project name"]').waitForDisplayed()
+      await browser.$('input[aria-label="New project name"]').setValue('Design notes')
+      await browser.$('button=Preview move').click()
+      await browser.$('button=Move session').click()
+      await advance(browser)
+      await browser.$('[data-phase="failed"]').waitForExist()
+      await capture(app, 'move-failed')
+      assert.match(await browser.$('[data-phase="failed"]').getText(), /no files or Session details changed/)
+      await browser.$('[role="dialog"]').$('button=Cancel').click()
+      await scenario('ready')
+      await menu(second, 'Move to project…')
+      await chooseSelect(browser, 'Destination project', 'new')
+      await browser.$('input[aria-label="New project name"]').waitForDisplayed()
+      await browser.$('input[aria-label="New project name"]').setValue('Design notes')
+      await browser.$('button=Preview move').click()
+      await browser.$('button=Move session').click()
+      await advance(browser)
+      await browser.$('[data-phase="moved"]').waitForExist()
+      await browser.$('button=Done').click()
+      assert.equal((await app.identity()).session, second)
+      await browser.$('button[aria-label="Project actions: Design notes"]').waitForExist()
+      await browser.$('button[aria-label="Project actions: Design notes"]').click()
+      await browser.keys('ArrowDown')
+      await browser.keys('Home')
+      await browser.keys('Enter')
+      await browser.$('input[aria-label="Project title"]').waitForDisplayed()
+      await browser.$('input[aria-label="Project title"]').setValue('Design journal')
+      await browser.keys('Enter')
+      await capture(app, 'new-project')
+      await scenario('missing-folder')
+      await until(
+        async () =>
+          (await browser.$('textarea[aria-label="Message"]').getAttribute('placeholder')).includes(
+            'Workspace folder is missing'
+          ),
+        'missing folder refusal'
+      )
+      assert.ok((await browser.$$('[data-turn-status]')).length, 'history remains visible')
+      await capture(app, 'missing-folder')
+      await scenario('ready')
+      await browser.$('button[aria-label="Project actions: Design journal"]').click()
+      await browser.keys('ArrowDown')
+      await browser.$('[role="menuitem"]=Move up').click()
+      await browser.$('button[aria-label="Project actions: Design journal"]').click()
+      await browser.keys('ArrowDown')
+      await browser.$('[role="menuitem"]=Remove…').click()
+      await browser.$('[role="dialog"]').$('button=Remove').click()
+      await until(
+        async () => !(await browser.$('button[aria-label="Project actions: Design journal"]').isExisting()),
+        'project removed'
+      )
+      assert.equal((await app.identity()).session, second)
+      await scenario('continuation-unsupported')
+      await menu(second, 'Move to project…')
+      await browser.$('button=Preview move').click()
+      assert.equal(await browser.$('button=Move session').isEnabled(), false)
+      await capture(app, 'move-unsupported')
+      await browser.$('[role="dialog"]').$('button=Cancel').click()
+      await scenario('title-unavailable')
+      const third = await newSession('Keep this first message when the global title model is unavailable')
+      await stop()
+      await advance(browser)
+      await capture(app, 'title-fallback')
+      assert.match(await browser.$('[data-slot="workspace-session"]').getText(), /Title model unavailable/)
+      await menu(third, 'Delete…')
+      await browser.$('[role="dialog"]').$('button=Delete').click()
+      await until(async () => !(await browser.$(`[data-session-row-id="${third}"]`).isExisting()), 'session deleted')
+      assert.deepEqual(savedState(app), before, 'mock workspace actions leave native store unchanged')
+      assert.deepEqual(await app.records(), [], 'mock workspace actions never contact provider')
+      for (const state of ['conflicts', 'moving', 'unsupported']) {
+        await browser.url(
+          new URL(
+            `/fixtures.html?file=components/session-list/project-adoption&state=${state}&bare=1&motion=reduced`,
+            origin
+          ).href
+        )
+        await browser.$('[data-fixture-root]').waitForExist()
+        await capture(app, `fixture-${state}`)
+      }
+      for (const state of ['generating', 'unavailable']) {
+        await browser.url(
+          new URL(
+            `/fixtures.html?file=components/session-list/workspace-session&state=${state}&bare=1&motion=reduced`,
+            origin
+          ).href
+        )
+        await browser.$('[data-fixture-root]').waitForExist()
+        await capture(app, `fixture-title-${state}`)
+      }
+      app.result.assertions.push(
+        'J02: unique managed workspaces, title/manual-rename fencing, busy deletion, pin, existing-root merge/conflict choice, same conversation continuation, new Project, failed move/retry, missing folder readable history, Project order/remove, unsupported continuation, title fallback and delete; zero real effects'
+      )
+    } catch (error) {
+      await app.capture('mock-failure')
+      await writeFile(join(app.output, 'mock-failure-dom.html'), await browser.getPageSource())
+      throw error
+    } finally {
+      await browser.url(origin)
+      await browser.$('[data-engine-ready="true"]').waitForExist()
+    }
+  })
+  return app.result
+}
+
 export async function runMockJourneys({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
-  const cases = { pilot: runMockPilot, conversation: runConversation }
+  const cases = { pilot: runMockPilot, conversation: runConversation, projects: runProjects }
   assert.ok(!only || cases[only], `Unknown mock journey: ${only}`)
   const results = []
   for (const [name, execute] of Object.entries(cases)) {

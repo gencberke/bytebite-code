@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import type { MockProfile, MockWorld, PilotStage } from './mock-world'
 
@@ -10,6 +10,17 @@ export function MockDevelopmentPanel({
   world: MockWorld
   reset: (stage: PilotStage, profile: MockProfile) => void
 }) {
+  useEffect(() => {
+    const advanceTime = (event: KeyboardEvent) => {
+      if (event.altKey && event.key === 'ArrowRight') {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        world.clock.advance(event.shiftKey ? 500 : 2000)
+      }
+    }
+    window.addEventListener('keydown', advanceTime, true)
+    return () => window.removeEventListener('keydown', advanceTime, true)
+  }, [world])
   const [open, setOpen] = useState(false)
   const [paused, setPaused] = useState(() => !world.clock.playing)
   return (
@@ -19,6 +30,9 @@ export function MockDevelopmentPanel({
           <p className="font-medium">Mock world · run {world.runId}</p>
           <p className="text-muted-foreground">
             Simulated data. No files, provider or saved application data are opened.
+          </p>
+          <p className="text-muted-foreground">
+            Option+Right advances 2s, including inside dialogs. Add Shift for 500ms.
           </p>
           <label htmlFor="mock-stage">Pilot state</label>
           <select
@@ -35,6 +49,25 @@ export function MockDevelopmentPanel({
             {world.conversation ? <option value="finalizing">Finalizing changes</option> : null}
             <option value="settled">Settled</option>
           </select>
+          {world.workspaces ? (
+            <label className="flex flex-col gap-1">
+              Workspace scenario
+              <select
+                aria-label="Workspace scenario"
+                className="w-full rounded-md border bg-input px-2 py-1"
+                defaultValue="ready"
+                onChange={(event) =>
+                  world.workspaces!.setProfile(event.target.value as import('./mock-workspaces').WorkspaceProfile)
+                }
+              >
+                <option value="ready">Ready workspace</option>
+                <option value="missing-folder">Missing folder</option>
+                <option value="move-failure">Move fails before changing files</option>
+                <option value="continuation-unsupported">Move continuation unsupported</option>
+                <option value="title-unavailable">Title model unavailable</option>
+              </select>
+            </label>
+          ) : null}
           <div className="flex flex-wrap gap-2">
             <Button
               size="xs"

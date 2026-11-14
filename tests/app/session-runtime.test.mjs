@@ -265,3 +265,72 @@ test('Stop during answer delivery cancels the Request and rejects late work', as
     world.close()
   }
 })
+
+test('adoption updates the selected workspace and sidebar together without replacing history', async () => {
+  const world = new MockWorld(7, 'ready', 'm1')
+  const controller = new SessionController(createMockSessionSource(world), platform)
+  try {
+    await setImmediate()
+    controller.setDraft('Move this workspace')
+    await controller.send()
+    await setImmediate()
+    const id = controller.read().selected
+    await controller.stop()
+    world.clock.advance(500)
+    const before = controller.read().detail.session
+    await world.workspaces.preview(id, { projectId: 'ledger' })
+    world.workspaces.resolve('README.md', 'keep-destination')
+    await world.workspaces.confirm()
+    world.clock.advance(800)
+    const after = controller.read().detail.session
+    assert.equal(after.workspace, '/mock/ledger-api')
+    assert.equal(after.projectId, 'ledger')
+    assert.equal(after.id, before.id)
+    assert.equal(after.providerConversationReference, before.providerConversationReference)
+    assert.deepEqual(after.turns, before.turns)
+    assert.deepEqual(after.items, before.items)
+    const summary = controller.read().snapshot.sessions.find((s) => s.id === id)
+    assert.equal(summary.workspace, after.workspace)
+    assert.equal(summary.continuationUnavailableReason, null)
+  } finally {
+    controller.close()
+    world.close()
+  }
+})
+
+test('missing Project blocks draft admission and shared roots cannot be moved out from under sibling Sessions', async () => {
+  const world = new MockWorld(8, 'ready', 'm1')
+  const controller = new SessionController(createMockSessionSource(world), platform)
+  try {
+    await setImmediate()
+    world.workspaces.setProfile('missing-folder')
+    await controller.chooseTarget('/mock/ledger-api', 'ledger')
+    world.clock.advance(400)
+    assert.match(controller.block.reason, /folder is missing/)
+    const refused = await world.submit({ kind: 'startSession', commandId: world.id(), text: 'Missing project' })
+    assert.equal(refused.accepted, false)
+    assert.equal(world.sessions.size, 1)
+    world.workspaces.setProfile('ready')
+    controller.setDraft('Second session in the shared project')
+    await controller.send()
+    await setImmediate()
+    const id = controller.read().selected
+    await controller.stop()
+    world.clock.advance(500)
+    await controller.action({ kind: 'removeProject', commandId: world.id(), projectId: 'ledger' })
+    const before = [...world.sessions.values()].map((session) => [session.id, session.workspace, session.projectId])
+    await world.workspaces.preview(id, { name: 'Moved' })
+    assert.match(world.workspaces.read().move.blockedReason, /Other sessions/)
+    await world.workspaces.confirm()
+    world.clock.advance(800)
+    assert.equal(world.workspaces.read().move.phase, 'preview')
+    assert.deepEqual(
+      [...world.sessions.values()].map((session) => [session.id, session.workspace, session.projectId]),
+      before
+    )
+    assert.equal(world.projects.size, 0)
+  } finally {
+    controller.close()
+    world.close()
+  }
+})

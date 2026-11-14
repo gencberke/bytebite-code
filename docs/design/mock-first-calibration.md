@@ -65,3 +65,31 @@ in-motion observation, not stable color or motion-sequence evidence. Narrow
 windows, long questions and keyboard focus order remain unverified. All existing
 fixtures are untouched. Reported token values are explicit mock scenario data;
 real questions, plans, usage and checkpoint settlement remain unconnected.
+
+## J02 breadth comparison
+
+Pending designs, 2026-11-14. Final combined native run `2026-11-14T00-25-42.275Z`,
+binary `adf236b383fe5bc6070260944ee3c9df1df341e5ef7a236e64cc9e59b6a578da`.
+The coordinator inspected managed launch, conflict preview, move failure, adopted
+Project and title fallback. Independent Sol xhigh review inspected all eleven
+J02 states in both themes on the preceding `00:23:54.111Z` captures with no
+open visual finding. The final source keeps dialog titles current during delayed
+title generation and adds workspace/title fixture exports; existing fixtures are
+unchanged.
+
+| State | Connected mock | Pending reference |
+| --- | --- | --- |
+| Existing Project conflicts | [Light](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/existing-project-conflict-light.png), [dark](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/existing-project-conflict-dark.png) | [Conflict fixture](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/fixture-conflicts-dark.png) |
+| Moving | [Light](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/moving-light.png), [dark](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/moving-dark.png) | [Moving fixture](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/fixture-moving-light.png) |
+| Unsupported continuation | [Light](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/move-unsupported-light.png), [dark](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/move-unsupported-dark.png) | [Unsupported fixture](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/fixture-unsupported-dark.png) |
+| Title fallback | [Light](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/title-fallback-light.png), [dark](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/title-fallback-dark.png) | [Title fixture](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/fixture-title-unavailable-light.png) |
+
+The new `project-adoption` dialog and `workspace-session` notices are pending.
+The dialog uses existing dialog/button/input tokens and explicit per-file choices;
+managed launch reuses ProjectPicker with source-specific copy. No clipping or
+anatomy defect was observed at 1280 × 850. Different sample paths and fixture
+focus rings are expected. Capture now drains descendant finite theme transitions
+as well as initial animations; the earlier dark button artifact is resolved.
+Narrow windows, long file lists, motion sequences and physical pointer/select
+behavior remain unverified. PC-03/PC-04 await owner review. Nothing here establishes
+real files, actual generated titles, cross-root provider continuation or approval.

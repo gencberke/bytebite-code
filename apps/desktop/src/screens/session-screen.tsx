@@ -12,6 +12,8 @@ import { LaunchConnection } from '@/components/new-session/launch-connection'
 import { NewSessionLaunch } from '@/components/new-session/new-session-launch'
 import { ProjectPicker } from '@/components/new-session/project-picker'
 import { ProviderInstancePicker } from '@/components/new-session/provider-instance-picker'
+import { ProjectAdoptionDialog } from '@/components/session-list/project-adoption-dialog'
+import { WorkspaceSessionNotice } from '@/components/session-list/workspace-session-notice'
 import { DeleteSessionDialog } from '@/components/session-list/delete-session-dialog'
 import { SessionDropdownMenuItems, type SessionMenuActions } from '@/components/session-list/session-menu'
 import { ApprovalCard } from '@/components/session-requests/approval-card'
@@ -68,6 +70,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   } = controller
   const [renaming, setRenaming] = useState<string>()
   const [deleting, setDeleting] = useState<SessionSummary>()
+  const [adopting, setAdopting] = useState<SessionSummary>()
   const [collapsed, setCollapsed] = useState(false)
   const now = usePresentationTime()
   const workspace = workspaceDraft.value
@@ -122,11 +125,13 @@ export function SessionScreen({ controller }: { controller: SessionController })
     onToggleUnread: () => {
       void action({ kind: 'markSession', commandId: controller.commandId(), sessionId: row.id, unread: !row.unread })
     },
-    onPromote: row.projectId
-      ? undefined
-      : () => {
-          void action({ kind: 'promoteFolder', commandId: controller.commandId(), folder: row.workspace })
-        },
+    onMove: !row.projectId && controller.source.workspaces ? () => setAdopting(row) : undefined,
+    onPromote:
+      row.projectId || controller.source.workspaces
+        ? undefined
+        : () => {
+            void action({ kind: 'promoteFolder', commandId: controller.commandId(), folder: row.workspace })
+          },
     onDelete: () => setDeleting(row)
   })
   const selectedSummary = snapshot?.sessions.find((row) => row.id === selected)
@@ -206,11 +211,18 @@ export function SessionScreen({ controller }: { controller: SessionController })
   )
   const location = currentProject
     ? { kind: 'project' as const, project: projectView(currentProject, allProjects) }
-    : { kind: 'folder' as const, path: workspace }
+    : {
+        kind: 'folder' as const,
+        path: workspace,
+        managed: workspace === controller.source.workspaces?.managedWorkspace
+      }
   const working = allSessions.filter(
     (row) => row.latestTurnStatus === 'working' || row.latestTurnStatus === 'stopping'
   ).length
   const quit = () => void controller.quit()
+  const managed = !!controller.source.workspaces?.managedLaunch
+  const managedDraft = managed && !currentProject && workspace === controller.source.workspaces?.managedWorkspace
+  const adoption = state.workspaces?.move
 
   return (
     <AppShell
@@ -258,6 +270,29 @@ export function SessionScreen({ controller }: { controller: SessionController })
       statusBar={<StatusBar trailing={<WorkingSessionsCount count={working} />} />}
     >
       <>
+        {adopting && controller.source.workspaces ? (
+          <ProjectAdoptionDialog
+            view={{
+              title: allSessions.find((row) => row.id === adopting.id)?.title ?? adopting.title,
+              source: adoption?.source ?? adopting.workspace,
+              projects: allProjects,
+              preview: adoption
+            }}
+            onClose={() => {
+              controller.source.workspaces!.dismiss()
+              setAdopting(undefined)
+            }}
+            onPreview={(target) => {
+              void controller.source
+                .workspaces!.preview(adopting.id, target)
+                .catch((error) => controller.setError(String(error)))
+            }}
+            onResolve={(path, choice) => controller.source.workspaces!.resolve(path, choice)}
+            onConfirm={() => {
+              void controller.source.workspaces!.confirm().catch((error) => controller.setError(String(error)))
+            }}
+          />
+        ) : null}
         <DeleteSessionDialog
           open={!!deleting}
           onOpenChange={(open) => {
@@ -279,6 +314,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 <ProjectPicker
                   projects={allProjects.map((project) => projectView(project, allProjects))}
                   location={location}
+                  managed={managed}
                   onProjectChange={(id) => {
                     const project = allProjects.find((candidate) => candidate.id === id)
                     if (project) void chooseTarget(project.root, id)
@@ -287,7 +323,11 @@ export function SessionScreen({ controller }: { controller: SessionController })
                   onRecentFolder={(path) => {
                     void chooseTarget(path, null)
                   }}
-                  onChooseFolder={() => void controller.chooseFolder()}
+                  onChooseFolder={() =>
+                    managed
+                      ? void chooseTarget(controller.source.workspaces!.managedWorkspace, null)
+                      : void controller.chooseFolder()
+                  }
                   onAddProject={() => {
                     void addProject()
                   }}
@@ -305,6 +345,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 {notices}
                 <LaunchConnection
                   view={providerSetup(setup)}
+                  managed={managedDraft}
                   workspace={workspace}
                   onWorkspaceChange={controller.editWorkspace}
                   onRefresh={() => void configure()}
@@ -318,6 +359,12 @@ export function SessionScreen({ controller }: { controller: SessionController })
             timeline={
               <>
                 {notices}
+                {session && state.workspaces ? (
+                  <WorkspaceSessionNotice
+                    workspace={session.workspace}
+                    titleState={state.workspaces.titles[session.id]}
+                  />
+                ) : null}
                 {session?.turns.map((turn) => {
                   const active = turn.status === 'working' || turn.status === 'stopping'
                   const items = session.items.filter((item) => item.turnId === turn.id)

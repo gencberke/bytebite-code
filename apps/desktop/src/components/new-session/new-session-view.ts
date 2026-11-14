@@ -15,7 +15,7 @@ export type ProviderInstanceView = {
 export type LaunchLocationView =
   | { kind: 'project'; project: ProjectView; git?: GitCheckoutView }
   /** An empty path: no folder is chosen yet. */
-  | { kind: 'folder'; path: string; git?: GitCheckoutView }
+  | { kind: 'folder'; path: string; managed?: boolean; git?: GitCheckoutView }
 
 export type GitCheckoutView = {
   /** The branch checked out in the folder. */
@@ -27,4 +27,5 @@ export type GitCheckoutView = {
 }
 
 /** In a Git folder: work in the checkout itself, in a new worktree, or in an existing one (G2). */
-export type WorkspaceChoice = { kind: 'checkout' } | { kind: 'new-worktree'; baseBranch: string } | { kind: 'worktree'; id: string }
+export type WorkspaceChoice =
+  { kind: 'checkout' } | { kind: 'new-worktree'; baseBranch: string } | { kind: 'worktree'; id: string }

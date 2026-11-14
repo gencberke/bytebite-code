@@ -16,6 +16,7 @@ import { answer, interimReply, prompt, reasoning } from '../components/session-t
 import { describedCommandApproval } from '../components/session-requests/request-samples.ts'
 import { MockClock } from './mock-clock.ts'
 import { MockConversation } from './mock-conversation.ts'
+import { MockWorkspaces } from './mock-workspaces.ts'
 
 export type PilotStage = 'launch' | 'working' | 'approval' | 'question' | 'finalizing' | 'settled'
 export type MockProfile = 'ready' | 'unavailable' | 'failure'
@@ -28,6 +29,7 @@ export class MockWorld {
   readonly sessions = new Map<string, Session>()
   readonly projects = new Map<string, Project>()
   readonly conversation?: MockConversation
+  readonly workspaces?: MockWorkspaces
   private listeners = new Set<(events: EngineEvent[]) => void>()
   private sequence = 0
   private setupGeneration = 0
@@ -89,6 +91,25 @@ export class MockWorld {
       },
       error: profile === 'unavailable' ? 'Codex is unavailable in this scenario. Retry the check.' : null
     }
+    if (scenario === 'm1')
+      this.workspaces = new MockWorkspaces({
+        clock: this.clock,
+        id: this.id,
+        sessions: this.sessions,
+        projects: this.projects,
+        changed: (sessionIds, projectIds = []) =>
+          this.publish([
+            ...projectIds.flatMap((id) => {
+              const project = this.projects.get(id)
+              return project ? [{ kind: 'projectChanged' as const, project }] : []
+            }),
+            ...sessionIds.flatMap((id) => {
+              const session = this.sessions.get(id)
+              return session ? [this.changed(session)] : []
+            }),
+            { kind: 'draftChanged', setup: this.setup }
+          ])
+      })
     const saved = this.createSession('Inspect the project notes', '/mock/ledger-api', 'ledger')
     this.addTurn(saved.id, 'Inspect the project notes', true)
     this.sessions.set(saved.id, { ...this.sessions.get(saved.id)!, title: 'Project notes', unread: false })
@@ -111,7 +132,8 @@ export class MockWorld {
         session.requests.filter((request) => request.status === 'pending').length +
         (this.conversation?.pending(session.id) ?? 0),
       continuationUnavailableReason:
-        this.profile === 'unavailable' ? 'Provider is unavailable; saved history remains readable.' : null
+        this.workspaces?.unavailableReason(session.id) ??
+        (this.profile === 'unavailable' ? 'Provider is unavailable; saved history remains readable.' : null)
     }
   }
   snapshot(): Snapshot {
@@ -454,7 +476,18 @@ export class MockWorld {
             reject('Work is already active')
             break
           }
-          const workspace = session?.workspace ?? this.setup.workspace
+          const workspaceError = session
+            ? this.workspaces?.unavailableReason(session.id)
+            : this.workspaces?.workspaceUnavailableReason(this.setup.workspace)
+          if (workspaceError) {
+            reject(workspaceError)
+            break
+          }
+          const workspace =
+            session?.workspace ??
+            (this.workspaces && !this.setup.projectId && this.setup.workspace === '/mock/workspaces/new-session'
+              ? this.workspaces.managedPath()
+              : this.setup.workspace)
           if (
             [...this.sessions.values()].some(
               (other) =>
@@ -465,9 +498,10 @@ export class MockWorld {
             reject('Another Session is already working in this workspace')
             break
           }
-          const target = session ?? this.createSession(command.text)
+          const target = session ?? this.createSession(command.text, workspace)
           receipt.sessionId = target.id
           receipt.turnId = this.addTurn(target.id, command.text).id
+          if (!session) this.workspaces?.started(target.id)
           break
         }
         case 'answerRequest': {
@@ -531,6 +565,7 @@ export class MockWorld {
           break
         }
         case 'renameSession':
+          this.workspaces?.manuallyRenamed(session!.id)
           session!.title = command.title
           this.publish([this.changed(session!)])
           break
@@ -585,6 +620,16 @@ export class MockWorld {
                 updates.push(this.changed(s))
               }
             this.publish(updates)
+          } else if (command.kind === 'moveProject') {
+            const peer = [...this.projects.values()].find(
+              (p) => p.pinned === project.pinned && p.position === command.position
+            )
+            this.publish([
+              ...(peer && peer.id !== project.id
+                ? [{ kind: 'projectChanged' as const, project: { ...peer, position: project.position } }]
+                : []),
+              { kind: 'projectChanged', project: { ...project, position: command.position } }
+            ])
           } else
             this.publish([
               {
@@ -595,7 +640,7 @@ export class MockWorld {
                     ? { name: command.name }
                     : command.kind === 'pinProject'
                       ? { pinned: command.pinned }
-                      : { position: command.position })
+                      : {})
                 }
               }
             ])
@@ -609,6 +654,7 @@ export class MockWorld {
     return receipt
   }
   close() {
+    this.workspaces?.close()
     this.conversation?.close()
     this.clock.close()
     this.listeners.clear()

@@ -60,6 +60,7 @@ export class SessionDetailState {
         session: {
           ...this.detail.session,
           title: update.session.title,
+          workspace: update.session.workspace,
           projectId: update.session.projectId,
           pinned: update.session.pinned,
           unread: update.session.unread,

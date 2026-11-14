@@ -41,6 +41,7 @@ export type SessionMenuActions = {
   onFork?: () => void
   onArchive?: () => void
   onPromote?: () => void
+  onMove?: () => void
   onDelete: () => void
 }
 
@@ -60,6 +61,7 @@ function entries(view: SessionMenuView, actions: SessionMenuActions): Entry[] {
     ...(actions.onPromote
       ? [{ label: 'Make this folder a project', icon: FolderPlus, onSelect: actions.onPromote }]
       : []),
+    ...(actions.onMove ? [{ label: 'Move to project…', icon: FolderPlus, onSelect: actions.onMove }] : []),
     ...(actions.onArchive ? [{ label: 'Archive', icon: Archive, onSelect: actions.onArchive, groupStart: true }] : []),
     { label: 'Delete…', icon: Trash2, onSelect: actions.onDelete, destructive: true }
   ]
