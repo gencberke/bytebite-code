@@ -1265,13 +1265,79 @@ The subsequent screen review found **R13** (expanded grouped tools expose only
 the first paging marker, allowing a visible later page to be evicted), **R14**
 (Jump to latest is dropped behind a pending edge read, then walks intermediate
 Turns) and **R15** (an incomplete live text revision briefly renders Loading,
-unmounting the paced message and restarting its reveal). R13 remains open. Root
-has a source correction for R14 that queues/coalesces latest intent behind the
-in-flight read and suppresses intermediate following; its mounted regression and
-independent closure remain open. Terra high owns the bounded R15 lease/hook
-correction; no mounted pass is claimed. Large work/output/diff rendering, nested
+unmounting the paced message and restarting its reveal). These were open at
+that first screen-review boundary; their later corrections and closure are
+recorded below. Large work/output/diff rendering, nested
 resync anchors, near-budget frozen/replacement behavior and combined engine/native
 verification remain required. Preparation stays uncommitted until coherent.
 
 The owner requested a separate, read-only architecture/performance brainstorming
 chat, `01a1da33-91e0-7650-8ab3-ced40d483c56`. Its first read-only report is complete: finish J06, measure live queue/lock/render costs, then choose narrow changes. No write or execution ownership was granted, and its proposals do not automatically change this run.
+
+
+### Mounted consumer corrections — 2026-11-14
+
+R13–R17 are independently closed at the source and controlled browser boundary.
+Root used native CUA with the isolated Vite mock and actual shared React consumers
+in `tests/browser/history-consumers.tsx`, React StrictMode and normal motion at
+1280×850. This development probe has no real transport, store or provider and is
+not native acceptance or design parity. Existing fixtures are unchanged.
+
+| Finding | Observed failure | Corrected observed result |
+| --- | --- | --- |
+| R13 grouped tool eviction | Restoring the old group-wide marker removes call 150 after scrolling to it; only calls 1–99 remain. | Per-call markers and stable overlapping group identity retain calls 100–199; call 150 and its open output remain visible after the first page leaves. |
+| R14 latest intent | Restoring drop-while-busy behavior yields `around,before` plus 38 `after` reads and 42 resident Turns, with no latest read. | The queued/coalesced latest intent waits for the older read, then issues exactly `latest`; only Turns 58–60 remain. |
+| R15 live-message remount | Restoring revision-keyed observation produces two remount observations, one text-length regression and two reads on one append. | Three ordinary paced-text appends keep zero remounts/regressions and only one initial body read. |
+| R16 page-only replacement | Independent review found that an unchanged old lineage could satisfy a new same-ID descriptor; the focused test failed before correction. | With only a new authoritative page prop and a held body read, the old text disappears into Loading; release displays the new body. A fresh three-append run still has zero remounts/regressions and one read. |
+| R17 historical nested overread | On the original collection source, reaching call 99 reads `first,after,after` and retains all 250 calls without further scrolling. | Historical collections stop at `first,after` with 199 calls, preserving call 99's open output. Intermediate edges do not activate live following. |
+
+R13–R15 red controls reconstruct the specific previous behaviors; they are not
+untouched historical builds. All three fixed files were restored byte-for-byte
+before the subsequent source review; R13 was observed green again afterwards.
+R16 carries a genuine focused pre-fix failure; R17's first mounted run used the
+pre-fix collection source. Sol xhigh inspected the decisive corrections and
+retained evidence; it did not operate the browser independently.
+
+Captures in the isolated checkout's `artifacts/manual-ui/`:
+`r13-visible-tool-{red,green}.jpg`, `r14-latest-intent-{red,green}.jpg`,
+`r15-streaming-red.jpg`, `r15-streaming-copy-green.jpg`,
+`r16-page-replacement-green.jpg`, `r17-historical-work-overread-{red,green}.jpg`.
+Copy reply visibly reached Copied, but the IAB clipboard API returned an empty
+value; exact clipboard contents are **unverified**, not passed. Initial probe
+setup had an invalid duplicate item position and was corrected before these runs.
+An HMR createRoot warning is retained; fresh reloads supplied the reported cases.
+The earlier full mock walkthrough also had denied linked-dependency font assets;
+the probe server explicitly allows the existing real dependency path. The first
+walkthrough is therefore not typography parity evidence.
+
+Current 55 selected page/text/control/window/controller/recovery checks pass;
+app TypeScript, targeted ESLint, touched formatting, Vite build and whitespace
+checks pass. Logs: `/tmp/sphyrna-r5-mounted-{adjacent,types,eslint,format,build}.txt`.
+The R16 delegate's 38 focused checks and pre-fix failure are retained in
+`/tmp/sphyrna-r15-prop-{red,focused,tsc,eslint}.log`. Passing subsets are not summed
+into a new aggregate pass.
+
+Root preserved 65 changed/deleted source entries in the isolated checkout at
+`target/ui-review/mounted-reviewed-snapshot`, base `adf7c5f`, manifest SHA-256
+`f6957c6b7edcc49f97d7494f19469d2c618debf70eb0ce569511e53f88b4d786`.
+The separate in-progress streaming diff parser and dependency symlinks are excluded.
+The parser is preparation for bounded work/diff views, not connected behavior.
+
+Next: integrate bounded large work/output/diff presentation, restore nested
+reading anchors on resync and prove near-budget frozen/replacement behavior.
+Then assemble the engine and shared consumer for PH1–PH9 and affected native
+flows, exact copy and fixture/mock/real visual comparison. Production remains on
+the previously committed full-read path; no paging cutover or owner acceptance
+is claimed. D-41's Project move and Revert deferrals do not remove these obligations.
+
+
+The standalone diff parser preparation is also released: bounded resumable
+patch/add/delete scanning, 4 KiB line segments and totals only at EOF. Four
+focused tests cover split headers, CRLF, Unicode, checkpoint replay and an exact
+segment boundary before newline/EOF; delegate type/lint checks pass. Root read
+the parser and tests; UI integration and native performance remain unverified.
+A local headless comparison replaced per-character TextEncoder allocation with
+UTF-8 width calculation: four runs on a 2.25 MB patch took 455–486 ms before and
+51–60 ms after; a 1.8 MB Unicode line took 159–224 ms before and 14–24 ms after.
+These include result/bound measurement and differing warmup, not native latency,
+RSS or PH3 acceptance. No persisted line index or contract change was added.

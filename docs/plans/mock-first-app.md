@@ -556,7 +556,7 @@ historical mock choices, not pending M1 owner decisions. Other choices remain op
   progress; B2 R5-J06-R7 is independently closed after transactional projection.
   Staged engine coverage is complete using hash-verified earlier passes plus
   corrected remaining probes. Shared-controller R8–R11 are source-fixed and
-  behavior-checked and independently closed at the headless boundary. Shared screens now compile and have a first browser mock walkthrough; ordinary-text R12 is independently closed. Screen review found R13–R15; their corrections and mounted evidence remain open. The board owns exact boundaries and retained failures.
+  behavior-checked and independently closed at the headless boundary. Shared screens now compile and have a first browser mock walkthrough; ordinary-text R12 is independently closed. Screen corrections R13–R17 are independently closed at the source and controlled browser boundary; native/clipboard/parity obligations remain open. The board owns exact boundaries and retained failures.
   No production paging completion is claimed.
   R4-INT1–INT5 closed with combined engine and affected native evidence on the board.
   Independent Sol xhigh `provider_state_closure` closed R5-J01-R1/R2 on the
@@ -588,7 +588,7 @@ historical mock choices, not pending M1 owner decisions. Other choices remain op
 
 **Resumed by the owner.** Apply D-41: no further Session-to-Project move or exact
 Revert work in this run; both are in the backlog. Continue J06 as the current R5
-slice. Controller R8–R11 and ordinary-text transport R12 are independently closed. Shared screens compile and have a first browser mock walkthrough. Fix screen-review R13–R15 (visible grouped-tool eviction, queued latest intent, and live-message remount), then complete large-output/diff and viewport evidence on the shared bounded consumer. A separate owner-requested architecture brainstorm is read-only and does not gate this work. B2 R7 and isolated process verification are complete; keep
+slice. Controller R8–R11 and ordinary-text transport R12 are independently closed. Shared screens compile and have a first browser mock walkthrough. R13–R17 now have independent source and controlled-browser closure. Continue bounded large-output/diff, nested resync anchors and near-budget viewport evidence, then combined engine/native verification. Current app types, targeted lint/build and 55 selected data/controller checks pass; exact clipboard contents and native parity remain unverified. The separate owner-requested architecture planning work does not gate this run. B2 R7 and isolated process verification are complete; keep
 ordinary Markdown and evaluate volatile unsaved retention separately from saved
 history bounds. Stage B1 R3/R4 and UI preparation
 reviews are closed at their recorded boundaries. Both checkouts remain

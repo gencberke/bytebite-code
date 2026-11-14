@@ -51,10 +51,16 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
 
 | Owner | Exclusive writes | Current work |
 | --- | --- | --- |
-| Coordinating session | Root UI/mock and `/tmp/sphyrna-r5-paging-ui` preparation, generated contracts, native harness/runs, docs, integrations and commits | Shared bounded screens compile and passed a first browser mock walkthrough; completing viewport/ordinary-text review fixes R13–R15 and remaining large-output/native evidence. No special giant-Markdown renderer per owner direction. |
+| Coordinating session | Root UI/mock and `/tmp/sphyrna-r5-paging-ui` preparation, generated contracts, native harness/runs, docs, integrations and commits | Shared bounded screens compile; R13–R17 have source/controlled-browser closure. Completing bounded large-output/diff, nested anchors and combined native evidence. No special giant-Markdown renderer per owner direction. |
 | Terra max paging engine delegate | Rust engine/contracts and host in `/tmp/sphyrna-r5-paging-engine` only | Released Rust ownership after R7 correction/review. Staged engine coverage is complete through exact-binary reuse plus remaining checks; isolated host compiles. Shared UI/native integration remains. |
 
-Terra high released the isolated R15 ordinary-text lease/hook correction, child-page lifecycle and mock-delay ownership to the coordinator. Sol xhigh closed R8–R12 and found open screen findings R13–R15. Root holds unverified R13–R15 source corrections; mounted proof and independent closure remain open. Desktop TypeScript, targeted lint/build and 157 selected data/controller checks passed before that correction; the board records the first browser walkthrough and limits. A separate owner-requested architecture research chat is read-only.
+Ordinary-text, child-page and mock-delay delegates released ownership. Sol xhigh
+closed R8–R17 at their recorded source/headless/controlled-browser boundaries.
+Root's current 55 selected checks, app typecheck, focused lint and Vite build pass.
+Exact clipboard contents, native paging and visual parity remain unverified.
+Terra high released the isolated streaming diff parser; root owns its later integration. It is not connected UI.
+The separate owner-requested architecture chat has completed its queued post-M1
+planning edits; they remain separate from this run's product work.
 Question-source and mock bounded-event delegates released product ownership; B2 independent review completed. Root owns their combined inspection and integration.
 The board owns exact checks, failures, build identities and visual limitations.
 No native acceptance is active. Named refs `codex/r5-paging-storage` and
