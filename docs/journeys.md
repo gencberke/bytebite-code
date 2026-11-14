@@ -880,8 +880,8 @@ and fixture approval remain pending.
 
 R0–R4 are complete; R4 is `bc81003`. R5 default-Codex checks are `e02c173`,
 protocol research is `6889129`, and durable queue controls are `b91292e`.
-The conditional question slice passes its selected process/native/mock checks
-and independent code/design review. Commit this consistent boundary, then advance
+The conditional question slice is committed at `c78501b` after selected process/native/mock checks
+and independent code/design review. Advance
 paged history (J06) in the plan's dependency order. Full J01/J04/J05 still need
 instance/account/Claude support, future model/mode/Plan/steer controls and the
 remaining provider question shapes/gates; a conditional scripted pass does not
@@ -1010,10 +1010,22 @@ The coordinator's Stage B1 inspection found **R5-J06-R3**: recovery from an
 already-v8 store did not reuse bounded canonical header/text validation before
 rewriting active Turns or unfinished Items. The delegate reproduced seven corrupt
 header variants and an invalid older-active/newer-terminal ordering in
-`/tmp/sphyrna-r5-paging-engine/target/v8-review/r3-red.log`; correction and
-independent closure remain pending. The broader compact runtime is held at this
+`/tmp/sphyrna-r5-paging-engine/target/v8-review/r3-red.log`. Its source correction
+passes the five selected recovery checks in `r3-green.log`; independent closure
+remains pending. The broader compact runtime is held at this
 review boundary. B1's cold-start integration regression is still red because the
 temporary eager diagnostic reconstruction has not yet been removed.
+
+Terra released Stage B1 writes for native Sol xhigh review. Selected storage and
+recovery checks, three contract-wire checks, formatting and clippy pass. A broader
+library run reported 42 passing tests with the known cold-start test excluded;
+this is not an all-tests pass. It also unintentionally included the self-spawning
+`continuation_tests::loss_after_confirmation_before_store_keeps_session_read_only`
+outside the prescribed process-staging route. The child used temporary directories
+and `/tmp/sphyrna-r5-paging-engine/target/build/debug/deps`, with no real provider,
+native app or captured token executed. **That result does not count as authorized
+process acceptance.** The coordinator retains sole process/native acceptance
+ownership; any needed replacement evidence follows the normal staging route.
 
 Root UI preparation is now based on merge `adf7c5f`, incorporating the verified
 main-tree mock fixes. New page/replay/text work remains uncommitted for review:

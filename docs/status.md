@@ -49,7 +49,7 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
 | Owner | Exclusive writes | Current work |
 | --- | --- | --- |
 | Coordinating session | Root UI/mock and `/tmp/sphyrna-r5-paging-ui` preparation, generated contracts, native harness/runs, docs, integrations and commits | Bounded page/replay/text preparation: 19 focused + 21 retained mock history checks pass. Independent review required; rendering choice remains open. |
-| Terra max paging engine delegate | Rust engine/contracts and host in `/tmp/sphyrna-r5-paging-engine` only | Stage B1 canonical storage/indexed recovery; fix coordinator finding R5-J06-R3 before independent review and compact-runtime stage B2. |
+| Native Sol xhigh reviewer | Read-only isolated engine and UI checkouts | Review Stage B1 canonical storage/recovery, R5-J06-R3 source correction and shared page/text preparation. Terra has released writes until review ends. |
 
 Question adapter/source delegates and independent review released ownership.
 The board owns exact checks, failures, build identities and visual limitations.
@@ -57,6 +57,9 @@ No native acceptance is active. Named refs `codex/r5-paging-storage` and
 `codex/r5-paging-text` retain the clean resume checkpoints. The
 [pause/resume record](journeys.md#owner-requested-pause) owns the next actions and
 review limits; the resumed run does not imply acceptance of isolated preparation.
+The cold-start regression remains red pending compact-runtime stage B2. One
+delegate-run self-spawning test bypassed prescribed staging; its result is not
+process acceptance. The board records the scope and evidence limitation.
 
 Owner direction: use native collaboration only; do not use HB.
 
