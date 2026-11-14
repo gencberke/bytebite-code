@@ -73,7 +73,7 @@ runs native acceptance, integrates completed work and commits the combined tree.
    and PC-02 question cancellation, plus PC-14 outcome-less Codex question closure; see [comparison](design/mock-first-calibration.md#j03j05-breadth-comparison).
 3. Review J02 managed launch, project-adoption and workspace/title notices; PC-03/PC-04 cover conflict choices and shared roots. [Comparison](design/mock-first-calibration.md#j02-breadth-comparison).
 4. Review J04 queue/steering receipts and current/next modes (PC-05); [comparison](design/mock-first-calibration.md#j04-breadth-comparison).
-5. Review J06 top-edge loading/retry and manual/countdown recovery composites; [comparison](design/mock-first-calibration.md#j06-breadth-comparison). Automatic continuation remains off by default, with the agreed 10-second countdown.
+5. Review J06 top-edge loading/retry and manual/countdown recovery composites; the isolated shared-screen preparation adds a pending `history-content` loading/retry composite (not integrated); [comparison](design/mock-first-calibration.md#j06-breadth-comparison). Automatic continuation remains off by default, with the agreed 10-second countdown.
 6. Review J01 provider management and PC-06–PC-08 (stable instance identity, app-run version acknowledgement and stale catalogs), including the pending real default-provider view without unsupported management actions and its Not checked state; [comparison](design/mock-first-calibration.md#j01-breadth-comparison).
 7. Review J08 baseline/scope and failed-capture notices, binary/loading file states; [comparison](design/mock-first-calibration.md#j08-breadth-comparison).
 8. Review J10 General contents, autosave/failure, log viewer and narrow Settings; PC-09–PC-12 cover background work, saving, editor choices and log access. [Comparison](design/mock-first-calibration.md#j10-breadth-comparison).
@@ -1197,3 +1197,66 @@ inside their isolated checkouts. Generated contracts match Rust. These preserve
 the review boundary without committing an assembled UI that does not yet compile.
 The named clean refs remain the earlier checkpoints; dependency symlinks are not
 source and must never be staged.
+
+
+### Shared history screens: first connected preparation — 2026-11-14
+
+In `/tmp/sphyrna-r5-paging-ui` (base `adf7c5f`, uncommitted preparation), the
+screen now maps generated Turn/Item/Request headers through shared page/text
+consumers. The obsolete full-array `SessionDetailState`, `ItemReader` and old
+screen consumers are removed. Current controls remain independent. Turn edges,
+ordinary content, lazy tools and nested receipt/file collections are connected;
+this is not yet the production cutover. Existing fixtures are unchanged; the
+new `history-content` loading/retry composite is pending owner review.
+
+Root's native CUA browser inspection at 1280×850 used the isolated mock on port
+5181, leaving the owner's port 5177 untouched. It observed latest three Turns,
+PageUp prepending one older Turn, Jump to latest, send, tool/output expansion,
+approval, question and terminal receipts. No console errors were observed. An
+empty free-text answer caused a trailing comma in the new receipt mapping; the
+mapping now excludes the empty field. Capture in the isolated checkout:
+`artifacts/manual-ui/shared-history-first-walk.jpg`. This is a browser mock
+observation, not a scripted native acceptance pass, a fixture comparison or owner
+acceptance. A first tool-group click did not stick; a second opened and remained
+open. That first observation is not yet isolated. The existing UserMessage
+fold measurement also remained stale after a 319→1280 viewport resize; a fresh
+selection at 1280 rendered normally. No unrelated fixture was changed.
+
+Independent Sol xhigh closed **R5-J06-R12**: ordinary content previously reread
+its complete native body on every live revision even with all matching ranges
+resident. The source now reads only missing ranges. A lease lifecycle regression
+uses 80 KiB plus 300 fragments, verifies exact text after every revision and only
+two initial reads, with zero subsequent reads. Six checks pass in
+`/tmp/sphyrna-r5-r12-green.txt`; the retained red disables resident reuse and fails
+at four reads versus two (`/tmp/sphyrna-r5-r12-red.txt`). The red is a focused
+behavior restoration, not the untouched original module. It does not mount React.
+
+Child page releases now close only their matching instance; parent replacement
+invalidates loaded child pages without hidden reads. Mock older reads carry the
+existing 500 ms delay and failure/retry profile through the shared reader, and
+selection/reset/close settle pending reads. Root inspected these seams. Current
+selected evidence: 42 data checks, two page-retention/edge checks, and 113 adjacent
+controller/question/queue/attachment/recovery checks pass. The first adjacent run
+was stopped after its old test scheduling hung behind the new deterministic delay;
+one deletion-race test also saw the cancelled delay instead of its intended late
+captured response. Advancing the mock clock before the preserved gate restores
+that scenario without weakening its assertions. Logs:
+`/tmp/sphyrna-r5-screen-data-checks.txt`, `/tmp/sphyrna-r5-window-checks.txt`,
+`/tmp/sphyrna-r5-screen-adjacent-{checks,rerun}.txt`. Desktop app TypeScript,
+targeted ESLint and Vite build pass at that preparation boundary. Native N3,
+rendered copy and full light/dark/narrow comparison remain unverified.
+
+The subsequent screen review found **R13** (expanded grouped tools expose only
+the first paging marker, allowing a visible later page to be evicted), **R14**
+(Jump to latest is dropped behind a pending edge read, then walks intermediate
+Turns) and **R15** (an incomplete live text revision briefly renders Loading,
+unmounting the paced message and restarting its reveal). R13 remains open. Root
+has a source correction for R14 that queues/coalesces latest intent behind the
+in-flight read and suppresses intermediate following; its mounted regression and
+independent closure remain open. Terra high owns the bounded R15 lease/hook
+correction; no mounted pass is claimed. Large work/output/diff rendering, nested
+resync anchors, near-budget frozen/replacement behavior and combined engine/native
+verification remain required. Preparation stays uncommitted until coherent.
+
+The owner requested a separate, read-only architecture/performance brainstorming
+chat, `01a1da33-91e0-7650-8ab3-ced40d483c56`. Its first read-only report is complete: finish J06, measure live queue/lock/render costs, then choose narrow changes. No write or execution ownership was granted, and its proposals do not automatically change this run.
