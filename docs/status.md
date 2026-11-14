@@ -49,16 +49,16 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
 | Owner | Exclusive writes | Current work |
 | --- | --- | --- |
 | Coordinating session | Root UI/mock and `/tmp/sphyrna-r5-paging-ui` preparation, generated contracts, native harness/runs, docs, integrations and commits | Connecting the bounded source/control consumer in the isolated UI checkout; screen cutover and typecheck remain incomplete. No special giant-Markdown renderer per owner direction. |
-| Terra max paging engine delegate | Rust engine/contracts and host in `/tmp/sphyrna-r5-paging-engine` only | Correct B2 review finding R7 (post-commit projection/receipt inconsistency) and adapt retained SQL fault injections to schema v8; root owns staged reruns. |
+| Terra max paging engine delegate | Rust engine/contracts and host in `/tmp/sphyrna-r5-paging-engine` only | Released Rust ownership after R7 correction/review. Staged engine coverage is complete through exact-binary reuse plus remaining checks; isolated host compiles. Shared UI/native integration remains. |
 
-Terra high owns the affected controller integration tests in the UI checkout.
+Terra high released bounded read-admission/nested-state and controller test ownership. Sol xhigh independently closed R8–R11 on the combined UI source/controller fixes and released review ownership.
 Question-source and mock bounded-event delegates released product ownership; B2 independent review completed. Root owns their combined inspection and integration.
 The board owns exact checks, failures, build identities and visual limitations.
 No native acceptance is active. Named refs `codex/r5-paging-storage` and
 `codex/r5-paging-text` retain the clean resume checkpoints. The
 [pause/resume record](journeys.md#owner-requested-pause) owns the next actions and
 review limits; the resumed run does not imply acceptance of isolated preparation.
-The staged engine run stopped at an obsolete SQL fault-injection table name; its temporary stage was removed. It is not an aggregate pass. The intermediate cold-start pass does not close B2 or production paging. One
+Two staged runs exposed obsolete SQL fault-injection table names; corrected probes and remaining executables now pass with hash-verified prior evidence. Failed runs remain recorded, and stages were removed. The intermediate cold-start pass does not close B2 or production paging. One
 delegate-run self-spawning test bypassed prescribed staging; its result is not
 process acceptance. The board records the scope and evidence limitation.
 

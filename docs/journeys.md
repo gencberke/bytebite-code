@@ -1135,3 +1135,65 @@ resident live Items/text bytes and an empty stored unfinished body. These are ra
 text-byte counts, not heap or RSS measurements. Saved-history cache bounds do not
 make this owner-selected volatile behavior constant in the number of interrupted
 Turns. No unfinished text was made durable and no retention policy was changed.
+
+
+### B2 process closure and controller recovery — 2026-11-14
+
+**R5-J06-R7 is independently closed.** Candidate wire projections are validated
+inside the SQLite transaction before committing rows/receipt/sequence. The
+post-commit publisher performs no fallible store reads. Root inspected that path;
+Sol xhigh checked the original refusal/accepted-receipt red case and both first
+and later projection-failure rollback checks. No Interrupt or partial command
+event escapes either failure; storage failure still closes the runtime safely.
+Nullable `latestTurn` represents an empty mock Session truthfully, while real
+control reads retain their required latest-Turn validation.
+
+The second staged engine run at `2026-11-14T12-42-43.719Z` passed the corrected
+engine rollback probe but stopped at the Codex approval rollback probe's same
+obsolete table list. Root changed that probe to compare all thirteen current
+canonical entity/index/text/receipt tables, retaining the exact before/after
+rollback and no-native-response assertions. Neither historical failed run is
+relabelled successful.
+
+The follow-up at `2026-11-14T12-45-24.223Z` passed admission, approval and doctests.
+Its `reused-evidence.json` references the nineteen previously passed executables
+only after matching each binary SHA-256 and all three scripted-peer binary hashes.
+Both runs' `staging-cleanup.json` confirm removal of their temporary roots.
+Together they cover all compiled engine/contracts/Codex test executables on this
+isolated Rust tree; this is not a single fresh aggregate or native paging pass.
+`/tmp/sphyrna-r5-b2-staged-engine-{rerun,remainder}.txt` retain output; the bounded
+continuation runner is preserved at the engine checkout's ignored
+`artifacts/engine/run-unfinished.mjs`. The feature-off desktop host compiles
+(`/tmp/sphyrna-r5-b2-host-final.txt`); diagnostics remains test-only/nondefault.
+
+The actual shared source/controller now consumes bounded history and independent
+control. Independent review found four integration races: **R8**, four retired
+reads could strand a new selection; **R9**, history-only resync retired valid
+live controls; **R10**, a missed Session deletion was not reconciled from the
+fresh snapshot; **R11**, a removed reading anchor did not fall back to the latest
+surviving page. All four have source fixes and focused passing checks; independent Sol xhigh
+closed R8–R11 on the current source and retained evidence. Near-budget frozen
+and replacement views remain a viewport-integration test gap. R8's red reproduces the old
+fail-at-four admission semantics in the new adapter; it is not an untouched
+baseline run. R9–R11 failed against the pre-fix controller before correction.
+
+The combined current headless run passes 145 affected tests, including those
+races, late-page deletion fencing, nested child eviction, question submissions
+and retained mock controller journeys. Root's focused lint passes. Evidence:
+`/tmp/sphyrna-r5-shared-controller-{final,eslint}.txt`,
+`/tmp/sphyrna-r5-r9-r11-{red,green}.txt` and
+`/tmp/sphyrna-r5-j06-r8-{red,green,focused}.log`. These are source/controller
+checks. Screens still depend on full Session arrays and desktop typecheck is not
+green; text/viewport/nested-render integration and combined native/visual proof
+remain required. No new fixture or owner acceptance is implied.
+
+
+Before screen work, root retained the reviewed dirty source files with SHA-256
+manifests: engine `target/v8-review/b2-reviewed-snapshot` (26 files, manifest
+`54d44a28e61b8e3474e2e2011b0ddca8fd931f115ac6384a65063612ba3d11c5`)
+and UI `target/ui-review/controller-reviewed-snapshot` (33 files, manifest
+`050bac011ba59abc410da59555bc8c4a8d331dc83060d4175a8ef3289b16e74d`)
+inside their isolated checkouts. Generated contracts match Rust. These preserve
+the review boundary without committing an assembled UI that does not yet compile.
+The named clean refs remain the earlier checkpoints; dependency symlinks are not
+source and must never be staged.

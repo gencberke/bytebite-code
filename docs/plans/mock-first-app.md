@@ -538,9 +538,10 @@ this plan are replaced by links.
   R5-J06-R4 in pending Request content/projection comparison; that correction is
   now independently closed with nine red/green cases. Page/text/control and
   accounting/read-adapter preparation have no open review finding. B2 is in
-  progress; B2 review now has open R5-J06-R7 (post-commit receipt inconsistency).
-  The staged process run failed an obsolete table-name fault injection; root owns
-  the rerun after correction. UI source/controller cutover is incomplete and
+  progress; B2 R5-J06-R7 is independently closed after transactional projection.
+  Staged engine coverage is complete using hash-verified earlier passes plus
+  corrected remaining probes. Shared-controller R8–R11 are source-fixed and
+  behavior-checked and independently closed at the headless boundary. UI source/controller cutover is incomplete and
   typecheck is not green; the board owns exact boundaries and retained failures.
   No production paging completion is claimed.
   R4-INT1–INT5 closed with combined engine and affected native evidence on the board.
@@ -571,9 +572,9 @@ this plan are replaced by links.
 
 ## Next step
 
-**Resumed by the owner.** Close B2 review R7 and update retained SQL fault
-injections without weakening their atomicity requirement, then rerun staged
-process checks. Finish the actual shared source/controller/screen cutover; keep
+**Resumed by the owner.** Controller R8–R11 are independently closed. Finish
+the screen, text, nested-collection and viewport cutover on the shared
+bounded consumer. B2 R7 and isolated process verification are complete; keep
 ordinary Markdown and evaluate volatile unsaved retention separately from saved
 history bounds. Stage B1 R3/R4 and UI preparation
 reviews are closed at their recorded boundaries. Both checkouts remain

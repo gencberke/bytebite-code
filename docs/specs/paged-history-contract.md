@@ -78,9 +78,17 @@ variant is exposed. Empty valid content returns an explicit empty complete chunk
 ### Session control state
 
 `SessionControl` contains `epoch`, `sequence`, `sessionId`, the current
-`SessionSummary`, `latestTurn` as a `TurnOverview`, `runtimePresent` (including
+`SessionSummary`, `latestTurn` as a `TurnOverview` or null, `runtimePresent` (including
 cleanup), and the current pending `ApprovalRequest` records. Existing global
-setup, storage and runtime-recovery state remains in `Snapshot`.
+setup, storage and runtime-recovery state remains in `Snapshot`. Null represents
+an actually empty mock Session after breadth Revert; the real store still requires
+and validates its latest Turn before returning a non-null overview. It does not
+turn corrupt real history into a valid empty Session.
+
+`SessionSummary.pendingQuestions` is the authoritative pending-question subset
+of `pendingRequests`. The global sidebar uses that count without background
+control or full-history reads. Counts change with the Request transition and
+clear on expiry/recovery; historical question receipts are not pending actions.
 
 Use this state with existing readiness rules for model, Send, Stop and approvals.
 The last Turn in a scrolled page is never the source of those controls. Pending
@@ -104,7 +112,8 @@ memory claim for arbitrary active-work/control payloads.
 - `userMessage`: its `HistoryItem` header; `finalAssistantMessage`: its header or
   null. The final reply is the last completed assistant Item of a terminal Turn under the
   current rule; while working it is null. These are bounded headers, not bodies.
-- `itemCount`, `requestCount`, `noticeCount`, and `hasUnfinishedContent`. These are
+- `itemCount`, `requestCount`, `noticeCount`, `hasUnfinishedContent`, and
+  `hasUnfinishedMessageContent` (unfinished assistant/reasoning Items only). These are
   authoritative across the entire Turn and updated transactionally when needed.
 
 Counts and message references must be available without reading all Item bodies.
