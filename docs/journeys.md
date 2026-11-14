@@ -927,13 +927,20 @@ not real paging or owner acceptance.
 
 ### Current isolated engine review and migration provenance
 
-Engine stage A is not integrated. Independent native Sol xhigh review found
+Engine stage A is checkpointed at `d7caedb` in the isolated checkout, not integrated.
+Independent native Sol xhigh review found
 **R5-J06-R1** (valid-JSON header identity/parent/order mismatch accepted by reads)
 and **R5-J06-R2** (nonresolved unanswered questions exposed as skipped-answer rows).
-Both have reproduced red tests in the isolated checkout and are being corrected.
+Both were reproduced, fixed and independently closed on 2026-11-14. Reads now
+validate canonical identities/parents/order and text ownership before returning
+projections, including first-user/last-completed-assistant relationships.
 The current receipt predicate stays `Resolved || answers.length > 0`; resolved
 optional empty answers remain skipped, while unanswered expiry does not invent a
-response. Runtime/startup/live-overlay/host cutover is still stage B work.
+response. The isolated `target/review-r5-j06/red.log` and `red-optional.log` retain
+the failing cases; `green.log` records 18 passing focused history checks. Clippy,
+formatting and whitespace checks pass. An earlier compilation failure from a
+shared target collision is not regression evidence; the successful checks use the
+isolated build target. Runtime/startup/live-overlay/host cutover is still stage B work.
 
 The actual v6 native app now supplies
 [genuine migration fixtures](../tests/fixtures/paged-history/README.md), including
@@ -944,10 +951,15 @@ commit, binary and original database/export hashes. The
 passed; its owned processes and staging were cleaned up. Each SQL export roundtrips
 to schema 6 and all nine original tables unchanged. The capture helper uses SQLite
 backup on the isolated app database, never the user's app store. This closes the
-fixture-origin gap; migration against the new index remains pending verification.
+fixture-origin gap. Migration and injected rollback against both exports now pass,
+preserving all nine original tables, provider references, receipts, settings and
+runtime tokens. Tests never execute those tokens. Independent review checked the
+export/backup hashes, integrity and migration assertions.
 
 Root's separate `/tmp/sphyrna-r5-paging-ui` checkout has an unconnected text-range
 consumer using generated Rust types. Five focused checks cover late revisions,
 selection/eviction, Unicode overlap, bounded retention across more than 16 MiB,
-coalescing/concurrency and retry. These are preparation only: combined page/text
+coalescing/concurrency and retry. Native Sol xhigh inspected the raw text cache
+source/tests with no concrete finding; root ran the checks. These are preparation
+only: combined page/text
 budgets, live app integration and ordinary huge Markdown/diff rendering remain open.
