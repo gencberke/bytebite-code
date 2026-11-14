@@ -14,9 +14,11 @@ After the host opens the engine, it starts one passive check for every registere
 instance whose current adapter declares that setup is required. Other instances
 remain explicitly unchecked; no check is invented for an unsupported adapter.
 A prior explicit check or valid workspace configuration is not repeated by the
-startup trigger. A check has an instance ID, provider name, whether it is required,
-checking state, available version and catalog, and an error. The result is scoped
-to that instance and is transient; it is refreshed on the next application run.
+startup trigger. A check has an instance ID, provider name, the adapter's declared
+capabilities, whether it is required, checking state, current availability and an
+error. A separate, transient last-successful catalog contains its version and
+models. Both are scoped to that instance; a fresh application run starts with no
+catalog.
 
 If no workspace has been selected, a check uses a fresh disposable directory,
 removes it after the provider runtime exits, and leaves the workspace draft empty.
@@ -26,6 +28,11 @@ Selecting a workspace rechecks against that workspace, where provider policy may
 differ. A provider check cannot make an invalid workspace valid. Startup waits for
 owned-runtime recovery before launching checks. A failed store or failed recovery
 is explained instead of silently starting unowned work.
+When a successful neutral check runs while the typed workspace is invalid, the
+primary provider's version warning and acknowledgement reflect that check, while
+the workspace error, availability and model selection stay invalid. A current
+check accepts acknowledgement only for its own untested version; when there is no
+current availability, an untested version from a preflight can still be acknowledged.
 
 For the Codex passive path, the version probe and app-server use the same chosen
 or disposable directory. The probe runs in an owned runtime with a durable recovery
@@ -55,8 +62,13 @@ admission stays owned until cleanup completes, and shutdown waits for it. Timeou
 and crash use the same cleanup and recovery boundary as a passive check. When a
 fresh preflight or current Turn reports a changed version, the older catalog is no
 longer treated as ready and a retry is offered.
-This slice clears a failed or superseded catalog; retaining a visibly stale catalog
-is a provisional alternative, not an owner decision.
+Provisionally, a failed refresh, checking state or version invalidation retains
+the last-successful catalog for display as stale. A successful, current check
+replaces it. The retained catalog never establishes current availability, account
+access or model selection, and is never used to admit work. Existing follow-up
+preflight rules remain unchanged. Keeping the catalog rather than clearing it
+remains an owner choice (PC-08); it is not persisted and makes no claim about
+identity across runs.
 
 ## Safety boundary and limitations
 
@@ -83,3 +95,26 @@ is a separately persisted driver and account identity with migration; another is
 loader that guarantees immutable binding and blocks ambiguous existing Sessions.
 Both require owner and implementation review. A retry is a check of the existing
 binding, not permission to substitute another instance.
+
+## Provisional default Codex presentation
+
+R5 connects the default Codex check to the shared provider source and Settings
+composite. The real connection applies provider-check updates under its existing
+snapshot/event sequence and reconnect fences. Settings exposes actual checking,
+ready, untested and failed results, retry and acknowledgement; errors retain their
+actual explanation rather than guessing missing/sign-in/incompatibility categories.
+A result not yet checked is labelled Not checked. This is not complete J01 coverage.
+
+Current availability determines displayed version and testedness. Only when it is
+absent may the primary setup's admission warning supply an untested version. The
+last-successful catalog is labelled stale and cannot supply a usable selection.
+Capabilities come from the adapter; plan mode remains unavailable in this slice.
+Instance creation/edit/removal and other unimplemented settings pages are absent
+in real mode. Mock still exposes their simulated M1 experience. The existing
+launch Check action validates the typed workspace, and saved Session model/options
+remain fixed. Provider success/acknowledgement does not validate an invalid workspace.
+
+[Journey evidence](../journeys.md#r5-j01-automatic-provider-state) records the native
+flow and independent code/design review. Visual coverage remains partial and
+owner acceptance is pending. Real instance identity/CRUD and complete
+provider-specific failure classification remain later integration work.

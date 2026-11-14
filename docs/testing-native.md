@@ -52,6 +52,18 @@ scripted substitute or unlimited retry may turn them green. Use focused headless
 tests for native RPC correlation and response/terminal races that UI cannot force;
 do not duplicate ordinary flows across new unit suites.
 
+## Default provider state
+
+`pnpm test:native --ui-parity --case providers` exercises the real default Codex
+source through shared Settings: held automatic check, actual catalog/capabilities,
+failed refresh and stale display, retry, untested-version acknowledgement with an
+invalid typed workspace, current-version replacement, and successful first work
+after correcting that workspace. Only the external peer is scripted. The case
+captures light/dark, full/reduced motion and a 760-pixel narrow view; preserves
+no-work-before-Send and fixed Session option behavior. Compare the matching
+`pnpm test:native --mock --case providers` captures separately; neither establishes
+installed-provider account isolation or complete J01 management.
+
 ## Runner and artifacts
 
 - Start with a native launch-and-interact smoke test before expanding the suite. Validate the tool on this host instead of assuming that a browser test reaches the native app.

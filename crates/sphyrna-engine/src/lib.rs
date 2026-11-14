@@ -406,9 +406,11 @@ impl Engine {
                     ProviderCheck {
                         provider_instance: id.to_string(),
                         provider: descriptor.name,
+                        capabilities: descriptor.capabilities,
                         check_required: descriptor.requires_setup,
                         checking: false,
                         availability: None,
+                        last_successful_catalog: None,
                         error: None,
                     },
                 )
@@ -946,12 +948,18 @@ impl Engine {
                     version,
                     ..
                 } => {
-                    if provider_instance != self.0.providers.primary_id()
-                        || !state
-                            .setup
-                            .as_ref()
-                            .is_some_and(|s| s.untested_version.as_ref() == Some(&version))
-                    {
+                    let awaiting = state
+                        .provider_checks
+                        .get(&provider_instance)
+                        .and_then(|check| check.availability.as_ref())
+                        .map(|availability| !availability.tested && availability.version == version)
+                        .unwrap_or_else(|| {
+                            state
+                                .setup
+                                .as_ref()
+                                .is_some_and(|s| s.untested_version.as_ref() == Some(&version))
+                        });
+                    if provider_instance != self.0.providers.primary_id() || !awaiting {
                         receipt.error =
                             Some("This provider version is not awaiting acknowledgement".into());
                     } else {

@@ -97,6 +97,11 @@ export function connectEngine(
         snapshot.sessions = exists
           ? snapshot.sessions.map((session) => (session.id === update.session.id ? update.session : session))
           : [update.session, ...snapshot.sessions]
+      } else if (update.kind === 'providerCheckChanged') {
+        snapshot.providerChecks = [
+          ...snapshot.providerChecks.filter((check) => check.providerInstance !== update.check.providerInstance),
+          update.check
+        ]
       } else if (update.kind === 'draftChanged') snapshot.setup = update.setup
       else if (update.kind === 'storageChanged') snapshot.storage = update.storage
       else if (update.kind === 'runtimeRecoveryChanged') snapshot.runtimeRecoveryError = update.error
@@ -105,6 +110,7 @@ export function connectEngine(
         update.kind === 'projectRemoved' ||
         update.kind === 'sessionRemoved' ||
         update.kind === 'sessionChanged' ||
+        update.kind === 'providerCheckChanged' ||
         update.kind === 'draftChanged' ||
         update.kind === 'storageChanged' ||
         update.kind === 'runtimeRecoveryChanged'

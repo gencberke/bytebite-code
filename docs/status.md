@@ -6,7 +6,7 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
 ## Now
 
 - Active [mock-first M1 run](plans/mock-first-app.md), completion owner:
-  coordinating Codex session. **R4 complete: engine foundations integrated and verified.**
+  coordinating Codex session. **R4 complete at `bc81003`: engine foundations integrated and verified.**
   R2 is recorded at `1d5fbc7`, R3 at `bbdee78`. Continue through R5–R6.
 - `pnpm dev:mock` opens the shared-screen mock at
   `http://127.0.0.1:5177/mock.html` (responding). It uses an isolated in-memory
@@ -19,8 +19,13 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
   all ten mock cases, real restart and real main pass; R4-INT1–INT5 are closed.
   The [board](journeys.md#r4-engine-foundations) retains failures, identities,
   visual comparison and limits. Foundations are not complete connected journeys.
-- R5 starts with default Codex automatic check/catalog/capability state in the
-  shared provider UI, then instance management and the remaining journey depth.
+- R5 first J01 slice is verified: automatic default Codex checks, real provider
+  Settings and a labelled transient catalog after failed refresh. R5-J01-R1/R2
+  are fixed and independently closed. Complete J01 still needs instance
+  management, account identity and Claude support.
+- Next: connect durable queue controls, then provider questions. A bounded
+  installed Codex probe observed blocking Plan-mode choice/Other answers and
+  active steering; these are protocol evidence, not app capability acceptance.
 - PC-01 keeps `0b2c1e7` as the working fixture baseline. Existing fixtures are
   unchanged; new composites and PC-02–PC-13 await owner review. Exact Revert
   stays breadth-only at C3. Specs remain draft; packaging is unauthorized.
@@ -29,8 +34,11 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
 
 | Owner | Exclusive writes | Current work |
 | --- | --- | --- |
-| Coordinating session | Root UI/mock, generated contracts, native harness/runs, docs, integrations and commits | R5 J01 real provider source. |
-| R4 engine and review workers | Released; isolated trees frozen | Completed and integrated; no active writes. |
+| Coordinating session | Root UI/mock, generated contracts, native harness/runs, docs, integrations and commits | Close the first R5 J01 slice; integrate durable queue controls next. |
+| codex_controls_evidence | Temporary research outputs only | Consolidate J04/J05 protocol evidence; no product writes. |
+
+Completed provider implementation/review and queue preparation have released
+ownership. The prepared queue source remains isolated until integration.
 
 Native acceptance never overlaps. Coordinator inspects decisive evidence and
 assembled source before local commits. No push/tag/PR. Checkpoints: `1fd09b7`

@@ -121,7 +121,9 @@ async fn main() {
                     // Setup exercises frames larger than the native transport buffer, as
                     // real installed configuration and model catalogs routinely are.
                     Some("config/read")=>send(json!({"id":id,"result":{"config":{"approval_policy":"on-request","approvals_reviewer":"user","sandbox_mode":"workspace-write"},"origins":{},"fixturePadding":if scenario=="setup"{"x".repeat(128*1024)}else{String::new()}}})).await,
-                    Some("model/list")=>send(json!({"id":id,"result":{"data":[{"id":"scripted-model","model":"scripted-model","displayName":"Scripted Codex model","description":if scenario=="setup"{"Fixture model catalog. ".repeat(8192)}else{"Deterministic native protocol model".into()},"hidden":false,"isDefault":true,"defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Fixture effort"}]}],"nextCursor":null}})).await,
+                    Some("model/list")=>{
+                        while dir.join("hold-models").exists() { tokio::time::sleep(Duration::from_millis(10)).await; }
+                        send(json!({"id":id,"result":{"data":[{"id":"scripted-model","model":"scripted-model","displayName":"Scripted Codex model","description":if scenario=="setup"{"Fixture model catalog. ".repeat(8192)}else{"Deterministic native protocol model".into()},"hidden":false,"isDefault":true,"defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Fixture effort"}]}],"nextCursor":null}})).await; },
                     Some("thread/start")=>{
                         if dir.join("start-failure").exists() { send(json!({"id":id,"error":{"code":-32603,"message":"scripted conversation start failed"}})).await; continue; }
                         assert_eq!(p["approvalPolicy"],"on-request");assert_eq!(p["approvalsReviewer"],"user");assert_eq!(p["sandbox"],"workspace-write");

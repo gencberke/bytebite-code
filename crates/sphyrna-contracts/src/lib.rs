@@ -509,14 +509,24 @@ pub struct ProviderAvailability {
     pub models: Vec<ModelInfo>,
 }
 
+/// Catalog from the most recent successful check, not proof of current availability.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderCatalog {
+    pub version: String,
+    pub models: Vec<ModelInfo>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderCheck {
     pub provider_instance: String,
     pub provider: String,
+    pub capabilities: ProviderCapabilities,
     pub check_required: bool,
     pub checking: bool,
     pub availability: Option<ProviderAvailability>,
+    pub last_successful_catalog: Option<ProviderCatalog>,
     pub error: Option<String>,
 }
 
@@ -652,6 +662,7 @@ pub fn typescript() -> String {
         ProviderCapabilities::decl(&config),
         ModelInfo::decl(&config),
         ProviderAvailability::decl(&config),
+        ProviderCatalog::decl(&config),
         ProviderCheck::decl(&config),
         SetupState::decl(&config),
         FileChange::decl(&config),

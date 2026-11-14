@@ -281,3 +281,41 @@ into two rows. Whole-window placement, data and focus differ; exact pixel parity
 is not claimed. Existing fixtures remain untouched. Narrower windows, physical
 menus, exhaustive focus and full motion remain unverified. No owner acceptance,
 real backup or rollback capability follows from these simulated captures.
+
+## J01 real default provider comparison
+
+Pending owner review, 2026-11-14. Real captures are from
+`2026-11-14T08-29-03.063Z`; fresh mock/fixture captures are from
+`2026-11-14T08-29-53.174Z`. Both use binary
+`23750a87970b639c68da05786c7bc9728a5de7b791fb35e41e9edb9fb69cafee`.
+The coordinator opened ready light, checking dark, failed-refresh dark and narrow
+light real states, plus fresh mock checking/failed-refresh and prior ready states.
+The coordinator also compared the untested Settings fixture and real pre-/post-acknowledgement states.
+Shared card anatomy, typography, tokens and action spacing are preserved.
+
+| State | Real default Codex | Mock reference |
+| --- | --- | --- |
+| Ready | [Light](../../artifacts/native/2026-11-14T08-29-03.063Z/ui-parity/providers/settings-ready-light-reduced.png), [dark](../../artifacts/native/2026-11-14T08-29-03.063Z/ui-parity/providers/settings-ready-dark-reduced.png) | [Light](../../artifacts/native/2026-11-14T08-29-53.174Z/mock/providers/settings-ready-light.png), [dark](../../artifacts/native/2026-11-14T08-29-53.174Z/mock/providers/settings-ready-dark.png) |
+| Checking | [Dark](../../artifacts/native/2026-11-14T08-29-03.063Z/ui-parity/providers/settings-checking-dark-reduced.png) | [Dark](../../artifacts/native/2026-11-14T08-29-53.174Z/mock/providers/settings-checking-dark.png) |
+| Failed refresh | [Dark](../../artifacts/native/2026-11-14T08-29-03.063Z/ui-parity/providers/settings-failed-refresh-dark-reduced.png) | [Dark](../../artifacts/native/2026-11-14T08-29-53.174Z/mock/providers/settings-failed-refresh-dark.png) |
+| Untested, before acknowledgement | [Light](../../artifacts/native/2026-11-14T08-29-03.063Z/ui-parity/providers/settings-untested-light-reduced.png) | [Pending Settings fixture](../../artifacts/native/2026-11-14T08-29-53.174Z/mock/providers/fixture-untested-light.png) |
+| Acknowledged | [Light](../../artifacts/native/2026-11-14T08-29-03.063Z/ui-parity/providers/settings-acknowledged-light-reduced.png) | No exact acknowledged Settings reference |
+| Narrow Settings | [Light](../../artifacts/native/2026-11-14T08-29-03.063Z/ui-parity/providers/settings-narrow-light-reduced.png), [dark](../../artifacts/native/2026-11-14T08-29-03.063Z/ui-parity/providers/settings-narrow-dark-reduced.png) | No exact real-data reference |
+
+Wide app captures share a 1280×850 content viewport; narrow is 760×850. Real mode
+has one Codex row, actual executable/version/model/error data, no instance CRUD,
+no General/Session view navigation and no save-status row. Consequently its card
+starts higher. Mock retains simulated Claude/management and seeded model data;
+real startup has no catalog until its first successful check. Real capability
+labels deny questions/Plan/steer. These are intentional current-capability/data
+differences, not exact pixel parity or permission to omit later M1 work. Existing
+fixtures remain unchanged. Independent Sol xhigh `provider_state_closure` opened
+all twelve full-motion real Settings captures (six states, both themes), fresh
+ready/checking/failed mocks and ready/checking/stale/untested fixtures, plus failed
+launch pairs. No unlisted visual defect was found. A static full-motion capture
+does not verify an animation sequence.
+
+Visual coverage remains partial: Not checked, refresh-in-flight with retained
+models and successful empty catalog lack native pictures; acknowledged and narrow
+Settings lack exact references. Full focus/hover/pointer/motion sequences remain
+unverified. PC-01/PC-08 and owner acceptance remain open.

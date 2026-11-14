@@ -4,7 +4,7 @@ Updated: 2026-11-14. Completion owner: coordinating Codex session. The
 [active plan](plans/mock-first-app.md) owns scope/assignment; the
 [journey workflow](workflows/journey.md) owns method and evidence classes.
 
-Current boundary: **R4 complete: engine foundations integrated and verified; R5 starts with J01**.
+Current boundary: **R4 complete at `bc81003`; R5 default-Codex slice verified; queue integration next**.
 The walkable mock is ready for owner review; work continues toward R6. R7 requires owner
 acceptance and packaging authority. A stage below is filled only from observed
 evidence; historical real deliveries do not establish today's assembled pass.
@@ -39,7 +39,7 @@ make an unobserved provider capability available.
 
 | Journey                            | Research breadth                                        | Research depth             | Mock walkable                                         | Mock accepted | Mock complete | Real connected                                            | Real verified                  | Owner accepted |
 | ---------------------------------- | ------------------------------------------------------- | -------------------------- | ----------------------------------------------------- | ------------- | ------------- | --------------------------------------------------------- | ------------------------------ | -------------- |
-| J01 — Launch and providers         | [Ready](reference/journey-j01-providers-findings.md)    | Source traced; gaps recorded | [Breadth walk passed](#r2-launch-and-providers)       | Pending owner | Not started   | Codex manual setup only (historical)                      | Partial baseline; see evidence | Pending owner  |
+| J01 — Launch and providers         | [Ready](reference/journey-j01-providers-findings.md)    | Source traced; gaps recorded | [Breadth walk passed](#r2-launch-and-providers)       | Pending owner | Not started   | Default Codex automatic checks and provider Settings (partial J01)                      | [Default Codex slice passed](#r5-j01-automatic-provider-state); full J01 incomplete | Pending owner  |
 | J02 — Projects and Sessions        | [Ready](reference/journey-j02-projects-findings.md)     | Source traced; gaps recorded | [Breadth walk passed](#r2-projects-and-sessions)      | Pending owner | Not started   | Projects and same-root promotion (historical)             | Partial baseline; see evidence | Pending owner  |
 | J03 — Conversation and work        | [Ready](reference/journey-j03-conversation-findings.md) | Source traced; gaps recorded | [Breadth walk passed](#r2-conversation-and-questions) | Pending owner | Not started   | Messages, tools and outcomes                              | Partial baseline; see evidence | Pending owner  |
 | J04 — Control ongoing work         | [Ready](reference/journey-j04-work-control-findings.md) | Source traced; gaps recorded | [Breadth walk passed](#r2-work-controls)              | Pending owner | Not started   | Stop only                                                 | Partial baseline; see evidence | Pending owner  |
@@ -56,7 +56,7 @@ make an unobserved provider capability available.
 | --- | --- | --- | --- |
 | E1 Settings storage | Coordinator | [R4 combined store/migration/rollback checks passed](#r4-engine-foundations) | Mechanism integrated; concrete settings UI remains R5 |
 | E2 Provider registry/capabilities | Coordinator | R4 registry, runtime ownership and process checks passed | Immutable registry integrated; CRUD/account identity remains R5 |
-| E3 Automatic provider checks | Coordinator | R4 passive checks, owned admission, native startup/history and continuation checks passed | Host startup connected; shared provider UI/settings remain R5 |
+| E3 Automatic provider checks | Coordinator | R4 passive checks, owned admission, native startup/history and continuation checks passed | [Default Codex check/Settings connected](#r5-j01-automatic-provider-state); instance management remains R5 |
 | E4 Git capture/diff | Coordinator | R4 standalone real-Git checks: 33 executed, one filesystem-dependent early return | Library integrated; Turn settlement/Changes remain R5 |
 | E5 Queue/questions | Coordinator | R4 FIFO, restart/Stop, question and shutdown ownership checks passed | Engine integrated; real UI/provider capability mapping remains R5 |
 | E6 Claude protocol findings | Coordinator | [Findings](reference/claude-protocol-findings.md), one observed Haiku 5.5 text stream and nine scripted peer checks | Peer integrated; no actual Claude adapter or interactive fidelity claimed |
@@ -74,7 +74,7 @@ runs native acceptance, integrates completed work and commits the combined tree.
 3. Review J02 managed launch, project-adoption and workspace/title notices; PC-03/PC-04 cover conflict choices and shared roots. [Comparison](design/mock-first-calibration.md#j02-breadth-comparison).
 4. Review J04 queue/steering receipts and current/next modes (PC-05); [comparison](design/mock-first-calibration.md#j04-breadth-comparison).
 5. Review J06 top-edge loading/retry and manual/countdown recovery composites; [comparison](design/mock-first-calibration.md#j06-breadth-comparison). Automatic continuation remains off by default, with the agreed 10-second countdown.
-6. Review J01 provider management and PC-06–PC-08 (stable instance identity, app-run version acknowledgement and stale catalogs); [comparison](design/mock-first-calibration.md#j01-breadth-comparison).
+6. Review J01 provider management and PC-06–PC-08 (stable instance identity, app-run version acknowledgement and stale catalogs), including the pending real default-provider view without unsupported management actions and its Not checked state; [comparison](design/mock-first-calibration.md#j01-breadth-comparison).
 7. Review J08 baseline/scope and failed-capture notices, binary/loading file states; [comparison](design/mock-first-calibration.md#j08-breadth-comparison).
 8. Review J10 General contents, autosave/failure, log viewer and narrow Settings; PC-09–PC-12 cover background work, saving, editor choices and log access. [Comparison](design/mock-first-calibration.md#j10-breadth-comparison).
 9. Review J07 selection/preparation, saved previews and editor failure feedback; PC-13 covers preparation blocking. [Comparison](design/mock-first-calibration.md#j07-breadth-comparison).
@@ -689,14 +689,59 @@ queue/question UI, Git Turn settlement/Changes and an actual Claude adapter rema
 R5 work. Nothing here approves a spec/fixture, proves installed Claude interactive
 fidelity, or advances J09 beyond C3 breadth.
 
+## R5 J01 automatic provider state
+
+The default Codex instance now has a real provider source fed through the shared
+sequence-fenced engine connection. Actual check/catalog/capability state reaches
+the existing provider Settings composite; unsupported management actions are absent.
+PC-08 provisionally retains a transient last-successful catalog labelled stale,
+without using it for current model selection or admission. Existing Session model
+options remain fixed, and the launch Check action still validates typed workspace.
+The final app suite passes 150 checks. Root focused engine tests pass provider
+checks (9), follow-up preflight (5), registry (7) and queue/questions (15). Types,
+build, lint, selected Clippy, Rust/touched formatting and contracts check pass.
+
+On binary `23750a87970b639c68da05786c7bc9728a5de7b791fb35e41e9edb9fb69cafee`,
+[real provider Settings](../artifacts/native/2026-11-14T08-29-03.063Z/ui-parity/results.json),
+[continuation T1](../artifacts/native/2026-11-14T08-29-37.902Z/continuation/results.json),
+[failed-follow-up T4](../artifacts/native/2026-11-14T08-29-41.944Z/continuation/results.json),
+[selected Codex C1](../artifacts/native/2026-11-14T08-29-47.765Z/codex/results.json),
+[restart acknowledgement T7](../artifacts/native/2026-11-14T08-32-57.085Z/continuation/results.json)
+and [mock providers](../artifacts/native/2026-11-14T08-29-53.174Z/mock/results.json)
+pass with process and staging cleanup. The C1 run leaves unselected C2–C6
+unverified; it is not an aggregate Codex pass. The new real flow verifies no work
+before Send, a failed refresh preserving the draft, current-version acknowledgement
+while an invalid workspace stays refused, retry and a subsequent successful Turn.
+[Visual comparison](design/mock-first-calibration.md#j01-real-default-provider-comparison)
+is partial: independent review found no unlisted difference; missing states and
+owner acceptance remain open.
+
+Independent review found R5-J01-R1 (old draft version overriding a successful
+current check) and R5-J01-R2 (current untested check acknowledgement rejected after
+an invalid workspace). R1 has a failing-before/passing-after source regression;
+R2's correction preserves invalid workspace readiness and passes the native
+provider case. Original engine patch: `5230eac95467cedc5bb39413e982dd2dc6653762bdcd4be9d18d7e9cfb5bcc09`;
+R2 patch: `66bfb377c73afff61ea169513bc62b3fea8e3e0ea3f95f103a27353254891469`.
+R1 [red](../artifacts/engine/r5-provider-review/R1-before.txt)/[green](../artifacts/engine/r5-provider-review/R1-after.txt)
+is retained. Worker R2 tests also failed with each fix removed. Its first queue
+check lacked the scripted binary; building that fixture and rerunning passed.
+An isolated docs invocation unexpectedly installed cached dependencies; its two
+new node_modules directories were removed, no tracked lock/config changed, and
+root checks passed. Independent Sol xhigh `provider_state_closure` closed R1/R2
+and found no additional code defect on HEAD `bc81003` plus product diff
+`7531dd745f3847cfd5310ee27a542a3e8e927c6b01e14e6bfc55bb372a9cdaf7`.
+The review opened all twelve real Settings captures and fresh mock/fixture pairs;
+visual evidence gaps are listed in the calibration, not treated as acceptance.
+
 ## Current work and next boundary
 
-R0–R4 are complete. R2 is recorded at `1d5fbc7`, R3 at `bbdee78`;
-individual breadth identities remain above. Start R5 with the default Codex
-provider's automatic check/catalog/capability state in the shared UI, preserving
-existing continuation behavior. Then extend real provider instance management
-and proceed in the plan's dependency order. All ten depth dossiers are available.
+R0–R4 are complete; R4 is `bc81003`. The first R5 default-Codex slice passes its
+source, engine and selected native checks, with independent code/design review.
+Complete J01, visual parity and owner acceptance remain open. Next connect the
+prepared durable queue source to the shared controls, then provider questions and
+the remaining journey depth in dependency order. A bounded installed GPT-6 Luna
+medium probe is complete; its report is being consolidated into J04/J05 research.
+It does not establish app question/steer support.
 The coordinator alone writes generated contracts, runs native acceptance and
-commits the assembled tree. Engine workers use bounded isolated checkouts;
-completed R4 writers are released. C3 still limits J09 to breadth, all new specs
-remain draft, and owner acceptance is pending.
+commits the assembled tree. C3 still limits J09 to breadth, all new specs remain
+draft, and owner acceptance is pending.

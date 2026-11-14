@@ -298,10 +298,10 @@ export function SessionScreen({ controller }: { controller: SessionController })
               }
               options={[]}
               disabledReason={
-                controller.source.providers && instanceId
-                  ? controller.source.providers.unavailableReason(instanceId)
-                  : selected && !control
-                    ? sessionOptionsFixedReason
+                selected && !control
+                  ? sessionOptionsFixedReason
+                  : controller.source.providers && instanceId
+                    ? controller.source.providers.unavailableReason(instanceId)
                     : undefined
               }
               onModelChange={(model) =>
@@ -573,7 +573,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                       workspace={workspace}
                       onWorkspaceChange={controller.editWorkspace}
                       onRefresh={() =>
-                        controller.source.providers && state.providers
+                        controller.source.workspaces && controller.source.providers && state.providers
                           ? void controller.workAction(() =>
                               controller.source.providers!.recheck(state.providers!.selectedId, controller.commandId())
                             )

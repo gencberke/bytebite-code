@@ -15,6 +15,7 @@ import { SettingsGroup } from './settings-rows'
 import type { ProviderEntryInput, ProviderEntryView } from './provider-management-view'
 
 const labels = {
+  unchecked: 'Not checked',
   checking: 'Checking…',
   ready: 'Ready',
   missing: 'Not found',
@@ -27,8 +28,8 @@ const empty: ProviderEntryInput = { provider: 'Codex', name: '', command: 'codex
 
 type Props = {
   instances: ProviderEntryView[]
-  onSave(id: string | undefined, value: ProviderEntryInput): Promise<string | undefined>
-  onRemove(id: string): Promise<string | undefined>
+  onSave?(id: string | undefined, value: ProviderEntryInput): Promise<string | undefined>
+  onRemove?(id: string): Promise<string | undefined>
   onCheck(id: string): void
   onAcknowledge(id: string, version: string): void
 }
@@ -43,10 +44,12 @@ export function ProviderManagement({ instances, onSave, onRemove, onCheck, onAck
         title="Providers"
         description="Availability is checked automatically. Install and sign in through the provider."
         action={
-          <Button variant="outline" size="xs" onClick={() => setEditing('new')}>
-            <Plus />
-            Add instance
-          </Button>
+          onSave ? (
+            <Button variant="outline" size="xs" onClick={() => setEditing('new')}>
+              <Plus />
+              Add instance
+            </Button>
+          ) : undefined
         }
       >
         {instances.length ? (
@@ -109,19 +112,23 @@ export function ProviderManagement({ instances, onSave, onRemove, onCheck, onAck
                   <RefreshCw />
                   Check again
                 </Button>
-                <Button variant="ghost" size="xs" onClick={() => setEditing(instance)}>
-                  Edit
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => {
-                    setRemoveError(undefined)
-                    setRemoving(instance)
-                  }}
-                >
-                  Remove
-                </Button>
+                {onSave ? (
+                  <Button variant="ghost" size="xs" onClick={() => setEditing(instance)}>
+                    Edit
+                  </Button>
+                ) : null}
+                {onRemove ? (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => {
+                      setRemoveError(undefined)
+                      setRemoving(instance)
+                    }}
+                  >
+                    Remove
+                  </Button>
+                ) : null}
               </div>
             </div>
           ))
@@ -131,7 +138,7 @@ export function ProviderManagement({ instances, onSave, onRemove, onCheck, onAck
           </p>
         )}
       </SettingsGroup>
-      {editing ? (
+      {editing && onSave ? (
         <ProviderInstanceEditor
           key={editing === 'new' ? 'new' : editing.id}
           value={editing === 'new' ? empty : editing}
@@ -167,7 +174,7 @@ export function ProviderManagement({ instances, onSave, onRemove, onCheck, onAck
             <Button
               variant="destructive"
               onClick={async () => {
-                if (!removing) return
+                if (!removing || !onRemove) return
                 const error = await onRemove(removing.id)
                 if (error) setRemoveError(error)
                 else setRemoving(undefined)

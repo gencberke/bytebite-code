@@ -11,7 +11,9 @@ export type ModelInfo = { id: string, label: string, efforts: Array<string>, def
 
 export type ProviderAvailability = { executable: string, version: string, tested: boolean, models: Array<ModelInfo>, };
 
-export type ProviderCheck = { providerInstance: string, provider: string, checkRequired: boolean, checking: boolean, availability: ProviderAvailability | null, error: string | null, };
+export type ProviderCatalog = { version: string, models: Array<ModelInfo>, };
+
+export type ProviderCheck = { providerInstance: string, provider: string, capabilities: ProviderCapabilities, checkRequired: boolean, checking: boolean, availability: ProviderAvailability | null, lastSuccessfulCatalog: ProviderCatalog | null, error: string | null, };
 
 export type SetupState = { projectId: string | null, untestedVersion: string | null, acknowledgedVersion: string | null, workspace: string, provider: string, checking: boolean, availability: ProviderAvailability | null, selection: ModelSelection | null, error: string | null, runtimeMode: string, };
 

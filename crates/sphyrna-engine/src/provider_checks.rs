@@ -334,7 +334,13 @@ impl Engine {
             let mut check = state.provider_checks[&job_instance].clone();
             check.checking = false;
             match &result {
-                Ok(availability) => check.availability = Some(availability.clone()),
+                Ok(availability) => {
+                    check.last_successful_catalog = Some(ProviderCatalog {
+                        version: availability.version.clone(),
+                        models: availability.models.clone(),
+                    });
+                    check.availability = Some(availability.clone());
+                }
                 Err(error) => check.error = Some(error.clone()),
             }
             engine.publish(&mut state, EntityUpdate::ProviderCheckChanged { check });
@@ -365,6 +371,21 @@ impl Engine {
                         setup.error = Some(error);
                     }
                 }
+                engine.publish(
+                    &mut state,
+                    EntityUpdate::DraftChanged { setup: Some(setup) },
+                );
+            } else if job_instance == engine.0.providers.primary_id()
+                && let Ok(availability) = &result
+                && let Some(mut setup) = state.setup.clone()
+            {
+                // The neutral check can update the version warning, but it does
+                // not validate the typed workspace or select a model for it.
+                setup.untested_version =
+                    (!availability.tested).then(|| availability.version.clone());
+                setup.acknowledged_version = state
+                    .version_acknowledged(&job_instance, &availability.version)
+                    .then(|| availability.version.clone());
                 engine.publish(
                     &mut state,
                     EntityUpdate::DraftChanged { setup: Some(setup) },

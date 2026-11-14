@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { CodexApp, until } from './codex-app.mjs'
+import { providerState } from './provider-state.mjs'
 
 const VIEWPORT = { width: 1280, height: 850 }
 const themes = ['light', 'dark']
@@ -167,11 +168,12 @@ async function folders(names) {
 export async function runUiParityCapture({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
   const results = []
-  const scenario = async (id, script, body) => {
+  const scenario = async (id, script, body, prepare) => {
     if (only && only !== id) return
     const app = new CodexApp(service, binary, run, id, script)
     app.result.captures = []
     try {
+      await prepare?.(app)
       await app.run(async () => {
         await viewport(app.browser, VIEWPORT.width, VIEWPORT.height)
         app.result.viewport = await app.browser.execute(() => ({ width: innerWidth, height: innerHeight }))
@@ -186,6 +188,11 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     }
   }
   const failures = []
+
+  await scenario('providers', 'ordinary', providerState, async (app) => {
+    await mkdir(app.control, { recursive: true })
+    await app.gate('hold-models')
+  })
 
   // Launch view, sidebar organization, a streaming and a settled Turn, follow-up while working.
   await scenario('main', 'ordinary', async (app) => {

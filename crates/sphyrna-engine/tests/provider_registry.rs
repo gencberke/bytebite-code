@@ -558,4 +558,9 @@ fn registry_rejects_duplicate_ids_and_capabilities_do_not_invent_support() {
             && !capabilities.attachments
     );
     assert!(providers.descriptor("missing").is_none());
+    let engine = Engine::new_with_registry(PathBuf::new(), providers);
+    let check = engine.subscribe().snapshot.provider_checks.remove(0);
+    assert!(!check.check_required);
+    assert_eq!(check.capabilities, capabilities);
+    assert!(check.last_successful_catalog.is_none());
 }

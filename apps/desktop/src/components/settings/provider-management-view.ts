@@ -9,7 +9,7 @@ export type ProviderEntryInput = {
 export type ProviderEntryView = ProviderEntryInput & {
   id: string
   mark: ProviderView
-  status: 'checking' | 'ready' | 'missing' | 'signed-out' | 'incompatible' | 'untested' | 'failed'
+  status: 'unchecked' | 'checking' | 'ready' | 'missing' | 'signed-out' | 'incompatible' | 'untested' | 'failed'
   version?: string
   reason?: string
   catalog: string[]

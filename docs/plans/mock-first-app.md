@@ -498,7 +498,7 @@ this plan are replaced by links.
 
 | PC-06 | Provider instances have a name, driver, command and configuration directory. Once a Session references an instance, only its name can change; changing execution identity requires a new instance. Removing it preserves history and blocks continuation. | Permit edits after verifying identity/account equivalence, or add an explicit migration flow. Stable identity avoids silently redirecting saved conversations. | J01 mock only. Replace edit/removal rules and the pending form after account/resume evidence and owner choice; replay Session-binding tests. No real credential or command parsing contract is approved. |
 | PC-07 | Simulated Claude untested versions use explicit acknowledgement for this app run, like the current Codex flow. Restart clears it. | Block every untested Claude version until verified. The mock exposes the existing warning interaction without claiming compatibility. | J01 breadth only. Replace the Claude policy/capability mapping and rerun warning/restart captures; the real adapter needs protocol evidence. |
-| PC-08 | Failed refresh retains a labelled last-known model catalog but blocks new work until a successful check. | Clear the catalog entirely. Keeping it preserves selection context while the state explicitly denies current availability. | J01 mock only. Clear cached models and update the pending settings mapping/captures if the owner prefers it; do not silently select another model or instance. |
+| PC-08 | Failed refresh retains a labelled last-known model catalog; new Sessions require a successful check, while saved Sessions keep separately revalidated continuation. | Clear the catalog entirely. Keeping it preserves selection context while the state explicitly denies current availability. | J01 mock and provisional default-Codex integration. The real cache lasts only for this app run and never admits work. Clear cached models and update the pending settings mapping/captures if the owner prefers it; do not silently select another model or instance. |
 | PC-09 | Keep running when the window closes defaults to off. Closing under that committed setting stops current work, pauses queued work and cancels automatic recovery; explicit Quit ends the mock world. | Default on, or prompt when closing with active work. D-11 leaves the default and detailed lifecycle open. Off gives the owner an explicit choice before background work is simulated. | J10 mock only; change the default/close mapping and replay both window-close journeys. Native application lifecycle requires a draft spec and real process verification. A save pending at close cannot silently restart stopped work. |
 | PC-10 | General and Session view edits autosave after a short delay; only saved values affect behavior, while failed edits remain retryable. | An explicit Save/Cancel form. Autosave fits the existing settings controls, with visible saving/error feedback and the prior value retained on failure. | J10 mock only; replace the pending save presentation/source scheduling and replay failure/restart flows. Provider instance editors retain their explicit Save action. |
 | PC-11 | Editor choices are System, VS Code and Cursor, with System as the provisional default. | A detected-only catalog or user-specified editor command. No installation/detection support is established by these mock choices. | J10/J07 mock only; replace the catalog and preference mapping after actual platform evidence, without silently changing a saved unavailable choice. |
@@ -508,8 +508,11 @@ this plan are replaced by links.
 
 ## Implementation review
 
-- **State:** R1, all ten breadth journeys and R4 engine integration reviewed; no open P1/P2 findings.
+- **State:** R1, all ten breadth journeys, R4 engine integration and the first R5 J01 slice reviewed; no open P1/P2 findings.
   R4-INT1–INT5 closed with combined engine and affected native evidence on the board.
+  Independent Sol xhigh `provider_state_closure` closed R5-J01-R1/R2 on the
+  default-Codex slice; selected native provider/T1/T4/T7/C1 and mock checks pass.
+  Visual comparison is partial with explicit gaps; full J01 remains incomplete.
   J02 native inputs are scripted; physical pointer/select remains unverified.
   The board owns current checks; the R1 record below is historical.
 - **Code review:** Sol xhigh found R1-CR1 (follow-up option inheritance) and
@@ -531,17 +534,24 @@ R0 complete at `bc31d07`; R1 at `141b480`; J03/J05 at `2d280fe`; J02 at `f98129f
 J04 at `d4cfa61`; J06 at `283c5d0`; J01 at `5f63748`; J08 at `3c35c53`; J10 at
 `86e2567`; J07 at `6101f2b`; J09 at `adc250b`. R2 is complete: the assembled mock
 suite passed on `adc250b` (recorded at `1d5fbc7`). R3 depth research is integrated.
-R4 foundations are integrated and verified. Start R5 with default Codex automatic
-check state, cached catalog and actual capabilities in the shared provider UI.
-Preserve existing failed-follow-up and history behavior. Continue to provider
-instance management, queue/questions and the remaining depth in dependency order.
-Completion owner: coordinating Codex session. The [board](../journeys.md#r4-engine-foundations)
-owns final checks, failed attempts, build identities and R4-INT1–INT5 closure.
+R4 foundations are committed at `bc81003`. The first R5 slice connects default
+Codex automatic check state, transient cached catalog and actual capabilities to
+the shared provider UI. R5-J01-R1/R2 are independently closed with selected native
+verification. The [board](../journeys.md#r5-j01-automatic-provider-state) owns checks,
+failed attempts, build identities and visual gaps. Full J01 remains incomplete.
+Next connect durable queue controls, then questions and the remaining depth in
+dependency order, preserving existing continuation and history behavior. Instance
+management/account identity and complete provider failure classification remain
+J01 work; the immutable registry boundary already supports per-instance ownership.
+Completion owner: coordinating Codex session.
 
 All ten depth dossiers are available. Engine/store/process, standalone Git,
 scripted Claude peer, affected real native checks and the final ten-mock run pass.
 These do not establish actual Claude support or complete app-connected journeys.
 Concrete settings, account identity, real-source mapping and provider wire fidelity
 remain R5 work. The coordinator alone writes generated contracts and runs native
-acceptance; each engine delegate has bounded isolated ownership. Specs stay draft,
-existing fixtures remain unchanged, and J09 stays breadth-only until owner C3.
+acceptance; each engine delegate has bounded isolated ownership. The bounded
+installed Codex question/steer probe completed separately from native acceptance;
+consolidate its observed subset and remaining unknowns before adapter integration.
+Specs stay draft, existing fixtures remain unchanged, and J09 stays breadth-only
+until owner C3.

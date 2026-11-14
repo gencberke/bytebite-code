@@ -62,3 +62,13 @@ The pending D-38 top-edge cue is now walkable in mock mode; [J06 comparison](moc
 records captures and independent review. This supersedes the earlier “no paging
 source/native behavior” statement only for the simulated entry. Real bounded
 paging remains unconnected and the replacement design remains pending owner review.
+
+## R5 default Codex provider Settings
+
+The [real/mock comparison](mock-first-calibration.md#j01-real-default-provider-comparison)
+records the first connected default-Codex Settings slice on binary
+`23750a87970b639c68da05786c7bc9728a5de7b791fb35e41e9edb9fb69cafee`.
+Selected native behavior passes and independent review found no unlisted visual
+difference. Capture/reference gaps remain explicit; full J01, fixture approval
+and owner acceptance are incomplete. This supersedes the earlier fixture-only
+settings statement only for the connected default provider page.

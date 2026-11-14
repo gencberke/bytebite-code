@@ -74,16 +74,24 @@ export function SettingsScreen({
           instances={(state.providers?.instances ?? []).map((instance) =>
             providerEntry(instance, state.snapshot?.sessions ?? [])
           )}
-          onSave={async (id, value) => {
-            const receipt = id
-              ? await source.edit(id, value, controller.commandId())
-              : await source.create(value, controller.commandId())
-            return receipt.accepted ? undefined : (receipt.error ?? 'Provider settings could not be saved.')
-          }}
-          onRemove={async (id) => {
-            const receipt = await source.remove(id, controller.commandId())
-            return receipt.accepted ? undefined : (receipt.error ?? 'Provider instance could not be removed.')
-          }}
+          onSave={
+            source.create && source.edit
+              ? async (id, value) => {
+                  const receipt = id
+                    ? await source.edit!(id, value, controller.commandId())
+                    : await source.create!(value, controller.commandId())
+                  return receipt.accepted ? undefined : (receipt.error ?? 'Provider settings could not be saved.')
+                }
+              : undefined
+          }
+          onRemove={
+            source.remove
+              ? async (id) => {
+                  const receipt = await source.remove!(id, controller.commandId())
+                  return receipt.accepted ? undefined : (receipt.error ?? 'Provider instance could not be removed.')
+                }
+              : undefined
+          }
           onCheck={(id) => void controller.workAction(() => source.recheck(id, controller.commandId()))}
           onAcknowledge={(id, version) =>
             void controller.workAction(() => source.acknowledge(id, version, controller.commandId()))
