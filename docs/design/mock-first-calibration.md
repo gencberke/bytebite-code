@@ -174,3 +174,30 @@ differ; this is structural comparison, not exact matched-state pixel parity.
 The model id remains visible when a removed instance no longer supplies its
 catalog. Physical native selects, narrow layout, motion sequences and exhaustive
 focus-order acceptance remain unverified. PC-06–PC-08 and owner approval stay open.
+
+## J08 breadth comparison
+
+Pending design, 2026-11-14. Captures: `2026-11-14T01-44-34.611Z`, binary
+`07efd0d568185aadd9f2db53ad3485e3b615d30e44527839d654bbe3d6003e49`.
+Root opened the aggregate/Turn, binary, untracked, capture-failure and narrower
+sidebar-hidden states plus pending baseline/binary fixtures. The scope notice
+now describes the selected Turn rather than the Session baseline (review J08-R1).
+Root also inspected the corrected full large patch: all advertised lines are
+inspectable after loading (J08-R2), with counts verified by the regression.
+Independent Sol xhigh opened the final pairs and closed both review findings;
+no remaining concrete visual issue was identified.
+
+| State              | Connected mock                                                                                                                                                                                                                 | Reference                                                                                                                                                                                                                                             |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Aggregate baseline | [Light](../../artifacts/native/2026-11-14T01-44-34.611Z/mock/changes/aggregate-baseline-light.png), [dark](../../artifacts/native/2026-11-14T01-44-34.611Z/mock/changes/aggregate-baseline-dark.png)                           | [Pending baseline](../../artifacts/native/2026-11-14T01-44-34.611Z/mock/changes/fixture-changes-boundary-initial-light.png), [existing panel](../../artifacts/native/2026-11-14T01-44-34.611Z/mock/changes/fixture-changes-panel-allChanges-dark.png) |
+| Binary file        | [Light](../../artifacts/native/2026-11-14T01-44-34.611Z/mock/changes/binary-light.png), [dark](../../artifacts/native/2026-11-14T01-44-34.611Z/mock/changes/binary-dark.png)                                                   | [Pending binary](../../artifacts/native/2026-11-14T01-44-34.611Z/mock/changes/fixture-changes-boundary-binary-dark.png)                                                                                                                               |
+| Failed capture     | [Light](../../artifacts/native/2026-11-14T01-44-34.611Z/mock/changes/capture-failure-in-conversation-light.png), [dark](../../artifacts/native/2026-11-14T01-44-34.611Z/mock/changes/capture-failure-in-conversation-dark.png) | [Pending notice](../../artifacts/native/2026-11-14T01-44-34.611Z/mock/changes/fixture-changes-boundary-captureFailed-light.png)                                                                                                                       |
+
+The 480-pixel panel uses the existing header, counts, file disclosure and diff
+anatomy. The new boundary and binary/loading feedback use existing tokens. Data,
+whole-window dimensions, fixture height and pointer/focus states differ; these
+are structural comparisons, not exact matched-state pixel parity. The narrower
+1040-pixel outer-window capture keeps both conversation and panel readable after
+hiding the sidebar. Physical pointer menus, resize dragging, full-motion behavior
+and exhaustive narrow/focus coverage remain open. No owner acceptance, Git
+capture implementation or Revert acceptance is claimed.

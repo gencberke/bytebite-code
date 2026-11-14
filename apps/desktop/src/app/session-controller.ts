@@ -7,6 +7,7 @@ import type { WorkspaceState } from '../app-source/workspace-source'
 import type { WorkControlState, WorkOptions } from '../app-source/work-control-source'
 import type { CommandReceipt } from '../generated/contracts'
 import type { ProviderState } from '../app-source/provider-source'
+import type { ChangesSourceState } from '../app-source/changes-source'
 import type { HistoryState } from '../app-source/history-source'
 
 export type QuestionDraft = { step: number; answers: QuestionAnswer[] }
@@ -25,6 +26,7 @@ export type SessionControllerState = {
   conversation?: ConversationState
   workspaces?: WorkspaceState
   workControl?: WorkControlState
+  changes?: ChangesSourceState
   history?: HistoryState
   providers?: ProviderState
   questionDrafts: Record<string, QuestionDraft>
@@ -54,6 +56,7 @@ export class SessionController {
   private stopConversation?: () => void
   private stopWorkspaces?: () => void
   private stopWorkControl?: () => void
+  private stopChanges?: () => void
   private stopHistory?: () => void
   private stopProviders?: () => void
   readonly connection: SessionConnection
@@ -78,6 +81,7 @@ export class SessionController {
           workspaces: this.source.workspaces?.read(),
           workControl: this.source.workControl?.read(),
           history: this.source.history?.read(),
+          changes: this.source.changes?.read(),
           providers: this.source.providers?.read(),
           ...(removed ? { draftProjectId: null } : {}),
           ...(snapshot.setup && this.state.workspaceDraft.checked
@@ -94,6 +98,7 @@ export class SessionController {
     })
     this.stopWorkspaces = source.workspaces?.subscribe(() => this.update({ workspaces: source.workspaces?.read() }))
     this.stopWorkControl = source.workControl?.subscribe(() => this.update({ workControl: source.workControl?.read() }))
+    this.stopChanges = source.changes?.subscribe(() => this.update({ changes: source.changes?.read() }))
     this.stopHistory = source.history?.subscribe(() => this.update({ history: source.history?.read() }))
     this.stopProviders = source.providers?.subscribe(() => this.update({ providers: source.providers?.read() }))
     // A renderer start selects the draft; navigating/remounting a screen never reconnects.
@@ -427,6 +432,7 @@ export class SessionController {
   }
   close() {
     this.stopProviders?.()
+    this.stopChanges?.()
     this.stopHistory?.()
     this.stopWorkControl?.()
     this.stopWorkspaces?.()

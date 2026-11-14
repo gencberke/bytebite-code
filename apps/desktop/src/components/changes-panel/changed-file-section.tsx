@@ -1,4 +1,4 @@
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, Loader2 } from 'lucide-react'
 import { ChangeCounts } from '@/components/session-timeline/change-counts'
 import { DiffLines } from '@/components/session-timeline/diff-lines'
 import { Button } from '@/components/ui/button'
@@ -38,17 +38,31 @@ export function ChangedFileSection({ file, expanded, onExpandedChange, wrap, onL
         onClick={() => onExpandedChange(!expanded)}
         className="sticky top-0 z-10 flex h-8 w-full items-center gap-2 bg-editor-surface px-3 text-left text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
-        <ChevronRight className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none', expanded && 'rotate-90')} />
+        <ChevronRight
+          className={cn(
+            'size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none',
+            expanded && 'rotate-90'
+          )}
+        />
         <span title={mark.label} className={cn('w-3 shrink-0 font-mono font-semibold', mark.tone)}>
           {mark.letter}
         </span>
         <span className="shrink-0 truncate text-foreground">{name}</span>
-        {file.previousPath ? <span className="truncate text-muted-foreground line-through">{splitPath(file.previousPath).name}</span> : null}
+        {file.previousPath ? (
+          <span className="truncate text-muted-foreground line-through">{splitPath(file.previousPath).name}</span>
+        ) : null}
         <span className="min-w-0 flex-1 truncate text-muted-foreground">{directory}</span>
         <ChangeCounts additions={file.additions} deletions={file.deletions} />
       </button>
       {expanded ? (
-        file.tooLarge ? (
+        file.availability === 'binary' ? (
+          <p className="px-3 py-3 text-xs text-muted-foreground">Binary file changed. A line diff is not available.</p>
+        ) : file.availability === 'loading' ? (
+          <p role="status" className="flex items-center gap-2 px-3 py-3 text-xs text-muted-foreground">
+            <Loader2 className="size-3.5 motion-safe:animate-spin" />
+            Loading file diff…
+          </p>
+        ) : file.tooLarge ? (
           <div className="flex items-center gap-3 px-3 py-3 text-xs text-muted-foreground">
             <span className="min-w-0 flex-1">This diff is large, so it is not loaded yet.</span>
             {onLoadDiff ? (

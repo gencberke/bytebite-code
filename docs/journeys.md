@@ -4,7 +4,7 @@ Updated: 2026-11-14. Completion owner: coordinating Codex session. The
 [active plan](plans/mock-first-app.md) owns scope/assignment; the
 [journey workflow](workflows/journey.md) owns method and evidence classes.
 
-Current boundary: **R1 complete (`141b480`); R2 in progress (6/10 breadth walks)**. R2 (all ten walkable mock journeys) is the
+Current boundary: **R1 complete (`141b480`); R2 in progress (7/10 breadth walks)**. R2 (all ten walkable mock journeys) is the
 first owner-viewing outcome; work then continues toward R6. R7 requires owner
 acceptance and packaging authority. A stage below is filled only from observed
 evidence; historical real deliveries do not establish today's assembled pass.
@@ -26,7 +26,7 @@ a fresh seeded world. Mock tools also provide **Reload renderer** (recreate the
 controller over the same world) and **Restart app** (simulate interruption and
 recovery). These development actions do not establish real process persistence.
 
-Six breadth journeys are walkable; the ten-journey R2 mock is not complete. The entry uses only in-memory
+Seven breadth journeys are walkable; the ten-journey R2 mock is not complete. The entry uses only in-memory
 state and simulated platform actions; it never opens the real store/workspace
 or starts a provider.
 
@@ -46,7 +46,7 @@ evidence before real integration.
 | J05 — Approvals and questions      | [Ready](reference/journey-j05-requests-findings.md)     | Preliminary; gaps recorded | [Breadth walk passed](#r2-conversation-and-questions) | Pending owner | Not started   | Codex approvals only                                      | Partial baseline; see evidence | Pending owner  |
 | J06 — History and recovery         | [Ready](reference/journey-j06-recovery-findings.md)     | Preliminary; gaps recorded | [Breadth walk passed](#r2-history-and-recovery)       | Pending owner | Not started   | Full history, resume and recovery (historical)            | Partial baseline; see evidence | Pending owner  |
 | J07 — Attachments and editor links | [Ready](reference/journey-j07-attachments-findings.md)  | Preliminary; gaps recorded | Not started                                           | Pending owner | Not started   | Not connected (historical)                                | Not implemented                | Pending owner  |
-| J08 — Git and changes              | [Ready](reference/journey-j08-changes-findings.md)      | Preliminary; gaps recorded | Not started                                           | Pending owner | Not started   | Not connected (historical)                                | Not implemented                | Pending owner  |
+| J08 — Git and changes              | [Ready](reference/journey-j08-changes-findings.md)      | Preliminary; gaps recorded | [Breadth walk passed](#r2-git-and-changes)            | Pending owner | Not started   | Not connected (historical)                                | Not implemented                | Pending owner  |
 | J09 — Exact Revert (conditional)   | [Ready](reference/journey-j09-revert-findings.md)       | Preliminary; gaps recorded | Not started                                           | Pending owner | Not started   | Not connected; breadth only until owner gate (historical) | Not implemented                | Pending owner  |
 | J10 — Settings and shell           | [Ready](reference/journey-j10-settings-findings.md)     | Preliminary; gaps recorded | Not started                                           | Pending owner | Not started   | Shell only (historical)                                   | Partial baseline; see evidence | Pending owner  |
 
@@ -68,14 +68,15 @@ runs native acceptance, integrates completed work and commits the combined tree.
 ## Owner review queue
 
 1. PC-01: pin the working fixture revision; see the [complete fixture register](design/mock-first-baseline.md).
-2. Walk J01–J06 now, then all ten once R2 is ready; no mock is accepted yet.
+2. Walk J01–J06 and J08 now, then all ten once R2 is ready; no mock is accepted yet.
    Review the pending conversation-artifacts finalizing/usage-unavailable designs
    and PC-02 question cancellation; see [comparison](design/mock-first-calibration.md#j03j05-breadth-comparison).
 3. Review J02 managed launch, project-adoption and workspace/title notices; PC-03/PC-04 cover conflict choices and shared roots. [Comparison](design/mock-first-calibration.md#j02-breadth-comparison).
 4. Review J04 queue/steering receipts and current/next modes (PC-05); [comparison](design/mock-first-calibration.md#j04-breadth-comparison).
 5. Review J06 top-edge loading/retry and manual/countdown recovery composites; [comparison](design/mock-first-calibration.md#j06-breadth-comparison). Automatic continuation remains off by default, with the agreed 10-second countdown.
 6. Review J01 provider management and PC-06–PC-08 (stable instance identity, app-run version acknowledgement and stale catalogs); [comparison](design/mock-first-calibration.md#j01-breadth-comparison).
-7. C3 exact Revert: evaluate cost/provider/recovery findings when available. J09
+7. Review J08 baseline/scope and failed-capture notices, binary/loading file states; [comparison](design/mock-first-calibration.md#j08-breadth-comparison).
+8. C3 exact Revert: evaluate cost/provider/recovery findings when available. J09
    stays breadth-only until the owner resolves this gate.
 
 New pending composites and other provisional choices will be linked here as they
@@ -308,7 +309,7 @@ provider continuation is established by this simulation; owner acceptance is pen
 
 ## R2 launch and providers
 
-J01 breadth closes in `ui: Make provider launch and settings walkable`.
+J01 breadth closes at `5f63748` (`ui: Make provider launch and settings walkable`).
 Automatic startup/restart checks, Codex/Claude selection, named instance
 create/edit/remove, model catalogs, missing installation, signed-out,
 incompatible/untested version and failed-refresh/retry states are simulated.
@@ -350,13 +351,64 @@ established. Settings currently exposes Providers only; the other M1 pages follo
 in J10. Narrow layouts, physical native selects, motion sequences, exhaustive
 focus order and owner acceptance remain open.
 
+## R2 Git and changes
+
+J08 breadth closes in `ui: Make Git changes walkable`. The existing Changes panel
+now reads the same Session/Turn world as the conversation: aggregate and per-Turn
+workspace changes, scoped baseline, file disclosure/counts/wrapping, large-file
+loading, binary explanation, empty and failed-capture/retry. Finalization keeps
+capture pending until settlement. Capture failure preserves the conversation and
+has a visible review action. No-Git work remains usable; Initialize Git starts a
+new baseline and never reconstructs earlier Turns. No Revert action is connected.
+
+- `pnpm test:app`: 70 checks passed, followed by two added review regressions
+  (72 total). Eleven focused J08 checks cover capture/finalization, queued work,
+  no-Git boundaries, failure recovery, Plan's unchanged mock files, per-Turn data,
+  diagnostic changes and stale large-file loads. Scope-notice and full large-patch regressions
+  first failed on the old implementation and passed after their fixes.
+- `pnpm test:native --mock --case changes`
+  [passed](../artifacts/native/2026-11-14T01-44-34.611Z/mock/changes/result.json), binary
+  `07efd0d568185aadd9f2db53ad3485e3b615d30e44527839d654bbe3d6003e49`.
+  Captures cover both themes, panel scopes/file states, conversation capture
+  failures, finalizing, initialization and a narrower shell with sidebar hidden.
+  The isolated native store is unchanged; provider traffic is empty; cleanup verified.
+- Affected real `pnpm test:native --built --ui-parity --case main`
+  [passed](../artifacts/native/2026-11-14T01-42-24.145Z/ui-parity/main/result.json) on
+  binary `b5d35fef151eda5a6be89274d8032e6e69c6ee90fbca12a91bf16c3e8f0ad999`.
+  The only later product edit fills the mock large-file patch; real behavior is
+  unaffected. Real mode still omits Changes because no real source is connected.
+- Retained harness failures: [first](../artifacts/native/2026-11-14T01-39-39.921Z/mock/changes/result.json)
+  clicked a native scope menu without its keyboard opening step; [second](../artifacts/native/2026-11-14T01-40-33.846Z/mock/changes/result.json)
+  used the first-Turn terminal helper after a deliberately interrupted first Turn.
+  The harness now opens the menu with the established ArrowDown path and checks
+  the latest tracked Turn. Product requirements and assertions were not weakened.
+- Independent Sol xhigh found J08-R1: a single-Turn diff incorrectly described
+  the aggregate baseline. The mapper and regression are fixed; current captures
+  show the selected Turn boundary. J08-R2 found the large-file payload showed one
+  line despite a 1200/300 counter. Loading now exposes all advertised lines and
+  native assertions reach the final entries. Both findings are independently closed
+  on the final source/captures; no open P1/P2 findings remain.
+- UI type/build, lint, touched formatting and whitespace pass. Root inspected
+  scope, binary, untracked, capture-failure, pending-fixture and narrow captures;
+  [calibration](design/mock-first-calibration.md#j08-breadth-comparison) separates
+  these observations from owner acceptance.
+
+This is simulated workspace state, not real Git or attribution evidence. Actual
+capture retry after a later workspace change, baseline capture/storage failure,
+shared-workspace external edits, retention and filesystem/provider cases remain
+for depth/integration. No new retention or restore policy is approved. New
+baseline/capture and binary/loading designs remain pending; existing fixtures are
+unchanged. Physical pointer menu interaction, resize dragging, full motion and
+complete narrow-layout/focus coverage remain unverified.
+
 ## Current work and next boundary
 
 R1 is complete at `141b480`; J03/J05 at `2d280fe`; J02 at `f98129f`; J04 at
-`d4cfa61`; J06 at `283c5d0`; J01 closes at this boundary. Advance R2 with J08,
-then J10/J07/J09. J08 and J10 nonvisual sources are frozen in isolated checkouts
-for coordinator integration. Completed depth dossiers and E1–E6 outputs remain
-held for integration. E3's reviewed passive checks still lack synchronous admission
-cleanup, concrete provider settings and persisted account identity; E4 remains
-unconnected. Generated contracts have one reserved writer; native runs and
-combined commits have one coordinator owner. C3 continues to limit J09 to breadth.
+`d4cfa61`; J06 at `283c5d0`; J01 at `5f63748`; J08 closes at this boundary.
+Advance R2 with J10, then J07/J09. J10 and J07 nonvisual sources are frozen in
+isolated checkouts for coordinator integration. Completed depth dossiers and
+E1–E6 outputs remain held for integration. E3's reviewed passive checks still lack
+synchronous admission cleanup (now delegated independently), concrete provider settings and persisted account
+identity; E4 remains unconnected. Generated contracts have one reserved writer;
+native runs and combined commits have one coordinator owner. C3 continues to
+limit J09 to breadth.

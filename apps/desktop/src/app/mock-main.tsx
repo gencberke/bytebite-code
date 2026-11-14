@@ -33,7 +33,13 @@ function mount(world: MockWorld, selected?: string) {
       <TooltipProvider>
         <PresentationClock.Provider value={world.clock}>
           <SessionScreen key={render} controller={controller} />
-          <MockDevelopmentPanel key={`tools-${render}`} world={world} reset={reset} reload={reload} />
+          <MockDevelopmentPanel
+            key={`tools-${render}`}
+            world={world}
+            controller={controller}
+            reset={reset}
+            reload={reload}
+          />
         </PresentationClock.Provider>
       </TooltipProvider>
     </StrictMode>

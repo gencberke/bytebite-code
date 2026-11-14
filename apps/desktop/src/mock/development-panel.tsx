@@ -1,14 +1,17 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
+import type { SessionController } from '@/app/session-controller'
 import { Button } from '@/components/ui/button'
 import type { MockProfile, MockWorld, PilotStage } from './mock-world'
 
 /** Development controls sit outside product navigation and never perform host operations. */
 export function MockDevelopmentPanel({
   world,
+  controller,
   reset,
   reload
 }: {
   world: MockWorld
+  controller: SessionController
   reset: (stage: PilotStage, profile: MockProfile) => void
   reload(restart?: boolean): void
 }) {
@@ -27,6 +30,11 @@ export function MockDevelopmentPanel({
     world.providers?.subscribe ?? (() => () => {}),
     world.providers?.read ?? (() => undefined)
   )
+  const changes = useSyncExternalStore(
+    world.changes?.subscribe ?? (() => () => {}),
+    world.changes?.read ?? (() => undefined)
+  )
+  const snapshot = useSyncExternalStore(controller.subscribe, controller.read).selected
   const [providerId, setProviderId] = useState('default')
   // This is the development target, independent of the product's retained provider selection.
   const scenarioProviderId = providers?.instances.some((instance) => instance.id === providerId)
@@ -103,6 +111,28 @@ export function MockDevelopmentPanel({
                 </select>
               </label>
             </>
+          ) : null}
+          {world.changes ? (
+            <label className="flex flex-col gap-1">
+              Changes in the selected Session
+              <select
+                aria-label="Changes scenario"
+                className="w-full rounded-md border bg-input px-2 py-1"
+                disabled={!snapshot}
+                value={snapshot && changes ? world.changes.profileFor(snapshot) : 'ready'}
+                onChange={(event) =>
+                  snapshot &&
+                  world.changes!.setProfile(snapshot, event.target.value as import('./mock-changes').ChangesProfile)
+                }
+              >
+                <option value="ready">Ready changes</option>
+                <option value="failure">Capture fails</option>
+                <option value="no-git">No Git</option>
+                <option value="large">Large diff</option>
+                <option value="binary">Binary file</option>
+                <option value="empty">No changes</option>
+              </select>
+            </label>
           ) : null}
           {world.history ? (
             <>

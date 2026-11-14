@@ -1,4 +1,7 @@
-import { useState, useSyncExternalStore } from 'react'
+import { ChangesPanel } from '@/components/changes-panel/changes-panel'
+import { ChangesBoundary } from '@/components/changes-panel/changes-boundary'
+import { changesView, changesScopes, changesBoundary, canRetryCapture, captureFailureView } from './changes-mapping'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
 import { usePresentationTime } from '@/lib/presentation-clock'
 import { AppShell } from '@/components/app-shell/app-shell'
@@ -80,6 +83,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const [deleting, setDeleting] = useState<SessionSummary>()
   const [adopting, setAdopting] = useState<SessionSummary>()
   const [collapsed, setCollapsed] = useState(false)
+  const [changesOpen, setChangesOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const now = usePresentationTime()
   const workspace = workspaceDraft.value
@@ -99,6 +103,11 @@ export function SessionScreen({ controller }: { controller: SessionController })
     !!versionWarning &&
     (controller.source.providers ? instance?.acknowledgedVersion : setup?.acknowledgedVersion) !== versionWarning
   const turn = session?.turns.at(-1)
+  const changes = selected ? state.changes?.sessions[selected] : undefined
+  const boundary = changes ? changesBoundary(changes) : undefined
+  useEffect(() => {
+    if (selected && !changes) controller.source.changes?.selectScope(selected, 'all')
+  }, [controller, selected, changes])
   const history = selected ? state.history?.sessions[selected] : undefined
   const conversation = state.conversation
   const questions = conversation?.questions.filter((request) => request.sessionId === selected) ?? []
@@ -135,6 +144,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
     {
       'open-settings': controller.source.providers ? () => setSettingsOpen(true) : undefined,
       'toggle-sidebar': () => setCollapsed((value) => !value),
+      'toggle-changes': selected && controller.source.changes ? () => setChangesOpen((value) => !value) : undefined,
       'new-session': () => {
         void openDraft()
       },
@@ -318,6 +328,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
       }
       titlebarActions={
         <SessionActions
+          changesOpen={changesOpen}
+          onChangesOpenChange={selected && controller.source.changes ? setChangesOpen : undefined}
           moreMenu={
             <>
               {selectedSummary ? (
@@ -333,6 +345,22 @@ export function SessionScreen({ controller }: { controller: SessionController })
             </>
           }
         />
+      }
+      rightPanel={
+        changesOpen && selected && changes ? (
+          <ChangesPanel
+            key={selected}
+            state={changesView(changes)}
+            scopes={changesScopes(changes)}
+            scopeId={changes.selectedScope}
+            notice={boundary ? <ChangesBoundary view={boundary} /> : undefined}
+            onClose={() => setChangesOpen(false)}
+            onScopeChange={(scope) => controller.source.changes!.selectScope(selected, scope)}
+            onInitializeGit={() => controller.source.changes!.initializeGit(selected)}
+            onRetry={canRetryCapture(changes) ? () => controller.source.changes!.retry(selected) : undefined}
+            onLoadDiff={(path) => controller.source.changes!.loadLargeFile(selected, path)}
+          />
+        ) : undefined
       }
       statusBar={
         <StatusBar
@@ -537,6 +565,17 @@ export function SessionScreen({ controller }: { controller: SessionController })
                                     <RequestReceipt receipt={questionReceipt(request)} />
                                   </div>
                                 ))}
+                              {changes?.turns.some(
+                                (capture) => capture.turnId === turn.id && capture.status === 'failed'
+                              ) ? (
+                                <ChangesBoundary
+                                  view={captureFailureView}
+                                  onReview={() => {
+                                    controller.source.changes!.selectScope(session.id, turn.id)
+                                    setChangesOpen(true)
+                                  }}
+                                />
+                              ) : null}
                               {history?.recovery?.turnId === turn.id ? (
                                 <RecoveryNotice
                                   view={{

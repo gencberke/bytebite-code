@@ -19,6 +19,7 @@ import { MockClock } from './mock-clock.ts'
 import { MockConversation } from './mock-conversation.ts'
 import { MockWorkspaces } from './mock-workspaces.ts'
 import { MockWorkControl } from './mock-work-control.ts'
+import { MockChanges } from './mock-changes.ts'
 import { MockHistory } from './mock-history.ts'
 import { MockProviders } from './mock-providers.ts'
 import type { WorkOptions } from '../app-source/work-control-source'
@@ -36,6 +37,7 @@ export class MockWorld {
   readonly conversation?: MockConversation
   readonly workspaces?: MockWorkspaces
   readonly workControl?: MockWorkControl
+  readonly changes?: MockChanges
   readonly history?: MockHistory
   readonly providers?: MockProviders
   recoveryProfile: 'ready' | 'storage-failure' | 'runtime-loss' | 'read-only' | 'provider-unavailable' = 'ready'
@@ -194,6 +196,7 @@ export class MockWorld {
           return true
         }
       })
+    if (scenario === 'm1') this.changes = new MockChanges({ clock: this.clock, sessions: this.sessions })
     const saved = this.createSession('Inspect the project notes', '/mock/ledger-api', 'ledger')
     this.addTurn(saved.id, 'Inspect the project notes', true)
     if (this.history)
@@ -447,7 +450,9 @@ export class MockWorld {
     session.turns.push(turn)
     const user = this.item(session, turn, 'userMessage', text)
     session.items.push(user)
+    this.changes?.started(id, turn.id)
     if (settled) {
+      this.changes?.settled(id, turn.id)
       session.items.push(this.item(session, turn, 'assistantMessage', answer.text))
       return turn
     }
@@ -590,6 +595,7 @@ export class MockWorld {
       })
     updates.push({ kind: 'turnChanged', sessionId: id, turn: settled }, this.changed(session))
     this.stage = 'settled'
+    this.changes?.settled(id, turnId)
     this.conversation?.settled(turnId, status !== 'completed')
     this.publish(updates)
     this.workControl?.settled(id, status)
@@ -971,6 +977,7 @@ export class MockWorld {
     this.providers?.restartChecks()
   }
   close() {
+    this.changes?.close()
     this.history?.close()
     this.workControl?.close()
     this.workspaces?.close()

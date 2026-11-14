@@ -16,6 +16,7 @@ export type ChangeScopeView = {
 export type ChangedFileView = FileChangeView & {
   /** The patch is too large to show without asking. */
   tooLarge?: boolean
+  availability?: 'binary' | 'loading'
 }
 
 export type ChangesState =

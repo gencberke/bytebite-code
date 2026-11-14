@@ -1,4 +1,14 @@
-import { ChevronDown, ChevronsDownUp, ChevronsUpDown, CircleAlert, GitBranchPlus, Loader2, RotateCcw, TextWrap, X } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  CircleAlert,
+  GitBranchPlus,
+  Loader2,
+  RotateCcw,
+  TextWrap,
+  X
+} from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { ChangeCounts } from '@/components/session-timeline/change-counts'
 import { Button } from '@/components/ui/button'
@@ -15,6 +25,7 @@ import type { ChangeScopeView, ChangesState } from './changes-view'
 import { RevertDialog } from './revert-dialog'
 
 type ChangesPanelProps = {
+  notice?: ReactNode
   state: ChangesState
   scopes: ChangeScopeView[]
   scopeId: string
@@ -31,7 +42,18 @@ type ChangesPanelProps = {
  * file, with sticky headers. A turn can be reverted from here (C3). Without Git there are no
  * checkpoints, so the panel explains that and offers to initialize Git (D-8, answer 9).
  */
-export function ChangesPanel({ state, scopes, scopeId, onScopeChange, onClose, onRevert, onInitializeGit, onRetry, onLoadDiff }: ChangesPanelProps) {
+export function ChangesPanel({
+  notice,
+  state,
+  scopes,
+  scopeId,
+  onScopeChange,
+  onClose,
+  onRevert,
+  onInitializeGit,
+  onRetry,
+  onLoadDiff
+}: ChangesPanelProps) {
   const scope = scopes.find((candidate) => candidate.id === scopeId) ?? scopes[0]
   const files = state.kind === 'ready' ? state.files : []
   const [collapsed, setCollapsed] = useState<string[]>([])
@@ -44,7 +66,9 @@ export function ChangesPanel({ state, scopes, scopeId, onScopeChange, onClose, o
   return (
     <div data-slot="changes-panel" className="flex min-h-0 flex-1 flex-col">
       <header data-tauri-drag-region className="flex h-9 shrink-0 items-center gap-1 pr-1.5 pl-3">
-        <span className="text-2xs font-semibold tracking-wider text-sidebar-secondary-foreground uppercase">Changes</span>
+        <span className="text-2xs font-semibold tracking-wider text-sidebar-secondary-foreground uppercase">
+          Changes
+        </span>
         {state.kind === 'no-git' || !scope ? null : (
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
@@ -58,7 +82,9 @@ export function ChangesPanel({ state, scopes, scopeId, onScopeChange, onClose, o
                 {scopes.map((candidate) => (
                   <DropdownMenuRadioItem key={candidate.id} value={candidate.id}>
                     <span className="min-w-0 flex-1 truncate">{candidate.label}</span>
-                    {candidate.detail ? <span className="text-xs text-muted-foreground">{candidate.detail}</span> : null}
+                    {candidate.detail ? (
+                      <span className="text-xs text-muted-foreground">{candidate.detail}</span>
+                    ) : null}
                   </DropdownMenuRadioItem>
                 ))}
               </DropdownMenuRadioGroup>
@@ -70,6 +96,8 @@ export function ChangesPanel({ state, scopes, scopeId, onScopeChange, onClose, o
           <X />
         </PanelIconButton>
       </header>
+
+      {notice}
 
       {state.kind === 'ready' && files.length > 0 ? (
         <div className="flex h-8 shrink-0 items-center gap-2 border-y border-sidebar-border pr-1.5 pl-3 text-xs text-sidebar-secondary-foreground">
@@ -88,7 +116,11 @@ export function ChangesPanel({ state, scopes, scopeId, onScopeChange, onClose, o
           >
             {allCollapsed ? <ChevronsUpDown /> : <ChevronsDownUp />}
           </PanelIconButton>
-          <PanelIconButton label={wrap ? 'Do not wrap lines' : 'Wrap lines'} pressed={wrap} onClick={() => setWrap(!wrap)}>
+          <PanelIconButton
+            label={wrap ? 'Do not wrap lines' : 'Wrap lines'}
+            pressed={wrap}
+            onClick={() => setWrap(!wrap)}
+          >
             <TextWrap />
           </PanelIconButton>
         </div>
@@ -112,7 +144,10 @@ export function ChangesPanel({ state, scopes, scopeId, onScopeChange, onClose, o
           </PanelMessage>
         ) : state.kind === 'no-git' ? (
           <div className="flex flex-col items-start gap-3 px-3 py-4 text-xs text-muted-foreground">
-            <p>Changes per turn need Git. This folder is not a Git repository, so no checkpoints were taken and turns cannot be reverted.</p>
+            <p>
+              Changes per turn need Git. This folder is not a Git repository, so no checkpoints were taken and turns
+              cannot be reverted.
+            </p>
             {onInitializeGit ? (
               <Button variant="outline" size="xs" onClick={onInitializeGit}>
                 <GitBranchPlus />
@@ -130,7 +165,9 @@ export function ChangesPanel({ state, scopes, scopeId, onScopeChange, onClose, o
               wrap={wrap}
               expanded={!collapsed.includes(file.path)}
               onExpandedChange={(expanded) =>
-                setCollapsed((current) => (expanded ? current.filter((path) => path !== file.path) : [...current, file.path]))
+                setCollapsed((current) =>
+                  expanded ? current.filter((path) => path !== file.path) : [...current, file.path]
+                )
               }
               onLoadDiff={onLoadDiff ? () => onLoadDiff(file.path) : undefined}
             />
@@ -139,17 +176,36 @@ export function ChangesPanel({ state, scopes, scopeId, onScopeChange, onClose, o
       </div>
 
       {scope?.revertible && onRevert ? (
-        <RevertDialog open={confirmingRevert} onOpenChange={setConfirmingRevert} turnLabel={scope.label} onConfirm={() => onRevert(scope.id)} />
+        <RevertDialog
+          open={confirmingRevert}
+          onOpenChange={setConfirmingRevert}
+          turnLabel={scope.label}
+          onConfirm={() => onRevert(scope.id)}
+        />
       ) : null}
     </div>
   )
 }
 
 function PanelMessage({ children }: { children: ReactNode }) {
-  return <div className="flex h-full min-h-40 items-center justify-center gap-2 px-6 text-center text-sm text-muted-foreground">{children}</div>
+  return (
+    <div className="flex h-full min-h-40 items-center justify-center gap-2 px-6 text-center text-sm text-muted-foreground">
+      {children}
+    </div>
+  )
 }
 
-function PanelIconButton({ label, pressed, onClick, children }: { label: string; pressed?: boolean; onClick: () => void; children: ReactNode }) {
+function PanelIconButton({
+  label,
+  pressed,
+  onClick,
+  children
+}: {
+  label: string
+  pressed?: boolean
+  onClick: () => void
+  children: ReactNode
+}) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>

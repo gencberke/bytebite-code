@@ -502,7 +502,7 @@ this plan are replaced by links.
 
 ## Implementation review
 
-- **State:** R1 and J01–J06 code/design review complete; no open product findings.
+- **State:** R1, J01–J06 and J08 code/design review complete; no open P1/P2 findings.
   J02 native inputs are scripted; physical pointer/select remains unverified.
   The board owns current checks; the R1 record below is historical.
 - **Code review:** Sol xhigh found R1-CR1 (follow-up option inheritance) and
@@ -521,13 +521,13 @@ this plan are replaced by links.
 ## Next step
 
 R0 complete at `bc31d07`; R1 at `141b480`; J03/J05 at `2d280fe`; J02 at `f98129f`;
-J04 at `d4cfa61`; J06 at `283c5d0`. J01 closes in `ui: Make provider launch and
-settings walkable`; R2 is 6/10. Advance J08 next, then J10, J07, J09. Completion
-owner: coordinating Codex session. Frozen J08/J10 nonvisual sources await its
-integration. The [board](../journeys.md) owns checks/captures and owner review.
-Six combined mock cases, final J01 and affected real main parity pass; new provider
-management is pending design under PC-06–PC-08. Existing fixtures remain intact.
-Physical-select/narrow/motion and real-provider gaps remain explicit.
+J04 at `d4cfa61`; J06 at `283c5d0`; J01 at `5f63748`. J08 closes in
+`ui: Make Git changes walkable`; R2 is 7/10. Advance J10 next, then J07 and J09.
+Completion owner: coordinating Codex session. Frozen J10/J07 nonvisual sources
+await its integration. The [board](../journeys.md) owns checks/captures and owner
+review. J08 native breadth and affected real main parity pass; new baseline,
+capture-failure and binary/loading feedback stay pending design. Existing fixtures
+remain intact. Physical-input/motion and real-provider/Git gaps remain explicit.
 
 E1/E2/E3/E5/E6 are held in isolated assembled checkouts. E3 passive probe cwd and
 descendant cleanup fixes pass worker combined checks and independent closure (11 scripted checks);

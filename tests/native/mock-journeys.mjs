@@ -993,6 +993,152 @@ async function runProviders({ service, binary, run }) {
   return app.result
 }
 
+async function runChanges({ service, binary, run }) {
+  const app = new CodexApp(service, binary, run, 'changes', 'ordinary')
+  await app.run(async () => {
+    const { browser } = app
+    const origin = await browser.getUrl()
+    await browser.$('[data-selection-pending="false"]').waitForExist()
+    const before = savedState(app)
+    const panel = () => browser.$('[data-slot="changes-panel"]')
+    const profile = async (value) => {
+      await tools(browser, true)
+      await chooseSelect(browser, 'Changes scenario', value)
+      await tools(browser, false)
+    }
+    const scope = async (label) => {
+      await panel().$('header button[aria-haspopup="menu"]').click()
+      await browser.keys('ArrowDown')
+      await browser.$(`[role="menuitemradio"]*=${label}`).waitForDisplayed()
+      await browser.$(`[role="menuitemradio"]*=${label}`).click()
+    }
+    try {
+      await browser.url(
+        new URL('/mock.html?scenario=m1&stage=launch&autoplay=0&checks=ready&motion=reduced', origin).href
+      )
+      await browser.$('[data-selection-pending="false"]').waitForExist()
+      await browser.setWindowSize(1280, 850)
+      const inner = await browser.execute(() => ({ width: innerWidth, height: innerHeight }))
+      await browser.setWindowSize(2560 - inner.width, 1700 - inner.height)
+      const saved = await browser.$('[data-session-row-id]').getAttribute('data-session-row-id')
+      await app.selectSession(saved)
+      await browser.$('button[aria-label="Show changes"]').click()
+      await panel().$('section[aria-label="src/workspace-7.ts"]').waitForDisplayed()
+      assert.equal((await panel().$$('section')).length, 7)
+      await capture(app, 'aggregate-baseline')
+      await scope('Turn 7')
+      assert.equal((await panel().$$('section')).length, 1)
+      assert.match(await panel().getText(), /workspace-7/)
+      assert.match(await panel().getText(), /From before Turn 7/)
+      await capture(app, 'one-turn')
+      await panel().$('button[aria-label="Collapse all"]').click()
+      assert.equal(await panel().$('section button').getAttribute('aria-expanded'), 'false')
+      await panel().$('button[aria-label="Expand all"]').click()
+      await panel().$('button[aria-label="Do not wrap lines"]').click()
+      await profile('large')
+      await panel().$('button=Load diff').waitForDisplayed()
+      await capture(app, 'large-unloaded')
+      await panel().$('button=Load diff').click()
+      await panel().$('[role="status"]*=Loading file diff').waitForDisplayed()
+      await capture(app, 'large-loading')
+      await advance(browser, '500ms')
+      assert.match(await panel().getText(), /snapshot.*true/)
+      assert.match(await panel().getText(), /entry-1198/)
+      assert.match(await panel().getText(), /previous-298/)
+      await capture(app, 'large-loaded')
+      await profile('binary')
+      assert.match(await panel().getText(), /Binary file changed/)
+      await capture(app, 'binary')
+      await profile('empty')
+      assert.match(await panel().getText(), /No changes to display/)
+      await capture(app, 'empty')
+      await profile('failure')
+      assert.match(await panel().getText(), /could not be captured/)
+      await browser.$('button[aria-label="Close changes"]').click()
+      await browser.$('button=Review changes').waitForDisplayed()
+      await capture(app, 'capture-failure-in-conversation')
+      await (await browser.$$('button=Review changes')).at(-1).click()
+      await panel().$('button=Retry').click()
+      assert.match(await panel().getText(), /Loading changes/)
+      await advance(browser, '500ms')
+      assert.equal((await panel().$$('section')).length, 1)
+      await capture(app, 'capture-retried')
+      await profile('ready')
+      await app.newSession()
+      await advance(browser, '500ms')
+      await app.send('Work without Git')
+      const active = (await app.identity()).session
+      await browser.$('button[aria-label="Stop the agent"]').click()
+      await advance(browser, '500ms')
+      await panel().$('button=Initialize Git').waitForDisplayed()
+      await capture(app, 'no-git')
+      await panel().$('button=Initialize Git').click()
+      assert.match(await panel().getText(), /Loading changes/)
+      await advance(browser, '500ms')
+      assert.match(await panel().getText(), /Tracking from before Turn 2/)
+      await scope('Turn 1')
+      assert.match(await panel().getText(), /before the available Git baseline/)
+      assert.equal(await panel().$('button=Retry').isExisting(), false)
+      await capture(app, 'earlier-turn-untracked')
+      await scope('All changes')
+      await app.send('Make tracked changes')
+      assert.match(await panel().getText(), /Loading changes/)
+      await advance(browser)
+      await browser.$('button=Run once').click()
+      await advance(browser)
+      await browser.$('[data-question-request] button[aria-label="Cancel request"]').click()
+      await advance(browser, '500ms')
+      await browser.$('[data-slot="turn-activity-line"]*=Finalizing changes').waitForDisplayed()
+      assert.match(await panel().getText(), /Loading changes/)
+      await capture(app, 'finalizing-capture')
+      await advance(browser)
+      await until(
+        async () =>
+          (await (await browser.$$('[data-turn-status]')).at(-1).getAttribute('data-turn-status')) === 'completed',
+        'latest tracked Turn completes'
+      )
+      assert.equal((await panel().$$('section')).length, 1)
+      assert.match(await panel().getText(), /workspace-2/)
+      await capture(app, 'tracked-after-initialize')
+      await app.selectSession(saved)
+      await app.selectSession(active)
+      assert.match(await panel().getText(), /Tracking from before Turn 2/)
+      await browser.setWindowSize(1040, 750)
+      await browser.$('button[aria-label="Hide sidebar"]').click()
+      await capture(app, 'narrow-sidebar-hidden')
+      assert.deepEqual(savedState(app), before)
+      assert.deepEqual(await app.records(), [])
+      app.result.assertions.push(
+        'J08: aggregate and Turn scope/counts, baseline attribution, collapse/wrap, empty/large/loading/binary/error/retry, failed checkpoint notice without losing conversation, no Git work and initialization from a new boundary, older Turn stays untracked, finalizing before capture, navigation retention; unchanged native store and zero provider traffic'
+      )
+      for (const [file, state] of [
+        ['changes-panel', 'allChanges'],
+        ['changes-panel', 'withoutGit'],
+        ['changes-boundary', 'initial'],
+        ['changes-boundary', 'initialized'],
+        ['changes-boundary', 'binary'],
+        ['changes-boundary', 'loadingFile'],
+        ['changes-boundary', 'captureFailed']
+      ]) {
+        await browser.url(
+          new URL(`/fixtures.html?file=components/changes-panel/${file}&state=${state}&bare=1&motion=reduced`, origin)
+            .href
+        )
+        await browser.$('[data-fixture-root]').waitForExist()
+        await capture(app, `fixture-${file}-${state}`)
+      }
+    } catch (error) {
+      await app.capture('changes-failure')
+      await writeFile(join(app.output, 'changes-failure-dom.html'), await browser.getPageSource())
+      throw error
+    } finally {
+      await browser.url(origin)
+      await browser.$('[data-engine-ready="true"]').waitForExist()
+    }
+  })
+  return app.result
+}
+
 export async function runMockJourneys({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
   const cases = {
@@ -1001,7 +1147,8 @@ export async function runMockJourneys({ service, binary, run, only }) {
     projects: runProjects,
     controls: runWorkControl,
     history: runHistory,
-    providers: runProviders
+    providers: runProviders,
+    changes: runChanges
   }
   assert.ok(!only || cases[only], `Unknown mock journey: ${only}`)
   const results = []
