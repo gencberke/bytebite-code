@@ -3309,6 +3309,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sphyrna-checkpoint"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "rustix",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "sphyrna-codex"
 version = "0.0.0"
 dependencies = [

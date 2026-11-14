@@ -1,0 +1,85 @@
+# Passive provider checks
+
+Status: draft; E3 is a provisional engine and host slice, not an accepted UI
+or complete provider-settings journey. D-39 requires automatic checks at
+startup and on relevant settings changes, with explanations and retry. Sources:
+[D-39](../decisions.md#d-39-m1-mock-coverage-and-owner-refinements), the
+[Codex spec](codex.md), [provider registry](provider-registry.md), and the J01
+research dossier, which compared T3 Code at
+`bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41` without running it.
+
+## Startup and results
+
+After the host opens the engine, it starts one passive check for every registered
+instance whose current adapter declares that setup is required. Other instances
+remain explicitly unchecked; no check is invented for an unsupported adapter.
+A prior explicit check or valid workspace configuration is not repeated by the
+startup trigger. A check has an instance ID, provider name, whether it is required,
+checking state, available version and catalog, and an error. The result is scoped
+to that instance and is transient; it is refreshed on the next application run.
+
+If no workspace has been selected, a check uses a fresh disposable directory,
+removes it after the provider runtime exits, and leaves the workspace draft empty.
+If the host crashes, runtime recovery can reap the process but does not yet track
+or remove that disposable check directory.
+Selecting a workspace rechecks against that workspace, where provider policy may
+differ. A provider check cannot make an invalid workspace valid. Startup waits for
+owned-runtime recovery before launching checks. A failed store or failed recovery
+is explained instead of silently starting unowned work.
+
+For the Codex passive path, the version probe and app-server use the same chosen
+or disposable directory. The probe runs in an owned runtime with a durable recovery
+record; cancellation, supersession, timeout and application shutdown reap its
+descendants before cleanup is acknowledged. Restart recovery uses the same record
+after a host crash. Version output remains bounded and a nonzero exit is failure.
+
+`RecheckProvider` is an instance-scoped retry and invalidation seam. It rejects
+unknown instances and adapters without a passive check; duplicate command IDs do
+not start another check. Checks for one instance do not change another's results.
+The latest check supersedes an older one; a late completion cannot replace newer
+state. Cancelled checks remain owned until their cleanup has finished, including
+during shutdown. Running Turns keep their bound provider and selection. If a
+Turn observes a different provider version while its instance's check is in
+flight, that older check cannot present its catalog as current.
+
+The direct and queued Codex admission paths also probe in the selected workspace
+using the owned runtime and durable recovery record. A failed first-send probe is
+refused; a failed queued probe leaves the head queued and pauses dispatch. After
+confirmed cleanup, a completed probe failure for an otherwise valid explicit
+follow-up is recorded as a failed Turn with its message preserved; it does not
+start or resume provider work. This includes a timed-out probe after cleanup.
+Cancellation, failed cleanup or recovery, storage failure and stale setup refuse
+the follow-up without a Turn. An untested version still needs the existing per-run,
+per-instance acknowledgement before accepting any Turn. An obsolete queued
+admission stays owned until cleanup completes, and shutdown waits for it. Timeout
+and crash use the same cleanup and recovery boundary as a passive check. When a
+fresh preflight or current Turn reports a changed version, the older catalog is no
+longer treated as ready and a retry is offered.
+This slice clears a failed or superseded catalog; retaining a visibly stale catalog
+is a provisional alternative, not an owner decision.
+
+## Safety boundary and limitations
+
+The Codex adapter's existing passive path checks the executable version, initializes
+its app-server, and reads account status, policy and model catalog. It does not send
+thread-start, turn-start, login, hook or MCP requests. Scripted process tests verify
+the messages sent and cleanup; they do not prove what an installed CLI does
+internally. There is no live provider call, installation, sign-in or global config
+change in this slice. Claude passive authentication and catalog discovery remain
+unverified and are not implemented here.
+
+The current provider registry is immutable during an engine run and E1 defines no
+provider-configuration setting. Consequently the host/startup and workspace triggers
+are connected, but automatic invalidation from a real provider-settings edit remains
+open. The future settings owner must invoke the instance-scoped invalidation after
+its durable change, without using a retry to reassign an existing instance ID.
+
+The registry also cannot detect a caller or external environment remapping the same
+ID to a different driver or account across restarts. Codex discovery can resolve a
+different executable and the account response is not retained as a durable identity.
+Do not expose instance reassignment or claim account-safe continuation until an
+identity scheme, legacy migration and recovery policy are decided. One alternative
+is a separately persisted driver and account identity with migration; another is a
+loader that guarantees immutable binding and blocks ambiguous existing Sessions.
+Both require owner and implementation review. A retry is a check of the existing
+binding, not permission to substitute another instance.

@@ -4,7 +4,7 @@ Updated: 2026-11-14. Completion owner: coordinating Codex session. The
 [active plan](plans/mock-first-app.md) owns scope/assignment; the
 [journey workflow](workflows/journey.md) owns method and evidence classes.
 
-Current boundary: **R3 complete: all ten depth dossiers integrated; R2 recorded at `1d5fbc7`**.
+Current boundary: **R4 complete: engine foundations integrated and verified; R5 starts with J01**.
 The walkable mock is ready for owner review; work continues toward R6. R7 requires owner
 acceptance and packaging authority. A stage below is filled only from observed
 evidence; historical real deliveries do not establish today's assembled pass.
@@ -52,14 +52,14 @@ make an unobserved provider capability available.
 
 ## Package and engine state
 
-| Slice                             | Owner                        | State / evidence                                                                                                                                                                                                                                                                                                                                   | Integration                         |
-| --------------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| E1 Settings storage               | research_provider (assembly) | Combined E1/E2/E5 worker checks passed; held for coordinator review                                                                                                                                                                                                                                                                                | Not connected; contract provisional |
-| E2 Provider registry/capabilities | research_provider (assembly) | Combined checks passed; identity/acknowledgement limits remain explicit                                                                                                                                                                                                                                                                            | Not connected                       |
-| E3 Automatic provider checks      | research_provider            | Worker combined checks passed including owned passive version-probe cleanup/cwd fixes; independent closure review passed (11 scripted cases). Owned admission probes now pass eight worker process scenarios; independent review closed with no P1/P2, two queued-preflight regressions passed and review closed. Actual settings/account identity remain gaps | Not connected                       |
-| E4 Git capture/diff               | engine_foundations           | All capture and follow-up review findings closed; 33 executed Git checks plus one conditional filesystem skip on final frozen snapshot, held for integration                                                                                                                                                                                       | Not connected                       |
-| E5 Queue/questions                | research_provider            | Combined E1/E2/E5 checks and generated contracts passed in isolated checkout                                                                                                                                                                                                                                                                       | Not connected                       |
-| E6 Claude protocol findings       | research_provider            | [Findings](reference/claude-protocol-findings.md): CLI 2.1.311, one Haiku 5.5 text stream observed; scripted peer passed worker checks, held for integration; live interactive fidelity remains unverified                                                                                                                                         | No adapter claimed                  |
+| Slice | Owner | State / evidence | Integration |
+| --- | --- | --- | --- |
+| E1 Settings storage | Coordinator | [R4 combined store/migration/rollback checks passed](#r4-engine-foundations) | Mechanism integrated; concrete settings UI remains R5 |
+| E2 Provider registry/capabilities | Coordinator | R4 registry, runtime ownership and process checks passed | Immutable registry integrated; CRUD/account identity remains R5 |
+| E3 Automatic provider checks | Coordinator | R4 passive checks, owned admission, native startup/history and continuation checks passed | Host startup connected; shared provider UI/settings remain R5 |
+| E4 Git capture/diff | Coordinator | R4 standalone real-Git checks: 33 executed, one filesystem-dependent early return | Library integrated; Turn settlement/Changes remain R5 |
+| E5 Queue/questions | Coordinator | R4 FIFO, restart/Stop, question and shutdown ownership checks passed | Engine integrated; real UI/provider capability mapping remains R5 |
+| E6 Claude protocol findings | Coordinator | [Findings](reference/claude-protocol-findings.md), one observed Haiku 5.5 text stream and nine scripted peer checks | Peer integrated; no actual Claude adapter or interactive fidelity claimed |
 
 Engine slices use isolated checkouts; one owner writes generated contracts and
 the coordinator resolves overlapping engine edits before integration. Research and coordinator mock work run in parallel. Only the coordinator
@@ -591,13 +591,112 @@ lifecycle into M1. Historical source observations retain their inspected identit
 `pnpm docs:check` and whitespace checks pass; no runtime or owner acceptance is
 inferred from this documentation integration.
 
+## R4 engine foundations
+
+The reviewed 52-file foundation patch is assembled in the root with mock contract
+compatibility and native schema-fixture updates. The frozen patch SHA-256 is
+`bd052428380943eec4161ef59e7cdd6423c5fd06c08a496b039bd966f710059b` against `6101f2b`;
+root integration follows R3 `bbdee78`. Independent assembly review found no open
+P1/P2 before combined native verification.
+
+- Root `pnpm test:engine` [passed](../artifacts/engine/2026-11-14T07-32-59.704Z/results.json),
+  including store migration/rollback, queue/questions, passive and admission
+  process checks, runtime ownership and shutdown. Staged cleanup passed.
+- `cargo test --locked -p sphyrna-checkpoint -p sphyrna-provider` passed: 33 Git
+  cases executed, one returned early on this case-insensitive filesystem, and
+  nine scripted Claude-peer cases. This is standalone Git and peer evidence.
+- All 147 app checks, UI types/native build, contracts check, workspace Clippy,
+  Rust formatting, lint, touched formatting, docs and whitespace passed.
+- On binary `eeb4fb595f853ee0c09e2e036f5a667cdac0c12ede61583000688f95c86bdd45`,
+  [history](../artifacts/native/2026-11-14T07-36-16.958Z/history/results.json),
+  [Codex](../artifacts/native/2026-11-14T07-42-19.016Z/codex/results.json),
+  [Project migrations](../artifacts/native/2026-11-14T07-42-47.803Z/projects/results.json)
+  and [Session foundation](../artifacts/native/2026-11-14T07-42-52.526Z/foundation/results.json)
+  passed. All stores/workspaces were disposable; staging cleanup passed.
+- Retained native failures: [H2](../artifacts/native/2026-11-14T07-33-58.162Z/history/results.json)
+  exposed the old zero-startup-traffic assumption; D-39 now requires a separately
+  asserted passive startup exchange before exact no-history-traffic fences.
+  [N1 completed](../artifacts/native/2026-11-14T07-37-05.314Z/foundation/results.json)
+  needed the new null question default; [N1 pending](../artifacts/native/2026-11-14T07-38-27.347Z/foundation/results.json)
+  needed the restarted queue's explicit paused state. Legacy fixtures are unchanged.
+- Independent root review R4-INT1 caught a late-traffic interval hidden by a
+  baseline reset; exact equality through Quit now protects it. R4-INT2 caught
+  equivalent stale Project relaunch expectations; the same explicit startup
+  fence is applied. Changed final harness assertions require affected reruns;
+  physical PJ1/PJ2/PJ5 and live LT1 remain unverified on this tree. Strengthened
+  exact-through-Quit fences passed for [H2](../artifacts/native/2026-11-14T07-48-37.075Z/history/results.json),
+  [H3 pending](../artifacts/native/2026-11-14T07-48-43.738Z/history/results.json) and
+  [H3 submitted](../artifacts/native/2026-11-14T07-48-50.462Z/history/results.json).
+- [Continuation T1–T3 passed, T4 failed](../artifacts/native/2026-11-14T07-39-14.275Z/continuation/results.json):
+  the new generic probe-error refusal dropped the accepted failed-follow-up
+  behavior. The existing T4 assertion and requirement are retained; a bounded
+  engine correction and closure are recorded below.
+- Independent continuation [T5](../artifacts/native/2026-11-14T07-43-53.184Z/continuation/results.json),
+  [T6](../artifacts/native/2026-11-14T07-44-00.563Z/continuation/results.json),
+  [T8](../artifacts/native/2026-11-14T07-45-15.251Z/continuation/results.json) and
+  [T7](../artifacts/native/2026-11-14T07-46-41.149Z/continuation/results.json) passed
+  on the same binary. T7's [first run](../artifacts/native/2026-11-14T07-44-04.336Z/continuation/results.json)
+  retained a stale warning element across startup/recheck remount; the saved
+  screenshot and DOM show the warning. Fresh visible-state polling fixes that
+  harness race. Restart now discovers the untested version before sending, so
+  the case proves blocked UI/refused command, no work replay and a fresh explicit
+  acknowledgement. T1 still proves draft retention after a later version change.
+
+The T4 correction patch is `7d3c1bf90f882645dfc8baf24aa6c1d263e0eff6436dad4cb11895c70d0dfa0e`;
+root follow-up checks passed 5/5 and owned-admission checks passed 10/10. Independent
+R4-INT3 review closed on unchanged [native T4](../artifacts/native/2026-11-14T07-55-04.055Z/continuation/results.json),
+binary `3e4ff28fdba6d270b04a3813d779910e6579b80fcc922e3b64b1aec63fe44bfc`.
+The fifth Turn retains the failed follow-up message without any provider attempt.
+Adjacent [T1](../artifacts/native/2026-11-14T07-55-09.728Z/continuation/results.json)
+and final [T7](../artifacts/native/2026-11-14T07-55-13.363Z/continuation/results.json)
+passed on the same binary with staging cleanup.
+A worker staged run at `2026-11-14T07-50-07.063Z` failed once immediately reopening
+its disposable store; a later full staged pass does not explain that failure.
+Root and independent review found R4-INT4: an untracked queued dispatch task can
+retain the store after shutdown returns, even for an empty queue. The exact earlier
+failure attribution remains unknown. A deterministic barrier reproduces this
+source race. Patch `6809efe9773e49d86ef6bcf32885ea18042a02e6f13edfffbce4c44db8d9cb55`
+registers and awaits queue kicks under the state lock. The barrier test fails
+before and passes after, including concurrent shutdown callers; independent
+review closed INT4. [Red/green evidence](../artifacts/engine/r4-integration-review/REPORT.md)
+preserves the earlier unattributed failure separately.
+
+Final root [engine run](../artifacts/engine/2026-11-14T07-59-04.310Z/results.json)
+passed with staging cleanup. Final INT4 [native T4](../artifacts/native/2026-11-14T07-59-58.037Z/continuation/results.json)
+also passed. R4-INT5 was found by the first aggregate mock attempt: the new host
+startup check ran before navigation to mock.html, violating zero provider traffic
+in the disposable acceptance host. [Failed pilot](../artifacts/native/2026-11-14T08-00-18.105Z/mock/pilot/result.json)
+is retained. Acceptance-only explicit mock mode now suppresses host startup checks;
+ordinary builds always run them, and every real test explicitly selects real mode.
+The zero-traffic assertion is unchanged and store comparisons now include settings.
+Independent source review closed INT5.
+
+On final binary `de7c67930ccc3edcb0a78ea0fbf720d129221811dc0025ead29b9f5263a37be6`,
+[all ten mock cases](../artifacts/native/2026-11-14T08-04-22.083Z/mock/results.json),
+[real restart N2](../artifacts/native/2026-11-14T08-06-25.346Z/foundation/results.json)
+and [real main](../artifacts/native/2026-11-14T08-06-30.607Z/ui-parity/results.json)
+passed sequentially with owned-process and staging cleanup. Mock stores stayed
+unchanged with no provider traffic; N2 proves real startup checks remain enabled.
+The coordinator inspected final dark launch and light expanded conversation
+captures against `2026-11-14T07-23-05.211Z`, and the final mock launch. Anatomy,
+spacing and tokens are preserved; real launch now has the automatically loaded
+model catalog. Timestamp, elapsed time and generated Project color differences
+are data, not fixture changes. No new fixture approval or exhaustive visual pass
+is inferred. R4-INT1–INT5 are closed; real connected journey closure remains R5.
+
+Concrete provider CRUD/account identity, real-source provider/settings mapping,
+queue/question UI, Git Turn settlement/Changes and an actual Claude adapter remain
+R5 work. Nothing here approves a spec/fixture, proves installed Claude interactive
+fidelity, or advances J09 beyond C3 breadth.
+
 ## Current work and next boundary
 
-R1 is complete at `141b480`; J03/J05 at `2d280fe`; J02 at `f98129f`; J04 at
-`d4cfa61`; J06 at `283c5d0`; J01 at `5f63748`; J08 at `3c35c53`; J10 at
-`86e2567`; J07 at `6101f2b`; J09 at `adc250b`. R2's assembled run passed and R3 depth research is integrated. Next integrate
-the reviewed engine assembly for R4.
-The engine assembly is frozen in its isolated checkout; independent follow-up
-review closed its queued admission changes with no open P1/P2. The coordinator is
-now sole generated-contract writer. Native runs and combined commits have one
-coordinator owner. C3 still limits J09 to breadth; no owner acceptance is claimed.
+R0–R4 are complete. R2 is recorded at `1d5fbc7`, R3 at `bbdee78`;
+individual breadth identities remain above. Start R5 with the default Codex
+provider's automatic check/catalog/capability state in the shared UI, preserving
+existing continuation behavior. Then extend real provider instance management
+and proceed in the plan's dependency order. All ten depth dossiers are available.
+The coordinator alone writes generated contracts, runs native acceptance and
+commits the assembled tree. Engine workers use bounded isolated checkouts;
+completed R4 writers are released. C3 still limits J09 to breadth, all new specs
+remain draft, and owner acceptance is pending.

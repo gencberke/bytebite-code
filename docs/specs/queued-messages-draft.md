@@ -1,0 +1,44 @@
+# Queued messages — draft
+
+Status: draft implementation seam for M1 mock coverage. D-39 establishes FIFO
+advancement after normal completion and retention with pause after Stop, failure,
+or application restart. Queued model selections are retained; editing and
+reordering are outside M1. The precise controls, copy, and other choices below
+are provisional and still need owner and design acceptance.
+
+Sources: [D-39](../decisions.md#d-39-m1-mock-coverage-and-owner-refinements)
+and the J04 work-control research. The comparison read T3 Code at
+`bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`; it did not run the reference app.
+
+A Session owns an ordered durable queue independently of selection. Enqueue
+captures text, provider/model/effort, and the current Turn's runtime mode.
+Removing an entry succeeds only before dispatch. Direct sends cannot pass
+older queued entries. Each accepted command is deduplicated by command ID.
+
+The provisional queue offers explicit Pause and Resume. Enqueueing never clears
+a pause. A Stop accepted while a Turn is working, or after its terminal event
+while that Turn is still the latest and entries remain queued, pauses the queue
+even if completion wins the terminal race. Resume during Stopping is refused; after cleanup, Resume may
+start the first entry. Normal completion advances only after the provider process
+has returned and been reaped. A selected different Session does not change this.
+
+Queue dispatch atomically removes the head and creates its Turn and user message
+before starting the provider. A crash after this transaction is represented as
+an interrupted Turn, not replayed automatically; remaining entries are paused.
+The queue is also paused, without removing its head, when dispatch cannot verify
+the Session's original provider instance, continuation identity, workspace
+availability, or the version gate. If another
+Turn owns the workspace, retry requires Resume. No silent cross-provider
+conversation fallback is permitted. Queue deletion versus dispatch has one
+winner; deleting an already dispatched entry is rejected.
+
+Shutdown fences new queue kicks and waits for scheduled kicks to release their
+engine and store ownership, including kicks that find no queued entry. Concurrent
+shutdown callers each wait for this boundary. A cancelled legacy version callback
+that owns no store or process resources may finish independently.
+
+The current slice persists the queue in the Session summary payload, using a
+default for older saved histories. This is an implementation choice to revisit
+when paged history and multiple provider instances are integrated. The scripted
+peer proves the engine's ordering and recovery paths; real-provider continuation,
+the assembled desktop controls, and owner-approved presentation are unverified.

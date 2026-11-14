@@ -4,7 +4,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { CodexApp, until, alive, jsonLines } from './codex-app.mjs'
-import { inspect } from './durable-history.mjs'
+import { inspect, passiveStartup } from './durable-history.mjs'
 
 async function dispatch(app, command) {
   // The embedded driver treats a top-level `error` field as its own transport error.
@@ -144,13 +144,17 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       await app.close()
       app.executable = app.scriptedExecutable
       const workingBefore = await app.records()
-      const journalBefore = await journal(app)
       const probesBeforeWorking = await jsonLines(join(app.control, 'version-probes.jsonl'))
       await app.open()
+      const checked = await passiveStartup(app, workingBefore)
+      const journalBefore = await journal(app)
+      const checkedProbes = await jsonLines(join(app.control, 'version-probes.jsonl'))
+      assert.deepEqual(checkedProbes.slice(0, probesBeforeWorking.length), probesBeforeWorking)
+      assert.equal(checkedProbes.length, probesBeforeWorking.length + 1, 'one startup version probe')
       await app.selectSession(original.id)
-      assert.deepEqual(await app.records(), workingBefore)
+      assert.deepEqual(await app.records(), checked)
       assert.deepEqual(await journal(app), journalBefore)
-      assert.deepEqual(await jsonLines(join(app.control, 'version-probes.jsonl')), probesBeforeWorking)
+      assert.deepEqual(await jsonLines(join(app.control, 'version-probes.jsonl')), checkedProbes)
       await follow(app, 'Continue after relaunch', 2)
       await until(async () => inspect(app).history.sessions[0].requests.length === 2, 'fresh follow-up approval')
       assert.equal((await journal(app)).filter((r) => r.stage === 'answer').length, 1)
@@ -163,19 +167,20 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       assert.equal(log.filter((r) => r.stage === 'turn-started').length, 2)
       assert.equal(log.filter((r) => r.stage === 'answer').length, 2)
       app.result.assertions.push(
-        'History opens without provider contact and an explicit follow-up resumes the original conversation'
+        'Startup checks passively; history selection makes no additional provider contact and an explicit follow-up resumes the original conversation'
       )
     })
     await scenario(
       'T3',
       'ordinary',
       async (app) => {
+        const checked = await passiveStartup(app, [])
         const old = inspect(app).history.sessions[0]
         await app.selectSession(old.id)
         const message = app.browser.$('textarea[aria-label="Message"]')
         assert.equal(await message.getProperty('readOnly'), true)
         assert.match(await message.getAttribute('placeholder'), /cannot|continue|new session/i)
-        assert.equal((await app.records()).length, 0)
+        assert.deepEqual(await app.records(), checked)
         assert.equal(
           (
             await dispatch(app, {
@@ -187,6 +192,7 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
           ).accepted,
           false
         )
+        assert.deepEqual(await app.records(), checked, 'read-only Session refusal starts no provider work')
         await app.newSession()
         await app.setup()
         await app.gate('start-failure')
@@ -382,8 +388,14 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       await app.connectionDetails()
       await app.browser.$('input[aria-label="Workspace path"]').setValue(app.workspace)
       await app.checkCodex()
+      await until(
+        async () =>
+          (await app.browser.$('[data-slot="version-warning"]').isDisplayed()) &&
+          (await app.browser.$('[data-slot="provider-setup"] label + button').isEnabled()),
+        'current workspace check shows the untested version',
+        45000
+      )
       const warning = app.browser.$('[data-slot="version-warning"]')
-      await warning.waitForDisplayed({ timeout: 45000 })
       assert.match(await warning.getText(), /0\.166\.0/)
       let message = app.browser.$('textarea[aria-label="Message"]')
       const initialDraft = 'Untested version acknowledged'
@@ -413,30 +425,24 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       await lastState(app, 'failed')
       assert.match(inspect(app).history.sessions[0].turns[1].error, /handshake|initialize/i)
       await rm(join(app.control, 'handshake-failure'))
-      await app.close()
-      await app.open()
-      await app.selectSession()
-      assert.equal(await app.browser.$('[data-slot="version-warning"]').isExisting(), false)
-      message = app.browser.$('textarea[aria-label="Message"]')
-      const draft = 'Detect the version again'
       const beforeHistory = inspect(app).history.sessions[0]
+      await app.close()
+      const beforeRestart = await app.records()
+      await app.open()
+      await passiveStartup(app, beforeRestart)
+      await app.selectSession()
+      assert.ok(await app.browser.$('[data-slot="version-warning"]').isDisplayed())
+      message = app.browser.$('textarea[aria-label="Message"]')
+      assert.equal(await message.getProperty('readOnly'), true)
+      assert.equal(await app.browser.$('button[aria-label="Send"]').isEnabled(), false)
+      const draft = 'Detect the version again'
       const beforeTurns = beforeHistory.turns.length
       const beforeJournal = await journal(app)
       const beforeWork = (await app.records()).filter(
         (r) => r.direction === 'out' && ['thread/start', 'thread/resume', 'turn/start'].includes(r.message.method)
       )
-      await message.setValue(draft)
-      await app.browser.$('button[aria-label="Send"]').click()
-      await app.browser.$('[data-slot="version-warning"]').waitForDisplayed()
       assert.deepEqual(inspect(app).history.sessions[0], beforeHistory)
-      assert.equal(await message.getValue(), draft)
-      assert.deepEqual(await journal(app), beforeJournal)
-      assert.deepEqual(
-        (await app.records()).filter(
-          (r) => r.direction === 'out' && ['thread/start', 'thread/resume', 'turn/start'].includes(r.message.method)
-        ),
-        beforeWork
-      )
+      assert.equal(await message.getValue(), '')
       const refusal = await dispatch(app, {
         kind: 'sendMessage',
         commandId: 'T7-refused-send',
@@ -447,7 +453,16 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       assert.equal(refusal.turnId, null)
       assert.equal(refusal.error, 'Acknowledge the untested provider version before starting work')
       assert.deepEqual(inspect(app).history.sessions[0], beforeHistory)
+      assert.deepEqual(await journal(app), beforeJournal)
+      assert.deepEqual(
+        (await app.records()).filter(
+          (r) => r.direction === 'out' && ['thread/start', 'thread/resume', 'turn/start'].includes(r.message.method)
+        ),
+        beforeWork
+      )
       await app.browser.$('button=Use this version for this app run').click()
+      await until(async () => !(await message.getProperty('readOnly')), 'acknowledged composer permits drafting')
+      await message.setValue(draft)
       await until(
         async () => await app.browser.$('button[aria-label="Send"]').isEnabled(),
         'acknowledged retry enabled'
@@ -494,8 +509,9 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       await app.close()
       const before = await app.records()
       await app.open()
+      const checked = await passiveStartup(app, before)
       await app.selectSession(first.id)
-      assert.deepEqual(await app.records(), before)
+      assert.deepEqual(await app.records(), checked)
       await follow(
         app,
         'Create continuation-second.txt containing exactly SECOND-LT1 followed by a newline. Use this disposable workspace only. No subagents. Briefly report when done.',

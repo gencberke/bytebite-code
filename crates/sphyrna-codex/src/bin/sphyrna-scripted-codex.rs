@@ -104,7 +104,7 @@ async fn main() {
     } else {
         json!(7)
     };
-    journal(&dir, "spawned", json!({}));
+    journal(&dir, "spawned", json!({"cwd": workspace}));
     loop {
         tokio::select! {
             line=lines.next_line()=>{
@@ -117,7 +117,7 @@ async fn main() {
                     },
                     Some("initialized")=>{},
                     Some("account/read")=>send(json!({"id":id,"result":{"account":if scenario=="setup" && !dir.join("auth-ready").exists(){Value::Null}else{json!({"type":"chatgpt","email":"fixture@example.invalid","planType":"plus"})},"requiresOpenaiAuth":true}})).await,
-                    Some("config/read") if scenario=="setup-hold"=>journal(&dir,"setup-held",json!({})),
+                    Some("config/read") if scenario=="setup-hold" && !dir.join("setup-ready").exists()=>journal(&dir,"setup-held",json!({})),
                     // Setup exercises frames larger than the native transport buffer, as
                     // real installed configuration and model catalogs routinely are.
                     Some("config/read")=>send(json!({"id":id,"result":{"config":{"approval_policy":"on-request","approvals_reviewer":"user","sandbox_mode":"workspace-write"},"origins":{},"fixturePadding":if scenario=="setup"{"x".repeat(128*1024)}else{String::new()}}})).await,

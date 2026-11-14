@@ -9,6 +9,23 @@ pub struct ModelSelection {
     pub effort: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageQueue {
+    pub entries: Vec<QueuedMessage>,
+    pub paused: bool,
+    pub pause_reason: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct QueuedMessage {
+    pub id: String,
+    pub text: String,
+    pub model_selection: ModelSelection,
+    pub runtime_mode: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum TurnStatus {
@@ -72,6 +89,8 @@ pub struct Item {
 #[serde(rename_all = "camelCase")]
 pub struct Session {
     #[serde(default)]
+    pub queue: MessageQueue,
+    #[serde(default)]
     pub project_id: Option<String>,
     #[serde(default)]
     pub pinned: bool,
@@ -98,6 +117,8 @@ pub struct Session {
 #[serde(rename_all = "camelCase")]
 pub struct SessionSummary {
     #[serde(default)]
+    pub queue: MessageQueue,
+    #[serde(default)]
     pub project_id: Option<String>,
     #[serde(default)]
     pub pinned: bool,
@@ -122,6 +143,7 @@ impl Session {
     pub fn summary(&self) -> SessionSummary {
         let turn = self.turns.last().expect("Session has a Turn");
         SessionSummary {
+            queue: self.queue.clone(),
             project_id: self.project_id.clone(),
             pinned: self.pinned,
             unread: self.unread,
@@ -171,9 +193,27 @@ pub struct StorageState {
     pub error: Option<String>,
 }
 
+/// A stored value has no product meaning until its key is defined by a domain.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Setting {
+    pub key: String,
+    #[ts(type = "unknown")]
+    pub value: serde_json::Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsSnapshot {
+    pub sequence: u32,
+    pub settings: Vec<Setting>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    #[serde(default)]
+    pub provider_checks: Vec<ProviderCheck>,
     pub projects: Vec<Project>,
     pub runtime_recovery_error: Option<String>,
     pub storage: Option<StorageState>,
@@ -197,6 +237,15 @@ pub struct EngineEvent {
     rename_all_fields = "camelCase"
 )]
 pub enum EntityUpdate {
+    ProviderCheckChanged {
+        check: ProviderCheck,
+    },
+    SettingChanged {
+        setting: Setting,
+    },
+    SettingRemoved {
+        key: String,
+    },
     ProjectChanged {
         project: Project,
     },
@@ -261,6 +310,18 @@ pub enum ConnectionEvent {
     rename_all_fields = "camelCase"
 )]
 pub enum Command {
+    RecheckProvider {
+        command_id: String,
+        provider_instance: String,
+    },
+    SaveSetting {
+        command_id: String,
+        setting: Setting,
+    },
+    ClearSetting {
+        command_id: String,
+        key: String,
+    },
     Configure {
         command_id: String,
         workspace: String,
@@ -325,6 +386,31 @@ pub enum Command {
         request_id: String,
         option_id: String,
     },
+    AnswerQuestion {
+        command_id: String,
+        session_id: String,
+        request_id: String,
+        answers: Vec<QuestionAnswer>,
+    },
+    QueueMessage {
+        command_id: String,
+        session_id: String,
+        text: String,
+        model_selection: ModelSelection,
+    },
+    RemoveQueuedMessage {
+        command_id: String,
+        session_id: String,
+        message_id: String,
+    },
+    PauseQueue {
+        command_id: String,
+        session_id: String,
+    },
+    ResumeQueue {
+        command_id: String,
+        session_id: String,
+    },
     SendMessage {
         command_id: String,
         session_id: String,
@@ -349,7 +435,10 @@ pub enum Command {
 impl Command {
     pub fn id(&self) -> &str {
         match self {
-            Self::Configure { command_id, .. }
+            Self::RecheckProvider { command_id, .. }
+            | Self::SaveSetting { command_id, .. }
+            | Self::ClearSetting { command_id, .. }
+            | Self::Configure { command_id, .. }
             | Self::AddProject { command_id, .. }
             | Self::RenameProject { command_id, .. }
             | Self::PinProject { command_id, .. }
@@ -362,6 +451,11 @@ impl Command {
             | Self::PromoteFolder { command_id, .. }
             | Self::SelectSession { command_id, .. }
             | Self::AnswerRequest { command_id, .. }
+            | Self::AnswerQuestion { command_id, .. }
+            | Self::QueueMessage { command_id, .. }
+            | Self::RemoveQueuedMessage { command_id, .. }
+            | Self::PauseQueue { command_id, .. }
+            | Self::ResumeQueue { command_id, .. }
             | Self::SendMessage { command_id, .. }
             | Self::AcknowledgeVersion { command_id, .. }
             | Self::StartSession { command_id, .. }
@@ -392,6 +486,20 @@ pub struct ModelInfo {
     pub is_default: bool,
 }
 
+/// Operations implemented through the adapter, independent of CLI protocol claims.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderCapabilities {
+    pub continuation: bool,
+    pub interrupt: bool,
+    pub approvals: bool,
+    pub steering: bool,
+    pub questions: bool,
+    pub rollback: bool,
+    pub fork: bool,
+    pub attachments: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderAvailability {
@@ -399,6 +507,17 @@ pub struct ProviderAvailability {
     pub version: String,
     pub tested: bool,
     pub models: Vec<ModelInfo>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderCheck {
+    pub provider_instance: String,
+    pub provider: String,
+    pub check_required: bool,
+    pub checking: bool,
+    pub availability: Option<ProviderAvailability>,
+    pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -454,6 +573,45 @@ pub struct ApprovalOption {
     pub detail: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionOption {
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub description: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Question {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub header: Option<String>,
+    pub prompt: String,
+    pub options: Vec<QuestionOption>,
+    pub multi_select: bool,
+    pub allow_free_text: bool,
+    pub optional: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionAnswer {
+    pub question_id: String,
+    pub option_ids: Vec<String>,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionRequest {
+    pub questions: Vec<Question>,
+    pub answers: Option<Vec<QuestionAnswer>>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum RequestStatus {
@@ -466,6 +624,8 @@ pub enum RequestStatus {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalRequest {
+    #[serde(default)]
+    pub question: Option<QuestionRequest>,
     pub id: String,
     pub turn_id: String,
     pub provider_reference: String,
@@ -487,16 +647,26 @@ pub fn typescript() -> String {
     let config = ts_rs::Config::default();
     let declarations = [
         StorageState::decl(&config),
+        Setting::decl(&config),
+        SettingsSnapshot::decl(&config),
+        ProviderCapabilities::decl(&config),
         ModelInfo::decl(&config),
         ProviderAvailability::decl(&config),
+        ProviderCheck::decl(&config),
         SetupState::decl(&config),
         FileChange::decl(&config),
         WorkStatus::decl(&config),
         WorkItem::decl(&config),
         ApprovalOption::decl(&config),
+        QuestionOption::decl(&config),
+        Question::decl(&config),
+        QuestionAnswer::decl(&config),
+        QuestionRequest::decl(&config),
         RequestStatus::decl(&config),
         ApprovalRequest::decl(&config),
         ModelSelection::decl(&config),
+        MessageQueue::decl(&config),
+        QueuedMessage::decl(&config),
         TurnStatus::decl(&config),
         Turn::decl(&config),
         ItemKind::decl(&config),

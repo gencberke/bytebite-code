@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { CodexApp, until, jsonLines } from './codex-app.mjs'
-import { inspect, crash } from './durable-history.mjs'
+import { inspect, crash, passiveStartup } from './durable-history.mjs'
 
 const dbPath = (app) => join(app.dataDir, 'history.sqlite3')
 async function fixture(app, kind, conflict = false) {
@@ -89,9 +89,10 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
           )
           return
         }
+        const checked = await passiveStartup(app, [])
         const old = app.old.projection.sessions[0]
         const migrated = await save(app, 'migrated')
-        assert.equal(migrated.schema, 4)
+        assert.equal(migrated.schema, 6)
         // Mounting the screen now records its explicit new-draft selection.
         const oldReceiptIds = new Set(app.old.receipts.map((row) => row.command_id))
         assert.deepEqual(
@@ -109,6 +110,11 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
           error: null
         })
         const actual = migrated.history.sessions[0]
+        assert.deepEqual(actual.queue, {
+          entries: [],
+          paused: kind === 'pending',
+          pauseReason: kind === 'pending' ? 'Application restarted or closed' : null
+        })
         assert.equal(actual.id, old.id)
         assert.equal(actual.turns[0].id, old.turns[0].id)
         if (kind === 'completed') {
@@ -124,7 +130,10 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
             actual.turns,
             old.turns.map((turn, position) => ({ ...turn, position }))
           )
-          assert.deepEqual(actual.requests, old.requests)
+          assert.deepEqual(
+            actual.requests,
+            old.requests.map((request) => ({ ...request, question: null }))
+          )
           await checkDetail(app, actual)
           assert.equal(await app.state(), 'completed')
           assert.ok(await app.browser.$('[data-slot="request-receipt"]').isDisplayed())
@@ -148,10 +157,10 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
           await app.terminal('interrupted')
           assert.equal(await app.browser.$('[aria-label="Approval request"]').isExisting(), false)
         }
-        assert.equal((await app.records()).length, 0)
+        assert.deepEqual(await app.records(), checked)
         await app.capture('migrated-visible')
         app.result.assertions.push(
-          'Genuine v1 projection and receipts migrate; visible history and recovery match the source without provider traffic'
+          'Genuine v1 projection and receipts migrate with empty queue and non-question defaults; after passive startup, history reads create no provider traffic'
         )
       },
       async (app) => {
@@ -178,11 +187,12 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
       await app.close()
       const traffic = await app.records()
       await app.open()
+      const checked = await passiveStartup(app, traffic)
       assert.equal(await app.browser.$('[data-turn-status]').isExisting(), false)
       assert.equal((await app.browser.$$('[data-session-row-id]')).length, 2)
       for (const value of before) await checkDetail(app, value)
       assert.deepEqual((await save(app, 'after-relaunch')).history.sessions, before)
-      assert.deepEqual(await app.records(), traffic)
+      assert.deepEqual(await app.records(), checked)
       app.result.assertions.push(
         'A new Session works beside migrated history; both remain separately readable after relaunch'
       )
@@ -287,8 +297,9 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
       await app.approval()
       const before = await save(app, 'before-crash')
       await crash(app)
-      const records = await app.records()
+      let records = await app.records()
       await app.open()
+      records = await passiveStartup(app, records)
       const recovered = await save(app, 'recovered')
       assert.deepEqual(
         recovered.history.sessions.find((s) => s.id === completed.id),
@@ -305,7 +316,9 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
       await app.terminal('interrupted')
       await checkDetail(app, completed)
       await app.close()
+      assert.deepEqual(await app.records(), records, 'recovered Session reads remain passive through Quit')
       await app.open()
+      records = await passiveStartup(app, records)
       // Viewing the recovered Session explicitly clears its new unread state.
       assert.deepEqual(
         (await save(app, 'second-relaunch')).history.sessions,

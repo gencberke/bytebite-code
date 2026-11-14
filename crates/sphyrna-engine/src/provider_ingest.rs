@@ -18,8 +18,21 @@ impl Engine {
         if let ProviderEvent::VersionDetected { version, tested } = &event {
             // A Turn's provider was bound at acceptance. A later draft inspection
             // belongs to a newer generation and must not be overwritten by it.
+            let observed = state
+                .runtimes
+                .get(session_id)
+                .filter(|runtime| runtime.turn_id == turn_id)
+                .map(|runtime| (runtime.provider_instance.clone(), runtime.check_generation));
+            if let Some((instance, generation)) = observed
+                && let Some(update) =
+                    provider_checks::note_version(&mut state, &instance, generation, version)
+            {
+                self.publish(&mut state, update);
+            }
             let current = state.runtimes.get(session_id).is_some_and(|runtime| {
-                runtime.turn_id == turn_id && runtime.setup_generation == state.setup_generation
+                runtime.turn_id == turn_id
+                    && runtime.setup_generation == state.setup_generation
+                    && runtime.provider_instance == self.0.providers.primary_id()
             });
             if current && let Some(mut setup) = state.setup.clone() {
                 if setup
@@ -29,11 +42,11 @@ impl Engine {
                 {
                     setup.availability = None;
                     setup.selection = None;
+                    setup.error = Some("Provider version changed; recheck is required".into());
                 }
                 setup.untested_version = (!tested).then(|| version.clone());
                 setup.acknowledged_version = state
-                    .acknowledged_versions
-                    .contains(version)
+                    .version_acknowledged(self.0.providers.primary_id(), version)
                     .then(|| version.clone());
                 self.publish(
                     &mut state,
@@ -182,6 +195,7 @@ impl Engine {
                 let item_id =
                     existing_item(session, turn_id, Some(&item_reference)).map(|i| i.id.clone());
                 let request = ApprovalRequest {
+                    question: None,
                     id: id(),
                     turn_id: turn_id.into(),
                     provider_reference: reference,
@@ -207,6 +221,64 @@ impl Engine {
                     summary.unread = true;
                 }
             }
+            ProviderEvent::Question {
+                reference,
+                title,
+                questions,
+            } => {
+                if turn.status != TurnStatus::Working
+                    || session
+                        .request_references
+                        .contains_key(&(turn_id.into(), reference.clone()))
+                {
+                    return;
+                }
+                if reference.is_empty() || !question::valid_questions(&questions) {
+                    if let Some(runtime) = state.runtimes.get(session_id) {
+                        let _ = runtime.controls.send(ProviderControl::Shutdown);
+                    }
+                    drop(state);
+                    self.ingest(
+                        session_id,
+                        turn_id,
+                        ProviderEvent::Terminal {
+                            outcome: Outcome::Failed {
+                                message: "Provider sent an invalid question Request".into(),
+                            },
+                        },
+                    );
+                    return;
+                }
+                let request = ApprovalRequest {
+                    id: id(),
+                    turn_id: turn_id.into(),
+                    provider_reference: reference,
+                    item_id: None,
+                    title,
+                    subject: String::new(),
+                    is_command: false,
+                    reason: String::new(),
+                    scope: String::new(),
+                    details: String::new(),
+                    options: vec![],
+                    status: RequestStatus::Pending,
+                    selected_option: None,
+                    response_submitted: false,
+                    uncertain: false,
+                    question: Some(QuestionRequest {
+                        questions,
+                        answers: None,
+                    }),
+                };
+                changes.push(EntityUpdate::RequestChanged {
+                    session_id: session_id.into(),
+                    request,
+                });
+                summary.pending_requests += 1;
+                if state.selected_session.as_deref() != Some(session_id) {
+                    summary.unread = true;
+                }
+            }
             ProviderEvent::ResponseSubmitted { reference }
             | ProviderEvent::RequestResolved { reference } => {
                 let Some(index) = session.request_references.get(&(turn_id.into(), reference))
@@ -215,6 +287,15 @@ impl Engine {
                 };
                 let mut request = session.detail.requests[*index].clone();
                 if request.status != RequestStatus::Pending {
+                    return;
+                }
+                if !resolved
+                    && request.selected_option.is_none()
+                    && request
+                        .question
+                        .as_ref()
+                        .is_none_or(|q| q.answers.is_none())
+                {
                     return;
                 }
                 if resolved {
@@ -248,6 +329,11 @@ impl Engine {
                     }
                 };
                 turn.settled_at_ms = Some(now());
+                if turn.status != TurnStatus::Completed {
+                    summary.queue.paused = true;
+                    summary.queue.pause_reason =
+                        Some("The previous Turn did not complete normally".into());
+                }
                 summary.latest_turn_status = turn.status;
                 if state.selected_session.as_deref() != Some(session_id) {
                     summary.unread = true;

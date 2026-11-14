@@ -406,6 +406,7 @@ export class MockWorld {
   }
   snapshot(): Snapshot {
     return {
+      providerChecks: [],
       sequence: this.sequence,
       projects: [...this.projects.values()],
       sessions: [...this.sessions.values()].map((s) => this.summary(s)),
@@ -493,6 +494,7 @@ export class MockWorld {
     const instance = this.providers?.read().instances.find((entry) => entry.id === providerInstance)
     if (this.providers && !instance) throw new Error('Selected provider instance is missing.')
     const session: Session = {
+      queue: { entries: [], paused: false, pauseReason: null },
       id: this.id(),
       title: text.trim() ? text.slice(0, 64) : 'New Session',
       workspace,
@@ -651,6 +653,7 @@ export class MockWorld {
     const session = this.sessions.get(id)!
     const sample = describedCommandApproval
     const request: ApprovalRequest = {
+      question: null,
       id: this.id(),
       turnId,
       providerReference: this.id(),

@@ -1,5 +1,5 @@
 use crate::{
-    Provider, ProviderControl, StartRequest,
+    Provider, ProviderControl, ProviderDescriptor, StartRequest,
     protocol::{PeerCommand, ProviderEvent},
 };
 use async_trait::async_trait;
@@ -71,6 +71,20 @@ impl Provider for ProcessProvider {
     fn for_turn(&self) -> std::sync::Arc<dyn Provider> {
         std::sync::Arc::new(self.clone())
     }
+    fn descriptor(&self) -> ProviderDescriptor {
+        ProviderDescriptor {
+            name: "Scripted fake provider".into(),
+            requires_setup: false,
+            runtime_mode: "Scripted peer".into(),
+            capabilities: sphyrna_contracts::ProviderCapabilities {
+                continuation: self.scenario.starts_with("queue")
+                    || self.scenario.starts_with("question"),
+                interrupt: true,
+                questions: self.scenario.starts_with("question"),
+                ..Default::default()
+            },
+        }
+    }
     async fn run(
         &self,
         request: StartRequest,
@@ -97,7 +111,7 @@ impl Provider for ProcessProvider {
         let mut bytes = Vec::new();
         let mut interrupt_error = None;
         let result = async {
-            let start = serde_json::to_vec(&PeerCommand::Start { text: request.text }).unwrap();
+            let start = serde_json::to_vec(&PeerCommand::Start { text: request.text, conversation_reference: request.conversation_reference, model_selection: request.model_selection }).unwrap();
             time::timeout(Duration::from_secs(1), async {
                 input.write_all(&start).await?;
                 input.write_all(b"\n").await
@@ -129,6 +143,16 @@ impl Provider for ProcessProvider {
                         },
                         Some(ProviderControl::Shutdown) | None => return Ok(false),
                         Some(ProviderControl::Answer { .. }) => return Err("Fake provider does not support approvals".into()),
+                        Some(ProviderControl::AnswerQuestion { reference, answers, permit }) => {
+                            if interrupt_deadline.is_none() && permit.is_live() {
+                                let answer = serde_json::to_vec(&PeerCommand::AnswerQuestion { reference, answers }).unwrap();
+                                time::timeout(Duration::from_secs(1), async {
+                                    input.write_all(&answer).await?;
+                                    input.write_all(b"\n").await
+                                }).await.map_err(|_| "Provider input timed out".to_string())?
+                                    .map_err(|e| format!("Provider input: {e}"))?;
+                            }
+                        },
                     },
                     line = frame(&mut output, &mut bytes) => {
                         let Some(line) = line? else {

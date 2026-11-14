@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { CodexApp, until } from './codex-app.mjs'
-import { inspect } from './durable-history.mjs'
+import { inspect, passiveStartup } from './durable-history.mjs'
 
 const dbPath = (app) => join(app.dataDir, 'history.sqlite3')
 const sessions = (app) => inspect(app).history.sessions
@@ -213,8 +213,9 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
   await scenario(
     'PJMigration-success',
     async (app) => {
+      const checked = await passiveStartup(app, [])
       const after = await saved(app, 'migrated')
-      assert.equal(after.schema, 4)
+      assert.equal(after.schema, 6)
       assert.deepEqual(after.projects, [])
       // Mounting the screen now records its explicit new-draft selection.
       const oldReceiptIds = new Set(app.before.receipts.map((row) => row.command_id))
@@ -244,7 +245,7 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
         assert.equal(actual.unread ?? false, false)
         await detail(app, old.id, old)
       }
-      assert.deepEqual(await app.records(), [])
+      assert.deepEqual(await app.records(), checked)
       app.result.assertions.push(
         'Genuine v3 continuable and non-continuable histories and receipts migrate without creating Projects or contacting the provider'
       )
@@ -264,6 +265,7 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     (app) => seed(app, true)
   )
   await scenario('PJ1', async (app) => {
+    await passiveStartup(app, [])
     const a = await add(app, await folder())
     const b = await add(app, await folder())
     assert.equal((await add(app, a.root)).id, a.id)
@@ -286,13 +288,15 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     const visible = await app.browser.$$('[data-project-id]').map((e) => e.getAttribute('data-project-id'))
     assert.deepEqual(visible, [b.id, a.id])
     await app.close()
+    assert.deepEqual(await app.records(), before.traffic, 'Project organization stays passive through Quit')
     await app.open()
+    const checked = await passiveStartup(app, before.traffic)
     assert.deepEqual(await app.browser.$$('[data-project-id]').map((e) => e.getAttribute('data-project-id')), visible)
     assert.deepEqual(projects(app), before.projects)
     assert.equal(projects(app).find((p) => p.id === a.id)?.name, a.name)
     assert.equal(await app.browser.$(`[data-project-id="${a.id}"]`).getAttribute('aria-label'), a.name)
     assert.equal(await app.browser.$(`[data-project-id="${a.id}"] > div:first-child span.text-row`).getText(), a.name)
-    assert.deepEqual(await app.records(), before.traffic)
+    assert.deepEqual(await app.records(), checked)
     app.result.assertions.push('Rename, pin, move, duplicate root and Project order survive relaunch')
     if (process.env.SPHYRNA_MANUAL_PICKER !== '1') app.result.inputLimit = 'Native folder chooser was not exercised'
   })
@@ -326,9 +330,11 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     }, third)
     assert.equal(placement, true)
     await app.close()
+    assert.deepEqual(await app.records(), before.traffic, 'completed history stays passive through Quit')
     await app.open()
+    const checked = await passiveStartup(app, before.traffic)
     for (const session of before.history.sessions) await detail(app, session.id, session)
-    assert.deepEqual(await app.records(), before.traffic)
+    assert.deepEqual(await app.records(), checked)
     app.result.assertions.push('Three target histories restore under their Projects or plain folder')
     if (process.env.SPHYRNA_MANUAL_PICKER !== '1') app.result.inputLimit = 'Native folder chooser was not exercised'
   })
@@ -505,10 +511,12 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     assert.deepEqual(await files(path), workspaceFiles)
     assert.deepEqual(after.traffic, before.traffic)
     await app.close()
+    assert.deepEqual(await app.records(), before.traffic, 'deletion and removal stay passive through Quit')
     await app.open()
+    const checked = await passiveStartup(app, before.traffic)
     assert.ok(!sessions(app).some((s) => s.id === active))
     await detail(app, survivor, old)
-    assert.deepEqual(await app.records(), before.traffic)
+    assert.deepEqual(await app.records(), checked)
     app.result.assertions.push(
       'Active deletion is refused; confirmed deletion and removal preserve workspace and surviving history without provider traffic'
     )

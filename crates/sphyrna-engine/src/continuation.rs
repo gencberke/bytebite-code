@@ -21,11 +21,21 @@ impl Engine {
             receipt.error = Some("Session not found".into());
             return None;
         };
+        if !session.summary.queue.entries.is_empty() {
+            receipt.error =
+                Some("Resume or remove queued messages before sending another message".into());
+            return None;
+        }
         let Some(reference) = &session.detail.provider_conversation_reference else {
             receipt.error = Some("This Session cannot be continued because its provider conversation was not confirmed. Start a new session.".into());
             return None;
         };
-        if session.detail.provider_instance != "default" {
+        if self
+            .0
+            .providers
+            .get(&session.detail.provider_instance)
+            .is_none()
+        {
             receipt.error = Some("The original provider instance is unavailable".into());
             return None;
         }
@@ -35,6 +45,7 @@ impl Engine {
             .last()
             .is_some_and(|t| t.status.is_active())
             || state.runtimes.contains_key(&session_id)
+            || state.finishing_sessions.contains(&session_id)
         {
             receipt.error = Some("This Session is still working or cleaning up".into());
             return None;
@@ -49,10 +60,7 @@ impl Engine {
             ));
             return None;
         }
-        if state
-            .active_workspaces
-            .contains_key(&session.detail.workspace)
-        {
+        if state.workspace_busy(&session.detail.workspace) {
             receipt.error = Some(format!(
                 "A Turn is already active in {}",
                 session.detail.workspace
@@ -106,15 +114,17 @@ impl Engine {
         Some(Effect::Start {
             session_id,
             turn_id,
+            provider_instance: session.detail.provider_instance.clone(),
             request: StartRequest {
                 workspace,
                 text,
                 model_selection: previous.model_selection.clone(),
                 conversation_reference: Some(reference.clone()),
-                acknowledged_versions: state.acknowledged_versions.iter().cloned().collect(),
-                runtime_registry: Some(Arc::new(StoreRuntimeRegistry::new(Arc::downgrade(
-                    &self.0,
-                )))),
+                acknowledged_versions: state.acknowledged(&session.detail.provider_instance),
+                runtime_registry: Some(Arc::new(StoreRuntimeRegistry::new(
+                    Arc::downgrade(&self.0),
+                    session.detail.provider_instance.clone(),
+                ))),
             },
         })
     }

@@ -1,0 +1,462 @@
+use async_trait::async_trait;
+use sphyrna_contracts::{Command, ModelSelection, TurnStatus};
+use sphyrna_engine::Engine;
+use sphyrna_provider::{
+    Provider, ProviderControl, ProviderVersion, RuntimeRegistry, StartRequest,
+    protocol::{Outcome, ProviderEvent},
+};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+};
+use tokio::{
+    sync::mpsc,
+    time::{Duration, sleep, timeout},
+};
+
+#[derive(Default)]
+struct Gate {
+    engine: Mutex<Option<Engine>>,
+    dropping: AtomicBool,
+    released: Mutex<bool>,
+    resume: Condvar,
+}
+
+#[derive(Clone)]
+struct Factory(Arc<Gate>);
+struct Bound {
+    gate: Arc<Gate>,
+    // A real finishing task can retain engine state briefly while releasing it.
+    _engine: Engine,
+}
+
+#[derive(Default)]
+struct ReaperGate {
+    entered: AtomicBool,
+    released: Mutex<bool>,
+    resume: Condvar,
+}
+
+struct BlockingReaper(Arc<ReaperGate>);
+
+#[derive(Default)]
+struct AdmissionGate {
+    entered: AtomicBool,
+    cleaning: AtomicBool,
+    released: Mutex<bool>,
+    resume: Condvar,
+}
+struct PendingAdmission(Arc<AdmissionGate>);
+struct PendingCleanup(Arc<AdmissionGate>);
+
+impl Drop for PendingCleanup {
+    fn drop(&mut self) {
+        self.0.cleaning.store(true, Ordering::SeqCst);
+        let mut released = self.0.released.lock().unwrap();
+        while !*released {
+            released = self.0.resume.wait(released).unwrap();
+        }
+    }
+}
+
+#[async_trait]
+impl Provider for PendingAdmission {
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        Arc::new(Self(self.0.clone()))
+    }
+    async fn prepare_version_owned(
+        self: Arc<Self>,
+        _: PathBuf,
+        _: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<Option<ProviderVersion>, String> {
+        let _cleanup = PendingCleanup(self.0.clone());
+        self.0.entered.store(true, Ordering::SeqCst);
+        std::future::pending().await
+    }
+    async fn run(
+        &self,
+        _: StartRequest,
+        _: mpsc::UnboundedReceiver<ProviderControl>,
+        _: mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<(), String> {
+        unreachable!("a pending admission cannot start a Turn")
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_shutdowns_both_wait_for_admission_cleanup() {
+    let workspace = tempfile::tempdir().unwrap();
+    let gate = Arc::new(AdmissionGate::default());
+    let engine = Engine::new(
+        workspace.path().into(),
+        Arc::new(PendingAdmission(gate.clone())),
+    );
+    let pending = tokio::task::spawn_blocking({
+        let engine = engine.clone();
+        move || {
+            engine.dispatch(Command::StartSession {
+                command_id: "start".into(),
+                text: "work".into(),
+            })
+        }
+    });
+    timeout(Duration::from_secs(5), async {
+        while !gate.entered.load(Ordering::SeqCst) {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut first = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.shutdown().await }
+    });
+    timeout(Duration::from_secs(5), async {
+        while !gate.cleaning.load(Ordering::SeqCst) {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut second = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.shutdown().await }
+    });
+    let first_early = timeout(Duration::from_millis(100), &mut first)
+        .await
+        .is_ok();
+    let second_early = timeout(Duration::from_millis(100), &mut second)
+        .await
+        .is_ok();
+    *gate.released.lock().unwrap() = true;
+    gate.resume.notify_all();
+    if !first_early {
+        timeout(Duration::from_secs(5), first)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    if !second_early {
+        timeout(Duration::from_secs(5), second)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    assert!(!pending.await.unwrap().accepted);
+    assert!(
+        !first_early && !second_early,
+        "shutdown returned while admission cleanup was pending"
+    );
+}
+
+#[async_trait]
+impl Provider for BlockingReaper {
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        Arc::new(Self(self.0.clone()))
+    }
+    fn reap_runtime(&self, _: &str) -> Result<(), String> {
+        self.0.entered.store(true, Ordering::SeqCst);
+        let mut released = self.0.released.lock().unwrap();
+        while !*released {
+            released = self.0.resume.wait(released).unwrap();
+        }
+        Ok(())
+    }
+    async fn run(
+        &self,
+        _: StartRequest,
+        _: mpsc::UnboundedReceiver<ProviderControl>,
+        _: mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<(), String> {
+        unreachable!("this test only recovers an owned runtime")
+    }
+}
+
+#[async_trait]
+impl Provider for Factory {
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        Arc::new(Bound {
+            gate: self.0.clone(),
+            _engine: self.0.engine.lock().unwrap().take().unwrap(),
+        })
+    }
+    async fn run(
+        &self,
+        _: StartRequest,
+        _: mpsc::UnboundedReceiver<ProviderControl>,
+        _: mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<(), String> {
+        unreachable!("work must use the bound provider")
+    }
+}
+
+#[async_trait]
+impl Provider for Bound {
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        unreachable!()
+    }
+    async fn run(
+        &self,
+        _: StartRequest,
+        _: mpsc::UnboundedReceiver<ProviderControl>,
+        events: mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<(), String> {
+        events
+            .send(ProviderEvent::Terminal {
+                outcome: Outcome::Completed,
+            })
+            .unwrap();
+        Ok(())
+    }
+}
+
+impl Drop for Bound {
+    fn drop(&mut self) {
+        self.gate.dropping.store(true, Ordering::SeqCst);
+        let mut released = self.gate.released.lock().unwrap();
+        while !*released {
+            released = self.gate.resume.wait(released).unwrap();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_waits_until_a_finished_runtime_releases_its_engine_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let gate = Arc::new(Gate::default());
+    let provider = Arc::new(Factory(gate.clone()));
+    let engine = Engine::open(workspace.path().into(), provider.clone(), dir.path().into());
+    *gate.engine.lock().unwrap() = Some(engine.clone());
+    let receipt = engine.dispatch(Command::StartSession {
+        command_id: "start".into(),
+        text: "work".into(),
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    timeout(Duration::from_secs(5), async {
+        while !gate.dropping.load(Ordering::SeqCst) {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let mut shutdown = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.shutdown().await }
+    });
+    let completed_early = timeout(Duration::from_millis(100), &mut shutdown)
+        .await
+        .is_ok();
+    *gate.released.lock().unwrap() = true;
+    gate.resume.notify_one();
+    if !completed_early {
+        timeout(Duration::from_secs(5), shutdown)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    drop(engine);
+    let reopened = Engine::open(PathBuf::from(workspace.path()), provider, dir.path().into());
+    assert_eq!(reopened.snapshot().storage.unwrap().error, None);
+    assert!(
+        !completed_early,
+        "shutdown returned before its finished provider task released engine state"
+    );
+    reopened.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shutdown_waits_for_startup_runtime_recovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let gate = Arc::new(ReaperGate::default());
+    let provider = Arc::new(BlockingReaper(gate.clone()));
+    let engine = Engine::open(workspace.path().into(), provider.clone(), dir.path().into());
+    engine.shutdown().await;
+    drop(engine);
+    let db = rusqlite::Connection::open(dir.path().join("history.sqlite3")).unwrap();
+    db.execute("INSERT INTO owned_runtimes (id,token,provider_instance) VALUES ('owned','token','default')", []).unwrap();
+    drop(db);
+
+    let engine = Engine::open(workspace.path().into(), provider.clone(), dir.path().into());
+    timeout(Duration::from_secs(5), async {
+        while !gate.entered.load(Ordering::SeqCst) {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut shutdown = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.shutdown().await }
+    });
+    let completed_early = timeout(Duration::from_millis(100), &mut shutdown)
+        .await
+        .is_ok();
+    *gate.released.lock().unwrap() = true;
+    gate.resume.notify_one();
+    if !completed_early {
+        timeout(Duration::from_secs(5), shutdown)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    assert!(
+        !completed_early,
+        "shutdown returned before startup runtime recovery completed"
+    );
+    drop(engine);
+    let reopened = Engine::open(workspace.path().into(), provider, dir.path().into());
+    assert_eq!(reopened.snapshot().storage.unwrap().error, None);
+    assert!(
+        reopened
+            .subscribe()
+            .snapshot
+            .runtime_recovery_error
+            .is_none()
+    );
+    reopened.shutdown().await;
+}
+
+#[derive(Default)]
+struct FinishGate {
+    calls: AtomicUsize,
+    dropping: AtomicBool,
+    released: Mutex<bool>,
+    resume: Condvar,
+}
+struct QueueFactory(Arc<FinishGate>);
+struct QueueBound {
+    gate: Arc<FinishGate>,
+    call: usize,
+}
+
+#[async_trait]
+impl Provider for QueueFactory {
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        Arc::new(QueueBound {
+            gate: self.0.clone(),
+            call: self.0.calls.fetch_add(1, Ordering::SeqCst),
+        })
+    }
+    async fn run(
+        &self,
+        _: StartRequest,
+        _: mpsc::UnboundedReceiver<ProviderControl>,
+        _: mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<(), String> {
+        unreachable!("work uses the bound provider")
+    }
+}
+#[async_trait]
+impl Provider for QueueBound {
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        unreachable!()
+    }
+    async fn run(
+        &self,
+        request: StartRequest,
+        _: mpsc::UnboundedReceiver<ProviderControl>,
+        events: mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<(), String> {
+        if self.call > 0 {
+            assert_eq!(request.conversation_reference.as_deref(), Some("thread"));
+        }
+        events
+            .send(ProviderEvent::ConversationConfirmed {
+                reference: "thread".into(),
+            })
+            .unwrap();
+        events
+            .send(ProviderEvent::Terminal {
+                outcome: Outcome::Completed,
+            })
+            .unwrap();
+        Ok(())
+    }
+}
+impl Drop for QueueBound {
+    fn drop(&mut self) {
+        if self.call == 0 {
+            self.gate.dropping.store(true, Ordering::SeqCst);
+            let mut released = self.gate.released.lock().unwrap();
+            while !*released {
+                released = self.gate.resume.wait(released).unwrap();
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn queue_and_new_work_wait_for_the_finishing_provider_task() {
+    let workspace = tempfile::tempdir().unwrap();
+    let gate = Arc::new(FinishGate::default());
+    let engine = Engine::new(
+        workspace.path().into(),
+        Arc::new(QueueFactory(gate.clone())),
+    );
+    let session = engine
+        .dispatch(Command::StartSession {
+            command_id: "first".into(),
+            text: "first".into(),
+        })
+        .session_id
+        .unwrap();
+    timeout(Duration::from_secs(5), async {
+        while !gate.dropping.load(Ordering::SeqCst) {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let followup = engine.dispatch(Command::SendMessage {
+        command_id: "too-early".into(),
+        session_id: session.clone(),
+        text: "next".into(),
+    });
+    let delete = engine.dispatch(Command::DeleteSession {
+        command_id: "delete-early".into(),
+        session_id: session.clone(),
+    });
+    let other = engine.dispatch(Command::StartSession {
+        command_id: "same-workspace".into(),
+        text: "other".into(),
+    });
+    let queued = engine.dispatch(Command::QueueMessage {
+        command_id: "queue".into(),
+        session_id: session.clone(),
+        text: "queued".into(),
+        model_selection: ModelSelection {
+            provider: "Scripted fake provider".into(),
+            model: "captured".into(),
+            effort: None,
+        },
+    });
+    sleep(Duration::from_millis(100)).await;
+    let calls_before_release = gate.calls.load(Ordering::SeqCst);
+    let queue_before_release = engine.detail(&session).unwrap().session.queue.entries.len();
+    *gate.released.lock().unwrap() = true;
+    gate.resume.notify_one();
+    assert!(!followup.accepted && !delete.accepted && !other.accepted);
+    assert!(queued.accepted);
+    assert_eq!(
+        calls_before_release, 1,
+        "queued work started before provider cleanup"
+    );
+    assert_eq!(queue_before_release, 1);
+    timeout(Duration::from_secs(5), async {
+        while engine.detail(&session).unwrap().session.turns.len() != 2
+            || engine.detail(&session).unwrap().session.turns[1].status != TurnStatus::Completed
+        {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 2);
+    engine.shutdown().await;
+}

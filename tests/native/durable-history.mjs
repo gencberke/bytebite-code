@@ -56,6 +56,41 @@ async function noNewProvider(app, before) {
       /cannot be continued/
     )
 }
+export async function passiveStartup(app, before) {
+  // D-39 starts one passive check on launch. Fence that lifecycle before
+  // selecting history so history reads must still produce exactly zero traffic.
+  await until(
+    async () => (await app.records()).slice(before.length).some((record) => record.direction === 'reaped'),
+    'startup passive check cleaned up',
+    app.live ? 45000 : 15000
+  )
+  const records = await app.records()
+  assert.deepEqual(records.slice(0, before.length), before, 'prior provider evidence is preserved')
+  const startup = records.slice(before.length)
+  const spawned = startup.filter((record) => record.direction === 'spawn')
+  const reaped = startup.filter((record) => record.direction === 'reaped')
+  assert.equal(spawned.length, 1, 'exactly one startup passive app-server')
+  assert.equal(reaped.length, 1, 'startup app-server is reaped before reading history')
+  assert.equal(reaped[0].pid, spawned[0].pid)
+  const sent = startup.filter((record) => record.direction === 'out').map((record) => record.message)
+  const methods = sent.map((message) => message.method)
+  assert.deepEqual(methods.slice(0, 4), ['initialize', 'initialized', 'account/read', 'config/read'])
+  const pages = sent.slice(4)
+  assert.ok(pages.length >= 1 && pages.length <= (app.live ? 4 : 1), 'bounded startup model pagination')
+  let cursor = null
+  for (const page of pages) {
+    assert.equal(page.method, 'model/list', 'startup permits no conversation, Turn, answer or login')
+    assert.equal(page.params.cursor, cursor)
+    const response = startup.find((record) => record.direction === 'in' && record.message.id === page.id)?.message
+    assert.ok(Array.isArray(response?.result?.data), 'each startup catalog page succeeds')
+    cursor = response.result.nextCursor ?? null
+  }
+  assert.equal(cursor, null, 'startup catalog pagination is complete')
+  app.result.assertions.push(
+    'Relaunch completes exactly one passive startup check before history selection; no work or answer replay'
+  )
+  return records
+}
 export async function crash(app) {
   const { pid } = JSON.parse(await readFile(join(app.control, 'host.json'), 'utf8'))
   assert.ok(pid > 1 && alive(pid))
@@ -173,8 +208,9 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     assert.equal(JSON.stringify(before).includes('UNFINISHED_'), false)
     await app.capture('before-forced-kill')
     await crash(app)
-    const records = await app.records()
+    let records = await app.records()
     await app.open()
+    records = await passiveStartup(app, records)
     await app.selectSession()
     await app.terminal('interrupted')
     assert.equal(await app.text(), 'Completed before application loss.')
@@ -194,7 +230,9 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     assert.ok(recovered.history.sequence > before.history.sequence)
     const identity = await app.identity()
     await app.close()
+    assert.deepEqual(await app.records(), records, 'restored history stays passive through Quit')
     await app.open()
+    records = await passiveStartup(app, records)
     await app.selectSession()
     assert.deepEqual(await app.identity(), identity)
     assert.equal(await app.text(), 'Completed before application loss.')
@@ -226,8 +264,9 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
       const identity = await app.identity()
       const terminalBytesContainFragment = (await readFile(database(app))).includes(Buffer.from('UNFINISHED_TERMINAL_'))
       await app.close()
-      const records = await app.records()
+      let records = await app.records()
       await app.open()
+      records = await passiveStartup(app, records)
       await app.selectSession()
       assert.equal(await app.state(), outcome)
       assert.deepEqual(await app.identity(), identity)
@@ -310,8 +349,9 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
       const request = before.history.sessions[0].requests[0]
       assert.equal(request.responseSubmitted, selected)
       await crash(app)
-      const records = await app.records()
+      let records = await app.records()
       await app.open()
+      records = await passiveStartup(app, records)
       await app.selectSession()
       await app.terminal('interrupted')
       const recovered = (await saveStore(app, 'recovered-store')).history.sessions[0].requests[0]
@@ -324,7 +364,9 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
       if (selected) assert.match(receipt, /The answer may not have reached the provider\./)
       await noNewProvider(app, records)
       await app.close()
+      assert.deepEqual(await app.records(), records, 'expired Requests are not replayed before Quit')
       await app.open()
+      records = await passiveStartup(app, records)
       await app.selectSession()
       assert.deepEqual((await saveStore(app, 'second-relaunch-store')).history.sessions[0].requests[0], recovered)
       await noNewProvider(app, records)
@@ -413,7 +455,7 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
           if (kind === 'corrupt') await writeFile(database(app), 'deliberately corrupt SQLite fixture\n')
           else {
             const db = new DatabaseSync(database(app))
-            db.exec('CREATE TABLE future(value); PRAGMA user_version=5;')
+            db.exec('CREATE TABLE future(value); PRAGMA user_version=7;')
             db.close()
           }
           app.result.beforeHash = createHash('sha256')

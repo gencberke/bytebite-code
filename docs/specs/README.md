@@ -13,7 +13,13 @@ Implemented identifies a domain with an accepted implementation baseline, not a 
 | [Session lifecycle](session-lifecycle.md) | implemented | Multi-Session commands, live detail, sequencing, settlement and recovery; A/N obligations. |
 | [Codex](codex.md) | implemented | Setup, protocol, approvals, version policy and C/L obligations. |
 | [Durable history](durable-history.md) | implemented | Schema v4, completed content, transactions, migration and H obligations. |
+| [Settings storage](settings-storage.md) | draft, provisional engine foundation | Schema v5 settings table and key-agnostic read/write seam; no individual settings or connected journey. |
+| [Provider registry](provider-registry.md) | draft, provisional engine foundation | Instance-keyed routing, capability data and schema v6 runtime ownership; no instance management UI. |
+| [Passive provider checks](provider-checks.md) | draft, provisional engine foundation | Startup, workspace, retry, instance fencing and check failures; provider-settings integration remains open. |
 | [Session continuation](session-continuation.md) | implemented | Fresh-runtime resume, ownership recovery and T/LT obligations. |
+| [Queued messages](queued-messages-draft.md) | draft | FIFO queue, pause, restart and dispatch failure behavior. |
+| [Question Requests](question-requests-draft.md) | draft | Question shapes, answer correlation, cancellation and uncertainty. |
+| [Git capture](git-capture.md) | draft, provisional standalone foundation | Repository detection, capture and diff; not connected to Turn settlement or Revert. |
 | [Projects and Sessions](projects-and-sessions.md) | implemented | Project and Session organization and PJ obligations. |
 | [Paged history](paged-history.md) | draft, unimplemented | Owner clarified simple upward conversation paging after rejecting the broad visual draft (D-38). Review the [replacement draft](../design/paging-states.md) and reconcile the technical [contract](paged-history-contract.md) before dispatching the [plan](../plans/paged-history-brief.md). |
 

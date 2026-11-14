@@ -21,7 +21,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    process::Command,
+    io::AsyncReadExt,
     sync::mpsc,
     time::{self, Instant},
 };
@@ -71,58 +71,48 @@ impl CodexProvider {
     }
 }
 
-fn version_before_acceptance(executable: &Path) -> Result<String, String> {
-    // Dispatch runs on a blocking host worker. Poll outside the engine lock and
-    // reap on timeout; retain this result for the subsequent execution path.
-    let mut child = std::process::Command::new(executable)
-        .arg("--version")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|e| format!("Codex is not available: {e}. Install Codex and retry setup."))?;
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => {
-                let output = child.wait_with_output().map_err(|e| e.to_string())?;
-                return parse_version(output);
-            }
-            Ok(None) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            result => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(match result {
-                    Err(error) => format!("Could not determine Codex version: {error}"),
-                    _ => "Codex version check timed out".into(),
-                });
-            }
-        }
-    }
-}
-
-fn parse_version(output: std::process::Output) -> Result<String, String> {
-    let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if !output.status.success() || value.is_empty() {
+fn parse_version(success: bool, stdout: &[u8]) -> Result<String, String> {
+    let value = String::from_utf8_lossy(stdout).trim().to_string();
+    if !success || value.is_empty() {
         return Err(format!("Could not determine Codex version: {value}"));
     }
     Ok(value)
 }
 
-async fn version(executable: &Path) -> Result<String, String> {
-    let output = time::timeout(
-        Duration::from_secs(10),
-        Command::new(executable)
-            .arg("--version")
-            .kill_on_drop(true)
-            .output(),
-    )
+async fn version(
+    executable: &Path,
+    workspace: &Path,
+    registry: Option<Arc<dyn RuntimeRegistry>>,
+) -> Result<String, String> {
+    const MAX_VERSION_BYTES: u64 = 64 * 1024;
+    let (mut job, input, output) = runtime_job::Job::spawn_version(executable, workspace, registry)
+        .await
+        .map_err(|error| format!("Could not start owned Codex version check: {error}"))?;
+    drop(input);
+    let result = time::timeout(Duration::from_secs(10), async {
+        let mut bytes = Vec::new();
+        output
+            .take(MAX_VERSION_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|error| format!("Could not read Codex version: {error}"))?;
+        if bytes.len() as u64 > MAX_VERSION_BYTES {
+            return Err("Codex version output exceeds 64 KiB".into());
+        }
+        let status = job.version_status()?;
+        if let Some(error) = status.error {
+            return Err(format!(
+                "Codex is not available: {error}. Install Codex and retry setup."
+            ));
+        }
+        parse_version(status.success, &bytes)
+    })
     .await
-    .map_err(|_| "Codex version check timed out".to_string())?
-    .map_err(|e| format!("Codex is not available: {e}. Install Codex and retry setup."))?;
-    parse_version(output)
+    .map_err(|_| "Codex version check timed out".to_string())
+    .and_then(|result| result);
+    job.cleanup()
+        .map_err(|error| format!("Could not clean up Codex version check: {error}"))?;
+    result
 }
 fn tested_version(version: &str) -> bool {
     matches!(version, "codex-cli 0.167.0")
@@ -152,11 +142,18 @@ impl Provider for CodexProvider {
         bound.prepared_version = Arc::new(Mutex::new(None));
         Arc::new(bound)
     }
-    fn prepare_version(&self) -> Result<Option<ProviderVersion>, String> {
-        let result = self.resolve_executable().and_then(|executable| {
-            self.executable.lock().unwrap().path = Some(executable.clone());
-            version_before_acceptance(&executable)
-        });
+    async fn prepare_version_owned(
+        self: Arc<Self>,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<Option<ProviderVersion>, String> {
+        let result = match self.resolve_executable() {
+            Ok(executable) => {
+                self.executable.lock().unwrap().path = Some(executable.clone());
+                version(&executable, &workspace, registry).await
+            }
+            Err(error) => Err(error),
+        };
         *self.prepared_version.lock().unwrap() = Some(result.clone());
         result.map(|version| {
             Some(ProviderVersion {
@@ -170,6 +167,12 @@ impl Provider for CodexProvider {
             name: "Codex".into(),
             requires_setup: true,
             runtime_mode: "workspace-write · on-request · user approvals".into(),
+            capabilities: sphyrna_contracts::ProviderCapabilities {
+                continuation: true,
+                interrupt: true,
+                approvals: true,
+                ..Default::default()
+            },
         }
     }
     fn reap_runtime(&self, token: &str) -> Result<(), String> {
@@ -222,7 +225,7 @@ impl Provider for CodexProvider {
             };
             (selected.generation, executable)
         };
-        let version = version(&executable).await?;
+        let version = version(&executable, &workspace, registry.clone()).await?;
         let mut runtime =
             Runtime::spawn(&executable, &workspace, self.trace_dir.clone(), registry).await?;
         let result = async {
@@ -326,7 +329,12 @@ impl Provider for CodexProvider {
             }
             None => {
                 let executable = self.resolve_executable()?;
-                let detected = version(&executable).await?;
+                let detected = version(
+                    &executable,
+                    &request.workspace,
+                    request.runtime_registry.clone(),
+                )
+                .await?;
                 (executable, detected)
             }
         };
@@ -391,6 +399,7 @@ impl Provider for CodexProvider {
                         Some(ProviderControl::Shutdown)|None=>return Ok(()),
                         Some(ProviderControl::Interrupt)=>{stopping=true;startup_stop.get_or_insert(Instant::now()+Duration::from_secs(5));},
                         Some(ProviderControl::Answer{..})=>return Err("Codex approval response before a live Turn".into()),
+                        Some(ProviderControl::AnswerQuestion{..})=>return Err("Codex question responses are not supported".into()),
                     },
                     result=&mut prepare=>break result?,
                 }
@@ -422,6 +431,7 @@ impl Provider for CodexProvider {
                                             state.approvals.insert(reference,approval::Approval{id:approval.id,choices:vec![]});
                                     }
                                 }
+                                Some(ProviderControl::AnswerQuestion{..})=>return Err("Codex question responses are not supported".into()),
                             }
                             continue;
                         },

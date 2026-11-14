@@ -73,7 +73,7 @@ Run from the repository root:
 | `pnpm docs:check` | Local doc navigation and lifecycle; no application acceptance. |
 | `pnpm dev:mock` | Browser mock at `/mock.html`, using in-memory state and simulated platform actions. Never a real provider/store. |
 | `pnpm test:app` | Shared controller/world checks for ordering, background consistency, reset and cancellation. |
-| `pnpm test:native --mock` | Visible mock pilot through the shared UI in the isolated native webview; captures, unchanged host store and zero provider traffic. Separate from real acceptance. |
+| `pnpm test:native --mock` | All ten mock journeys through the shared UI in the isolated native webview; captures, unchanged host store and zero provider traffic. The acceptance-only mock host mode suppresses automatic provider checks; ordinary builds and real native cases always check. Separate from real acceptance. |
 | `pnpm check` | Documentation structure, Rust format/clippy, UI format/lint, normal host compile without acceptance, generated-type freshness, engine integration and wire serialization, then native build + A1–A6, C1–C6 and deterministic H1–H5/N1–N5/T1–T8/PJ1–PJ6 plus migration/rollback. The native build runs the UI typecheck and Vite production build, including the fixture gallery. |
 | `pnpm test:native` | Builds both external peers and the real Tauri binary, then drives A, C, deterministic H, N, T and PJ suites through the bundled frontend with embedded WebDriver. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
 | `pnpm test:engine` | Real-process lifecycle/approval/discovery/ownership regressions, real SQLite rollback/restart invariants and contract wire serialization. |

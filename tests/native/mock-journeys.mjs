@@ -8,10 +8,9 @@ function savedState(app) {
   const db = new DatabaseSync(join(app.dataDir, 'history.sqlite3'), { readOnly: true })
   try {
     return Object.fromEntries(
-      ['metadata', 'sessions', 'turns', 'items', 'requests', 'projects', 'receipts', 'owned_runtimes'].map((table) => [
-        table,
-        db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()
-      ])
+      ['metadata', 'sessions', 'turns', 'items', 'requests', 'projects', 'settings', 'receipts', 'owned_runtimes'].map(
+        (table) => [table, db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]
+      )
     )
   } finally {
     db.close()
@@ -71,7 +70,7 @@ async function capture(app, name) {
 
 async function runMockPilot({ service, binary, run }) {
   await mkdir(run, { recursive: true })
-  const app = new CodexApp(service, binary, run, 'pilot', 'ordinary')
+  const app = new CodexApp(service, binary, run, 'pilot', 'ordinary', false, 'mock')
   await app.run(async () => {
     const { browser } = app
     const origin = await browser.getUrl()
@@ -172,7 +171,7 @@ async function runMockPilot({ service, binary, run }) {
 }
 
 async function runConversation({ service, binary, run }) {
-  const app = new CodexApp(service, binary, run, 'conversation', 'ordinary')
+  const app = new CodexApp(service, binary, run, 'conversation', 'ordinary', false, 'mock')
   await app.run(async () => {
     const { browser } = app
     const origin = await browser.getUrl()
@@ -298,7 +297,7 @@ async function chooseSelect(browser, label, value) {
 }
 
 async function runProjects({ service, binary, run }) {
-  const app = new CodexApp(service, binary, run, 'projects', 'ordinary')
+  const app = new CodexApp(service, binary, run, 'projects', 'ordinary', false, 'mock')
   await app.run(async () => {
     const { browser } = app
     const origin = await browser.getUrl()
@@ -488,7 +487,7 @@ async function runProjects({ service, binary, run }) {
 }
 
 async function runWorkControl({ service, binary, run }) {
-  const app = new CodexApp(service, binary, run, 'controls', 'ordinary')
+  const app = new CodexApp(service, binary, run, 'controls', 'ordinary', false, 'mock')
   await app.run(async () => {
     const { browser } = app
     const origin = await browser.getUrl()
@@ -630,7 +629,7 @@ async function runWorkControl({ service, binary, run }) {
 }
 
 async function runHistory({ service, binary, run }) {
-  const app = new CodexApp(service, binary, run, 'history', 'ordinary')
+  const app = new CodexApp(service, binary, run, 'history', 'ordinary', false, 'mock')
   await app.run(async () => {
     const { browser } = app
     const origin = await browser.getUrl()
@@ -817,7 +816,7 @@ async function runHistory({ service, binary, run }) {
 }
 
 async function runProviders({ service, binary, run }) {
-  const app = new CodexApp(service, binary, run, 'providers', 'ordinary')
+  const app = new CodexApp(service, binary, run, 'providers', 'ordinary', false, 'mock')
   await app.run(async () => {
     const { browser } = app
     const origin = await browser.getUrl()
@@ -996,7 +995,7 @@ async function runProviders({ service, binary, run }) {
 }
 
 async function runChanges({ service, binary, run }) {
-  const app = new CodexApp(service, binary, run, 'changes', 'ordinary')
+  const app = new CodexApp(service, binary, run, 'changes', 'ordinary', false, 'mock')
   await app.run(async () => {
     const { browser } = app
     const origin = await browser.getUrl()
@@ -1142,7 +1141,7 @@ async function runChanges({ service, binary, run }) {
 }
 
 async function runSettings({ service, binary, run }) {
-  const app = new CodexApp(service, binary, run, 'settings', 'ordinary')
+  const app = new CodexApp(service, binary, run, 'settings', 'ordinary', false, 'mock')
   await app.run(async () => {
     const { browser } = app
     const origin = await browser.getUrl()
@@ -1370,7 +1369,7 @@ async function runSettings({ service, binary, run }) {
 }
 
 async function runAttachments({ service, binary, run }) {
-  const app = new CodexApp(service, binary, run, 'attachments', 'ordinary')
+  const app = new CodexApp(service, binary, run, 'attachments', 'ordinary', false, 'mock')
   await app.run(async () => {
     const { browser } = app
     const origin = await browser.getUrl()
@@ -1572,7 +1571,7 @@ async function runAttachments({ service, binary, run }) {
 }
 
 async function runRevert({ service, binary, run }) {
-  const app = new CodexApp(service, binary, run, 'revert', 'ordinary')
+  const app = new CodexApp(service, binary, run, 'revert', 'ordinary', false, 'mock')
   await app.run(async () => {
     const { browser } = app
     const origin = await browser.getUrl()

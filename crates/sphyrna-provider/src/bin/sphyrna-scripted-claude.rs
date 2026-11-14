@@ -1,0 +1,575 @@
+//! Deterministic external peer for a future Claude adapter; not a Claude implementation.
+//!
+//! Control envelopes follow the pinned Anthropic Python SDK cited in the Claude
+//! protocol findings. The scripted ordering and unobserved frames are fixtures,
+//! not a claim of compatibility with any installed Claude Code version.
+//!
+//! Set `SPHYRNA_CLAUDE_SCENARIO` to `text`, `approval`, `approval-cancel`,
+//! `question`, `interrupt`, `missing-terminal`, `malformed-output`, or `resume`.
+//! `SPHYRNA_CLAUDE_CONTROL_DIR` names an existing disposable directory. Touch
+//! `withdraw` then `complete` for approval cancellation, or `terminal` after an
+//! interrupt receipt, to release those stages. A late withdrawn answer creates
+//! `late-answer-received`; resume state is stored only in that directory.
+
+use serde_json::{Value, json};
+use std::{
+    env, fs,
+    fs::OpenOptions,
+    io::{self, BufRead, Write},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, RecvTimeoutError},
+    },
+    thread,
+    time::Duration,
+};
+
+const SESSION: &str = "11111111-1111-4111-8111-111111111111";
+const MESSAGE: &str = "22222222-2222-4222-8222-222222222222";
+const INIT: &str = "44444444-4444-4444-8444-444444444444";
+const RESULT: &str = "55555555-5555-4555-8555-555555555555";
+const REQUEST: &str = "permission-1";
+const TOOL: &str = "tool-1";
+const RESPONSE: &str = "Hello, world.";
+static STREAM_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Scenario {
+    Text,
+    Approval,
+    ApprovalCancel,
+    Question,
+    Interrupt,
+    MissingTerminal,
+    MalformedOutput,
+    Resume,
+}
+
+impl Scenario {
+    fn from_env() -> Result<Self, String> {
+        match env::var("SPHYRNA_CLAUDE_SCENARIO").as_deref() {
+            Ok("text") => Ok(Self::Text),
+            Ok("approval") => Ok(Self::Approval),
+            Ok("approval-cancel") => Ok(Self::ApprovalCancel),
+            Ok("question") => Ok(Self::Question),
+            Ok("interrupt") => Ok(Self::Interrupt),
+            Ok("missing-terminal") => Ok(Self::MissingTerminal),
+            Ok("malformed-output") => Ok(Self::MalformedOutput),
+            Ok("resume") => Ok(Self::Resume),
+            _ => Err("set a supported SPHYRNA_CLAUDE_SCENARIO".into()),
+        }
+    }
+}
+
+struct Options {
+    model: String,
+    permission_mode: String,
+    permission_prompts: String,
+    tools: Option<String>,
+    resume: Option<String>,
+    session: String,
+    persist: bool,
+}
+
+fn valid_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(i, byte)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
+
+fn options(args: &[String]) -> Result<Options, String> {
+    let mut model = "scripted-model".to_owned();
+    let mut permission_mode = "default".to_owned();
+    let mut permission_prompts = "host".to_owned();
+    let mut tools = None;
+    let mut resume = None;
+    let mut session = SESSION.to_owned();
+    let mut persist = true;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--model"
+            | "--permission-mode"
+            | "--resume"
+            | "--session-id"
+            | "--effort"
+            | "--input-format"
+            | "--output-format"
+            | "--tools"
+            | "--permission-prompt-tool"
+            | "--permission-prompts" => {
+                let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
+                match arg.as_str() {
+                    "--model" => model.clone_from(value),
+                    "--permission-mode" => {
+                        permission_mode = if value == "manual" {
+                            "default".to_owned()
+                        } else {
+                            value.clone()
+                        };
+                    }
+                    "--resume" => resume = Some(value.clone()),
+                    "--session-id" => session.clone_from(value),
+                    "--permission-prompts" => permission_prompts.clone_from(value),
+                    "--tools" => tools = Some(value.clone()),
+                    "--input-format" | "--output-format" if value != "stream-json" => {
+                        return Err(format!("{arg} must be stream-json for this peer"));
+                    }
+                    _ => {}
+                }
+            }
+            "--no-session-persistence" => persist = false,
+            "-p"
+            | "--print"
+            | "--verbose"
+            | "--include-partial-messages"
+            | "--safe-mode"
+            | "--strict-mcp-config"
+            | "--replay-user-messages" => {}
+            _ => return Err(format!("unsupported scripted-peer argument: {arg}")),
+        }
+    }
+    if !valid_uuid(&session) || resume.as_deref().is_some_and(|value| !valid_uuid(value)) {
+        return Err("session references must be UUIDs".into());
+    }
+    if !matches!(permission_prompts.as_str(), "host" | "none") {
+        return Err("unsupported permission-prompts value".into());
+    }
+    Ok(Options {
+        model,
+        permission_mode,
+        permission_prompts,
+        tools,
+        resume,
+        session,
+        persist,
+    })
+}
+
+fn validate_scenario_options(scenario: Scenario, options: &Options) -> Result<(), String> {
+    let required_tool = match scenario {
+        Scenario::Approval | Scenario::ApprovalCancel => "Write",
+        Scenario::Question => "AskUserQuestion",
+        _ => return Ok(()),
+    };
+    if options.permission_prompts == "none"
+        || (required_tool == "Write" && options.permission_mode != "default")
+        || (required_tool == "AskUserQuestion" && options.permission_mode == "dontAsk")
+    {
+        return Err("scenario requires a permission mode that can prompt the host".into());
+    }
+    if let Some(tools) = &options.tools
+        && tools != "default"
+        && !tools
+            .split(|character: char| character == ',' || character.is_whitespace())
+            .any(|name| name == required_tool)
+    {
+        return Err("scenario tool is disabled by --tools".into());
+    }
+    Ok(())
+}
+
+fn send(frame: Value) -> Result<(), String> {
+    let mut stdout = io::stdout().lock();
+    writeln!(stdout, "{frame}").map_err(|error| format!("stdout: {error}"))?;
+    stdout.flush().map_err(|error| format!("stdout: {error}"))
+}
+
+fn control_response(id: &str, response: Value) -> Result<(), String> {
+    send(json!({"type":"control_response", "response":{
+        "subtype":"success", "request_id":id, "response":response
+    }}))
+}
+
+fn stream(session: &str, event: Value) -> Result<(), String> {
+    let uuid = format!(
+        "77777777-7777-4777-8777-{:012x}",
+        STREAM_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    );
+    send(json!({"type":"stream_event", "session_id":session,
+        "uuid":uuid, "parent_tool_use_id":null, "event":event}))
+}
+
+fn text_start(session: &str) -> Result<(), String> {
+    stream(
+        session,
+        json!({"type":"message_start", "message":{"id":MESSAGE,
+            "type":"message", "role":"assistant", "content":[]}}),
+    )?;
+    stream(
+        session,
+        json!({"type":"content_block_start", "index":0,
+        "content_block":{"type":"text", "text":""}}),
+    )?;
+    stream(
+        session,
+        json!({"type":"content_block_delta", "index":0,
+        "delta":{"type":"text_delta", "text":"Hello, "}}),
+    )
+}
+
+fn result(session: &str, model: &str, text: &str) -> Result<(), String> {
+    let mut model_usage = serde_json::Map::new();
+    model_usage.insert(
+        model.to_owned(),
+        json!({"inputTokens":3,"outputTokens":2,
+        "cacheReadInputTokens":0,"cacheCreationInputTokens":0,"webSearchRequests":0,
+        "costUSD":0,"contextWindow":200000,"maxOutputTokens":4096}),
+    );
+    send(
+        json!({"type":"result", "subtype":"success", "uuid":RESULT, "session_id":session,
+        "duration_ms":1,"duration_api_ms":1,"num_turns":1,"total_cost_usd":0,
+        "is_error":false, "stop_reason":"end_turn", "result":text,"permission_denials":[],
+        "usage":{"input_tokens":3,"output_tokens":2,
+            "cache_creation_input_tokens":0,"cache_read_input_tokens":0},
+        "modelUsage":model_usage}),
+    )
+}
+
+fn error_result(session: &str, message: &str, stop_reason: Option<&str>) -> Result<(), String> {
+    send(
+        json!({"type":"result", "subtype":"error_during_execution", "uuid":RESULT,
+        "session_id":session,"duration_ms":1,"duration_api_ms":1,"num_turns":1,
+        "total_cost_usd":0,"is_error":true,"stop_reason":stop_reason,
+        "usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,
+            "cache_read_input_tokens":0},"modelUsage":{},"permission_denials":[],
+        "errors":[message]}),
+    )
+}
+
+fn finish_text(session: &str, model: &str) -> Result<(), String> {
+    stream(
+        session,
+        json!({"type":"content_block_delta", "index":0,
+        "delta":{"type":"text_delta", "text":"world."}}),
+    )?;
+    send(
+        json!({"type":"assistant", "uuid":MESSAGE, "session_id":session, "parent_tool_use_id":null,
+        "message":{"id":MESSAGE,"role":"assistant","model":model,
+        "content":[{"type":"text","text":RESPONSE}]}}),
+    )?;
+    stream(session, json!({"type":"content_block_stop", "index":0}))?;
+    stream(
+        session,
+        json!({"type":"message_delta", "delta":{"stop_reason":"end_turn"},
+            "usage":{"output_tokens":2}}),
+    )?;
+    stream(session, json!({"type":"message_stop"}))?;
+    result(session, model, RESPONSE)
+}
+
+fn questions() -> Value {
+    json!([
+        {"question":"Choose a format", "header":"Format", "multiSelect":false,
+         "options":[{"label":"Brief","description":"Short"},
+                    {"label":"Detailed","description":"Long"}]},
+        {"question":"Which sections?", "header":"Sections", "multiSelect":true,
+         "options":[{"label":"Header","description":"Heading"},
+                    {"label":"Findings","description":"Details"}]}
+    ])
+}
+
+struct Peer {
+    scenario: Scenario,
+    options: Options,
+    directory: PathBuf,
+    workspace: PathBuf,
+    initialized: bool,
+    active: bool,
+    finished: bool,
+    withdrawn: bool,
+    stopping: bool,
+    session: String,
+}
+
+impl Peer {
+    fn init(&self) -> Result<(), String> {
+        let tools = match self.scenario {
+            Scenario::Approval | Scenario::ApprovalCancel => vec!["Write"],
+            Scenario::Question => vec!["AskUserQuestion"],
+            _ => Vec::new(),
+        };
+        send(
+            json!({"type":"system", "subtype":"init", "uuid":INIT,"session_id":self.session,
+            "model":self.options.model, "permissionMode":self.options.permission_mode,
+            "claude_code_version":"2.1.311","apiKeySource":"none",
+            "cwd":self.workspace, "tools":tools, "mcp_servers":[],
+            "slash_commands":[],"output_style":"default","skills":[],"plugins":[],
+            "capabilities":["interrupt_receipt_v1"]}),
+        )
+    }
+
+    fn tool_input(&self) -> Value {
+        if self.scenario == Scenario::Question {
+            json!({"questions":questions()})
+        } else {
+            json!({"file_path":self.workspace.join("approved.txt"), "content":"approved\n"})
+        }
+    }
+
+    fn request_tool(&self) -> Result<(), String> {
+        let name = if self.scenario == Scenario::Question {
+            "AskUserQuestion"
+        } else {
+            "Write"
+        };
+        let input = self.tool_input();
+        send(
+            json!({"type":"assistant", "uuid":MESSAGE, "session_id":self.session,
+            "parent_tool_use_id":null, "message":{"id":MESSAGE,"role":"assistant",
+            "model":self.options.model,"content":[{"type":"tool_use","id":TOOL,
+            "name":name,"input":input}]}}),
+        )?;
+        send(json!({"type":"control_request", "request_id":REQUEST,
+            "request":{"subtype":"can_use_tool", "tool_name":name,
+            "tool_use_id":TOOL, "input":input, "permission_suggestions":[]}}))
+    }
+
+    fn user_message(&mut self, frame: &Value) -> Result<bool, String> {
+        if !self.initialized || self.active || self.finished {
+            return Err("user message outside initialized idle state".into());
+        }
+        if frame["message"]["role"] != "user"
+            || !(frame["message"]["content"].is_string() || frame["message"]["content"].is_array())
+        {
+            return Err("invalid user message".into());
+        }
+        if let Some(reference) = &self.options.resume {
+            let saved = fs::read_to_string(self.directory.join("session"));
+            if saved.as_deref().ok().map(str::trim) != Some(reference.as_str()) {
+                error_result(reference, "scripted session not found", None)?;
+                return Err("scripted session not found".into());
+            }
+            self.session.clone_from(reference);
+        } else if self.options.persist {
+            fs::write(self.directory.join("session"), &self.session)
+                .map_err(|error| format!("save fixture session: {error}"))?;
+        }
+        self.active = true;
+        self.init()?;
+        match self.scenario {
+            Scenario::Text | Scenario::Resume => {
+                text_start(&self.session)?;
+                finish_text(&self.session, &self.options.model)?;
+                self.finished = true;
+            }
+            Scenario::Approval | Scenario::ApprovalCancel | Scenario::Question => {
+                self.request_tool()?;
+            }
+            Scenario::Interrupt | Scenario::MissingTerminal => {
+                text_start(&self.session)?;
+                if self.scenario == Scenario::MissingTerminal {
+                    return Ok(false);
+                }
+            }
+            Scenario::MalformedOutput => {
+                let mut stdout = io::stdout().lock();
+                writeln!(stdout, "{{malformed").map_err(|error| error.to_string())?;
+                stdout.flush().map_err(|error| error.to_string())?;
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn answer(&mut self, frame: &Value) -> Result<(), String> {
+        let response = &frame["response"];
+        if response["request_id"] != REQUEST {
+            return Ok(());
+        }
+        if self.withdrawn {
+            fs::write(self.directory.join("late-answer-received"), "received")
+                .map_err(|error| format!("record late answer: {error}"))?;
+            return Ok(());
+        }
+        if !self.active
+            || self.finished
+            || !matches!(
+                self.scenario,
+                Scenario::Approval | Scenario::ApprovalCancel | Scenario::Question
+            )
+        {
+            return Err("answer without a pending request".into());
+        }
+        if response["subtype"] != "success" {
+            return Err("invalid control response subtype".into());
+        }
+        let choice = &response["response"];
+        let content = match choice["behavior"].as_str() {
+            Some("deny") => "Denied".to_owned(),
+            Some("allow") if self.scenario == Scenario::Question => {
+                let updated = &choice["updatedInput"];
+                if updated["questions"] != questions() || !updated["answers"].is_object() {
+                    return Err("invalid question answers".into());
+                }
+                updated["answers"].to_string()
+            }
+            Some("allow") => {
+                if choice["updatedInput"] != self.tool_input() {
+                    return Err("approved tool input does not match request".into());
+                }
+                let mut file = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(self.workspace.join("approved.txt"))
+                    .map_err(|error| format!("create approved fixture: {error}"))?;
+                file.write_all(b"approved\n")
+                    .map_err(|error| format!("write approved fixture: {error}"))?;
+                "Written".to_owned()
+            }
+            _ => return Err("invalid permission decision".into()),
+        };
+        send(
+            json!({"type":"user", "session_id":self.session, "parent_tool_use_id":null,
+            "message":{"role":"user","content":[{"type":"tool_result",
+            "tool_use_id":TOOL,"content":content}]}}),
+        )?;
+        result(&self.session, &self.options.model, &content)?;
+        self.finished = true;
+        Ok(())
+    }
+
+    fn command(&mut self, frame: Value) -> Result<bool, String> {
+        match frame["type"].as_str() {
+            Some("control_request") => {
+                let id = frame["request_id"]
+                    .as_str()
+                    .ok_or("control request missing request_id")?;
+                match frame["request"]["subtype"].as_str() {
+                    Some("initialize") if !self.initialized => {
+                        self.initialized = true;
+                        control_response(
+                            id,
+                            json!({"commands":[],"agents":[],
+                            "models":[{"value":self.options.model,
+                                "displayName":"Scripted model","description":"Test fixture",
+                                "supportsEffort":true,"supportedEffortLevels":["low","medium","high"]}],
+                            "account":{},"output_style":"default","available_output_styles":[],
+                            "claude_code_version":"2.1.311"}),
+                        )?;
+                    }
+                    Some("interrupt") if self.active && !self.finished && !self.stopping => {
+                        self.stopping = true;
+                        control_response(id, json!({"still_queued":[]}))?;
+                    }
+                    _ => return Err("unsupported or out-of-order control request".into()),
+                }
+            }
+            Some("control_response") => self.answer(&frame)?,
+            Some("user") => return self.user_message(&frame),
+            _ => return Err("unsupported or malformed input frame".into()),
+        }
+        Ok(true)
+    }
+
+    fn release_gates(&mut self) -> Result<(), String> {
+        if self.scenario == Scenario::ApprovalCancel
+            && self.active
+            && !self.finished
+            && !self.withdrawn
+            && self.directory.join("withdraw").exists()
+        {
+            self.withdrawn = true;
+            send(json!({"type":"control_cancel_request", "request_id":REQUEST}))?;
+        }
+        if self.withdrawn && !self.finished && self.directory.join("complete").exists() {
+            result(&self.session, &self.options.model, "Request withdrawn")?;
+            self.finished = true;
+        }
+        if self.stopping && !self.finished && self.directory.join("terminal").exists() {
+            // This interruption result is a fixture, not an observed native result shape.
+            error_result(&self.session, "scripted interruption", Some("interrupted"))?;
+            stream(
+                &self.session,
+                json!({"type":"content_block_delta", "index":0,
+                "delta":{"type":"text_delta", "text":"late output"}}),
+            )?;
+            self.finished = true;
+        }
+        Ok(())
+    }
+}
+
+fn run() -> Result<(), String> {
+    let args: Vec<_> = env::args().skip(1).collect();
+    if args == ["--version"] {
+        println!("2.1.311 (Claude Code)");
+        return Ok(());
+    }
+    let options = options(&args)?;
+    let directory = env::var_os("SPHYRNA_CLAUDE_CONTROL_DIR")
+        .map(PathBuf::from)
+        .ok_or("SPHYRNA_CLAUDE_CONTROL_DIR is required")?;
+    if !Path::new(&directory).is_dir() {
+        return Err("control directory must already exist".into());
+    }
+    let scenario = Scenario::from_env()?;
+    validate_scenario_options(scenario, &options)?;
+    let mut peer = Peer {
+        scenario,
+        session: options.session.clone(),
+        options,
+        directory,
+        workspace: env::current_dir().map_err(|error| error.to_string())?,
+        initialized: false,
+        active: false,
+        finished: false,
+        withdrawn: false,
+        stopping: false,
+    };
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut input = io::stdin().lock();
+        loop {
+            let mut line = String::new();
+            match input.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) if !line.ends_with('\n') => {
+                    let _ = sender.send(Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "unterminated JSON line",
+                    )));
+                    break;
+                }
+                Ok(_) => {
+                    if sender.send(Ok(line)).is_err() {
+                        break;
+                    }
+                }
+                Err(error) => {
+                    let _ = sender.send(Err(error));
+                    break;
+                }
+            }
+        }
+    });
+    loop {
+        match receiver.recv_timeout(Duration::from_millis(10)) {
+            Ok(line) => {
+                let line = line.map_err(|error| format!("stdin: {error}"))?;
+                let frame: Value =
+                    serde_json::from_str(&line).map_err(|_| "invalid JSON input frame")?;
+                if !peer.command(frame)? {
+                    break;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+        peer.release_gates()?;
+    }
+    Ok(())
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("scripted Claude peer: {error}");
+        std::process::exit(1);
+    }
+}

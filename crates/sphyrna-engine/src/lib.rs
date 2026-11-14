@@ -1,10 +1,15 @@
 mod continuation;
 mod history_store;
 mod organization;
+mod provider_checks;
 mod provider_ingest;
+mod provider_registry;
+mod question;
+mod queue;
 mod session_state;
 mod setup;
 use history_store::HistoryStore;
+pub use provider_registry::ProviderRegistry;
 use session_state::SessionState;
 use sphyrna_contracts::*;
 use sphyrna_provider::{
@@ -12,13 +17,13 @@ use sphyrna_provider::{
     protocol::{Outcome, ProviderEvent},
 };
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex, Weak},
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::{
-    sync::{broadcast, mpsc},
+    sync::{broadcast, mpsc, watch},
     task::JoinHandle,
 };
 use uuid::Uuid;
@@ -42,6 +47,8 @@ struct Runtime {
     task: Option<JoinHandle<()>>,
     turn_id: String,
     setup_generation: u64,
+    check_generation: u64,
+    provider_instance: String,
 }
 impl Drop for Runtime {
     fn drop(&mut self) {
@@ -53,23 +60,67 @@ struct State {
     sequence: u32,
     sessions: HashMap<String, SessionState>,
     projects: HashMap<String, Project>,
+    settings: BTreeMap<String, Setting>,
+    provider_checks: BTreeMap<String, ProviderCheck>,
+    provider_check_generations: HashMap<String, u64>,
+    provider_observed_versions: HashMap<String, (u64, String)>,
+    provider_check_attempted: HashSet<String>,
+    provider_check_jobs: HashMap<String, JoinHandle<()>>,
+    finishing_check_jobs: Vec<JoinHandle<()>>,
+    admissions: HashMap<String, Admission>,
+    queue_kicks: Vec<watch::Receiver<bool>>,
+    startup_checks_started: bool,
+    startup_check_waiter: Option<JoinHandle<()>>,
     selected_session: Option<String>,
     order: Vec<String>,
     active_workspaces: HashMap<String, String>,
     setup: Option<SetupState>,
+    setup_model: Option<String>,
+    setup_effort: Option<String>,
     storage: Option<StorageState>,
     receipts: HashMap<String, CommandReceipt>,
     runtimes: HashMap<String, Runtime>,
+    finishing_runtimes: Vec<JoinHandle<()>>,
+    finishing_sessions: HashSet<String>,
     closing: bool,
     setup_generation: u64,
-    setup_job: Option<JoinHandle<()>>,
     response_permits: HashMap<String, HashMap<String, ResponsePermit>>,
-    acknowledged_versions: HashSet<String>,
+    acknowledged_versions: HashSet<(String, String)>,
     runtime_recovery_error: Option<String>,
 }
 impl State {
+    fn cancel_provider_check(&mut self, instance: &str) {
+        if let Some(job) = self.provider_check_jobs.remove(instance) {
+            job.abort();
+            self.finishing_check_jobs.retain(|job| !job.is_finished());
+            self.finishing_check_jobs.push(job);
+        }
+    }
+    fn workspace_busy(&self, workspace: &str) -> bool {
+        self.active_workspaces.contains_key(workspace)
+            || self
+                .runtimes
+                .keys()
+                .chain(self.finishing_sessions.iter())
+                .any(|id| {
+                    self.sessions
+                        .get(id)
+                        .is_some_and(|session| session.detail.workspace == workspace)
+                })
+    }
+    fn acknowledged(&self, instance: &str) -> Vec<String> {
+        self.acknowledged_versions
+            .iter()
+            .filter_map(|(id, version)| (id == instance).then_some(version.clone()))
+            .collect()
+    }
+    fn version_acknowledged(&self, instance: &str, version: &str) -> bool {
+        self.acknowledged_versions
+            .contains(&(instance.to_string(), version.to_string()))
+    }
     fn snapshot(&self) -> Snapshot {
         Snapshot {
+            provider_checks: self.provider_checks.values().cloned().collect(),
             projects: self.ordered_projects(),
             runtime_recovery_error: self.runtime_recovery_error.clone(),
             sequence: self.sequence,
@@ -84,6 +135,16 @@ impl State {
     }
     fn apply(&mut self, update: &EntityUpdate) {
         match update {
+            EntityUpdate::ProviderCheckChanged { check } => {
+                self.provider_checks
+                    .insert(check.provider_instance.clone(), check.clone());
+            }
+            EntityUpdate::SettingChanged { setting } => {
+                self.settings.insert(setting.key.clone(), setting.clone());
+            }
+            EntityUpdate::SettingRemoved { key } => {
+                self.settings.remove(key);
+            }
             EntityUpdate::ProjectChanged { project } => {
                 self.projects.insert(project.id.clone(), project.clone());
             }
@@ -106,6 +167,7 @@ impl State {
                     state.detail.project_id = session.project_id.clone();
                     state.detail.pinned = session.pinned;
                     state.detail.unread = session.unread;
+                    state.detail.queue = session.queue.clone();
                     state.detail.last_activity_at_ms = session.last_activity_at_ms;
                     state.detail.provider_conversation_reference =
                         session.provider_conversation_reference.clone();
@@ -171,35 +233,67 @@ impl State {
 }
 struct Inner {
     state: Mutex<State>,
+    #[cfg(test)]
+    queue_start_hook: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     updates: broadcast::Sender<EngineEvent>,
-    provider: Arc<dyn Provider>,
+    providers: ProviderRegistry,
+    recovery_worker: Mutex<Option<std::thread::JoinHandle<()>>>,
     fixture_workspace: PathBuf,
 }
+#[derive(Clone)]
+struct Admission {
+    cancel: watch::Sender<bool>,
+    finished: watch::Receiver<bool>,
+    queued: Option<(String, String)>,
+}
+struct AdmissionGuard {
+    id: String,
+    engine: Weak<Inner>,
+    finished: watch::Sender<bool>,
+}
+impl Drop for AdmissionGuard {
+    fn drop(&mut self) {
+        if let Some(inner) = self.engine.upgrade() {
+            inner.state.lock().unwrap().admissions.remove(&self.id);
+        }
+        self.finished.send_replace(true);
+    }
+}
+enum AdmissionResult {
+    Cancelled,
+    Unavailable(String),
+    Completed(Result<Option<ProviderVersion>, String>),
+}
+type AdmissionWorker = std::thread::JoinHandle<AdmissionResult>;
 struct PreparedVersion {
     provider: Arc<dyn Provider>,
+    provider_instance: String,
     generation: u64,
-    result: Result<Option<ProviderVersion>, String>,
+    check_generation: u64,
+    result: AdmissionResult,
 }
 struct StoreRuntimeRegistry {
     inner: Weak<Inner>,
+    provider_instance: String,
     pending: Mutex<HashSet<String>>,
 }
 impl StoreRuntimeRegistry {
-    fn new(inner: Weak<Inner>) -> Self {
+    fn new(inner: Weak<Inner>, provider_instance: String) -> Self {
         Self {
             inner,
+            provider_instance,
             pending: Mutex::new(HashSet::new()),
         }
     }
 }
 impl RuntimeRegistry for StoreRuntimeRegistry {
     fn store(&self, id: &str, token: &str) -> Result<(), String> {
-        self.update(|store| store.store_runtime(id, token))?;
+        self.update(|store| store.store_runtime(id, token, &self.provider_instance))?;
         self.pending.lock().unwrap().insert(id.to_string());
         Ok(())
     }
     fn remove(&self, id: &str) -> Result<(), String> {
-        self.update(|store| store.remove_runtime(id))?;
+        self.update(|store| store.remove_runtime(id, &self.provider_instance))?;
         self.pending.lock().unwrap().remove(id);
         Ok(())
     }
@@ -252,16 +346,33 @@ fn now() -> f64 {
 
 impl Engine {
     pub fn new(workspace: PathBuf, provider: Arc<dyn Provider>) -> Self {
-        Self::initialize(workspace, provider, HistoryStore::memory(), None)
+        Self::new_with_registry(
+            workspace,
+            ProviderRegistry::new("default", provider).unwrap(),
+        )
+    }
+    pub fn new_with_registry(workspace: PathBuf, providers: ProviderRegistry) -> Self {
+        Self::initialize(workspace, providers, HistoryStore::memory(), None)
     }
     pub fn open(workspace: PathBuf, provider: Arc<dyn Provider>, directory: PathBuf) -> Self {
+        Self::open_with_registry(
+            workspace,
+            ProviderRegistry::new("default", provider).unwrap(),
+            directory,
+        )
+    }
+    pub fn open_with_registry(
+        workspace: PathBuf,
+        providers: ProviderRegistry,
+        directory: PathBuf,
+    ) -> Self {
         let path = directory
             .join("history.sqlite3")
             .to_string_lossy()
             .into_owned();
         Self::initialize(
             workspace,
-            provider,
+            providers,
             HistoryStore::open(&directory),
             Some(path),
         )
@@ -272,15 +383,37 @@ impl Engine {
         path: String,
         error: String,
     ) -> Self {
-        Self::initialize(workspace, provider, Err(error), Some(path))
+        Self::initialize(
+            workspace,
+            ProviderRegistry::new("default", provider).unwrap(),
+            Err(error),
+            Some(path),
+        )
     }
     fn initialize(
         workspace: PathBuf,
-        provider: Arc<dyn Provider>,
+        providers: ProviderRegistry,
         store: Result<HistoryStore, String>,
         path: Option<String>,
     ) -> Self {
-        let descriptor = provider.descriptor();
+        let descriptor = providers.primary().descriptor();
+        let provider_checks = providers
+            .entries()
+            .map(|(id, provider)| {
+                let descriptor = provider.descriptor();
+                (
+                    id.to_string(),
+                    ProviderCheck {
+                        provider_instance: id.to_string(),
+                        provider: descriptor.name,
+                        check_required: descriptor.requires_setup,
+                        checking: false,
+                        availability: None,
+                        error: None,
+                    },
+                )
+            })
+            .collect();
         let setup = descriptor.requires_setup.then(|| SetupState {
             project_id: None,
             untested_version: None,
@@ -299,19 +432,33 @@ impl Engine {
             sequence: 0,
             sessions: HashMap::new(),
             projects: HashMap::new(),
+            settings: BTreeMap::new(),
+            provider_checks,
+            provider_check_generations: HashMap::new(),
+            provider_observed_versions: HashMap::new(),
+            provider_check_attempted: HashSet::new(),
+            provider_check_jobs: HashMap::new(),
+            finishing_check_jobs: vec![],
+            admissions: HashMap::new(),
+            queue_kicks: vec![],
+            startup_checks_started: false,
+            startup_check_waiter: None,
             selected_session: None,
             order: vec![],
             active_workspaces: HashMap::new(),
             setup,
+            setup_model: None,
+            setup_effort: None,
             storage: path.as_ref().map(|p| StorageState {
                 path: p.clone(),
                 error: None,
             }),
             receipts: HashMap::new(),
             runtimes: HashMap::new(),
+            finishing_runtimes: vec![],
+            finishing_sessions: HashSet::new(),
             closing: false,
             setup_generation: 0,
-            setup_job: None,
             response_permits: HashMap::new(),
             acknowledged_versions: HashSet::new(),
             runtime_recovery_error: None,
@@ -320,6 +467,7 @@ impl Engine {
         let loaded = store.and_then(|mut store| {
             let (saved,receipts) = store.load()?;
             state.projects = store.projects()?.into_iter().map(|project| (project.id.clone(),project)).collect();
+            state.settings = store.settings()?.into_iter().map(|setting| (setting.key.clone(),setting)).collect();
             owned = store.owned_runtimes()?;
             state.sequence = saved.sequence;
             state.receipts = receipts;
@@ -348,24 +496,33 @@ impl Engine {
         }
         let engine = Self(Arc::new(Inner {
             state: Mutex::new(state),
+            #[cfg(test)]
+            queue_start_hook: Mutex::new(None),
             updates,
-            provider,
+            providers,
+            recovery_worker: Mutex::new(None),
             fixture_workspace: workspace,
         }));
         if !owned.is_empty() && engine.0.state.lock().unwrap().store.is_some() {
             // Keep the single-store lock until the recovery worker has finished.
             let inner = engine.0.clone();
-            let provider = engine.0.provider.clone();
-            std::thread::spawn(move || {
-                for (id, token) in owned {
-                    let result = provider.reap_runtime(&token).and_then(|()| {
-                        let mut state = inner.state.lock().unwrap();
-                        state
-                            .store
-                            .as_mut()
-                            .ok_or("History is unavailable")?
-                            .remove_runtime(&id)
-                    });
+            let providers = engine.0.providers.clone();
+            let worker = std::thread::spawn(move || {
+                for (id, token, provider_instance) in owned {
+                    let result = providers
+                        .get(&provider_instance)
+                        .ok_or_else(|| {
+                            format!("Provider instance '{provider_instance}' is unavailable")
+                        })
+                        .and_then(|provider| provider.reap_runtime(&token))
+                        .and_then(|()| {
+                            let mut state = inner.state.lock().unwrap();
+                            state
+                                .store
+                                .as_mut()
+                                .ok_or("History is unavailable")?
+                                .remove_runtime(&id, &provider_instance)
+                        });
                     if let Err(error) = result {
                         let mut state = inner.state.lock().unwrap();
                         Engine(inner.clone()).publish(
@@ -385,6 +542,7 @@ impl Engine {
                     EntityUpdate::RuntimeRecoveryChanged { error: None },
                 );
             });
+            *engine.0.recovery_worker.lock().unwrap() = Some(worker);
         }
         engine
     }
@@ -411,6 +569,16 @@ impl Engine {
                 .ok_or("Session not found")?
                 .detail
                 .clone(),
+        })
+    }
+    pub fn read_settings(&self) -> Result<SettingsSnapshot, String> {
+        let state = self.0.state.lock().unwrap();
+        if state.store.is_none() {
+            return Err("Settings are unavailable because the store could not be opened".into());
+        }
+        Ok(SettingsSnapshot {
+            sequence: state.sequence,
+            settings: state.settings.values().cloned().collect(),
         })
     }
     pub fn subscribe(&self) -> Subscription {
@@ -440,10 +608,33 @@ impl Engine {
         for runtime in state.runtimes.values() {
             let _ = runtime.controls.send(ProviderControl::Shutdown);
         }
-        if let Some(job) = state.setup_job.take() {
+        for admission in state.admissions.values() {
+            admission.cancel.send_replace(true);
+        }
+        for id in state
+            .provider_check_jobs
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+        {
+            state.cancel_provider_check(&id);
+        }
+        if let Some(job) = state.startup_check_waiter.take() {
             job.abort();
         }
         self.publish(state, EntityUpdate::StorageChanged { storage });
+        let checking: Vec<_> = state
+            .provider_checks
+            .values()
+            .filter(|check| check.checking)
+            .cloned()
+            .collect();
+        for mut check in checking {
+            check.checking = false;
+            check.availability = None;
+            check.error = Some("History is unavailable; provider check stopped".into());
+            self.publish(state, EntityUpdate::ProviderCheckChanged { check });
+        }
     }
     fn publish(&self, state: &mut State, update: EntityUpdate) {
         state.sequence = state
@@ -485,6 +676,75 @@ impl Engine {
         }
         true
     }
+    fn begin_admission(
+        state: &mut State,
+        engine: Weak<Inner>,
+        provider: Arc<dyn Provider>,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+        queued: Option<(String, String)>,
+    ) -> Result<(AdmissionGuard, AdmissionWorker), String> {
+        let id = id();
+        let (cancel, mut cancellation) = watch::channel(false);
+        let (finished, completion) = watch::channel(false);
+        let worker = std::thread::Builder::new()
+            .name("provider-admission".into())
+            .spawn(move || {
+                let runtime = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(runtime) => runtime,
+                    Err(error) => {
+                        return AdmissionResult::Unavailable(format!(
+                            "Could not start provider version check: {error}"
+                        ));
+                    }
+                };
+                let result = runtime.block_on(async move {
+                    tokio::select! {
+                        biased;
+                        _ = cancellation.changed() => AdmissionResult::Cancelled,
+                        result = provider.prepare_version_owned(workspace, registry) => AdmissionResult::Completed(result),
+                    }
+                });
+                // The default compatibility check can be a blocking, non-process
+                // callback. It must not retain the store or delay shutdown.
+                runtime.shutdown_background();
+                result
+            })
+            .map_err(|error| format!("Could not start provider version check: {error}"))?;
+        state.admissions.insert(
+            id.clone(),
+            Admission {
+                cancel,
+                finished: completion,
+                queued,
+            },
+        );
+        Ok((
+            AdmissionGuard {
+                id,
+                engine,
+                finished,
+            },
+            worker,
+        ))
+    }
+    fn finish_admission(worker: AdmissionWorker) -> AdmissionResult {
+        worker.join().unwrap_or_else(|_| {
+            AdmissionResult::Unavailable("Provider version check failed unexpectedly".into())
+        })
+    }
+    fn cancel_queued_admissions(state: &State, session_id: &str, entry_id: Option<&str>) {
+        for admission in state.admissions.values() {
+            if admission.queued.as_ref().is_some_and(|(session, entry)| {
+                session == session_id && entry_id.is_none_or(|expected| expected == entry)
+            }) {
+                admission.cancel.send_replace(true);
+            }
+        }
+    }
     pub fn dispatch(&self, command: Command) -> CommandReceipt {
         self.dispatch_prepared(command, None)
     }
@@ -507,6 +767,11 @@ impl Engine {
         };
         receipt.session_id = match &command {
             Command::AnswerRequest { session_id, .. }
+            | Command::AnswerQuestion { session_id, .. }
+            | Command::QueueMessage { session_id, .. }
+            | Command::RemoveQueuedMessage { session_id, .. }
+            | Command::PauseQueue { session_id, .. }
+            | Command::ResumeQueue { session_id, .. }
             | Command::SendMessage { session_id, .. }
             | Command::Interrupt { session_id, .. }
             | Command::RenameSession { session_id, .. }
@@ -527,6 +792,36 @@ impl Engine {
             receipt.error = Some("Application is shutting down".into());
         } else {
             match command.clone() {
+                Command::RecheckProvider {
+                    provider_instance, ..
+                } => {
+                    effect = self.recheck_provider(
+                        &mut state,
+                        &mut receipt,
+                        &mut changes,
+                        provider_instance,
+                    );
+                }
+                Command::SaveSetting { setting, .. } => {
+                    if setting.key.trim().is_empty() {
+                        receipt.error = Some("Setting key must not be empty".into());
+                    } else {
+                        if state.settings.get(&setting.key) != Some(&setting) {
+                            changes.push(EntityUpdate::SettingChanged { setting });
+                        }
+                        receipt.accepted = true;
+                    }
+                }
+                Command::ClearSetting { key, .. } => {
+                    if key.trim().is_empty() {
+                        receipt.error = Some("Setting key must not be empty".into());
+                    } else {
+                        if state.settings.contains_key(&key) {
+                            changes.push(EntityUpdate::SettingRemoved { key });
+                        }
+                        receipt.accepted = true;
+                    }
+                }
                 Command::Configure {
                     workspace,
                     model,
@@ -651,7 +946,7 @@ impl Engine {
                     version,
                     ..
                 } => {
-                    if provider_instance != "default"
+                    if provider_instance != self.0.providers.primary_id()
                         || !state
                             .setup
                             .as_ref()
@@ -664,7 +959,10 @@ impl Engine {
                         setup.acknowledged_version = Some(version.clone());
                         changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
                         receipt.accepted = true;
-                        effect = Some(Effect::AcknowledgeVersion { version });
+                        effect = Some(Effect::AcknowledgeVersion {
+                            provider_instance,
+                            version,
+                        });
                     }
                 }
                 Command::SendMessage {
@@ -687,6 +985,55 @@ impl Engine {
                         request_id,
                         option_id,
                     );
+                }
+                Command::AnswerQuestion {
+                    session_id,
+                    request_id,
+                    answers,
+                    ..
+                } => {
+                    effect = self.answer_question(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        session_id,
+                        request_id,
+                        answers,
+                    );
+                }
+                Command::QueueMessage {
+                    session_id,
+                    text,
+                    model_selection,
+                    ..
+                } => {
+                    effect = self.queue_message(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        session_id,
+                        text,
+                        model_selection,
+                    );
+                }
+                Command::RemoveQueuedMessage {
+                    session_id,
+                    message_id,
+                    ..
+                } => {
+                    effect = self.remove_queued_message(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        session_id,
+                        message_id,
+                    );
+                }
+                Command::PauseQueue { session_id, .. } => {
+                    self.pause_queue(&state, &mut receipt, &mut changes, session_id);
+                }
+                Command::ResumeQueue { session_id, .. } => {
+                    effect = self.resume_queue(&state, &mut receipt, &mut changes, session_id);
                 }
                 Command::StartSession { text, .. } => {
                     let workspace = state
@@ -731,11 +1078,12 @@ impl Engine {
                             Some("Complete provider setup before sending a message".into());
                     } else {
                         let workspace = canonical.unwrap().to_string_lossy().into_owned();
-                        if state.active_workspaces.contains_key(&workspace) {
+                        if state.workspace_busy(&workspace) {
                             receipt.error =
                                 Some(format!("A Turn is already active in {workspace}"));
                         } else {
-                            let descriptor = self.0.provider.descriptor();
+                            let provider_instance = self.0.providers.primary_id().to_string();
+                            let descriptor = self.0.providers.primary().descriptor();
                             let selection = state
                                 .setup
                                 .as_ref()
@@ -749,6 +1097,7 @@ impl Engine {
                             let turn_id = id();
                             let timestamp = now();
                             let summary = SessionSummary {
+                                queue: MessageQueue::default(),
                                 project_id: state.setup.as_ref().and_then(|s| s.project_id.clone()),
                                 pinned: false,
                                 unread: false,
@@ -756,7 +1105,7 @@ impl Engine {
                                 title: text.chars().take(64).collect(),
                                 workspace: workspace.clone(),
                                 provider: descriptor.name,
-                                provider_instance: "default".into(),
+                                provider_instance: provider_instance.clone(),
                                 provider_conversation_reference: None,
                                 continuation_unavailable_reason: Some("This Session cannot be continued because its provider conversation was not confirmed".into()),
                                 created_at_ms: timestamp,
@@ -806,18 +1155,16 @@ impl Engine {
                             effect = Some(Effect::Start {
                                 session_id,
                                 turn_id,
+                                provider_instance: provider_instance.clone(),
                                 request: StartRequest {
                                     workspace: PathBuf::from(workspace),
                                     text,
                                     model_selection: selection,
                                     conversation_reference: None,
-                                    acknowledged_versions: state
-                                        .acknowledged_versions
-                                        .iter()
-                                        .cloned()
-                                        .collect(),
+                                    acknowledged_versions: state.acknowledged(&provider_instance),
                                     runtime_registry: Some(Arc::new(StoreRuntimeRegistry::new(
                                         Arc::downgrade(&self.0),
+                                        provider_instance,
                                     ))),
                                 },
                             });
@@ -850,9 +1197,23 @@ impl Engine {
                                 let mut summary = session.summary.clone();
                                 summary.latest_turn_status = TurnStatus::Stopping;
                                 summary.pending_requests = 0;
+                                summary.queue.paused = true;
+                                summary.queue.pause_reason = Some("Stopped by the user".into());
                                 summary.last_activity_at_ms = now();
                                 changes.push(EntityUpdate::SessionChanged { session: summary });
                                 effect = Some(Effect::Interrupt { session_id });
+                            } else if session
+                                .detail
+                                .turns
+                                .last()
+                                .is_some_and(|latest| latest.id == turn_id)
+                                && !session.summary.queue.paused
+                                && !session.summary.queue.entries.is_empty()
+                            {
+                                let mut summary = session.summary.clone();
+                                summary.queue.paused = true;
+                                summary.queue.pause_reason = Some("Stopped by the user".into());
+                                changes.push(EntityUpdate::SessionChanged { session: summary });
                             }
                         } else {
                             receipt.error = Some("Turn not found".into());
@@ -863,32 +1224,127 @@ impl Engine {
                 }
             }
         }
-        if matches!(effect, Some(Effect::Start { .. })) {
+        let start = match &effect {
+            Some(Effect::Start {
+                provider_instance,
+                request,
+                ..
+            }) => Some((
+                provider_instance.clone(),
+                request.workspace.clone(),
+                request.runtime_registry.clone(),
+            )),
+            _ => None,
+        };
+        if let Some((provider_instance, workspace, registry)) = start {
             let Some(preflight) = prepared.as_ref() else {
-                let provider = self.0.provider.for_turn();
+                let provider = self
+                    .0
+                    .providers
+                    .get(&provider_instance)
+                    .expect("Start requires a registered provider instance")
+                    .for_turn();
                 let generation = state.setup_generation;
+                let check_generation = state
+                    .provider_check_generations
+                    .get(&provider_instance)
+                    .copied()
+                    .unwrap_or(0);
+                let admission = Self::begin_admission(
+                    &mut state,
+                    Arc::downgrade(&self.0),
+                    provider.clone(),
+                    workspace,
+                    registry,
+                    None,
+                );
+                // Revalidation rebuilds the effect. Release its registry before
+                // waiting so cleanup failure is published before admission ends.
+                drop(effect);
                 drop(state);
-                let result = provider.prepare_version();
+                let (guard, result) = match admission {
+                    Ok((guard, worker)) => (Some(guard), Self::finish_admission(worker)),
+                    Err(error) => (None, AdmissionResult::Unavailable(error)),
+                };
                 // Revalidate the command and its receipt after provider I/O. Other
                 // Sessions, selection and shutdown remain responsive while it waits.
-                return self.dispatch_prepared(
+                let receipt = self.dispatch_prepared(
                     command,
                     Some(PreparedVersion {
                         provider,
+                        provider_instance,
                         generation,
+                        check_generation,
                         result,
                     }),
                 );
+                drop(guard);
+                return receipt;
             };
             let mut refusal = None;
-            if preflight.generation != state.setup_generation {
+            if preflight.provider_instance != provider_instance
+                || (provider_instance == self.0.providers.primary_id()
+                    && preflight.generation != state.setup_generation)
+            {
                 refusal = Some(
                     "Provider setup changed while checking its version. Send the message again."
                         .to_string(),
                 );
-            } else if let Ok(Some(version)) = &preflight.result
+            } else if let AdmissionResult::Cancelled = &preflight.result {
+                refusal = Some("Provider version check cancelled".to_string());
+            } else if let AdmissionResult::Unavailable(error) = &preflight.result {
+                refusal = Some(format!("Provider version check failed: {error}"));
+            } else if let AdmissionResult::Completed(Err(error)) = &preflight.result {
+                if let (
+                    Command::SendMessage { .. },
+                    Some(Effect::Start {
+                        session_id,
+                        turn_id,
+                        ..
+                    }),
+                ) = (&command, &effect)
+                {
+                    let timestamp = now();
+                    let turn = changes
+                        .iter_mut()
+                        .find_map(|change| match change {
+                            EntityUpdate::TurnChanged { turn, .. } if turn.id == *turn_id => {
+                                Some(turn)
+                            }
+                            _ => None,
+                        })
+                        .expect("follow-up has a pending Turn");
+                    turn.status = TurnStatus::Failed;
+                    turn.error = Some(format!(
+                        "Provider version check failed: {error} This Turn may exist only in Sphyrna history."
+                    ));
+                    turn.settled_at_ms = Some(timestamp);
+                    let summary = changes
+                        .iter_mut()
+                        .find_map(|change| match change {
+                            EntityUpdate::SessionChanged { session }
+                                if session.id == *session_id =>
+                            {
+                                Some(session)
+                            }
+                            _ => None,
+                        })
+                        .expect("follow-up has a pending Session update");
+                    summary.latest_turn_status = TurnStatus::Failed;
+                    summary.last_activity_at_ms = timestamp;
+                    summary.queue.paused = true;
+                    summary.queue.pause_reason =
+                        Some("The previous Turn did not complete normally".into());
+                    if state.selected_session.as_deref() != Some(session_id) {
+                        summary.unread = true;
+                    }
+                    effect = None;
+                } else {
+                    refusal = Some(format!("Provider version check failed: {error}"));
+                }
+            } else if let AdmissionResult::Completed(Ok(Some(version))) = &preflight.result
                 && !version.tested
-                && !state.acknowledged_versions.contains(&version.version)
+                && !state.version_acknowledged(&provider_instance, &version.version)
             {
                 refusal = Some(
                     "Acknowledge the untested provider version before starting work".to_string(),
@@ -906,14 +1362,35 @@ impl Engine {
                 };
                 receipt.error = Some(error);
             }
-            if preflight.generation == state.setup_generation
-                && let Ok(Some(version)) = &preflight.result
+            if preflight.provider_instance == provider_instance
+                && let AdmissionResult::Completed(Ok(Some(version))) = &preflight.result
+                && let Some(update) = provider_checks::note_version(
+                    &mut state,
+                    &provider_instance,
+                    preflight.check_generation,
+                    &version.version,
+                )
+            {
+                changes.push(update);
+            }
+            if provider_instance == self.0.providers.primary_id()
+                && preflight.provider_instance == provider_instance
+                && preflight.generation == state.setup_generation
+                && let AdmissionResult::Completed(Ok(Some(version))) = &preflight.result
                 && let Some(mut setup) = state.setup.clone()
             {
+                if setup
+                    .availability
+                    .as_ref()
+                    .is_some_and(|availability| availability.version != version.version)
+                {
+                    setup.availability = None;
+                    setup.selection = None;
+                    setup.error = Some("Provider version changed; recheck is required".into());
+                }
                 setup.untested_version = (!version.tested).then(|| version.version.clone());
                 setup.acknowledged_version = state
-                    .acknowledged_versions
-                    .contains(&version.version)
+                    .version_acknowledged(&provider_instance, &version.version)
                     .then(|| version.version.clone());
                 changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
             }
@@ -931,6 +1408,27 @@ impl Engine {
         if let Some(selected) = next_selection {
             state.selected_session = selected;
         }
+        if receipt.accepted {
+            match &command {
+                Command::PauseQueue { session_id, .. } => {
+                    Self::cancel_queued_admissions(&state, session_id, None);
+                }
+                Command::RemoveQueuedMessage {
+                    session_id,
+                    message_id,
+                    ..
+                } => Self::cancel_queued_admissions(&state, session_id, Some(message_id)),
+                Command::Interrupt { session_id, .. }
+                    if state
+                        .sessions
+                        .get(session_id)
+                        .is_some_and(|session| session.summary.queue.paused) =>
+                {
+                    Self::cancel_queued_admissions(&state, session_id, None);
+                }
+                _ => {}
+            }
+        }
         if let Some(effect) = effect {
             self.execute(&mut state, effect, prepared);
         }
@@ -940,8 +1438,17 @@ impl Engine {
         match effect {
             Effect::InvalidateTarget => {
                 state.setup_generation += 1;
-                if let Some(job) = state.setup_job.take() {
-                    job.abort();
+                let id = self.0.providers.primary_id();
+                *state
+                    .provider_check_generations
+                    .entry(id.to_string())
+                    .or_default() += 1;
+                state.cancel_provider_check(id);
+                if let Some(mut check) = state.provider_checks.get(id).cloned() {
+                    check.checking = false;
+                    check.availability = None;
+                    check.error = Some("Provider target changed; retry the check".into());
+                    self.publish(state, EntityUpdate::ProviderCheckChanged { check });
                 }
             }
             Effect::Inspect {
@@ -950,14 +1457,21 @@ impl Engine {
                 model,
                 effort,
             } => self.inspect(state, generation, workspace, model, effort),
+            Effect::RecheckSecondary { provider_instance } => {
+                self.inspect_instance(state, provider_instance, None, None, None, None);
+            }
             Effect::Start {
                 session_id,
                 turn_id,
+                provider_instance,
                 request,
             } => {
                 let (controls, control_rx) = mpsc::unbounded_channel();
                 let engine = Arc::downgrade(&self.0);
-                let provider = prepared.expect("Start was prepared before commit").provider;
+                let prepared = prepared.expect("Start was prepared before commit");
+                let provider = prepared.provider;
+                let setup_generation = prepared.generation;
+                let check_generation = prepared.check_generation;
                 let target = session_id.clone();
                 let runtime_turn = turn_id.clone();
                 let task = tokio::spawn(async move {
@@ -970,13 +1484,21 @@ impl Engine {
                         controls,
                         task: Some(task),
                         turn_id: runtime_turn,
-                        setup_generation: state.setup_generation,
+                        setup_generation,
+                        check_generation,
+                        provider_instance,
                     },
                 );
             }
-            Effect::AcknowledgeVersion { version } => {
-                state.acknowledged_versions.insert(version);
+            Effect::AcknowledgeVersion {
+                provider_instance,
+                version,
+            } => {
+                state
+                    .acknowledged_versions
+                    .insert((provider_instance, version));
             }
+            Effect::KickQueue { session_id } => self.schedule_queue(state, session_id),
             Effect::Interrupt { session_id } => {
                 revoke(state, &session_id);
                 if let Some(runtime) = state.runtimes.get(&session_id) {
@@ -1053,13 +1575,40 @@ impl Engine {
         if let Some(inner) = engine.upgrade() {
             let mut state = inner.state.lock().unwrap();
             if !state.closing {
-                state.runtimes.remove(&session_id);
+                // Removing a runtime inside its own task must not detach the
+                // remaining task tail from shutdown's cleanup boundary.
+                state.finishing_runtimes.retain(|task| !task.is_finished());
+                if let Some(mut runtime) = state.runtimes.remove(&session_id)
+                    && let Some(task) = runtime.task.take()
+                {
+                    state.finishing_sessions.insert(session_id.clone());
+                    let engine = Arc::downgrade(&inner);
+                    let waiter = tokio::spawn(async move {
+                        let _ = task.await;
+                        if let Some(inner) = engine.upgrade() {
+                            let mut state = inner.state.lock().unwrap();
+                            state.finishing_sessions.remove(&session_id);
+                            if !state.closing {
+                                Self(inner.clone()).schedule_queue(&mut state, session_id);
+                            }
+                        }
+                    });
+                    state.finishing_runtimes.push(waiter);
+                }
             }
         }
     }
 
     pub async fn shutdown(&self) {
-        let (runtimes, setup_job) = {
+        let (
+            runtimes,
+            finishing_runtimes,
+            check_jobs,
+            finishing_check_jobs,
+            startup_check_waiter,
+            admissions,
+            queue_kicks,
+        ) = {
             let mut state = self.0.state.lock().unwrap();
             state.closing = true;
             for permits in state.response_permits.values() {
@@ -1067,13 +1616,49 @@ impl Engine {
                     permit.revoke();
                 }
             }
-            let setup_job = state.setup_job.take();
-            if let Some(job) = &setup_job {
+            let check_jobs = std::mem::take(&mut state.provider_check_jobs);
+            for job in check_jobs.values() {
                 job.abort();
             }
-            (std::mem::take(&mut state.runtimes), setup_job)
+            let startup_check_waiter = state.startup_check_waiter.take();
+            if let Some(job) = &startup_check_waiter {
+                job.abort();
+            }
+            let admissions: Vec<_> = state.admissions.values().cloned().collect();
+            for admission in &admissions {
+                admission.cancel.send_replace(true);
+            }
+            (
+                std::mem::take(&mut state.runtimes),
+                std::mem::take(&mut state.finishing_runtimes),
+                check_jobs,
+                std::mem::take(&mut state.finishing_check_jobs),
+                startup_check_waiter,
+                admissions,
+                state.queue_kicks.clone(),
+            )
         };
-        if let Some(job) = setup_job {
+        for mut admission in admissions {
+            while !*admission.finished.borrow_and_update() {
+                if admission.finished.changed().await.is_err() {
+                    break;
+                }
+            }
+        }
+        for mut kick in queue_kicks {
+            while !*kick.borrow_and_update() {
+                if kick.changed().await.is_err() {
+                    break;
+                }
+            }
+        }
+        for job in check_jobs.into_values() {
+            let _ = job.await;
+        }
+        for job in finishing_check_jobs {
+            let _ = job.await;
+        }
+        if let Some(job) = startup_check_waiter {
             let _ = job.await;
         }
         for runtime in runtimes.values() {
@@ -1083,6 +1668,13 @@ impl Engine {
             if let Some(task) = runtime.task.take() {
                 let _ = task.await;
             }
+        }
+        for task in finishing_runtimes {
+            let _ = task.await;
+        }
+        let recovery_worker = self.0.recovery_worker.lock().unwrap().take();
+        if let Some(worker) = recovery_worker {
+            let _ = tokio::task::spawn_blocking(move || worker.join()).await;
         }
         let mut state = self.0.state.lock().unwrap();
         if !Self::storage_failed(&state) {
@@ -1099,20 +1691,28 @@ impl Engine {
 enum Effect {
     InvalidateTarget,
     AcknowledgeVersion {
+        provider_instance: String,
         version: String,
     },
     Inspect {
         generation: u64,
-        workspace: PathBuf,
+        workspace: Option<PathBuf>,
         model: Option<String>,
         effort: Option<String>,
+    },
+    RecheckSecondary {
+        provider_instance: String,
     },
     Start {
         session_id: String,
         turn_id: String,
+        provider_instance: String,
         request: StartRequest,
     },
     Interrupt {
+        session_id: String,
+    },
+    KickQueue {
         session_id: String,
     },
     Answer {
@@ -1140,7 +1740,11 @@ fn close_requests(
         if request.turn_id == turn_id && request.status == RequestStatus::Pending {
             let mut request = request.clone();
             request.status = status;
-            request.uncertain = request.selected_option.is_some();
+            request.uncertain = request.selected_option.is_some()
+                || request
+                    .question
+                    .as_ref()
+                    .is_some_and(|q| q.answers.is_some());
             changes.push(EntityUpdate::RequestChanged {
                 session_id: session.summary.id.clone(),
                 request,
@@ -1186,9 +1790,13 @@ fn recovery(state: &State, notice: &str) -> Vec<EntityUpdate> {
                 }
             }
         }
-        if changed {
+        if changed || (!session.summary.queue.entries.is_empty() && !session.summary.queue.paused) {
             let mut summary = session.summary.clone();
-            summary.latest_turn_status = TurnStatus::Interrupted;
+            if changed {
+                summary.latest_turn_status = TurnStatus::Interrupted;
+            }
+            summary.queue.paused = true;
+            summary.queue.pause_reason = Some("Application restarted or closed".into());
             if state.selected_session.as_deref() != Some(session.summary.id.as_str()) {
                 summary.unread = true;
             }
@@ -1206,3 +1814,5 @@ mod continuation_tests;
 mod foundation_cost;
 #[cfg(test)]
 mod organization_tests;
+#[cfg(test)]
+mod queue_shutdown_tests;

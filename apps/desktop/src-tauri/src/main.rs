@@ -1,5 +1,7 @@
 use sphyrna_codex::{CodexProvider, ExecutableSearch};
-use sphyrna_contracts::{Command, CommandReceipt, ConnectionEvent, SessionDetail, Snapshot};
+use sphyrna_contracts::{
+    Command, CommandReceipt, ConnectionEvent, SessionDetail, SettingsSnapshot, Snapshot,
+};
 use sphyrna_engine::Engine;
 #[cfg(feature = "acceptance")]
 use sphyrna_provider::ProcessProvider;
@@ -40,6 +42,14 @@ async fn read_session(
 ) -> Result<SessionDetail, String> {
     let engine = engine.inner().clone();
     tauri::async_runtime::spawn_blocking(move || engine.detail(&session_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn read_settings(engine: State<'_, Engine>) -> Result<SettingsSnapshot, String> {
+    let engine = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || engine.read_settings())
         .await
         .map_err(|e| e.to_string())?
 }
@@ -157,7 +167,20 @@ fn main() {
                     error,
                 ),
             };
+            // The isolated native mock harness uses no provider capability.
+            // Ordinary builds always perform automatic startup checks.
+            #[cfg(feature = "acceptance")]
+            let automatic_checks =
+                std::env::var("SPHYRNA_ACCEPTANCE_MODE").as_deref() != Ok("mock");
+            #[cfg(not(feature = "acceptance"))]
+            let automatic_checks = true;
+            let checks_engine = engine.clone();
             app.manage(engine);
+            if automatic_checks {
+                tauri::async_runtime::spawn(async move {
+                    checks_engine.start_provider_checks();
+                });
+            }
             #[cfg(feature = "acceptance")]
             if let Some(dir) = std::env::var_os("SPHYRNA_CONTROL_DIR") {
                 let _ = std::fs::write(
@@ -171,6 +194,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             dispatch,
             read_session,
+            read_settings,
             connect,
             quit_app
         ]);

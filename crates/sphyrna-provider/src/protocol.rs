@@ -1,11 +1,21 @@
 use serde::{Deserialize, Serialize};
-use sphyrna_contracts::{ApprovalOption, ItemKind, WorkItem};
+use sphyrna_contracts::{
+    ApprovalOption, ItemKind, ModelSelection, Question, QuestionAnswer, WorkItem,
+};
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PeerCommand {
-    Start { text: String },
+    Start {
+        text: String,
+        conversation_reference: Option<String>,
+        model_selection: ModelSelection,
+    },
     Interrupt,
+    AnswerQuestion {
+        reference: String,
+        answers: Vec<QuestionAnswer>,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -56,6 +66,11 @@ pub enum ProviderEvent {
         scope: String,
         details: String,
         options: Vec<ApprovalOption>,
+    },
+    Question {
+        reference: String,
+        title: String,
+        questions: Vec<Question>,
     },
     ResponseSubmitted {
         reference: String,

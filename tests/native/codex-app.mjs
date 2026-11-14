@@ -48,8 +48,8 @@ export function alive(pid) {
 }
 
 export class CodexApp {
-  constructor(service, binary, root, id, scenario, live = false) {
-    Object.assign(this, { service, binary, id, scenario, live })
+  constructor(service, binary, root, id, scenario, live = false, mode = 'real') {
+    Object.assign(this, { service, binary, id, scenario, live, mode })
     this.scriptedExecutable = join(dirname(binary), 'sphyrna-scripted-codex')
     this.output = join(root, id)
     this.control = join(this.output, 'peer')
@@ -68,7 +68,8 @@ export class CodexApp {
     const env = {
       SPHYRNA_CODEX_TRACE_DIR: this.trace,
       SPHYRNA_DATA_DIR: this.dataDir,
-      SPHYRNA_CONTROL_DIR: this.control
+      SPHYRNA_CONTROL_DIR: this.control,
+      SPHYRNA_ACCEPTANCE_MODE: this.mode
     }
     if (!this.live)
       Object.assign(env, {

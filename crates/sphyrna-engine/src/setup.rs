@@ -52,6 +52,8 @@ impl Engine {
             let selected = select(availability, &setup.provider, model, effort);
             match selected {
                 Ok(selection) => {
+                    state.setup_model = Some(selection.model.clone());
+                    state.setup_effort = selection.effort.clone();
                     setup.selection = Some(selection);
                     receipt.accepted = true;
                 }
@@ -61,9 +63,13 @@ impl Engine {
             return None;
         }
         state.setup_generation += 1;
+        state.setup_model = model.clone();
+        state.setup_effort = effort.clone();
         let generation = state.setup_generation;
         setup.workspace = workspace;
         setup.checking = true;
+        setup.untested_version = None;
+        setup.acknowledged_version = None;
         setup.selection = None;
         setup.availability = None;
         setup.error = None;
@@ -71,7 +77,7 @@ impl Engine {
         changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
         Some(Effect::Inspect {
             generation,
-            workspace: path,
+            workspace: Some(path),
             model,
             effort,
         })
@@ -85,8 +91,17 @@ impl Engine {
         error: String,
     ) {
         state.setup_generation += 1;
-        if let Some(job) = state.setup_job.take() {
-            job.abort();
+        let instance = self.0.providers.primary_id();
+        *state
+            .provider_check_generations
+            .entry(instance.to_string())
+            .or_default() += 1;
+        state.cancel_provider_check(instance);
+        if let Some(mut check) = state.provider_checks.get(instance).cloned() {
+            check.checking = false;
+            check.availability = None;
+            check.error = Some(error.clone());
+            changes.push(EntityUpdate::ProviderCheckChanged { check });
         }
         let mut setup = state.setup.clone().unwrap();
         setup.workspace = workspace;
@@ -96,53 +111,6 @@ impl Engine {
         setup.selection = None;
         setup.error = Some(error);
         changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
-    }
-    pub(super) fn inspect(
-        &self,
-        state: &mut State,
-        generation: u64,
-        path: PathBuf,
-        model: Option<String>,
-        effort: Option<String>,
-    ) {
-        if let Some(job) = state.setup_job.take() {
-            job.abort();
-        }
-        let weak = Arc::downgrade(&self.0);
-        let provider = self.0.provider.clone();
-        let registry: Arc<dyn RuntimeRegistry> = Arc::new(StoreRuntimeRegistry::new(weak.clone()));
-        state.setup_job = Some(tokio::spawn(async move {
-            let result = provider.inspect(path, Some(registry)).await;
-            if let Some(inner) = weak.upgrade() {
-                let mut state = inner.state.lock().unwrap();
-                if state.closing
-                    || Engine::storage_failed(&state)
-                    || state.setup_generation != generation
-                {
-                    return;
-                }
-                let acknowledged_versions = state.acknowledged_versions.clone();
-                let setup = state.setup.as_mut().unwrap();
-                setup.checking = false;
-                match result {
-                    Ok(availability) => {
-                        setup.untested_version =
-                            (!availability.tested).then(|| availability.version.clone());
-                        setup.acknowledged_version = acknowledged_versions
-                            .contains(&availability.version)
-                            .then(|| availability.version.clone());
-                        match select(&availability, &setup.provider, model, effort) {
-                            Ok(selection) => setup.selection = Some(selection),
-                            Err(error) => setup.error = Some(error),
-                        }
-                        setup.availability = Some(availability);
-                    }
-                    Err(error) => setup.error = Some(error),
-                }
-                let setup = state.setup.clone();
-                Engine(inner.clone()).publish(&mut state, EntityUpdate::DraftChanged { setup });
-            }
-        }));
     }
     pub(super) fn answer(
         &self,
@@ -167,7 +135,10 @@ impl Engine {
             receipt.error = Some("This Turn no longer accepts answers".into());
             return None;
         }
-        if request.status != RequestStatus::Pending || request.selected_option.is_some() {
+        if request.question.is_some()
+            || request.status != RequestStatus::Pending
+            || request.selected_option.is_some()
+        {
             receipt.error = Some("Request is no longer answerable or already submitting".into());
             return None;
         }
@@ -202,7 +173,7 @@ impl Engine {
     }
 }
 
-fn select(
+pub(super) fn select(
     availability: &sphyrna_contracts::ProviderAvailability,
     provider: &str,
     model: Option<String>,

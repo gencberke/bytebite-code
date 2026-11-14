@@ -1,0 +1,10 @@
+[package]
+name = "sphyrna-checkpoint"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+libc = "0.2"
+rustix = { version = "1.1.6", features = ["fs"] }
+tempfile = "3"
+uuid.workspace = true

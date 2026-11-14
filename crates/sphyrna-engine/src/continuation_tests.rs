@@ -217,6 +217,7 @@ impl Provider for DelayedVersion {
             name: "Codex".into(),
             requires_setup: true,
             runtime_mode: "mode".into(),
+            capabilities: Default::default(),
         }
     }
     async fn inspect(
@@ -302,6 +303,15 @@ async fn stale_turn_version_does_not_replace_newer_setup() {
     assert_eq!(setup.availability.as_ref().unwrap().version, "B");
     assert!(setup.selection.is_some());
     assert_eq!(setup.untested_version, None);
+    let check = engine
+        .subscribe()
+        .snapshot
+        .provider_checks
+        .into_iter()
+        .find(|check| check.provider_instance == "default")
+        .unwrap();
+    assert_eq!(check.availability.unwrap().version, "B");
+    assert!(check.error.is_none());
     let before = setup.clone();
     let generation = engine.0.state.lock().unwrap().setup_generation;
     let rejected = engine.dispatch(Command::Configure {
@@ -355,6 +365,7 @@ impl Provider for GatedPreflight {
             name: "Codex".into(),
             requires_setup: true,
             runtime_mode: "mode".into(),
+            capabilities: Default::default(),
         }
     }
     async fn inspect(

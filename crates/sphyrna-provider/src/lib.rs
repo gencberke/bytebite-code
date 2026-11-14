@@ -2,7 +2,9 @@ mod process;
 pub mod protocol;
 use async_trait::async_trait;
 pub use process::ProcessProvider;
-use sphyrna_contracts::{ModelSelection, ProviderAvailability};
+use sphyrna_contracts::{
+    ModelSelection, ProviderAvailability, ProviderCapabilities, QuestionAnswer,
+};
 use std::{
     path::PathBuf,
     sync::{
@@ -53,6 +55,11 @@ pub enum ProviderControl {
         option_id: String,
         permit: ResponsePermit,
     },
+    AnswerQuestion {
+        reference: String,
+        answers: Vec<QuestionAnswer>,
+        permit: ResponsePermit,
+    },
 }
 
 #[derive(Clone)]
@@ -61,6 +68,7 @@ pub struct ProviderDescriptor {
     pub requires_setup: bool,
     /// Permission policy the provider enforces, shown before submission and recorded on the Turn.
     pub runtime_mode: String,
+    pub capabilities: ProviderCapabilities,
 }
 
 #[derive(Clone, Debug)]
@@ -70,7 +78,7 @@ pub struct ProviderVersion {
 }
 
 #[async_trait]
-pub trait Provider: Send + Sync {
+pub trait Provider: Send + Sync + 'static {
     /// Freeze verified configuration for an accepted Turn, independent of later draft inspection.
     fn for_turn(&self) -> Arc<dyn Provider>;
     /// Inspect only the executable version on a Turn-bound provider, before accepting
@@ -79,11 +87,25 @@ pub trait Provider: Send + Sync {
     fn prepare_version(&self) -> Result<Option<ProviderVersion>, String> {
         Ok(None)
     }
+    /// Prepare admission in the chosen workspace. Implementations that start a
+    /// process must register it durably and release it when this future is dropped.
+    async fn prepare_version_owned(
+        self: Arc<Self>,
+        _workspace: PathBuf,
+        _registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<Option<ProviderVersion>, String> {
+        // Legacy non-process checks may block. They retain no runtime registry or
+        // engine state and can finish independently after cancellation.
+        tokio::task::spawn_blocking(move || self.prepare_version())
+            .await
+            .map_err(|error| format!("Provider version check failed: {error}"))?
+    }
     fn descriptor(&self) -> ProviderDescriptor {
         ProviderDescriptor {
             name: "Scripted fake provider".into(),
             requires_setup: false,
             runtime_mode: "Scripted peer".into(),
+            capabilities: ProviderCapabilities::default(),
         }
     }
     async fn inspect(

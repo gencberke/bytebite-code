@@ -1,0 +1,101 @@
+use super::*;
+
+pub(super) fn valid_questions(questions: &[Question]) -> bool {
+    let mut question_ids = HashSet::new();
+    !questions.is_empty()
+        && questions.iter().all(|question| {
+            let mut choices = HashSet::new();
+            !question.id.is_empty()
+                && question_ids.insert(&question.id)
+                && (!question.options.is_empty() || question.allow_free_text)
+                && question
+                    .options
+                    .iter()
+                    .all(|choice| !choice.id.is_empty() && choices.insert(&choice.id))
+        })
+}
+
+fn valid_answers(questions: &[Question], answers: &[QuestionAnswer]) -> bool {
+    let mut seen = HashSet::new();
+    let valid = answers.iter().all(|answer| {
+        let Some(question) = questions.iter().find(|q| q.id == answer.question_id) else {
+            return false;
+        };
+        let mut options = HashSet::new();
+        let text = !answer.text.trim().is_empty();
+        seen.insert(&answer.question_id)
+            && (!text || question.allow_free_text)
+            && answer.option_ids.iter().all(|id| {
+                options.insert(id) && question.options.iter().any(|choice| choice.id == *id)
+            })
+            && (question.multi_select || answer.option_ids.len() + usize::from(text) <= 1)
+            && (question.optional || !answer.option_ids.is_empty() || text)
+    });
+    valid && questions.iter().all(|q| q.optional || seen.contains(&q.id))
+}
+
+impl Engine {
+    pub(super) fn answer_question(
+        &self,
+        state: &State,
+        receipt: &mut CommandReceipt,
+        changes: &mut Vec<EntityUpdate>,
+        session_id: String,
+        request_id: String,
+        answers: Vec<QuestionAnswer>,
+    ) -> Option<Effect> {
+        let Some(session) = state.sessions.get(&session_id) else {
+            receipt.error = Some("Session not found".into());
+            return None;
+        };
+        let Some(index) = session.requests.get(&request_id) else {
+            receipt.error = Some("Request not found".into());
+            return None;
+        };
+        let mut request = session.detail.requests[*index].clone();
+        let turn = &session.detail.turns[session.turns[&request.turn_id]];
+        let Some(question) = request.question.as_mut() else {
+            receipt.error = Some("This Request is not a question".into());
+            return None;
+        };
+        if turn.status != TurnStatus::Working
+            || request.status != RequestStatus::Pending
+            || question.answers.is_some()
+        {
+            receipt.error = Some("Request is no longer answerable or already submitting".into());
+            return None;
+        }
+        if !valid_answers(&question.questions, &answers) {
+            receipt.error = Some("Invalid question answers".into());
+            return None;
+        }
+        if state
+            .runtimes
+            .get(&session_id)
+            .is_none_or(|runtime| runtime.turn_id != turn.id)
+        {
+            receipt.error = Some("Provider response path is gone".into());
+            return None;
+        }
+        let permit = ResponsePermit::default();
+        let control = ProviderControl::AnswerQuestion {
+            reference: request.provider_reference.clone(),
+            answers: answers.clone(),
+            permit: permit.clone(),
+        };
+        question.answers = Some(answers);
+        changes.push(EntityUpdate::RequestChanged {
+            session_id: session_id.clone(),
+            request,
+        });
+        receipt.accepted = true;
+        receipt.session_id = Some(session_id.clone());
+        receipt.turn_id = Some(turn.id.clone());
+        Some(Effect::Answer {
+            session_id,
+            request_id,
+            control,
+            permit,
+        })
+    }
+}

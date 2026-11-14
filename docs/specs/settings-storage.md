@@ -1,0 +1,50 @@
+# Settings storage
+
+Status: draft; the E1 mechanism is implemented provisionally and is not yet
+connected to a user journey. The [mock-first plan](../plans/mock-first-app.md)
+authorizes the storage foundation; individual settings and their meaning remain
+to be specified by the relevant journeys. This is not owner acceptance of the
+UI-facing contract.
+
+## Purpose and boundary
+
+The engine owns a durable collection of settings in the same SQLite store as
+history. A setting has a non-blank string key and a JSON value. An absent key is
+distinct from a stored JSON null. No keys, defaults, validation of individual
+values, or provider side effects are defined here. Settings definitions must not
+put provider credentials or private CLI configuration in this store, consistent
+with [durable history](durable-history.md); the generic E1 seam cannot identify
+or enforce that restriction on arbitrary values.
+
+## Read, write and recovery
+
+- Reading returns all saved settings in key order with the engine sequence at
+  the read. Clients subscribe and use the sequence fence to reconcile changes
+  around a read, as for Session detail.
+- Saving replaces one value; clearing removes one key. Clearing an absent key
+  and saving an unchanged value succeed without publishing a settings change.
+  A blank key is rejected. Accepted changes publish a sequenced update only
+  after the value and command receipt commit together. Retries of a command id
+  return its original receipt, including after restart, without another change.
+- Migration creates an empty settings table without changing existing Projects,
+  history, receipts, owned runtimes or their sequence. All migration steps from
+  an earlier schema share one transaction. A failed migration preserves the old
+  store and reports an error.
+- A failed write publishes no settings change, leaves the last committed values
+  readable for the current engine, and follows the existing storage-error policy:
+  reject further commands and release active runtimes best-effort. A store that
+  cannot be opened, including malformed saved settings, reports an error rather
+  than returning an apparently empty settings collection.
+
+## Integration and open choices
+
+The generic key/value seam is provisional. Each setting's owning journey must
+define its key, value validation, default, behavior, applicable secrets boundary
+and UI before it is connected. A typed whole-settings contract is an alternative;
+the seam can be replaced or constrained during integration without changing the
+stored values. No settings screen or automatic provider-check behavior is claimed
+by this foundation.
+
+Real-store checks cover v4 migration and migration rollback, saved and cleared
+values across restart, receipts and write rollback. Native interaction and owner
+acceptance remain separate evidence.

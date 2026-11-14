@@ -2,7 +2,7 @@
 
 Status: implemented. Current schema and behavior are described here; [testing](../testing.md) records prior evidence and limits. This documentation change is not a fresh acceptance run.
 
-The engine owns one local SQLite store with schema v4: Projects, Sessions, Turns, Items, Requests, command receipts, owned-runtime records and sequence metadata. One application owns a store at a time. The host supplies the application-local data directory; UI and adapters do not write it. There is no stored event log or process-bound effect-intent outbox (D-27). Startup currently loads all Sessions, Turns, Items, Requests and receipts; selecting detail clones the full selected Session. [Paged history](paged-history.md) proposes a different boundary and remains draft.
+The accepted baseline uses one local SQLite store with schema v4: Projects, Sessions, Turns, Items, Requests, command receipts, owned-runtime records and sequence metadata. The provisional [settings storage](settings-storage.md) and [provider registry](provider-registry.md) foundations extend the current source to schema v6; their engine evidence and connected acceptance are separate from that baseline. One application owns a store at a time. The host supplies the application-local data directory; UI and adapters do not write it. There is no stored event log or process-bound effect-intent outbox (D-27). Startup currently loads all Sessions, Turns, Items, Requests and receipts; selecting detail clones the full selected Session. [Paged history](paged-history.md) proposes a different boundary and remains draft.
 
 ## Entities and ownership
 
@@ -56,7 +56,21 @@ Changed entity rows and any command receipt commit atomically before publication
 
 Migration to v4 is transactional: a failure leaves the old file intact, and unknown newer schemas and corrupt stores are refused without replacement. Legacy migration preserves ids, order, completed content, receipts and Request outcomes; stored events and process-bound effects are not carried forward. v3 migration introduces Projects without inferring them from existing workspaces.
 
+The provisional v5 migration adds settings, and v6 adds a provider-instance
+owner for runtime records, backfilling earlier records as `default`. Migration
+steps share one transaction, preserve existing data and follow the same
+non-destructive rules on failure or unknown newer versions.
+
 Startup recovery interrupts every active Turn, expires live Requests and is idempotent. It does not replay effects. History is readable without provider availability and while owned-runtime recovery runs. Before any new provider work, application-owned runtime records are reaped; failure retains the record and refuses work. Cleanup identifies only owned work, not unrelated processes. This does not undo workspace changes or prove their cessation at the instant of host loss. Explicit Quit awaits owned runtime cleanup and saves truthful interrupted state.
+
+D-39 adds a separate passive provider check at application startup, described in
+the provisional [provider-check spec](provider-checks.md). It may inspect version,
+account, policy and catalog after owned-runtime recovery; it must not resume a
+conversation, start a Turn or replay a Request. Reading/selecting/reloading history
+does not trigger additional provider traffic. Native recovery checks account for
+and verify this startup lifecycle separately before asserting passive history
+reads. Unavailable providers do not hide history, and failed storage still starts
+no provider work. Earlier zero-traffic launch evidence predates this extension.
 
 A failed write withholds the failed transition and success, exposes the error, rejects new work and answers, and releases active runtimes best-effort. Last committed history remains readable; no empty-store fallback or repair occurs. Single-owner locking, bounded waits and transactional SQLite recovery protect application-process crash consistency, without an additional power-loss guarantee. No automatic history or receipt pruning is performed.
 

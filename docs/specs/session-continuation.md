@@ -90,7 +90,7 @@ scripted Codex peer, extended to keep conversations across runtimes.
 | Id | Scenario | Required evidence |
 | --- | --- | --- |
 | T1 | Follow-up | Second message in a Session: the peer sees a resume of the stored reference and one new turn, no new conversation. Two Turns shown in order with stable ids. |
-| T2 | Restart, then continue | Quit, relaunch and select history with the provider both removed and restored: history readable, zero provider traffic including version probes before a send. Then send: one resume, no replay of earlier approvals or work. |
+| T2 | Restart, then continue | Quit, relaunch and select history with the provider both removed and restored: history readable. After the separately verified D-39 passive startup check, selection and renderer reads create zero additional provider traffic, including version probes. Then send: one resume, no replay of earlier approvals or work. |
 | T3 | Not continuable | A migrated first-schema Session and a Session whose first Turn ended before confirmation: read-only composer with the explanation; a send command is refused with no provider traffic. |
 | T4 | Resume failures | Conversation missing, enforcement mismatch on resume, provider missing: a failed Turn with the specific message, the user's message kept, no replacement conversation in the peer's journal, and a later attempt possible. Missing workspace is refused before a Turn exists. |
 | T5 | Loss and reaping | Kill the host during a follow-up whose runtime has detached work. On relaunch the application itself ends that work before any send: its processes are gone, an unrelated sentinel and a runtime recorded by a different store are alive. Then a follow-up succeeds on one runtime. Fixture teardown is not counted as the evidence. |

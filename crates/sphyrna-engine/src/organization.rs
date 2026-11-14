@@ -209,6 +209,7 @@ impl Engine {
             .last()
             .is_some_and(|turn| turn.status.is_active())
             || state.runtimes.contains_key(&session_id)
+            || state.finishing_sessions.contains(&session_id)
         {
             receipt.error = Some(
                 "Stop the active Turn and wait for cleanup before deleting this Session".into(),

@@ -155,7 +155,7 @@ const build = {
   node: process.version,
   caseSelection: process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : 'all',
   configuration: process.argv.includes('--mock')
-    ? 'acceptance host + isolated store; native WebKit mock.html; simulated source, no page IPC or provider work'
+    ? 'acceptance mock host + isolated store; native WebKit mock.html; simulated source, no startup checks, page IPC or provider work'
     : 'acceptance feature + tauri.acceptance.conf.json; embedded WebDriver, bundled frontend, real IPC; no mocks'
 }
 await writeFile(join(run, 'build.json'), JSON.stringify(build, null, 2))

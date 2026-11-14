@@ -1,3 +1,4 @@
+use sphyrna_contracts::{Question, QuestionOption};
 use sphyrna_provider::protocol::{Outcome, PeerCommand, ProviderEvent};
 use std::{fs::OpenOptions, io::Write, path::PathBuf, time::Duration};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines, Stdin};
@@ -11,18 +12,17 @@ struct Script {
 
 impl Script {
     fn journal(&self, stage: &str) {
+        self.journal_value(serde_json::json!({"stage": stage}));
+    }
+    fn journal_value(&self, mut entry: serde_json::Value) {
         if let Some(dir) = &self.dir {
             let mut file = OpenOptions::new()
                 .create(true)
                 .append(true)
                 .open(dir.join("peer.jsonl"))
                 .unwrap();
-            writeln!(
-                file,
-                "{}",
-                serde_json::json!({"stage": stage, "pid": std::process::id()})
-            )
-            .unwrap();
+            entry["pid"] = serde_json::json!(std::process::id());
+            writeln!(file, "{entry}").unwrap();
         }
     }
     async fn control(&mut self, input: &mut Input) -> bool {
@@ -154,10 +154,144 @@ async fn main() {
     let Some(line) = input.next_line().await.unwrap() else {
         return;
     };
-    let Ok(PeerCommand::Start { .. }) = serde_json::from_str(&line) else {
+    let Ok(PeerCommand::Start {
+        text,
+        conversation_reference,
+        model_selection,
+    }) = serde_json::from_str(&line)
+    else {
         return;
     };
     script.journal("started");
+    if scenario.starts_with("queue") || scenario.starts_with("question") {
+        script.journal_value(serde_json::json!({"stage":"input", "text":text, "conversation_reference":conversation_reference, "model_selection":model_selection}));
+        if scenario != "queue-unconfirmed" {
+            emit(ProviderEvent::ConversationConfirmed {
+                reference: conversation_reference.unwrap_or_else(|| "fake-conversation".into()),
+            })
+            .await;
+        }
+    }
+    if scenario.starts_with("question") {
+        let extra_id = if scenario == "question-malformed" {
+            "color"
+        } else {
+            "extras"
+        };
+        emit(ProviderEvent::Question {
+            reference: "question-native".into(),
+            title: "Choose options".into(),
+            questions: vec![
+                Question {
+                    id: "color".into(),
+                    header: Some("Color".into()),
+                    prompt: "Which color?".into(),
+                    options: vec![
+                        QuestionOption {
+                            id: "red".into(),
+                            label: "Red".into(),
+                            description: None,
+                        },
+                        QuestionOption {
+                            id: "blue".into(),
+                            label: "Blue".into(),
+                            description: None,
+                        },
+                    ],
+                    multi_select: false,
+                    allow_free_text: false,
+                    optional: false,
+                },
+                Question {
+                    id: extra_id.into(),
+                    header: None,
+                    prompt: "Extras?".into(),
+                    options: vec![
+                        QuestionOption {
+                            id: "cat".into(),
+                            label: "Cat".into(),
+                            description: Some("A cat".into()),
+                        },
+                        QuestionOption {
+                            id: "dog".into(),
+                            label: "Dog".into(),
+                            description: None,
+                        },
+                    ],
+                    multi_select: true,
+                    allow_free_text: true,
+                    optional: true,
+                },
+            ],
+        })
+        .await;
+        script.journal("question");
+        while let Ok(Some(line)) = input.next_line().await {
+            match serde_json::from_str::<PeerCommand>(&line) {
+                Ok(PeerCommand::AnswerQuestion { reference, answers }) => {
+                    script.journal_value(serde_json::json!({"stage":"answer", "reference":reference, "answers":answers}));
+                    emit(ProviderEvent::ResponseSubmitted {
+                        reference: reference.clone(),
+                    })
+                    .await;
+                    if !script.gate("resolve", &mut input, true).await {
+                        return;
+                    }
+                    if script.interrupted {
+                        emit(ProviderEvent::Terminal {
+                            outcome: Outcome::Interrupted,
+                        })
+                        .await;
+                    } else {
+                        emit(ProviderEvent::RequestResolved { reference }).await;
+                        emit(ProviderEvent::Terminal {
+                            outcome: Outcome::Completed,
+                        })
+                        .await;
+                    }
+                    script.journal("finished");
+                    return;
+                }
+                Ok(PeerCommand::Interrupt) => {
+                    script.journal("interrupt");
+                    emit(ProviderEvent::Terminal {
+                        outcome: Outcome::Interrupted,
+                    })
+                    .await;
+                    script.journal("finished");
+                    return;
+                }
+                _ => {}
+            }
+        }
+        return;
+    }
+    if scenario.starts_with("queue") {
+        let gate = format!("continue-{text}");
+        if !script.gate(&gate, &mut input, true).await {
+            return;
+        }
+        let outcome = if script.interrupted {
+            Outcome::Interrupted
+        } else if text.starts_with("fail") {
+            Outcome::Failed {
+                message: "Scripted failure".into(),
+            }
+        } else {
+            Outcome::Completed
+        };
+        emit(ProviderEvent::Terminal { outcome }).await;
+        script.journal("terminal");
+        if scenario == "queue-cleanup"
+            && let Some(dir) = &script.dir
+        {
+            while !dir.join("exit").exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+        script.journal("finished");
+        return;
+    }
     emit(ProviderEvent::Text {
         text: "The fake provider is streaming.".into(),
     })

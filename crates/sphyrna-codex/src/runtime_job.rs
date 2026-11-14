@@ -26,6 +26,14 @@ struct Bootstrap {
     executable: Vec<u8>,
     arguments: Vec<Vec<u8>>,
     environment: Vec<(Vec<u8>, Vec<u8>)>,
+    #[serde(default)]
+    version_probe: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct VersionStatus {
+    pub success: bool,
+    pub error: Option<String>,
 }
 
 #[cfg(target_os = "macos")]
@@ -340,6 +348,22 @@ mod mac {
             arguments: &[&str],
             registry: Option<Arc<dyn RuntimeRegistry>>,
         ) -> Result<(Self, Input, Output), String> {
+            Self::spawn_mode(executable, workspace, arguments, registry, false).await
+        }
+        pub async fn spawn_version(
+            executable: &Path,
+            workspace: &Path,
+            registry: Option<Arc<dyn RuntimeRegistry>>,
+        ) -> Result<(Self, Input, Output), String> {
+            Self::spawn_mode(executable, workspace, &["--version"], registry, true).await
+        }
+        async fn spawn_mode(
+            executable: &Path,
+            workspace: &Path,
+            arguments: &[&str],
+            registry: Option<Arc<dyn RuntimeRegistry>>,
+            version_probe: bool,
+        ) -> Result<(Self, Input, Output), String> {
             let own = identity(std::process::id())
                 .ok_or("Codex runtime ownership is unavailable on this macOS version")?;
             let current = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -444,6 +468,7 @@ mod mac {
                 environment: std::env::vars_os()
                     .map(|(k, v)| (k.as_bytes().to_vec(), v.as_bytes().to_vec()))
                     .collect(),
+                version_probe,
             };
             let bytes = serde_json::to_vec(&bootstrap).map_err(|e| e.to_string())?;
             if bytes.len() > super::super::runtime::FRAME_LIMIT {
@@ -461,6 +486,12 @@ mod mac {
         pub fn members(&self) -> Result<Vec<Identity>, String> {
             members(self.root.coalition)
                 .map_err(|e| format!("Could not inspect owned Codex work: {e}"))
+        }
+        pub fn version_status(&self) -> Result<VersionStatus, String> {
+            let bytes = std::fs::read(self.directory.join("version-status.json"))
+                .map_err(|error| format!("Could not read Codex version exit status: {error}"))?;
+            serde_json::from_slice(&bytes)
+                .map_err(|error| format!("Invalid Codex version exit status: {error}"))
         }
         pub fn root_exited(&self) -> bool {
             info::<UniqueInfo>(self.root.pid, 17)
@@ -569,9 +600,8 @@ mod mac {
         let bootstrap: Bootstrap = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         // Read exactly the launch frame so no following JSONL bytes are consumed.
         // Separate sockets preserve independent stdin closure and stdout draining.
-        let input: std::os::fd::OwnedFd = input.into();
-        let output: std::os::fd::OwnedFd = output.into();
-        let error = Command::new(OsString::from_vec(bootstrap.executable))
+        let mut command = Command::new(OsString::from_vec(bootstrap.executable));
+        command
             .args(bootstrap.arguments.into_iter().map(OsString::from_vec))
             .env_clear()
             .envs(
@@ -580,9 +610,49 @@ mod mac {
                     .into_iter()
                     .map(|(k, v)| (OsString::from_vec(k), OsString::from_vec(v))),
             )
+            .stderr(Stdio::null());
+        if bootstrap.version_probe {
+            drop(input);
+            // Keep one copy open until the status file is durable enough to read.
+            // The provider and every descendant remain in this launchd coalition.
+            let child_output: std::os::fd::OwnedFd =
+                output.try_clone().map_err(|e| e.to_string())?.into();
+            let status = match command
+                .stdin(Stdio::null())
+                .stdout(Stdio::from(child_output))
+                .spawn()
+            {
+                Ok(mut child) => match child.wait() {
+                    Ok(status) => VersionStatus {
+                        success: status.success(),
+                        error: None,
+                    },
+                    Err(error) => VersionStatus {
+                        success: false,
+                        error: Some(error.to_string()),
+                    },
+                },
+                Err(error) => VersionStatus {
+                    success: false,
+                    error: Some(error.to_string()),
+                },
+            };
+            let bytes = serde_json::to_vec(&status).map_err(|e| e.to_string())?;
+            OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(directory.join("version-status.json"))
+                .and_then(|mut file| file.write_all(&bytes))
+                .map_err(|e| e.to_string())?;
+            drop(output);
+            return Ok(());
+        }
+        let input: std::os::fd::OwnedFd = input.into();
+        let output: std::os::fd::OwnedFd = output.into();
+        let error = command
             .stdin(Stdio::from(input))
             .stdout(Stdio::from(output))
-            .stderr(Stdio::null())
             .exec();
         Err(format!("Could not execute Codex: {error}"))
     }
@@ -636,6 +706,16 @@ mod unsupported {
             _: &[&str],
             _: Option<Arc<dyn RuntimeRegistry>>,
         ) -> Result<(Self, Input, Output), String> {
+            Err("Codex runtime ownership is currently supported only on macOS".into())
+        }
+        pub async fn spawn_version(
+            _: &Path,
+            _: &Path,
+            _: Option<Arc<dyn RuntimeRegistry>>,
+        ) -> Result<(Self, Input, Output), String> {
+            Err("Codex runtime ownership is currently supported only on macOS".into())
+        }
+        pub fn version_status(&self) -> Result<VersionStatus, String> {
             Err("Codex runtime ownership is currently supported only on macOS".into())
         }
         pub fn reap(_: &str) -> Result<(), String> {

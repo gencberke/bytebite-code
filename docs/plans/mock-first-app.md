@@ -508,7 +508,8 @@ this plan are replaced by links.
 
 ## Implementation review
 
-- **State:** R1 and all ten breadth journeys code/design review complete; no open P1/P2 findings.
+- **State:** R1, all ten breadth journeys and R4 engine integration reviewed; no open P1/P2 findings.
+  R4-INT1–INT5 closed with combined engine and affected native evidence on the board.
   J02 native inputs are scripted; physical pointer/select remains unverified.
   The board owns current checks; the R1 record below is historical.
 - **Code review:** Sol xhigh found R1-CR1 (follow-up option inheritance) and
@@ -530,15 +531,17 @@ R0 complete at `bc31d07`; R1 at `141b480`; J03/J05 at `2d280fe`; J02 at `f98129f
 J04 at `d4cfa61`; J06 at `283c5d0`; J01 at `5f63748`; J08 at `3c35c53`; J10 at
 `86e2567`; J07 at `6101f2b`; J09 at `adc250b`. R2 is complete: the assembled mock
 suite passed on `adc250b` (recorded at `1d5fbc7`). R3 depth research is integrated.
-Next integrate the engine foundations and verify the assembled root for R4. Completion
-owner: coordinating Codex session. The [board](../journeys.md) owns evidence,
-failed attempts and review. J09-R1–R4 are fixed with focused/native and independent
-review evidence. New Revert/narrow composer designs remain pending; existing
-fixtures are unchanged. C3 still gates any implementation beyond J09 breadth.
+R4 foundations are integrated and verified. Start R5 with default Codex automatic
+check state, cached catalog and actual capabilities in the shared provider UI.
+Preserve existing failed-follow-up and history behavior. Continue to provider
+instance management, queue/questions and the remaining depth in dependency order.
+Completion owner: coordinating Codex session. The [board](../journeys.md#r4-engine-foundations)
+owns final checks, failed attempts, build identities and R4-INT1–INT5 closure.
 
-E1–E6 are assembled and frozen in `/tmp/sphyrna-mock-engine-final`, not yet in the
-root app. Combined engine/process/store checks and Git checks passed there. Narrow
-queued admission handoff changes passed independent follow-up review;
-`engine_assembly_review` found no open P1/P2. The coordinator holds sole generated-contract
-ownership for integration. Concrete provider settings, persisted account identity
-and actual Claude adapter remain later work. Native runs never overlap.
+All ten depth dossiers are available. Engine/store/process, standalone Git,
+scripted Claude peer, affected real native checks and the final ten-mock run pass.
+These do not establish actual Claude support or complete app-connected journeys.
+Concrete settings, account identity, real-source mapping and provider wire fidelity
+remain R5 work. The coordinator alone writes generated contracts and runs native
+acceptance; each engine delegate has bounded isolated ownership. Specs stay draft,
+existing fixtures remain unchanged, and J09 stays breadth-only until owner C3.
