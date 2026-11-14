@@ -1,7 +1,7 @@
 import { createContext } from 'react'
 
 /** A file, and optionally a line, that a reply points at (X21). */
-export type FileReference = { path: string; line?: number }
+export type FileReference = { path: string; line?: number; column?: number }
 
 /**
  * Opens a file reference in the user's editor (CL11). The screen provides it; without one,
@@ -13,9 +13,15 @@ export const OpenFileContext = createContext<((reference: FileReference) => void
 export function parseFileHref(href: string | undefined): FileReference | undefined {
   // `README.md:3` looks like a scheme to a URL parser, so only real address forms are excluded.
   if (!href || href.includes('://') || /^(mailto|tel):/i.test(href) || href.startsWith('#')) return undefined
-  const anchor = /^(.*)#L(\d+)(?:-L?\d+)?$/.exec(href)
-  if (anchor?.[1]) return { path: decodeURI(anchor[1]), line: Number(anchor[2]) }
-  return parsePathWithLine(decodeURI(href)) ?? { path: decodeURI(href) }
+  let decoded: string
+  try {
+    decoded = decodeURI(href)
+  } catch {
+    return undefined
+  }
+  const anchor = /^(.*)#L(\d+)(?:-L?\d+)?$/.exec(decoded)
+  if (anchor?.[1]) return { path: anchor[1], line: Number(anchor[2]) }
+  return parsePathWithLine(decoded) ?? { path: decoded }
 }
 
 /**
@@ -23,10 +29,13 @@ export function parseFileHref(href: string | undefined): FileReference | undefin
  * Only a path with an extension and a line counts, so ordinary code stays code.
  */
 export function parsePathWithLine(text: string): FileReference | undefined {
-  const match = /^([\w@~.-]+(?:\/[\w@.-]+)*\.\w+):(\d+)(?::\d+)?$/.exec(text)
-  return match?.[1] ? { path: match[1], line: Number(match[2]) } : undefined
+  if (text.includes('://')) return undefined
+  const match = /^(\S[^\r\n]*\.\w+):(\d+)(?::(\d+))?$/.exec(text)
+  return match?.[1]
+    ? { path: match[1], line: Number(match[2]), ...(match[3] ? { column: Number(match[3]) } : {}) }
+    : undefined
 }
 
-export function fileReferenceLabel({ path, line }: FileReference): string {
-  return line === undefined ? path : `${path}, line ${line}`
+export function fileReferenceLabel({ path, line, column }: FileReference): string {
+  return line === undefined ? path : `${path}, line ${line}${column === undefined ? '' : `, column ${column}`}`
 }

@@ -1,3 +1,4 @@
+import { attachmentTargetKey } from '../app-source/attachment-source.ts'
 import type { Command, Project, SessionDetail, Snapshot } from '../generated/contracts'
 import type { PlatformSource } from '../app-source/platform-source'
 import type { SessionConnection, SessionSource } from '../app-source/session-source'
@@ -11,6 +12,14 @@ import type { ChangesSourceState } from '../app-source/changes-source'
 import type { SettingsState } from '../app-source/settings-source'
 import type { DiagnosticsState } from '../app-source/diagnostics-source'
 import type { HistoryState } from '../app-source/history-source'
+import type {
+  AttachmentDestination,
+  AttachmentInput,
+  AttachmentOrigin,
+  AttachmentState,
+  AttachmentTarget,
+  EditorTarget
+} from '../app-source/attachment-source'
 
 export type QuestionDraft = { step: number; answers: QuestionAnswer[] }
 
@@ -32,6 +41,7 @@ export type SessionControllerState = {
   settings?: SettingsState
   diagnostics?: DiagnosticsState
   history?: HistoryState
+  attachments?: AttachmentState
   providers?: ProviderState
   questionDrafts: Record<string, QuestionDraft>
 }
@@ -65,6 +75,7 @@ export class SessionController {
   private stopDiagnostics?: () => void
   private stopHistory?: () => void
   private stopProviders?: () => void
+  private stopAttachments?: () => void
   readonly connection: SessionConnection
   readonly source: SessionSource
   readonly platform: PlatformSource
@@ -87,6 +98,7 @@ export class SessionController {
           workspaces: this.source.workspaces?.read(),
           workControl: this.source.workControl?.read(),
           history: this.source.history?.read(),
+          attachments: this.source.attachments?.read(),
           settings: this.source.settings?.read(),
           diagnostics: this.source.diagnostics?.read(),
           changes: this.source.changes?.read(),
@@ -111,6 +123,7 @@ export class SessionController {
     this.stopDiagnostics = source.diagnostics?.subscribe(() => this.update({ diagnostics: source.diagnostics?.read() }))
     this.stopHistory = source.history?.subscribe(() => this.update({ history: source.history?.read() }))
     this.stopProviders = source.providers?.subscribe(() => this.update({ providers: source.providers?.read() }))
+    this.stopAttachments = source.attachments?.subscribe(() => this.update({ attachments: source.attachments?.read() }))
     // A renderer start selects the draft; navigating/remounting a screen never reconnects.
     void this.select()
   }
@@ -168,12 +181,76 @@ export class SessionController {
   setDraft = (value: string) => {
     this.update({ drafts: { ...this.state.drafts, [this.state.selected ?? '']: value } })
   }
+  get attachmentTarget(): AttachmentTarget {
+    return this.state.selected
+      ? { kind: 'session', id: this.state.selected }
+      : { kind: 'draft', id: this.state.draftProjectId ? `project:${this.state.draftProjectId}` : 'new' }
+  }
+  get draftAttachments() {
+    return this.source.attachments?.draft(this.attachmentTarget) ?? []
+  }
+  get attachmentBlockReason(): string | undefined {
+    const blocked = this.draftAttachments.filter((item) => item.status !== 'ready')
+    if (!blocked.length) return undefined
+    return blocked.some((item) => item.status === 'error')
+      ? 'Retry or remove attachments that could not be prepared.'
+      : 'Wait for attachments to finish preparing.'
+  }
+  get attachmentQueueReason(): string | undefined {
+    return this.draftAttachments.length
+      ? 'Attachments cannot be queued or sent as steering in the mock. Send them after the current work finishes, or remove them.'
+      : undefined
+  }
+  intakeAttachments = (origin: AttachmentOrigin, inputs: AttachmentInput[], target = this.attachmentTarget) => {
+    if (this.closed) return []
+    if (attachmentTargetKey(target) !== attachmentTargetKey(this.attachmentTarget)) {
+      this.setError('Attachment target changed. Choose files again.')
+      return []
+    }
+    return this.source.attachments?.intake(target, origin, inputs) ?? []
+  }
+  removeAttachment = (id: string) => {
+    if (!this.closed) this.source.attachments?.remove(this.attachmentTarget, id)
+  }
+  retryAttachment = (id: string) => {
+    if (!this.closed) this.source.attachments?.retry(this.attachmentTarget, id)
+  }
+  savedAttachments = (destination: AttachmentDestination) => this.source.attachments?.savedForMessage(destination) ?? []
+  openEditor = (target: EditorTarget) => {
+    const source = this.source.attachments
+    if (this.closed || !source) return
+    const { selected, detail } = this.state
+    const workspace = selected && detail?.session.id === selected ? detail.session.workspace : undefined
+    const error = !workspace?.trim()
+      ? 'Open a Session with a workspace before opening a file.'
+      : !target.path?.trim()
+        ? 'The file target is invalid.'
+        : undefined
+    if (error) {
+      source.reportEditorError(target, error)
+      return
+    }
+    const absolute = target.path.startsWith('/') || /^[a-z]:[\\/]/i.test(target.path) || target.path.startsWith('\\\\')
+    source.openEditor({
+      ...target,
+      path: absolute ? target.path : `${workspace!.replace(/[\\/]+$/, '')}/${target.path}`
+    })
+  }
+  retryEditor = () => {
+    const target = this.source.attachments?.read().editor.attempt?.target
+    if (!this.closed && target) this.openEditor(target)
+  }
   editWorkspace = (value: string) => {
     this.desiredProjectId = null
     this.update({ draftProjectId: null, workspaceDraft: { value, checked: false } })
   }
 
   private removed(id: string) {
+    if (id in this.state.drafts) {
+      const drafts = { ...this.state.drafts }
+      delete drafts[id]
+      this.update({ drafts })
+    }
     if (this.inFlightSelection?.id === id) this.inFlightSelection.removed = true
     if (this.desiredSelection === id) {
       const invalidated = ++this.selectionGeneration
@@ -278,30 +355,59 @@ export class SessionController {
     const { selected, drafts } = this.state
     const key = selected ?? ''
     const text = drafts[key] ?? ''
-    if (!text.trim()) return
+    const target = this.attachmentTarget
+    const draft = selected
+      ? undefined
+      : { workspace: this.state.workspaceDraft.value, projectId: this.state.draftProjectId }
+    const attachments = this.source.attachments?.draft(target) ?? []
+    if (mode !== 'send' && attachments.length) {
+      this.setError(this.attachmentQueueReason)
+      return
+    }
+    if (!text.trim() && !attachments.length) return
+    let snapshotId: string | undefined
+    if (attachments.length) {
+      if (!this.source.submitWithAttachments || !this.source.attachments) {
+        this.setError('Attachments are unavailable for this Session.')
+        return
+      }
+      const admission = this.source.attachments.admit(target)
+      if (!admission.ready) {
+        this.setError(admission.reason)
+        return
+      }
+      snapshotId = admission.snapshot.id
+    }
     const selectionGeneration = this.selectionGeneration
     this.update({ sending: true, error: undefined })
     try {
-      const receipt =
-        selected && mode !== 'send' && this.source.workControl
-          ? await (mode === 'steer'
-              ? this.source.workControl.steer(selected, text, this.commandId())
-              : this.source.workControl.enqueue(selected, text, this.commandId()))
-          : await this.source.submit(
-              selected
-                ? { kind: 'sendMessage', commandId: this.commandId(), sessionId: selected, text }
-                : { kind: 'startSession', commandId: this.commandId(), text }
-            )
-      if (!receipt.accepted) this.setError(receipt.error ?? 'Message was rejected')
-      else {
+      let receipt: CommandReceipt
+      if (selected && mode !== 'send' && this.source.workControl) {
+        receipt = await (mode === 'steer'
+          ? this.source.workControl.steer(selected, text, this.commandId())
+          : this.source.workControl.enqueue(selected, text, this.commandId()))
+      } else {
+        const message = selected
+          ? ({ kind: 'sendMessage', commandId: this.commandId(), sessionId: selected, text } as const)
+          : ({ kind: 'startSession', commandId: this.commandId(), text } as const)
+        receipt = snapshotId
+          ? await this.source.submitWithAttachments!(message, snapshotId, draft)
+          : await this.source.submit(message)
+      }
+      if (!receipt.accepted) {
+        if (snapshotId) this.source.attachments?.settleSend(snapshotId, { accepted: false })
+        this.setError(receipt.error ?? 'Message was rejected')
+      } else {
         const current = this.state.drafts
-        this.update({ drafts: { ...current, [key]: current[key] === text ? '' : (current[key] ?? '') } })
+        if (key in current)
+          this.update({ drafts: { ...current, [key]: current[key] === text ? '' : (current[key] ?? '') } })
         if (!selected && receipt.sessionId) {
           // A late first-message receipt must not take navigation back from the user.
           void this.select(selectionGeneration === this.selectionGeneration ? receipt.sessionId : this.desiredSelection)
         }
       }
     } catch (error) {
+      if (snapshotId) this.source.attachments?.settleSend(snapshotId, { accepted: false })
       this.setError(String(error))
     } finally {
       this.update({ sending: false })
@@ -441,6 +547,7 @@ export class SessionController {
     }
   }
   close() {
+    this.stopAttachments?.()
     this.stopProviders?.()
     this.stopChanges?.()
     this.stopSettings?.()

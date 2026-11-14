@@ -1,0 +1,67 @@
+import { useRef, useState, type ReactNode } from 'react'
+import { FilePlus } from 'lucide-react'
+
+/** Routes browser file metadata; the source owns preparation and platform effects. */
+export function AttachmentIntake({
+  children,
+  onFiles,
+  preview = false
+}: {
+  children: ReactNode
+  onFiles(origin: 'drop' | 'paste', files: File[]): void
+  preview?: boolean
+}) {
+  const depth = useRef(0)
+  const [dragging, setDragging] = useState(false)
+  return (
+    <div
+      className="relative"
+      data-slot="attachment-intake"
+      onDragEnter={(event) => {
+        if (event.dataTransfer.types.includes('Files')) {
+          event.preventDefault()
+          depth.current++
+          setDragging(true)
+        }
+      }}
+      onDragOver={(event) => {
+        if (event.dataTransfer.types.includes('Files')) {
+          event.preventDefault()
+          event.dataTransfer.dropEffect = 'copy'
+        }
+      }}
+      onDragLeave={(event) => {
+        event.preventDefault()
+        if (--depth.current <= 0) {
+          depth.current = 0
+          setDragging(false)
+        }
+      }}
+      onDrop={(event) => {
+        event.preventDefault()
+        depth.current = 0
+        setDragging(false)
+        const files = Array.from(event.dataTransfer.files)
+        if (files.length) onFiles('drop', files)
+      }}
+      onPaste={(event) => {
+        const files = Array.from(event.clipboardData.files)
+        if (files.length) {
+          event.preventDefault()
+          onFiles('paste', files)
+        }
+      }}
+    >
+      {children}
+      {dragging || preview ? (
+        <div
+          data-slot="attachment-drop-overlay"
+          className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-ring bg-background/95 text-sm text-foreground"
+        >
+          <FilePlus className="size-5" />
+          Drop files to attach
+        </div>
+      ) : null}
+    </div>
+  )
+}

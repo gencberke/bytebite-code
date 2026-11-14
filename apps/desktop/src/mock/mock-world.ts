@@ -25,6 +25,9 @@ import { MockHistory } from './mock-history.ts'
 import { MockProviders } from './mock-providers.ts'
 import { MockSettings } from './mock-settings.ts'
 import { MockDiagnostics } from './mock-diagnostics.ts'
+import { MockAttachments } from './mock-attachments.ts'
+import { mockAttachmentChoices } from './attachment-samples.ts'
+import type { AttachmentDraftContext, SessionMessageCommand } from '../app-source/session-source'
 import type { TitleModelSelection } from '../app-source/settings-source'
 import type { WorkOptions } from '../app-source/work-control-source'
 
@@ -46,6 +49,7 @@ export class MockWorld {
   readonly providers?: MockProviders
   readonly settings?: MockSettings
   readonly diagnostics?: MockDiagnostics
+  readonly attachments?: MockAttachments
   recoveryProfile: 'ready' | 'storage-failure' | 'runtime-loss' | 'read-only' | 'provider-unavailable' = 'ready'
   private listeners = new Set<(events: EngineEvent[]) => void>()
   private sequence = 0
@@ -113,6 +117,7 @@ export class MockWorld {
       error: profile === 'unavailable' ? 'Codex is unavailable in this scenario. Retry the check.' : null
     }
     if (scenario === 'm1') {
+      this.attachments = new MockAttachments({ clock: this.clock, id: this.id, choices: mockAttachmentChoices })
       this.providers = new MockProviders({
         clock: this.clock,
         id: this.id,
@@ -127,6 +132,7 @@ export class MockWorld {
         validateTitle: (selection) => this.titleIdentityReason(selection),
         onCommitted: (values) => {
           this.history?.setAutoContinue(values.autoContinue)
+          this.attachments?.setEditorPreference(values.editor)
           if (this.closedWindowStopsWork) this.cancelRecoveryCountdowns()
         }
       })
@@ -405,8 +411,10 @@ export class MockWorld {
     for (const update of updates) {
       if (update.kind === 'projectChanged') this.projects.set(update.project.id, update.project)
       else if (update.kind === 'projectRemoved') this.projects.delete(update.projectId)
-      else if (update.kind === 'sessionRemoved') this.sessions.delete(update.sessionId)
-      else if (update.kind === 'draftChanged' && update.setup) this.setup = update.setup
+      else if (update.kind === 'sessionRemoved') {
+        this.sessions.delete(update.sessionId)
+        this.attachments?.removeSession(update.sessionId)
+      } else if (update.kind === 'draftChanged' && update.setup) this.setup = update.setup
       else if ('sessionId' in update) {
         const session = this.sessions.get(update.sessionId)
         if (!session) continue
@@ -448,7 +456,7 @@ export class MockWorld {
     if (this.providers && !instance) throw new Error('Selected provider instance is missing.')
     const session: Session = {
       id: this.id(),
-      title: text.slice(0, 64),
+      title: text.trim() ? text.slice(0, 64) : 'New Session',
       workspace,
       projectId,
       provider: instance?.provider ?? 'Codex',
@@ -479,7 +487,13 @@ export class MockWorld {
       work: null
     }
   }
-  private addTurn(id: string, text: string, settled = false, capturedOptions?: WorkOptions) {
+  private addTurn(
+    id: string,
+    text: string,
+    settled = false,
+    capturedOptions?: WorkOptions,
+    attachmentSnapshotId?: string
+  ) {
     const session = this.sessions.get(id)!
     const options =
       capturedOptions ??
@@ -503,6 +517,15 @@ export class MockWorld {
     session.turns.push(turn)
     const user = this.item(session, turn, 'userMessage', text)
     session.items.push(user)
+    if (attachmentSnapshotId) {
+      const result = this.attachments?.settleSend(attachmentSnapshotId, {
+        accepted: true,
+        sessionId: id,
+        turnId: turn.id,
+        messageId: user.id
+      })
+      if (!result?.accepted) throw new Error('Attachment capture could not be saved.')
+    }
     this.changes?.started(id, turn.id)
     if (settled) {
       this.changes?.settled(id, turn.id)
@@ -705,7 +728,17 @@ export class MockWorld {
     return session.id
   }
 
-  submit = async (command: Command): Promise<CommandReceipt> => {
+  submit = (command: Command): Promise<CommandReceipt> => this.submitCommand(command)
+  submitWithAttachments = (
+    command: SessionMessageCommand,
+    snapshotId: string,
+    draft?: AttachmentDraftContext
+  ): Promise<CommandReceipt> => this.submitCommand(command, snapshotId, draft)
+  private submitCommand = async (
+    command: Command,
+    attachmentSnapshotId?: string,
+    draft?: AttachmentDraftContext
+  ): Promise<CommandReceipt> => {
     const prior = this.receipts.get(command.commandId)
     if (prior) return prior
     const receipt: CommandReceipt = {
@@ -721,7 +754,22 @@ export class MockWorld {
       receipt.error = error
     }
     const session = 'sessionId' in command && command.sessionId ? this.sessions.get(command.sessionId) : undefined
-    if (this.recoveryProfile === 'storage-failure' && command.kind !== 'selectSession')
+    const attachmentSnapshot = attachmentSnapshotId
+      ? this.attachments?.pendingSnapshot(attachmentSnapshotId)
+      : undefined
+    const matchesAttachmentTarget =
+      !!attachmentSnapshot &&
+      (command.kind === 'startSession'
+        ? attachmentSnapshot.target.kind === 'draft' &&
+          !!draft &&
+          attachmentSnapshot.target.id === (draft.projectId ? `project:${draft.projectId}` : 'new') &&
+          draft.projectId === this.setup.projectId &&
+          draft.workspace === this.setup.workspace
+        : command.kind === 'sendMessage' &&
+          attachmentSnapshot.target.kind === 'session' &&
+          attachmentSnapshot.target.id === command.sessionId)
+    if (attachmentSnapshotId && !matchesAttachmentTarget) reject('Attachment capture is unavailable for this draft.')
+    else if (this.recoveryProfile === 'storage-failure' && command.kind !== 'selectSession')
       reject('History storage is unavailable.')
     else if ((command.kind === 'startSession' || command.kind === 'sendMessage') && this.workUnavailable(session?.id))
       reject(this.workUnavailable(session?.id)!)
@@ -810,7 +858,7 @@ export class MockWorld {
             reject('Provider is unavailable')
             break
           }
-          if (!command.text.trim()) {
+          if (!command.text.trim() && !attachmentSnapshot?.attachments.length) {
             reject('Write a message first')
             break
           }
@@ -849,8 +897,8 @@ export class MockWorld {
             !session && this.settings ? { ...this.settings.read().committed.titleModel } : undefined
           const target = session ?? this.createSession(command.text, workspace)
           receipt.sessionId = target.id
-          receipt.turnId = this.addTurn(target.id, command.text).id
-          if (!session) this.workspaces?.started(target.id, titleSelection)
+          receipt.turnId = this.addTurn(target.id, command.text, false, undefined, attachmentSnapshotId).id
+          if (!session) this.workspaces?.started(target.id, titleSelection, !!command.text.trim())
           break
         }
         case 'answerRequest': {
@@ -993,6 +1041,8 @@ export class MockWorld {
             this.publish([{ kind: 'draftChanged', setup: { ...this.setup, acknowledgedVersion: command.version } }])
           break
       }
+    if (!receipt.accepted && attachmentSnapshotId && matchesAttachmentTarget)
+      this.attachments?.settleSend(attachmentSnapshotId, { accepted: false })
     this.receipts.set(command.commandId, receipt)
     return receipt
   }
@@ -1056,6 +1106,7 @@ export class MockWorld {
     this.providers?.restartChecks()
   }
   close() {
+    this.attachments?.close()
     this.settings?.close()
     this.diagnostics?.close()
     this.changes?.close()

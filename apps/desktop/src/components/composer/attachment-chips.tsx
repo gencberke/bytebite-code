@@ -5,16 +5,28 @@ import type { AttachmentView } from './composer-view'
 type AttachmentChipsProps = {
   attachments: AttachmentView[]
   onRemove?: (id: string) => void
+  onInspect?: (id: string) => void
 }
 
 /** The row of attachments at the top of the composer. */
-export function AttachmentChips({ attachments, onRemove }: AttachmentChipsProps) {
+export function AttachmentChips({ attachments, onRemove, onInspect }: AttachmentChipsProps) {
   if (attachments.length === 0) return null
   return (
     <ul className="flex flex-wrap gap-2 px-1 pt-1.5 pb-1" aria-label="Attachments">
       {attachments.map((attachment, index) => (
         <li key={attachment.id} className="relative">
-          <AttachmentChip attachment={attachment} number={index + 1} />
+          {onInspect ? (
+            <button
+              type="button"
+              aria-label={`Inspect ${attachment.name}`}
+              onClick={() => onInspect(attachment.id)}
+              className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <AttachmentChip attachment={attachment} number={index + 1} />
+            </button>
+          ) : (
+            <AttachmentChip attachment={attachment} number={index + 1} />
+          )}
           {onRemove ? (
             <button
               type="button"

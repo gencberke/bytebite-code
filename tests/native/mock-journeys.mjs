@@ -1369,6 +1369,208 @@ async function runSettings({ service, binary, run }) {
   return app.result
 }
 
+async function runAttachments({ service, binary, run }) {
+  const app = new CodexApp(service, binary, run, 'attachments', 'ordinary')
+  await app.run(async () => {
+    const { browser } = app
+    const origin = await browser.getUrl()
+    await browser.$('[data-selection-pending="false"]').waitForExist()
+    const before = savedState(app)
+    const selectFiles = async (names, takeCapture) => {
+      await browser.$('button[aria-label="Attach file"]').click()
+      await browser.$('[role="dialog"]').waitForDisplayed()
+      for (const name of names) await browser.$(`[aria-label="Select ${name}"]`).click()
+      if (takeCapture) {
+        await browser.keys(['Meta', 'ArrowDown'])
+        assert.equal(
+          await browser.$('[data-turn-status]').isExisting(),
+          false,
+          'picker blocks background Session navigation'
+        )
+        await browser.keys(['Meta', ','])
+        assert.equal(
+          await browser.$('[data-slot="settings-page"]').isExisting(),
+          false,
+          'picker blocks Settings shortcut'
+        )
+        await capture(app, 'selection')
+      }
+      await browser.$('button=Attach selected').click()
+    }
+    const browserFileEvent = async (kind, name, type) => {
+      // Exercise the browser intake boundary with synthetic metadata. No OS file or clipboard is opened.
+      await browser.execute(
+        (kind, name, type) => {
+          const transfer = new DataTransfer()
+          transfer.items.add(new File(['mock sample'], name, { type }))
+          const target = document.querySelector('textarea[aria-label="Message"]')
+          if (kind === 'paste')
+            target.dispatchEvent(
+              new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: transfer })
+            )
+          else target.dispatchEvent(new DragEvent(kind, { bubbles: true, cancelable: true, dataTransfer: transfer }))
+        },
+        kind,
+        name,
+        type
+      )
+    }
+    const preview = async (name, text) => {
+      await browser.$(`button[aria-label="Inspect ${name}"]`).click()
+      await browser.$('[role="dialog"]').waitForDisplayed()
+      if (text) assert.match(await browser.$('[role="dialog"]').getText(), text)
+    }
+    try {
+      await browser.url(
+        new URL('/mock.html?scenario=m1&stage=launch&autoplay=0&checks=ready&motion=reduced', origin).href
+      )
+      await browser.$('[data-selection-pending="false"]').waitForExist()
+      await browser.setWindowSize(1280, 850)
+      const inner = await browser.execute(() => ({ width: innerWidth, height: innerHeight }))
+      await browser.setWindowSize(2560 - inner.width, 1700 - inner.height)
+      const saved = await browser.$('[data-session-row-id]').getAttribute('data-session-row-id')
+      await selectFiles(['sidebar.png', 'request.pdf', 'notes.md'], true)
+      assert.equal(await browser.$('button[aria-label="Send"]').isEnabled(), false)
+      await capture(app, 'preparing')
+      await advance(browser, '500ms')
+      await preview('sidebar.png', /Selected file/)
+      await browser.$('img[alt="Preview of sidebar.png"]').waitForDisplayed()
+      await capture(app, 'image-preview')
+      await browser.keys('Escape')
+      await preview('request.pdf', /Simulated extracted document text/)
+      await capture(app, 'document-preview')
+      await browser.keys('Escape')
+      await browser.$('button[aria-label="Remove notes.md"]').click()
+      await browser.$('textarea[aria-label="Message"]').setValue('Inspect the attached files')
+      await app.selectSession(saved)
+      await app.newSession()
+      assert.equal(await browser.$('textarea[aria-label="Message"]').getValue(), 'Inspect the attached files')
+      await browser.$('button[aria-label="Inspect request.pdf"]').waitForDisplayed()
+      await browserFileEvent('dragenter', 'dropped.png', 'image/png')
+      await browser.$('[data-slot="attachment-drop-overlay"]').waitForDisplayed()
+      await capture(app, 'drop-overlay')
+      await browserFileEvent('drop', 'dropped.png', 'image/png')
+      await browser.$('[data-slot="attachment-drop-overlay"]').waitForExist({ reverse: true })
+      await browserFileEvent('paste', 'pasted.png', 'image/png')
+      await selectFiles(['brief.docx', 'unreadable.txt', 'archive.zip'])
+      await advance(browser, '500ms')
+      assert.equal(await browser.$('button[aria-label="Send"]').isEnabled(), false)
+      assert.match(await browser.$('[data-slot="attachment-feedback"]').getText(), /unreadable.txt/)
+      assert.match(await browser.$('[data-slot="attachment-feedback"]').getText(), /unsupported/)
+      await capture(app, 'preparation-failed')
+      await preview('unreadable.txt', /could not be read/)
+      await capture(app, 'failed-preview')
+      await browser.keys('Escape')
+      await browser.$('button[aria-label="Remove archive.zip"]').click()
+      await tools(browser, true)
+      await browser.$('button=Make attachments readable').click()
+      await tools(browser, false)
+      await browser.$('button[aria-label="Retry unreadable.txt"]').click()
+      await advance(browser, '500ms')
+      await preview('brief.docx', /Simulated extracted document text/)
+      await browser.keys('Escape')
+      await preview('dropped.png', /Dropped file/)
+      await browser.keys('Escape')
+      await preview('pasted.png', /Pasted file/)
+      await browser.keys('Escape')
+      await capture(app, 'ready-to-send')
+      await browser.$('button[aria-label="Send"]').click()
+      await browser.$('[data-slot="saved-attachments"]').waitForDisplayed()
+      const active = (await app.identity()).session
+      assert.equal((await browser.$$('[data-slot="saved-attachments"] button')).length, 6)
+      assert.equal((await browser.$$('[data-slot="composer"] [aria-label="Attachments"] li')).length, 0)
+      await preview('request.pdf', /Saved with message/)
+      await browser.keys(['Meta', 'n'])
+      assert.equal((await app.identity()).session, active, 'attachment preview blocks New Session shortcut')
+      await capture(app, 'saved-document')
+      await browser.keys('Escape')
+      await selectFiles(['notes.md'])
+      await advance(browser, '500ms')
+      assert.match(await browser.$('[data-slot="attachment-feedback"]').getText(), /cannot be queued/)
+      await capture(app, 'queued-attachment-unavailable')
+      await browser.$('button[aria-label="Remove notes.md"]').click()
+      await advance(browser)
+      await browser.$('button=Run once').click()
+      await advance(browser)
+      await browser.$('[data-question-request] button[aria-label="Cancel request"]').click()
+      await advance(browser)
+      await app.terminal('completed')
+      await browser.$('button[aria-label="Settings"]').click()
+      await browser.$('aside[aria-label="Settings pages"]').$('button=General').click()
+      await browser.$('[aria-label="Preferred editor"]').$('button=Cursor').click()
+      await advance(browser, '500ms')
+      await browser.$('button[aria-label="Close settings"]').click()
+      await browser.$('button[aria-label="Open README.md in your editor"]').click()
+      await browser.$('[data-editor-status="pending"]').waitForDisplayed()
+      await capture(app, 'editor-opening')
+      await advance(browser, '500ms')
+      assert.match(await browser.$('[data-slot="editor-attempt"]').getText(), /Opened in Cursor/)
+      assert.match(await browser.$('[data-slot="editor-attempt"]').getText(), /\/mock\/workspaces\/.*\/README.md/)
+      await tools(browser, true)
+      await chooseSelect(browser, 'Editor scenario', 'unavailable')
+      await tools(browser, false)
+      await browser.$('button[aria-label="Open README.md in your editor"]').click()
+      await advance(browser, '500ms')
+      await browser.$('[data-editor-status="error"]').waitForDisplayed()
+      await capture(app, 'editor-failed')
+      await tools(browser, true)
+      await chooseSelect(browser, 'Editor scenario', 'ready')
+      await tools(browser, false)
+      await browser.$('button=Retry editor').click()
+      await advance(browser, '500ms')
+      await browser.$('[data-editor-status="success"]').waitForDisplayed()
+      await app.selectSession(saved)
+      await app.selectSession(active)
+      await browser.$('[data-slot="saved-attachments"]').scrollIntoView({ block: 'center' })
+      await capture(app, 'saved-attachments')
+      await tools(browser, true)
+      await browser.$('button=Restart app').click()
+      await advance(browser, '500ms')
+      assert.equal((await app.identity()).session, active)
+      assert.equal((await browser.$$('[data-slot="saved-attachments"] button')).length, 6)
+      await preview('request.pdf', /Saved with message/)
+      await browser.keys('Escape')
+      await selectFiles(['notes.md'])
+      await advance(browser, '500ms')
+      assert.equal(await browser.$('textarea[aria-label="Message"]').getValue(), '')
+      await browser.$('button[aria-label="Send"]').click()
+      await until(
+        async () => (await browser.$$('[data-slot="saved-attachments"]')).length === 2,
+        'attachment-only follow-up saved'
+      )
+      await capture(app, 'attachment-only')
+      await browser.$('button[aria-label="Stop the agent"]').click()
+      await advance(browser, '500ms')
+      await browser.setWindowSize(840, 800)
+      await browser.$('button[aria-label="Hide sidebar"]').click()
+      await preview('notes.md', /Saved with message/)
+      await capture(app, 'narrow-saved-preview')
+      await browser.keys('Escape')
+      assert.deepEqual(savedState(app), before)
+      assert.deepEqual(await app.records(), [])
+      for (const state of ['selection', 'document', 'failed', 'preparing', 'saved', 'drop', 'editorFailed']) {
+        await browser.url(
+          new URL(`/fixtures.html?file=components/attachments/attachments&state=${state}&bare=1&motion=reduced`, origin)
+            .href
+        )
+        await browser.$('[data-fixture-root]').waitForExist()
+        await capture(app, `fixture-${state}`)
+      }
+      app.result.assertions.push(
+        'J07: select, synthetic browser drop/paste metadata, prepare/image/document preview, removal, unsupported/unreadable failure/retry, draft navigation, send/saved attachment inspection, attachment-only follow-up, restart, captured editor preference and editor failure/retry; queue/steer attachments explicitly unavailable; native store unchanged and zero provider traffic'
+      )
+    } catch (error) {
+      await app.capture('attachments-failure')
+      await writeFile(join(app.output, 'attachments-failure-dom.html'), await browser.getPageSource())
+      throw error
+    } finally {
+      await browser.url(origin)
+      await browser.$('[data-engine-ready="true"]').waitForExist()
+    }
+  })
+  return app.result
+}
+
 export async function runMockJourneys({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
   const cases = {
@@ -1379,7 +1581,8 @@ export async function runMockJourneys({ service, binary, run, only }) {
     history: runHistory,
     providers: runProviders,
     changes: runChanges,
-    settings: runSettings
+    settings: runSettings,
+    attachments: runAttachments
   }
   assert.ok(!only || cases[only], `Unknown mock journey: ${only}`)
   const results = []

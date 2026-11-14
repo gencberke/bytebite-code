@@ -12,8 +12,10 @@ export function createMockSessionSource(world: MockWorld): SessionSource {
     diagnostics: world.diagnostics,
     changes: world.changes,
     providers: world.providers,
+    attachments: world.attachments,
     commandId: world.id,
     submit: world.submit,
+    submitWithAttachments: world.attachments ? world.submitWithAttachments : undefined,
     connect(observer) {
       const state = new SessionDetailState()
       let selected: string | undefined

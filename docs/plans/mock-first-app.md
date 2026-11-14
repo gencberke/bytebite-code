@@ -504,9 +504,11 @@ this plan are replaced by links.
 | PC-11 | Editor choices are System, VS Code and Cursor, with System as the provisional default. | A detected-only catalog or user-specified editor command. No installation/detection support is established by these mock choices. | J10/J07 mock only; replace the catalog and preference mapping after actual platform evidence, without silently changing a saved unavailable choice. |
 | PC-12 | Open local error log shows a read-only in-app viewer with loading/error/retry. | Reveal the log in the file manager or open it in an external editor. An inline viewer makes access and failure inspectable without depending on external app behavior. | J10 mock only; replace the diagnostics action/composite with the selected native path and replay access/failure/focus checks. No actual application log is read in mock. |
 
+| PC-13 | Any preparing or failed attachment blocks sending until it is ready or removed. | Skip failed items after confirmation, or send only prepared items. Blocking preserves the explicit selected set and makes retry/removal visible. | J07 mock only; replace admission/feedback rules after provider evidence and owner choice, then replay partial preparation and refused-send checks. Queue/steer attachments remain an explicit depth gap, not an approved exclusion. |
+
 ## Implementation review
 
-- **State:** R1, J01–J06, J08 and J10 code/design review complete; no open P1/P2 findings.
+- **State:** R1, J01–J08 and J10 code/design review complete; no open P1/P2 findings.
   J02 native inputs are scripted; physical pointer/select remains unverified.
   The board owns current checks; the R1 record below is historical.
 - **Code review:** Sol xhigh found R1-CR1 (follow-up option inheritance) and
@@ -525,22 +527,20 @@ this plan are replaced by links.
 ## Next step
 
 R0 complete at `bc31d07`; R1 at `141b480`; J03/J05 at `2d280fe`; J02 at `f98129f`;
-J04 at `d4cfa61`; J06 at `283c5d0`; J01 at `5f63748`; J08 at `3c35c53`.
-J10 closes in `ui: Make settings and shell walkable`; R2 is 8/10. Advance J07 next,
-then J09 breadth. Completion owner: coordinating Codex session. J07 nonvisual
-integration is delegated in an isolated checkout; UI and native checks remain
-with the coordinator. The [board](../journeys.md) owns checks, captures and owner
-review. New Settings contents/log/close-window behavior and PC-09–PC-12 stay
-pending. Existing fixtures remain intact; physical and real-integration gaps
-remain explicit.
+J04 at `d4cfa61`; J06 at `283c5d0`; J01 at `5f63748`; J08 at `3c35c53`; J10 at
+`86e2567`. J07 closes in `ui: Make attachments and editor links walkable`; R2 is
+9/10. Advance J09 breadth, then assembled ten-journey R2. Completion owner:
+coordinating Codex session. J09 nonvisual integration is delegated in an isolated
+checkout; UI and native checks remain with the coordinator. The [board](../journeys.md)
+owns evidence and review. New attachments/editor composites and PC-13 stay pending;
+existing fixtures remain intact. J07 review findings R1/R2 are independently closed.
 
 E1/E2/E3/E5/E6 are held in isolated assembled checkouts. E3 passive probe fixes
-have independent closure. Owned admission probes now pass eight worker process
-scenarios plus concurrent shutdown coverage; independent review found no P1/P2 and a focused queued-preflight
-regression follows.
-Actual provider settings and persisted external account identity remain gaps.
-E4 frozen snapshot has independent closure and 33 executed Git checks plus a
-conditional filesystem skip; it is not app-connected. `research_provider`
+have independent closure. Owned admission probes pass eight worker process scenarios,
+concurrent shutdown and two queued-preflight regressions; independent review is
+closed. Actual provider settings and persisted external account identity remain
+gaps. E4's frozen snapshot has independent closure and 33 executed Git checks plus
+a conditional filesystem skip; it is not app-connected. `research_provider`
 retains sole generated-contract ownership until integration. Native acceptance
 never overlaps. No delegated result postpones R2. C3 gates implementation beyond
 J09 breadth.

@@ -188,6 +188,34 @@ export function MockDevelopmentPanel({
               </div>
             </>
           ) : null}
+          {world.attachments ? (
+            <>
+              <label className="flex flex-col gap-1">
+                Editor scenario
+                <select
+                  aria-label="Editor scenario"
+                  className="w-full rounded-md border bg-input px-2 py-1"
+                  defaultValue={world.attachments.editorProfileFor()}
+                  onChange={(event) =>
+                    world.attachments!.setEditorProfile(event.target.value as 'ready' | 'unavailable')
+                  }
+                >
+                  <option value="ready">Editor opens target</option>
+                  <option value="unavailable">Editor is unavailable</option>
+                </select>
+              </label>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  for (const item of controller.draftAttachments)
+                    world.attachments!.setAttachmentProfile(controller.attachmentTarget, item.id, 'ready')
+                }}
+              >
+                Make attachments readable
+              </Button>
+            </>
+          ) : null}
           {world.settings ? (
             <>
               <label className="flex flex-col gap-1">

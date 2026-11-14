@@ -35,6 +35,8 @@ type ComposerProps = {
   attachments?: AttachmentView[]
   onAttach?: () => void
   onRemoveAttachment?: (id: string) => void
+  onInspectAttachment?: (id: string) => void
+  attachmentFeedback?: ReactNode
   /** What `/` at the start of the draft offers. Without it, `/` is plain text. */
   slashMenu?: SlashMenuView
   /** A command runs, a skill becomes a pill; the composer clears the `/query` itself. */
@@ -76,6 +78,8 @@ export function Composer({
   attachments = [],
   onAttach,
   onRemoveAttachment,
+  onInspectAttachment,
+  attachmentFeedback,
   slashMenu,
   onChooseSlashItem,
   skills = [],
@@ -181,7 +185,8 @@ export function Composer({
           onChoose={chooseSlashItem}
         />
       ) : null}
-      <AttachmentChips attachments={attachments} onRemove={onRemoveAttachment} />
+      <AttachmentChips attachments={attachments} onRemove={onRemoveAttachment} onInspect={onInspectAttachment} />
+      {attachmentFeedback}
       <SkillPills skills={skills} onRemove={onRemoveSkill} />
       <textarea
         ref={textarea}

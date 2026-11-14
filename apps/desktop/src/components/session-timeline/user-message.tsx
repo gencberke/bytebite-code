@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/class-names'
 import { ChatMarkdown } from './chat-markdown'
@@ -6,7 +6,7 @@ import { CopyButton } from './copy-button'
 import type { UserMessageView } from './timeline-view'
 
 /** The user's message: a right-aligned bubble. Long messages fold to a fixed height. */
-export function UserMessage({ message }: { message: UserMessageView }) {
+export function UserMessage({ message, attachments }: { message: UserMessageView; attachments?: ReactNode }) {
   const bodyRef = useRef<HTMLDivElement>(null)
   const [overflows, setOverflows] = useState(false)
   const [unfolded, setUnfolded] = useState(false)
@@ -20,27 +20,30 @@ export function UserMessage({ message }: { message: UserMessageView }) {
 
   return (
     <div data-slot="user-message" className="group/user flex flex-col items-end gap-1">
-      <div className="max-w-[80%] rounded-xl border border-chat-user-border bg-chat-user-surface px-3.5 py-2.5 text-sm text-chat-foreground-strong">
-        <div
-          ref={bodyRef}
-          className={cn(
-            !unfolded && 'max-h-44 overflow-hidden',
-            folded && '[mask-image:linear-gradient(to_bottom,black_70%,transparent)]'
-          )}
-        >
-          <ChatMarkdown text={message.text} />
-        </div>
-        {overflows && (
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={() => setUnfolded((value) => !value)}
-            className="mt-1 -ml-2 text-chat-foreground-faint"
+      {attachments}
+      {message.text || !attachments ? (
+        <div className="max-w-[80%] rounded-xl border border-chat-user-border bg-chat-user-surface px-3.5 py-2.5 text-sm text-chat-foreground-strong">
+          <div
+            ref={bodyRef}
+            className={cn(
+              !unfolded && 'max-h-44 overflow-hidden',
+              folded && '[mask-image:linear-gradient(to_bottom,black_70%,transparent)]'
+            )}
           >
-            {unfolded ? 'Show less' : 'Show full message'}
-          </Button>
-        )}
-      </div>
+            <ChatMarkdown text={message.text} />
+          </div>
+          {overflows && (
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => setUnfolded((value) => !value)}
+              className="mt-1 -ml-2 text-chat-foreground-faint"
+            >
+              {unfolded ? 'Show less' : 'Show full message'}
+            </Button>
+          )}
+        </div>
+      ) : null}
       {message.delivery === 'failed' ? (
         <span className="text-2xs text-destructive">Not delivered</span>
       ) : (

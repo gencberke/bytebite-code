@@ -71,7 +71,7 @@ export class MockWorkspaces implements WorkspaceSource {
   managedPath() {
     return `/mock/workspaces/${this.context.id()}`
   }
-  started(sessionId: string, titleSelection?: TitleModelSelection) {
+  started(sessionId: string, titleSelection?: TitleModelSelection, generateTitle = true) {
     const session = this.context.sessions.get(sessionId)
     if (!session) return
     if (!this.files.has(session.workspace))
@@ -82,6 +82,7 @@ export class MockWorkspaces implements WorkspaceSource {
           ['notes.txt', 'Session notes']
         ])
       )
+    if (!generateTitle) return
     const version = (this.titleVersions.get(sessionId) ?? 0) + 1
     this.titleVersions.set(sessionId, version)
     const titleInput = session.title

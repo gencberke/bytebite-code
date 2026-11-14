@@ -227,3 +227,31 @@ focus rings differ, so this is structural comparison rather than exact pixel
 parity. Existing fixtures are untouched. Physical native selects, resize dragging,
 complete focus traversal and full-motion sequences are unverified. No owner
 acceptance or real log/background lifecycle is implied.
+
+## J07 breadth comparison
+
+Pending design, 2026-11-14. Captures: `2026-11-14T02-21-37.964Z`, binary
+`13c7f2deed26346b4928f61924f4be361a7ee1741d5988cafc48f0a5015d0346`.
+Root inspected preparation/failure, saved cards, image/document previews, editor
+failure and narrow saved preview against pending fixtures. Independent Sol xhigh
+opened all fifteen app light/dark pairs and seven fixture pairs; no remaining
+concrete P1/P2 finding. J07-R1 target parsing and J07-R2 modal target binding are
+closed with behavior regressions and final native evidence.
+
+| State | Connected mock | Pending reference |
+| --- | --- | --- |
+| Selection | [Light](../../artifacts/native/2026-11-14T02-21-37.964Z/mock/attachments/selection-light.png) | [Selection](../../artifacts/native/2026-11-14T02-21-37.964Z/mock/attachments/fixture-selection-light.png) |
+| Preparation error | [Light](../../artifacts/native/2026-11-14T02-21-37.964Z/mock/attachments/preparation-failed-light.png) | [Failure](../../artifacts/native/2026-11-14T02-21-37.964Z/mock/attachments/fixture-failed-light.png) |
+| Saved document | [Dark](../../artifacts/native/2026-11-14T02-21-37.964Z/mock/attachments/saved-document-dark.png) | [Document](../../artifacts/native/2026-11-14T02-21-37.964Z/mock/attachments/fixture-document-dark.png) |
+| Editor failure | [Light](../../artifacts/native/2026-11-14T02-21-37.964Z/mock/attachments/editor-failed-light.png) | [Failure](../../artifacts/native/2026-11-14T02-21-37.964Z/mock/attachments/fixture-editorFailed-light.png) |
+
+The new composites use existing chips, dialogs, cards, icons and tokens. Fixture
+content width is 688 CSS pixels versus the connected 736-pixel conversation;
+fixture viewport is 840×800 versus the 1280×850 main app. Saved-card fixture has
+one item versus six in the app. These are structural comparisons, not exact
+matched-state pixel parity. The saved-attachments frame clips the top of its row;
+the saved-document pair shows the complete six-card arrangement. The attachment-only
+frame is scrolled above its new card; native row assertions and the narrow saved
+preview supply separate behavior/appearance evidence. Existing fixtures are untouched.
+Physical chooser/drop/paste, exhaustive narrow/focus/motion, actual extraction and
+editor launch remain unverified. New fixtures and PC-13 await owner review.

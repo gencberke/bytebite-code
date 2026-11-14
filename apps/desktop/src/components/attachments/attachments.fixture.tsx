@@ -1,0 +1,67 @@
+import type { ReactNode } from 'react'
+import { defineFixture } from '@/fixtures/define-fixture'
+import { Composer } from '@/components/composer/composer'
+import { UserMessage } from '@/components/session-timeline/user-message'
+import { AttachmentPicker } from './attachment-picker'
+import { AttachmentPreview, AttachmentFeedback, SavedAttachments, EditorAttemptNotice } from './attachment-details'
+import { AttachmentIntake } from './attachment-intake'
+import { attachmentChoices, documentAttachment, failedAttachment, failedEditor } from './attachment-samples'
+
+const frame = (child: ReactNode) => <div className="w-184 bg-chat-canvas p-6">{child}</div>
+export const selection = defineFixture({
+  render: () => (
+    <AttachmentPicker
+      choices={attachmentChoices}
+      notice="Mock files. Choose a sample without opening your workspace."
+      onSelect={() => {}}
+      onClose={() => {}}
+    />
+  )
+})
+export const document = defineFixture({
+  render: () => <AttachmentPreview view={documentAttachment} onClose={() => {}} />
+})
+export const failed = defineFixture({
+  render: () => <AttachmentPreview view={failedAttachment} onClose={() => {}} onRetry={() => {}} />
+})
+export const preparing = defineFixture({
+  render: () =>
+    frame(
+      <Composer
+        draft="Inspect these files"
+        turn="idle"
+        sendMode="send"
+        disabledReason="Wait for attachments to finish preparing."
+        onDraftChange={() => {}}
+        onSend={() => {}}
+        onStop={() => {}}
+        onAttach={() => {}}
+        onInspectAttachment={() => {}}
+        onRemoveAttachment={() => {}}
+        attachments={[{ id: 'notes', kind: 'file', name: 'request.pdf', status: 'pending' }]}
+        attachmentFeedback={
+          <AttachmentFeedback items={[{ ...documentAttachment, status: 'preparing' }]} onRetry={() => {}} />
+        }
+      />
+    )
+})
+export const saved = defineFixture({
+  render: () =>
+    frame(
+      <UserMessage
+        message={{ text: 'Review this brief.', timeLabel: '10:42', delivery: 'sent' }}
+        attachments={<SavedAttachments items={[{ ...documentAttachment, saved: true }]} onInspect={() => {}} />}
+      />
+    )
+})
+export const drop = defineFixture({
+  render: () =>
+    frame(
+      <AttachmentIntake preview onFiles={() => {}}>
+        <Composer draft="" turn="idle" sendMode="send" onDraftChange={() => {}} onSend={() => {}} onStop={() => {}} />
+      </AttachmentIntake>
+    )
+})
+export const editorFailed = defineFixture({
+  render: () => frame(<EditorAttemptNotice view={failedEditor} onRetry={() => {}} />)
+})
