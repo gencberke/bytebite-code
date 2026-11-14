@@ -1,23 +1,13 @@
-import type { CommandReceipt } from '../generated/contracts'
+import type { CommandReceipt, Question, QuestionAnswer, RequestStatus } from '../generated/contracts'
 
-// Provisional until the conversation-control Rust contract lands. Real mode omits this source.
-export type Question = {
-  id: string
-  header?: string
-  prompt: string
-  options: { id: string; label: string; description?: string }[]
-  multiSelect: boolean
-  allowFreeText: boolean
-  optional: boolean
-}
-export type QuestionAnswer = { questionId: string; optionIds: string[]; text: string }
+export type { Question, QuestionAnswer } from '../generated/contracts'
 export type QuestionRequest = {
   id: string
   sessionId: string
   turnId: string
   questions: Question[]
   answers: QuestionAnswer[]
-  status: 'pending' | 'resolved' | 'cancelled' | 'expired'
+  status: RequestStatus
   submitting: boolean
   uncertain: boolean
   canCancel: boolean
@@ -37,5 +27,5 @@ export interface ConversationSource {
   read(): ConversationState
   subscribe(listener: () => void): () => void
   answer(requestId: string, answers: QuestionAnswer[], commandId: string): Promise<CommandReceipt>
-  cancel(requestId: string, commandId: string): Promise<CommandReceipt>
+  cancel?(requestId: string, commandId: string): Promise<CommandReceipt>
 }

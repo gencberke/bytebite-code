@@ -18,7 +18,14 @@ export function connectEngine(
   onSnapshot: (snapshot: Snapshot) => void,
   onDetail: (detail: SessionDetail | undefined) => void,
   onError: (message: string) => void,
-  onSelectedRemoved: (id: string) => void = () => {}
+  onSelectedRemoved: (id: string) => void = () => {},
+  requests?: {
+    event(event: EngineEvent, notify?: boolean): boolean
+    detail(detail: SessionDetail, notify?: boolean): void
+    refreshSessions(snapshot: Snapshot): string[]
+    resync(): void
+    publish(): void
+  }
 ) {
   let closed = false
   let generation = 0
@@ -36,6 +43,7 @@ export function connectEngine(
   const select = async (id?: string, reread = false) => {
     selected = id
     const current = ++selectionGeneration
+    const connectionGeneration = generation
     if (reread && id) pending ??= []
     else {
       detailState.reset()
@@ -45,14 +53,17 @@ export function connectEngine(
     if (!id) return
     try {
       const read = await invoke<SessionDetail>('read_session', { sessionId: id })
-      if (closed || current !== selectionGeneration) return
+      if (closed || current !== selectionGeneration || connectionGeneration !== generation) return
       detailState.reset(read)
-      onDetail(read)
       const buffered = pending ?? []
       pending = undefined
-      for (const event of buffered) applyDetail(event)
+      for (const event of buffered) detailState.apply(event)
+      requests?.detail(read, false)
+      if (closed || current !== selectionGeneration || connectionGeneration !== generation) return
+      onDetail(detailState.read())
+      requests?.publish()
     } catch (error) {
-      if (closed || current !== selectionGeneration) return
+      if (closed || current !== selectionGeneration || connectionGeneration !== generation) return
       if (String(error) === 'Session not found') {
         // A removal may have been recovered only by a snapshot while selection
         // was in flight. The authoritative read must not leave a missing target.
@@ -73,6 +84,7 @@ export function connectEngine(
     const apply = (event: EngineEvent) => {
       if (!snapshot || event.sequence <= snapshot.sequence) return
       if (event.sequence !== snapshot.sequence + 1) {
+        requests?.resync()
         void connect()
         return
       }
@@ -116,13 +128,19 @@ export function connectEngine(
         update.kind === 'runtimeRecoveryChanged'
       )
         onSnapshot(snapshot)
+      if (!active()) return
+      const requestChanged = requests?.event(event, false)
+      if (!active()) return
       if (pending) pending.push(event)
       else applyDetail(event)
+      if (requestChanged && !(pending && 'sessionId' in update && update.sessionId === selected)) requests?.publish()
     }
     const channel = new Channel<ConnectionEvent>((message) => {
       if (!active()) return
-      if (message.kind === 'resyncRequired') void connect()
-      else if (snapshot) apply(message.event)
+      if (message.kind === 'resyncRequired') {
+        requests?.resync()
+        void connect()
+      } else if (snapshot) apply(message.event)
       else buffered.push(message.event)
     })
     try {
@@ -147,6 +165,18 @@ export function connectEngine(
         onDetail(undefined)
         onSelectedRemoved(removed)
       } else if (selected) void select(selected, true)
+      // A snapshot contains only Request counts. Read only Sessions with pending
+      // or previously tracked pending Requests; selected detail has its own read.
+      for (const id of requests?.refreshSessions(snapshot) ?? []) {
+        if (id === selected) continue
+        void invoke<SessionDetail>('read_session', { sessionId: id })
+          .then((detail) => {
+            if (active() && snapshot?.sessions.some((session) => session.id === id)) requests?.detail(detail)
+          })
+          .catch((error: unknown) => {
+            if (active() && String(error) !== 'Session not found') onError(String(error))
+          })
+      }
     } catch (error) {
       if (active()) onError(String(error))
     }

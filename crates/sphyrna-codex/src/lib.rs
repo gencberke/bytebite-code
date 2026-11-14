@@ -1,5 +1,6 @@
 mod approval;
 mod executable;
+mod question;
 pub use executable::ExecutableSearch;
 mod runtime;
 mod runtime_job;
@@ -15,7 +16,7 @@ use sphyrna_provider::{
     protocol::{Outcome, ProviderEvent},
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -229,7 +230,7 @@ impl Provider for CodexProvider {
         let mut runtime =
             Runtime::spawn(&executable, &workspace, self.trace_dir.clone(), registry).await?;
         let result = async {
-            runtime.initialize().await?;
+            runtime.initialize(false).await?;
             let account = runtime
                 .rpc(
                     "sphyrna:account",
@@ -359,9 +360,9 @@ impl Provider for CodexProvider {
         .await?;
         let mut terminal = None;
         let result=async {
-            let ((thread_id,turn_id),mut stopping) = {
+            let ((thread_id,turn_id,question_turn_live),mut stopping) = {
             let prepare=async {
-                runtime.initialize().await?;
+                runtime.initialize(true).await?;
                 let account=runtime.rpc("sphyrna:account","account/read",json!({"refreshToken":false})).await?;
                 if account.get("account").is_none_or(Value::is_null) { return Err("Codex is not signed in. Sign in with the Codex CLI, then retry.".into()); }
                 policy(&runtime.rpc("sphyrna:config","config/read",json!({"includeLayers":false})).await?)?;
@@ -387,11 +388,11 @@ impl Provider for CodexProvider {
                     events.send(ProviderEvent::ConversationConfirmed { reference: thread_id.clone() }).map_err(|_| "Engine is unavailable".to_string())?;
                 }
                 let turn=runtime.rpc("sphyrna:turn","turn/start",json!({"threadId":thread_id,"cwd":request.workspace,"model":request.model_selection.model,"effort":request.model_selection.effort,"approvalPolicy":"on-request","approvalsReviewer":"user","sandboxPolicy":thread["sandbox"],"input":[{"type":"text","text":request.text,"text_elements":[]}]})).await?;
-                Ok::<_,String>((thread_id,str_field(&turn["turn"],"id")?.to_string()))
+                Ok::<_,String>((thread_id,str_field(&turn["turn"],"id")?.to_string(),turn["turn"]["status"] == "inProgress"))
             };
             tokio::pin!(prepare);
             let mut stopping=false;let mut startup_stop=None;
-            let (thread_id,turn_id)=loop {
+            let (thread_id,turn_id,question_turn_live)=loop {
                 tokio::select! {
                     biased;
                     _=time::sleep_until(startup_stop.unwrap_or_else(||Instant::now()+Duration::from_secs(3600))),if startup_stop.is_some()=>return Err("Codex startup did not settle within the Stop deadline".into()),
@@ -399,19 +400,19 @@ impl Provider for CodexProvider {
                         Some(ProviderControl::Shutdown)|None=>return Ok(()),
                         Some(ProviderControl::Interrupt)=>{stopping=true;startup_stop.get_or_insert(Instant::now()+Duration::from_secs(5));},
                         Some(ProviderControl::Answer{..})=>return Err("Codex approval response before a live Turn".into()),
-                        Some(ProviderControl::AnswerQuestion{..})=>return Err("Codex question responses are not supported".into()),
+                        Some(ProviderControl::AnswerQuestion{..})=>return Err("Codex question response before a live Turn".into()),
                     },
                     result=&mut prepare=>break result?,
                 }
             };
-            ((thread_id,turn_id),stopping)
+            ((thread_id,turn_id,question_turn_live),stopping)
             };
-            let mut state=RunState { thread_id, turn_id, approvals:HashMap::new(),items:HashMap::new(),control_error:None,stop_deadline:None };
+            let mut state=RunState { thread_id, turn_id, question_turn_live, approvals:HashMap::new(), questions:HashMap::new(), seen_question_ids:HashSet::new(), seen_approval_ids:HashSet::new(), items:HashMap::new(),control_error:None,stop_deadline:None };
             let mut monitor=time::interval(Duration::from_millis(200));
             let mut stop_queued=stopping;
             loop {
                 if stop_queued {
-                    stop_queued=false;state.stop_deadline=Some(Instant::now()+Duration::from_secs(5));state.approvals.clear();
+                    stop_queued=false;state.stop_deadline=Some(Instant::now()+Duration::from_secs(5));state.approvals.clear();state.questions.clear();
                     if let Err(error)=runtime.write(&json!({"id":"sphyrna:interrupt","method":"turn/interrupt","params":{"threadId":state.thread_id,"turnId":state.turn_id}})).await {state.control_error=Some(error);}
                 }
                 let message=if let Some(message)=runtime.early.pop_front(){message}else{
@@ -431,7 +432,18 @@ impl Provider for CodexProvider {
                                             state.approvals.insert(reference,approval::Approval{id:approval.id,choices:vec![]});
                                     }
                                 }
-                                Some(ProviderControl::AnswerQuestion{..})=>return Err("Codex question responses are not supported".into()),
+                                Some(ProviderControl::AnswerQuestion{reference,answers,permit})=>{
+                                    if !stopping && permit.is_live() && let Some(question)=state.questions.get_mut(&reference) && !question.submitted {
+                                        let response=question.answer(&answers)?;
+                                        // The permit may be revoked while the control is queued. Once
+                                        // writing starts it cannot be recalled; failure is uncertain.
+                                        if permit.is_live() {
+                                            runtime.write(&json!({"id":question.id,"result":response})).await?;
+                                            question.submitted=true;
+                                            let _=events.send(ProviderEvent::ResponseSubmitted{reference});
+                                        }
+                                    }
+                                },
                             }
                             continue;
                         },
@@ -457,7 +469,11 @@ impl Provider for CodexProvider {
 struct RunState {
     thread_id: String,
     turn_id: String,
+    question_turn_live: bool,
     approvals: HashMap<String, approval::Approval>,
+    questions: HashMap<String, question::Request>,
+    seen_question_ids: HashSet<String>,
+    seen_approval_ids: HashSet<String>,
     items: HashMap<String, (ItemKind, String, Option<WorkItem>)>,
     control_error: Option<String>,
     stop_deadline: Option<Instant>,
@@ -473,7 +489,11 @@ impl RunState {
         let Self {
             thread_id,
             turn_id,
+            question_turn_live,
             approvals,
+            questions,
+            seen_question_ids,
+            seen_approval_ids,
             items,
             control_error,
             stop_deadline,
@@ -511,8 +531,74 @@ impl RunState {
                 return Err("Codex event belongs to another Turn".into());
             }
             if let Some(id) = message.get("id") {
-                if !id.is_string() && !id.is_number() {
-                    return Err("Codex request id must be numeric or string".into());
+                if !id.is_string() && id.as_i64().is_none() {
+                    return Err("Codex request id must be an integer or string".into());
+                }
+                let key = serde_json::to_string(id).unwrap();
+                if method == "item/tool/requestUserInput" {
+                    if stopping {
+                        return Ok(None);
+                    }
+                    if !*question_turn_live {
+                        let error = "Codex question arrived without a confirmed live Turn";
+                        let _ = runtime
+                            .write(&json!({"id":id,"error":{"code":-32600,"message":error}}))
+                            .await;
+                        return Err(error.into());
+                    }
+                    if p.get("isBlocking") == Some(&Value::Bool(false))
+                        && p.get("threadId").and_then(Value::as_str) == Some(thread_id.as_str())
+                        && p.get("turnId").and_then(Value::as_str) == Some(turn_id.as_str())
+                        && let Some(item_id) = p
+                            .get("itemId")
+                            .and_then(Value::as_str)
+                            .filter(|id| !id.trim().is_empty())
+                    {
+                        if seen_question_ids.contains(&key)
+                            || seen_approval_ids.contains(&key)
+                            || approvals.contains_key(&key)
+                        {
+                            return Err(
+                                "Codex reused a request id that cannot be safely correlated".into(),
+                            );
+                        }
+                        seen_question_ids.insert(key);
+                        runtime.write(&json!({"id":id,"error":{"code":-32600,"message":"Unsupported Codex nonblocking question"}})).await?;
+                        let _ = events.send(ProviderEvent::ItemUpdated {
+                            completed: true,
+                            reference: item_id.into(),
+                            item_kind: ItemKind::Notice,
+                            text: "Codex requested nonblocking input, which is not supported."
+                                .into(),
+                            work: None,
+                        });
+                        return Ok(None);
+                    }
+                    let result = if seen_question_ids.contains(&key)
+                        || seen_approval_ids.contains(&key)
+                        || approvals.contains_key(&key)
+                    {
+                        Err("Codex reused a request id that cannot be safely correlated".into())
+                    } else {
+                        question::normalize(id.clone(), p, thread_id, turn_id)
+                    };
+                    match result {
+                        Ok((reference, question, event)) => {
+                            seen_question_ids.insert(key);
+                            questions.insert(reference, question);
+                            let _ = events.send(event);
+                        }
+                        Err(error) => {
+                            let _ = runtime
+                                .write(&json!({"id":id,"error":{"code":-32600,"message":error}}))
+                                .await;
+                            return Err(error);
+                        }
+                    }
+                    return Ok(None);
+                }
+                if seen_question_ids.contains(&key) {
+                    return Err("Codex reused a question request id".into());
                 }
                 match approval::normalize(method, id.clone(), p) {
                     Ok((approval, mut event)) => {
@@ -540,10 +626,10 @@ impl RunState {
                         {
                             *subject = paths;
                         }
-                        let key = serde_json::to_string(id).unwrap();
                         if approvals.contains_key(&key) {
                             return Err("Codex reused a live request id".into());
                         }
+                        seen_approval_ids.insert(key.clone());
                         approvals.insert(key, approval);
                         let _ = events.send(event);
                     }
@@ -558,9 +644,32 @@ impl RunState {
             }
             match method {
                 "serverRequest/resolved" => {
-                    let reference = serde_json::to_string(&p["requestId"]).unwrap();
-                    if approvals.remove(&reference).is_some() {
-                        let _ = events.send(ProviderEvent::RequestResolved { reference });
+                    let native_id = &p["requestId"];
+                    let key = serde_json::to_string(native_id).unwrap();
+                    if approvals.remove(&key).is_some() {
+                        let _ = events.send(ProviderEvent::RequestResolved { reference: key });
+                    } else if p.get("threadId").and_then(Value::as_str) == Some(thread_id.as_str())
+                    {
+                        let reference = questions
+                            .iter()
+                            .find(|(_, request)| {
+                                request.id == *native_id
+                                    && request.thread_id == *thread_id
+                                    && request.turn_id == *turn_id
+                                    && !request.item_id.is_empty()
+                            })
+                            .map(|(reference, _)| reference.clone());
+                        if let Some(reference) = reference {
+                            let request = questions.remove(&reference).unwrap();
+                            if !request.submitted {
+                                // The engine treats a closure before submission as expiry, not success.
+                                let _ = events.send(ProviderEvent::RequestResolved { reference });
+                            }
+                            // A closure has no answer outcome and may have been sent before our
+                            // response, even if handled after it. Normal Turn completion does not
+                            // remove that ambiguity. Terminal settlement retains accepted answers
+                            // as expired and delivery-uncertain instead of inventing confirmation.
+                        }
                     }
                 }
                 "item/agentMessage/delta"

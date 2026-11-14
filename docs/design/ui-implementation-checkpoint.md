@@ -81,3 +81,14 @@ reference on binary `254473743d5a8d20d1f70d282b3ac23fb0373d21d88d82081ffb9290022
 The real dock now shows captured queue settings and next model. Real future model,
 mode and steering controls remain unavailable. Behavior, visual coverage and owner
 acceptance are separate; full J04 remains incomplete.
+
+## R5 J05 conditional question integration — 2026-11-14
+
+The blocking Codex choice/Other subset now uses the shared QuestionCard and
+RequestReceipt with real engine identities and saved answers. Source and selected
+native verification, R5-J05-R1 red/green evidence, failed attempts and the binary
+identity are on the [board](../journeys.md#r5-j05-blocking-question-subset).
+The [mock/real comparison](mock-first-calibration.md#j05-real-question-comparison)
+records inspected required/submitting/draft/narrow and cancelled/expired/uncertain
+states, capability differences and missing exact/physical-motion evidence.
+Fixtures remain unchanged; PC-01/PC-14 and owner acceptance are pending.

@@ -97,7 +97,7 @@ export class SessionController {
         this.knownProjects = current
         this.update({
           snapshot,
-          ...this.conversationUpdate(),
+          ...this.conversationUpdate(snapshot),
           workspaces: this.source.workspaces?.read(),
           workControl: this.source.workControl?.read(),
           history: this.source.history?.read(),
@@ -113,7 +113,7 @@ export class SessionController {
             : {})
         })
       },
-      detail: (detail) => this.update({ detail }),
+      detail: (detail) => this.update({ detail, ...this.conversationUpdate() }),
       error: this.setError,
       removed: (id) => this.removed(id)
     })
@@ -134,12 +134,16 @@ export class SessionController {
   }
 
   read = () => this.state
-  private conversationUpdate() {
+  private conversationUpdate(snapshot = this.state.snapshot) {
     const conversation = this.source.conversation?.read()
     const questionDrafts = Object.fromEntries(
-      Object.entries(this.state.questionDrafts).filter(([id]) =>
-        conversation?.questions.some((q) => q.id === id && q.status === 'pending')
-      )
+      Object.entries(this.state.questionDrafts).filter(([id]) => {
+        const question = conversation?.questions.find((q) => q.id === id)
+        if (question) return question.status === 'pending' || question.uncertain
+        // An unloaded Session is not evidence that its Request has ended.
+        const previous = this.state.conversation?.questions.find((q) => q.id === id)
+        return !previous || !snapshot || snapshot.sessions.some((session) => session.id === previous.sessionId)
+      })
     )
     return { conversation, questionDrafts }
   }
@@ -155,18 +159,26 @@ export class SessionController {
     for (const notify of this.listeners) notify()
   }
   setError = (error?: string) => this.update({ error })
-  questionDraft = (request: QuestionRequest): QuestionDraft =>
-    this.state.questionDrafts[request.id] ?? {
-      step: 0,
-      answers: request.questions.map((question) => ({ questionId: question.id, optionIds: [], text: '' }))
+  questionDraft = (request: QuestionRequest): QuestionDraft => {
+    const draft = this.state.questionDrafts[request.id]
+    if (draft && !request.submitting) return draft
+    return {
+      step: draft?.step ?? 0,
+      answers: request.questions.map((question) => {
+        const answer = request.answers.find((item) => item.questionId === question.id)
+        return answer
+          ? { ...answer, optionIds: [...answer.optionIds] }
+          : { questionId: question.id, optionIds: [], text: '' }
+      })
     }
+  }
   setQuestionDraft = (id: string, draft: QuestionDraft) =>
     this.update({
       questionDrafts: { ...this.state.questionDrafts, [id]: draft }
     })
   answerQuestion = async (request: QuestionRequest) => {
     const source = this.source.conversation
-    if (!source) return
+    if (this.closed || !source) return
     try {
       const receipt = await source.answer(request.id, this.questionDraft(request).answers, this.commandId())
       if (!receipt.accepted) this.setError(receipt.error ?? 'Answer rejected')
@@ -175,9 +187,12 @@ export class SessionController {
     }
   }
   cancelQuestion = async (id: string) => {
+    const source = this.source.conversation
+    const question = source?.read().questions.find((request) => request.id === id)
+    if (this.closed || !source?.cancel || !question?.canCancel) return
     try {
-      const receipt = await this.source.conversation?.cancel(id, this.commandId())
-      if (receipt && !receipt.accepted) this.setError(receipt.error ?? 'Cancellation rejected')
+      const receipt = await source.cancel(id, this.commandId())
+      if (!receipt.accepted) this.setError(receipt.error ?? 'Cancellation rejected')
     } catch (error) {
       this.setError(String(error))
     }

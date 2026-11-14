@@ -2,6 +2,7 @@ import type { SessionSource } from '@/app-source/session-source'
 import type { Command, CommandReceipt } from '@/generated/contracts'
 import { connectEngine, dispatch } from './engine-connection'
 import { RealProviders } from './provider-source'
+import { createRealConversationSource } from './conversation-source'
 import { createRealWorkControlSource } from './work-control-source'
 
 export function createRealSessionSource(): SessionSource {
@@ -18,9 +19,11 @@ export function createRealSessionSource(): SessionSource {
         })
       : dispatch(command)
   const providers = new RealProviders(submit)
+  const conversation = createRealConversationSource(submit)
   const workControl = createRealWorkControlSource(submit)
   return {
     providers,
+    conversation,
     workControl,
     commandId: () => crypto.randomUUID(),
     submit,
@@ -31,12 +34,15 @@ export function createRealSessionSource(): SessionSource {
           providers.update(snapshot)
           // Publish only after the observer has adopted the corresponding Session snapshot.
           workControl.update(snapshot, false)
+          conversation.updateSnapshot(snapshot, false)
           observer.snapshot(snapshot)
           workControl.publish()
+          conversation.publish()
         },
         observer.detail,
         observer.error,
-        observer.removed
+        observer.removed,
+        conversation
       )
       return {
         select: (id) => (closed ? Promise.resolve() : connection.select(id)),
@@ -47,6 +53,7 @@ export function createRealSessionSource(): SessionSource {
           connection.close()
           providers.close()
           workControl.close()
+          conversation.close()
         }
       }
     }

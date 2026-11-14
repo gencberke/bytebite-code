@@ -5,7 +5,7 @@ export function questionReceipt(request: QuestionRequest): RequestReceiptView {
   return {
     title: request.questions[0]?.prompt ?? 'Question from the agent',
     answers:
-      request.status === 'resolved'
+      request.status === 'resolved' || request.answers.length > 0
         ? request.questions.map((question) => {
             const answer = request.answers.find((item) => item.questionId === question.id)
             if (!answer || (!answer.optionIds.length && !answer.text))

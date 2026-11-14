@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto'
 import { CodexApp, until } from './codex-app.mjs'
 import { providerState } from './provider-state.mjs'
 import { queuedRecovery, queuedWork } from './queued-work.mjs'
+import { questionAnswers, questionExpiry, questionRestart, questionStop } from './question-requests.mjs'
 
 const VIEWPORT = { width: 1280, height: 850 }
 const themes = ['light', 'dark']
@@ -196,6 +197,10 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   })
   await scenario('queue', 'ordinary', queuedWork)
   await scenario('queue-recovery', 'ordinary', queuedRecovery)
+  await scenario('questions', 'question-number', questionAnswers)
+  await scenario('question-stop', 'question-number', questionStop)
+  await scenario('question-restart', 'question-number', questionRestart)
+  await scenario('question-expiry', 'question-preclose', questionExpiry)
 
   // Launch view, sidebar organization, a streaming and a settled Turn, follow-up while working.
   await scenario('main', 'ordinary', async (app) => {

@@ -4,7 +4,7 @@ Updated: 2026-11-14. Completion owner: coordinating Codex session. The
 [active plan](plans/mock-first-app.md) owns scope/assignment; the
 [journey workflow](workflows/journey.md) owns method and evidence classes.
 
-Current boundary: **R4 complete at `bc81003`; R5 default-Codex slice committed at `e02c173`; durable queue verified and independently reviewed**.
+Current boundary: **R4 complete at `bc81003`; R5 default-Codex slice committed at `e02c173`; durable queue committed at `b91292e`; J05 conditional subset verified and independently reviewed**.
 The walkable mock is ready for owner review; work continues toward R6. R7 requires owner
 acceptance and packaging authority. A stage below is filled only from observed
 evidence; historical real deliveries do not establish today's assembled pass.
@@ -43,7 +43,7 @@ make an unobserved provider capability available.
 | J02 — Projects and Sessions        | [Ready](reference/journey-j02-projects-findings.md)     | Source traced; gaps recorded | [Breadth walk passed](#r2-projects-and-sessions)      | Pending owner | Not started   | Projects and same-root promotion (historical)             | Partial baseline; see evidence | Pending owner  |
 | J03 — Conversation and work        | [Ready](reference/journey-j03-conversation-findings.md) | Source traced; gaps recorded | [Breadth walk passed](#r2-conversation-and-questions) | Pending owner | Not started   | Messages, tools and outcomes                              | Partial baseline; see evidence | Pending owner  |
 | J04 — Control ongoing work         | [Ready](reference/journey-j04-work-control-findings.md) | Source traced; gaps recorded | [Breadth walk passed](#r2-work-controls)              | Pending owner | Not started   | Stop and durable queue/delete/Resume (partial J04)         | [Scripted queue slice passed](#r5-j04-durable-queue-controls); full J04 incomplete | Pending owner  |
-| J05 — Approvals and questions      | [Ready](reference/journey-j05-requests-findings.md)     | Source traced; gaps recorded | [Breadth walk passed](#r2-conversation-and-questions) | Pending owner | Not started   | Codex approvals only                                      | Partial baseline; see evidence | Pending owner  |
+| J05 — Approvals and questions      | [Ready](reference/journey-j05-requests-findings.md)     | Source traced; gaps recorded | [Breadth walk passed](#r2-conversation-and-questions) | Pending owner | Partial depth: Stop/restart uncertainty | Codex approvals and conditional blocking choice/Other | [Scripted subset passed](#r5-j05-blocking-question-subset); full J05 incomplete | Pending owner |
 | J06 — History and recovery         | [Ready](reference/journey-j06-recovery-findings.md)     | Source traced; gaps recorded | [Breadth walk passed](#r2-history-and-recovery)       | Pending owner | Not started   | Full history, resume and recovery (historical)            | Partial baseline; see evidence | Pending owner  |
 | J07 — Attachments and editor links | [Ready](reference/journey-j07-attachments-findings.md)  | Source traced; gaps recorded | [Breadth walk passed](#r2-attachments-and-editor-links)                                           | Pending owner | Not started   | Not connected (historical)                                | Not implemented                | Pending owner  |
 | J08 — Git and changes              | [Ready](reference/journey-j08-changes-findings.md)      | Source traced; gaps recorded | [Breadth walk passed](#r2-git-and-changes)            | Pending owner | Not started   | Not connected (historical)                                | Not implemented                | Pending owner  |
@@ -58,7 +58,7 @@ make an unobserved provider capability available.
 | E2 Provider registry/capabilities | Coordinator | R4 registry, runtime ownership and process checks passed | Immutable registry integrated; CRUD/account identity remains R5 |
 | E3 Automatic provider checks | Coordinator | R4 passive checks, owned admission, native startup/history and continuation checks passed | [Default Codex check/Settings connected](#r5-j01-automatic-provider-state); instance management remains R5 |
 | E4 Git capture/diff | Coordinator | R4 standalone real-Git checks: 33 executed, one filesystem-dependent early return | Library integrated; Turn settlement/Changes remain R5 |
-| E5 Queue/questions | Coordinator | R4 FIFO, restart/Stop, question and shutdown ownership checks passed | [Durable queue UI verified](#r5-j04-durable-queue-controls); question mapping remains R5 |
+| E5 Queue/questions | Coordinator | R4 FIFO, restart/Stop, question and shutdown ownership checks passed | [Durable queue UI verified](#r5-j04-durable-queue-controls); [Conditional question mapping verified](#r5-j05-blocking-question-subset); full J04/J05 remain R5 |
 | E6 Claude protocol findings | Coordinator | [Findings](reference/claude-protocol-findings.md), one observed Haiku 5.5 text stream and nine scripted peer checks | Peer integrated; no actual Claude adapter or interactive fidelity claimed |
 
 Engine slices use isolated checkouts; one owner writes generated contracts and
@@ -70,7 +70,7 @@ runs native acceptance, integrates completed work and commits the combined tree.
 1. PC-01: pin the working fixture revision; see the [complete fixture register](design/mock-first-baseline.md).
 2. Walk all ten journeys now; no mock is accepted yet.
    Review the pending conversation-artifacts finalizing/usage-unavailable designs
-   and PC-02 question cancellation; see [comparison](design/mock-first-calibration.md#j03j05-breadth-comparison).
+   and PC-02 question cancellation, plus PC-14 outcome-less Codex question closure; see [comparison](design/mock-first-calibration.md#j03j05-breadth-comparison).
 3. Review J02 managed launch, project-adoption and workspace/title notices; PC-03/PC-04 cover conflict choices and shared roots. [Comparison](design/mock-first-calibration.md#j02-breadth-comparison).
 4. Review J04 queue/steering receipts and current/next modes (PC-05); [comparison](design/mock-first-calibration.md#j04-breadth-comparison).
 5. Review J06 top-edge loading/retry and manual/countdown recovery composites; [comparison](design/mock-first-calibration.md#j06-breadth-comparison). Automatic continuation remains off by default, with the agreed 10-second countdown.
@@ -735,6 +735,8 @@ visual evidence gaps are listed in the calibration, not treated as acceptance.
 
 ## R5 J04 durable queue controls
 
+Committed at `b91292e`.
+
 The real source projects the sequence-fenced Session queue into the existing
 shared dock. Enqueue captures the latest actual model/effort; queued runtime-mode
 labels come directly from durable engine entries. Delete and Resume are engine
@@ -788,15 +790,101 @@ receipt navigation, delete-versus-dispatch race, future selection/mode changes,
 steering and attachments are not established by this slice. Full J04 and owner
 acceptance remain open.
 
+## R5 J05 blocking question subset
+
+Provisional integration on `b91292e` plus the pending question slice. The real
+source uses the existing generated Question/Answer types and one engine stream;
+sequence-stamped reads hydrate only selected or pending/tracked-pending Sessions.
+Drafts survive navigation, off-screen Requests remain tracked, and admitted
+answers restore from the store after renderer reload. No receipt invents a
+resolution, unsupported question cancellation is absent, and the screen separates
+questions from approval cards/receipts. There are no simulated real progress,
+plan, task or usage values.
+
+The Codex adapter handles only blocking, required, non-secret single choices and
+explicit Other. Native integer/string RPC, thread/Turn/item/question identities
+and exact native labels are preserved. Experimental opt-in is confined to work;
+passive checks remain nonexperimental. General `questions` advertisement remains
+false pending the installed-provider/mode gate. This conditional subset is not
+complete J05 or a verified Plan control.
+
+R5-J05-R1 found that native closure plus successful Turn completion could falsely
+confirm our answer: a closure can have been sent before the local write. The
+wire has no answer outcome. PC-14 removes that inference; terminal settlement
+retains an accepted answer in an expired, delivery-uncertain receipt. Stop uses
+cancelled/uncertain; handled pre-submit closure expires without a write. The
+[red regression](../artifacts/engine/r5-questions-2026-11-14T09-09-05.579Z/R5-J05-R1-before-fix.log)
+fails against the original adapter (`Resolved` versus `Expired`), and the
+[final selected process run](../artifacts/engine/r5-questions-2026-11-14T09-19-37.137Z/results.json)
+passes 11 question and 7 adjacent approval tests. Explicit-secret, missing-secret
+flag and the whole mixed question payload are omitted from diagnostic traces.
+Independent Sol xhigh `queue_integration_review` closed R5-J05-R1 and found no
+new concrete code defect or unlisted visual difference in the combined slice.
+Reviewed tracked source diff: `fad6a4f48ffeb3993cb58251baafe2c8e618f68e7debd6828406214716051e6b`;
+new real source: `ffcfd59ed157b4ba77904c89371fde467c2bb163467aa6cb1283474a122778e0`.
+[Visual comparison](design/mock-first-calibration.md#j05-real-question-comparison)
+keeps unmatched data/capabilities and physical/motion gaps explicit.
+
+On combined native binary
+`9b11e84f510669def560ffc4e3beff9b025713cf6330462b7ef951c07ec675c1`:
+
+- [Answer flow](../artifacts/native/2026-11-14T09-18-05.358Z/ui-parity/results.json):
+  required choice/Other, navigation draft, exact one native response, renderer
+  reload of accepted answers, background completion in Settings, one truthful
+  unconfirmed receipt and no duplicate approval card.
+- [Stop](../artifacts/native/2026-11-14T09-18-49.117Z/ui-parity/results.json):
+  cancellation and retained uncertain answer, stopping settlement, passive
+  relaunch and no answer replay.
+- [Actual host loss](../artifacts/native/2026-11-14T09-19-35.542Z/ui-parity/results.json):
+  callback expiry, saved answer and uncertainty, passive startup/history read,
+  no replacement answer or Turn.
+- [Pre-submit closure](../artifacts/native/2026-11-14T09-20-25.911Z/ui-parity/results.json):
+  expiry removes the card without sending a partial draft or failing the Turn.
+- [Adjacent approval](../artifacts/native/2026-11-14T09-21-06.174Z/ui-parity/results.json)
+  passes with working-runtime experimental opt-in.
+- [T1 continuation](../artifacts/native/2026-11-14T09-21-34.068Z/continuation/results.json)
+  and [queue](../artifacts/native/2026-11-14T09-22-35.459Z/ui-parity/results.json)
+  pass on the changed shared connection/controller.
+- [Final combined mock](../artifacts/native/2026-11-14T09-23-21.906Z/mock/results.json)
+  passes the conversation reference and added Stop/restart uncertainty states,
+  with unchanged native store and zero provider traffic.
+
+Root inspected these results and process/staging cleanup. App checks pass
+169/169; types, lint, formatting, Clippy, native build and documentation checks pass. Transport-substituted connection tests
+are unit evidence for stale reads/resync, off-screen updates, publication order,
+competing/lost commands, deletion and closure; they are not native acceptance.
+The initial adapter patch is `46061f64453067e849bfacb9484f0e3507fbbf8690e40993a3a5f3dd3694c2e3`,
+then root corrected R1. The nonvisual source patch is
+`82626db009b36e164bb32f48ea5a10d535eae69f53aa63687ee73178f86b8c04`.
+
+Retained attempts: direct Cargo tests from Documents failed launchd launcher
+connectivity before their intended flows (`/tmp/sphyrna-r5-question-adapter-tests.txt`);
+selected tests passed using the repository's process staging. The red-check setup
+first lacked a sibling fake-provider binary, then used the built root binaries;
+the expected behavioral failure is retained above. The first mock depth run
+[09-12-39.784Z](../artifacts/native/2026-11-14T09-12-39.784Z/mock/conversation/result.json)
+failed on an invalid combined WebDriver text selector; scoped selectors fixed it.
+The next run passed, but receipt captures were off-screen; an explicit scroll
+produced the inspected [09-15-14.862Z reference](../artifacts/native/2026-11-14T09-15-14.862Z/mock/results.json).
+The first real run [09-17-05.197Z](../artifacts/native/2026-11-14T09-17-05.197Z/ui-parity/results.json)
+passed the answer flow but expected presentation `done` in an engine-state data
+attribute; using the actual contract value `completed` fixed the assertion.
+No product requirement was weakened.
+
+Full J05 remains incomplete: native multi-select/optional/secret/async shapes,
+provider-native question cancellation, installed-provider app fidelity and
+answer-specific confirmation are not established. R5 continues; owner acceptance
+and fixture approval remain pending.
+
 ## Current work and next boundary
 
-R0–R4 are complete; R4 is `bc81003`. The first R5 default-Codex slice is `e02c173`;
-its protocol research follow-up is `6889129`. The durable queue slice is verified and independently reviewed. Commit the
-consistent boundary, then integrate the held
-blocking non-secret Codex question adapter with its real source/UI and native
-checks before enabling its advertised capability. [Protocol findings](reference/codex-controls-findings.md)
-record the observed subset; schemas and isolated peer tests are not app fidelity.
-Future controls and the remaining journey depth continue in dependency order.
-The coordinator alone writes generated contracts, runs native acceptance and
-commits the assembled tree. C3 still limits J09 to breadth, all new specs remain
-draft, and owner acceptance is pending.
+R0–R4 are complete; R4 is `bc81003`. R5 default-Codex checks are `e02c173`,
+protocol research is `6889129`, and durable queue controls are `b91292e`.
+The conditional question slice passes its selected process/native/mock checks
+and independent code/design review. Commit this consistent boundary, then advance
+paged history (J06) in the plan's dependency order. Full J01/J04/J05 still need
+instance/account/Claude support, future model/mode/Plan/steer controls and the
+remaining provider question shapes/gates; a conditional scripted pass does not
+close those obligations. C3 still limits J09 to breadth. The coordinator alone
+writes generated contracts, runs native acceptance and commits the assembled
+tree. Specs remain draft and owner acceptance is pending.

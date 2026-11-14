@@ -23,27 +23,25 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
   Settings and a labelled transient catalog after failed refresh. R5-J01-R1/R2
   are fixed and independently closed. Complete J01 still needs instance
   management, account identity and Claude support.
-- Durable queue controls pass native FIFO, Stop/restart/failure, T1/main and mock
-  controls checks. Independent code/design review has no open finding; the slice
-  boundary is ready to commit.
-  Provider questions follow. A bounded
-  installed Codex probe observed blocking Plan-mode choice/Other answers and
-  active steering; these are protocol evidence, not app capability acceptance.
+- Durable queue controls are committed at `b91292e`. The conditional Codex
+  question source/UI passes selected scripted-native answer, Stop, host-loss,
+  preclosure, adjacent and mock checks; independent code/design review has no
+  open finding. R5-J05-R1 is closed. General question availability and installed
+  app-mode fidelity remain unverified; PC-14 keeps outcome-less delivery uncertain.
+  Commit this boundary, then advance paged history (J06).
 - PC-01 keeps `0b2c1e7` as the working fixture baseline. Existing fixtures are
-  unchanged; new composites and PC-02–PC-13 await owner review. Exact Revert
+  unchanged; new composites and PC-02–PC-14 await owner review. Exact Revert
   stays breadth-only at C3. Specs remain draft; packaging is unauthorized.
 
 ## Active ownership
 
 | Owner | Exclusive writes | Current work |
 | --- | --- | --- |
-| Coordinating session | Root UI/mock, generated contracts, native harness/runs, docs, integrations and commits | Integrate durable queue controls and native verification. |
-| codex_question_adapter | Isolated completed patch, frozen | Blocking non-secret subset prepared; integration/native checks pending, capability unavailable. |
+| Coordinating session | Root UI/mock, generated contracts, native harness/runs, docs, integrations and commits | Commit verified conditional question slice, then advance J06 paging. |
 
-Completed provider/queue implementation, independent reviews and research have
-released ownership.
-The queue source is integrated; the question adapter remains isolated until its
-real source/UI and native checks are ready.
+Question adapter/source delegates and independent review released ownership.
+The board owns exact checks, failures, build identities and visual limitations.
+No native acceptance run is active at this boundary.
 
 Native acceptance never overlaps. Coordinator inspects decisive evidence and
 assembled source before local commits. No push/tag/PR. Checkpoints: `1fd09b7`

@@ -352,3 +352,39 @@ samples. No unlisted visual difference was found. Full motion sequences,
 exhaustive hover/focus, the generic missing-pause-reason fallback and exact same-data
 references remain unverified. PC-01, the pending queue design and owner acceptance
 remain open.
+
+## J05 real question comparison
+
+R5 conditional Codex question integration, `b91292e` plus reviewed source diff
+`fad6a4f48ffeb3993cb58251baafe2c8e618f68e7debd6828406214716051e6b`.
+Real captures use binary `9b11e84f510669def560ffc4e3beff9b025713cf6330462b7ef951c07ec675c1`.
+PC-01 still pins `0b2c1e7` provisionally; fixtures are unchanged and no owner
+acceptance is transferred from these comparisons.
+
+| State | Mock reference | Real app |
+| --- | --- | --- |
+| Required, light | [Mock](../../artifacts/native/2026-11-14T09-23-21.906Z/mock/conversation/question-required-light.png) | [Real](../../artifacts/native/2026-11-14T09-18-05.358Z/ui-parity/questions/question-required-light-reduced.png) |
+| Sending, dark | [Mock](../../artifacts/native/2026-11-14T09-23-21.906Z/mock/conversation/question-submitting-dark.png) | [Real](../../artifacts/native/2026-11-14T09-18-05.358Z/ui-parity/questions/question-submitting-dark-reduced.png) |
+| Accepted answer then Stop, light | [Mock](../../artifacts/native/2026-11-14T09-23-21.906Z/mock/conversation/question-stop-uncertain-light.png) | [Real](../../artifacts/native/2026-11-14T09-18-49.117Z/ui-parity/question-stop/question-stopping-uncertain-light-reduced.png) |
+| Accepted answer then restart, dark | [Mock](../../artifacts/native/2026-11-14T09-23-21.906Z/mock/conversation/question-restart-uncertain-dark.png) | [Real](../../artifacts/native/2026-11-14T09-19-35.542Z/ui-parity/question-restart/question-expired-restarted-dark-reduced.png) |
+
+The coordinator opened these states and the real [760 px draft](../../artifacts/native/2026-11-14T09-18-05.358Z/ui-parity/questions/question-draft-narrow-dark-reduced.png),
+[normal completed/unconfirmed receipt](../../artifacts/native/2026-11-14T09-18-05.358Z/ui-parity/questions/question-completed-unconfirmed-dark-reduced.png)
+and [pre-submit expiry](../../artifacts/native/2026-11-14T09-20-25.911Z/ui-parity/question-expiry/question-preclosed-light-reduced.png).
+Question frame, step tabs, choice rows/Other, disabled Sending, focus ring and
+receipt anatomy follow the shared composites/tokens; no clipping was observed.
+The mock's initial stopped/restarted receipt captures were below the viewport;
+they were recaptured after scrolling to the receipt, not accepted as comparison.
+
+Data and capability differences are explicit: the mock has three colors and a
+multi-select scope step, real has two required choices with explicit Other. Real
+native cancellation, multi-select/optional/secret/async questions, Plan controls,
+tasks and usage are unavailable in this subset. The mock recovery notice is a
+later recovery design; real retains its existing persisted-loss notice. PC-14's
+real answer remains uncertain after normal completion because the provider has
+no answer-specific acknowledgement. A mock resolved receipt is not proof that
+Codex confirmed delivery. Exact-pixel parity is unavailable across these data,
+width and capability differences. Static full/reduced captures do not prove the
+complete motion sequence or physical keyboard/focus flow. The final mock reference uses the same combined binary as the real runs.
+Independent Sol xhigh review found no unlisted visual difference in the bounded
+pass. Physical keyboard/focus and owner acceptance remain open.

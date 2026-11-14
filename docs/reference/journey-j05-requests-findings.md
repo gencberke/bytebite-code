@@ -29,6 +29,15 @@ that document differ, the concrete implementation is recorded separately.
 
 **Observed, installed Codex 0.167.0:** one blocking non-secret Plan-mode request carried two independent questions. One reply used an exact offered label and an Other string, keyed by native question IDs and addressed to integer RPC ID `0`; the completed Turn reproduced both. This is not a multi-select test. A separate nonblocking request was unanswered before interruption; its later lifetime is unknown. The Plan extension is absent from the pinned `TurnStartParams` properties but was reported effective in this run. See [Codex controls findings](codex-controls-findings.md) for evidence, protocol IDs and limits. These observations do not establish Sphyrna question support.
 
+**Inferred, R5 integration review:** even an outcome-less `serverRequest/resolved`
+notification followed by normal Turn completion cannot establish that *our*
+answer was accepted. A preclosure can be handled after a queued answer is written.
+R5-J05-R1 therefore removes that timing-based confirmation: the accepted answer
+is retained and terminal settlement records it expired/delivery-uncertain. Stop
+records cancellation separately. This is provisional PC-14, not evidence that
+Codex cannot use the answer or an agreed weaker confirmation contract. The
+observed final echo proves use in that one probe, not a general acknowledgement.
+
 ### Serialization, delivery and cancellation
 
 **Read:** `Orchestrator.ts` accepts a response only for a pending Request, rejects `not_resumable`, records decision/answers and item state, and schedules an effect for a live callback. `RuntimeRequestService.ts` requires the matching live provider Session and the recorded resolved Request before invoking the adapter. T3 records resolution *before* the callback effect; if that effect fails, `dispatchRuntimeRequestDeliveryFail` retains the recorded answer and appends an `Answer delivery not confirmed` error. `ProviderEventIngestor.ts` cancels pending native user-input artifacts on a terminal provider Turn; `ProviderRuntimeRecoveryService.ts` separately excludes message-answerable questions from ordinary callback expiry. **Read:** Sphyrna's [Codex spec](../specs/codex.md) makes provider response-path resolution, rather than command admission, the confirmation boundary. This is stricter than T3's stored `resolved` field: a Sphyrna receipt must not display confirmed success merely because the response was recorded.

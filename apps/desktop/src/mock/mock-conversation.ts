@@ -190,7 +190,9 @@ export class MockConversation implements ConversationSource {
     this.state = {
       ...this.state,
       questions: this.state.questions.map((q) =>
-        q.turnId === turnId && q.status === 'pending' ? { ...q, status: 'cancelled', submitting: false } : q
+        q.turnId === turnId && q.status === 'pending'
+          ? { ...q, status: 'cancelled', uncertain: q.uncertain || q.submitting, submitting: false }
+          : q
       )
     }
   }
@@ -199,7 +201,9 @@ export class MockConversation implements ConversationSource {
     this.state = {
       ...this.state,
       questions: this.state.questions.map((q) =>
-        q.turnId === turnId && q.status === 'pending' ? { ...q, status: 'cancelled', submitting: false } : q
+        q.turnId === turnId && q.status === 'pending'
+          ? { ...q, status: 'cancelled', uncertain: q.uncertain || q.submitting, submitting: false }
+          : q
       ),
       progress: {
         ...this.state.progress,

@@ -506,9 +506,11 @@ this plan are replaced by links.
 
 | PC-13 | Any preparing or failed attachment blocks sending until it is ready or removed. | Skip failed items after confirmation, or send only prepared items. Blocking preserves the explicit selected set and makes retry/removal visible. | J07 mock only; replace admission/feedback rules after provider evidence and owner choice, then replay partial preparation and refused-send checks. Queue/steer attachments remain an explicit depth gap, not an approved exclusion. |
 
+| PC-14 | Treat Codex's outcome-less question closure as insufficient to confirm our answer. Keep the accepted answer inspectable and delivery-uncertain after terminal settlement, even when the Turn completed. | Resolve on closure plus normal terminal, or prioritize native reads before answer controls. Neither establishes that the closure acknowledged this answer; it can predate the local write. The conservative choice preserves the existing confirmation requirement. | J05 provisional blocking subset. If verified provider evidence adds answer-specific acknowledgement, map that evidence to resolution, update adapter/native checks and replay receipt captures; never infer confirmation from timing alone. |
+
 ## Implementation review
 
-- **State:** R1, all ten breadth journeys, R4 engine integration and R5 J01/queue slices reviewed; no open P1/P2 findings.
+- **State:** R1, all ten breadth journeys, R4 engine integration and R5 J01/queue/question slices reviewed; no open P1/P2 findings.
   R4-INT1–INT5 closed with combined engine and affected native evidence on the board.
   Independent Sol xhigh `provider_state_closure` closed R5-J01-R1/R2 on the
   default-Codex slice; selected native provider/T1/T4/T7/C1 and mock checks pass.
@@ -518,6 +520,10 @@ this plan are replaced by links.
   Visual comparison is partial with explicit gaps; full J01/J04 remain incomplete.
   J02 native inputs are scripted; physical pointer/select remains unverified.
   The board owns current checks; the R1 record below is historical.
+- **Current J05 review:** R5-J05-R1 found answer confirmation inferred from an
+  outcome-less native closure. Fixed with red/green process evidence and independently closed on the assembled
+  source and native question checks; no new code or unlisted visual finding.
+  PC-14 preserves uncertain delivery rather than inventing confirmation.
 - **Code review:** Sol xhigh found R1-CR1 (follow-up option inheritance) and
   R1-CR2 (same-workspace admission). Both fixed and independently closed; the
   added behavior check fails when either fix is removed in memory.
@@ -542,10 +548,11 @@ Codex automatic check state, transient cached catalog and actual capabilities to
 the shared provider UI. R5-J01-R1/R2 are independently closed with selected native
 verification. The [board](../journeys.md#r5-j01-automatic-provider-state) owns checks,
 failed attempts, build identities and visual gaps. Full J01 remains incomplete.
-Durable queue controls pass their native FIFO/recovery, mock and adjacent checks;
-independent review has no open finding. Commit this slice, then connect the held blocking
-Codex question adapter to the real source/UI before enabling its capability,
-continuing the remaining depth in dependency order. Preserve existing continuation
+Durable queue controls are committed at `b91292e` after native FIFO/recovery, mock,
+adjacent checks and independent review. The conditional blocking Codex question source/UI passes selected scripted-native
+and mock checks; R5-J05-R1 is independently closed. Commit the question slice,
+then advance paged history (J06). Broad question availability and installed-provider
+mode fidelity remain unadvertised/unverified; continue remaining depth in dependency order. Preserve existing continuation
 and history behavior. Instance
 management/account identity and complete provider failure classification remain
 J01 work; the immutable registry boundary already supports per-instance ownership.

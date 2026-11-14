@@ -129,8 +129,8 @@ impl Runtime {
         .await
         .map_err(|_| format!("Codex {method} timed out"))?
     }
-    pub async fn initialize(&mut self) -> Result<(), String> {
-        self.rpc("sphyrna:init", "initialize", json!({"clientInfo":{"name":"sphyrna","title":"Sphyrna","version":"0.0.0"},"capabilities":{"experimentalApi":false}})).await?;
+    pub async fn initialize(&mut self, experimental: bool) -> Result<(), String> {
+        self.rpc("sphyrna:init", "initialize", json!({"clientInfo":{"name":"sphyrna","title":"Sphyrna","version":"0.0.0"},"capabilities":{"experimentalApi":experimental}})).await?;
         self.write(&json!({"method":"initialized"})).await
     }
     pub fn root_exited(&self) -> bool {
@@ -169,6 +169,23 @@ impl Runtime {
         if direction == "in"
             && let Some(method) = message.get("method").and_then(Value::as_str)
         {
+            let method = method.to_owned();
+            if method == "item/tool/requestUserInput"
+                && message["params"]["questions"]
+                    .as_array()
+                    .is_none_or(|questions| {
+                        questions.is_empty()
+                            || questions.iter().any(|question| {
+                                question.get("isSecret") != Some(&Value::Bool(false))
+                            })
+                    })
+            {
+                // Refused secret or unverifiable input must not be copied into diagnostics.
+                message = json!({"id":message["id"],"method":method,"params":{
+                    "threadId":message["params"]["threadId"],"turnId":message["params"]["turnId"],
+                    "itemId":message["params"]["itemId"],"details":"Secret or unverifiable question omitted"
+                }});
+            }
             if !method.starts_with("item/")
                 && !method.starts_with("turn/")
                 && method != "serverRequest/resolved"

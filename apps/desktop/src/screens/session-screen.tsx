@@ -621,7 +621,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
                         const active = turn.status === 'working' || turn.status === 'stopping'
                         const items = session.items.filter((item) => item.turnId === turn.id)
                         const parts = partitionTurnItems(items, active)
-                        const requests = session.requests.filter((request) => request.turnId === turn.id)
+                        const requests = session.requests.filter(
+                          (request) => request.turnId === turn.id && !request.question
+                        )
                         const pending = requests.filter((request) => request.status === 'pending')
                         const turnQuestions = questions.filter((request) => request.turnId === turn.id)
                         const pendingQuestions = turnQuestions.filter((request) => request.status === 'pending')
@@ -818,9 +820,10 @@ export function SessionScreen({ controller }: { controller: SessionController })
                         onStop={() => void stop()}
                       />
                     ) : null}
-                    {!storageError && session?.requests.some((request) => request.status === 'pending')
+                    {!storageError &&
+                    session?.requests.some((request) => !request.question && request.status === 'pending')
                       ? session.requests
-                          .filter((request) => request.status === 'pending')
+                          .filter((request) => !request.question && request.status === 'pending')
                           .map((request) => (
                             <div
                               key={request.id}

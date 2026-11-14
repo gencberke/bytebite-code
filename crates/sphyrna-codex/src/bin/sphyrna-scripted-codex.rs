@@ -92,6 +92,11 @@ async fn main() {
     let mut correlated = std::collections::HashMap::<String, Value>::new();
     let mut first_resolved = false;
     let mut request_closed = false;
+    let mut question_wrong_sent = false;
+    let mut refusal_received = false;
+    let mut second_question_sent = false;
+    let mut second_answered = false;
+    let mut second_resolved = false;
     let approval_kind = if scenario.contains("file") {
         "fileChange"
     } else if scenario.contains("permission") {
@@ -99,7 +104,9 @@ async fn main() {
     } else {
         "commandExecution"
     };
-    let approval_id = if scenario.contains("string") {
+    let approval_id = if scenario == "question-fractional-id" {
+        json!(7.5)
+    } else if scenario.contains("string") {
         json!("7")
     } else {
         json!(7)
@@ -149,7 +156,7 @@ async fn main() {
                     },
                     Some("turn/start")=>{
                         assert_eq!(p["sandboxPolicy"]["networkAccess"],false);assert_eq!(p["threadId"],thread.as_str());
-                        send(json!({"id":id,"result":{"turn":{"id":turn,"status":"inProgress","items":[]}}})).await;
+                        send(json!({"id":id,"result":{"turn":{"id":turn,"status":if scenario=="question-not-live"{"completed"}else{"inProgress"},"items":[]}}})).await;
                         active=true;journal(&dir,"turn-started",json!({"cwd":workspace,"model":p["model"]}));
                         notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&workspace,"inProgress")})).await;
                         notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":"Codex peer is working."})).await;
@@ -190,7 +197,16 @@ async fn main() {
                         }
                     },
                     Some("turn/interrupt")=>{interrupted=true;send(json!({"id":id,"result":{}})).await;journal(&dir,"interrupt",json!({}));},
+                    None if message.get("error").is_some()=>{
+                        journal(&dir,"refusal",message.clone());refusal_received=true;
+                    },
                     None if message.get("result").is_some()=>{
+                        if scenario.starts_with("question-") {
+                            if id == json!("7") && second_question_sent { assert!(!second_answered); second_answered = true; }
+                            else { assert_eq!(id, approval_id); assert!(answered.is_none(),"duplicate question response"); answered=Some((id.clone(),message["result"].clone())); }
+                            journal(&dir,"answer",message.clone());
+                            continue;
+                        }
                         if scenario=="correlation" {let key=serde_json::to_string(&id).unwrap();assert!(correlated.insert(key,message["result"].clone()).is_none(),"duplicate approval response");}
                         else {assert_eq!(id,approval_id);assert!(answered.is_none(),"duplicate approval response");answered=Some((id.clone(),message["result"].clone()));}
                         if scenario=="correlation" {journal(&dir,"answer",json!({"id":id,"result":message["result"]}));} else {journal(&dir,"answer",message["result"].clone());}
@@ -219,6 +235,67 @@ async fn main() {
                     let outcome=if scenario.ends_with("interrupted"){"interrupted"}else{"completed"};
                     notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":outcome,"error":null,"items":[stale_command,stale_file,unfinished_command,unfinished_file,final_message,confirmed_command,confirmed_file,failed_command,declined_file]}})).await;
                     active=false;journal(&dir,"terminal",json!(outcome));continue;
+                }
+                if scenario.starts_with("question-") {
+                    if !approval_sent {
+                        let mut params=json!({"threadId":thread,"turnId":turn,"itemId":"question-item-one","isBlocking":true,"autoResolutionMs":null,"questions":[
+                            {"id":"color","header":"Color","question":"Which color?","options":[{"label":"Amber","description":"Select amber."},{"label":"Blue","description":"Select blue."}],"isOther":true,"isSecret":false},
+                            {"id":"shape","header":"Shape","question":"Which shape?","options":[{"label":"Circle","description":"Select circle."},{"label":"Square","description":"Select square."}],"isOther":true,"isSecret":false}
+                        ]});
+                        match scenario.as_str() {
+                            "question-secret"=>{params["questions"][0]["isSecret"]=json!(true);params["questions"][0]["question"]=json!("SECRET_PROVIDER_PAYLOAD");},
+                            "question-unverifiable-secret"=>{params["questions"][0].as_object_mut().unwrap().remove("isSecret");},
+                            "question-nonblocking"=>params["isBlocking"]=json!(false),
+                            "question-duplicate-label"=>params["questions"][0]["options"][1]["label"]=json!(" Amber "),
+                            "question-duplicate-id"=>params["questions"][1]["id"]=json!("color"),
+                            "question-missing-item"=>{params.as_object_mut().unwrap().remove("itemId");},
+                            "question-auto"=>params["autoResolutionMs"]=json!(10),
+                            "question-unknown"=>params["questions"][0]["multiSelect"]=json!(true),
+                            "question-null-options"=>params["questions"][0]["options"]=Value::Null,
+                            "question-request-wrong-thread"=>params["threadId"]=json!("another-thread"),
+                            "question-request-wrong-turn"=>params["turnId"]=json!("another-turn"),
+                            _=>{}
+                        }
+                        send(json!({"id":approval_id,"method":"item/tool/requestUserInput","params":params})).await;
+                        approval_sent=true;journal(&dir,"question",json!({"id":approval_id}));
+                    }
+                    if scenario=="question-nonblocking" && refusal_received && dir.join("continue").exists() {
+                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;active=false;continue;
+                    }
+                    if scenario=="question-preclose" && !request_closed && dir.join("preclose").exists() {
+                        notify("serverRequest/resolved",json!({"threadId":thread,"requestId":approval_id})).await;
+                        request_closed=true;
+                    }
+                    if request_closed && scenario=="question-preclose" && dir.join("continue").exists() {
+                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;active=false;
+                    }
+                    if answered.is_none() {continue;}
+                    if !question_wrong_sent && dir.join("wrong").exists() {
+                        let params=match scenario.as_str() {
+                            "question-wrong-thread"=>json!({"threadId":"another-thread","requestId":approval_id}),
+                            "question-wrong-turn"=>json!({"threadId":thread,"turnId":"another-turn","requestId":approval_id}),
+                            _=>json!({"threadId":thread,"requestId":if approval_id.is_string(){json!(7)}else{json!("7")}}),
+                        };
+                        notify("serverRequest/resolved",params).await;
+                        notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":" Wrong notification sent."})).await;question_wrong_sent=true;
+                    }
+                    if !request_closed && dir.join("resolution").exists() {
+                        notify("serverRequest/resolved",json!({"threadId":thread,"requestId":approval_id})).await;request_closed=true;
+                        if scenario!="question-cleanup-exit" {notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":" Resolution notification sent."})).await;}
+                        if scenario=="question-cleanup-exit" {std::process::exit(23);}
+                    }
+                    if matches!(scenario.as_str(), "question-pair" | "question-reused-id") && request_closed && !second_question_sent {
+                        let second_id=if scenario=="question-reused-id"{approval_id.clone()}else{json!("7")};
+                        send(json!({"id":second_id,"method":"item/tool/requestUserInput","params":{"threadId":thread,"turnId":turn,"itemId":"question-item-two","isBlocking":true,"questions":[{"id":"color","header":"Color","question":"Choose again?","options":[{"label":"Amber","description":"Select amber."},{"label":"Blue","description":"Select blue."}],"isOther":false,"isSecret":false}]}})).await;
+                        second_question_sent=true;
+                    }
+                    if scenario=="question-pair" && second_answered && !second_resolved && dir.join("second-resolution").exists() {
+                        notify("serverRequest/resolved",json!({"threadId":thread,"requestId":"7"})).await;second_resolved=true;
+                    }
+                    if request_closed && dir.join("continue").exists() && (scenario!="question-pair" || second_resolved) {
+                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;active=false;
+                    }
+                    continue;
                 }
                 let requires_approval=!scenario.starts_with("detached-") && !matches!(scenario.as_str(),"ordinary"|"setup"|"running"|"closed-input"|"continuation-detached"|"untested-version"|"continuation-output");
                 if requires_approval && !approval_sent {

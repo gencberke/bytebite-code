@@ -1,0 +1,535 @@
+#![cfg(unix)]
+use serde_json::{Value, json};
+use sphyrna_codex::CodexProvider;
+use sphyrna_contracts::{Command, QuestionAnswer, RequestStatus, TurnStatus};
+use sphyrna_engine::{Engine, HistorySnapshot as Snapshot};
+use std::{path::Path, sync::Arc, time::Duration};
+use tempfile::TempDir;
+use tokio::time::timeout;
+
+struct Harness {
+    engine: Engine,
+    dir: TempDir,
+}
+impl Harness {
+    fn new(scenario: &str) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        let executable = dir.path().join("codex");
+        let current = std::env::current_exe().unwrap();
+        let parent = current.parent().unwrap();
+        let binary = [
+            parent.join("sphyrna-scripted-codex"),
+            parent.join("../sphyrna-scripted-codex"),
+        ]
+        .into_iter()
+        .find(|path| path.is_file())
+        .expect("scripted Codex binary")
+        .canonicalize()
+        .unwrap();
+        let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
+        std::fs::write(&executable, format!("#!/bin/sh\nexport SPHYRNA_CODEX_SCENARIO='{scenario}'\nexport SPHYRNA_CODEX_CONTROL_DIR={}\nexec {} \"$@\"\n", quote(dir.path()), quote(&binary))).unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut provider = CodexProvider::new(executable);
+        provider.trace_dir = Some(dir.path().join("trace"));
+        let engine = Engine::open(
+            dir.path().into(),
+            Arc::new(provider),
+            dir.path().join("store"),
+        );
+        Self { engine, dir }
+    }
+    async fn wait(&self, predicate: impl Fn(&Snapshot) -> bool) -> Snapshot {
+        let mut subscription = self.engine.subscribe();
+        let initial = self.engine.snapshot();
+        if predicate(&initial) {
+            return initial;
+        }
+        timeout(Duration::from_secs(8), async {
+            loop {
+                subscription.events.recv().await.unwrap();
+                let snapshot = self.engine.snapshot();
+                if predicate(&snapshot) {
+                    return snapshot;
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("deadline: {:?}", self.engine.snapshot()))
+    }
+    async fn start(&self) {
+        assert!(
+            self.engine
+                .dispatch(Command::Configure {
+                    project_id: None,
+                    command_id: "setup".into(),
+                    workspace: self.dir.path().to_string_lossy().into(),
+                    model: None,
+                    effort: None
+                })
+                .accepted
+        );
+        self.wait(|s| {
+            s.setup
+                .as_ref()
+                .is_some_and(|setup| setup.selection.is_some())
+        })
+        .await;
+        assert!(
+            self.engine
+                .dispatch(Command::StartSession {
+                    command_id: "submit".into(),
+                    text: "fixture".into()
+                })
+                .accepted
+        );
+    }
+    fn gate(&self, name: &str) {
+        std::fs::write(self.dir.path().join(name), "release").unwrap();
+    }
+    fn answer(
+        &self,
+        command: &str,
+        index: usize,
+        answers: Vec<QuestionAnswer>,
+    ) -> sphyrna_contracts::CommandReceipt {
+        let snapshot = self.engine.snapshot();
+        self.engine.dispatch(Command::AnswerQuestion {
+            command_id: command.into(),
+            session_id: snapshot.sessions[0].id.clone(),
+            request_id: snapshot.sessions[0].requests[index].id.clone(),
+            answers,
+        })
+    }
+    fn stop(&self) {
+        let snapshot = self.engine.snapshot();
+        assert!(
+            self.engine
+                .dispatch(Command::Interrupt {
+                    command_id: "stop".into(),
+                    session_id: snapshot.sessions[0].id.clone(),
+                    turn_id: snapshot.sessions[0].turns[0].id.clone()
+                })
+                .accepted
+        );
+    }
+    fn journal(&self, stage: &str) -> Vec<Value> {
+        std::fs::read_to_string(self.dir.path().join("peer.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|entry| entry["stage"] == stage)
+            .map(|entry| entry["value"].clone())
+            .collect()
+    }
+}
+fn answers(snapshot: &Snapshot, index: usize) -> Vec<QuestionAnswer> {
+    let questions = &snapshot.sessions[0].requests[index]
+        .question
+        .as_ref()
+        .unwrap()
+        .questions;
+    vec![
+        QuestionAnswer {
+            question_id: "color".into(),
+            option_ids: vec![questions[0].options[0].id.clone()],
+            text: String::new(),
+        },
+        QuestionAnswer {
+            question_id: "shape".into(),
+            option_ids: vec![],
+            text: "violet-lantern".into(),
+        },
+    ]
+}
+fn request_count(snapshot: &Snapshot, count: usize) -> bool {
+    snapshot
+        .sessions
+        .first()
+        .is_some_and(|session| session.requests.len() >= count)
+}
+fn ended(snapshot: &Snapshot) -> bool {
+    snapshot
+        .sessions
+        .first()
+        .and_then(|s| s.turns.first())
+        .is_some_and(|turn| {
+            matches!(
+                turn.status,
+                TurnStatus::Completed | TurnStatus::Interrupted | TurnStatus::Failed
+            )
+        })
+}
+
+#[tokio::test]
+async fn preserves_exact_answers_without_claiming_outcomeless_closure_confirms_delivery() {
+    for scenario in ["question-number", "question-string"] {
+        let h = Harness::new(scenario);
+        h.start().await;
+        let pending = h.wait(|s| request_count(s, 1)).await;
+        let request = &pending.sessions[0].requests[0];
+        let reference: Value = serde_json::from_str(&request.provider_reference).unwrap();
+        assert_eq!(reference["turnId"], "native-turn");
+        assert_eq!(reference["itemId"], "question-item-one");
+        assert!(!reference["threadId"].as_str().unwrap().is_empty());
+        let proposed = answers(&pending, 0);
+        let receipt = h.answer("answer", 0, proposed.clone());
+        assert!(receipt.accepted);
+        assert_eq!(h.answer("answer", 0, proposed.clone()), receipt);
+        assert!(!h.answer("competing", 0, proposed.clone()).accepted);
+        h.wait(|s| s.sessions[0].requests[0].response_submitted)
+            .await;
+        h.gate("wrong");
+        let wrong = h
+            .wait(|s| {
+                s.sessions[0]
+                    .items
+                    .iter()
+                    .any(|i| i.text.contains("Wrong notification sent."))
+            })
+            .await;
+        assert_eq!(wrong.sessions[0].requests[0].status, RequestStatus::Pending);
+        h.gate("resolution");
+        let after_resolution = h
+            .wait(|s| {
+                s.sessions[0]
+                    .items
+                    .iter()
+                    .any(|i| i.text.contains("Resolution notification sent."))
+            })
+            .await;
+        assert_eq!(
+            after_resolution.sessions[0].requests[0].status,
+            RequestStatus::Pending
+        );
+        h.gate("continue");
+        let terminal = h.wait(ended).await;
+        assert_eq!(terminal.sessions[0].turns[0].status, TurnStatus::Completed);
+        assert_eq!(
+            terminal.sessions[0].requests[0].status,
+            RequestStatus::Expired
+        );
+        assert!(terminal.sessions[0].requests[0].uncertain);
+        assert_eq!(
+            terminal.sessions[0].requests[0]
+                .question
+                .as_ref()
+                .unwrap()
+                .answers,
+            Some(proposed.clone())
+        );
+        assert!(!h.answer("late", 0, proposed).accepted);
+        h.engine.shutdown().await;
+        let initializations: Vec<_> = h
+            .journal("received")
+            .into_iter()
+            .filter(|message| message["method"] == "initialize")
+            .collect();
+        assert!(
+            initializations
+                .iter()
+                .any(|message| message["params"]["capabilities"]["experimentalApi"] == false)
+        );
+        assert!(
+            initializations
+                .iter()
+                .any(|message| message["params"]["capabilities"]["experimentalApi"] == true)
+        );
+        let native = h.journal("answer");
+        assert_eq!(native.len(), 1);
+        assert_eq!(
+            native[0]["id"],
+            if scenario == "question-string" {
+                json!("7")
+            } else {
+                json!(7)
+            }
+        );
+        assert_eq!(
+            native[0]["result"],
+            json!({"answers":{"color":{"answers":["Amber"]},"shape":{"answers":["violet-lantern"]}}})
+        );
+    }
+}
+
+#[tokio::test]
+async fn another_question_can_arrive_while_the_first_answer_is_unconfirmed() {
+    let h = Harness::new("question-pair");
+    h.start().await;
+    let first = h.wait(|s| request_count(s, 1)).await;
+    assert!(h.answer("first", 0, answers(&first, 0)).accepted);
+    h.wait(|s| s.sessions[0].requests[0].response_submitted)
+        .await;
+    h.gate("resolution");
+    let pair = h.wait(|s| request_count(s, 2)).await;
+    assert_eq!(pair.sessions[0].requests[0].status, RequestStatus::Pending);
+    let second = &pair.sessions[0].requests[1]
+        .question
+        .as_ref()
+        .unwrap()
+        .questions[0];
+    assert!(!second.allow_free_text);
+    assert!(
+        h.answer(
+            "second",
+            1,
+            vec![QuestionAnswer {
+                question_id: second.id.clone(),
+                option_ids: vec![second.options[1].id.clone()],
+                text: String::new()
+            }]
+        )
+        .accepted
+    );
+    h.wait(|s| s.sessions[0].requests[1].response_submitted)
+        .await;
+    h.gate("second-resolution");
+    h.gate("continue");
+    let terminal = h.wait(ended).await;
+    assert_eq!(terminal.sessions[0].turns[0].status, TurnStatus::Completed);
+    assert!(
+        terminal.sessions[0]
+            .requests
+            .iter()
+            .all(|request| request.status == RequestStatus::Expired && request.uncertain)
+    );
+    h.engine.shutdown().await;
+    let native = h.journal("answer");
+    assert_eq!(native.len(), 2);
+    assert_eq!(native[0]["id"], json!(7));
+    assert_eq!(native[1]["id"], json!("7"));
+    assert_eq!(
+        native[1]["result"],
+        json!({"answers":{"color":{"answers":["Blue"]}}})
+    );
+}
+
+#[tokio::test]
+async fn reused_native_rpc_id_is_refused_instead_of_misrouting_a_late_resolution() {
+    let h = Harness::new("question-reused-id");
+    h.start().await;
+    let first = h.wait(|s| request_count(s, 1)).await;
+    assert!(h.answer("first", 0, answers(&first, 0)).accepted);
+    h.wait(|s| s.sessions[0].requests[0].response_submitted)
+        .await;
+    h.gate("resolution");
+    let failed = h.wait(ended).await;
+    assert_eq!(failed.sessions[0].turns[0].status, TurnStatus::Failed);
+    assert_eq!(failed.sessions[0].requests.len(), 1);
+    assert_eq!(
+        failed.sessions[0].requests[0].status,
+        RequestStatus::Expired
+    );
+    assert!(failed.sessions[0].requests[0].uncertain);
+    h.engine.shutdown().await;
+    assert_eq!(h.journal("answer").len(), 1);
+}
+
+#[tokio::test]
+async fn unsupported_and_unverifiable_requests_fail_without_answering() {
+    for scenario in [
+        "question-secret",
+        "question-unverifiable-secret",
+        "question-duplicate-label",
+        "question-duplicate-id",
+        "question-missing-item",
+        "question-not-live",
+        "question-fractional-id",
+        "question-auto",
+        "question-unknown",
+        "question-null-options",
+        "question-request-wrong-thread",
+        "question-request-wrong-turn",
+    ] {
+        let h = Harness::new(scenario);
+        h.start().await;
+        let snapshot = h.wait(ended).await;
+        assert_eq!(
+            snapshot.sessions[0].turns[0].status,
+            TurnStatus::Failed,
+            "{scenario}"
+        );
+        assert!(snapshot.sessions[0].requests.is_empty(), "{scenario}");
+        h.engine.shutdown().await;
+        assert!(h.journal("answer").is_empty(), "{scenario}");
+    }
+}
+
+#[tokio::test]
+async fn refused_secret_question_is_omitted_from_diagnostic_trace() {
+    for scenario in ["question-secret", "question-unverifiable-secret"] {
+        let h = Harness::new(scenario);
+        h.start().await;
+        let failed = h.wait(ended).await;
+        assert_eq!(failed.sessions[0].turns[0].status, TurnStatus::Failed);
+        h.engine.shutdown().await;
+        assert!(h.journal("answer").is_empty());
+        let trace = std::fs::read_to_string(h.dir.path().join("trace/codex.jsonl")).unwrap();
+        assert!(trace.contains("Secret or unverifiable question omitted"));
+        assert!(!trace.contains("SECRET_PROVIDER_PAYLOAD"));
+        assert!(!trace.contains("Which color?"));
+        assert!(
+            !trace.contains("Which shape?"),
+            "the entire mixed request is omitted"
+        );
+    }
+}
+
+#[tokio::test]
+async fn nonblocking_question_is_refused_and_the_turn_continues() {
+    let h = Harness::new("question-nonblocking");
+    h.start().await;
+    let notice = h
+        .wait(|s| {
+            s.sessions.first().is_some_and(|session| {
+                session
+                    .items
+                    .iter()
+                    .any(|item| item.text.contains("nonblocking input"))
+            })
+        })
+        .await;
+    assert!(notice.sessions[0].requests.is_empty());
+    h.gate("continue");
+    let completed = h.wait(ended).await;
+    assert_eq!(completed.sessions[0].turns[0].status, TurnStatus::Completed);
+    h.engine.shutdown().await;
+    assert!(h.journal("answer").is_empty());
+    let refusals = h.journal("refusal");
+    assert_eq!(refusals.len(), 1);
+    assert!(
+        refusals[0]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("nonblocking")
+    );
+}
+
+#[tokio::test]
+async fn invalid_answers_never_reach_the_native_peer() {
+    let h = Harness::new("question-number");
+    h.start().await;
+    let pending = h.wait(|s| request_count(s, 1)).await;
+    let valid = answers(&pending, 0);
+    let mut wrong = valid.clone();
+    wrong[0].option_ids = vec!["missing".into()];
+    assert!(!h.answer("unknown-option", 0, wrong).accepted);
+    let mut mixed = valid.clone();
+    mixed[0].text = "other".into();
+    assert!(!h.answer("option-and-other", 0, mixed).accepted);
+    assert!(
+        !h.answer("missing-answer", 0, vec![valid[0].clone()])
+            .accepted
+    );
+    let mut duplicate = valid.clone();
+    duplicate[1] = duplicate[0].clone();
+    assert!(!h.answer("duplicate", 0, duplicate).accepted);
+    h.stop();
+    h.gate("interrupt-terminal");
+    h.wait(ended).await;
+    h.engine.shutdown().await;
+    assert!(h.journal("answer").is_empty());
+}
+
+#[tokio::test]
+async fn stop_after_submission_and_cleanup_resolution_remains_uncertain() {
+    let h = Harness::new("question-number");
+    h.start().await;
+    let pending = h.wait(|s| request_count(s, 1)).await;
+    assert!(h.answer("answer", 0, answers(&pending, 0)).accepted);
+    h.wait(|s| s.sessions[0].requests[0].response_submitted)
+        .await;
+    h.gate("resolution");
+    let submitted = h
+        .wait(|s| {
+            s.sessions[0]
+                .items
+                .iter()
+                .any(|i| i.text.contains("Resolution notification sent."))
+        })
+        .await;
+    assert_eq!(
+        submitted.sessions[0].requests[0].status,
+        RequestStatus::Pending
+    );
+    h.stop();
+    h.gate("interrupt-terminal");
+    let stopped = h.wait(ended).await;
+    assert_eq!(stopped.sessions[0].turns[0].status, TurnStatus::Interrupted);
+    assert_eq!(
+        stopped.sessions[0].requests[0].status,
+        RequestStatus::Cancelled
+    );
+    assert!(stopped.sessions[0].requests[0].uncertain);
+    h.engine.shutdown().await;
+    assert_eq!(h.journal("answer").len(), 1);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn stop_revokes_a_queued_answer_before_any_native_write() {
+    let h = Harness::new("question-number");
+    h.start().await;
+    let pending = h.wait(|s| request_count(s, 1)).await;
+    assert!(h.answer("answer", 0, answers(&pending, 0)).accepted);
+    h.stop();
+    h.gate("interrupt-terminal");
+    let stopped = h.wait(ended).await;
+    assert_eq!(stopped.sessions[0].turns[0].status, TurnStatus::Interrupted);
+    assert_eq!(
+        stopped.sessions[0].requests[0].status,
+        RequestStatus::Cancelled
+    );
+    assert!(!stopped.sessions[0].requests[0].response_submitted);
+    h.engine.shutdown().await;
+    assert!(h.journal("answer").is_empty());
+}
+
+#[tokio::test]
+async fn native_preclosure_expires_without_failing_the_turn() {
+    let h = Harness::new("question-preclose");
+    h.start().await;
+    let pending = h.wait(|s| request_count(s, 1)).await;
+    h.gate("preclose");
+    let closed = h
+        .wait(|s| s.sessions[0].requests[0].status == RequestStatus::Expired)
+        .await;
+    assert!(!closed.sessions[0].requests[0].response_submitted);
+    assert!(!h.answer("late", 0, answers(&pending, 0)).accepted);
+    h.gate("continue");
+    let terminal = h.wait(ended).await;
+    assert_eq!(terminal.sessions[0].turns[0].status, TurnStatus::Completed);
+    h.engine.shutdown().await;
+    assert!(h.journal("answer").is_empty());
+}
+
+#[tokio::test]
+async fn cleanup_or_wrong_identity_after_write_leaves_delivery_uncertain() {
+    for scenario in [
+        "question-cleanup-exit",
+        "question-wrong-thread",
+        "question-wrong-turn",
+    ] {
+        let h = Harness::new(scenario);
+        h.start().await;
+        let pending = h.wait(|s| request_count(s, 1)).await;
+        assert!(h.answer("answer", 0, answers(&pending, 0)).accepted);
+        h.wait(|s| s.sessions[0].requests[0].response_submitted)
+            .await;
+        h.gate(if scenario == "question-cleanup-exit" {
+            "resolution"
+        } else {
+            "wrong"
+        });
+        let terminal = h.wait(ended).await;
+        assert_eq!(
+            terminal.sessions[0].turns[0].status,
+            TurnStatus::Failed,
+            "{scenario}"
+        );
+        let request = &terminal.sessions[0].requests[0];
+        assert_eq!(request.status, RequestStatus::Expired, "{scenario}");
+        assert!(request.uncertain, "{scenario}");
+        h.engine.shutdown().await;
+        assert_eq!(h.journal("answer").len(), 1, "{scenario}");
+    }
+}

@@ -145,3 +145,19 @@ native light/dark and full/reduced motion, including keyboard focus.
 
 
 Unsupported nonblocking activity becomes a notice and the Turn continues; an unsupported blocking request fails explicitly with bounded cleanup, never silently grants or hangs. Command output retains its most recent 8 MiB and a dropped-byte marker. The separate 8 MiB JSON frame guard fails an oversized frame. Long reasoning, commands and human approval waits do not inherit a short output-idle timeout.
+
+
+## Draft question adapter boundary
+
+The provisional R5 adapter handles only the blocking non-secret question subset
+in the [question draft](question-requests-draft.md#provisional-codex-adapter-subset).
+The real source/UI and assembled scripted-native flows are verified on the
+[board](../journeys.md#r5-j05-blocking-question-subset). Work opts into the
+experimental API; passive checks remain nonexperimental. The provider's broad
+`questions` advertisement stays false pending the installed-provider/mode gate;
+this conservative availability value does not reject an actual correlated
+Request that the conditional handler supports. PC-14 preserves uncertainty when
+native closure has no answer-specific outcome. No Plan or default-mode feature
+toggle is added. Scripted app behavior, installed-provider fidelity and owner
+acceptance remain separate; this draft establishes neither full J05 nor live app
+question acceptance.

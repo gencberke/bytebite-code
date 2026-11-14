@@ -454,3 +454,24 @@ queue fidelity or later model/mode/steering support.
 including failed-Turn pause/Resume. Its zero-provider/no-store-effects assertions
 remain separate from real acceptance. The journey board records build identities,
 failed attempts and mock/real visual comparisons.
+
+## Blocking question subset
+
+The R5 scripted Codex cases run the real source, engine and adapter through the
+shared QuestionCard; only the external provider is scripted. Run sequentially:
+
+```sh
+node scripts/native-acceptance.mjs --built --ui-parity --case questions
+node scripts/native-acceptance.mjs --built --ui-parity --case question-stop
+node scripts/native-acceptance.mjs --built --ui-parity --case question-restart
+node scripts/native-acceptance.mjs --built --ui-parity --case question-expiry
+```
+
+They exercise required single choice/Other, navigation drafts, accepted answers
+across renderer reload, outcome-less native closure, Stop, host-loss expiry and
+pre-submit native expiry without replay. The separate `--mock --case conversation`
+reference includes multiple choice and simulated cancellation/uncertainty; those
+are not proof of a real provider capability. PC-14 keeps a submitted Codex answer
+unconfirmed even when its Turn completes, because the wire closure has no
+answer-specific outcome. Installed-provider question/Plan fidelity remains a
+separate live gate; these cases establish neither full J05 nor owner acceptance.

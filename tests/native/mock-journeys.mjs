@@ -249,6 +249,35 @@ async function runConversation({ service, binary, run }) {
       assert.match(await browser.$('[data-question-receipt]').getText(), /Cancelled/)
       assert.match(await browser.$('[data-slot="conversation-artifacts"]').getText(), /Usage not reported/)
       await capture(app, 'cancelled-and-failed')
+      // Depth: an accepted answer is not a confirmed delivery if Stop or restart wins.
+      for (const outcome of ['stop', 'restart']) {
+        await browser.url(
+          new URL('/mock.html?scenario=m1&stage=question&autoplay=0&checks=ready&motion=reduced', origin).href
+        )
+        await browser.$('[data-question-request]').waitForDisplayed()
+        await browser.$('[data-question-request]').$('[role="radio"]*=Blue').click()
+        await browser.$('[data-question-request]').$('[role="checkbox"]*=Sidebar').waitForDisplayed()
+        await browser.$('[data-question-request]').$('[role="checkbox"]*=Sidebar').click()
+        await browser.$('[data-question-request]').$('button=Submit').click()
+        await browser.$('[data-question-request][data-response-submitted="true"]').waitForExist()
+        if (outcome === 'stop') await browser.$('button[aria-label="Stop the agent"]').click()
+        else {
+          await tools(browser, true)
+          await browser.$('button=Restart app').click()
+          await tools(browser, false)
+        }
+        await advance(browser)
+        await app.terminal('interrupted')
+        const receipt = await browser.$('[data-question-receipt]').getText()
+        assert.match(receipt, /Blue/)
+        assert.match(receipt, /Sidebar/)
+        assert.match(receipt, /The answer may not have reached the provider/)
+        assert.match(receipt, outcome === 'stop' ? /Cancelled/ : /No longer answerable/)
+        assert.doesNotMatch(receipt, /Resolved/)
+        assert.equal(await browser.$('[data-question-request]').isExisting(), false)
+        await browser.$('[data-question-receipt]').scrollIntoView({ block: 'center' })
+        await capture(app, `question-${outcome}-uncertain`)
+      }
       assert.deepEqual(savedState(app), before)
       assert.deepEqual(await app.records(), [])
       for (const [file, state] of [
@@ -264,7 +293,7 @@ async function runConversation({ service, binary, run }) {
         await capture(app, `fixture-${state}`)
       }
       app.result.assertions.push(
-        'J03/J05: plan/task progress, failed tool with successful Turn, required/single/multiple/free-text answers, drafts across navigation, submitting/finalizing, receipt/usage, explicit cancellation and failed outcome; isolated mock effects'
+        'J03/J05: plan/task progress, failed tool with successful Turn, required/single/multiple/free-text answers, drafts across navigation, submitting/finalizing, receipt/usage, explicit cancellation and failed outcome; accepted answers remain inspectable and uncertain after Stop or restart; isolated mock effects'
       )
     } catch (error) {
       await app.capture('mock-failure')
