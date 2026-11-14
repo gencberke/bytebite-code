@@ -554,6 +554,10 @@ code is in progress. Preserve the [pause handoff](../journeys.md#owner-requested
 and complete the final shared-budget review before integrating the UI preparation.
 Compare storage/runtime and large-body rendering alternatives with bounded
 measurements; choose the smallest coherent path without weakening acceptance.
+The [focused comparison](../reference/journey-j06-recovery-findings.md#focused-alternatives-after-resume--2026-11-14)
+now selects existing normalized chunks as canonical Turn/Item storage at cutover,
+after exact reconstruction and atomic rollback proof. No replacement Markdown
+parser is selected. Stage B and the shared page/replay consumer are in progress.
 
 R0 complete at `bc31d07`; R1 at `141b480`; J03/J05 at `2d280fe`; J02 at `f98129f`;
 J04 at `d4cfa61`; J06 at `283c5d0`; J01 at `5f63748`; J08 at `3c35c53`; J10 at

@@ -225,9 +225,11 @@ The wire projection changes together with generated contracts:
   references are emitted when those facts change, not on every text fragment.
 - `ItemChanged` carries a `HistoryItem` header. Completion/replacement publishes
   new text descriptors/revisions, never the full completed message/output/diff.
-- `RequestChanged` keeps the full current Request required for existing live
-  action semantics, with a bounded `HistoryRequest` projection for loaded
-  receipts. This active-control payload is measured outside historical budgets.
+- `RequestChanged` carries a bounded `HistoryRequest` projection for loaded
+  receipts, plus the complete current `request` while it remains pending. That
+  field becomes null when the Request settles; the bounded projection's id
+  removes it from actionable control state. This active-control payload is
+  measured outside historical budgets; original durable Requests remain intact.
 - Existing Session/Project/setup/storage/recovery events retain their role. Add
   `SessionControlChanged {sessionId, runtimePresent}` for cleanup occupancy
   changes that cannot be inferred from terminal Turn status alone.

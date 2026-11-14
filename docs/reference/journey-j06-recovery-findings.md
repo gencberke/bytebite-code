@@ -155,3 +155,51 @@ that document differ, the concrete implementation is recorded separately.
   reproduce and fix stale older reads across selection. Recovery countdown
   ownership remains separate from page generations. These are mock checks,
   not measurements of the planned real history store.
+
+## Focused alternatives after resume — 2026-11-14
+
+The owner requested simpler, efficient disk/CPU alternatives while preserving
+clean foundations. These are bounded experiments and implementation direction,
+not native PH acceptance or owner-approved rendering changes.
+
+- **Observed:** Stage A N6 records 22,457 logical trigger bytes when a 9.6 KiB
+  completed message writes both the old JSON row and new normalized parts. The
+  old audit recorded 10,500 bytes. Root inspected the source field mapping and
+  the synthetic SQLite comparison script. For one 8.58 MB body and 1,000 bodies
+  of 2,145 bytes, fresh simplified stores occupied 26,193,920 bytes with duplicate
+  JSON plus parts, 13,365,248 with parts only, and 12,701,696 with one BLOB per
+  field. The experiment uses warm reads and simplified schemas; it is not the
+  application store or an immediate post-migration disk-reclamation claim.
+- **Inferred, selected engineering direction:** keep the reviewed chunk/keyset
+  design and make normalized Turn/Item content canonical at cutover. Remove
+  duplicate payloads only after exact typed reconstruction and atomic rollback
+  proof. Keep complete original Requests, current control state and indexed
+  receipt lookup. Avoid a historical engine cache. A single BLOB adds handle/
+  value-size constraints for a small storage gain in this experiment. Original
+  JSON plus substring reads cannot bound decoded text or nested-array access.
+  Freed SQLite pages may remain allocated for reuse; no VACUUM policy is added.
+- **Observed:** the installed `react-markdown` parser/GFM/HTML-tree pipeline in a
+  disposable Node process took about 27 ms for a 64 KiB plain paragraph and
+  284 ms for 1 MiB; the latter reached roughly 314 MiB peak RSS. With an explicit
+  256 MiB V8 heap limit, a 20 MiB paragraph exhausted the heap. A repeated rich
+  block sample took about 181 ms at 64 KiB; its 1 MiB case exceeded the 15-second
+  deadline. These exclude DOM layout, WebKit, IPC and app styles. Memoization or
+  a worker can avoid repeat work or move it off the UI thread, but do not alone
+  bound the first historical body parse or its retained representation.
+- **Read:** [pulldown-cmark's documentation](https://docs.rs/pulldown-cmark/latest/pulldown_cmark/)
+  and [source README](https://github.com/pulldown-cmark/pulldown-cmark/blob/master/README.md)
+  expose a Rust pull-event parser with source offsets (retrieved 2026-11-14).
+  **Observed:** a disposable, release-built 0.13.0 probe scanned the same 20 MiB
+  paragraph in about 9 ms at 22 MiB peak RSS, and the rich-block sample in about
+  155 ms at 276 MiB peak RSS. It retained the full source and consumed events
+  without building an HTML tree, so these are **not equivalent rendering results**
+  or bounded historical reads. One giant paragraph still produces a giant event.
+  CommonMark/GFM parity, safe URL/HTML handling and virtualized ordinary rendering
+  remain unproved. No parser/index replacement is selected or added to the app.
+
+Reproducible scripts, exact outputs and failed-case stderr are under the ignored
+`artifacts/history-alternatives/` directory. The Rust experiment used a disposable
+Cargo cache under `/private/tmp/sphyrna-markdown-probe.et5hzk`; it installed no
+provider and changed no project dependency or global configuration. No reference
+checkout was executed or modified. Raw byte slices are still not independent
+Markdown documents; the rejected body navigator/copy redesign remains withdrawn.

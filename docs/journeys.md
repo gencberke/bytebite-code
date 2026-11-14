@@ -996,3 +996,12 @@ Root rechecked all three clean trees. Terra compares storage/runtime paths again
 the existing bounds; root compares rendering costs and continues the shared
 consumer. The pause evidence remains historical; its outstanding integration and
 review limits still apply. No requirement is relaxed by this comparison.
+
+The [focused comparison](reference/journey-j06-recovery-findings.md#focused-alternatives-after-resume--2026-11-14)
+supports keeping indexed chunks while removing duplicate legacy Turn/Item
+payloads at the atomic cutover; reconstruction/rollback and physical allocation
+measurements are required. Engine stage B is in progress. UI preparation now adds
+bounded page-local state and a shared pending replay budget, with 12 focused
+page/text checks passing and desktop typecheck/lint passing. Both changes remain
+isolated and unreviewed at this new boundary. Rendering measurements establish
+the existing full-body parser's cost, not a replacement or a complete PH pass.
