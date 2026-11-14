@@ -1,12 +1,11 @@
-import type {
-  SessionWorkControl,
-  WorkControlSource,
-  WorkControlState,
-  WorkModes,
-  WorkOptions
-} from '../app-source/work-control-source'
+import type { SessionWorkControl, WorkControlSource, WorkModes, WorkOptions } from '../app-source/work-control-source'
 import type { CommandReceipt, ModelSelection, Session, Turn } from '../generated/contracts'
 import type { MockClock } from './mock-clock'
+
+type MockSessionWorkControl = Omit<SessionWorkControl, 'next' | 'queue'> & {
+  next: WorkOptions
+  queue: { id: string; text: string; options: WorkOptions }[]
+}
 
 export type WorkControlProfile =
   'ready' | 'steer-unavailable' | 'steer-rejected' | 'steer-uncertain' | 'settings-rejected'
@@ -23,7 +22,7 @@ type Context = {
 /** In-memory simulation; queue and steering never invoke a provider. */
 export class MockWorkControl implements WorkControlSource {
   private context: Context
-  private state: WorkControlState = {
+  private state: { draft: WorkModes; sessions: Record<string, MockSessionWorkControl> } = {
     draft: { runtimeMode: 'workspace-write', interactionMode: 'default' },
     sessions: {}
   }
@@ -60,8 +59,11 @@ export class MockWorkControl implements WorkControlSource {
       !this.context.unavailableReason(sessionId)
     )
   }
-  private update(sessionId: string, value: SessionWorkControl) {
-    this.state = { ...this.state, sessions: { ...this.state.sessions, [sessionId]: value } }
+  private update(sessionId: string, value: MockSessionWorkControl) {
+    this.state = {
+      ...this.state,
+      sessions: { ...this.state.sessions, [sessionId]: { ...value, paused: !!value.pausedReason } }
+    }
     for (const listener of this.listeners) listener()
   }
   private generation(sessionId: string) {
@@ -116,6 +118,7 @@ export class MockWorkControl implements WorkControlSource {
       next,
       queue: current?.queue ?? [],
       appliedGuidance: newTurn ? [] : (current?.appliedGuidance ?? []),
+      paused: !!current?.pausedReason,
       pausedReason: current?.pausedReason,
       steer: newTurn ? undefined : current?.steer,
       canSteer: this.capability(sessionId)

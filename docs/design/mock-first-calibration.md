@@ -319,3 +319,36 @@ Visual coverage remains partial: Not checked, refresh-in-flight with retained
 models and successful empty catalog lack native pictures; acknowledged and narrow
 Settings lack exact references. Full focus/hover/pointer/motion sequences remain
 unverified. PC-01/PC-08 and owner acceptance remain open.
+
+## J04 real queue comparison
+
+Pending owner review, 2026-11-14. Mock `08-53-26.470Z`, real FIFO
+`08-54-57.697Z`, recovery `08-55-39.347Z` and main `08-56-59.629Z` use binary
+`254473743d5a8d20d1f70d282b3ac23fb0373d21d88d82081ffb929002261922`.
+The coordinator opened captured-queue light in both modes, real narrow dark,
+failed-paused dark in both modes, real stopped-paused light and settled main dark.
+Queue rows, captured-settings text, pause card and Resume keep the existing
+composite anatomy, tokens and spacing. No fixture was edited.
+
+| State | Real app | Mock reference |
+| --- | --- | --- |
+| Captured queue | [Light](../../artifacts/native/2026-11-14T08-54-57.697Z/ui-parity/queue/queue-captured-light-reduced.png), [dark](../../artifacts/native/2026-11-14T08-54-57.697Z/ui-parity/queue/queue-captured-dark-reduced.png) | [Light](../../artifacts/native/2026-11-14T08-53-26.470Z/mock/controls/captured-options-light.png), [dark](../../artifacts/native/2026-11-14T08-53-26.470Z/mock/controls/captured-options-dark.png) |
+| Stopped, paused | [Light](../../artifacts/native/2026-11-14T08-55-39.347Z/ui-parity/queue-recovery/queue-stopped-paused-light-reduced.png), [dark](../../artifacts/native/2026-11-14T08-55-39.347Z/ui-parity/queue-recovery/queue-stopped-paused-dark-reduced.png) | [Light](../../artifacts/native/2026-11-14T08-53-26.470Z/mock/controls/stopped-paused-draft-light.png), [dark](../../artifacts/native/2026-11-14T08-53-26.470Z/mock/controls/stopped-paused-draft-dark.png) |
+| Failed, paused | [Light](../../artifacts/native/2026-11-14T08-55-39.347Z/ui-parity/queue-recovery/queue-failure-paused-light-reduced.png), [dark](../../artifacts/native/2026-11-14T08-55-39.347Z/ui-parity/queue-recovery/queue-failure-paused-dark-reduced.png) | [Light](../../artifacts/native/2026-11-14T08-53-26.470Z/mock/controls/failure-paused-light.png), [dark](../../artifacts/native/2026-11-14T08-53-26.470Z/mock/controls/failure-paused-dark.png) |
+| Narrow captured queue | [Light](../../artifacts/native/2026-11-14T08-54-57.697Z/ui-parity/queue/queue-narrow-light-reduced.png), [dark](../../artifacts/native/2026-11-14T08-54-57.697Z/ui-parity/queue/queue-narrow-dark-reduced.png) | No exact same-data narrow reference |
+
+Wide app content is 1280×850; narrow is 760×850. The real queue shows actual low
+effort and opaque runtime policy, no mode/Plan/steer actions, no simulated
+plans/tasks, and no unobserved next runtime mode. Its next-model label is also
+visible in a settled Session. Mock has different messages, options and pause
+reasons, plus its existing broader capabilities. These differences affect row
+wrapping and whole-window placement; they do not imply exact pixel parity.
+The pending [paused fixture](../../artifacts/native/2026-11-14T08-53-26.470Z/mock/controls/fixture-paused-light.png)
+uses different data and composite width. Narrow real labels wrap without observed
+action overlap. Independent Sol xhigh `queue_integration_review` opened mock/fixture
+and real captured, stopped/failed pause, restart, stopping with disabled Resume,
+completion/recovery and narrow states, including both themes and full/reduced
+samples. No unlisted visual difference was found. Full motion sequences,
+exhaustive hover/focus, the generic missing-pause-reason fallback and exact same-data
+references remain unverified. PC-01, the pending queue design and owner acceptance
+remain open.

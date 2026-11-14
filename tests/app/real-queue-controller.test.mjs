@@ -1,0 +1,220 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import { SessionController } from '../../apps/desktop/src/app/session-controller.ts'
+import { RealProviders } from '../../apps/desktop/src/real-source/provider-source.ts'
+import { createRealWorkControlSource } from '../../apps/desktop/src/real-source/work-control-source.ts'
+
+const selection = { provider: 'Codex', model: 'model-a', effort: 'high' }
+const model = { id: 'model-a', label: 'Model A', efforts: ['high'], defaultEffort: 'high', isDefault: true }
+const platform = { chooseWorkspace: async () => null, quit: async () => {} }
+const receipt = (command, accepted = true, error = null) => ({
+  commandId: command.commandId,
+  sessionId: command.sessionId ?? null,
+  projectId: null,
+  turnId: null,
+  accepted,
+  error
+})
+
+async function fixture() {
+  const commands = []
+  let id = 0
+  let queue = async (command) => receipt(command)
+  const submit = (command) => {
+    commands.push(command)
+    return command.kind === 'queueMessage' ? queue(command) : Promise.resolve(receipt(command))
+  }
+  const providers = new RealProviders(submit)
+  const workControl = createRealWorkControlSource(submit)
+  const summaries = ['s1', 's2'].map((sessionId) => ({
+    id: sessionId,
+    provider: 'Codex',
+    providerInstance: 'default',
+    latestModelSelection: selection,
+    continuationUnavailableReason: null,
+    queue: { entries: [], paused: false, pauseReason: null }
+  }))
+  const details = Object.fromEntries(
+    summaries.map((summary) => [
+      summary.id,
+      {
+        session: {
+          id: summary.id,
+          provider: summary.provider,
+          providerInstance: summary.providerInstance,
+          turns: [{ id: `turn-${summary.id}`, status: 'working', modelSelection: selection, runtimeMode: 'opaque' }]
+        }
+      }
+    ])
+  )
+  let snapshot = {
+    projects: [],
+    sessions: summaries,
+    storage: null,
+    runtimeRecoveryError: null,
+    setup: { workspace: '/workspace', acknowledgedVersion: null },
+    providerChecks: [
+      {
+        providerInstance: 'default',
+        provider: 'Codex',
+        checking: false,
+        error: null,
+        capabilities: { questions: false, steering: true },
+        availability: { executable: 'codex', version: '1', tested: true, models: [model] },
+        lastSuccessfulCatalog: null
+      }
+    ]
+  }
+  let observer
+  const source = {
+    providers,
+    workControl,
+    commandId: () => `command-${++id}`,
+    submit,
+    connect(next) {
+      observer = next
+      return {
+        items: { item: () => undefined, subscribe: () => () => {} },
+        select: async (selected) => observer.detail(selected ? details[selected] : undefined),
+        close: () => {
+          providers.close()
+          workControl.close()
+        }
+      }
+    }
+  }
+  const controller = new SessionController(source, platform)
+  const emit = (next = snapshot) => {
+    snapshot = next
+    providers.update(snapshot)
+    workControl.update(snapshot, false)
+    observer.snapshot(snapshot)
+    workControl.publish()
+  }
+  emit()
+  await setImmediate()
+  await controller.select('s1')
+  return {
+    controller,
+    commands,
+    emit,
+    readSnapshot: () => snapshot,
+    setQueue: (fn) => (queue = fn),
+    close: () => controller.close()
+  }
+}
+
+test('unsupported steering and configuration cannot fall through to a fresh Turn or launch draft', async () => {
+  const f = await fixture()
+  try {
+    f.controller.setDraft('Keep this instruction')
+    const before = f.commands.length
+    await f.controller.send('steer')
+    assert.match(f.controller.read().error, /steering is unavailable/i)
+    f.controller.configureWork({ runtimeMode: 'read-only' })
+    await setImmediate()
+    assert.equal(f.commands.length, before)
+    assert.equal(f.controller.read().drafts.s1, 'Keep this instruction')
+    assert.equal(
+      f.commands.some((command) => command.kind === 'sendMessage' || command.kind === 'configure'),
+      false
+    )
+
+    await f.controller.select()
+    f.controller.setDraft('Keep launch draft')
+    const afterSelection = f.commands.length
+    await f.controller.send('queue')
+    assert.equal(f.commands.length, afterSelection)
+    assert.equal(f.controller.read().drafts[''], 'Keep launch draft')
+  } finally {
+    f.close()
+  }
+})
+
+test('queue preserves per-Session drafts through refusal, lost receipt and navigation', async () => {
+  const f = await fixture()
+  try {
+    f.controller.setDraft('For the first Session')
+    f.setQueue(async (command) => receipt(command, false, 'Queue refused'))
+    await f.controller.send('queue')
+    assert.match(f.controller.read().error, /queue refused/i)
+    assert.equal(f.controller.read().drafts.s1, 'For the first Session')
+
+    f.setQueue(async () => {
+      throw new Error('Receipt lost')
+    })
+    await f.controller.send('queue')
+    assert.match(f.controller.read().error, /receipt lost/i)
+    assert.equal(f.controller.read().drafts.s1, 'For the first Session')
+
+    let settle
+    f.setQueue((command) => new Promise((resolve) => (settle = () => resolve(receipt(command)))))
+    const pending = f.controller.send('queue')
+    await f.controller.select('s2')
+    f.controller.setDraft('For the second Session')
+    settle()
+    await pending
+    assert.equal(f.controller.read().selected, 's2')
+    assert.equal(f.controller.read().drafts.s1, '')
+    assert.equal(f.controller.read().drafts.s2, 'For the second Session')
+    assert.deepEqual(
+      f.commands
+        .filter((command) => command.kind === 'queueMessage')
+        .map(({ sessionId, text }) => ({ sessionId, text })),
+      Array.from({ length: 3 }, () => ({ sessionId: 's1', text: 'For the first Session' }))
+    )
+  } finally {
+    f.close()
+  }
+})
+
+test('queue does not bypass storage, continuation or provider version blocks', async () => {
+  const f = await fixture()
+  try {
+    f.controller.setDraft('Preserve blocked work')
+    const initial = f.readSnapshot()
+    const before = f.commands.length
+    const blockedSnapshots = [
+      { ...initial, storage: { error: 'Disk unavailable' } },
+      { ...initial, runtimeRecoveryError: 'Runtime unavailable' },
+      {
+        ...initial,
+        sessions: initial.sessions.map((session) =>
+          session.id === 's1' ? { ...session, continuationUnavailableReason: 'Continuation unavailable' } : session
+        )
+      },
+      {
+        ...initial,
+        providerChecks: initial.providerChecks.map((check) => ({
+          ...check,
+          availability: { ...check.availability, tested: false }
+        }))
+      }
+    ]
+    for (const blocked of blockedSnapshots) {
+      f.emit(blocked)
+      await f.controller.send('queue')
+      assert.equal(f.commands.length, before)
+      assert.equal(f.controller.read().drafts.s1, 'Preserve blocked work')
+    }
+    f.emit(initial)
+    await f.controller.send('queue')
+    assert.equal(f.commands.at(-1).kind, 'queueMessage')
+  } finally {
+    f.close()
+  }
+})
+
+test('a closed controller cannot dispatch work actions', async () => {
+  const f = await fixture()
+  f.controller.setDraft('Leave this unsent')
+  f.close()
+  const before = f.commands.length
+  await f.controller.send('queue')
+  await f.controller.send('steer')
+  await f.controller.workAction(() => {
+    throw new Error('Must not dispatch')
+  })
+  assert.equal(f.commands.length, before)
+})

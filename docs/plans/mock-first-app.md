@@ -508,11 +508,14 @@ this plan are replaced by links.
 
 ## Implementation review
 
-- **State:** R1, all ten breadth journeys, R4 engine integration and the first R5 J01 slice reviewed; no open P1/P2 findings.
+- **State:** R1, all ten breadth journeys, R4 engine integration and R5 J01/queue slices reviewed; no open P1/P2 findings.
   R4-INT1–INT5 closed with combined engine and affected native evidence on the board.
   Independent Sol xhigh `provider_state_closure` closed R5-J01-R1/R2 on the
   default-Codex slice; selected native provider/T1/T4/T7/C1 and mock checks pass.
-  Visual comparison is partial with explicit gaps; full J01 remains incomplete.
+  Independent Sol xhigh `queue_integration_review` found no code defect or unlisted
+  visual difference in the durable queue slice; its FIFO/recovery, mock and
+  adjacent native checks pass. The board retains failed attempts and build identity.
+  Visual comparison is partial with explicit gaps; full J01/J04 remain incomplete.
   J02 native inputs are scripted; physical pointer/select remains unverified.
   The board owns current checks; the R1 record below is historical.
 - **Code review:** Sol xhigh found R1-CR1 (follow-up option inheritance) and
@@ -539,8 +542,11 @@ Codex automatic check state, transient cached catalog and actual capabilities to
 the shared provider UI. R5-J01-R1/R2 are independently closed with selected native
 verification. The [board](../journeys.md#r5-j01-automatic-provider-state) owns checks,
 failed attempts, build identities and visual gaps. Full J01 remains incomplete.
-Next connect durable queue controls, then questions and the remaining depth in
-dependency order, preserving existing continuation and history behavior. Instance
+Durable queue controls pass their native FIFO/recovery, mock and adjacent checks;
+independent review has no open finding. Commit this slice, then connect the held blocking
+Codex question adapter to the real source/UI before enabling its capability,
+continuing the remaining depth in dependency order. Preserve existing continuation
+and history behavior. Instance
 management/account identity and complete provider failure classification remain
 J01 work; the immutable registry boundary already supports per-instance ownership.
 Completion owner: coordinating Codex session.

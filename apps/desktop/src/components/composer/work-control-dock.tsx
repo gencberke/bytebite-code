@@ -20,14 +20,14 @@ export function WorkControlDock({
   return (
     <section data-slot="work-control" className="flex flex-col gap-2 text-xs text-chat-foreground-faint">
       <QueuedMessages messages={view.messages} canSteer={view.canSteer} onDelete={onDelete} onSteer={onSteer} />
-      {view.pausedReason && view.messages.length ? (
+      {(view.paused ?? !!view.pausedReason) && view.messages.length ? (
         <div
           className="flex items-center justify-between gap-3 rounded-md border bg-card px-3 py-2 text-card-foreground"
           role="status"
         >
           <div className="min-w-0">
             <p className="font-medium">Queue paused</p>
-            <p className="mt-0.5 text-muted-foreground">{view.pausedReason}</p>
+            <p className="mt-0.5 text-muted-foreground">{view.pausedReason ?? 'Resume queued work when ready.'}</p>
             {view.activeLabel ? <p className="mt-0.5 text-muted-foreground">Resume after current work ends.</p> : null}
           </div>
           <Button size="xs" variant="outline" onClick={onResume} disabled={!!view.activeLabel}>

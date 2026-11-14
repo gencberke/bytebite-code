@@ -23,7 +23,10 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
   Settings and a labelled transient catalog after failed refresh. R5-J01-R1/R2
   are fixed and independently closed. Complete J01 still needs instance
   management, account identity and Claude support.
-- Next: connect durable queue controls, then provider questions. A bounded
+- Durable queue controls pass native FIFO, Stop/restart/failure, T1/main and mock
+  controls checks. Independent code/design review has no open finding; the slice
+  boundary is ready to commit.
+  Provider questions follow. A bounded
   installed Codex probe observed blocking Plan-mode choice/Other answers and
   active steering; these are protocol evidence, not app capability acceptance.
 - PC-01 keeps `0b2c1e7` as the working fixture baseline. Existing fixtures are
@@ -35,11 +38,12 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
 | Owner | Exclusive writes | Current work |
 | --- | --- | --- |
 | Coordinating session | Root UI/mock, generated contracts, native harness/runs, docs, integrations and commits | Integrate durable queue controls and native verification. |
-| queue_source_integration | Isolated nonvisual queue/source/controller seam | Connect authoritative queue state and commands; root owns screens. |
-| codex_question_adapter | Isolated Codex adapter/peer/tests | Prepare blocking non-secret question subset; capability remains unavailable until integration. |
+| codex_question_adapter | Isolated completed patch, frozen | Blocking non-secret subset prepared; integration/native checks pending, capability unavailable. |
 
-Completed provider implementation/review and research have released ownership.
-Queue and question work remain isolated until the coordinator integrates them.
+Completed provider/queue implementation, independent reviews and research have
+released ownership.
+The queue source is integrated; the question adapter remains isolated until its
+real source/UI and native checks are ready.
 
 Native acceptance never overlaps. Coordinator inspects decisive evidence and
 assembled source before local commits. No push/tag/PR. Checkpoints: `1fd09b7`

@@ -1,6 +1,6 @@
 # J04 — Control ongoing work research
 
-Status: provisional research; not an approved design or implemented queue. **Read** = source inspection; **observed** = executed observation; **inferred** = conclusion or proposal. No reference app was run. On 2026-11-14 T3 HEAD matched `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, Orca HEAD matched `668089d638c0b72ddf43384696438f61b3b72193`.
+Status: provisional research; not an approved design. The [journey board](../journeys.md) owns current implementation state. **Read** = source inspection; **observed** = executed observation; **inferred** = conclusion or proposal. No reference app was run. On 2026-11-14 T3 HEAD matched `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, Orca HEAD matched `668089d638c0b72ddf43384696438f61b3b72193`.
 
 The cited T3 `feature-lifecycles.md` declares **target V2 behavior**, not a claim
 that every described path is implemented. Its design is read evidence for breadth;

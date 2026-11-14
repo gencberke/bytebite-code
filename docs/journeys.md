@@ -4,7 +4,7 @@ Updated: 2026-11-14. Completion owner: coordinating Codex session. The
 [active plan](plans/mock-first-app.md) owns scope/assignment; the
 [journey workflow](workflows/journey.md) owns method and evidence classes.
 
-Current boundary: **R4 complete at `bc81003`; R5 default-Codex slice committed at `e02c173`; queue integration next**.
+Current boundary: **R4 complete at `bc81003`; R5 default-Codex slice committed at `e02c173`; durable queue verified and independently reviewed**.
 The walkable mock is ready for owner review; work continues toward R6. R7 requires owner
 acceptance and packaging authority. A stage below is filled only from observed
 evidence; historical real deliveries do not establish today's assembled pass.
@@ -42,7 +42,7 @@ make an unobserved provider capability available.
 | J01 — Launch and providers         | [Ready](reference/journey-j01-providers-findings.md)    | Source traced; gaps recorded | [Breadth walk passed](#r2-launch-and-providers)       | Pending owner | Not started   | Default Codex automatic checks and provider Settings (partial J01)                      | [Default Codex slice passed](#r5-j01-automatic-provider-state); full J01 incomplete | Pending owner  |
 | J02 — Projects and Sessions        | [Ready](reference/journey-j02-projects-findings.md)     | Source traced; gaps recorded | [Breadth walk passed](#r2-projects-and-sessions)      | Pending owner | Not started   | Projects and same-root promotion (historical)             | Partial baseline; see evidence | Pending owner  |
 | J03 — Conversation and work        | [Ready](reference/journey-j03-conversation-findings.md) | Source traced; gaps recorded | [Breadth walk passed](#r2-conversation-and-questions) | Pending owner | Not started   | Messages, tools and outcomes                              | Partial baseline; see evidence | Pending owner  |
-| J04 — Control ongoing work         | [Ready](reference/journey-j04-work-control-findings.md) | Source traced; gaps recorded | [Breadth walk passed](#r2-work-controls)              | Pending owner | Not started   | Stop only                                                 | Partial baseline; see evidence | Pending owner  |
+| J04 — Control ongoing work         | [Ready](reference/journey-j04-work-control-findings.md) | Source traced; gaps recorded | [Breadth walk passed](#r2-work-controls)              | Pending owner | Not started   | Stop and durable queue/delete/Resume (partial J04)         | [Scripted queue slice passed](#r5-j04-durable-queue-controls); full J04 incomplete | Pending owner  |
 | J05 — Approvals and questions      | [Ready](reference/journey-j05-requests-findings.md)     | Source traced; gaps recorded | [Breadth walk passed](#r2-conversation-and-questions) | Pending owner | Not started   | Codex approvals only                                      | Partial baseline; see evidence | Pending owner  |
 | J06 — History and recovery         | [Ready](reference/journey-j06-recovery-findings.md)     | Source traced; gaps recorded | [Breadth walk passed](#r2-history-and-recovery)       | Pending owner | Not started   | Full history, resume and recovery (historical)            | Partial baseline; see evidence | Pending owner  |
 | J07 — Attachments and editor links | [Ready](reference/journey-j07-attachments-findings.md)  | Source traced; gaps recorded | [Breadth walk passed](#r2-attachments-and-editor-links)                                           | Pending owner | Not started   | Not connected (historical)                                | Not implemented                | Pending owner  |
@@ -58,7 +58,7 @@ make an unobserved provider capability available.
 | E2 Provider registry/capabilities | Coordinator | R4 registry, runtime ownership and process checks passed | Immutable registry integrated; CRUD/account identity remains R5 |
 | E3 Automatic provider checks | Coordinator | R4 passive checks, owned admission, native startup/history and continuation checks passed | [Default Codex check/Settings connected](#r5-j01-automatic-provider-state); instance management remains R5 |
 | E4 Git capture/diff | Coordinator | R4 standalone real-Git checks: 33 executed, one filesystem-dependent early return | Library integrated; Turn settlement/Changes remain R5 |
-| E5 Queue/questions | Coordinator | R4 FIFO, restart/Stop, question and shutdown ownership checks passed | Engine integrated; real UI/provider capability mapping remains R5 |
+| E5 Queue/questions | Coordinator | R4 FIFO, restart/Stop, question and shutdown ownership checks passed | [Durable queue UI verified](#r5-j04-durable-queue-controls); question mapping remains R5 |
 | E6 Claude protocol findings | Coordinator | [Findings](reference/claude-protocol-findings.md), one observed Haiku 5.5 text stream and nine scripted peer checks | Peer integrated; no actual Claude adapter or interactive fidelity claimed |
 
 Engine slices use isolated checkouts; one owner writes generated contracts and
@@ -733,16 +733,70 @@ and found no additional code defect on HEAD `bc81003` plus product diff
 The review opened all twelve real Settings captures and fresh mock/fixture pairs;
 visual evidence gaps are listed in the calibration, not treated as acceptance.
 
+## R5 J04 durable queue controls
+
+The real source projects the sequence-fenced Session queue into the existing
+shared dock. Enqueue captures the latest actual model/effort; queued runtime-mode
+labels come directly from durable engine entries. Delete and Resume are engine
+commands. Command receipts do not optimistically mutate the queue, and closed
+sources cannot issue later actions. Mock strict mode/selection controls remain;
+real future model/mode changes and steering are still unavailable.
+
+On binary `254473743d5a8d20d1f70d282b3ac23fb0373d21d88d82081ffb929002261922`:
+
+- [Mock controls](../artifacts/native/2026-11-14T08-53-26.470Z/mock/results.json)
+  pass, including the added failure-pause/explicit-Resume depth reference, with
+  unchanged native store and zero provider traffic.
+- [Real FIFO](../artifacts/native/2026-11-14T08-54-57.697Z/ui-parity/results.json)
+  passes: captured settings, delete before dispatch, exactly three native starts
+  for the first message and two retained entries, continuation while Settings is
+  open, and a draft retained through navigation/background completion.
+- [Real recovery](../artifacts/native/2026-11-14T08-55-39.347Z/ui-parity/results.json)
+  passes: Stop keeps accepted queue and draft; Resume is disabled until stopping
+  settles; two relaunches perform only a passive startup check and retain the
+  paused queue; provider failure pauses later entries; explicit Resume continues
+  the same provider conversation once.
+- [Adjacent T1](../artifacts/native/2026-11-14T08-56-23.524Z/continuation/results.json)
+  and [main](../artifacts/native/2026-11-14T08-56-59.629Z/ui-parity/results.json)
+  pass. Their draft-during-work assertions now require Queue plus a separate Stop,
+  preserving Stop reachability under the newly connected capability.
+
+All selected runs verified owned-process cleanup and removed staged directories.
+Root app checks pass 158/158, assembled TypeScript/lint/native build pass. The
+nonvisual patch is `ee5a700fe79176f9db9adbcc657a2b14bc42e38916f396d2ca96fb47ceb63105`.
+Receipt/no-optimism and in-flight navigation evidence comes from focused source
+and controller tests; the transport-substituted connection test is unit evidence,
+not native acceptance. Existing engine queue race checks remain recorded in R4.
+
+Retained failures: [first mock run](../artifacts/native/2026-11-14T08-51-02.256Z/mock/controls/result.json)
+waited for an invisible effort slider while the saved DOM contained the slider and
+a closed permission menu still painted in the image. An explicit existing
+animation/frame-settled capture before model selection made the rerun pass;
+precise cause is not established. [First real queue run](../artifacts/native/2026-11-14T08-53-57.018Z/ui-parity/results.json)
+incorrectly expected medium instead of the scripted provider's actual low default.
+The assertion now compares the UI to the stored Turn's exact selection; required
+capture semantics and all other assertions are unchanged.
+
+[Visual comparison](design/mock-first-calibration.md#j04-real-queue-comparison)
+retains capability/data differences and missing exact references. Independent Sol xhigh `queue_integration_review` found no concrete code defect or
+unlisted visual difference on HEAD `6889129` plus tracked UI diff
+`f5e3bfacff597a2be79271e7d29a036635e081038ad8cb30a0dff8dd9c2d55c3`;
+new real queue source hash is
+`55ea78758f481a3b30141327ae85bfddd830f42476def0aa5645d05c034b7801`.
+Installed-provider queue fidelity, native in-flight
+receipt navigation, delete-versus-dispatch race, future selection/mode changes,
+steering and attachments are not established by this slice. Full J04 and owner
+acceptance remain open.
+
 ## Current work and next boundary
 
-R0–R4 are complete; R4 is `bc81003`. The first R5 default-Codex slice passes its
-source, engine and selected native checks, with independent code/design review.
-Complete J01, visual parity and owner acceptance remain open. Next connect the
-prepared durable queue source to the shared controls, then provider questions and
-the remaining journey depth in dependency order. A bounded installed GPT-6 Luna
-medium probe is complete; [versioned protocol findings](reference/codex-controls-findings.md)
-record its observed subset and limits in J04/J05 research.
-It does not establish app question/steer support.
+R0–R4 are complete; R4 is `bc81003`. The first R5 default-Codex slice is `e02c173`;
+its protocol research follow-up is `6889129`. The durable queue slice is verified and independently reviewed. Commit the
+consistent boundary, then integrate the held
+blocking non-secret Codex question adapter with its real source/UI and native
+checks before enabling its advertised capability. [Protocol findings](reference/codex-controls-findings.md)
+record the observed subset; schemas and isolated peer tests are not app fidelity.
+Future controls and the remaining journey depth continue in dependency order.
 The coordinator alone writes generated contracts, runs native acceptance and
 commits the assembled tree. C3 still limits J09 to breadth, all new specs remain
 draft, and owner acceptance is pending.

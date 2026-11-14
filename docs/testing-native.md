@@ -439,3 +439,18 @@ The [focus delivery record](archive/ui-focus-brief.md) preserves the accepted F5
 focus-return correction and partial observations. Broader coverage remains open
 until each required action has evidence; later row-menu observations close only
 their exact surface, not all F1–F6.
+
+## Durable queue controls
+
+Run `pnpm test:native --ui-parity --case queue` for enqueue/delete, captured
+model/runtime settings, FIFO continuation and drafting while Settings is open.
+Run `pnpm test:native --ui-parity --case queue-recovery` for Stop, paused queue
+persistence, passive-only restart, provider failure and explicit Resume.
+Both drive the assembled real app against the external scripted Codex peer and
+inspect its disposable store/traffic. They do not establish installed-provider
+queue fidelity or later model/mode/steering support.
+
+`pnpm test:native --mock --case controls` supplies the shared-screen reference,
+including failed-Turn pause/Resume. Its zero-provider/no-store-effects assertions
+remain separate from real acceptance. The journey board records build identities,
+failed attempts and mock/real visual comparisons.

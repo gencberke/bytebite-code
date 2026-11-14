@@ -1,4 +1,4 @@
-import type { SessionWorkControl, WorkOptions } from '@/app-source/work-control-source'
+import type { SessionWorkControl, WorkControlOptions } from '@/app-source/work-control-source'
 import type { RuntimeModeView } from '@/components/composer/composer-view'
 import type { WorkControlView } from '@/components/composer/work-control-view'
 import type { Turn } from '@/generated/contracts'
@@ -25,11 +25,11 @@ export const workModes: RuntimeModeView[] = [
     warning: true
   }
 ]
-export function workOptionsLabel(options: WorkOptions, modelLabel: (id: string) => string) {
+export function workOptionsLabel(options: WorkControlOptions, modelLabel: (id: string) => string) {
   return [
     modelLabel(options.selection.model),
     options.selection.effort,
-    workModes.find((mode) => mode.id === options.runtimeMode)?.label,
+    workModes.find((mode) => mode.id === options.runtimeMode)?.label ?? options.runtimeMode,
     options.interactionMode === 'plan' ? 'Plan' : undefined
   ]
     .filter(Boolean)
@@ -49,6 +49,7 @@ export function workControlView(
       settingsLabel: workOptionsLabel(message.options, modelLabel)
     })),
     canSteer: control.canSteer,
+    paused: control.paused,
     pausedReason: control.pausedReason,
     activeLabel: active
       ? [modelLabel(turn.modelSelection.model), turn.modelSelection.effort, turn.runtimeMode]

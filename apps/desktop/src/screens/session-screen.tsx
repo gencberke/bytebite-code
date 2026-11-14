@@ -148,11 +148,19 @@ export function SessionScreen({ controller }: { controller: SessionController })
     if (request.status === 'pending') questionCounts[request.sessionId] = (questionCounts[request.sessionId] ?? 0) + 1
   }
   const control = selected ? state.workControl?.sessions[selected] : undefined
-  const controlModes = control?.next ?? (!selected ? state.workControl?.draft : undefined)
+  const workSource = controller.source.workControl
+  const controlModes = selected
+    ? workSource?.configure
+      ? control?.next
+      : undefined
+    : workSource?.configureDraft
+      ? state.workControl?.draft
+      : undefined
   const configureModes = (patch: Partial<WorkModes>) =>
     selected
       ? controller.configureWork(patch)
-      : void controller.workAction(() => controller.source.workControl!.configureDraft(patch, controller.commandId()))
+      : workSource?.configureDraft &&
+        void controller.workAction(() => workSource.configureDraft!(patch, controller.commandId()))
   const workingTurn = turn?.status === 'working' || turn?.status === 'stopping'
   const queueMode = !!control && (workingTurn || control.queue.length > 0)
   const block = controller.block?.kind === 'turn-working' && control ? undefined : controller.block
@@ -259,8 +267,10 @@ export function SessionScreen({ controller }: { controller: SessionController })
       onDraftChange={setDraft}
       turn={composerTurn(storageError ? undefined : turn)}
       sendMode={queueMode ? 'queue' : 'send'}
-      alternateMode={control?.canSteer && turn?.status === 'working' ? 'steer' : undefined}
-      disabledReason={block ? composerBlockText(block) : attachmentReason}
+      alternateMode={workSource?.steer && control?.canSteer && turn?.status === 'working' ? 'steer' : undefined}
+      disabledReason={
+        block ? composerBlockText(block) : (attachmentReason ?? (queueMode ? control?.selectionReason : undefined))
+      }
       readOnly={composerReadOnly(block)}
       onStartNewSession={
         cannotContinue(block)
@@ -270,7 +280,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
           : undefined
       }
       leadingControls={
-        controlModes ? (
+        controlModes?.runtimeMode && controlModes.interactionMode ? (
           <>
             <RuntimeModePicker
               modes={workModes}
@@ -298,19 +308,19 @@ export function SessionScreen({ controller }: { controller: SessionController })
               }
               options={[]}
               disabledReason={
-                selected && !control
+                selected && !workSource?.configure
                   ? sessionOptionsFixedReason
                   : controller.source.providers && instanceId
                     ? controller.source.providers.unavailableReason(instanceId)
                     : undefined
               }
               onModelChange={(model) =>
-                control
+                control && workSource?.configure
                   ? controller.configureWork({ selection: { ...control.next.selection, model } })
                   : configure(model)
               }
               onEffortChange={(effort) =>
-                control
+                control && workSource?.configure
                   ? controller.configureWork({ selection: { ...control.next.selection, effort } })
                   : void configure(setup?.selection?.model, effort)
               }
@@ -802,7 +812,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                         }
                         onSteer={(id) =>
                           void controller.workAction(() =>
-                            controller.source.workControl!.steerQueued(selected, id, controller.commandId())
+                            workSource!.steerQueued!(selected, id, controller.commandId())
                           )
                         }
                         onStop={() => void stop()}

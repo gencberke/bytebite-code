@@ -519,6 +519,7 @@ async function runWorkControl({ service, binary, run }) {
       await browser.keys('ArrowDown')
       await browser.$('[role="menuitemradio"]*=Read only').click()
       await browser.$('button=Plan').click()
+      await capture(app, 'future-modes')
       await browser.$('button[aria-label="Model and options, Codex"]').click()
       await browser.$('[role="option"]*=GPT-6 Luna').click()
       await browser.$('[role="slider"][aria-label="Effort"]').waitForDisplayed()
@@ -603,10 +604,33 @@ async function runWorkControl({ service, binary, run }) {
       assert.match(await app.text(), /No workspace files were changed/)
       await app.selectSession(saved)
       assert.equal(await browser.$('textarea[aria-label="Message"]').getValue(), 'A separate saved draft')
+
+      // J04 depth reference: provider failure pauses accepted queue until explicit Resume.
+      await browser.url(
+        new URL('/mock.html?scenario=m1&stage=working&profile=failure&autoplay=0&checks=ready&motion=reduced', origin)
+          .href
+      )
+      await browser.$('[data-selection-pending="false"]').waitForExist()
+      await queueText('Keep this message after failure')
+      await advance(browser)
+      await browser.$('button=Run once').click()
+      await advance(browser)
+      await browser.$('[data-question-request] button[aria-label="Cancel request"]').click()
+      await advance(browser)
+      await app.terminal('failed')
+      assert.match(await browser.$('[data-slot="work-control"]').getText(), /Queue paused/)
+      assert.match(await queue().getText(), /Keep this message after failure/)
+      await capture(app, 'failure-paused')
+      await advance(browser)
+      assert.equal((await browser.$$('[data-turn-status]')).length, 1)
+      await browser.$('button=Resume').click()
+      await advance(browser, '500ms')
+      assert.equal((await browser.$$('[data-turn-status]')).length, 2)
+      assert.equal(await queue().isExisting(), false)
       assert.deepEqual(savedState(app), before)
       assert.deepEqual(await app.records(), [])
       app.result.assertions.push(
-        'Captured FIFO options, delete, background drafts, uncertain/rejected/confirmed steering, completion pause, Stop/resume, future modes and read-only Plan, unavailable steer and rejected settings; native store unchanged and zero provider traffic'
+        'Captured FIFO options, delete, background drafts, uncertain/rejected/confirmed steering, completion pause, Stop/resume, future modes and read-only Plan, unavailable steer, rejected settings and explicit Resume after failure; native store unchanged and zero provider traffic'
       )
       for (const state of ['paused', 'uncertain']) {
         await browser.url(

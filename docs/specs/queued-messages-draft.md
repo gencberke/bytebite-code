@@ -42,3 +42,27 @@ default for older saved histories. This is an implementation choice to revisit
 when paged history and multiple provider instances are integrated. The scripted
 peer proves the engine's ordering and recovery paths; real-provider continuation,
 the assembled desktop controls, and owner-approved presentation are unverified.
+
+## Provisional default Codex UI integration
+
+R5 projects durable queue entries from the sequence-fenced Session summaries into
+the shared queue dock. Enqueue, delete and Resume dispatch engine commands; their
+receipts never optimistically add, remove or resume a visible entry. Navigation
+keeps each unsent draft separate, and a refused or transport-uncertain enqueue
+keeps its draft. The source closes with the Session connection and cannot issue
+later work or detail reads.
+
+This first real UI slice captures the latest actual Turn's model/effort. It shows
+the exact runtime-mode string stored on each queued message. The summary has no
+next runtime-mode field, so the next-work label does not invent one. Future model,
+permission and Plan changes, steering, queue attachments and an explicit Pause
+control remain outside this connected slice; their M1 obligations stay open.
+The existing mode and model controls remain available in the simulated source.
+A current matching provider catalog is required by the queue source to enqueue;
+a cached display catalog cannot supply a current selection. The engine remains
+the final authority on version, workspace, provider identity and queue dispatch.
+
+Affected native FIFO, Stop/restart/failure and adjacent continuation checks pass
+on the assembled tree; the [journey board](../journeys.md#r5-j04-durable-queue-controls)
+owns identities, retained failures and partial visual comparison.
+This section is provisional and does not approve the pending queue composite.

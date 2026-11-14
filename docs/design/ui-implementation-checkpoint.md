@@ -72,3 +72,12 @@ Selected native behavior passes and independent review found no unlisted visual
 difference. Capture/reference gaps remain explicit; full J01, fixture approval
 and owner acceptance are incomplete. This supersedes the earlier fixture-only
 settings statement only for the connected default provider page.
+
+## R5 durable queue controls
+
+The [queue comparison](mock-first-calibration.md#j04-real-queue-comparison) records
+connected FIFO/delete/Resume, Stop/restart/failure and the corresponding mock
+reference on binary `254473743d5a8d20d1f70d282b3ac23fb0373d21d88d82081ffb929002261922`.
+The real dock now shows captured queue settings and next model. Real future model,
+mode and steering controls remain unavailable. Behavior, visual coverage and owner
+acceptance are separate; full J04 remains incomplete.

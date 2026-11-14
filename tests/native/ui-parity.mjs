@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { CodexApp, until } from './codex-app.mjs'
 import { providerState } from './provider-state.mjs'
+import { queuedRecovery, queuedWork } from './queued-work.mjs'
 
 const VIEWPORT = { width: 1280, height: 850 }
 const themes = ['light', 'dark']
@@ -193,6 +194,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await mkdir(app.control, { recursive: true })
     await app.gate('hold-models')
   })
+  await scenario('queue', 'ordinary', queuedWork)
+  await scenario('queue-recovery', 'ordinary', queuedRecovery)
 
   // Launch view, sidebar organization, a streaming and a settled Turn, follow-up while working.
   await scenario('main', 'ordinary', async (app) => {
@@ -222,14 +225,15 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     const design = await start(app, 'Design reference HTML')
     await app.partial()
     await shot(app, 'working')
-    // UI-3: the next message can be drafted while the Turn works; it cannot be sent yet.
+    // UI-3/J04: drafting stays editable; Queue and a separate Stop are both reachable.
     assert.equal(await message(app).getProperty('readOnly'), false, 'message box is editable while a Turn works')
     await message(app).setValue('Also check the dark theme.')
     assert.equal(await message(app).getValue(), 'Also check the dark theme.')
-    assert.ok(await app.browser.$('button[aria-label="Stop the agent"]').isExisting(), 'Stop stays available')
+    assert.ok(await app.browser.$('[data-slot="work-control"]').$('button=Stop').isDisplayed(), 'Stop stays available')
+    assert.ok(await app.browser.$('button[aria-label="Queue"]').isEnabled(), 'draft can be queued')
     await shot(app, 'working-draft')
     await message(app).setValue('')
-    app.result.assertions.push('UI-3: draft typed while working; Stop remains the send slot')
+    app.result.assertions.push('UI-3/J04: draft typed while working; Queue and separate Stop remain reachable')
     await app.gate('continue')
     await app.terminal('completed', { expand: false })
     await shot(app, 'settled-folded')

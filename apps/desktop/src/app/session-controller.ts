@@ -370,6 +370,15 @@ export class SessionController {
   }
 
   send = async (mode: 'send' | 'queue' | 'steer' = 'send') => {
+    if (this.closed) return
+    if (mode !== 'send' && (!this.state.selected || !this.source.workControl)) {
+      this.setError('Work control is unavailable for this Session.')
+      return
+    }
+    if (mode === 'steer' && !this.source.workControl?.steer) {
+      this.setError('Steering is unavailable for this Session.')
+      return
+    }
     if (this.block && !(this.block.kind === 'turn-working' && mode !== 'send' && this.source.workControl)) return
     const { selected, drafts } = this.state
     const key = selected ?? ''
@@ -409,7 +418,7 @@ export class SessionController {
       let receipt: CommandReceipt
       if (selected && mode !== 'send' && this.source.workControl) {
         receipt = await (mode === 'steer'
-          ? this.source.workControl.steer(selected, text, this.commandId())
+          ? this.source.workControl.steer!(selected, text, this.commandId())
           : this.source.workControl.enqueue(selected, text, this.commandId()))
       } else {
         const message = selected
@@ -440,6 +449,7 @@ export class SessionController {
   }
 
   workAction = async (action: () => Promise<CommandReceipt>) => {
+    if (this.closed) return
     try {
       const receipt = await action()
       this.setError(receipt.accepted ? undefined : (receipt.error ?? 'Work control rejected'))
@@ -449,8 +459,8 @@ export class SessionController {
   }
   configureWork = (patch: Partial<WorkOptions>) => {
     const id = this.state.selected
-    if (id && this.source.workControl)
-      void this.workAction(() => this.source.workControl!.configure(id, patch, this.commandId()))
+    const source = this.source.workControl
+    if (id && source?.configure) void this.workAction(() => source.configure!(id, patch, this.commandId()))
   }
   stop = async () => {
     const session = this.state.detail?.session
