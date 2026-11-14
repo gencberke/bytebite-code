@@ -32,7 +32,9 @@ Decided by the owner:
 
 Switching providers within a session and handing over its context is deferred for possible future consideration.
 
-Everything else T3 Code does follows its row in [t3code-inventory.md](reference/t3code-inventory.md): Keep is built, Later is not built until it is revisited after the first release, and Later is not the same as cut.
+Everything else T3 Code does follows its row in [t3code-inventory.md](reference/t3code-inventory.md): Keep is built, Later is not built until it is revisited after the first release, and Later is not the same as cut. D-41 explicitly defers exact Revert and the
+Session-to-Project move portion of O24 beyond M1; managed projectless launch,
+ordinary organization, checkpoints and Turn diffs remain in M1.
 
 ## Owner
 

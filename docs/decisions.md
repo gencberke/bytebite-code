@@ -110,7 +110,7 @@ Use Session for the durable conversation and work history the user works in. T3 
 
 ## D-16: The first release is built in three milestones
 
-Status: accepted
+Status: accepted; the historical M1 Revert endpoint below is superseded by D-41
 
 D-13 sets what the first release contains; it does not set the order. The first release is built in three milestones, listed in [roadmap.md](roadmap.md), so that Sphyrna is usable for daily work long before every kept capability exists:
 
@@ -542,7 +542,7 @@ implementation review is authorized or completed by this documentation/design ta
 
 ## D-39: M1 mock coverage and owner refinements
 
-Status: accepted, with the explicit C3 gate below
+Status: accepted; Project adoption and the C3 gate superseded by D-41 on 2026-11-14
 
 Owner, 2026-11-13: the [mock-first plan](plans/mock-first-app.md#m1-journey-coverage)
 records the agreed ten-journey M1 scope and remaining design/spec work. This is
@@ -619,3 +619,28 @@ The owner assigned the plan as an unattended run with M1 as the target and a
 walkable mock app as the first outcome to see. Its authority (sessions, commits,
 live-model turns, dependencies) is stated in the plan's run assignment, not by
 this entry.
+
+## D-41: Defer Session-to-Project move and exact Revert beyond M1
+
+Status: accepted
+
+Owner, 2026-11-14: remove moving a Session into a Project from M1 and retain it
+in the backlog. Defer exact Revert as well: it is infrequently used, and reliable
+coordination of workspace, provider history and application history does not
+justify delaying daily-use delivery. This closes D-39's C3 gate by deferral;
+neither capability is an R5/R6 or M1 delivery requirement.
+
+- O24 still requires managed per-Session projectless launch. Ordinary Project
+  and Session organization remains in M1. New/existing-Project adoption,
+  workspace relocation, merging and conflict handling are deferred. Existing
+  same-root promotion and its evidence are preserved, without a new promotion
+  requirement for M1 acceptance.
+- C1 checkpoints and C2 Turn diffs remain in M1. Exact Revert is retained for
+  later reconsideration with backup-first restore, provider rollback and
+  partial-failure recovery; an agent undo prompt does not substitute for it.
+- Preserve the completed ten-journey R2 mock, research and existing fixtures as
+  evidence for their recorded scope. J09 and the J02 move mock are retained
+  previews, not required real integration or pending M1 owner decisions.
+
+The [backlog](backlog.md) retains both deferred capabilities. No later milestone,
+implementation assignment, spec approval or visual acceptance is implied.

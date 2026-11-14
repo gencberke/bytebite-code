@@ -9,6 +9,19 @@ The walkable mock is ready for owner review; work continues toward R6. R7 requir
 acceptance and packaging authority. A stage below is filled only from observed
 evidence; historical real deliveries do not establish today's assembled pass.
 
+## Current scope after owner deferral
+
+Owner direction, 2026-11-14 ([D-41](decisions.md#d-41-defer-session-to-project-move-and-exact-revert-beyond-m1)):
+Session-to-Project move/adoption and J09 exact Revert are deferred beyond M1.
+Backlog PAR-2-MOVE and U-16 retain them; C3 is closed by deferral. The completed
+ten-journey R2 mock, research, captures and existing same-root promotion remain
+evidence for their recorded builds. They do not create a new M1 delivery gate.
+Managed projectless launch, ordinary Project/Session organization, C1 checkpoints
+and C2 Turn diffs remain in scope. This docs-only scope update changes no product
+code or fixtures and claims no new behavior, visual or owner acceptance.
+`pnpm docs:check` and `git diff --check` pass. A read-only continuation check
+found stale D-16 and current-boundary wording; both now point to the deferral.
+
 ## Open the mock
 
 Run `pnpm dev:mock`, then open `http://127.0.0.1:5177/mock.html`.
@@ -40,14 +53,14 @@ make an unobserved provider capability available.
 | Journey                            | Research breadth                                        | Research depth             | Mock walkable                                         | Mock accepted | Mock complete | Real connected                                            | Real verified                  | Owner accepted |
 | ---------------------------------- | ------------------------------------------------------- | -------------------------- | ----------------------------------------------------- | ------------- | ------------- | --------------------------------------------------------- | ------------------------------ | -------------- |
 | J01 — Launch and providers         | [Ready](reference/journey-j01-providers-findings.md)    | Source traced; gaps recorded | [Breadth walk passed](#r2-launch-and-providers)       | Pending owner | Not started   | Default Codex automatic checks and provider Settings (partial J01)                      | [Default Codex slice passed](#r5-j01-automatic-provider-state); full J01 incomplete | Pending owner  |
-| J02 — Projects and Sessions        | [Ready](reference/journey-j02-projects-findings.md)     | Source traced; gaps recorded | [Breadth walk passed](#r2-projects-and-sessions)      | Pending owner | Not started   | Projects and same-root promotion (historical)             | Partial baseline; see evidence | Pending owner  |
+| J02 — Projects and Sessions        | [Ready](reference/journey-j02-projects-findings.md)     | Source traced; gaps recorded | [Breadth walk passed](#r2-projects-and-sessions)      | Pending owner | Not started   | Projects; existing same-root promotion preserved, new move/adoption deferred (D-41)             | Partial baseline; see evidence | Pending owner  |
 | J03 — Conversation and work        | [Ready](reference/journey-j03-conversation-findings.md) | Source traced; gaps recorded | [Breadth walk passed](#r2-conversation-and-questions) | Pending owner | Not started   | Messages, tools and outcomes                              | Partial baseline; see evidence | Pending owner  |
 | J04 — Control ongoing work         | [Ready](reference/journey-j04-work-control-findings.md) | Source traced; gaps recorded | [Breadth walk passed](#r2-work-controls)              | Pending owner | Not started   | Stop and durable queue/delete/Resume (partial J04)         | [Scripted queue slice passed](#r5-j04-durable-queue-controls); full J04 incomplete | Pending owner  |
 | J05 — Approvals and questions      | [Ready](reference/journey-j05-requests-findings.md)     | Source traced; gaps recorded | [Breadth walk passed](#r2-conversation-and-questions) | Pending owner | Partial depth: Stop/restart uncertainty | Codex approvals and conditional blocking choice/Other | [Scripted subset passed](#r5-j05-blocking-question-subset); full J05 incomplete | Pending owner |
 | J06 — History and recovery         | [Ready](reference/journey-j06-recovery-findings.md)     | Source traced; gaps recorded | [Breadth walk passed](#r2-history-and-recovery)       | Pending owner | Not started   | Full history, resume and recovery (historical)            | Partial baseline; see evidence | Pending owner  |
 | J07 — Attachments and editor links | [Ready](reference/journey-j07-attachments-findings.md)  | Source traced; gaps recorded | [Breadth walk passed](#r2-attachments-and-editor-links)                                           | Pending owner | Not started   | Not connected (historical)                                | Not implemented                | Pending owner  |
 | J08 — Git and changes              | [Ready](reference/journey-j08-changes-findings.md)      | Source traced; gaps recorded | [Breadth walk passed](#r2-git-and-changes)            | Pending owner | Not started   | Not connected (historical)                                | Not implemented                | Pending owner  |
-| J09 — Exact Revert (conditional)   | [Ready](reference/journey-j09-revert-findings.md)       | Source traced; gaps recorded | [Breadth walk passed](#r2-revert-breadth)                                           | Pending owner | Not started   | Not connected; breadth only until owner gate (historical) | Not implemented                | Pending owner  |
+| J09 — Exact Revert (deferred) | [Ready](reference/journey-j09-revert-findings.md) | Source traced; retained research | [Historical breadth passed](#r2-revert-breadth) | Not required for M1 | Deferred | Not connected; no further M1 work (D-41) | Not implemented; excluded from M1 | No M1 gate |
 | J10 — Settings and shell           | [Ready](reference/journey-j10-settings-findings.md)     | Source traced; gaps recorded | [Breadth walk passed](#r2-settings-and-shell)         | Pending owner | Not started   | Shell only (historical)                                   | Partial baseline; see evidence | Pending owner  |
 
 ## Package and engine state
@@ -68,17 +81,18 @@ runs native acceptance, integrates completed work and commits the combined tree.
 ## Owner review queue
 
 1. PC-01: pin the working fixture revision; see the [complete fixture register](design/mock-first-baseline.md).
-2. Walk all ten journeys now; no mock is accepted yet.
+2. Walk the in-scope journeys; no mock is accepted yet. The original ten-journey
+   mock remains available, with J09 and J02 move as deferred previews.
    Review the pending conversation-artifacts finalizing/usage-unavailable designs
    and PC-02 question cancellation, plus PC-14 outcome-less Codex question closure; see [comparison](design/mock-first-calibration.md#j03j05-breadth-comparison).
-3. Review J02 managed launch, project-adoption and workspace/title notices; PC-03/PC-04 cover conflict choices and shared roots. [Comparison](design/mock-first-calibration.md#j02-breadth-comparison).
+3. Review J02 managed launch and workspace/title notices. Project-adoption and PC-03/PC-04 are deferred beyond M1 (D-41). [Comparison](design/mock-first-calibration.md#j02-breadth-comparison).
 4. Review J04 queue/steering receipts and current/next modes (PC-05); [comparison](design/mock-first-calibration.md#j04-breadth-comparison).
 5. Review J06 top-edge loading/retry and manual/countdown recovery composites; the isolated shared-screen preparation adds a pending `history-content` loading/retry composite (not integrated); [comparison](design/mock-first-calibration.md#j06-breadth-comparison). Automatic continuation remains off by default, with the agreed 10-second countdown.
 6. Review J01 provider management and PC-06–PC-08 (stable instance identity, app-run version acknowledgement and stale catalogs), including the pending real default-provider view without unsupported management actions and its Not checked state; [comparison](design/mock-first-calibration.md#j01-breadth-comparison).
 7. Review J08 baseline/scope and failed-capture notices, binary/loading file states; [comparison](design/mock-first-calibration.md#j08-breadth-comparison).
 8. Review J10 General contents, autosave/failure, log viewer and narrow Settings; PC-09–PC-12 cover background work, saving, editor choices and log access. [Comparison](design/mock-first-calibration.md#j10-breadth-comparison).
 9. Review J07 selection/preparation, saved previews and editor failure feedback; PC-13 covers preparation blocking. [Comparison](design/mock-first-calibration.md#j07-breadth-comparison).
-10. Review the pending J09 preview/progress/unavailable flow and narrow composer wrap; [comparison](design/mock-first-calibration.md#j09-breadth-comparison). C3 exact Revert still needs the owner’s cost/feasibility decision; J09 stays breadth-only.
+10. J09 preview/progress/unavailable designs remain a deferred reference, not an M1 review gate. Its shared narrow composer wrap still belongs to normal conversation review; [comparison](design/mock-first-calibration.md#j09-breadth-comparison). D-41 closes C3 by deferral.
 
 New pending composites and other provisional choices will be linked here as they
 are built. The [plan choice register](plans/mock-first-app.md#provisional-choices-awaiting-the-owner)
@@ -885,7 +899,8 @@ and independent code/design review. Advance
 paged history (J06) in the plan's dependency order. Full J01/J04/J05 still need
 instance/account/Claude support, future model/mode/Plan/steer controls and the
 remaining provider question shapes/gates; a conditional scripted pass does not
-close those obligations. C3 still limits J09 to breadth. The coordinator alone
+close those obligations. D-41 defers J09 and Session-to-Project move beyond M1;
+C3 is closed by deferral. The coordinator alone
 writes generated contracts, runs native acceptance and commits the assembled
 tree. Specs remain draft and owner acceptance is pending.
 

@@ -8,7 +8,7 @@ open work. Historical package assignments are in [archive](../archive/README.md)
 | Plan | Lifecycle | Entry gate |
 | --- | --- | --- |
 | [Paged history](paged-history-brief.md) | draft | First visual draft rejected; review the simple top-edge loading replacement (D-38), reconcile technical drafts, then assign implementation with one completion owner. |
-| [Mock-first app](mock-first-app.md) | active | Method, structure and ten M1 journeys owner-agreed (D-39, D-40). Assigned by the owner on 2026-11-14 as an unattended run with no deadline: an outcome ladder from the transition to an M1 candidate. Authority and limits are in its run assignment. Exact Revert retains its gate. |
+| [Mock-first app](mock-first-app.md) | active | Method, structure and original ten-journey mock owner-agreed (D-39, D-40). Assigned by the owner on 2026-11-14 as an unattended run with no deadline: an outcome ladder from the transition to an M1 candidate. Authority and limits are in its run assignment. D-41 defers Session-to-Project move and exact Revert beyond M1; their mock evidence is retained. |
 | [M1 investigations](m1-investigations.md) | queued | Separate request for Claude protocol and/or installable packaging; no current model-call or configuration authority. |
 | [Orca reference captures](orca-screenshot-brief.md) | queued, partially performed | Confirm outstanding reference needs before another capture assignment. |
 

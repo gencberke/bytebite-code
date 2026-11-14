@@ -27,6 +27,12 @@ instance choice (group 3).
 | Recent folder | Not stored on its own: the distinct folders of Sessions without a Project, most recently used first. |
 | New-session draft | Now names a target: a Project, or a folder without a Project. |
 
+Scope update, 2026-11-14 (D-41): Session-to-Project move/adoption is deferred
+beyond M1. The same-root promotion behavior and PJ4 evidence below describe
+existing delivery; preserve them without making promotion a new M1 acceptance
+gate. Managed projectless launch and ordinary Project/Session organization remain
+in scope; cross-root relocation/merge is not implemented by this spec.
+
 A Session's Project does not change except through promotion or Project removal
 below. Two Projects never share a workspace root.
 

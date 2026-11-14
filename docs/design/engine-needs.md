@@ -84,14 +84,15 @@ Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.
 
 ## Changes panel
 
-`components/changes-panel/`. [C1, C2, C3, D-8] M1.
+`components/changes-panel/`. C1/C2 and D-8 remain M1; C3 exact Revert is
+owner-deferred beyond M1 (D-41).
 
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
 | Scopes | All changes and each turn with changes, with time and whether it can be reverted. | |
 | Files | Per scope: path, change kind (added, modified, deleted, renamed), counts, hunks; large files load on request. | |
 | States | ready, loading, error with a message, no Git. | No Git offers Initialize Git (answer 9). |
-| Revert | A command per turn scope. | What exactly is restored waits on the C3 spec. |
+| Revert | A command per turn scope. | Deferred beyond M1 (D-41); retained design need, not a current integration requirement. |
 
 ## Session search
 

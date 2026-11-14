@@ -1,10 +1,10 @@
 # Mock-first app
 
 Status: active. The method, technical structure and M1 journey scope are
-owner-agreed (2026-11-13 and 2026-11-14, D-39/D-40). The owner assigned this
+owner-agreed (2026-11-13 and 2026-11-14, D-39/D-40), amended by D-41. The owner assigned this
 plan on 2026-11-14 as an unattended run with no deadline; the
-[run assignment](#run-assignment) states its authority and limits. Exact Revert
-keeps its cost/feasibility gate.
+[run assignment](#run-assignment) states its authority and limits. Session-to-Project
+move and exact Revert are deferred beyond M1; C3 is closed by deferral.
 
 Run execution **resumed at the owner's request on 2026-11-14**. The owner asks
 for clean foundations and evaluation of simpler, efficient history disk/CPU
@@ -46,10 +46,11 @@ for extraordinary agent output. Do not build a special giant-Markdown renderer
 for M1. Preserve normal message presentation and focus on bounded long-history
 reads, retention and CPU cost. This does not authorize silent truncation, a
 blanket plain-text fallback, or dropping large Turn/work-output/diff obligations.
-The owner also permits excluding real Revert if it delays delivery. It has not
-been started beyond mock breadth and is not blocking the current history work;
-record any actual deferral at the C3 boundary rather than infer it from recovery
-work, which is independent of Revert.
+Later owner direction, 2026-11-14 (D-41): exclude Session-to-Project move and
+exact Revert from M1 and retain both in the backlog. C3 is closed by deferral,
+not waiting for an owner decision. Preserve their completed mock/research; do not
+extend them into real integration during this run. Managed projectless launch,
+ordinary Project/Session organization, C1 checkpoints and C2 diffs remain M1.
 
 ## Goal and user outcome
 
@@ -77,8 +78,12 @@ committed, consistent tree, so the run can stop after any rung.
 | R3   | Research dossiers for all ten journeys; depth sections for every journey that has engine work.                                              | Dossier files with observed/read/inferred marks.                                                       | Agent                                          |
 | R4   | Engine foundations (see [engine slices](#engine-slices-for-unattended-work)).                                                               | `pnpm test:engine`, contracts check, focused real-store/process tests.                                 | Agent                                          |
 | R5   | Depth and real integration, journey by journey: failure states in mock, spec, contracts, engine, real source, native verification.          | Affected native flows; mock/real comparison per journey.                                               | Agent; specs stay draft until the owner agrees |
-| R6   | M1 candidate: every journey real-verified with scripted peers and the live gates on installed Codex and Claude; provisional choices listed. | Combined native run; live-gate records; board complete to "real verified".                             | Agent                                          |
+| R6   | M1 candidate: every in-scope journey real-verified with scripted peers and the live gates on installed Codex and Claude; provisional choices listed. | Combined native run; live-gate records; board complete to "real verified".                             | Agent                                          |
 | R7   | M1 delivered.                                                                                                                               | Owner acceptance of journeys and visuals; installable app; independent inspection (roadmap package 8). | Owner only                                     |
+
+R2/R3 retain the original ten-journey evidence. Under D-41, R5/R6/R7 exclude
+J09 and the Session-to-Project move portion of J02; no replacement journey is
+required. Existing code and fixture evidence remain preserved.
 
 R7 cannot be reached without the owner: it needs owner acceptance and the
 packaging choice. The run continues to R6 and reports the rung honestly.
@@ -113,9 +118,9 @@ findings for that tree, not acceptance.
 
 ## M1 journey coverage
 
-Owner-approved scope, 2026-11-13. These ten journeys cover the M1 portions of all
-37 inventory rows assigned by the roadmap. C3 is the conditional row described
-below. Internal mechanisms such as SQLite and process ownership are represented
+Original owner-approved scope, 2026-11-13: ten journeys covered 37 inventory
+rows. The current M1 scope below applies D-41: J09/C3 and Session-to-Project
+move are deferred, while their completed breadth evidence remains historical. Internal mechanisms such as SQLite and process ownership are represented
 by their observable states in mock; they still need real implementation evidence.
 Existing fixtures are reusable references, not complete connected behavior or
 automatic approval of every sample capability.
@@ -123,14 +128,14 @@ automatic approval of every sample capability.
 | Journey                            | Inventory                              | Required experience and states                                                                                                                                                                                                                  | Design/behavior work still needed                                                                                                                                                                        |
 | ---------------------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | J01 — Launch and providers         | P1–P4, P7, P8, X19                     | Automatic checks; Codex/Claude and instance selection; model catalog; checking, ready, missing installation, signed out, incompatible/untested version, failed refresh and retry.                                                               | Automatic launch flow; instance create/edit/remove; capability-specific availability. No in-app provider installation or sign-in.                                                                        |
-| J02 — Projects and Sessions        | O2, O24, R3 Project view, X13          | Project or managed projectless launch; rename, pins, Project order, unread, delete/remove; generated title/fallback; move a projectless Session into a new or existing Project. Missing/busy folders and failed changes are visible.            | Managed-workspace launch; move preview/conflicts/failure/recovery; missing Project menu states. Existing-Project adoption must not be reduced to in-place creation of a new Project.                     |
+| J02 — Projects and Sessions        | O2, O24, R3 Project view, X13          | Project or managed projectless launch; rename, pins, Project order, unread, delete/remove; generated title/fallback. Session-to-Project move is deferred (D-41). Missing/busy folders and failed changes are visible.            | Managed-workspace launch and missing Project menu states. Move/adoption preview, conflicts and recovery are retained for later work, not M1 gates.                     |
 | J03 — Conversation and work        | O1, O3, O4, O9, O18, P15               | First/follow-up messages, streaming reply/reasoning/tools/output, tasks/plans, reported token/context usage; working, finalizing, completed, failed, interrupted and unconfirmed operation outcomes.                                            | Coherent timeline/sidebar/composer transitions, unavailable usage and checkpoint settlement. A failed tool is not automatically a failed Turn.                                                           |
 | J04 — Control ongoing work         | O5, O6, O8, O11                        | Queue/delete queued message, capability-gated steer, Stop/stopping; model/options and permission/plan mode changes; drafting and navigation while work continues.                                                                               | Queue progression/pause, captured message settings, effective mode changes and rejection/uncertainty states. Queue editing/reordering is outside M1.                                                     |
 | J05 — Approvals and questions      | O7                                     | Approve/deny/native cancellation; single/multiple choice, free text, optional questions; pending, submitting, resolved, cancelled, expired and delivery uncertain.                                                                              | Preserve partially entered answers across navigation; answering changes the work and receipt coherently; provider answerability after restart. Close, deny and Stop must retain their distinct meanings. |
 | J06 — History and recovery         | O10, O18, S1–S4                        | Latest 2–3 Turns; top-edge older loading, retry and stable reading anchor; history without a provider; continuable/read-only Sessions; renderer reload, application restart, storage failure, lost runtime and eligible continuation countdown. | Approve the simple paging cue and reconcile its draft contract; recovery without replay. Preserve the existing distinction between live partial text and completed durable content (D-37).               |
 | J07 — Attachments and editor links | O21, CL11, X21                         | Select/drop/paste, preview, prepare/extract, remove, send and inspect saved attachments; unsupported/unreadable input; open referenced file/line or show an editor error.                                                                       | Intake feedback, supported format/size boundaries and editor preference. Target formats are below; provider acceptance still requires investigation.                                                     |
 | J08 — Git and changes              | C1, C2 turn diff, G1, O4               | Initial baseline and Turn/aggregate workspace diffs; empty/loading/error/large/binary files; checkpoint capture failure; no Git and Initialize Git with tracking from that point.                                                               | Baseline/attribution and capture settlement; no retrospective checkpoint claim for pre-Git Turns.                                                                                                        |
-| J09 — Exact Revert, conditional    | C3                                     | Inspect target/effects, back up affected current files, restore workspace/provider/application history consistently, then work again; backup failure, unsupported rollback and partial failure/recovery.                                        | Resolve cost/feasibility before freezing this journey as required M1. Existing dialog copy does not specify backups or recovery.                                                                         |
+| J09 — Exact Revert, deferred | C3, beyond M1 | Completed breadth mock and research retained; no real integration required in this run (D-41). | Backlog U-16 retains backup-first restore, provider rollback and partial-failure recovery for later reassignment. |
 | J10 — Settings and shell           | CL2, X15, X20 detail level, X13, P2/P4 | Detail preferences, title-model setting, editor preference, local error-log access; saving/error states; keyboard/focus, panels and narrow-window behavior.                                                                                     | M1-specific settings contents and missing daily-use controls; preserve approved anatomy and review new states in connected journeys.                                                                     |
 
 Every journey needs a reproducible initial world/capability profile, user actions,
@@ -158,19 +163,19 @@ only observed evidence fills it.
 | Journey | Real package(s)                              | Real today                                                       | Largest design gaps                                                                                | Research need (T3 / Orca)                                                                                     |
 | ------- | -------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | J01     | 3, SETUP-AUTO                                | Codex setup and manual check on one default instance; no Claude. | Signed out at launch, failed refresh/retry, instance create/edit/remove, automatic flow.           | High: P2–P4, P8, X19 only mentioned; no Claude findings. Orca partial.                                        |
-| J02     | 2 (delivered), PAR-2, 7 (titles)             | Projects, pins, rename, delete, same-root promotion.             | Project menu, managed-workspace launch, move preview/conflicts, title states, missing/busy folder. | Medium: promotion and title model covered narrowly; merging into an existing Project is in neither reference. |
+| J02     | 2 (delivered), PAR-2, 7 (titles)             | Projects, pins, rename, delete, same-root promotion.             | Project menu, managed-workspace launch, title states, missing/busy folder. Move preview/conflicts deferred. | Medium: promotion and title model covered narrowly; merging into an existing Project is in neither reference. |
 | J03     | 1a/1b (delivered), 5 (settlement), 7 (usage) | Messages, streaming, tools, outcomes.                            | Finalizing, unavailable usage.                                                                     | Medium: execution and stream detailed; finalization, runtime management, usage only mentioned.                |
 | J04     | 4                                            | Stop only.                                                       | Paused queue, captured message settings, steer rejection/uncertainty.                              | High on T3 (queue, steer, stop, modes only mentioned); Orca detailed.                                         |
 | J05     | 4 (questions); approvals delivered for Codex | Codex approvals.                                                 | Partial answers across navigation; free-text and multi-select fixtures to confirm.                 | Low for Codex; Claude approvals and questions unread.                                                         |
 | J06     | 1b (delivered), ENG-2, 4 (continuation)      | Resume, restart recovery; full history load.                     | Top-edge paging composite, read-only Session presentation.                                         | Medium: paging detailed; restart recovery and continuation only mentioned.                                    |
 | J07     | 7                                            | None.                                                            | Drop/paste/preview, unsupported input, editor error and preference.                                | High: T3 only mentioned; Orca file:line handling untraced.                                                    |
 | J08     | 5                                            | None; no Git code.                                               | Binary file, checkpoint capture failure.                                                           | Medium: capture mechanism detailed; diff queries and Git status only mentioned.                               |
-| J09     | 6, conditional                               | None.                                                            | Everything past the confirm dialog.                                                                | Medium: ordering covered; failure-atomic recovery not; Orca none.                                             |
+| J09     | 6, deferred beyond M1                               | None.                                                            | Everything past the confirm dialog.                                                                | Medium: ordering covered; failure-atomic recovery not; Orca none.                                             |
 | J10     | 7, 8 (shell)                                 | Shell only; no settings storage.                                 | Title model, editor preference, error log, narrow shell.                                           | Medium: T3 settings only mentioned; Orca settings detailed.                                                   |
 
 Research priority across journeys: Claude adapter behavior; recovery and
 finalization; queue/steer/stop/mode semantics in T3 Code; attachments, editor
-links and citations; Revert failure semantics and diff queries; provider
+links and citations; diff queries; provider
 instances, status checks and model catalog.
 
 ## Phases
@@ -240,8 +245,8 @@ A journey is **walkable** when:
   existing tokens, each listed for owner review;
 - real mode is unaffected: surfaces without a real capability stay absent there.
 
-J09 is built only to breadth (inspect, confirm, success, unsupported) while its
-gate is open.
+J09 was built only to breadth (inspect, confirm, success, unsupported). D-41
+retains that evidence and defers further work beyond M1.
 
 Exit: all ten journeys walkable; one scripted walkthrough run passes; captures
 saved; the board and the owner review list are current; real-mode native suites
@@ -271,8 +276,8 @@ Dependency order for real work: settings storage and the provider
 registry/capability boundary first; then automatic provider checks (J01, Codex
 part); queue and questions (J04, J05); paged history (J06); checkpoints and
 diffs (J08); settings-dependent daily flows (J10, J07, titles); Claude Code
-(J01 and every journey's provider column); managed workspaces and the move
-(J02); Revert after its gate (J09).
+(J01 and each in-scope journey's provider column); managed workspaces (J02).
+Session-to-Project move and exact Revert (J09) are deferred beyond M1 (D-41).
 
 ### Phase 4 — M1 assembly and acceptance (R6–R7)
 
@@ -298,14 +303,14 @@ accepted, and the board shows them as engine-verified, not connected.
 | E6 — Claude protocol findings           | Investigation A of the [M1 investigations](m1-investigations.md): T3 Code adapter, engine-reuse findings, official documentation and live observation of the installed CLI, then a scripted Claude peer. | Findings file marking observed versus read; no adapter claimed without evidence. |
 
 After these, engine work follows Phase 3's dependency order. Provider facts that
-documents cannot settle (wire fidelity, steer and rollback support, resuming
-after a workspace move) are observed with live turns under the run assignment.
+documents cannot settle (wire fidelity and steer support) are observed with live
+turns under the run assignment. Rollback and workspace-relocation probes are
+deferred with their features under D-41.
 Choices that belong to the owner (the permission mode set of D-7, baseline and
 pre-existing-change treatment, attachment provider mapping, the instance and
 account model) get research and a recommendation and are then implemented under
-the provisional-choice rule. Exact Revert is the exception: assess its cost and
-feasibility, but build J09 no further than breadth until the owner settles the
-C3 gate.
+the provisional-choice rule. Exact Revert and Session-to-Project move are
+explicit owner deferrals, not provisional choices or open gates.
 
 ## Agreed M1 choices and remaining gates
 
@@ -337,6 +342,11 @@ declared accepted.
   status bar covers settings access and working-Session count.
 
 ### Projectless Session adoption
+
+**Deferred beyond M1 by D-41, 2026-11-14.** The following retains the intended
+future behavior and research needs, not an assignment for this run. Existing
+same-root promotion remains implemented; no new promotion gate is required for
+M1. Managed projectless launch remains required independently.
 
 Support both a new Project and an existing Project. For an existing Project, the
 owner selected merging files into its root, with a preview and explicit conflict
@@ -370,10 +380,12 @@ selection; none was established by the bounded source investigation.
 
 ### Exact Revert cost and feasibility gate
 
-The owner permits omitting application Revert if reliable implementation requires
-disproportionate storage or effort. This qualifies the earlier unconditional C3
-target; it is not yet a decision to remove C3. Checkpoints and Turn diffs remain
-in M1 independently. If exact Revert is retained, keep these intended semantics:
+**Closed by owner deferral beyond M1 (D-41), 2026-11-14.** The bounded assessment
+identified coordinating workspace, provider history and app-store recovery as the
+larger effort; storage probes alone did not establish safe application recovery.
+The owner prioritizes daily-use delivery over this infrequently used feature.
+Backlog U-16 retains the evidence below for a later assignment. Checkpoints and
+Turn diffs remain M1 independently. Future exact Revert retains these semantics:
 the initial current workspace supplies the baseline; selecting a Turn reverts to
 before that Turn, and that Turn and subsequent Turns leave the active conversation.
 Back up the affected current file state first and provide access to it. A backup
@@ -391,9 +403,9 @@ the app store through failures. Sphyrna has no checkpoint/rollback API yet.
 An instruction asking the agent to undo its last work is an ordinary new Turn.
 It can be used if exact Revert is deferred, but does not guarantee byte-exact file
 restoration or rewind either conversation history. Do not label it successful
-checkpoint Revert. Before freezing J09, bound the supported filesystem cases,
-backup lifetime/access, provider rollback and recovery work, then settle whether
-C3 remains in M1. No silent retention/pruning policy or live-model budget is granted.
+checkpoint Revert. A future reassignment must bound supported filesystem cases,
+backup lifetime/access, provider rollback and recovery work. No further J09 work
+is required for M1; no silent retention/pruning policy is granted.
 
 # Part 4 — Running the work
 
@@ -501,6 +513,9 @@ this plan are replaced by links.
 
 ## Provisional choices awaiting the owner
 
+D-41 defers PC-03/PC-04 with Session-to-Project move. They remain below as
+historical mock choices, not pending M1 owner decisions. Other choices remain open.
+
 | ID    | Provisional choice                                                                                          | Alternatives and reason                                                                                                                                                                                 | Affected work / reversal                                                                                                                                                                                                             |
 | ----- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | PC-01 | Use product checkpoint `0b2c1e7` as the working visual baseline. Fixture revision approval remains pending. | Wait for an owner-pinned revision, or use the historically suggested `7665f69`; neither has a confirmed approval identity. The checkpoint preserves the exact existing state without delaying the mock. | All journeys. [Fixture register](../design/mock-first-baseline.md). On owner selection, compare the affected states against that revision, list differences and reopen review; never rewrite the approved reference to make a match. |
@@ -571,7 +586,9 @@ this plan are replaced by links.
 
 ## Next step
 
-**Resumed by the owner.** Controller R8–R11 and ordinary-text transport R12 are independently closed. Shared screens compile and have a first browser mock walkthrough. Fix screen-review R13–R15 (visible grouped-tool eviction, queued latest intent, and live-message remount), then complete large-output/diff and viewport evidence on the shared bounded consumer. A separate owner-requested architecture brainstorm is read-only and does not gate this work. B2 R7 and isolated process verification are complete; keep
+**Resumed by the owner.** Apply D-41: no further Session-to-Project move or exact
+Revert work in this run; both are in the backlog. Continue J06 as the current R5
+slice. Controller R8–R11 and ordinary-text transport R12 are independently closed. Shared screens compile and have a first browser mock walkthrough. Fix screen-review R13–R15 (visible grouped-tool eviction, queued latest intent, and live-message remount), then complete large-output/diff and viewport evidence on the shared bounded consumer. A separate owner-requested architecture brainstorm is read-only and does not gate this work. B2 R7 and isolated process verification are complete; keep
 ordinary Markdown and evaluate volatile unsaved retention separately from saved
 history bounds. Stage B1 R3/R4 and UI preparation
 reviews are closed at their recorded boundaries. Both checkouts remain
@@ -624,5 +641,5 @@ acceptance; each engine delegate has bounded isolated ownership. The bounded
 installed Codex question/steer probe completed separately from native acceptance;
 [observed subset and remaining unknowns](../reference/codex-controls-findings.md)
 are recorded before adapter integration.
-Specs stay draft, existing fixtures remain unchanged, and J09 stays breadth-only
-until owner C3.
+Specs stay draft and existing fixtures remain unchanged. D-41 defers J09 and
+Session-to-Project move beyond M1; C3 no longer waits for an owner decision.

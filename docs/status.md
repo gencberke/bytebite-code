@@ -41,8 +41,11 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
   typecheck, lint and formatting pass. Neither isolated checkpoint is integrated.
   The board owns the evidence and remaining gaps.
 - PC-01 keeps `0b2c1e7` as the working fixture baseline. Existing fixtures are
-  unchanged; new composites and PC-02–PC-14 await owner review. Exact Revert
-  stays breadth-only at C3. Specs remain draft; packaging is unauthorized.
+  unchanged; pending in-scope composites and provisional choices await owner review.
+  D-41 defers Session-to-Project move and exact Revert beyond M1 (backlog
+  PAR-2-MOVE/U-16); C3 is closed by deferral and PC-03/PC-04 no longer gate M1.
+  Managed projectless launch, ordinary organization, checkpoints and diffs remain
+  required. Specs remain draft; packaging is unauthorized.
 
 ## Active ownership
 
@@ -51,7 +54,7 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
 | Coordinating session | Root UI/mock and `/tmp/sphyrna-r5-paging-ui` preparation, generated contracts, native harness/runs, docs, integrations and commits | Shared bounded screens compile and passed a first browser mock walkthrough; completing viewport/ordinary-text review fixes R13–R15 and remaining large-output/native evidence. No special giant-Markdown renderer per owner direction. |
 | Terra max paging engine delegate | Rust engine/contracts and host in `/tmp/sphyrna-r5-paging-engine` only | Released Rust ownership after R7 correction/review. Staged engine coverage is complete through exact-binary reuse plus remaining checks; isolated host compiles. Shared UI/native integration remains. |
 
-Terra high owns the isolated R15 ordinary-text lease/hook correction; child-page lifecycle and mock-delay ownership are released. Sol xhigh closed R8–R12 and found open screen findings R13–R15. Root has an unverified R14 source correction. Desktop TypeScript, targeted lint/build and 157 selected data/controller checks passed before that correction; the board records the first browser walkthrough and limits. A separate owner-requested architecture research chat is read-only.
+Terra high released the isolated R15 ordinary-text lease/hook correction, child-page lifecycle and mock-delay ownership to the coordinator. Sol xhigh closed R8–R12 and found open screen findings R13–R15. Root holds unverified R13–R15 source corrections; mounted proof and independent closure remain open. Desktop TypeScript, targeted lint/build and 157 selected data/controller checks passed before that correction; the board records the first browser walkthrough and limits. A separate owner-requested architecture research chat is read-only.
 Question-source and mock bounded-event delegates released product ownership; B2 independent review completed. Root owns their combined inspection and integration.
 The board owns exact checks, failures, build identities and visual limitations.
 No native acceptance is active. Named refs `codex/r5-paging-storage` and
