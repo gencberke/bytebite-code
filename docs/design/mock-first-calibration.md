@@ -123,3 +123,29 @@ also shows its paused queue; width/content differences are expected. Comparison
 is structural, not pixel parity. PC-05 is provisional. Narrow windows, long queues,
 physical input and motion sequences remain unverified; no owner approval or real
 provider enforcement is established.
+
+
+## J06 breadth comparison
+
+Pending design, 2026-11-14. Final native run `2026-11-14T01-11-37.934Z`, binary
+`d83ffa0389768d132db8fa61e4d525f689f5533416fc0ab19cc3937f36e53166`.
+The coordinator inspected loading/prepend, manual recovery with uncertain receipt,
+and blocked countdown. Independent Sol xhigh review inspected the light/dark
+loading/retry, recovery, unavailable/read-only and storage/runtime captures; final
+follow-up confirmed the corrected 10-second text and action states with no open
+concrete visual finding.
+
+| State | Connected mock | Pending fixture |
+| --- | --- | --- |
+| Older read loading | [Light](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/older-loading-light.png), [dark](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/older-loading-dark.png) | [Loading](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/fixture-loading-light.png) |
+| Failed older read | [Light](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/older-retry-light.png), [dark](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/older-retry-dark.png) | [Retry](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/fixture-retry-dark.png) |
+| Manual recovery | [Light](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/restart-interrupted-light.png), [dark](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/restart-interrupted-dark.png) | [Manual](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/fixture-manual-dark.png) |
+| Blocked countdown, Cancel available | [Light](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/blocked-countdown-cancellable-light.png), [dark](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/blocked-countdown-cancellable-dark.png) | [Countdown](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/fixture-blockedCountdown-dark.png) |
+
+The quiet top cue preserves space while a read is pending. Recovery composes the
+existing notice/button anatomy; unavailable continuation keeps Cancel available.
+New fixtures remain pending and existing versions are untouched. ChatFrame uses
+688 CSS pixels versus the connected 736-pixel column, so text wrapping differs;
+this is structural comparison, not exact pixel parity. Physical scroll/input,
+narrow windows, motion sequences and matching fixtures for every failure state
+remain unverified. No owner approval or real persistence is implied.

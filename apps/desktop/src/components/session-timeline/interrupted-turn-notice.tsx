@@ -11,6 +11,7 @@ type InterruptedTurnNoticeProps = {
    */
   autoContinueAt?: number
   onContinue: () => void
+  continueDisabled?: boolean
   onCancelAutoContinue?: () => void
 }
 
@@ -19,6 +20,7 @@ export function InterruptedTurnNotice({
   notice,
   autoContinueAt,
   onContinue,
+  continueDisabled = false,
   onCancelAutoContinue
 }: InterruptedTurnNoticeProps) {
   const seconds = useSecondsUntil(autoContinueAt)
@@ -28,7 +30,7 @@ export function InterruptedTurnNotice({
       <TonedNotice
         notice={notice}
         actions={
-          <Button variant="secondary" size="xs" onClick={onContinue}>
+          <Button variant="secondary" size="xs" onClick={onContinue} disabled={continueDisabled}>
             Continue
           </Button>
         }
@@ -40,11 +42,15 @@ export function InterruptedTurnNotice({
     <TonedNotice
       notice={{
         ...notice,
-        body: seconds > 0 ? `Continuing in ${seconds}s. The provider picks up where it stopped.` : 'Continuing…'
+        body: continueDisabled
+          ? `${notice.body ?? 'Work is unavailable.'} Automatic continuation is still scheduled in ${seconds}s; you can cancel it.`
+          : seconds > 0
+            ? `Continuing in ${seconds}s. The provider picks up where it stopped.`
+            : 'Continuing…'
       }}
       actions={
         <>
-          <Button variant="secondary" size="xs" onClick={onContinue} disabled={seconds === 0}>
+          <Button variant="secondary" size="xs" onClick={onContinue} disabled={seconds === 0 || continueDisabled}>
             Continue now
           </Button>
           {onCancelAutoContinue ? (

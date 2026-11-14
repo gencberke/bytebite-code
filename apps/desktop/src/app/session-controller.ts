@@ -6,6 +6,7 @@ import type { ConversationState, QuestionAnswer, QuestionRequest } from '../app-
 import type { WorkspaceState } from '../app-source/workspace-source'
 import type { WorkControlState, WorkOptions } from '../app-source/work-control-source'
 import type { CommandReceipt } from '../generated/contracts'
+import type { HistoryState } from '../app-source/history-source'
 
 export type QuestionDraft = { step: number; answers: QuestionAnswer[] }
 
@@ -23,6 +24,7 @@ export type SessionControllerState = {
   conversation?: ConversationState
   workspaces?: WorkspaceState
   workControl?: WorkControlState
+  history?: HistoryState
   questionDrafts: Record<string, QuestionDraft>
 }
 
@@ -50,6 +52,7 @@ export class SessionController {
   private stopConversation?: () => void
   private stopWorkspaces?: () => void
   private stopWorkControl?: () => void
+  private stopHistory?: () => void
   readonly connection: SessionConnection
   readonly source: SessionSource
   readonly platform: PlatformSource
@@ -71,6 +74,7 @@ export class SessionController {
           ...this.conversationUpdate(),
           workspaces: this.source.workspaces?.read(),
           workControl: this.source.workControl?.read(),
+          history: this.source.history?.read(),
           ...(removed ? { draftProjectId: null } : {}),
           ...(snapshot.setup && this.state.workspaceDraft.checked
             ? { workspaceDraft: { value: snapshot.setup.workspace, checked: true } }
@@ -86,6 +90,7 @@ export class SessionController {
     })
     this.stopWorkspaces = source.workspaces?.subscribe(() => this.update({ workspaces: source.workspaces?.read() }))
     this.stopWorkControl = source.workControl?.subscribe(() => this.update({ workControl: source.workControl?.read() }))
+    this.stopHistory = source.history?.subscribe(() => this.update({ history: source.history?.read() }))
     // A renderer start selects the draft; navigating/remounting a screen never reconnects.
     void this.select()
   }
@@ -401,6 +406,7 @@ export class SessionController {
     }
   }
   close() {
+    this.stopHistory?.()
     this.stopWorkControl?.()
     this.stopWorkspaces?.()
     this.stopConversation?.()

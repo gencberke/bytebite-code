@@ -7,6 +7,7 @@ export function createMockSessionSource(world: MockWorld): SessionSource {
     conversation: world.conversation,
     workspaces: world.workspaces,
     workControl: world.workControl,
+    history: world.history,
     commandId: world.id,
     submit: world.submit,
     connect(observer) {
@@ -29,9 +30,15 @@ export function createMockSessionSource(world: MockWorld): SessionSource {
         }
         if (
           events.some(({ update }) =>
-            ['sessionChanged', 'sessionRemoved', 'projectChanged', 'projectRemoved', 'draftChanged'].includes(
-              update.kind
-            )
+            [
+              'sessionChanged',
+              'sessionRemoved',
+              'projectChanged',
+              'projectRemoved',
+              'draftChanged',
+              'storageChanged',
+              'runtimeRecoveryChanged'
+            ].includes(update.kind)
           )
         )
           observer.snapshot(world.snapshot())

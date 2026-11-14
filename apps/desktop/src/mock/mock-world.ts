@@ -18,6 +18,7 @@ import { MockClock } from './mock-clock.ts'
 import { MockConversation } from './mock-conversation.ts'
 import { MockWorkspaces } from './mock-workspaces.ts'
 import { MockWorkControl } from './mock-work-control.ts'
+import { MockHistory } from './mock-history.ts'
 import type { WorkOptions } from '../app-source/work-control-source'
 
 export type PilotStage = 'launch' | 'working' | 'approval' | 'question' | 'finalizing' | 'settled'
@@ -33,6 +34,8 @@ export class MockWorld {
   readonly conversation?: MockConversation
   readonly workspaces?: MockWorkspaces
   readonly workControl?: MockWorkControl
+  readonly history?: MockHistory
+  recoveryProfile: 'ready' | 'storage-failure' | 'runtime-loss' | 'read-only' | 'provider-unavailable' = 'ready'
   private listeners = new Set<(events: EngineEvent[]) => void>()
   private sequence = 0
   private setupGeneration = 0
@@ -118,15 +121,12 @@ export class MockWorld {
         clock: this.clock,
         id: this.id,
         sessions: this.sessions,
-        unavailableReason: (id) => {
-          const session = this.sessions.get(id)
-          return session ? (this.summary(session).continuationUnavailableReason ?? undefined) : 'Session not found.'
-        },
+        unavailableReason: (id) => this.workUnavailable(id),
         start: (id, text, options) => {
           const session = this.sessions.get(id)
           if (
             !session ||
-            this.summary(session).continuationUnavailableReason ||
+            this.workUnavailable(id) ||
             [...this.sessions.values()].some(
               (other) =>
                 other.workspace === session.workspace &&
@@ -138,8 +138,45 @@ export class MockWorld {
           return true
         }
       })
+    if (scenario === 'm1')
+      this.history = new MockHistory({
+        clock: this.clock,
+        sessions: this.sessions,
+        unavailableReason: (id) => this.workUnavailable(id),
+        startContinuation: (id, interruptedTurnId) => {
+          const session = this.sessions.get(id)
+          const latest = session?.turns.at(-1)
+          if (
+            !session ||
+            latest?.id !== interruptedTurnId ||
+            latest.status !== 'interrupted' ||
+            [...this.sessions.values()].some(
+              (other) =>
+                other.workspace === session.workspace &&
+                other.turns.some((turn) => turn.status === 'working' || turn.status === 'stopping')
+            ) ||
+            this.summary(session).continuationUnavailableReason
+          )
+            return false
+          const mode = latest.runtimeMode.toLowerCase()
+          this.addTurn(id, 'Continue the interrupted work', false, {
+            selection: { ...latest.modelSelection },
+            runtimeMode: mode.includes('read')
+              ? 'read-only'
+              : mode.includes('full')
+                ? 'full-access'
+                : 'workspace-write',
+            interactionMode: mode.includes('plan') ? 'plan' : 'default'
+          })
+          return true
+        }
+      })
     const saved = this.createSession('Inspect the project notes', '/mock/ledger-api', 'ledger')
     this.addTurn(saved.id, 'Inspect the project notes', true)
+    if (this.history)
+      for (let index = 2; index <= 7; index++)
+        this.addTurn(saved.id, `Review note ${index}: saved project history`, true)
+    this.history?.initialize(saved.id)
     this.sessions.set(saved.id, { ...this.sessions.get(saved.id)!, title: 'Project notes', unread: false })
     this.workControl?.started(saved.id)
   }
@@ -161,9 +198,21 @@ export class MockWorld {
         session.requests.filter((request) => request.status === 'pending').length +
         (this.conversation?.pending(session.id) ?? 0),
       continuationUnavailableReason:
+        (this.recoveryProfile === 'read-only'
+          ? 'This saved Session has no provider conversation reference. Start a new Session to work.'
+          : this.recoveryProfile === 'provider-unavailable'
+            ? 'Provider is unavailable; saved history remains readable.'
+            : undefined) ??
         this.workspaces?.unavailableReason(session.id) ??
         (this.profile === 'unavailable' ? 'Provider is unavailable; saved history remains readable.' : null)
     }
+  }
+  private workUnavailable(id?: string) {
+    if (this.recoveryProfile === 'storage-failure') return 'History storage is unavailable.'
+    if (this.recoveryProfile === 'runtime-loss') return 'Earlier provider work could not be cleaned up.'
+    if (!id) return undefined
+    const session = this.sessions.get(id)
+    return session ? (this.summary(session).continuationUnavailableReason ?? undefined) : 'Session not found.'
   }
   snapshot(): Snapshot {
     return {
@@ -171,8 +220,17 @@ export class MockWorld {
       projects: [...this.projects.values()],
       sessions: [...this.sessions.values()].map((s) => this.summary(s)),
       setup: this.setup,
-      storage: null,
-      runtimeRecoveryError: null
+      storage:
+        this.recoveryProfile === 'storage-failure'
+          ? {
+              path: '/mock/application/history.sqlite3',
+              error: 'Simulated storage read failed. Restore storage and retry.'
+            }
+          : null,
+      runtimeRecoveryError:
+        this.recoveryProfile === 'runtime-loss'
+          ? 'A simulated earlier runtime could not be cleaned up. Work is blocked until recovery succeeds.'
+          : null
     }
   }
   detail(id: string) {
@@ -283,6 +341,7 @@ export class MockWorld {
       session.items.push(this.item(session, turn, 'assistantMessage', answer.text))
       return turn
     }
+    this.history?.initialize(id)
     this.stage = 'working'
     this.publish([
       this.changed(session),
@@ -475,7 +534,11 @@ export class MockWorld {
       receipt.error = error
     }
     const session = 'sessionId' in command && command.sessionId ? this.sessions.get(command.sessionId) : undefined
-    if ('sessionId' in command && command.sessionId && !session) reject('Session not found')
+    if (this.recoveryProfile === 'storage-failure' && command.kind !== 'selectSession')
+      reject('History storage is unavailable.')
+    else if ((command.kind === 'startSession' || command.kind === 'sendMessage') && this.workUnavailable(session?.id))
+      reject(this.workUnavailable(session?.id)!)
+    else if ('sessionId' in command && command.sessionId && !session) reject('Session not found')
     else
       switch (command.kind) {
         case 'selectSession':
@@ -712,7 +775,45 @@ export class MockWorld {
     this.receipts.set(command.commandId, receipt)
     return receipt
   }
+  setRecoveryProfile(profile: MockWorld['recoveryProfile']) {
+    this.recoveryProfile = profile
+    for (const id of this.sessions.keys()) this.workControl?.started(id)
+    this.publish([
+      { kind: 'draftChanged', setup: this.setup },
+      ...[...this.sessions.values()].map((session) => this.changed(session))
+    ])
+  }
+  simulateRestart() {
+    this.workControl?.simulateRestart()
+    for (const session of this.sessions.values()) {
+      // Every Session is reconstructed from completed durable Items, including previously stopped work.
+      session.items = session.items.filter((item) => item.completed)
+      session.requests = session.requests.map((request) =>
+        request.status === 'pending'
+          ? {
+              ...request,
+              status: 'expired',
+              uncertain: request.uncertain || request.responseSubmitted,
+              responseSubmitted: false
+            }
+          : request
+      )
+      for (const turn of session.turns) this.conversation?.expire(turn.id)
+      const turn = session.turns.at(-1)
+      if (!turn || (turn.status !== 'working' && turn.status !== 'stopping')) continue
+      const eligible = turn.status === 'working'
+      this.settle(session.id, turn.id, 'interrupted')
+      if (eligible)
+        this.history?.restartInterrupted(
+          session.id,
+          turn.id,
+          'Completed messages were saved. Continue when ready; pending requests are closed.',
+          true
+        )
+    }
+  }
   close() {
+    this.history?.close()
     this.workControl?.close()
     this.workspaces?.close()
     this.conversation?.close()

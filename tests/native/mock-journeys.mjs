@@ -622,9 +622,198 @@ async function runWorkControl({ service, binary, run }) {
   return app.result
 }
 
+async function runHistory({ service, binary, run }) {
+  const app = new CodexApp(service, binary, run, 'history', 'ordinary')
+  await app.run(async () => {
+    const { browser } = app
+    const origin = await browser.getUrl()
+    await browser.$('[data-selection-pending="false"]').waitForExist()
+    const before = savedState(app)
+    const historyProfile = async (profile) => {
+      await tools(browser, true)
+      await chooseSelect(browser, 'History scenario', profile)
+      await tools(browser, false)
+    }
+    const lifecycle = async (label) => {
+      await tools(browser, true)
+      await browser.$(`button=${label}`).click()
+      await browser.$('[data-selection-pending="false"]').waitForExist()
+    }
+    const top = async () =>
+      browser.execute(() => {
+        const element = document.querySelector('[data-slot="history-scroll"]')
+        element.scrollTop = 0
+        element.dispatchEvent(new Event('scroll'))
+      })
+    const anchor = async (id) =>
+      browser.execute((id) => {
+        const element = document.querySelector(`[data-turn-id="${id}"]`)
+        return element.getBoundingClientRect().top
+      }, id)
+    try {
+      await browser.url(new URL('/mock.html?scenario=m1&stage=launch&autoplay=0&motion=reduced', origin).href)
+      await browser.$('[data-selection-pending="false"]').waitForExist()
+      await browser.setWindowSize(1280, 850)
+      const inner = await browser.execute(() => ({ width: innerWidth, height: innerHeight }))
+      await browser.setWindowSize(2560 - inner.width, 1700 - inner.height)
+      const saved = await browser.$('[data-session-row-id]').getAttribute('data-session-row-id')
+      await app.selectSession(saved)
+      assert.equal((await browser.$$('[data-turn-status]')).length, 3)
+      await capture(app, 'latest-three')
+      const first = await browser.$('[data-turn-id]').getAttribute('data-turn-id')
+      await top()
+      await browser.$('[data-slot="history-edge"]*=Loading older messages').waitForDisplayed()
+      let beforeY = await anchor(first)
+      await capture(app, 'older-loading')
+      await browser.execute(() => {
+        const element = document.querySelector('[data-slot="history-scroll"]')
+        element.scrollTop += 64
+        element.dispatchEvent(new Event('scroll'))
+      })
+      beforeY = await anchor(first)
+      await advance(browser, '500ms')
+      assert.equal((await browser.$$('[data-turn-status]')).length, 4)
+      assert.ok(Math.abs((await anchor(first)) - beforeY) <= 2, 'prepend preserves the visible Turn anchor')
+      await capture(app, 'older-prepended')
+      await historyProfile('older-failure')
+      await top()
+      await advance(browser, '500ms')
+      await browser.$('[data-slot="history-edge"]').$('button=Retry').waitForDisplayed()
+      assert.equal((await browser.$$('[data-turn-status]')).length, 4)
+      await capture(app, 'older-retry')
+      await historyProfile('ready')
+      await browser.$('[data-slot="history-edge"]').$('button=Retry').click()
+      await advance(browser, '500ms')
+      assert.equal((await browser.$$('[data-turn-status]')).length, 5)
+      await historyProfile('provider-unavailable')
+      assert.equal((await browser.$$('[data-turn-status]')).length, 5)
+      assert.equal(await browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
+      await capture(app, 'history-without-provider')
+      await historyProfile('read-only')
+      await capture(app, 'saved-session-read-only')
+      await historyProfile('ready')
+      await app.newSession()
+      await advance(browser, '500ms')
+      await app.send('Continue safely after a restart')
+      const active = (await app.identity()).session
+      const turn = (await app.identity()).turn
+      await browser.$('textarea[aria-label="Message"]').setValue('Queued work survives restart')
+      await browser.$('button[aria-label="Queue"]').click()
+      await advance(browser, '500ms')
+      await lifecycle('Reload renderer')
+      assert.equal((await app.identity()).session, active)
+      assert.equal((await app.identity()).turn, turn)
+      assert.equal((await browser.$$('[data-turn-status]')).length, 1)
+      assert.equal(await app.state(), 'working')
+      await capture(app, 'renderer-reconnected')
+      await advance(browser)
+      await browser.$('button=Run once').waitForDisplayed()
+      await browser.$('button=Run once').click()
+      await browser.$('[data-response-submitted="true"]').waitForExist()
+      await lifecycle('Restart app')
+      await app.terminal('interrupted')
+      assert.equal(await browser.$('button=Run once').isExisting(), false)
+      await browser.$('[data-slot="history-recovery"]').$('button=Continue').waitForDisplayed()
+      assert.match(await browser.$('[data-slot="queued-messages"]').getText(), /Queued work survives restart/)
+      assert.match(await browser.$('[data-slot="work-control"]').getText(), /Queue paused/)
+      assert.match(
+        await browser.$('[data-slot="request-receipt"]').getText(),
+        /The answer may not have reached the provider/
+      )
+      assert.match(await browser.$('[data-slot="request-receipt"]').getText(), /No longer answerable/)
+      await browser.$('[data-slot="history-recovery"]').scrollIntoView({ block: 'center' })
+      await capture(app, 'restart-interrupted')
+      await historyProfile('continuation-failure')
+      await browser.$('[data-slot="history-recovery"]').$('button=Continue').click()
+      assert.equal((await browser.$$('[data-turn-status]')).length, 1)
+      await browser.$('p=Could not continue the interrupted Turn. Try again.').waitForExist()
+      await capture(app, 'continuation-retry')
+      await historyProfile('ready')
+      await browser.$('[data-slot="history-recovery"]').$('button=Continue').click()
+      assert.equal((await browser.$$('[data-turn-status]')).length, 2)
+      await tools(browser, true)
+      await browser.$('input[aria-label="Simulate auto-continue setting"]').click()
+      await tools(browser, false)
+      await lifecycle('Restart app')
+      await browser.$('[data-slot="history-recovery"]').$('button=Continue now').waitForDisplayed()
+      assert.match(await browser.$('[data-slot="history-recovery"]').getText(), /Continuing in 10s/)
+      await capture(app, 'restart-countdown')
+      await historyProfile('provider-unavailable')
+      assert.equal(await browser.$('[data-slot="history-recovery"]').$('button=Continue now').isEnabled(), false)
+      await capture(app, 'blocked-countdown-cancellable')
+      await browser.$('[data-slot="history-recovery"]').$('button=Cancel').click()
+      for (let step = 0; step < 6; step++) await advance(browser)
+      assert.equal((await browser.$$('[data-turn-status]')).length, 2)
+      await capture(app, 'countdown-cancelled')
+      await historyProfile('ready')
+      await browser.$('[data-slot="history-recovery"]').$('button=Continue').click()
+      assert.equal((await browser.$$('[data-turn-status]')).length, 3)
+      await browser.$('button[aria-label="Stop the agent"]').click()
+      await advance(browser, '500ms')
+      await lifecycle('Restart app')
+      assert.equal(await browser.$('[data-slot="history-recovery"]').isExisting(), false)
+      for (let step = 0; step < 6; step++) await advance(browser)
+      assert.equal((await browser.$$('[data-turn-status]')).length, 3)
+      assert.equal(
+        await (await browser.$$('[data-turn-status]')).at(-1).getAttribute('data-turn-status'),
+        'interrupted'
+      )
+      await historyProfile('storage-failure')
+      await browser.$('[data-slot="storage-error"]').waitForExist()
+      await browser.$('[data-slot="storage-error"]').scrollIntoView()
+      assert.equal(await browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
+      await capture(app, 'storage-failure')
+      await historyProfile('runtime-loss')
+      await browser.$('[data-slot="runtime-recovery-error"]').waitForExist()
+      await browser.$('[data-slot="runtime-recovery-error"]').scrollIntoView()
+      await capture(app, 'runtime-cleanup-failure')
+      await historyProfile('ready')
+      assert.deepEqual(savedState(app), before)
+      assert.deepEqual(await app.records(), [])
+      app.result.assertions.push(
+        'Latest three Turns, top-edge loading/failure/retry and stable prepend anchor; readable unavailable-provider history; renderer reconnect versus app restart; interrupted Requests, paused queue, continuation retry/countdown/cancel, explicit Stop never restarts, storage/runtime failures; native store unchanged and zero provider traffic'
+      )
+      for (const state of ['loading', 'retry']) {
+        await browser.url(
+          new URL(
+            `/fixtures.html?file=components/session-view/history-edge&state=${state}&bare=1&motion=reduced`,
+            origin
+          ).href
+        )
+        await browser.$('[data-slot="history-edge"]').waitForExist()
+        await capture(app, `fixture-${state}`)
+      }
+      for (const state of ['manual', 'blockedCountdown']) {
+        await browser.url(
+          new URL(
+            `/fixtures.html?file=components/session-timeline/recovery-notice&state=${state}&bare=1&motion=reduced`,
+            origin
+          ).href
+        )
+        await browser.$('[data-slot="history-recovery"]').waitForExist()
+        await capture(app, `fixture-${state}`)
+      }
+    } catch (error) {
+      await app.capture('history-failure')
+      await writeFile(join(app.output, 'history-failure-dom.html'), await browser.getPageSource())
+      throw error
+    } finally {
+      await browser.url(origin)
+      await browser.$('[data-engine-ready="true"]').waitForExist()
+    }
+  })
+  return app.result
+}
+
 export async function runMockJourneys({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
-  const cases = { pilot: runMockPilot, conversation: runConversation, projects: runProjects, controls: runWorkControl }
+  const cases = {
+    pilot: runMockPilot,
+    conversation: runConversation,
+    projects: runProjects,
+    controls: runWorkControl,
+    history: runHistory
+  }
   assert.ok(!only || cases[only], `Unknown mock journey: ${only}`)
   const results = []
   for (const [name, execute] of Object.entries(cases)) {

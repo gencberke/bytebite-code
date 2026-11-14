@@ -5,10 +5,12 @@ import type { MockProfile, MockWorld, PilotStage } from './mock-world'
 /** Development controls sit outside product navigation and never perform host operations. */
 export function MockDevelopmentPanel({
   world,
-  reset
+  reset,
+  reload
 }: {
   world: MockWorld
   reset: (stage: PilotStage, profile: MockProfile) => void
+  reload(restart?: boolean): void
 }) {
   useEffect(() => {
     const advanceTime = (event: KeyboardEvent) => {
@@ -26,7 +28,7 @@ export function MockDevelopmentPanel({
   return (
     <aside aria-label="Mock development" className="fixed bottom-0.5 left-2 z-50 max-w-sm text-xs">
       {open ? (
-        <div className="mb-2 space-y-3 rounded-lg border bg-popover p-4 text-popover-foreground shadow-floating">
+        <div className="mb-2 max-h-[80vh] overflow-y-auto space-y-3 rounded-lg border bg-popover p-4 text-popover-foreground shadow-floating">
           <p className="font-medium">Mock world · run {world.runId}</p>
           <p className="text-muted-foreground">
             Simulated data. No files, provider or saved application data are opened.
@@ -49,6 +51,57 @@ export function MockDevelopmentPanel({
             {world.conversation ? <option value="finalizing">Finalizing changes</option> : null}
             <option value="settled">Settled</option>
           </select>
+          {world.history ? (
+            <>
+              <label className="flex flex-col gap-1">
+                History scenario
+                <select
+                  aria-label="History scenario"
+                  className="w-full rounded-md border bg-input px-2 py-1"
+                  defaultValue="ready"
+                  onChange={(event) => {
+                    const profile = event.target.value
+                    world.history!.setProfile(
+                      profile === 'older-failure' || profile === 'continuation-failure' ? profile : 'ready'
+                    )
+                    world.setRecoveryProfile(
+                      profile === 'storage-failure' ||
+                        profile === 'runtime-loss' ||
+                        profile === 'read-only' ||
+                        profile === 'provider-unavailable'
+                        ? profile
+                        : 'ready'
+                    )
+                  }}
+                >
+                  <option value="ready">Ready history</option>
+                  <option value="older-failure">Older read fails</option>
+                  <option value="continuation-failure">Continuation fails</option>
+                  <option value="provider-unavailable">Provider unavailable; history readable</option>
+                  <option value="read-only">Saved Session cannot continue</option>
+                  <option value="storage-failure">History storage unavailable</option>
+                  <option value="runtime-loss">Earlier runtime cleanup fails</option>
+                </select>
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  aria-label="Simulate auto-continue setting"
+                  defaultChecked={world.history.read().autoContinue}
+                  onChange={(event) => world.history!.setAutoContinue(event.target.checked)}
+                />
+                Auto-continue setting (mock scenario)
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <Button size="xs" variant="outline" onClick={() => reload()}>
+                  Reload renderer
+                </Button>
+                <Button size="xs" variant="outline" onClick={() => reload(true)}>
+                  Restart app
+                </Button>
+              </div>
+            </>
+          ) : null}
           {world.workControl ? (
             <label className="flex flex-col gap-1">
               Work controls scenario

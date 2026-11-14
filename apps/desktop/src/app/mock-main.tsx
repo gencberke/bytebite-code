@@ -13,17 +13,37 @@ import { MockDevelopmentPanel } from '@/mock/development-panel'
 const root = createRoot(document.getElementById('root')!)
 let runId = 0
 let current: { controller: SessionController; world: MockWorld } | undefined
+let rendererId = 0
+function mount(world: MockWorld, selected?: string) {
+  const controller = new SessionController(createMockSessionSource(world), {
+    chooseWorkspace: async () => `/mock/projects/project-${world.id()}`,
+    quit: async () => reset('launch', world.profile)
+  })
+  current = { controller, world }
+  if (selected) void controller.select(selected)
+  const render = ++rendererId
+  const reload = (restart = false) => {
+    const selected = controller.read().selected
+    controller.close()
+    if (restart) world.simulateRestart()
+    mount(world, selected)
+  }
+  root.render(
+    <StrictMode>
+      <TooltipProvider>
+        <PresentationClock.Provider value={world.clock}>
+          <SessionScreen key={render} controller={controller} />
+          <MockDevelopmentPanel key={`tools-${render}`} world={world} reset={reset} reload={reload} />
+        </PresentationClock.Provider>
+      </TooltipProvider>
+    </StrictMode>
+  )
+}
 function reset(stage: PilotStage, profile: MockProfile) {
   current?.controller.close()
   current?.world.close()
   const world = new MockWorld(++runId, profile, scenario)
   const selected = world.seed(stage)
-  const controller = new SessionController(createMockSessionSource(world), {
-    chooseWorkspace: async () => `/mock/projects/project-${world.id()}`,
-    quit: async () => reset('launch', profile)
-  })
-  current = { controller, world }
-  if (selected) void controller.select(selected)
   const url = new URL(location.href)
   url.searchParams.set('scenario', scenario)
   url.searchParams.set('stage', stage)
@@ -32,16 +52,7 @@ function reset(stage: PilotStage, profile: MockProfile) {
   document.documentElement.classList.toggle('dark', url.searchParams.get('theme') === 'dark')
   document.documentElement.dataset.motion = url.searchParams.get('motion') ?? 'system'
   if (url.searchParams.get('autoplay') !== '0') world.clock.play()
-  root.render(
-    <StrictMode>
-      <TooltipProvider>
-        <PresentationClock.Provider value={world.clock}>
-          <SessionScreen key={world.runId} controller={controller} />
-          <MockDevelopmentPanel key={`tools-${world.runId}`} world={world} reset={reset} />
-        </PresentationClock.Provider>
-      </TooltipProvider>
-    </StrictMode>
-  )
+  mount(world, selected)
 }
 const parameters = new URLSearchParams(location.search)
 const scenario = parameters.get('scenario') === 'pilot' ? 'pilot' : 'm1'

@@ -176,6 +176,16 @@ export class MockConversation implements ConversationSource {
       if (this.context.working(sessionId, turnId)) this.context.settle(sessionId, turnId, false)
     })
   }
+  expire(turnId: string) {
+    this.state = {
+      ...this.state,
+      questions: this.state.questions.map((q) =>
+        q.turnId === turnId && q.status === 'pending'
+          ? { ...q, status: 'expired', uncertain: q.uncertain || q.submitting, submitting: false }
+          : q
+      )
+    }
+  }
   interrupt(turnId: string) {
     this.state = {
       ...this.state,

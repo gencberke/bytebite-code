@@ -54,3 +54,11 @@ In real mode only supported capabilities enter parity; unsupported controls are 
 ## R1 shared-source calibration
 
 [Mock/real calibration](mock-first-calibration.md) records the 2026-11-14 pilot captures and their limits. The journey board owns current progress; this is not owner acceptance of the older fixtures.
+
+
+## J06 mock history and recovery
+
+The pending D-38 top-edge cue is now walkable in mock mode; [J06 comparison](mock-first-calibration.md#j06-breadth-comparison)
+records captures and independent review. This supersedes the earlier “no paging
+source/native behavior” statement only for the simulated entry. Real bounded
+paging remains unconnected and the replacement design remains pending owner review.

@@ -9,6 +9,7 @@ import { sessionOptionsFixedReason } from '@/components/composer/composer-view'
 import { ModelOptionsPicker } from '@/components/composer/model-options-picker'
 import { RuntimeModePicker } from '@/components/composer/runtime-mode-picker'
 import { InteractionModeToggle } from '@/components/composer/interaction-mode-toggle'
+import { RecoveryNotice } from '@/components/session-timeline/recovery-notice'
 import { WorkControlDock } from '@/components/composer/work-control-dock'
 import type { WorkModes } from '@/app-source/work-control-source'
 import { ContextUsageRing } from '@/components/composer/context-usage-ring'
@@ -87,6 +88,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const draft = state.drafts[selected ?? ''] ?? ''
   const session = detail?.session
   const turn = session?.turns.at(-1)
+  const history = selected ? state.history?.sessions[selected] : undefined
   const conversation = state.conversation
   const questions = conversation?.questions.filter((request) => request.sessionId === selected) ?? []
   const activeProgress = turn ? conversation?.progress[turn.id] : undefined
@@ -393,6 +395,16 @@ export function SessionScreen({ controller }: { controller: SessionController })
           />
         ) : (
           <SessionView
+            key={history ? selected : undefined}
+            history={
+              history && selected
+                ? {
+                    ...history,
+                    hasOlder: !!session?.turns.some((turn) => turn.position < history.firstVisiblePosition),
+                    onLoad: () => controller.source.history!.loadOlder(selected)
+                  }
+                : undefined
+            }
             timeline={
               <>
                 {notices}
@@ -402,105 +414,130 @@ export function SessionScreen({ controller }: { controller: SessionController })
                     titleState={state.workspaces.titles[session.id]}
                   />
                 ) : null}
-                {session?.turns.map((turn) => {
-                  const active = turn.status === 'working' || turn.status === 'stopping'
-                  const items = session.items.filter((item) => item.turnId === turn.id)
-                  const parts = partitionTurnItems(items, active)
-                  const requests = session.requests.filter((request) => request.turnId === turn.id)
-                  const pending = requests.filter((request) => request.status === 'pending')
-                  const turnQuestions = questions.filter((request) => request.turnId === turn.id)
-                  const pendingQuestions = turnQuestions.filter((request) => request.status === 'pending')
-                  const progress = conversation?.progress[turn.id]
-                  return (
-                    <div
-                      key={turn.id}
-                      data-session-id={session.id}
-                      data-turn-id={turn.id}
-                      data-turn-status={turn.status}
-                    >
-                      <SessionTurn
-                        user={items
-                          .filter((item) => item.kind === 'userMessage')
-                          .map((item) => (
-                            <div key={item.id} data-item-id={item.id}>
-                              <UserMessage message={userMessage(item)} />
-                            </div>
-                          ))}
-                        bar={turnBar(turn, now, modelLabel)}
-                        work={
-                          <>
-                            <SessionTurnWork groups={parts.work} source={controller.connection.items} active={active} />
-                            {pending.map((request) => (
-                              <AwaitingRequestRow key={request.id} kind="approval" title={awaitingTitle(request)} />
+                {session?.turns
+                  .filter((turn) => turn.position >= (history?.firstVisiblePosition ?? 0))
+                  .map((turn) => {
+                    const active = turn.status === 'working' || turn.status === 'stopping'
+                    const items = session.items.filter((item) => item.turnId === turn.id)
+                    const parts = partitionTurnItems(items, active)
+                    const requests = session.requests.filter((request) => request.turnId === turn.id)
+                    const pending = requests.filter((request) => request.status === 'pending')
+                    const turnQuestions = questions.filter((request) => request.turnId === turn.id)
+                    const pendingQuestions = turnQuestions.filter((request) => request.status === 'pending')
+                    const progress = conversation?.progress[turn.id]
+                    return (
+                      <div
+                        key={turn.id}
+                        data-session-id={session.id}
+                        data-turn-id={turn.id}
+                        data-turn-status={turn.status}
+                      >
+                        <SessionTurn
+                          user={items
+                            .filter((item) => item.kind === 'userMessage')
+                            .map((item) => (
+                              <div key={item.id} data-item-id={item.id}>
+                                <UserMessage message={userMessage(item)} />
+                              </div>
                             ))}
-                            {pendingQuestions.map((request) => (
-                              <AwaitingRequestRow
-                                key={request.id}
-                                kind="question"
-                                title={request.questions[0]?.prompt ?? 'Question from the agent'}
+                          bar={turnBar(turn, now, modelLabel)}
+                          work={
+                            <>
+                              <SessionTurnWork
+                                groups={parts.work}
+                                source={controller.connection.items}
+                                active={active}
                               />
-                            ))}
-                            {active && !pending.length && !pendingQuestions.length ? (
-                              <TurnActivityLine
-                                label={
-                                  turn.status === 'stopping'
-                                    ? 'Stopping…'
-                                    : progress?.phase === 'finalizing'
-                                      ? 'Finalizing changes…'
-                                      : 'Working…'
-                                }
-                              />
-                            ) : null}
-                          </>
-                        }
-                        kept={
-                          <>
-                            {progress ? <ConversationArtifacts {...conversationArtifacts(progress, active)} /> : null}
-                            {parts.kept.map((id) => (
-                              <SessionItem key={id} id={id} source={controller.connection.items} active={active} />
-                            ))}
-                            {requests
-                              .filter((request) => request.status !== 'pending')
-                              .map((request) => (
-                                <div key={request.id} data-request-id={request.id}>
-                                  <RequestReceipt receipt={requestReceipt(request)} />
-                                </div>
+                              {pending.map((request) => (
+                                <AwaitingRequestRow key={request.id} kind="approval" title={awaitingTitle(request)} />
                               ))}
-                            {turnQuestions
-                              .filter((request) => request.status !== 'pending')
-                              .map((request) => (
-                                <div key={request.id} data-question-receipt={request.id}>
-                                  <RequestReceipt receipt={questionReceipt(request)} />
-                                </div>
+                              {pendingQuestions.map((request) => (
+                                <AwaitingRequestRow
+                                  key={request.id}
+                                  kind="question"
+                                  title={request.questions[0]?.prompt ?? 'Question from the agent'}
+                                />
                               ))}
-                            {active ? null : (
-                              <TurnOutcomeNotice
-                                status={
-                                  turn.status === 'working' || turn.status === 'stopping' ? 'completed' : turn.status
-                                }
-                                error={turn.error ?? undefined}
-                                unsavedContent={items.some(
-                                  (item) =>
-                                    !item.completed && (item.kind === 'assistantMessage' || item.kind === 'reasoning')
-                                )}
+                              {active && !pending.length && !pendingQuestions.length ? (
+                                <TurnActivityLine
+                                  label={
+                                    turn.status === 'stopping'
+                                      ? 'Stopping…'
+                                      : progress?.phase === 'finalizing'
+                                        ? 'Finalizing changes…'
+                                        : 'Working…'
+                                  }
+                                />
+                              ) : null}
+                            </>
+                          }
+                          kept={
+                            <>
+                              {progress ? <ConversationArtifacts {...conversationArtifacts(progress, active)} /> : null}
+                              {parts.kept.map((id) => (
+                                <SessionItem key={id} id={id} source={controller.connection.items} active={active} />
+                              ))}
+                              {requests
+                                .filter((request) => request.status !== 'pending')
+                                .map((request) => (
+                                  <div key={request.id} data-request-id={request.id}>
+                                    <RequestReceipt receipt={requestReceipt(request)} />
+                                  </div>
+                                ))}
+                              {turnQuestions
+                                .filter((request) => request.status !== 'pending')
+                                .map((request) => (
+                                  <div key={request.id} data-question-receipt={request.id}>
+                                    <RequestReceipt receipt={questionReceipt(request)} />
+                                  </div>
+                                ))}
+                              {history?.recovery?.turnId === turn.id ? (
+                                <RecoveryNotice
+                                  view={{
+                                    ...history.recovery,
+                                    canContinue: history.recovery.canContinue && !block,
+                                    reason: block && block.kind === 'engine' ? block.reason : history.recovery.reason
+                                  }}
+                                  onContinue={() =>
+                                    void controller.workAction(() =>
+                                      controller.source.history!.continue(session.id, controller.commandId())
+                                    )
+                                  }
+                                  onCancel={() =>
+                                    void controller.workAction(() =>
+                                      controller.source.history!.cancelContinuation(session.id, controller.commandId())
+                                    )
+                                  }
+                                />
+                              ) : null}
+                              {active ? null : (
+                                <TurnOutcomeNotice
+                                  status={
+                                    turn.status === 'working' || turn.status === 'stopping' ? 'completed' : turn.status
+                                  }
+                                  error={turn.error ?? undefined}
+                                  unsavedContent={items.some(
+                                    (item) =>
+                                      !item.completed && (item.kind === 'assistantMessage' || item.kind === 'reasoning')
+                                  )}
+                                />
+                              )}
+                            </>
+                          }
+                          answer={
+                            parts.answer ? (
+                              <SessionItem
+                                id={parts.answer}
+                                source={controller.connection.items}
+                                active={active}
+                                showControls
                               />
-                            )}
-                          </>
-                        }
-                        answer={
-                          parts.answer ? (
-                            <SessionItem
-                              id={parts.answer}
-                              source={controller.connection.items}
-                              active={active}
-                              showControls
-                            />
-                          ) : undefined
-                        }
-                      />
-                    </div>
-                  )
-                })}
+                            ) : undefined
+                          }
+                        />
+                      </div>
+                    )
+                  })}
                 {error ? <ActionErrorNotice error={error} /> : null}
               </>
             }

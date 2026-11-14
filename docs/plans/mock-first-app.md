@@ -498,7 +498,7 @@ this plan are replaced by links.
 
 ## Implementation review
 
-- **State:** R1, J03/J05, J02 and J04 code/design review complete; no open product findings.
+- **State:** R1, J03/J05, J02, J04 and J06 code/design review complete; no open product findings.
   J02 native inputs are scripted; physical pointer/select remains unverified.
   The board owns current checks; the R1 record below is historical.
 - **Code review:** Sol xhigh found R1-CR1 (follow-up option inheritance) and
@@ -516,13 +516,14 @@ this plan are replaced by links.
 
 ## Next step
 
-R0 complete at `bc31d07`; R1 at `141b480`; J03/J05 at `2d280fe`; J02 at `f98129f`.
-J04 breadth closes in `ui: Make ongoing work controls walkable`; R2 is 4/10.
-Advance J06 next, then J01, J08, J10, J07, J09. Completion owner: coordinating
-Codex session. The [board](../journeys.md) owns build/check/capture evidence and
-owner review. Twenty-seven app checks, final native J04 walk and affected real
-T1 pass; current/next choices and pending dock remain provisional under PC-05.
-Existing fixtures are unchanged; narrow/physical-input/motion gaps remain explicit.
+R0 complete at `bc31d07`; R1 at `141b480`; J03/J05 at `2d280fe`; J02 at `f98129f`;
+J04 at `d4cfa61`. J06 breadth closes in `ui: Make history and recovery walkable`;
+R2 is 5/10. Advance J01 next, then J08, J10, J07, J09. Completion owner:
+coordinating Codex session. The [board](../journeys.md) owns checks/captures and
+owner review. Final native J06 and affected real T1 pass; pending history/recovery
+composites preserve existing fixtures. Automatic continuation follows the agreed
+10 seconds, off by default. Mock reload/restart are explicit simulations; real
+paging/recovery contracts remain draft. Narrow/physical-input/motion gaps remain.
 
 E1/E2/E3/E5/E6 are held in isolated assembled checkouts. E3 passive probe cwd and
 descendant cleanup fixes pass worker combined checks and independent closure (11 scripted checks);
