@@ -10,7 +10,6 @@ Every session updates its track's row and adds a handoff entry before it ends. K
 | --- | --- | --- | --- | --- |
 | Engine | `crates/`, `apps/desktop/src-tauri/`, `docs/specs/` for engine domains, `docs/architecture.md` | First Codex and R1–R4 accepted, including concurrent discovery and generated-process staging. | Implement the agreed durable-history subset under `durable-history-brief.md`, then return for coordination review. | No new product decision; disposable test staging passed without OS permission changes. |
 | UI | `apps/desktop/src/` except generated contract types, `docs/design/`, `docs/reference/orca-screens.md` | Update hunks preserve literal lines/counts/numbers; native setup retry and Request receipt flows passed. Extra Codex Computer Use repeat is unverified due to capture failure. | Restore-history and storage-error presentation only within the assigned vertical slice; broader U2 stays separate. | Sphyrna's own `/` commands; Keep computer awake needs a capability outside the inventory (`reference/orca-screens.md`, answer 15). |
-| Frontend research | `docs/reference/vercel-frontend-findings.md` | Vercel design, UX, component, SDK and tooling assessment documented; recommendations only. | Owner selects whether to adopt guidance or authorize a bounded trial. | No installation or architecture change approved by the report. |
 
 Shared docs, edited by one session at a time: `AGENTS.md`, `docs/roadmap.md`, `docs/decisions.md`, `docs/glossary.md`, `docs/product.md`, `docs/status.md`, `docs/working-agreement.md`, `docs/testing.md`, `docs/walking-skeleton-brief.md`, `docs/first-codex-brief.md`, `docs/durable-history-brief.md`, `docs/workflows/`, `docs/reference/t3code-inventory.md`.
 
@@ -28,10 +27,6 @@ Shared docs, edited by one session at a time: `AGENTS.md`, `docs/roadmap.md`, `d
 ## Handoffs
 
 Newest first. Remove entries older than the last ten.
-
-- **2026-11-14, frontend research (Vercel assessment).**
-  - Saved the requested report in [reference/vercel-frontend-findings.md](reference/vercel-frontend-findings.md), including sources, project fit and proposed evaluation order.
-  - Documentation only; no dependency installation, application changes or runtime validation. Existing implementation ownership and scope remain unchanged.
 
 - **2026-11-12, coordination (durable-history assignment).**
   - Published the owner-approved completed-message and SQLite choices as D-24/D-25, precise recovery/transaction spec and H1–H6 acceptance. The same implementation chat receives connected ownership; no new chat or agent.
