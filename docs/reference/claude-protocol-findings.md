@@ -35,6 +35,14 @@ installed or signed in.
   stable, versioned standalone specification for every raw approval/control frame.
   A direct Rust control implementation needs versioned evidence and compatibility
   tests; passing `--output-format stream-json` alone is not interactive parity.
+- **Read:** Anthropic's Python SDK at commit
+  [`32e96114c1a5fea0fa794ce48ff04f96553d871f`](https://github.com/anthropics/claude-agent-sdk-python/tree/32e96114c1a5fea0fa794ce48ff04f96553d871f),
+  resolved and inspected 2026-11-14, contains concrete control envelopes in
+  [`_internal/query.py`](https://github.com/anthropics/claude-agent-sdk-python/blob/32e96114c1a5fea0fa794ce48ff04f96553d871f/src/claude_agent_sdk/_internal/query.py)
+  and examples in
+  [`tests/test_tool_callbacks.py`](https://github.com/anthropics/claude-agent-sdk-python/blob/32e96114c1a5fea0fa794ce48ff04f96553d871f/tests/test_tool_callbacks.py).
+  This is pinned SDK implementation evidence, not a promise that installed CLI
+  2.1.311 accepts every current SDK frame.
 - **Read:** T3 `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`
   imports `@anthropic-ai/claude-agent-sdk`, spawns the executable for the SDK,
   requests partial messages, handles tool callbacks, controls, resume, fork and
@@ -100,6 +108,31 @@ installed or signed in.
   removal of reparented or new-session descendants, nor Sphyrna's macOS
   coalition cleanup. The one result proves neither authentication-check semantics
   nor compatibility beyond the command and installed version recorded above.
+
+## Read control-wire shapes
+
+- **Read:** In the pinned Python SDK `src/claude_agent_sdk/_internal/query.py`,
+  streaming mode sends a newline-terminated `control_request` with an outer
+  `request_id` and nested `request.subtype`, including `initialize` and
+  `interrupt`. It correlates `control_response.response.request_id`; a success
+  has `response.subtype: success` and a nested `response` payload, while an
+  error has `response.subtype: error` and an error. The SDK's
+  `src/claude_agent_sdk/_internal/transport/subprocess_cli.py` sends
+  `--input-format stream-json` and keeps stdin/stdout piped.
+- **Read:** That SDK's test requests and handler represent a native tool prompt
+  as `control_request` with `request.subtype: can_use_tool`, `tool_name`,
+  `input`, `permission_suggestions` and optionally `tool_use_id`. The host's
+  success payload carries `behavior: allow` plus `updatedInput` (the SDK uses
+  original input if none was supplied), or `behavior: deny` plus `message`;
+  optional `updatedPermissions` can change rules. A
+  `control_cancel_request` identifies the withdrawn `request_id`; the SDK
+  cancels the handler and sends no late answer. `request_id` and `tool_use_id`
+  are different identifiers and must not be conflated.
+- **Inferred:** These shapes are suitable starting fixtures for the proposed
+  external peer, not observations of approval or interrupt traffic from CLI
+  2.1.311. Verify callback activation, exact framing, terminal/receipt ordering
+  and cancellation with controlled installed-version evidence before calling
+  the adapter compatible.
 
 ## Operation comparison and semantics
 

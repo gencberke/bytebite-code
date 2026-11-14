@@ -1,9 +1,10 @@
 # J01 — Launch and providers findings
 
-Breadth ready for the M1 mock; depth remains provisional pending the Claude protocol
-investigation. Research date: 2026-11-14. **Read** means source inspection, **observed**
+Breadth ready for the M1 mock; depth is research evidence, not an agreed provider
+spec. Research date: 2026-11-14. **Read** means source inspection, **observed**
 means this investigation ran the behavior, and **inferred** means a recommendation or
-conclusion from the cited evidence. No provider was run for this dossier.
+conclusion from the cited evidence. No J01-specific provider check ran; the
+separate Claude protocol probe is recorded below.
 
 Sources: Sphyrna at `0b2c1e79371260b101d9bf5bf71d806b987c17e9`;
 T3 Code `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`;
@@ -55,8 +56,9 @@ matched their pins. Paths for references are relative to their checkout.
   observation there is historical, not a fresh check.
 - **Read:** T3's Claude integration uses the official TypeScript Agent SDK
   (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`); its catalog
-  uses the manifest above. **Inferred:** Claude passive auth and automatic
-  catalog discovery remain unknown until the protocol dossier establishes them.
+  uses the manifest above and merges SDK-reported models. **Inferred:** Claude
+  passive auth and automatic catalog discovery remain unverified; see the
+  [Claude protocol findings](claude-protocol-findings.md).
 - **Read:** T3 `docs/internals/providers.md` warns that opening a provider
   session may run hooks/MCP or start login; a catalog probe cannot be assumed
   passive simply because no message is sent.
@@ -98,7 +100,24 @@ matched their pins. Paths for references are relative to their checkout.
 - **Read:** [session continuation](../specs/session-continuation.md) makes a
   Codex untested-version acknowledgement specific to the application run; absent
   authentication, missing workspace and unavailable provider are distinct.
-- **Inferred:** Failed checks and failed catalog refresh must not destroy a saved
-  Session or invent a usable provider. Exact Claude auth check, version policy,
-  model discovery, process environment and instance isolation are open pending
-  the separate Claude findings; no live behavior has been verified here.
+- **Observed:** The separately recorded [Claude protocol probe](claude-protocol-findings.md)
+  used installed CLI `2.1.311` and requested `claude-haiku-5-5` / `medium`;
+  init reported that model, no tools/MCP and permission mode `auto`. One result
+  succeeded, but effective effort was not retained and neither `auth status`
+  nor model-list discovery was tested. A successful Turn is not a passive check.
+- **Read:** T3 `apps/server/src/provider/ClaudeProvider.ts` first runs
+  `--version`, then optionally starts an SDK query that yields no prompt to get
+  account and model information. Failed/absent initialization leaves auth
+  unknown, while `ClaudeModelCatalog.ts` combines discovered models and manifest
+  metadata. T3 `docs/internals/providers.md` warns startup can run hooks or MCP;
+  a no-prompt SDK query is therefore not established as P4-safe.
+- **Read:** `claude auth status --help` for installed `2.1.311` advertises JSON
+  and text status output. It was not run, so its side effects, behavior for
+  expired credentials/custom endpoints and scope of instance isolation are
+  unknown. T3 `docs/user/providers-claude.md` says per-instance
+  `CLAUDE_CONFIG_DIR` affects conversation state; this is reference guidance,
+  not tested isolation in Sphyrna.
+- **Inferred:** Failed checks and refresh must not destroy a saved Session or
+  turn stale catalog metadata into proof of a usable provider. Specify command,
+  environment/instance isolation, timeouts, generation fencing and explicit
+  unknown state; verify checks do not start hooks/MCP/login before real use.

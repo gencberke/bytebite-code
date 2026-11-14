@@ -529,8 +529,8 @@ this plan are replaced by links.
 R0 complete at `bc31d07`; R1 at `141b480`; J03/J05 at `2d280fe`; J02 at `f98129f`;
 J04 at `d4cfa61`; J06 at `283c5d0`; J01 at `5f63748`; J08 at `3c35c53`; J10 at
 `86e2567`; J07 at `6101f2b`; J09 at `adc250b`. R2 is complete: the assembled mock
-suite passed on `adc250b`. Integrate depth research for R3, then the engine
-foundations for R4. Completion
+suite passed on `adc250b` (recorded at `1d5fbc7`). R3 depth research is integrated.
+Next integrate the engine foundations and verify the assembled root for R4. Completion
 owner: coordinating Codex session. The [board](../journeys.md) owns evidence,
 failed attempts and review. J09-R1–R4 are fixed with focused/native and independent
 review evidence. New Revert/narrow composer designs remain pending; existing

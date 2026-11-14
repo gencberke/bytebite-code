@@ -1,7 +1,7 @@
 # J08 — Git and changes findings
 
-Breadth ready for the M1 mock; depth is provisional until the detailed checkpoint
-trace is complete. Research date: 2026-11-14. **Read** means inspected,
+Breadth ready for the M1 mock; depth is source research, not an agreed checkpoint
+spec. Research date: 2026-11-14. **Read** means inspected,
 **observed** means run during this investigation, **inferred** means a conclusion
 or recommendation. No Git or provider behavior was run for this dossier.
 
@@ -23,7 +23,7 @@ that document differ, the concrete implementation is recorded separately.
   where Git is available, per-Turn and aggregate workspace diffs, explicit
   capture failure and continued Session use without Git. Initialize Git starts
   tracking from that point; it does not reconstruct pre-Git checkpoints.
-  C2's line comments are not listed as a J08 breadth requirement.
+  C2's line comments are M3, outside this journey ([roadmap](../roadmap.md)).
 
 ## Breadth: states, transitions and presentation
 
@@ -96,3 +96,27 @@ that document differ, the concrete implementation is recorded separately.
   than claim no changes or strand the Turn indefinitely; retry semantics and
   durable evidence require a Sphyrna spec. Initializing Git may fail or be
   cancelled without retroactively asserting historical checkpoints.
+- **Read:** At the pinned T3 commit,
+  `apps/server/src/orchestration-v2/CheckpointService.ts` returns a `missing`
+  checkpoint for a non-checkpointable workspace or an unsupported operation,
+  and `error` when capture fails. `CheckpointCaptureService.ts` records that
+  result with the Turn and completes a normally finished Turn; a stopped Turn
+  remains stopped. Its replay guard recognizes an already-settled capture, and
+  a rollback in the same workspace lane can make a later capture retry obsolete.
+  `RunFinalizationService.ts` logs a workspace display-refresh failure after
+  durable capture rather than retrying it ahead of the next Turn.
+- **Read:** T3 `apps/server/src/vcs/GitVcsDriver.ts` captures with a separate
+  `GIT_INDEX_FILE`, Git staging, `write-tree`, `commit-tree` and a hidden ref,
+  without advancing the user's branch. Normal untracked files are included by
+  `git add -A` subject to ignore rules; sparse/index details and uncommitted
+  nested repositories have special handling. `CheckpointDiffQuery.ts` reads
+  ready end checkpoints for completed Turns, can compare against the previous
+  scope checkpoint even if it was a stopped Turn, and bounds patch bytes with a
+  truncation marker. Its authored-path filter excludes paths it classifies as
+  Git imports to limit pull/rebase noise; this is T3's attribution policy, not
+  an agreed Sphyrna rule.
+- **Inferred:** Test pre-existing tracked and untracked changes, ignored files,
+  binary/oversized patches, external concurrent edits, missing baseline, capture
+  failure, reload during finalization and the first post-Initialize-Git Turn.
+  The result should identify unavailable or partial data rather than treating a
+  missing checkpoint as an empty diff. No such Git test ran in this dossier.

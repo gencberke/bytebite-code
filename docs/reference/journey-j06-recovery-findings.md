@@ -1,7 +1,7 @@
 # J06 — History and recovery findings
 
-Breadth ready for the M1 mock; depth is provisional until the remaining recovery
-source trace is complete. Research date: 2026-11-14. **Read** means inspected,
+Breadth ready for the M1 mock; depth records source research, not an agreed
+new recovery spec. Research date: 2026-11-14. **Read** means inspected,
 **observed** means run in this investigation, **inferred** means a conclusion or
 recommendation. No runtime or provider was run for this dossier.
 
@@ -39,8 +39,8 @@ that document differ, the concrete implementation is recorded separately.
   review, not an approved fixture.
 - **Inferred:** Mock flow: open a saved Session with no provider running; inspect
   latest history; scroll to the top, see loading, then an older Turn appears while
-  the same content stays under the reader. Reload preserves the selected saved
-  Session. Simulate an app restart during work: show an interruption, not a
+  the same content stays under the reader. Renderer reload preserves the selected
+  saved Session. Simulate an app restart during work: show an interruption, not a
   completed answer; an eligible automatic continuation exposes Continue now and
   Cancel during the countdown, then work resumes only if not cancelled.
 - **Read:** Orca presentation references are documented in
@@ -56,8 +56,10 @@ that document differ, the concrete implementation is recorded separately.
   and verified policy; history remains readable with no provider, and a Session
   with no confirmed reference is read-only. Missing provider history fails a
   follow-up without making a replacement conversation.
-- **Inferred:** Claude native resume and interrupted-work eligibility are unknown
-  until the separate protocol findings; mock capabilities cannot establish them.
+- **Read:** Anthropic documents resume by session ID; see
+  [Claude protocol findings](claude-protocol-findings.md). **Inferred:** missing
+  history behavior, effective policy verification and interrupted-work eligibility
+  remain untested for the installed Claude CLI; mock capabilities cannot establish them.
 
 ## Sphyrna today
 
@@ -101,3 +103,28 @@ that document differ, the concrete implementation is recorded separately.
   restart/process loss, missing native history and unanswerable Requests are
   separate causes. Exact persistence-failure and automatic-continuation policy
   remains to be specified and provider-tested.
+- **Read:** In T3 `apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService.ts`,
+  startup retires process-bound effects and expires lost live Requests, while
+  eligible persisted questions with valid text become answerable by a later
+  message, not by the lost callback. A waiting checkpoint effect can remain
+  replayable; this is not replay of a provider action. These are T3 implementation
+  details, not permission to replay Sphyrna's dead-process effects.
+- **Read:** T3 `RestartContinuation.ts` selects the latest eligible running or
+  waiting work, requires a strong native reference for the same provider instance,
+  excludes blocking Requests and intentionally stopped work, checks for a newer
+  Turn, and caps a rapid restart chain at three within five minutes. Its
+  continuation prompt tells the agent to check uncertain state-changing effects
+  before repeating them. **Inferred:** a fresh continuation is still new work,
+  not proof an interrupted action did or did not take effect; Sphyrna needs its
+  own precise eligibility and countdown spec.
+- **Read:** Sphyrna `crates/sphyrna-engine/src/lib.rs` recovery marks active
+  Turns interrupted, expires their Requests, clears unfinished Item text/output
+  and marks unfinished work unconfirmed. [Durable history](../specs/durable-history.md)
+  retains completed content and last committed history; a write failure withholds
+  the failed transition, refuses new work/answers and cleans up runtimes best
+  effort. Renderer reload while the engine lives is different: live partial text
+  remains available ([session lifecycle](../specs/session-lifecycle.md)).
+- **Inferred:** Required integration evidence should crash/relaunch at pending
+  approval, unconfirmed operation and partial text boundaries, retry older-page
+  failure without a reading jump, and verify one countdown/cancellation across
+  navigation. These are unrun scenarios, not new product acceptance claims.

@@ -4,7 +4,7 @@ Updated: 2026-11-14. Completion owner: coordinating Codex session. The
 [active plan](plans/mock-first-app.md) owns scope/assignment; the
 [journey workflow](workflows/journey.md) owns method and evidence classes.
 
-Current boundary: **R2 complete: all ten breadth journeys passed together on `adc250b`**.
+Current boundary: **R3 complete: all ten depth dossiers integrated; R2 recorded at `1d5fbc7`**.
 The walkable mock is ready for owner review; work continues toward R6. R7 requires owner
 acceptance and packaging authority. A stage below is filled only from observed
 evidence; historical real deliveries do not establish today's assembled pass.
@@ -33,22 +33,22 @@ or starts a provider.
 ## Journey stages
 
 “Pending owner” is an acceptance gap, not an implementation blocker under the
-run assignment. “Not started” means no evidence is claimed. The breadth dossiers below were inspected and integrated at this boundary; their
-depth sections remain preliminary and identify missing provider/implementation
-evidence before real integration.
+run assignment. “Not started” means no evidence is claimed. The breadth and depth dossiers below were inspected and integrated. Source traces
+identify missing provider and integration evidence; research readiness does not
+make an unobserved provider capability available.
 
 | Journey                            | Research breadth                                        | Research depth             | Mock walkable                                         | Mock accepted | Mock complete | Real connected                                            | Real verified                  | Owner accepted |
 | ---------------------------------- | ------------------------------------------------------- | -------------------------- | ----------------------------------------------------- | ------------- | ------------- | --------------------------------------------------------- | ------------------------------ | -------------- |
-| J01 — Launch and providers         | [Ready](reference/journey-j01-providers-findings.md)    | Preliminary; gaps recorded | [Breadth walk passed](#r2-launch-and-providers)       | Pending owner | Not started   | Codex manual setup only (historical)                      | Partial baseline; see evidence | Pending owner  |
-| J02 — Projects and Sessions        | [Ready](reference/journey-j02-projects-findings.md)     | Preliminary; gaps recorded | [Breadth walk passed](#r2-projects-and-sessions)      | Pending owner | Not started   | Projects and same-root promotion (historical)             | Partial baseline; see evidence | Pending owner  |
-| J03 — Conversation and work        | [Ready](reference/journey-j03-conversation-findings.md) | Preliminary; gaps recorded | [Breadth walk passed](#r2-conversation-and-questions) | Pending owner | Not started   | Messages, tools and outcomes                              | Partial baseline; see evidence | Pending owner  |
-| J04 — Control ongoing work         | [Ready](reference/journey-j04-work-control-findings.md) | Preliminary; gaps recorded | [Breadth walk passed](#r2-work-controls)              | Pending owner | Not started   | Stop only                                                 | Partial baseline; see evidence | Pending owner  |
-| J05 — Approvals and questions      | [Ready](reference/journey-j05-requests-findings.md)     | Preliminary; gaps recorded | [Breadth walk passed](#r2-conversation-and-questions) | Pending owner | Not started   | Codex approvals only                                      | Partial baseline; see evidence | Pending owner  |
-| J06 — History and recovery         | [Ready](reference/journey-j06-recovery-findings.md)     | Preliminary; gaps recorded | [Breadth walk passed](#r2-history-and-recovery)       | Pending owner | Not started   | Full history, resume and recovery (historical)            | Partial baseline; see evidence | Pending owner  |
-| J07 — Attachments and editor links | [Ready](reference/journey-j07-attachments-findings.md)  | Preliminary; gaps recorded | [Breadth walk passed](#r2-attachments-and-editor-links)                                           | Pending owner | Not started   | Not connected (historical)                                | Not implemented                | Pending owner  |
-| J08 — Git and changes              | [Ready](reference/journey-j08-changes-findings.md)      | Preliminary; gaps recorded | [Breadth walk passed](#r2-git-and-changes)            | Pending owner | Not started   | Not connected (historical)                                | Not implemented                | Pending owner  |
-| J09 — Exact Revert (conditional)   | [Ready](reference/journey-j09-revert-findings.md)       | Preliminary; gaps recorded | [Breadth walk passed](#r2-revert-breadth)                                           | Pending owner | Not started   | Not connected; breadth only until owner gate (historical) | Not implemented                | Pending owner  |
-| J10 — Settings and shell           | [Ready](reference/journey-j10-settings-findings.md)     | Preliminary; gaps recorded | [Breadth walk passed](#r2-settings-and-shell)         | Pending owner | Not started   | Shell only (historical)                                   | Partial baseline; see evidence | Pending owner  |
+| J01 — Launch and providers         | [Ready](reference/journey-j01-providers-findings.md)    | Source traced; gaps recorded | [Breadth walk passed](#r2-launch-and-providers)       | Pending owner | Not started   | Codex manual setup only (historical)                      | Partial baseline; see evidence | Pending owner  |
+| J02 — Projects and Sessions        | [Ready](reference/journey-j02-projects-findings.md)     | Source traced; gaps recorded | [Breadth walk passed](#r2-projects-and-sessions)      | Pending owner | Not started   | Projects and same-root promotion (historical)             | Partial baseline; see evidence | Pending owner  |
+| J03 — Conversation and work        | [Ready](reference/journey-j03-conversation-findings.md) | Source traced; gaps recorded | [Breadth walk passed](#r2-conversation-and-questions) | Pending owner | Not started   | Messages, tools and outcomes                              | Partial baseline; see evidence | Pending owner  |
+| J04 — Control ongoing work         | [Ready](reference/journey-j04-work-control-findings.md) | Source traced; gaps recorded | [Breadth walk passed](#r2-work-controls)              | Pending owner | Not started   | Stop only                                                 | Partial baseline; see evidence | Pending owner  |
+| J05 — Approvals and questions      | [Ready](reference/journey-j05-requests-findings.md)     | Source traced; gaps recorded | [Breadth walk passed](#r2-conversation-and-questions) | Pending owner | Not started   | Codex approvals only                                      | Partial baseline; see evidence | Pending owner  |
+| J06 — History and recovery         | [Ready](reference/journey-j06-recovery-findings.md)     | Source traced; gaps recorded | [Breadth walk passed](#r2-history-and-recovery)       | Pending owner | Not started   | Full history, resume and recovery (historical)            | Partial baseline; see evidence | Pending owner  |
+| J07 — Attachments and editor links | [Ready](reference/journey-j07-attachments-findings.md)  | Source traced; gaps recorded | [Breadth walk passed](#r2-attachments-and-editor-links)                                           | Pending owner | Not started   | Not connected (historical)                                | Not implemented                | Pending owner  |
+| J08 — Git and changes              | [Ready](reference/journey-j08-changes-findings.md)      | Source traced; gaps recorded | [Breadth walk passed](#r2-git-and-changes)            | Pending owner | Not started   | Not connected (historical)                                | Not implemented                | Pending owner  |
+| J09 — Exact Revert (conditional)   | [Ready](reference/journey-j09-revert-findings.md)       | Source traced; gaps recorded | [Breadth walk passed](#r2-revert-breadth)                                           | Pending owner | Not started   | Not connected; breadth only until owner gate (historical) | Not implemented                | Pending owner  |
+| J10 — Settings and shell           | [Ready](reference/journey-j10-settings-findings.md)     | Source traced; gaps recorded | [Breadth walk passed](#r2-settings-and-shell)         | Pending owner | Not started   | Shell only (historical)                                   | Partial baseline; see evidence | Pending owner  |
 
 ## Package and engine state
 
@@ -572,12 +572,31 @@ Per-journey capture comparisons and independent reviews above remain applicable
 to this unchanged binary. No live provider, physical input, real integration or
 owner acceptance is inferred from the mock pass. J09 remains breadth-only at C3.
 
+## R3 depth research
+
+All ten dossiers now include depth research. The coordinator inspected decisive
+reference paths and the integration diff; a separate readiness review checked
+scope and stale claims. References remain pinned to T3 Code
+`bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41` and Orca
+`668089d638c0b72ddf43384696438f61b3b72193` (read-only, clean). Source reads,
+observed behavior and recommendations remain marked separately. The Claude
+findings add pinned SDK control-wire evidence; this is not installed-CLI fidelity.
+
+Remaining integration gates include passive auth/catalog side effects and instance
+identity, queue/Stop/question lifetime, capture baseline and partial failure,
+paging/recovery, actual attachment format limits and editor launching, cross-root
+continuation, and J09 backup/recovery cost. J09 remains assessment and mock breadth
+only. J10's window-close prototype (PC-09) does not move the roadmap's M2 native
+lifecycle into M1. Historical source observations retain their inspected identity.
+`pnpm docs:check` and whitespace checks pass; no runtime or owner acceptance is
+inferred from this documentation integration.
+
 ## Current work and next boundary
 
 R1 is complete at `141b480`; J03/J05 at `2d280fe`; J02 at `f98129f`; J04 at
 `d4cfa61`; J06 at `283c5d0`; J01 at `5f63748`; J08 at `3c35c53`; J10 at
-`86e2567`; J07 at `6101f2b`; J09 at `adc250b`. R2's assembled run passed; integrate
-the held depth dossiers for R3, then the reviewed engine assembly for R4.
+`86e2567`; J07 at `6101f2b`; J09 at `adc250b`. R2's assembled run passed and R3 depth research is integrated. Next integrate
+the reviewed engine assembly for R4.
 The engine assembly is frozen in its isolated checkout; independent follow-up
 review closed its queued admission changes with no open P1/P2. The coordinator is
 now sole generated-contract writer. Native runs and combined commits have one

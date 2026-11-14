@@ -53,9 +53,12 @@ that document differ, the concrete implementation is recorded separately.
   rollback exists. [Session continuation](../specs/session-continuation.md)
   records Codex's schema exposes `thread/revert`; exposure is not proof that
   exact cross-system recovery is implemented in Sphyrna.
-- **Inferred:** Claude exact conversation rollback remains unverified pending the
-  separate protocol findings. Unsupported or indeterminate rollback cannot
-  satisfy exact Revert merely by starting a fresh conversation with a summary.
+- **Read:** [Claude protocol findings](claude-protocol-findings.md) records the
+  SDK's `resumeSessionAt` and T3's stored resume-head approach, alongside the
+  separate `rewindFiles()` limitation. **Inferred:** Claude exact conversation
+  rollback and native post-restore continuation remain unverified. Unsupported
+  or indeterminate rollback cannot satisfy exact Revert merely by starting a
+  fresh conversation with a summary.
 
 ## Sphyrna today
 
@@ -100,3 +103,31 @@ that document differ, the concrete implementation is recorded separately.
   atomicity and repair strategy cannot be concluded from T3's happy-path outline.
   Verify provider rollback, native effect and interruption at each phase before
   choosing to implement. No such cross-system test ran here.
+- **Read:** T3's `apps/server/src/orchestration-v2/CheckpointRollbackService.ts`
+  validates a ready target and active provider/instance, checks workspace
+  isolation, opens the provider, calls `rollbackThread` when needed, restores
+  files, deletes stale refs and then writes history updates. The earlier cited
+  lifecycle document's target outline lists file restore before provider rollback;
+  the source code establishes the inspected implementation order. No pre-restore
+  backup is visible in that service's inspected `execute` path; this is not proof
+  about every possible surrounding service or an acceptable Sphyrna design.
+- **Read:** `CheckpointRestoreSafety.ts` rejects restoring into a shared or
+  overlapping workspace, with a narrow exception for an idle side chat lacking
+  file/command/dynamic-tool Items. `GitVcsDriver.ts` restores `--worktree` and
+  `--staged`, runs `git clean -fd` for untracked non-ignored files, and resets
+  the index. A clean failure may occur after earlier file changes. T3's precise
+  index policy is reference behavior, not an agreed guarantee for Sphyrna.
+- **Read:** The Claude adapter's `rollbackThread` closes the live query and,
+  for a retained point, returns a resume-head reference for later use; fork calls
+  the SDK's native fork API. The official [file-checkpoint guide](https://code.claude.com/docs/en/agent-sdk/file-checkpointing)
+  states `rewindFiles()` does not rewind conversation and misses most Bash and
+  subagent changes. **Inferred:** those mechanisms do not by themselves prove
+  an exact coordinated Sphyrna Revert or a recoverable later resume.
+- **Inferred:** Feasibility assessment must decide whether backup/recovery also
+  preserves or explicitly discloses staged/index state, as well as file bytes,
+  modes, renames, symlinks, ignored/untracked data, concurrent edits and failures
+  after each external effect. A provider rollback may succeed before workspace
+  restore or local history commit fails; a file restore may partially change the
+  workspace before reporting failure. Preserve a durable phase and evidence for
+  safe operator recovery rather than promising transactional atomicity across
+  a provider, Git and SQLite. Retention, space and restore-time costs remain open.
