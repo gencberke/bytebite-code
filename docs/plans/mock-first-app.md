@@ -53,16 +53,16 @@ that already have fixtures; missing designs can be created during the work.
 Work always advances the lowest unfinished rung first. Each rung ends at a
 committed, consistent tree, so the run can stop after any rung.
 
-| Rung | Outcome | Evidence | Who can close it |
-| --- | --- | --- | --- |
-| R0 | Safe base: current tree checkpointed; minimum documentation settlement; working visual baseline identified. | Commit identities; `pnpm docs:check`. | Agent |
-| R1 | Structure and pilot: real connection behind the source boundary with unchanged behavior; mock runtime; one pilot journey in both modes. | Affected native suites pass before and after; pilot mock/real captures compared. | Agent |
-| R2 | **Walkable M1 mock:** all ten journeys can be walked in the mock app (breadth pass). This is the first outcome the owner wants to see. | Scripted walkthrough run, captures, board updated, owner review list. | Agent builds; owner judges |
-| R3 | Research dossiers for all ten journeys; depth sections for every journey that has engine work. | Dossier files with observed/read/inferred marks. | Agent |
-| R4 | Engine foundations (see [engine slices](#engine-slices-for-unattended-work)). | `pnpm test:engine`, contracts check, focused real-store/process tests. | Agent |
-| R5 | Depth and real integration, journey by journey: failure states in mock, spec, contracts, engine, real source, native verification. | Affected native flows; mock/real comparison per journey. | Agent; specs stay draft until the owner agrees |
-| R6 | M1 candidate: every journey real-verified with scripted peers and the live gates on installed Codex and Claude; provisional choices listed. | Combined native run; live-gate records; board complete to "real verified". | Agent |
-| R7 | M1 delivered. | Owner acceptance of journeys and visuals; installable app; independent inspection (roadmap package 8). | Owner only |
+| Rung | Outcome                                                                                                                                     | Evidence                                                                                               | Who can close it                               |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------- |
+| R0   | Safe base: current tree checkpointed; minimum documentation settlement; working visual baseline identified.                                 | Commit identities; `pnpm docs:check`.                                                                  | Agent                                          |
+| R1   | Structure and pilot: real connection behind the source boundary with unchanged behavior; mock runtime; one pilot journey in both modes.     | Affected native suites pass before and after; pilot mock/real captures compared.                       | Agent                                          |
+| R2   | **Walkable M1 mock:** all ten journeys can be walked in the mock app (breadth pass). This is the first outcome the owner wants to see.      | Scripted walkthrough run, captures, board updated, owner review list.                                  | Agent builds; owner judges                     |
+| R3   | Research dossiers for all ten journeys; depth sections for every journey that has engine work.                                              | Dossier files with observed/read/inferred marks.                                                       | Agent                                          |
+| R4   | Engine foundations (see [engine slices](#engine-slices-for-unattended-work)).                                                               | `pnpm test:engine`, contracts check, focused real-store/process tests.                                 | Agent                                          |
+| R5   | Depth and real integration, journey by journey: failure states in mock, spec, contracts, engine, real source, native verification.          | Affected native flows; mock/real comparison per journey.                                               | Agent; specs stay draft until the owner agrees |
+| R6   | M1 candidate: every journey real-verified with scripted peers and the live gates on installed Codex and Claude; provisional choices listed. | Combined native run; live-gate records; board complete to "real verified".                             | Agent                                          |
+| R7   | M1 delivered.                                                                                                                               | Owner acceptance of journeys and visuals; installable app; independent inspection (roadmap package 8). | Owner only                                     |
 
 R7 cannot be reached without the owner: it needs owner acceptance and the
 packaging choice. The run continues to R6 and reports the rung honestly.
@@ -84,16 +84,16 @@ owns modes, sources, state ownership, runtime isolation and checks (settled in R
 Source and document inspection, 2026-11-14, dirty tree on `eb28811`. These are
 findings for that tree, not acceptance.
 
-| Area | State |
-| --- | --- |
-| Working tree | About 60 changed product and test files and most of the documentation, including this plan, are uncommitted. The first parity pass is captured but not accepted; its artifacts are git-ignored. |
-| UI seam | Only `screens/engine-connection.ts` imports Tauri. `composer-`, `request-`, `setup-`, `session-list-` and `timeline-mapping` are pure mappers over generated contracts; `session-detail-state.ts` is a reusable indexed store. |
-| Connected screen | `SessionScreen` (700 lines) holds the source mirror, interaction state and about ten ordering refs (selection and configuration queues, generations, in-flight selection). UI-1 has no regression; the UI-2/UI-5 send/switch races are not exercised. |
-| Composites | About 134 fixture states. `AppShell` already lays out sidebar, center, right panel and status bar. Settings, Changes panel, Revert dialog, question card, queue/steer, attachments, plan card and the full status bar are fixture-only. Fixture demos use local state. |
-| Engine | Packages 1a, 1b and 2 are delivered: multi-Session store, Codex resume, Projects, first-Turn approvals. No settings storage, Git/checkpoint code, queue, question Request type, provider registry or capability type. `"default"` is the single hard-coded provider instance. Groups 3–7 have no agreed specs. |
-| Providers on this machine | `codex-cli 0.167.0` (the tested version) and `claude 2.1.311` are installed. No Claude protocol investigation exists. |
-| Tooling | No frontend test runner. `webdriverio` with the Tauri service drives the native webview; `pnpm test:native` is the long check and cannot run concurrently. The Rust fake provider and the scripted Codex peer sit behind the engine: they keep proving the real engine and are not the mock app. |
-| Research | Orca presentation is detailed for most rows. T3 Code behavior is only mentioned for most rows; see the board. |
+| Area                      | State                                                                                                                                                                                                                                                                                                          |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Working tree              | About 60 changed product and test files and most of the documentation, including this plan, are uncommitted. The first parity pass is captured but not accepted; its artifacts are git-ignored.                                                                                                                |
+| UI seam                   | Only `screens/engine-connection.ts` imports Tauri. `composer-`, `request-`, `setup-`, `session-list-` and `timeline-mapping` are pure mappers over generated contracts; `session-detail-state.ts` is a reusable indexed store.                                                                                 |
+| Connected screen          | `SessionScreen` (700 lines) holds the source mirror, interaction state and about ten ordering refs (selection and configuration queues, generations, in-flight selection). UI-1 has no regression; the UI-2/UI-5 send/switch races are not exercised.                                                          |
+| Composites                | About 134 fixture states. `AppShell` already lays out sidebar, center, right panel and status bar. Settings, Changes panel, Revert dialog, question card, queue/steer, attachments, plan card and the full status bar are fixture-only. Fixture demos use local state.                                         |
+| Engine                    | Packages 1a, 1b and 2 are delivered: multi-Session store, Codex resume, Projects, first-Turn approvals. No settings storage, Git/checkpoint code, queue, question Request type, provider registry or capability type. `"default"` is the single hard-coded provider instance. Groups 3–7 have no agreed specs. |
+| Providers on this machine | `codex-cli 0.167.0` (the tested version) and `claude 2.1.311` are installed. No Claude protocol investigation exists.                                                                                                                                                                                          |
+| Tooling                   | No frontend test runner. `webdriverio` with the Tauri service drives the native webview; `pnpm test:native` is the long check and cannot run concurrently. The Rust fake provider and the scripted Codex peer sit behind the engine: they keep proving the real engine and are not the mock app.               |
+| Research                  | Orca presentation is detailed for most rows. T3 Code behavior is only mentioned for most rows; see the board.                                                                                                                                                                                                  |
 
 ## M1 journey coverage
 
@@ -104,18 +104,18 @@ by their observable states in mock; they still need real implementation evidence
 Existing fixtures are reusable references, not complete connected behavior or
 automatic approval of every sample capability.
 
-| Journey | Inventory | Required experience and states | Design/behavior work still needed |
-| --- | --- | --- | --- |
-| J01 — Launch and providers | P1–P4, P7, P8, X19 | Automatic checks; Codex/Claude and instance selection; model catalog; checking, ready, missing installation, signed out, incompatible/untested version, failed refresh and retry. | Automatic launch flow; instance create/edit/remove; capability-specific availability. No in-app provider installation or sign-in. |
-| J02 — Projects and Sessions | O2, O24, R3 Project view, X13 | Project or managed projectless launch; rename, pins, Project order, unread, delete/remove; generated title/fallback; move a projectless Session into a new or existing Project. Missing/busy folders and failed changes are visible. | Managed-workspace launch; move preview/conflicts/failure/recovery; missing Project menu states. Existing-Project adoption must not be reduced to in-place creation of a new Project. |
-| J03 — Conversation and work | O1, O3, O4, O9, O18, P15 | First/follow-up messages, streaming reply/reasoning/tools/output, tasks/plans, reported token/context usage; working, finalizing, completed, failed, interrupted and unconfirmed operation outcomes. | Coherent timeline/sidebar/composer transitions, unavailable usage and checkpoint settlement. A failed tool is not automatically a failed Turn. |
-| J04 — Control ongoing work | O5, O6, O8, O11 | Queue/delete queued message, capability-gated steer, Stop/stopping; model/options and permission/plan mode changes; drafting and navigation while work continues. | Queue progression/pause, captured message settings, effective mode changes and rejection/uncertainty states. Queue editing/reordering is outside M1. |
-| J05 — Approvals and questions | O7 | Approve/deny/native cancellation; single/multiple choice, free text, optional questions; pending, submitting, resolved, cancelled, expired and delivery uncertain. | Preserve partially entered answers across navigation; answering changes the work and receipt coherently; provider answerability after restart. Close, deny and Stop must retain their distinct meanings. |
-| J06 — History and recovery | O10, O18, S1–S4 | Latest 2–3 Turns; top-edge older loading, retry and stable reading anchor; history without a provider; continuable/read-only Sessions; renderer reload, application restart, storage failure, lost runtime and eligible continuation countdown. | Approve the simple paging cue and reconcile its draft contract; recovery without replay. Preserve the existing distinction between live partial text and completed durable content (D-37). |
-| J07 — Attachments and editor links | O21, CL11, X21 | Select/drop/paste, preview, prepare/extract, remove, send and inspect saved attachments; unsupported/unreadable input; open referenced file/line or show an editor error. | Intake feedback, supported format/size boundaries and editor preference. Target formats are below; provider acceptance still requires investigation. |
-| J08 — Git and changes | C1, C2 turn diff, G1, O4 | Initial baseline and Turn/aggregate workspace diffs; empty/loading/error/large/binary files; checkpoint capture failure; no Git and Initialize Git with tracking from that point. | Baseline/attribution and capture settlement; no retrospective checkpoint claim for pre-Git Turns. |
-| J09 — Exact Revert, conditional | C3 | Inspect target/effects, back up affected current files, restore workspace/provider/application history consistently, then work again; backup failure, unsupported rollback and partial failure/recovery. | Resolve cost/feasibility before freezing this journey as required M1. Existing dialog copy does not specify backups or recovery. |
-| J10 — Settings and shell | CL2, X15, X20 detail level, X13, P2/P4 | Detail preferences, title-model setting, editor preference, local error-log access; saving/error states; keyboard/focus, panels and narrow-window behavior. | M1-specific settings contents and missing daily-use controls; preserve approved anatomy and review new states in connected journeys. |
+| Journey                            | Inventory                              | Required experience and states                                                                                                                                                                                                                  | Design/behavior work still needed                                                                                                                                                                        |
+| ---------------------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| J01 — Launch and providers         | P1–P4, P7, P8, X19                     | Automatic checks; Codex/Claude and instance selection; model catalog; checking, ready, missing installation, signed out, incompatible/untested version, failed refresh and retry.                                                               | Automatic launch flow; instance create/edit/remove; capability-specific availability. No in-app provider installation or sign-in.                                                                        |
+| J02 — Projects and Sessions        | O2, O24, R3 Project view, X13          | Project or managed projectless launch; rename, pins, Project order, unread, delete/remove; generated title/fallback; move a projectless Session into a new or existing Project. Missing/busy folders and failed changes are visible.            | Managed-workspace launch; move preview/conflicts/failure/recovery; missing Project menu states. Existing-Project adoption must not be reduced to in-place creation of a new Project.                     |
+| J03 — Conversation and work        | O1, O3, O4, O9, O18, P15               | First/follow-up messages, streaming reply/reasoning/tools/output, tasks/plans, reported token/context usage; working, finalizing, completed, failed, interrupted and unconfirmed operation outcomes.                                            | Coherent timeline/sidebar/composer transitions, unavailable usage and checkpoint settlement. A failed tool is not automatically a failed Turn.                                                           |
+| J04 — Control ongoing work         | O5, O6, O8, O11                        | Queue/delete queued message, capability-gated steer, Stop/stopping; model/options and permission/plan mode changes; drafting and navigation while work continues.                                                                               | Queue progression/pause, captured message settings, effective mode changes and rejection/uncertainty states. Queue editing/reordering is outside M1.                                                     |
+| J05 — Approvals and questions      | O7                                     | Approve/deny/native cancellation; single/multiple choice, free text, optional questions; pending, submitting, resolved, cancelled, expired and delivery uncertain.                                                                              | Preserve partially entered answers across navigation; answering changes the work and receipt coherently; provider answerability after restart. Close, deny and Stop must retain their distinct meanings. |
+| J06 — History and recovery         | O10, O18, S1–S4                        | Latest 2–3 Turns; top-edge older loading, retry and stable reading anchor; history without a provider; continuable/read-only Sessions; renderer reload, application restart, storage failure, lost runtime and eligible continuation countdown. | Approve the simple paging cue and reconcile its draft contract; recovery without replay. Preserve the existing distinction between live partial text and completed durable content (D-37).               |
+| J07 — Attachments and editor links | O21, CL11, X21                         | Select/drop/paste, preview, prepare/extract, remove, send and inspect saved attachments; unsupported/unreadable input; open referenced file/line or show an editor error.                                                                       | Intake feedback, supported format/size boundaries and editor preference. Target formats are below; provider acceptance still requires investigation.                                                     |
+| J08 — Git and changes              | C1, C2 turn diff, G1, O4               | Initial baseline and Turn/aggregate workspace diffs; empty/loading/error/large/binary files; checkpoint capture failure; no Git and Initialize Git with tracking from that point.                                                               | Baseline/attribution and capture settlement; no retrospective checkpoint claim for pre-Git Turns.                                                                                                        |
+| J09 — Exact Revert, conditional    | C3                                     | Inspect target/effects, back up affected current files, restore workspace/provider/application history consistently, then work again; backup failure, unsupported rollback and partial failure/recovery.                                        | Resolve cost/feasibility before freezing this journey as required M1. Existing dialog copy does not specify backups or recovery.                                                                         |
+| J10 — Settings and shell           | CL2, X15, X20 detail level, X13, P2/P4 | Detail preferences, title-model setting, editor preference, local error-log access; saving/error states; keyboard/focus, panels and narrow-window behavior.                                                                                     | M1-specific settings contents and missing daily-use controls; preserve approved anatomy and review new states in connected journeys.                                                                     |
 
 Every journey needs a reproducible initial world/capability profile, user actions,
 expected transitions, cross-surface effects and a recovery path where relevant.
@@ -139,18 +139,18 @@ depth), mock walkable, mock accepted, mock complete, real connected, real
 verified, owner accepted. A cell holds a state and its commit or evidence link;
 only observed evidence fills it.
 
-| Journey | Real package(s) | Real today | Largest design gaps | Research need (T3 / Orca) |
-| --- | --- | --- | --- | --- |
-| J01 | 3, SETUP-AUTO | Codex setup and manual check on one default instance; no Claude. | Signed out at launch, failed refresh/retry, instance create/edit/remove, automatic flow. | High: P2–P4, P8, X19 only mentioned; no Claude findings. Orca partial. |
-| J02 | 2 (delivered), PAR-2, 7 (titles) | Projects, pins, rename, delete, same-root promotion. | Project menu, managed-workspace launch, move preview/conflicts, title states, missing/busy folder. | Medium: promotion and title model covered narrowly; merging into an existing Project is in neither reference. |
-| J03 | 1a/1b (delivered), 5 (settlement), 7 (usage) | Messages, streaming, tools, outcomes. | Finalizing, unavailable usage. | Medium: execution and stream detailed; finalization, runtime management, usage only mentioned. |
-| J04 | 4 | Stop only. | Paused queue, captured message settings, steer rejection/uncertainty. | High on T3 (queue, steer, stop, modes only mentioned); Orca detailed. |
-| J05 | 4 (questions); approvals delivered for Codex | Codex approvals. | Partial answers across navigation; free-text and multi-select fixtures to confirm. | Low for Codex; Claude approvals and questions unread. |
-| J06 | 1b (delivered), ENG-2, 4 (continuation) | Resume, restart recovery; full history load. | Top-edge paging composite, read-only Session presentation. | Medium: paging detailed; restart recovery and continuation only mentioned. |
-| J07 | 7 | None. | Drop/paste/preview, unsupported input, editor error and preference. | High: T3 only mentioned; Orca file:line handling untraced. |
-| J08 | 5 | None; no Git code. | Binary file, checkpoint capture failure. | Medium: capture mechanism detailed; diff queries and Git status only mentioned. |
-| J09 | 6, conditional | None. | Everything past the confirm dialog. | Medium: ordering covered; failure-atomic recovery not; Orca none. |
-| J10 | 7, 8 (shell) | Shell only; no settings storage. | Title model, editor preference, error log, narrow shell. | Medium: T3 settings only mentioned; Orca settings detailed. |
+| Journey | Real package(s)                              | Real today                                                       | Largest design gaps                                                                                | Research need (T3 / Orca)                                                                                     |
+| ------- | -------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| J01     | 3, SETUP-AUTO                                | Codex setup and manual check on one default instance; no Claude. | Signed out at launch, failed refresh/retry, instance create/edit/remove, automatic flow.           | High: P2–P4, P8, X19 only mentioned; no Claude findings. Orca partial.                                        |
+| J02     | 2 (delivered), PAR-2, 7 (titles)             | Projects, pins, rename, delete, same-root promotion.             | Project menu, managed-workspace launch, move preview/conflicts, title states, missing/busy folder. | Medium: promotion and title model covered narrowly; merging into an existing Project is in neither reference. |
+| J03     | 1a/1b (delivered), 5 (settlement), 7 (usage) | Messages, streaming, tools, outcomes.                            | Finalizing, unavailable usage.                                                                     | Medium: execution and stream detailed; finalization, runtime management, usage only mentioned.                |
+| J04     | 4                                            | Stop only.                                                       | Paused queue, captured message settings, steer rejection/uncertainty.                              | High on T3 (queue, steer, stop, modes only mentioned); Orca detailed.                                         |
+| J05     | 4 (questions); approvals delivered for Codex | Codex approvals.                                                 | Partial answers across navigation; free-text and multi-select fixtures to confirm.                 | Low for Codex; Claude approvals and questions unread.                                                         |
+| J06     | 1b (delivered), ENG-2, 4 (continuation)      | Resume, restart recovery; full history load.                     | Top-edge paging composite, read-only Session presentation.                                         | Medium: paging detailed; restart recovery and continuation only mentioned.                                    |
+| J07     | 7                                            | None.                                                            | Drop/paste/preview, unsupported input, editor error and preference.                                | High: T3 only mentioned; Orca file:line handling untraced.                                                    |
+| J08     | 5                                            | None; no Git code.                                               | Binary file, checkpoint capture failure.                                                           | Medium: capture mechanism detailed; diff queries and Git status only mentioned.                               |
+| J09     | 6, conditional                               | None.                                                            | Everything past the confirm dialog.                                                                | Medium: ordering covered; failure-atomic recovery not; Orca none.                                             |
+| J10     | 7, 8 (shell)                                 | Shell only; no settings storage.                                 | Title model, editor preference, error log, narrow shell.                                           | Medium: T3 settings only mentioned; Orca settings detailed.                                                   |
 
 Research priority across journeys: Claude adapter behavior; recovery and
 finalization; queue/steer/stop/mode semantics in T3 Code; attachments, editor
@@ -242,14 +242,14 @@ until all of them land.
 Each package carries a small mapping from the reference to what the real
 implementation must establish:
 
-| Reference need | Real implementation must establish |
-| --- | --- |
-| Displayed data and relationships | Authoritative source, identity, completeness and updates; no unexplained sample values. |
-| User action | Owning command, validation and actual effect, connected to its pending and outcome states. |
-| Loading or ongoing work | Actual lifecycle and progress, including switching away and returning. |
-| Waiting for the user | Actual Request and answerability; resolving it advances the right work. |
-| Failure, cancellation or unavailability | The real cause and allowed next actions, consistent across surfaces. |
-| Saved or restored state | Actual persistence and recovery where the milestone promises it. |
+| Reference need                          | Real implementation must establish                                                         |
+| --------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Displayed data and relationships        | Authoritative source, identity, completeness and updates; no unexplained sample values.    |
+| User action                             | Owning command, validation and actual effect, connected to its pending and outcome states. |
+| Loading or ongoing work                 | Actual lifecycle and progress, including switching away and returning.                     |
+| Waiting for the user                    | Actual Request and answerability; resolving it advances the right work.                    |
+| Failure, cancellation or unavailability | The real cause and allowed next actions, consistent across surfaces.                       |
+| Saved or restored state                 | Actual persistence and recovery where the milestone promises it.                           |
 
 Dependency order for real work: settings storage and the provider
 registry/capability boundary first; then automatic provider checks (J01, Codex
@@ -272,14 +272,14 @@ their journey's mock is accepted because they are presentation-independent; any
 UI-facing contract they add stays provisional until that journey's reference is
 accepted, and the board shows them as engine-verified, not connected.
 
-| Slice | Content | Verification |
-| --- | --- | --- |
-| E1 — Settings storage | Store table and migration, read/write commands, generated types. Commits the mechanism, not the meaning of individual keys. | Migration and rollback tests on the real store. |
-| E2 — Provider registry and capabilities | Instances keyed by id instead of the hard-coded default; a capability type on the provider descriptor. Behavior-preserving. | Existing engine and process suites with the fake provider. |
-| E3 — Automatic provider checks | Startup and settings-change triggers with explanation and retry (D-39), keeping the passive-check boundary of the Codex spec. | Scripted Codex peer setup scenarios. |
-| E4 — Git capture and diff library | Detection, baseline, capture, diff over temporary repositories. Not wired into Turn settlement until the spec settles baseline and pre-existing changes. | Real Git on temporary repositories. |
-| E5 — Queue and question Requests | Queue with the agreed pause rules; question Request kinds and answers; extend the scripted peers. | Fake provider and scripted peer ordering and Stop races. |
-| E6 — Claude protocol findings | Investigation A of the [M1 investigations](m1-investigations.md): T3 Code adapter, engine-reuse findings, official documentation and live observation of the installed CLI, then a scripted Claude peer. | Findings file marking observed versus read; no adapter claimed without evidence. |
+| Slice                                   | Content                                                                                                                                                                                                  | Verification                                                                     |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| E1 — Settings storage                   | Store table and migration, read/write commands, generated types. Commits the mechanism, not the meaning of individual keys.                                                                              | Migration and rollback tests on the real store.                                  |
+| E2 — Provider registry and capabilities | Instances keyed by id instead of the hard-coded default; a capability type on the provider descriptor. Behavior-preserving.                                                                              | Existing engine and process suites with the fake provider.                       |
+| E3 — Automatic provider checks          | Startup and settings-change triggers with explanation and retry (D-39), keeping the passive-check boundary of the Codex spec.                                                                            | Scripted Codex peer setup scenarios.                                             |
+| E4 — Git capture and diff library       | Detection, baseline, capture, diff over temporary repositories. Not wired into Turn settlement until the spec settles baseline and pre-existing changes.                                                 | Real Git on temporary repositories.                                              |
+| E5 — Queue and question Requests        | Queue with the agreed pause rules; question Request kinds and answers; extend the scripted peers.                                                                                                        | Fake provider and scripted peer ordering and Stop races.                         |
+| E6 — Claude protocol findings           | Investigation A of the [M1 investigations](m1-investigations.md): T3 Code adapter, engine-reuse findings, official documentation and live observation of the installed CLI, then a scripted Claude peer. | Findings file marking observed versus read; no adapter claimed without evidence. |
 
 After these, engine work follows Phase 3's dependency order. Provider facts that
 documents cannot settle (wire fidelity, steer and rollback support, resuming
@@ -387,12 +387,12 @@ One coordinating session is the completion owner. It plans, keeps its own
 attention on the mock track and on anything visual, and delegates bounded work
 in parallel along these write boundaries.
 
-| Work | Writes | Does not write |
-| --- | --- | --- |
-| Mock and UI | `apps/desktop/src` except generated types; `mock.html`, Vite config; mock scenarios in the native harness; design documents. | Crates, host, generated contracts. |
-| Engine | `crates/`, `apps/desktop/src-tauri/`, generated contracts, engine specs and tests. | UI source. |
-| Research | `docs/reference/` dossiers and findings. | Product code; the reference checkouts. |
-| Completion owner | This plan, status, the journey board, backlog and commits; integrates delegated work and runs shared checks on the combined tree. | — |
+| Work             | Writes                                                                                                                            | Does not write                         |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| Mock and UI      | `apps/desktop/src` except generated types; `mock.html`, Vite config; mock scenarios in the native harness; design documents.      | Crates, host, generated contracts.     |
+| Engine           | `crates/`, `apps/desktop/src-tauri/`, generated contracts, engine specs and tests.                                                | UI source.                             |
+| Research         | `docs/reference/` dossiers and findings.                                                                                          | Product code; the reference checkouts. |
+| Completion owner | This plan, status, the journey board, backlog and commits; integrates delegated work and runs shared checks on the combined tree. | —                                      |
 
 Every delegate gets a self-contained brief: goal, context, write ownership,
 acceptance and checks. Generated contracts have one writer; the UI consumes them
@@ -437,17 +437,17 @@ evidence and the combined tree before a commit.
 
 Given by the owner on 2026-11-14.
 
-| Item | Value |
-| --- | --- |
-| Deadline | None. The run continues until R6 or until nothing independent remains unblocked. |
-| Sessions | One coordinating session as completion owner, delegating in parallel to subagents; independent review subagents are permitted for design review and at the end of a work package. |
-| Target and first outcome | Target: M1, which unattended means R6. First outcome the owner wants to see: R2, the walkable mock. |
-| Research | Repository documents, pinned references and web research. |
-| Commits | Local commits at clean boundaries, with the `engine:`, `ui:` or `docs:` prefix. No push, tag or PR. |
-| Live model turns | Unlimited, on Claude Haiku 5.5 or GPT-6 Luna at medium effort only. |
-| Visual work | The coordinating session reviews visuals itself, with computer use where needed, and keeps to the existing style and tokens. |
-| Initiative | The owner authorizes initiative within this plan; owner choices follow the provisional-choice rule. |
-| New dependencies | Not specified by the owner. Small standard development dependencies are permitted; a dependency with material weight or licensing is added only as a provisional choice recording its license, size and alternatives. |
+| Item                     | Value                                                                                                                                                                                                                 |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Deadline                 | None. The run continues until R6 or until nothing independent remains unblocked.                                                                                                                                      |
+| Sessions                 | One coordinating session as completion owner, delegating in parallel to subagents; independent review subagents are permitted for design review and at the end of a work package.                                     |
+| Target and first outcome | Target: M1, which unattended means R6. First outcome the owner wants to see: R2, the walkable mock.                                                                                                                   |
+| Research                 | Repository documents, pinned references and web research.                                                                                                                                                             |
+| Commits                  | Local commits at clean boundaries, with the `engine:`, `ui:` or `docs:` prefix. No push, tag or PR.                                                                                                                   |
+| Live model turns         | Unlimited, on Claude Haiku 5.5 or GPT-6 Luna at medium effort only.                                                                                                                                                   |
+| Visual work              | The coordinating session reviews visuals itself, with computer use where needed, and keeps to the existing style and tokens.                                                                                          |
+| Initiative               | The owner authorizes initiative within this plan; owner choices follow the provisional-choice rule.                                                                                                                   |
+| New dependencies         | Not specified by the owner. Small standard development dependencies are permitted; a dependency with material weight or licensing is added only as a provisional choice recording its license, size and alternatives. |
 
 ## Standing report
 
@@ -468,25 +468,25 @@ These make the mock layer a permanent part of how the project works. Items 1–7
 are Phase 0; the rest land by the end of Phase 1. Afterwards Parts 1 and 2 of
 this plan are replaced by links.
 
-| # | Document | Change |
-| --- | --- | --- |
-| 1 | `docs/journeys.md` (new), map | The journey board; the map names it as the owner of journey state. |
-| 2 | `docs/workflows/journey.md` (new), workflow index | The journey loop, research protocol and reference/evidence rules from Part 1. |
-| 3 | [Glossary](../glossary.md) | Journey, mock mode, real mode, source, mock world, scenario, capability profile, dossier, accepted reference. |
-| 4 | [AGENTS](../../AGENTS.md) | One core-rule line on modes and a routing row for journey work. |
-| 5 | [Testing](../testing.md) | Mock journey evidence as its own class; the rule against replacing the engine applies to real-mode acceptance. |
-| 6 | [UI parity](../workflows/ui-parity.md), [UI composite](../workflows/ui-composite.md) | Reference chain, mock/real comparison, pending gap designs, real-mode scope of absent controls. |
-| 7 | [Product](../product.md) | Principle 3 applies to the product; the mock world is a development environment. |
-| 8 | [Architecture](../architecture.md) | Desktop application layers, sources, mode isolation, entries and clock from Part 2. |
-| 9 | [Roadmap](../roadmap.md) | Journey stages replace U1–U3; the journey/package mapping; research at the start of every milestone. |
-| 10 | [Status](../status.md), [backlog](../backlog.md), [checkpoint](../design/ui-implementation-checkpoint.md) | One queue: UI-PARITY, ENG-2, PAR-2 and SETUP-AUTO point to their journeys; the checkpoint keeps parity evidence only. |
-| 11 | Map development commands | The mock run and mock check commands. |
-| 12 | Product, [inventory](../reference/t3code-inventory.md), owning specs | Reconcile the agreed M1 choices (D-39) as each journey's spec is written. |
+| #   | Document                                                                                                  | Change                                                                                                                |
+| --- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| 1   | `docs/journeys.md` (new), map                                                                             | The journey board; the map names it as the owner of journey state.                                                    |
+| 2   | `docs/workflows/journey.md` (new), workflow index                                                         | The journey loop, research protocol and reference/evidence rules from Part 1.                                         |
+| 3   | [Glossary](../glossary.md)                                                                                | Journey, mock mode, real mode, source, mock world, scenario, capability profile, dossier, accepted reference.         |
+| 4   | [AGENTS](../../AGENTS.md)                                                                                 | One core-rule line on modes and a routing row for journey work.                                                       |
+| 5   | [Testing](../testing.md)                                                                                  | Mock journey evidence as its own class; the rule against replacing the engine applies to real-mode acceptance.        |
+| 6   | [UI parity](../workflows/ui-parity.md), [UI composite](../workflows/ui-composite.md)                      | Reference chain, mock/real comparison, pending gap designs, real-mode scope of absent controls.                       |
+| 7   | [Product](../product.md)                                                                                  | Principle 3 applies to the product; the mock world is a development environment.                                      |
+| 8   | [Architecture](../architecture.md)                                                                        | Desktop application layers, sources, mode isolation, entries and clock from Part 2.                                   |
+| 9   | [Roadmap](../roadmap.md)                                                                                  | Journey stages replace U1–U3; the journey/package mapping; research at the start of every milestone.                  |
+| 10  | [Status](../status.md), [backlog](../backlog.md), [checkpoint](../design/ui-implementation-checkpoint.md) | One queue: UI-PARITY, ENG-2, PAR-2 and SETUP-AUTO point to their journeys; the checkpoint keeps parity evidence only. |
+| 11  | Map development commands                                                                                  | The mock run and mock check commands.                                                                                 |
+| 12  | Product, [inventory](../reference/t3code-inventory.md), owning specs                                      | Reconcile the agreed M1 choices (D-39) as each journey's spec is written.                                             |
 
 ## Provisional choices awaiting the owner
 
-| ID | Provisional choice | Alternatives and reason | Affected work / reversal |
-| --- | --- | --- | --- |
+| ID    | Provisional choice                                                                                          | Alternatives and reason                                                                                                                                                                                 | Affected work / reversal                                                                                                                                                                                                             |
+| ----- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | PC-01 | Use product checkpoint `0b2c1e7` as the working visual baseline. Fixture revision approval remains pending. | Wait for an owner-pinned revision, or use the historically suggested `7665f69`; neither has a confirmed approval identity. The checkpoint preserves the exact existing state without delaying the mock. | All journeys. [Fixture register](../design/mock-first-baseline.md). On owner selection, compare the affected states against that revision, list differences and reopen review; never rewrite the approved reference to make a match. |
 
 | PC-02 | A cancellable mock question closes its Request and lets the simulated Turn finalize; Stop interrupts the Turn separately. | Some providers may require cancellation to terminate work or may offer no cancellation. Capability and adapter evidence must decide actual availability. | J05 breadth only. Replace the source cancellation mapping and replay the journey after provider evidence; keep the existing QuestionCard and do not imply that cancelling granted an approval. |
@@ -496,9 +496,13 @@ this plan are replaced by links.
 
 | PC-05 | Mock permission choices are Read only / Workspace write / Full access; Plan is separate. Changes affect future Turns and each queued message captures its choices. Active work keeps its effective policy. | Immediate native mode updates may be possible per provider; Orca's fixture labels are not proof of identical enforcement. The mock avoids implying an active policy changed before confirmation. | J04 breadth only. Replace capability/mode mapping and timing after owner/provider evidence, replay queue/steer/mode captures and tests. No real settings/spec approval. |
 
+| PC-06 | Provider instances have a name, driver, command and configuration directory. Once a Session references an instance, only its name can change; changing execution identity requires a new instance. Removing it preserves history and blocks continuation. | Permit edits after verifying identity/account equivalence, or add an explicit migration flow. Stable identity avoids silently redirecting saved conversations. | J01 mock only. Replace edit/removal rules and the pending form after account/resume evidence and owner choice; replay Session-binding tests. No real credential or command parsing contract is approved. |
+| PC-07 | Simulated Claude untested versions use explicit acknowledgement for this app run, like the current Codex flow. Restart clears it. | Block every untested Claude version until verified. The mock exposes the existing warning interaction without claiming compatibility. | J01 breadth only. Replace the Claude policy/capability mapping and rerun warning/restart captures; the real adapter needs protocol evidence. |
+| PC-08 | Failed refresh retains a labelled last-known model catalog but blocks new work until a successful check. | Clear the catalog entirely. Keeping it preserves selection context while the state explicitly denies current availability. | J01 mock only. Clear cached models and update the pending settings mapping/captures if the owner prefers it; do not silently select another model or instance. |
+
 ## Implementation review
 
-- **State:** R1, J03/J05, J02, J04 and J06 code/design review complete; no open product findings.
+- **State:** R1 and J01–J06 code/design review complete; no open product findings.
   J02 native inputs are scripted; physical pointer/select remains unverified.
   The board owns current checks; the R1 record below is historical.
 - **Code review:** Sol xhigh found R1-CR1 (follow-up option inheritance) and
@@ -517,13 +521,13 @@ this plan are replaced by links.
 ## Next step
 
 R0 complete at `bc31d07`; R1 at `141b480`; J03/J05 at `2d280fe`; J02 at `f98129f`;
-J04 at `d4cfa61`. J06 breadth closes in `ui: Make history and recovery walkable`;
-R2 is 5/10. Advance J01 next, then J08, J10, J07, J09. Completion owner:
-coordinating Codex session. The [board](../journeys.md) owns checks/captures and
-owner review. Final native J06 and affected real T1 pass; pending history/recovery
-composites preserve existing fixtures. Automatic continuation follows the agreed
-10 seconds, off by default. Mock reload/restart are explicit simulations; real
-paging/recovery contracts remain draft. Narrow/physical-input/motion gaps remain.
+J04 at `d4cfa61`; J06 at `283c5d0`. J01 closes in `ui: Make provider launch and
+settings walkable`; R2 is 6/10. Advance J08 next, then J10, J07, J09. Completion
+owner: coordinating Codex session. Frozen J08/J10 nonvisual sources await its
+integration. The [board](../journeys.md) owns checks/captures and owner review.
+Six combined mock cases, final J01 and affected real main parity pass; new provider
+management is pending design under PC-06–PC-08. Existing fixtures remain intact.
+Physical-select/narrow/motion and real-provider gaps remain explicit.
 
 E1/E2/E3/E5/E6 are held in isolated assembled checkouts. E3 passive probe cwd and
 descendant cleanup fixes pass worker combined checks and independent closure (11 scripted checks);

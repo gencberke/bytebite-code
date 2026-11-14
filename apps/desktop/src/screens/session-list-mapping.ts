@@ -26,7 +26,10 @@ export function sessionRow(
     timeLabel: relativeTime(session.lastActivityAtMs, now),
     childCount: 0,
     model: modelLabel(session.latestModelSelection.model),
-    provider: { name: session.provider, mark: session.provider === 'Codex' ? 'codex' : undefined }
+    provider: {
+      name: session.provider,
+      mark: session.provider === 'Codex' ? 'codex' : session.provider === 'Claude' ? 'claude' : undefined
+    }
   }
 }
 

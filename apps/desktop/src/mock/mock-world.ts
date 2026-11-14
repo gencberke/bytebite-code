@@ -5,6 +5,7 @@ import type {
   EngineEvent,
   EntityUpdate,
   Item,
+  ModelSelection,
   Project,
   Session,
   SessionSummary,
@@ -19,6 +20,7 @@ import { MockConversation } from './mock-conversation.ts'
 import { MockWorkspaces } from './mock-workspaces.ts'
 import { MockWorkControl } from './mock-work-control.ts'
 import { MockHistory } from './mock-history.ts'
+import { MockProviders } from './mock-providers.ts'
 import type { WorkOptions } from '../app-source/work-control-source'
 
 export type PilotStage = 'launch' | 'working' | 'approval' | 'question' | 'finalizing' | 'settled'
@@ -35,10 +37,13 @@ export class MockWorld {
   readonly workspaces?: MockWorkspaces
   readonly workControl?: MockWorkControl
   readonly history?: MockHistory
+  readonly providers?: MockProviders
   recoveryProfile: 'ready' | 'storage-failure' | 'runtime-loss' | 'read-only' | 'provider-unavailable' = 'ready'
   private listeners = new Set<(events: EngineEvent[]) => void>()
   private sequence = 0
   private setupGeneration = 0
+  private setupPending = false
+  private setupProviderIdentity?: string
   private nextId = 0
   private selected?: string
   private receipts = new Map<string, CommandReceipt>()
@@ -97,6 +102,16 @@ export class MockWorld {
       },
       error: profile === 'unavailable' ? 'Codex is unavailable in this scenario. Retry the check.' : null
     }
+    if (scenario === 'm1') {
+      this.providers = new MockProviders({
+        clock: this.clock,
+        id: this.id,
+        sessions: this.sessions,
+        changed: () => this.providerChanged()
+      })
+      this.setupProviderIdentity = this.providerIdentity()
+      this.setup = this.providerSetup(this.setup)
+    }
     if (scenario === 'm1')
       this.workspaces = new MockWorkspaces({
         clock: this.clock,
@@ -122,11 +137,18 @@ export class MockWorld {
         id: this.id,
         sessions: this.sessions,
         unavailableReason: (id) => this.workUnavailable(id),
+        selectionReason: (id, choice) => this.providerSelectionReason(id, choice),
+        canSteer: (id) => {
+          const session = this.sessions.get(id)
+          return !!this.providers?.read().instances.find((instance) => instance.id === session?.providerInstance)
+            ?.capabilities.steer
+        },
         start: (id, text, options) => {
           const session = this.sessions.get(id)
           if (
             !session ||
             this.workUnavailable(id) ||
+            this.providerSelectionReason(id, options.selection) ||
             [...this.sessions.values()].some(
               (other) =>
                 other.workspace === session.workspace &&
@@ -150,6 +172,7 @@ export class MockWorld {
             !session ||
             latest?.id !== interruptedTurnId ||
             latest.status !== 'interrupted' ||
+            this.providerSelectionReason(id, latest.modelSelection) ||
             [...this.sessions.values()].some(
               (other) =>
                 other.workspace === session.workspace &&
@@ -188,6 +211,76 @@ export class MockWorld {
       this.listeners.delete(listener)
     }
   }
+  private providerIdentity() {
+    const state = this.providers?.read()
+    const instance = state?.instances.find((entry) => entry.id === state.selectedId)
+    return instance
+      ? JSON.stringify([instance.id, instance.provider, instance.command, instance.configDirectory])
+      : state?.selectedId
+  }
+  private providerSetup(setup: SetupState, resetSelection = false): SetupState {
+    if (!this.providers) return setup
+    const { selectedId, instances } = this.providers.read()
+    const instance = instances.find((entry) => entry.id === selectedId)
+    const defaultSelection = this.providers.defaultSelection(selectedId) ?? null
+    const availability =
+      instance?.version &&
+      instance.models.length &&
+      !instance.catalogStale &&
+      (instance.status === 'ready' || instance.status === 'untested' || instance.status === 'checking')
+        ? {
+            executable: instance.command,
+            version: instance.version,
+            tested: instance.status !== 'untested',
+            models: instance.models
+          }
+        : null
+    const reason =
+      instance?.status === 'checking' || instance?.status === 'untested'
+        ? null
+        : (this.providers.unavailableReason(selectedId) ?? null)
+    return {
+      ...setup,
+      provider: instance?.provider ?? setup.provider,
+      checking: this.setupPending || instance?.status === 'checking',
+      selection: resetSelection ? defaultSelection : (setup.selection ?? defaultSelection),
+      availability,
+      untestedVersion: instance?.status === 'untested' ? instance.version : null,
+      acknowledgedVersion: instance?.acknowledgedVersion ?? null,
+      error:
+        this.profile === 'unavailable'
+          ? `${instance?.provider ?? setup.provider} is unavailable in this scenario. Retry the check.`
+          : reason
+    }
+  }
+  private providerChanged() {
+    const identity = this.providerIdentity()
+    const changed = identity !== this.setupProviderIdentity
+    if (changed) {
+      this.setupProviderIdentity = identity
+      this.setupGeneration++
+      this.setupPending = false
+    }
+    const setup = this.providerSetup(this.setup, changed)
+    this.workControl?.refreshCapabilities()
+    this.publish([
+      { kind: 'draftChanged', setup },
+      ...[...this.sessions.values()].map((session) => this.changed(session))
+    ])
+  }
+  private providerSelectionReason(sessionId?: string, choice?: ModelSelection) {
+    if (!this.providers) return undefined
+    const unavailable = this.workUnavailable(sessionId)
+    if (unavailable) return unavailable
+    const session = sessionId ? this.sessions.get(sessionId) : undefined
+    const instanceId = session?.providerInstance ?? this.providers.read().selectedId
+    const selected =
+      choice ??
+      (session
+        ? (this.workControl?.options(session.id)?.selection ?? session.turns.at(-1)?.modelSelection)
+        : this.setup.selection)
+    return selected ? this.providers.selectionReason(instanceId, selected) : 'Choose an available model.'
+  }
   summary(session: Session): SessionSummary {
     const turn = session.turns.at(-1)
     return {
@@ -204,13 +297,27 @@ export class MockWorld {
             ? 'Provider is unavailable; saved history remains readable.'
             : undefined) ??
         this.workspaces?.unavailableReason(session.id) ??
+        this.providers?.unavailableReason(session.providerInstance) ??
         (this.profile === 'unavailable' ? 'Provider is unavailable; saved history remains readable.' : null)
     }
   }
   private workUnavailable(id?: string) {
     if (this.recoveryProfile === 'storage-failure') return 'History storage is unavailable.'
     if (this.recoveryProfile === 'runtime-loss') return 'Earlier provider work could not be cleaned up.'
-    if (!id) return undefined
+    if (!id) {
+      if (this.profile === 'unavailable') return 'Provider is unavailable.'
+      if (this.providers) {
+        const selectedId = this.providers.read().selectedId
+        return (
+          this.providers.unavailableReason(selectedId) ??
+          (this.setup.checking ? 'Checking setup.' : undefined) ??
+          (this.setup.selection
+            ? this.providers.selectionReason(selectedId, this.setup.selection)
+            : 'Choose an available model.')
+        )
+      }
+      return this.setup.checking ? 'Checking setup.' : (this.setup.error ?? undefined)
+    }
     const session = this.sessions.get(id)
     return session ? (this.summary(session).continuationUnavailableReason ?? undefined) : 'Session not found.'
   }
@@ -280,13 +387,16 @@ export class MockWorld {
     return { kind: 'sessionChanged', session: this.summary(session) }
   }
   private createSession(text: string, workspace = this.setup.workspace, projectId = this.setup.projectId): Session {
+    const providerInstance = this.providers?.read().selectedId ?? 'default'
+    const instance = this.providers?.read().instances.find((entry) => entry.id === providerInstance)
+    if (this.providers && !instance) throw new Error('Selected provider instance is missing.')
     const session: Session = {
       id: this.id(),
       title: text.slice(0, 64),
       workspace,
       projectId,
-      provider: 'Codex',
-      providerInstance: 'default',
+      provider: instance?.provider ?? 'Codex',
+      providerInstance,
       providerConversationReference: this.id(),
       createdAtMs: this.clock.now(),
       lastActivityAtMs: this.clock.now(),
@@ -549,6 +659,40 @@ export class MockWorld {
           }
           break
         case 'configure': {
+          if (this.providers) {
+            const selectedId = this.providers.read().selectedId
+            const base = this.setup.selection ?? this.providers.defaultSelection(selectedId)
+            const choice = base
+              ? { ...base, model: command.model ?? base.model, effort: command.effort ?? base.effort }
+              : undefined
+            const modelChange = command.model !== null || command.effort !== null
+            const error = modelChange
+              ? this.profile === 'unavailable'
+                ? 'Provider is unavailable.'
+                : choice
+                  ? this.providers.selectionReason(selectedId, choice)
+                  : (this.providers.unavailableReason(selectedId) ?? 'Choose an available model.')
+              : undefined
+            if (error) {
+              reject(error)
+              break
+            }
+            const generation = ++this.setupGeneration
+            this.setupPending = true
+            this.publish([
+              {
+                kind: 'draftChanged',
+                setup: this.providerSetup({ ...this.setup, workspace: command.workspace, projectId: command.projectId })
+              }
+            ])
+            this.clock.schedule(400, () => {
+              if (generation !== this.setupGeneration) return
+              this.setupPending = false
+              const setup = modelChange && choice ? { ...this.setup, selection: choice } : this.setup
+              this.publish([{ kind: 'draftChanged', setup: this.providerSetup(setup) }])
+            })
+            break
+          }
           const generation = ++this.setupGeneration
           this.publish([
             {
@@ -591,6 +735,11 @@ export class MockWorld {
           }
           if (!command.text.trim()) {
             reject('Write a message first')
+            break
+          }
+          const modelError = this.providerSelectionReason(session?.id)
+          if (modelError) {
+            reject(modelError)
             break
           }
           if (session?.turns.some((t) => t.status === 'working' || t.status === 'stopping')) {
@@ -769,7 +918,15 @@ export class MockWorld {
           break
         }
         case 'acknowledgeVersion':
-          this.publish([{ kind: 'draftChanged', setup: { ...this.setup, acknowledgedVersion: command.version } }])
+          if (this.providers) {
+            const result = await this.providers.acknowledge(
+              command.providerInstance,
+              command.version,
+              command.commandId
+            )
+            if (!result.accepted) reject(result.error ?? 'Provider version could not be acknowledged.')
+          } else
+            this.publish([{ kind: 'draftChanged', setup: { ...this.setup, acknowledgedVersion: command.version } }])
           break
       }
     this.receipts.set(command.commandId, receipt)
@@ -811,12 +968,14 @@ export class MockWorld {
           true
         )
     }
+    this.providers?.restartChecks()
   }
   close() {
     this.history?.close()
     this.workControl?.close()
     this.workspaces?.close()
     this.conversation?.close()
+    this.providers?.close()
     this.clock.close()
     this.listeners.clear()
   }

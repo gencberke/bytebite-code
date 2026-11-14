@@ -53,6 +53,8 @@ import { partitionTurnItems, SessionTurnWork } from './session-turn-content'
 import { providerSetup } from './setup-mapping'
 import { turnBar, userMessage } from './timeline-mapping'
 import { conversationArtifacts, questionReceipt } from './conversation-mapping'
+import { ProviderSettingsScreen } from './provider-settings-screen'
+import { providerChoice, providerMark } from './provider-mapping'
 import { workControlView, workModes } from './work-control-mapping'
 
 /** The only provider instance today; the launch picker shows it as the choice it is. */
@@ -78,15 +80,24 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const [deleting, setDeleting] = useState<SessionSummary>()
   const [adopting, setAdopting] = useState<SessionSummary>()
   const [collapsed, setCollapsed] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const now = usePresentationTime()
   const workspace = workspaceDraft.value
   const storageError = snapshot?.storage?.error
   const setup = snapshot?.setup
-  const versionWarning = setup?.untestedVersion
-  const versionBlocked = !!versionWarning && setup?.acknowledgedVersion !== versionWarning
   const recoveryError = snapshot?.runtimeRecoveryError
   const draft = state.drafts[selected ?? ''] ?? ''
   const session = detail?.session
+  const instanceId = selected ? session?.providerInstance : state.providers?.selectedId
+  const instance = state.providers?.instances.find((entry) => entry.id === instanceId)
+  const versionWarning = controller.source.providers
+    ? instance?.status === 'untested'
+      ? instance.version
+      : undefined
+    : setup?.untestedVersion
+  const versionBlocked =
+    !!versionWarning &&
+    (controller.source.providers ? instance?.acknowledgedVersion : setup?.acknowledgedVersion) !== versionWarning
   const turn = session?.turns.at(-1)
   const history = selected ? state.history?.sessions[selected] : undefined
   const conversation = state.conversation
@@ -105,7 +116,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const workingTurn = turn?.status === 'working' || turn?.status === 'stopping'
   const queueMode = !!control && (workingTurn || control.queue.length > 0)
   const block = controller.block?.kind === 'turn-working' && control ? undefined : controller.block
-  const provider = setup?.provider ?? 'Codex'
+  const provider = instance?.provider ?? session?.provider ?? setup?.provider ?? 'Codex'
   const allSessions = orderedSessions(snapshot?.sessions ?? [])
   const allProjects = orderedProjects(snapshot?.projects ?? [])
   const listOrder = [
@@ -120,14 +131,18 @@ export function SessionScreen({ controller }: { controller: SessionController })
       current < 0 ? (step > 0 ? 0 : listOrder.length - 1) : Math.max(0, Math.min(listOrder.length - 1, current + step))
     void select(listOrder[next]!.id)
   }
-  useShortcuts({
-    'toggle-sidebar': () => setCollapsed((value) => !value),
-    'new-session': () => {
-      void openDraft()
+  useShortcuts(
+    {
+      'open-settings': controller.source.providers ? () => setSettingsOpen(true) : undefined,
+      'toggle-sidebar': () => setCollapsed((value) => !value),
+      'new-session': () => {
+        void openDraft()
+      },
+      'previous-session': () => changeSelection(-1),
+      'next-session': () => changeSelection(1)
     },
-    'previous-session': () => changeSelection(-1),
-    'next-session': () => changeSelection(1)
-  })
+    !settingsOpen
+  )
 
   const sessionActions = (row: SessionSummary): SessionMenuActions => ({
     onRename: () => {
@@ -152,13 +167,17 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const selectedSummary = snapshot?.sessions.find((row) => row.id === selected)
   const currentProject = allProjects.find((project) => project.id === draftProjectId)
   const selection = control?.next.selection ?? (selected ? turn?.modelSelection : setup?.selection)
-  const selectedModel = setup?.availability?.models.find((model) => model.id === selection?.model)
-  const models = (setup?.availability?.models ?? []).map((model) => ({
+  const catalog = controller.source.providers ? (instance?.models ?? []) : (setup?.availability?.models ?? [])
+  const selectedModel = catalog.find((model) => model.id === selection?.model)
+  const models = catalog.map((model) => ({
     id: model.id,
     label: model.label,
     effortLevels: model.efforts.map((id) => ({ id, label: id.charAt(0).toUpperCase() + id.slice(1) }))
   }))
-  const modelLabel = modelLabeller(setup)
+  const modelLabel = state.providers
+    ? (model: string) =>
+        state.providers!.instances.flatMap((entry) => entry.models).find((entry) => entry.id === model)?.label ?? model
+    : modelLabeller(setup)
   const notices = (
     <>
       {storageError ? <StorageErrorNotice error={storageError} path={snapshot?.storage?.path} /> : null}
@@ -208,7 +227,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
         selection ? (
           <>
             <ModelOptionsPicker
-              provider={codexInstance.provider}
+              provider={providerMark(provider)}
               models={models}
               modelId={selection.model}
               effort={
@@ -217,7 +236,13 @@ export function SessionScreen({ controller }: { controller: SessionController })
                   : undefined
               }
               options={[]}
-              disabledReason={selected && !control ? sessionOptionsFixedReason : undefined}
+              disabledReason={
+                controller.source.providers && instanceId
+                  ? controller.source.providers.unavailableReason(instanceId)
+                  : selected && !control
+                    ? sessionOptionsFixedReason
+                    : undefined
+              }
               onModelChange={(model) =>
                 control
                   ? controller.configureWork({ selection: { ...control.next.selection, model } })
@@ -263,6 +288,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const managedDraft = managed && !currentProject && workspace === controller.source.workspaces?.managedWorkspace
   const adoption = state.workspaces?.move
 
+  if (settingsOpen && controller.source.providers)
+    return <ProviderSettingsScreen controller={controller} state={state} onClose={() => setSettingsOpen(false)} />
+
   return (
     <AppShell
       className="h-dvh"
@@ -306,7 +334,12 @@ export function SessionScreen({ controller }: { controller: SessionController })
           }
         />
       }
-      statusBar={<StatusBar trailing={<WorkingSessionsCount count={working} />} />}
+      statusBar={
+        <StatusBar
+          onOpenSettings={controller.source.providers ? () => setSettingsOpen(true) : undefined}
+          trailing={<WorkingSessionsCount count={working} />}
+        />
+      }
     >
       <>
         {adopting && controller.source.workspaces ? (
@@ -372,9 +405,16 @@ export function SessionScreen({ controller }: { controller: SessionController })
                   }}
                 />
                 <ProviderInstancePicker
-                  instances={[codexInstance]}
-                  instanceId={codexInstance.id}
-                  onInstanceChange={() => {}}
+                  instances={
+                    state.providers && controller.source.providers
+                      ? state.providers.instances.map((entry) => providerChoice(entry, controller.source.providers!))
+                      : [codexInstance]
+                  }
+                  instanceId={state.providers?.selectedId ?? codexInstance.id}
+                  onInstanceChange={(id) => {
+                    if (controller.source.providers)
+                      void controller.workAction(() => controller.source.providers!.select(id, controller.commandId()))
+                  }}
                 />
               </>
             }
@@ -387,7 +427,13 @@ export function SessionScreen({ controller }: { controller: SessionController })
                   managed={managedDraft}
                   workspace={workspace}
                   onWorkspaceChange={controller.editWorkspace}
-                  onRefresh={() => void configure()}
+                  onRefresh={() =>
+                    controller.source.providers && state.providers
+                      ? void controller.workAction(() =>
+                          controller.source.providers!.recheck(state.providers!.selectedId, controller.commandId())
+                        )
+                      : void configure()
+                  }
                 />
                 {error ? <ActionErrorNotice error={error} /> : null}
               </>

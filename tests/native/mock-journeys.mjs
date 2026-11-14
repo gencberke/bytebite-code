@@ -79,7 +79,8 @@ async function runMockPilot({ service, binary, run }) {
     const before = savedState(app)
     try {
       await browser.url(
-        new URL('/mock.html?scenario=pilot&stage=launch&profile=ready&autoplay=0&motion=reduced', origin).href
+        new URL('/mock.html?scenario=pilot&stage=launch&profile=ready&autoplay=0&checks=ready&motion=reduced', origin)
+          .href
       )
       await browser.$('[data-selection-pending="false"]').waitForExist()
       await browser.$('aside[aria-label="Mock development"]').waitForDisplayed()
@@ -178,7 +179,9 @@ async function runConversation({ service, binary, run }) {
     await browser.$('[data-selection-pending="false"]').waitForExist()
     const before = savedState(app)
     try {
-      await browser.url(new URL('/mock.html?scenario=m1&stage=launch&autoplay=0&motion=reduced', origin).href)
+      await browser.url(
+        new URL('/mock.html?scenario=m1&stage=launch&autoplay=0&checks=ready&motion=reduced', origin).href
+      )
       await browser.$('[data-selection-pending="false"]').waitForExist()
       await browser.setWindowSize(1280, 850)
       const inner = await browser.execute(() => ({ width: innerWidth, height: innerHeight }))
@@ -326,7 +329,9 @@ async function runProjects({ service, binary, run }) {
       return (await app.identity()).session
     }
     try {
-      await browser.url(new URL('/mock.html?scenario=m1&stage=launch&autoplay=0&motion=reduced', origin).href)
+      await browser.url(
+        new URL('/mock.html?scenario=m1&stage=launch&autoplay=0&checks=ready&motion=reduced', origin).href
+      )
       await browser.$('[data-selection-pending="false"]').waitForExist()
       await browser.setWindowSize(1280, 850)
       const inner = await browser.execute(() => ({ width: innerWidth, height: innerHeight }))
@@ -500,7 +505,9 @@ async function runWorkControl({ service, binary, run }) {
       await tools(browser, false)
     }
     try {
-      await browser.url(new URL('/mock.html?scenario=m1&stage=launch&autoplay=0&motion=reduced', origin).href)
+      await browser.url(
+        new URL('/mock.html?scenario=m1&stage=launch&autoplay=0&checks=ready&motion=reduced', origin).href
+      )
       await browser.$('[data-selection-pending="false"]').waitForExist()
       await browser.setWindowSize(1280, 850)
       const inner = await browser.execute(() => ({ width: innerWidth, height: innerHeight }))
@@ -637,6 +644,7 @@ async function runHistory({ service, binary, run }) {
     const lifecycle = async (label) => {
       await tools(browser, true)
       await browser.$(`button=${label}`).click()
+      if (label === 'Restart app') await advance(browser, '500ms')
       await browser.$('[data-selection-pending="false"]').waitForExist()
     }
     const top = async () =>
@@ -651,7 +659,9 @@ async function runHistory({ service, binary, run }) {
         return element.getBoundingClientRect().top
       }, id)
     try {
-      await browser.url(new URL('/mock.html?scenario=m1&stage=launch&autoplay=0&motion=reduced', origin).href)
+      await browser.url(
+        new URL('/mock.html?scenario=m1&stage=launch&autoplay=0&checks=ready&motion=reduced', origin).href
+      )
       await browser.$('[data-selection-pending="false"]').waitForExist()
       await browser.setWindowSize(1280, 850)
       const inner = await browser.execute(() => ({ width: innerWidth, height: innerHeight }))
@@ -805,6 +815,184 @@ async function runHistory({ service, binary, run }) {
   return app.result
 }
 
+async function runProviders({ service, binary, run }) {
+  const app = new CodexApp(service, binary, run, 'providers', 'ordinary')
+  await app.run(async () => {
+    const { browser } = app
+    const origin = await browser.getUrl()
+    await browser.$('[data-selection-pending="false"]').waitForExist()
+    const before = savedState(app)
+    const settings = async () => {
+      await browser.$('button[aria-label="Settings"]').click()
+      await browser.$('[data-slot="settings-page"]').waitForDisplayed()
+    }
+    const closeSettings = async () => {
+      await browser.$('button[aria-label="Close settings"]').click()
+      await browser.$('[data-engine-ready="true"]').waitForExist()
+    }
+    const pick = async (label) => {
+      await browser.$('button[aria-label="Provider"]').click()
+      await browser.keys('ArrowDown')
+      await browser.$(`[role="menuitemradio"]*=${label}`).click()
+      await until(
+        async () => (await browser.$('button[aria-label="Provider"]').getText()).includes(label),
+        'provider selected'
+      )
+    }
+    const profile = async (id, value) => {
+      await tools(browser, true)
+      await chooseSelect(browser, 'Scenario provider instance', id)
+      await chooseSelect(browser, 'Provider scenario', value)
+      await tools(browser, false)
+      await advance(browser, '500ms')
+    }
+    try {
+      await browser.url(new URL('/mock.html?scenario=m1&stage=launch&autoplay=0&motion=reduced', origin).href)
+      await browser.$('[data-selection-pending="false"]').waitForExist()
+      await browser.setWindowSize(1280, 850)
+      const inner = await browser.execute(() => ({ width: innerWidth, height: innerHeight }))
+      await browser.setWindowSize(2560 - inner.width, 1700 - inner.height)
+      assert.match(await browser.$('[data-slot="provider-setup"]').getText(), /Checking Codex/)
+      assert.equal(await browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
+      await capture(app, 'automatic-checking')
+      await settings()
+      assert.equal((await browser.$$('[data-provider-status="checking"]')).length, 2)
+      await capture(app, 'settings-checking')
+      await advance(browser, '500ms')
+      assert.equal((await browser.$$('[data-provider-status="ready"]')).length, 2)
+      await capture(app, 'settings-ready')
+      await closeSettings()
+      await browser.$('textarea[aria-label="Message"]').setValue('Unsent launch draft')
+      await settings()
+      await browser.$('button=Add instance').click()
+      await browser.$('input[aria-label="Instance name"]').setValue('Work')
+      await chooseSelect(browser, 'Instance provider', 'Claude')
+      await browser.$('input[aria-label="Configuration directory"]').setValue('/mock/providers/work')
+      await capture(app, 'create-instance')
+      await browser.$('button=Save instance').click()
+      await until(async () => (await browser.$$('[data-provider-instance]')).length === 3, 'new instance shown')
+      const ids = await browser.$$('[data-provider-instance]').map((row) => row.getAttribute('data-provider-instance'))
+      const work = ids.find((id) => id !== 'default' && id !== 'claude-default')
+      assert.ok(work)
+      await advance(browser, '500ms')
+      await browser.$(`[data-provider-instance="${work}"]`).$('button=Edit').click()
+      await browser.$('input[aria-label="Instance name"]').setValue('Work updated')
+      await browser.$('button=Save instance').click()
+      await closeSettings()
+      assert.equal(await browser.$('textarea[aria-label="Message"]').getValue(), 'Unsent launch draft')
+      await pick('Claude · Work updated')
+      assert.match(await browser.$('button[aria-label="Model and options, Claude"]').getText(), /Claude Haiku 5.5/)
+      await capture(app, 'claude-instance-selected')
+      for (const value of ['missing', 'signed-out', 'incompatible', 'failed-refresh']) {
+        await profile(work, value)
+        assert.match(await browser.$('button[aria-label="Provider"]').getText(), /Work updated/)
+        assert.equal(await browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
+        await capture(app, `launch-${value}`)
+        await settings()
+        const row = browser.$(`[data-provider-instance="${work}"]`)
+        assert.equal(await row.getAttribute('data-provider-status'), value === 'failed-refresh' ? 'failed' : value)
+        if (value === 'failed-refresh') assert.match(await row.getText(), /Last known models \(refresh required\)/)
+        await capture(app, `settings-${value}`)
+        await row.$('button=Check again').click()
+        assert.equal(await row.getAttribute('data-provider-status'), 'checking')
+        await advance(browser, '500ms')
+        await closeSettings()
+      }
+      await profile(work, 'untested')
+      await browser.$('[data-slot="version-warning"]').waitForDisplayed()
+      await capture(app, 'untested-claude')
+      await browser.$('button=Use this version for this app run').click()
+      assert.equal(await browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), false)
+      await app.send('Check the mock Claude workspace')
+      const claudeSession = (await app.identity()).session
+      await capture(app, 'claude-working')
+      await browser.$('button[aria-label="Stop the agent"]').click()
+      await advance(browser, '500ms')
+      await app.newSession()
+      await advance(browser, '500ms')
+      await pick('Codex · Default')
+      await app.selectSession(claudeSession)
+      assert.match(await browser.$('button[aria-label="Model and options, Claude"]').getText(), /Claude Haiku 5.5/)
+      await app.send('Follow up using the same Claude instance')
+      assert.equal((await browser.$$('[data-turn-status]')).length, 2)
+      await browser.$('button[aria-label="Stop the agent"]').click()
+      await advance(browser, '500ms')
+      await settings()
+      await browser.$(`[data-provider-instance="${work}"]`).$('button=Edit').click()
+      assert.equal(await browser.$('input[aria-label="Provider command"]').isEnabled(), false)
+      await capture(app, 'bound-instance-edit')
+      await browser.keys('Escape')
+      await browser.$('[data-slot="settings-page"]').waitForDisplayed()
+      assert.equal(await browser.$('[role="dialog"]').isExisting(), false)
+      await browser.$(`[data-provider-instance="${work}"]`).$('button=Remove').click()
+      await capture(app, 'remove-instance-confirmation')
+      await browser.$('button=Remove instance').click()
+      await closeSettings()
+      assert.equal((await browser.$$('[data-turn-status]')).length, 2)
+      assert.equal(await browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
+      await capture(app, 'removed-instance-history')
+      await tools(browser, true)
+      await chooseSelect(browser, 'Provider scenario', 'missing')
+      await tools(browser, false)
+      await advance(browser, '500ms')
+      await settings()
+      assert.equal(
+        await browser.$('[data-provider-instance="default"]').getAttribute('data-provider-status'),
+        'missing',
+        'scenario tools target the displayed remaining instance after removal'
+      )
+      await tools(browser, true)
+      assert.equal(await browser.$('select[aria-label="Scenario provider instance"]').getValue(), 'default')
+      assert.equal(await browser.$('select[aria-label="Provider scenario"]').getValue(), 'missing')
+      await chooseSelect(browser, 'Scenario provider instance', 'claude-default')
+      await chooseSelect(browser, 'Scenario provider instance', 'default')
+      assert.equal(
+        await browser.$('select[aria-label="Provider scenario"]').getValue(),
+        'missing',
+        'returning to an instance retains its actual scenario'
+      )
+      await chooseSelect(browser, 'Provider scenario', 'ready')
+      await tools(browser, false)
+      await advance(browser, '500ms')
+      assert.equal(await browser.$('[data-provider-instance="default"]').getAttribute('data-provider-status'), 'ready')
+      await closeSettings()
+      await app.newSession()
+      await advance(browser, '500ms')
+      await pick('Codex · Default')
+      await profile('default', 'untested')
+      await browser.$('button=Use this version for this app run').click()
+      await tools(browser, true)
+      await browser.$('button=Restart app').click()
+      await advance(browser, '500ms')
+      await browser.$('button=Use this version for this app run').waitForDisplayed()
+      await capture(app, 'restart-clears-acknowledgement')
+      assert.deepEqual(savedState(app), before)
+      assert.deepEqual(await app.records(), [])
+      app.result.assertions.push(
+        'Automatic checks, both providers and named instance CRUD, checking/ready/missing/signed-out/incompatible/untested/stale-refresh/retry; selected unavailable instance retained, session binding retained across draft switch/removal, app-run acknowledgement reset; native store unchanged and zero provider traffic'
+      )
+      for (const state of ['ready', 'checking', 'stale', 'untested', 'signedOut', 'editBound']) {
+        await browser.url(
+          new URL(
+            `/fixtures.html?file=components/settings/provider-management&state=${state}&bare=1&motion=reduced`,
+            origin
+          ).href
+        )
+        await browser.$(state === 'editBound' ? '[role="dialog"]' : '[data-slot="settings-page"]').waitForExist()
+        await capture(app, `fixture-${state}`)
+      }
+    } catch (error) {
+      await app.capture('providers-failure')
+      await writeFile(join(app.output, 'providers-failure-dom.html'), await browser.getPageSource())
+      throw error
+    } finally {
+      await browser.url(origin)
+      await browser.$('[data-engine-ready="true"]').waitForExist()
+    }
+  })
+  return app.result
+}
+
 export async function runMockJourneys({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
   const cases = {
@@ -812,7 +1000,8 @@ export async function runMockJourneys({ service, binary, run, only }) {
     conversation: runConversation,
     projects: runProjects,
     controls: runWorkControl,
-    history: runHistory
+    history: runHistory,
+    providers: runProviders
   }
   assert.ok(!only || cases[only], `Unknown mock journey: ${only}`)
   const results = []

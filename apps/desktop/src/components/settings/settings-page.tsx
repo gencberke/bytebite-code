@@ -3,6 +3,7 @@ import { useEffect, type ReactNode } from 'react'
 import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
 import { WindowControlsInset } from '@/components/app-shell/window-controls-inset'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/class-names'
 import type { SettingsPageId } from './settings-view'
 
 export const settingsPages: { id: SettingsPageId; label: string; icon: LucideIcon }[] = [
@@ -15,6 +16,8 @@ export const settingsPages: { id: SettingsPageId; label: string; icon: LucideIco
 
 type SettingsPageProps = {
   pageId: SettingsPageId
+  pages?: SettingsPageId[]
+  className?: string
   onPageChange: (id: SettingsPageId) => void
   onClose: () => void
   /** The current page's groups. */
@@ -25,7 +28,7 @@ type SettingsPageProps = {
  * Settings as a full page in place of the sidebar and session (orca-screens.md, App shell):
  * a page list on the left, the page on the right. Esc or the X goes back.
  */
-export function SettingsPage({ pageId, onPageChange, onClose, children }: SettingsPageProps) {
+export function SettingsPage({ pageId, pages, className, onPageChange, onClose, children }: SettingsPageProps) {
   const page = settingsPages.find((candidate) => candidate.id === pageId)
 
   useEffect(() => {
@@ -37,21 +40,26 @@ export function SettingsPage({ pageId, onPageChange, onClose, children }: Settin
   }, [onClose])
 
   return (
-    <div data-slot="settings-page" className="flex h-full min-h-0 bg-background text-foreground">
-      <aside aria-label="Settings pages" className="flex w-70 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
+    <div data-slot="settings-page" className={cn('flex h-full min-h-0 bg-background text-foreground', className)}>
+      <aside
+        aria-label="Settings pages"
+        className="flex w-70 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground"
+      >
         <header data-tauri-drag-region className="flex h-9 shrink-0 items-center px-1.5">
           <WindowControlsInset />
         </header>
         <nav className="flex flex-col gap-0.5 px-1.5">
-          {settingsPages.map((candidate) => (
-            <SidebarNavButton
-              key={candidate.id}
-              icon={candidate.icon}
-              label={candidate.label}
-              current={candidate.id === pageId}
-              onSelect={() => onPageChange(candidate.id)}
-            />
-          ))}
+          {settingsPages
+            .filter((candidate) => !pages || pages.includes(candidate.id))
+            .map((candidate) => (
+              <SidebarNavButton
+                key={candidate.id}
+                icon={candidate.icon}
+                label={candidate.label}
+                current={candidate.id === pageId}
+                onSelect={() => onPageChange(candidate.id)}
+              />
+            ))}
         </nav>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
@@ -62,7 +70,13 @@ export function SettingsPage({ pageId, onPageChange, onClose, children }: Settin
           </span>
           <h1 className="font-medium">{page?.label}</h1>
           <div data-tauri-drag-region className="flex-1 self-stretch" />
-          <Button variant="ghost" size="icon-sm" aria-label="Close settings" onClick={onClose} className="text-muted-foreground">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Close settings"
+            onClick={onClose}
+            className="text-muted-foreground"
+          >
             <X />
           </Button>
         </header>

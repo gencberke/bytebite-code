@@ -6,6 +6,7 @@ import type { ConversationState, QuestionAnswer, QuestionRequest } from '../app-
 import type { WorkspaceState } from '../app-source/workspace-source'
 import type { WorkControlState, WorkOptions } from '../app-source/work-control-source'
 import type { CommandReceipt } from '../generated/contracts'
+import type { ProviderState } from '../app-source/provider-source'
 import type { HistoryState } from '../app-source/history-source'
 
 export type QuestionDraft = { step: number; answers: QuestionAnswer[] }
@@ -25,6 +26,7 @@ export type SessionControllerState = {
   workspaces?: WorkspaceState
   workControl?: WorkControlState
   history?: HistoryState
+  providers?: ProviderState
   questionDrafts: Record<string, QuestionDraft>
 }
 
@@ -53,6 +55,7 @@ export class SessionController {
   private stopWorkspaces?: () => void
   private stopWorkControl?: () => void
   private stopHistory?: () => void
+  private stopProviders?: () => void
   readonly connection: SessionConnection
   readonly source: SessionSource
   readonly platform: PlatformSource
@@ -75,6 +78,7 @@ export class SessionController {
           workspaces: this.source.workspaces?.read(),
           workControl: this.source.workControl?.read(),
           history: this.source.history?.read(),
+          providers: this.source.providers?.read(),
           ...(removed ? { draftProjectId: null } : {}),
           ...(snapshot.setup && this.state.workspaceDraft.checked
             ? { workspaceDraft: { value: snapshot.setup.workspace, checked: true } }
@@ -91,6 +95,7 @@ export class SessionController {
     this.stopWorkspaces = source.workspaces?.subscribe(() => this.update({ workspaces: source.workspaces?.read() }))
     this.stopWorkControl = source.workControl?.subscribe(() => this.update({ workControl: source.workControl?.read() }))
     this.stopHistory = source.history?.subscribe(() => this.update({ history: source.history?.read() }))
+    this.stopProviders = source.providers?.subscribe(() => this.update({ providers: source.providers?.read() }))
     // A renderer start selects the draft; navigating/remounting a screen never reconnects.
     void this.select()
   }
@@ -219,7 +224,9 @@ export class SessionController {
   get block(): ComposerBlock | undefined {
     const { snapshot, detail, selected, selectionPending, configurePending, sending, workspaceDraft } = this.state
     const setup = snapshot?.setup
-    const provider = setup?.provider ?? 'Codex'
+    const instanceId = selected ? detail?.session.providerInstance : this.state.providers?.selectedId
+    const instance = this.state.providers?.instances.find((entry) => entry.id === instanceId)
+    const provider = instance?.provider ?? detail?.session.provider ?? setup?.provider ?? 'Codex'
     const turn = detail?.session.turns.at(-1)
     const reason = selected
       ? snapshot?.sessions.find((row) => row.id === selected)?.continuationUnavailableReason
@@ -231,7 +238,11 @@ export class SessionController {
     if (selectionPending) return { kind: 'switching' }
     if (configurePending) return { kind: 'updating-target' }
     if (sending) return { kind: 'sending' }
-    if (setup?.untestedVersion && setup.acknowledgedVersion !== setup.untestedVersion)
+    if (
+      this.source.providers
+        ? instance?.status === 'untested' && instance.acknowledgedVersion !== instance.version
+        : setup?.untestedVersion && setup.acknowledgedVersion !== setup.untestedVersion
+    )
       return { kind: 'version-unacknowledged', provider }
     if (selected && !detail?.session) return { kind: 'loading-session' }
     const workspaceReason = !selected
@@ -389,6 +400,15 @@ export class SessionController {
       })
   }
   acknowledgeVersion = async () => {
+    const id = this.state.selected ? this.state.detail?.session.providerInstance : this.state.providers?.selectedId
+    const instance = this.state.providers?.instances.find((entry) => entry.id === id)
+    if (this.source.providers) {
+      if (instance?.version)
+        await this.workAction(() =>
+          this.source.providers!.acknowledge(instance.id, instance.version!, this.commandId())
+        )
+      return
+    }
     const version = this.state.snapshot?.setup?.untestedVersion
     if (version)
       await this.action({
@@ -406,6 +426,7 @@ export class SessionController {
     }
   }
   close() {
+    this.stopProviders?.()
     this.stopHistory?.()
     this.stopWorkControl?.()
     this.stopWorkspaces?.()

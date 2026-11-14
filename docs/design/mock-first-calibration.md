@@ -9,13 +9,13 @@ motion. Native screenshots include the host chrome strip. The completion owner
 opened the launch, work, approval and settled captures; a separate review is
 recorded below. Same composites/mappers are used in both entries.
 
-| Shared state | Mock | Real scripted peer |
-| --- | --- | --- |
-| Ready launch | [Light](../../artifacts/native/2026-11-13T23-42-31.244Z/mock/pilot/launch-light.png), [dark](../../artifacts/native/2026-11-13T23-42-31.244Z/mock/pilot/launch-dark.png) | [Light](../../artifacts/native/2026-11-13T23-37-11.766Z/ui-parity/main/launch-folder-light.png), [dark](../../artifacts/native/2026-11-13T23-37-11.766Z/ui-parity/main/launch-folder-dark.png) |
-| Working | [Light](../../artifacts/native/2026-11-13T23-42-31.244Z/mock/pilot/working-light.png), [dark](../../artifacts/native/2026-11-13T23-42-31.244Z/mock/pilot/working-dark.png) | [Light](../../artifacts/native/2026-11-13T23-37-11.766Z/ui-parity/main/working-light.png), [dark](../../artifacts/native/2026-11-13T23-37-11.766Z/ui-parity/main/working-dark.png) |
-| Approval | [Light](../../artifacts/native/2026-11-13T23-42-31.244Z/mock/pilot/approval-light.png), [dark](../../artifacts/native/2026-11-13T23-42-31.244Z/mock/pilot/approval-dark.png) | [Light](../../artifacts/native/2026-11-13T23-37-42.944Z/ui-parity/approval/approval-pending-light.png), [dark](../../artifacts/native/2026-11-13T23-37-42.944Z/ui-parity/approval/approval-pending-dark.png) |
-| Answer submitting | [Light](../../artifacts/native/2026-11-13T23-42-31.244Z/mock/pilot/answer-submitting-light.png), [dark](../../artifacts/native/2026-11-13T23-42-31.244Z/mock/pilot/answer-submitting-dark.png) | [Light](../../artifacts/native/2026-11-13T23-37-42.944Z/ui-parity/approval/approval-submitted-light.png), [dark](../../artifacts/native/2026-11-13T23-37-42.944Z/ui-parity/approval/approval-submitted-dark.png) |
-| Settled receipt | [Light](../../artifacts/native/2026-11-13T23-42-31.244Z/mock/pilot/settled-light.png), [dark](../../artifacts/native/2026-11-13T23-42-31.244Z/mock/pilot/settled-dark.png) | [Light](../../artifacts/native/2026-11-13T23-37-42.944Z/ui-parity/approval/approval-receipt-expanded-light.png), [dark](../../artifacts/native/2026-11-13T23-37-42.944Z/ui-parity/approval/approval-receipt-expanded-dark.png) |
+| Shared state      | Mock                                                                                                                                                                                           | Real scripted peer                                                                                                                                                                                                             |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Ready launch      | [Light](../../artifacts/native/2026-11-13T23-42-31.244Z/mock/pilot/launch-light.png), [dark](../../artifacts/native/2026-11-13T23-42-31.244Z/mock/pilot/launch-dark.png)                       | [Light](../../artifacts/native/2026-11-13T23-37-11.766Z/ui-parity/main/launch-folder-light.png), [dark](../../artifacts/native/2026-11-13T23-37-11.766Z/ui-parity/main/launch-folder-dark.png)                                 |
+| Working           | [Light](../../artifacts/native/2026-11-13T23-42-31.244Z/mock/pilot/working-light.png), [dark](../../artifacts/native/2026-11-13T23-42-31.244Z/mock/pilot/working-dark.png)                     | [Light](../../artifacts/native/2026-11-13T23-37-11.766Z/ui-parity/main/working-light.png), [dark](../../artifacts/native/2026-11-13T23-37-11.766Z/ui-parity/main/working-dark.png)                                             |
+| Approval          | [Light](../../artifacts/native/2026-11-13T23-42-31.244Z/mock/pilot/approval-light.png), [dark](../../artifacts/native/2026-11-13T23-42-31.244Z/mock/pilot/approval-dark.png)                   | [Light](../../artifacts/native/2026-11-13T23-37-42.944Z/ui-parity/approval/approval-pending-light.png), [dark](../../artifacts/native/2026-11-13T23-37-42.944Z/ui-parity/approval/approval-pending-dark.png)                   |
+| Answer submitting | [Light](../../artifacts/native/2026-11-13T23-42-31.244Z/mock/pilot/answer-submitting-light.png), [dark](../../artifacts/native/2026-11-13T23-42-31.244Z/mock/pilot/answer-submitting-dark.png) | [Light](../../artifacts/native/2026-11-13T23-37-42.944Z/ui-parity/approval/approval-submitted-light.png), [dark](../../artifacts/native/2026-11-13T23-37-42.944Z/ui-parity/approval/approval-submitted-dark.png)               |
+| Settled receipt   | [Light](../../artifacts/native/2026-11-13T23-42-31.244Z/mock/pilot/settled-light.png), [dark](../../artifacts/native/2026-11-13T23-42-31.244Z/mock/pilot/settled-dark.png)                     | [Light](../../artifacts/native/2026-11-13T23-37-42.944Z/ui-parity/approval/approval-receipt-expanded-light.png), [dark](../../artifacts/native/2026-11-13T23-37-42.944Z/ui-parity/approval/approval-receipt-expanded-dark.png) |
 
 The launch geometry, conversation width, typography, sidebar states, Request
 above-composer placement and composer actions remain shared. Scenario text,
@@ -47,12 +47,12 @@ The coordinator inspected question drafts, sidebar state and finalizing captures
 independent Sol xhigh review inspected all eight named states in both themes.
 No actionable layout/anatomy/typography finding remains.
 
-| State | Connected mock | Fixture comparison |
-| --- | --- | --- |
-| Restored multiple choice | [Light](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/question-draft-restored-light.png), [dark](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/question-draft-restored-dark.png) | [Existing question fixture](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/fixture-twoQuestionsOnSecond-dark.png) |
-| Answer submitting | [Light](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/question-submitting-light.png), [dark](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/question-submitting-dark.png) | [Existing sending fixture](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/fixture-sending-dark.png) |
-| Finalizing plan/tasks | [Light](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/finalizing-light.png), [dark](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/finalizing-dark.png) | [New pending fixture](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/fixture-finalizing-light.png) |
-| Cancelled and failed / unknown usage | [Light](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/cancelled-and-failed-light.png), [dark](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/cancelled-and-failed-dark.png) | [New pending fixture](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/fixture-usageUnavailable-dark.png) |
+| State                                | Connected mock                                                                                                                                                                                                           | Fixture comparison                                                                                                                   |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Restored multiple choice             | [Light](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/question-draft-restored-light.png), [dark](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/question-draft-restored-dark.png) | [Existing question fixture](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/fixture-twoQuestionsOnSecond-dark.png) |
+| Answer submitting                    | [Light](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/question-submitting-light.png), [dark](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/question-submitting-dark.png)         | [Existing sending fixture](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/fixture-sending-dark.png)               |
+| Finalizing plan/tasks                | [Light](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/finalizing-light.png), [dark](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/finalizing-dark.png)                           | [New pending fixture](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/fixture-finalizing-light.png)                |
+| Cancelled and failed / unknown usage | [Light](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/cancelled-and-failed-light.png), [dark](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/cancelled-and-failed-dark.png)       | [New pending fixture](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/fixture-usageUnavailable-dark.png)           |
 
 The pending `conversation-artifacts` composite composes the existing PlanCard
 and task list with a reported/unknown usage row. Active tasks are docked; completed
@@ -77,12 +77,12 @@ open visual finding. The final source keeps dialog titles current during delayed
 title generation and adds workspace/title fixture exports; existing fixtures are
 unchanged.
 
-| State | Connected mock | Pending reference |
-| --- | --- | --- |
-| Existing Project conflicts | [Light](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/existing-project-conflict-light.png), [dark](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/existing-project-conflict-dark.png) | [Conflict fixture](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/fixture-conflicts-dark.png) |
-| Moving | [Light](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/moving-light.png), [dark](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/moving-dark.png) | [Moving fixture](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/fixture-moving-light.png) |
-| Unsupported continuation | [Light](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/move-unsupported-light.png), [dark](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/move-unsupported-dark.png) | [Unsupported fixture](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/fixture-unsupported-dark.png) |
-| Title fallback | [Light](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/title-fallback-light.png), [dark](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/title-fallback-dark.png) | [Title fixture](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/fixture-title-unavailable-light.png) |
+| State                      | Connected mock                                                                                                                                                                                                       | Pending reference                                                                                                  |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Existing Project conflicts | [Light](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/existing-project-conflict-light.png), [dark](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/existing-project-conflict-dark.png) | [Conflict fixture](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/fixture-conflicts-dark.png)       |
+| Moving                     | [Light](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/moving-light.png), [dark](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/moving-dark.png)                                       | [Moving fixture](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/fixture-moving-light.png)           |
+| Unsupported continuation   | [Light](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/move-unsupported-light.png), [dark](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/move-unsupported-dark.png)                   | [Unsupported fixture](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/fixture-unsupported-dark.png)  |
+| Title fallback             | [Light](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/title-fallback-light.png), [dark](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/title-fallback-dark.png)                       | [Title fixture](../../artifacts/native/2026-11-14T00-25-42.275Z/mock/projects/fixture-title-unavailable-light.png) |
 
 The new `project-adoption` dialog and `workspace-session` notices are pending.
 The dialog uses existing dialog/button/input tokens and explicit per-file choices;
@@ -93,7 +93,6 @@ as well as initial animations; the earlier dark button artifact is resolved.
 Narrow windows, long file lists, motion sequences and physical pointer/select
 behavior remain unverified. PC-03/PC-04 await owner review. Nothing here establishes
 real files, actual generated titles, cross-root provider continuation or approval.
-
 
 ## J04 breadth comparison
 
@@ -109,12 +108,12 @@ this is not exact matched-state parity. A later same-binary walk at
 `2026-11-14T00-50-32.652Z` additionally verified changing effort through the picker;
 the coordinator inspected its captured-options dark image.
 
-| State | Connected mock | Pending fixture |
-| --- | --- | --- |
-| Queue paused after Stop | [Light](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/stopped-paused-draft-light.png), [dark](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/stopped-paused-draft-dark.png) | [Paused](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/fixture-paused-light.png) |
-| Unconfirmed steering | [Light](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/steer-uncertain-paused-light.png), [dark](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/steer-uncertain-paused-dark.png) | [Receipt](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/fixture-uncertain-dark.png) |
-| Captured versus next choices | [Light](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/captured-options-light.png), [dark](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/captured-options-dark.png) | Existing queue/model/permission composites; pending metadata rows |
-| Rejected mode change | [Light](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/settings-rejected-light.png), [dark](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/settings-rejected-dark.png) | Existing action-error notice |
+| State                        | Connected mock                                                                                                                                                                                                 | Pending fixture                                                                                     |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Queue paused after Stop      | [Light](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/stopped-paused-draft-light.png), [dark](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/stopped-paused-draft-dark.png)     | [Paused](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/fixture-paused-light.png)    |
+| Unconfirmed steering         | [Light](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/steer-uncertain-paused-light.png), [dark](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/steer-uncertain-paused-dark.png) | [Receipt](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/fixture-uncertain-dark.png) |
+| Captured versus next choices | [Light](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/captured-options-light.png), [dark](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/captured-options-dark.png)             | Existing queue/model/permission composites; pending metadata rows                                   |
+| Rejected mode change         | [Light](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/settings-rejected-light.png), [dark](../../artifacts/native/2026-11-14T00-47-24.835Z/mock/controls/settings-rejected-dark.png)           | Existing action-error notice                                                                        |
 
 The dock reuses QueueMessages, buttons, notices and chat tokens. Plan and permission
 controls use existing composites; existing fixture versions are untouched. The
@@ -123,7 +122,6 @@ also shows its paused queue; width/content differences are expected. Comparison
 is structural, not pixel parity. PC-05 is provisional. Narrow windows, long queues,
 physical input and motion sequences remain unverified; no owner approval or real
 provider enforcement is established.
-
 
 ## J06 breadth comparison
 
@@ -135,11 +133,11 @@ loading/retry, recovery, unavailable/read-only and storage/runtime captures; fin
 follow-up confirmed the corrected 10-second text and action states with no open
 concrete visual finding.
 
-| State | Connected mock | Pending fixture |
-| --- | --- | --- |
-| Older read loading | [Light](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/older-loading-light.png), [dark](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/older-loading-dark.png) | [Loading](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/fixture-loading-light.png) |
-| Failed older read | [Light](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/older-retry-light.png), [dark](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/older-retry-dark.png) | [Retry](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/fixture-retry-dark.png) |
-| Manual recovery | [Light](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/restart-interrupted-light.png), [dark](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/restart-interrupted-dark.png) | [Manual](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/fixture-manual-dark.png) |
+| State                               | Connected mock                                                                                                                                                                                                             | Pending fixture                                                                                             |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Older read loading                  | [Light](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/older-loading-light.png), [dark](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/older-loading-dark.png)                                 | [Loading](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/fixture-loading-light.png)           |
+| Failed older read                   | [Light](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/older-retry-light.png), [dark](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/older-retry-dark.png)                                     | [Retry](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/fixture-retry-dark.png)                |
+| Manual recovery                     | [Light](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/restart-interrupted-light.png), [dark](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/restart-interrupted-dark.png)                     | [Manual](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/fixture-manual-dark.png)              |
 | Blocked countdown, Cancel available | [Light](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/blocked-countdown-cancellable-light.png), [dark](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/blocked-countdown-cancellable-dark.png) | [Countdown](../../artifacts/native/2026-11-14T01-11-37.934Z/mock/history/fixture-blockedCountdown-dark.png) |
 
 The quiet top cue preserves space while a read is pending. Recovery composes the
@@ -149,3 +147,30 @@ New fixtures remain pending and existing versions are untouched. ChatFrame uses
 this is structural comparison, not exact pixel parity. Physical scroll/input,
 narrow windows, motion sequences and matching fixtures for every failure state
 remain unverified. No owner approval or real persistence is implied.
+
+## J01 breadth comparison
+
+Pending design, 2026-11-14. Connected/fixture captures from the combined run
+`2026-11-14T01-24-42.026Z` (binary
+`56b33f9d0e557e60a8a31489fb11e0037f8c44064679c8c2bbe6be3f5b2983f0`).
+The final `2026-11-14T01-28-48.668Z` binary `988b6368b402a021e6b5afb06f23eb3aae4bfc5f9404f6a83f10b11e5c762693` changes only development-tool target/profile
+selection and passes the provider walk again. Root inspected ready settings,
+bound editor, failed refresh, removed-instance history and Claude launch in both
+theme contexts. Independent Sol xhigh opened the ready/checking/stale/signed-out/
+untested, editor/removal/history and launch captures; no product layout finding.
+
+| State                 | Connected mock                                                                                                                                                                                                     | Pending fixture                                                                                              |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| Ready providers       | [Light](../../artifacts/native/2026-11-14T01-24-42.026Z/mock/providers/settings-ready-light.png), [dark](../../artifacts/native/2026-11-14T01-24-42.026Z/mock/providers/settings-ready-dark.png)                   | [Ready](../../artifacts/native/2026-11-14T01-24-42.026Z/mock/providers/fixture-ready-dark.png)               |
+| Automatic checks      | [Light](../../artifacts/native/2026-11-14T01-24-42.026Z/mock/providers/settings-checking-light.png), [dark](../../artifacts/native/2026-11-14T01-24-42.026Z/mock/providers/settings-checking-dark.png)             | [Checking](../../artifacts/native/2026-11-14T01-24-42.026Z/mock/providers/fixture-checking-light.png)        |
+| Failed refresh        | [Light](../../artifacts/native/2026-11-14T01-24-42.026Z/mock/providers/settings-failed-refresh-light.png), [dark](../../artifacts/native/2026-11-14T01-24-42.026Z/mock/providers/settings-failed-refresh-dark.png) | [Stale catalog](../../artifacts/native/2026-11-14T01-24-42.026Z/mock/providers/fixture-stale-dark.png)       |
+| Bound instance editor | [Light](../../artifacts/native/2026-11-14T01-24-42.026Z/mock/providers/bound-instance-edit-light.png), [dark](../../artifacts/native/2026-11-14T01-24-42.026Z/mock/providers/bound-instance-edit-dark.png)         | [Locked identity](../../artifacts/native/2026-11-14T01-24-42.026Z/mock/providers/fixture-editBound-dark.png) |
+
+Provider management uses existing Settings groups, marks, inputs, dialog and
+button tokens. Existing fixtures are unchanged. Fixture viewport is 1100 pixels
+versus the connected 1280; some fixture samples have two instances while the
+connected failure sample has three. Line wraps and vertical density therefore
+differ; this is structural comparison, not exact matched-state pixel parity.
+The model id remains visible when a removed instance no longer supplies its
+catalog. Physical native selects, narrow layout, motion sequences and exhaustive
+focus-order acceptance remain unverified. PC-06–PC-08 and owner approval stay open.

@@ -24,13 +24,13 @@ export function LaunchConnection({
   const [expanded, setExpanded] = useState(defaultExpanded)
   return (
     <div data-slot="provider-setup" className="flex flex-col gap-2">
-      {view.checking ? <PlainNotice>Checking Codex…</PlainNotice> : null}
+      {view.checking ? <PlainNotice>Checking {view.provider}…</PlainNotice> : null}
       {view.error ? (
         <TonedNotice
-          notice={{ tone: 'error', title: 'Codex is unavailable', body: view.error }}
+          notice={{ tone: 'error', title: `${view.provider} is unavailable`, body: view.error }}
           actions={
             <Button variant="outline" size="sm" onClick={onRefresh}>
-              Check Codex
+              Check {view.provider}
             </Button>
           }
         />
@@ -54,7 +54,7 @@ export function LaunchConnection({
             <p className="text-muted-foreground">A separate workspace is created for each new session.</p>
           ) : null}
           <Button variant="outline" size="sm" onClick={onRefresh} disabled={view.checking}>
-            Check Codex
+            Check {view.provider}
           </Button>
           {view.version || view.executable ? (
             <p className="break-all font-mono">{[view.version, view.executable].filter(Boolean).join(' · ')}</p>

@@ -5,7 +5,7 @@ import type {
   WorkModes,
   WorkOptions
 } from '../app-source/work-control-source'
-import type { CommandReceipt, Session, Turn } from '../generated/contracts'
+import type { CommandReceipt, ModelSelection, Session, Turn } from '../generated/contracts'
 import type { MockClock } from './mock-clock'
 
 export type WorkControlProfile =
@@ -15,6 +15,8 @@ type Context = {
   id(): string
   sessions: Map<string, Session>
   unavailableReason(sessionId: string): string | undefined
+  selectionReason?(sessionId: string | undefined, selection?: ModelSelection): string | undefined
+  canSteer?(sessionId: string): boolean
   start(sessionId: string, text: string, options: WorkOptions): boolean
 }
 
@@ -51,7 +53,10 @@ export class MockWorkControl implements WorkControlSource {
   }
   private capability(sessionId: string) {
     return (
-      !!this.active(sessionId) && this.profile !== 'steer-unavailable' && !this.context.unavailableReason(sessionId)
+      !!this.active(sessionId) &&
+      this.profile !== 'steer-unavailable' &&
+      (this.context.canSteer?.(sessionId) ?? true) &&
+      !this.context.unavailableReason(sessionId)
     )
   }
   private update(sessionId: string, value: SessionWorkControl) {
@@ -82,8 +87,12 @@ export class MockWorkControl implements WorkControlSource {
   }
   setProfile(profile: WorkControlProfile) {
     this.profile = profile
+    this.refreshCapabilities()
+  }
+  refreshCapabilities() {
     for (const [sessionId, state] of Object.entries(this.state.sessions))
-      this.update(sessionId, { ...state, canSteer: this.capability(sessionId) })
+      if (state.canSteer !== this.capability(sessionId))
+        this.update(sessionId, { ...state, canSteer: this.capability(sessionId) })
   }
   started(sessionId: string) {
     const session = this.context.sessions.get(sessionId)
@@ -133,20 +142,22 @@ export class MockWorkControl implements WorkControlSource {
         ? 'Settings change was rejected.'
         : !this.validModes(draft)
           ? 'Unsupported work options.'
-          : undefined
+          : this.context.selectionReason?.(undefined)
     if (!error) {
       this.state = { ...this.state, draft }
       for (const listener of this.listeners) listener()
     }
     return this.receipt(commandId, null, error)
   }
-  private valid(options: WorkOptions) {
-    return (
-      options.selection.provider === 'Codex' &&
-      options.selection.model === 'gpt-6-luna' &&
-      ['low', 'medium', 'high'].includes(options.selection.effort ?? '') &&
-      this.validModes(options)
+  private selectionError(sessionId: string, selection: ModelSelection) {
+    if (this.context.selectionReason) return this.context.selectionReason(sessionId, selection)
+    if (
+      selection.provider !== 'Codex' ||
+      selection.model !== 'gpt-6-luna' ||
+      !['low', 'medium', 'high'].includes(selection.effort ?? '')
     )
+      return 'Unsupported work options.'
+    return undefined
   }
   async configure(sessionId: string, patch: Partial<WorkOptions>, commandId: string) {
     const prior = this.existing(commandId)
@@ -158,9 +169,9 @@ export class MockWorkControl implements WorkControlSource {
         ? 'Session not found.'
         : this.profile === 'settings-rejected'
           ? 'Settings change was rejected.'
-          : !next || !this.valid(next)
+          : !next || !this.validModes(next)
             ? 'Unsupported work options.'
-            : undefined
+            : this.selectionError(sessionId, next.selection)
     if (!error && current && next) this.update(sessionId, { ...current, next })
     return this.receipt(commandId, sessionId, error)
   }
@@ -175,7 +186,7 @@ export class MockWorkControl implements WorkControlSource {
           ? 'Write a message first.'
           : !this.busy(sessionId) && !current.pausedReason && !current.queue.length
             ? 'No active work to queue behind.'
-            : undefined
+            : (this.context.unavailableReason(sessionId) ?? this.selectionError(sessionId, current.next.selection))
     if (!error && current)
       this.update(sessionId, {
         ...current,
@@ -206,7 +217,7 @@ export class MockWorkControl implements WorkControlSource {
       const current = this.state.sessions[sessionId]
       if (!current || current.pausedReason || !current.queue.length || this.busy(sessionId)) return
       const entry = current.queue[0]!
-      const error = this.context.unavailableReason(sessionId)
+      const error = this.context.unavailableReason(sessionId) ?? this.selectionError(sessionId, entry.options.selection)
       if (error || !this.context.start(sessionId, entry.text, structuredClone(entry.options))) {
         const latest = this.state.sessions[sessionId]!
         this.update(sessionId, { ...latest, pausedReason: error ?? 'Queued work could not start. Resume to retry.' })

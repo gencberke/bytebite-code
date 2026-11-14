@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Button } from '@/components/ui/button'
 import type { MockProfile, MockWorld, PilotStage } from './mock-world'
 
@@ -23,10 +23,22 @@ export function MockDevelopmentPanel({
     window.addEventListener('keydown', advanceTime, true)
     return () => window.removeEventListener('keydown', advanceTime, true)
   }, [world])
+  const providers = useSyncExternalStore(
+    world.providers?.subscribe ?? (() => () => {}),
+    world.providers?.read ?? (() => undefined)
+  )
+  const [providerId, setProviderId] = useState('default')
+  // This is the development target, independent of the product's retained provider selection.
+  const scenarioProviderId = providers?.instances.some((instance) => instance.id === providerId)
+    ? providerId
+    : (providers?.instances[0]?.id ?? '')
   const [open, setOpen] = useState(false)
   const [paused, setPaused] = useState(() => !world.clock.playing)
   return (
-    <aside aria-label="Mock development" className="fixed bottom-0.5 left-2 z-50 max-w-sm text-xs">
+    <aside
+      aria-label="Mock development"
+      className={`fixed bottom-0.5 ${world.providers ? 'left-10' : 'left-2'} z-50 max-w-sm text-xs`}
+    >
       {open ? (
         <div className="mb-2 max-h-[80vh] overflow-y-auto space-y-3 rounded-lg border bg-popover p-4 text-popover-foreground shadow-floating">
           <p className="font-medium">Mock world · run {world.runId}</p>
@@ -51,6 +63,47 @@ export function MockDevelopmentPanel({
             {world.conversation ? <option value="finalizing">Finalizing changes</option> : null}
             <option value="settled">Settled</option>
           </select>
+          {world.providers && providers ? (
+            <>
+              <label className="flex flex-col gap-1">
+                Provider instance
+                <select
+                  aria-label="Scenario provider instance"
+                  className="w-full rounded-md border bg-input px-2 py-1"
+                  value={scenarioProviderId}
+                  onChange={(event) => setProviderId(event.target.value)}
+                >
+                  {providers.instances.map((instance) => (
+                    <option key={instance.id} value={instance.id}>
+                      {instance.provider} · {instance.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1">
+                Provider scenario
+                <select
+                  aria-label="Provider scenario"
+                  className="w-full rounded-md border bg-input px-2 py-1"
+                  disabled={!scenarioProviderId}
+                  value={world.providers.profileFor(scenarioProviderId)}
+                  onChange={(event) =>
+                    world.providers!.setProfile(
+                      scenarioProviderId,
+                      event.target.value as import('./mock-providers').ProviderProfile
+                    )
+                  }
+                >
+                  <option value="ready">Ready</option>
+                  <option value="missing">Missing installation</option>
+                  <option value="signed-out">Signed out</option>
+                  <option value="incompatible">Incompatible version</option>
+                  <option value="untested">Untested version</option>
+                  <option value="failed-refresh">Failed refresh; stale catalog</option>
+                </select>
+              </label>
+            </>
+          ) : null}
           {world.history ? (
             <>
               <label className="flex flex-col gap-1">

@@ -52,6 +52,7 @@ function reset(stage: PilotStage, profile: MockProfile) {
   document.documentElement.classList.toggle('dark', url.searchParams.get('theme') === 'dark')
   document.documentElement.dataset.motion = url.searchParams.get('motion') ?? 'system'
   if (url.searchParams.get('autoplay') !== '0') world.clock.play()
+  if (url.searchParams.get('checks') !== 'ready') world.providers?.checkAll()
   mount(world, selected)
 }
 const parameters = new URLSearchParams(location.search)

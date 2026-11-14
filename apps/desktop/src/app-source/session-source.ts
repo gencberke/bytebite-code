@@ -2,6 +2,7 @@ import type { Command, CommandReceipt, Item, SessionDetail, Snapshot } from '../
 import type { ConversationSource } from './conversation-source'
 import type { WorkspaceSource } from './workspace-source'
 import type { WorkControlSource } from './work-control-source'
+import type { ProviderSource } from './provider-source'
 import type { HistorySource } from './history-source'
 
 /** The indexed content cache is shared by both sources; fragments notify only their Item. */
@@ -29,6 +30,7 @@ export interface SessionSource {
   readonly conversation?: ConversationSource
   readonly workspaces?: WorkspaceSource
   readonly workControl?: WorkControlSource
+  readonly providers?: ProviderSource
   readonly history?: HistorySource
   connect(observer: SessionObserver): SessionConnection
   submit(command: Command): Promise<CommandReceipt>
