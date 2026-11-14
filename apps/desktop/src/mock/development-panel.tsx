@@ -31,6 +31,8 @@ export function MockDevelopmentPanel({
             <option value="launch">Ready launch</option>
             <option value="working">Working</option>
             <option value="approval">Awaiting approval</option>
+            {world.conversation ? <option value="question">Awaiting answers</option> : null}
+            {world.conversation ? <option value="finalizing">Finalizing changes</option> : null}
             <option value="settled">Settled</option>
           </select>
           <div className="flex flex-wrap gap-2">
@@ -47,6 +49,9 @@ export function MockDevelopmentPanel({
             </Button>
             <Button size="xs" variant="outline" onClick={() => world.clock.advance(2000)}>
               Advance 2s
+            </Button>
+            <Button size="xs" variant="outline" onClick={() => world.clock.advance(500)}>
+              Advance 500ms
             </Button>
             <Button size="xs" variant="outline" onClick={() => reset('launch', 'ready')}>
               Reset world

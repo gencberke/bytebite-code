@@ -4,6 +4,7 @@ import type { MockWorld } from './mock-world'
 
 export function createMockSessionSource(world: MockWorld): SessionSource {
   return {
+    conversation: world.conversation,
     commandId: world.id,
     submit: world.submit,
     connect(observer) {

@@ -2,6 +2,9 @@ import type { Command, Project, SessionDetail, Snapshot } from '../generated/con
 import type { PlatformSource } from '../app-source/platform-source'
 import type { SessionConnection, SessionSource } from '../app-source/session-source'
 import type { ComposerBlock } from '../components/composer/composer-availability'
+import type { ConversationState, QuestionAnswer, QuestionRequest } from '../app-source/conversation-source'
+
+export type QuestionDraft = { step: number; answers: QuestionAnswer[] }
 
 export type SessionControllerState = {
   snapshot?: Snapshot
@@ -14,6 +17,8 @@ export type SessionControllerState = {
   configurePending: boolean
   sending: boolean
   error?: string
+  conversation?: ConversationState
+  questionDrafts: Record<string, QuestionDraft>
 }
 
 /** Application-lifetime ordering and drafts, shared by real and mock sources. */
@@ -24,7 +29,8 @@ export class SessionController {
     drafts: {},
     selectionPending: true,
     configurePending: false,
-    sending: false
+    sending: false,
+    questionDrafts: {}
   }
   private closed = false
   private listeners = new Set<() => void>()
@@ -36,6 +42,7 @@ export class SessionController {
   private desiredProjectId: string | null = null
   private inFlightSelection?: { id?: string; removed: boolean }
   private knownProjects = new Set<string>()
+  private stopConversation?: () => void
   readonly connection: SessionConnection
   readonly source: SessionSource
   readonly platform: PlatformSource
@@ -54,6 +61,7 @@ export class SessionController {
         this.knownProjects = current
         this.update({
           snapshot,
+          ...this.conversationUpdate(),
           ...(removed ? { draftProjectId: null } : {}),
           ...(snapshot.setup && this.state.workspaceDraft.checked
             ? { workspaceDraft: { value: snapshot.setup.workspace, checked: true } }
@@ -64,11 +72,23 @@ export class SessionController {
       error: this.setError,
       removed: (id) => this.removed(id)
     })
+    this.stopConversation = source.conversation?.subscribe(() => {
+      this.update(this.conversationUpdate())
+    })
     // A renderer start selects the draft; navigating/remounting a screen never reconnects.
     void this.select()
   }
 
   read = () => this.state
+  private conversationUpdate() {
+    const conversation = this.source.conversation?.read()
+    const questionDrafts = Object.fromEntries(
+      Object.entries(this.state.questionDrafts).filter(([id]) =>
+        conversation?.questions.some((q) => q.id === id && q.status === 'pending')
+      )
+    )
+    return { conversation, questionDrafts }
+  }
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
     return () => {
@@ -81,6 +101,33 @@ export class SessionController {
     for (const notify of this.listeners) notify()
   }
   setError = (error?: string) => this.update({ error })
+  questionDraft = (request: QuestionRequest): QuestionDraft =>
+    this.state.questionDrafts[request.id] ?? {
+      step: 0,
+      answers: request.questions.map((question) => ({ questionId: question.id, optionIds: [], text: '' }))
+    }
+  setQuestionDraft = (id: string, draft: QuestionDraft) =>
+    this.update({
+      questionDrafts: { ...this.state.questionDrafts, [id]: draft }
+    })
+  answerQuestion = async (request: QuestionRequest) => {
+    const source = this.source.conversation
+    if (!source) return
+    try {
+      const receipt = await source.answer(request.id, this.questionDraft(request).answers, this.commandId())
+      if (!receipt.accepted) this.setError(receipt.error ?? 'Answer rejected')
+    } catch (error) {
+      this.setError(String(error))
+    }
+  }
+  cancelQuestion = async (id: string) => {
+    try {
+      const receipt = await this.source.conversation?.cancel(id, this.commandId())
+      if (receipt && !receipt.accepted) this.setError(receipt.error ?? 'Cancellation rejected')
+    } catch (error) {
+      this.setError(String(error))
+    }
+  }
   commandId = () => this.source.commandId()
   setDraft = (value: string) => {
     this.update({ drafts: { ...this.state.drafts, [this.state.selected ?? '']: value } })
@@ -319,6 +366,7 @@ export class SessionController {
     }
   }
   close() {
+    this.stopConversation?.()
     this.closed = true
     this.selectionGeneration++
     this.configureGeneration++

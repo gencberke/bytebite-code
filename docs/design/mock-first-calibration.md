@@ -38,3 +38,30 @@ harness opens tool work after returning to the Session, while the real capture
 retains Request focus. Matched keyboard-focus behavior, narrow/full-motion and
 hover acceptance remain unverified. No new product composite design was needed
 for R1; R2 gaps will be separately listed as pending designs.
+
+## J03/J05 breadth comparison
+
+Pending design, 2026-11-14. Native run `2026-11-13T23-56-51.013Z`, binary
+`2d51ed552778ee7144457b8c8db72e14c391a46bac48cf9fdcabc4401c2e643e`.
+The coordinator inspected question drafts, sidebar state and finalizing captures;
+independent Sol xhigh review inspected all eight named states in both themes.
+No actionable layout/anatomy/typography finding remains.
+
+| State | Connected mock | Fixture comparison |
+| --- | --- | --- |
+| Restored multiple choice | [Light](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/question-draft-restored-light.png), [dark](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/question-draft-restored-dark.png) | [Existing question fixture](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/fixture-twoQuestionsOnSecond-dark.png) |
+| Answer submitting | [Light](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/question-submitting-light.png), [dark](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/question-submitting-dark.png) | [Existing sending fixture](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/fixture-sending-dark.png) |
+| Finalizing plan/tasks | [Light](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/finalizing-light.png), [dark](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/finalizing-dark.png) | [New pending fixture](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/fixture-finalizing-light.png) |
+| Cancelled and failed / unknown usage | [Light](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/cancelled-and-failed-light.png), [dark](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/cancelled-and-failed-dark.png) | [New pending fixture](../../artifacts/native/2026-11-13T23-56-51.013Z/mock/conversation/fixture-usageUnavailable-dark.png) |
+
+The pending `conversation-artifacts` composite composes the existing PlanCard
+and task list with a reported/unknown usage row. Active tasks are docked; completed
+tasks join the timeline. Question selection, tabs, submitting, Request placement,
+dock/composer and sidebar markers retain the existing anatomy. Isolated fixtures
+and connected windows differ in width/context, so this is structural comparison.
+
+The full-motion still was captured during a theme transition and is only an
+in-motion observation, not stable color or motion-sequence evidence. Narrow
+windows, long questions and keyboard focus order remain unverified. All existing
+fixtures are untouched. Reported token values are explicit mock scenario data;
+real questions, plans, usage and checkpoint settlement remain unconnected.

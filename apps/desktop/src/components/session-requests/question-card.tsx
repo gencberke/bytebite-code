@@ -13,6 +13,9 @@ type QuestionCardProps = {
   /** Open on this question; for fixtures. */
   initialStep?: number
   initialAnswers?: QuestionAnswer[]
+  /** Controlled application draft; fixture demos may keep local state. */
+  draft?: { step: number; answers: QuestionAnswer[] }
+  onDraftChange?: (draft: { step: number; answers: QuestionAnswer[] }) => void
 }
 
 // A single-select pick moves to the next question after this pause, so the choice is seen first.
@@ -33,12 +36,21 @@ export function QuestionCard({
   onSubmit,
   onCancel,
   initialStep = 0,
-  initialAnswers
+  initialAnswers,
+  draft,
+  onDraftChange
 }: QuestionCardProps) {
-  const [step, setStep] = useState(initialStep)
-  const [answers, setAnswers] = useState<QuestionAnswer[]>(
+  const [localStep, setLocalStep] = useState(initialStep)
+  const [localAnswers, setLocalAnswers] = useState<QuestionAnswer[]>(
     () => initialAnswers ?? questions.map((question) => emptyAnswer(question.id))
   )
+  const step = draft?.step ?? localStep
+  const answers = draft?.answers ?? localAnswers
+  const setStep = (next: number) => {
+    window.clearTimeout(advanceTimer.current)
+    if (onDraftChange) onDraftChange({ step: next, answers })
+    else setLocalStep(next)
+  }
   const advanceTimer = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(advanceTimer.current), [])
 
@@ -51,8 +63,13 @@ export function QuestionCard({
   const canMove = answered || question.optional
   const actionLabel = submitting ? 'Sending…' : !answered && question.optional ? 'Skip' : last ? 'Submit' : 'Next'
 
-  const update = (next: QuestionAnswer) =>
-    setAnswers((current) => current.map((item, index) => (index === step ? next : item)))
+  const update = (next: QuestionAnswer) => {
+    window.clearTimeout(advanceTimer.current)
+    const updated = answers.map((item, index) => (index === step ? next : item))
+    if (onDraftChange) onDraftChange({ step, answers: updated })
+    else setLocalAnswers(updated)
+    return updated
+  }
 
   const move = () => {
     if (!canMove || submitting) return
@@ -69,10 +86,13 @@ export function QuestionCard({
       update({ ...answer, optionIds: selected })
       return
     }
-    update({ ...answer, optionIds: [optionId], text: '' })
+    const updated = update({ ...answer, optionIds: [optionId], text: '' })
     if (!last) {
       window.clearTimeout(advanceTimer.current)
-      advanceTimer.current = window.setTimeout(() => setStep(step + 1), AUTO_ADVANCE_MS)
+      advanceTimer.current = window.setTimeout(() => {
+        if (onDraftChange) onDraftChange({ step: step + 1, answers: updated })
+        else setLocalStep(step + 1)
+      }, AUTO_ADVANCE_MS)
     }
   }
 

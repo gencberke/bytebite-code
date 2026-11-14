@@ -15,9 +15,11 @@ import type {
 import { answer, interimReply, prompt, reasoning } from '../components/session-timeline/timeline-samples.ts'
 import { describedCommandApproval } from '../components/session-requests/request-samples.ts'
 import { MockClock } from './mock-clock.ts'
+import { MockConversation } from './mock-conversation.ts'
 
-export type PilotStage = 'launch' | 'working' | 'approval' | 'settled'
+export type PilotStage = 'launch' | 'working' | 'approval' | 'question' | 'finalizing' | 'settled'
 export type MockProfile = 'ready' | 'unavailable' | 'failure'
+export type MockScenario = 'pilot' | 'm1'
 const selection = { provider: 'Codex', model: 'gpt-6-luna', effort: 'medium' }
 
 /** One connected world. Nothing in this module can reach the host or filesystem. */
@@ -25,6 +27,7 @@ export class MockWorld {
   readonly clock = new MockClock()
   readonly sessions = new Map<string, Session>()
   readonly projects = new Map<string, Project>()
+  readonly conversation?: MockConversation
   private listeners = new Set<(events: EngineEvent[]) => void>()
   private sequence = 0
   private setupGeneration = 0
@@ -36,9 +39,24 @@ export class MockWorld {
 
   readonly runId: number
   profile: MockProfile
-  constructor(runId: number, profile: MockProfile = 'ready') {
+  constructor(runId: number, profile: MockProfile = 'ready', scenario: MockScenario = 'pilot') {
     this.runId = runId
     this.profile = profile
+    if (scenario === 'm1')
+      this.conversation = new MockConversation({
+        clock: this.clock,
+        id: this.id,
+        working: (sessionId, turnId) => !!this.working(sessionId, turnId),
+        changed: (sessionId) => {
+          const session = this.sessions.get(sessionId)
+          if (session) {
+            session.unread = this.selected !== sessionId
+            this.publish([this.changed(session)])
+          }
+        },
+        settle: (sessionId, turnId) =>
+          this.settle(sessionId, turnId, this.profile === 'failure' ? 'failed' : 'completed')
+      })
     this.projects.set('ledger', {
       id: 'ledger',
       name: 'Ledger API',
@@ -89,7 +107,9 @@ export class MockWorld {
       ...session,
       latestTurnStatus: turn?.status ?? 'completed',
       latestModelSelection: turn?.modelSelection ?? selection,
-      pendingRequests: session.requests.filter((request) => request.status === 'pending').length,
+      pendingRequests:
+        session.requests.filter((request) => request.status === 'pending').length +
+        (this.conversation?.pending(session.id) ?? 0),
       continuationUnavailableReason:
         this.profile === 'unavailable' ? 'Provider is unavailable; saved history remains readable.' : null
     }
@@ -212,6 +232,7 @@ export class MockWorld {
       { kind: 'turnChanged', sessionId: id, turn },
       { kind: 'itemChanged', sessionId: id, item: user }
     ])
+    this.conversation?.started(id, turn.id)
     this.clock.schedule(400, () => {
       if (!this.working(id, turn.id)) return
       const thinking = this.item(session, turn, 'reasoning', reasoning.text)
@@ -243,6 +264,19 @@ export class MockWorld {
           }
         }
         this.publish([{ kind: 'itemChanged', sessionId: id, item: tool }])
+        if (this.conversation) {
+          const failedTool: Item = {
+            ...this.item(session, turn, 'commandExecution', ''),
+            work: {
+              title: 'ls /nope',
+              status: 'failed',
+              output: 'No such file or directory',
+              outputDroppedBytes: 0,
+              changes: []
+            }
+          }
+          this.publish([{ kind: 'itemChanged', sessionId: id, item: failedTool }])
+        }
       })
     })
     this.clock.schedule(1800, () => this.requestApproval(id, turn.id))
@@ -308,13 +342,39 @@ export class MockWorld {
       })
     updates.push({ kind: 'turnChanged', sessionId: id, turn: settled }, this.changed(session))
     this.stage = 'settled'
+    this.conversation?.settled(turnId, status !== 'completed')
     this.publish(updates)
   }
   seed(stage: PilotStage) {
     if (stage === 'launch') return
     const session = this.createSession(prompt.text)
     this.addTurn(session.id, prompt.text)
-    if (stage === 'approval' || stage === 'settled') this.clock.advance(1800)
+    if (stage === 'approval' || stage === 'question' || stage === 'finalizing' || stage === 'settled')
+      this.clock.advance(1800)
+    if ((stage === 'question' || stage === 'finalizing') && this.conversation) {
+      const request = session.requests[0]!
+      void this.submit({
+        kind: 'answerRequest',
+        commandId: this.id(),
+        sessionId: session.id,
+        requestId: request.id,
+        optionId: request.options[0]!.id
+      })
+      this.clock.advance(1000)
+      if (stage === 'finalizing') {
+        const question = this.conversation.read().questions.at(-1)!
+        void this.conversation.answer(
+          question.id,
+          question.questions.map((q) => ({
+            questionId: q.id,
+            optionIds: q.optional ? [] : [q.options[0]!.id],
+            text: ''
+          })),
+          this.id()
+        )
+        this.clock.advance(500)
+      }
+    }
     if (stage === 'settled') this.settle(session.id, session.turns[0]!.id)
     return session.id
   }
@@ -414,6 +474,7 @@ export class MockWorld {
           const request = session!.requests.find((r) => r.id === command.requestId)
           if (
             !request ||
+            !this.working(session!.id, request.turnId) ||
             request.status !== 'pending' ||
             request.responseSubmitted ||
             !request.options.some((o) => o.id === command.optionId)
@@ -438,9 +499,11 @@ export class MockWorld {
               },
               this.changed(session!)
             ])
-            this.clock.schedule(1200, () =>
-              this.settle(session!.id, request.turnId, this.profile === 'failure' ? 'failed' : 'completed')
-            )
+            if (this.conversation) this.clock.schedule(500, () => this.conversation!.ask(session!.id, request.turnId))
+            else
+              this.clock.schedule(1200, () =>
+                this.settle(session!.id, request.turnId, this.profile === 'failure' ? 'failed' : 'completed')
+              )
           })
           break
         }
@@ -452,7 +515,18 @@ export class MockWorld {
           }
           const stopping: Turn = { ...turn, status: 'stopping' }
           session!.turns = session!.turns.map((t) => (t.id === turn.id ? stopping : t))
-          this.publish([{ kind: 'turnChanged', sessionId: session!.id, turn: stopping }, this.changed(session!)])
+          this.conversation?.interrupt(turn.id)
+          this.publish([
+            ...session!.requests
+              .filter((request) => request.turnId === turn.id && request.status === 'pending')
+              .map((request): EntityUpdate => ({
+                kind: 'requestChanged',
+                sessionId: session!.id,
+                request: { ...request, status: 'cancelled', responseSubmitted: false }
+              })),
+            { kind: 'turnChanged', sessionId: session!.id, turn: stopping },
+            this.changed(session!)
+          ])
           this.clock.schedule(500, () => this.settle(session!.id, turn.id, 'interrupted'))
           break
         }
@@ -535,6 +609,7 @@ export class MockWorld {
     return receipt
   }
   close() {
+    this.conversation?.close()
     this.clock.close()
     this.listeners.clear()
   }

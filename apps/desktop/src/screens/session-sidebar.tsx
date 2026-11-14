@@ -14,6 +14,7 @@ type Props = {
   commandId: () => string
   projects: Project[]
   sessions: SessionSummary[]
+  questionCounts?: Record<string, number>
   selected?: string
   renaming?: string
   onRenameDone: () => void
@@ -29,6 +30,7 @@ type Props = {
 export function SessionSidebar({
   projects,
   sessions,
+  questionCounts = {},
   selected,
   renaming,
   onRenameDone,
@@ -68,17 +70,18 @@ export function SessionSidebar({
   const pinned = ordered.filter((s) => s.pinned)
   const folders = ordered.filter((s) => !s.pinned && !s.projectId)
   const renderSession = (session: SessionSummary, underProject = false) => {
+    const row = sessionRow(session, modelLabel, now, questionCounts[session.id] ?? 0)
     const view = { pinned: session.pinned, unread: session.unread }
     const actions = sessionActions(session)
     return (
       <SessionContextMenu key={session.id} title={session.title} view={view} actions={actions}>
         <div
           data-session-row-id={session.id}
-          data-session-state={session.pendingRequests ? 'needs-approval' : session.latestTurnStatus}
+          data-session-state={session.pendingRequests ? row.state : session.latestTurnStatus}
           data-unread={session.unread}
         >
           <SessionRow
-            session={sessionRow(session, modelLabel, now)}
+            session={row}
             current={selected === session.id}
             underProject={underProject}
             onSelect={() => onSelect(session.id)}

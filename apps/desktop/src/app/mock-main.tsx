@@ -16,7 +16,7 @@ let current: { controller: SessionController; world: MockWorld } | undefined
 function reset(stage: PilotStage, profile: MockProfile) {
   current?.controller.close()
   current?.world.close()
-  const world = new MockWorld(++runId, profile)
+  const world = new MockWorld(++runId, profile, scenario)
   const selected = world.seed(stage)
   const controller = new SessionController(createMockSessionSource(world), {
     chooseWorkspace: async () => `/mock/projects/project-${world.id()}`,
@@ -25,7 +25,7 @@ function reset(stage: PilotStage, profile: MockProfile) {
   current = { controller, world }
   if (selected) void controller.select(selected)
   const url = new URL(location.href)
-  url.searchParams.set('scenario', 'pilot')
+  url.searchParams.set('scenario', scenario)
   url.searchParams.set('stage', stage)
   url.searchParams.set('profile', profile)
   history.replaceState(null, '', url)
@@ -44,10 +44,13 @@ function reset(stage: PilotStage, profile: MockProfile) {
   )
 }
 const parameters = new URLSearchParams(location.search)
+const scenario = parameters.get('scenario') === 'pilot' ? 'pilot' : 'm1'
 const stage = parameters.get('stage')
 const profile = parameters.get('profile')
 reset(
-  stage === 'working' || stage === 'approval' || stage === 'settled' ? stage : 'launch',
+  stage === 'working' || stage === 'approval' || stage === 'settled' || stage === 'question' || stage === 'finalizing'
+    ? stage
+    : 'launch',
   profile === 'unavailable' || profile === 'failure' ? profile : 'ready'
 )
 import.meta.hot?.dispose(() => {

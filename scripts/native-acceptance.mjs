@@ -165,7 +165,7 @@ const results = []
 try {
   if (process.argv.includes('--mock')) {
     const { runMockJourneys } = await import('../tests/native/mock-journeys.mjs')
-    await runMockJourneys({ service, binary, run: join(run, 'mock') })
+    await runMockJourneys({ service, binary, run: join(run, 'mock'), only: selectedCase })
     results.push({ suite: 'mock', status: 'passed', results: 'mock/results.json' })
   } else if (process.argv.includes('--ui-parity')) {
     const { runUiParityCapture } = await import('../tests/native/ui-parity.mjs')

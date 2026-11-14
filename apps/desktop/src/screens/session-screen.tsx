@@ -7,6 +7,7 @@ import { Composer } from '@/components/composer/composer'
 import { cannotContinue, composerBlockText, composerReadOnly } from '@/components/composer/composer-availability'
 import { sessionOptionsFixedReason } from '@/components/composer/composer-view'
 import { ModelOptionsPicker } from '@/components/composer/model-options-picker'
+import { ContextUsageRing } from '@/components/composer/context-usage-ring'
 import { LaunchConnection } from '@/components/new-session/launch-connection'
 import { NewSessionLaunch } from '@/components/new-session/new-session-launch'
 import { ProjectPicker } from '@/components/new-session/project-picker'
@@ -16,6 +17,9 @@ import { SessionDropdownMenuItems, type SessionMenuActions } from '@/components/
 import { ApprovalCard } from '@/components/session-requests/approval-card'
 import { AwaitingRequestRow } from '@/components/session-requests/awaiting-request-row'
 import { RequestReceipt } from '@/components/session-requests/request-receipt'
+import { QuestionCard } from '@/components/session-requests/question-card'
+import { ConversationArtifacts } from '@/components/session-timeline/conversation-artifacts'
+import { DockedTaskList } from '@/components/session-timeline/docked-task-list'
 import { SessionTurn } from '@/components/session-timeline/session-turn'
 import {
   ActionErrorNotice,
@@ -41,6 +45,7 @@ import { modelLabeller, orderedProjects, orderedSessions, projectView, recentFol
 import { partitionTurnItems, SessionTurnWork } from './session-turn-content'
 import { providerSetup } from './setup-mapping'
 import { turnBar, userMessage } from './timeline-mapping'
+import { conversationArtifacts, questionReceipt } from './conversation-mapping'
 
 /** The only provider instance today; the launch picker shows it as the choice it is. */
 const codexInstance = { id: 'default', provider: { name: 'Codex', mark: 'codex' as const } }
@@ -74,6 +79,13 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const draft = state.drafts[selected ?? ''] ?? ''
   const session = detail?.session
   const turn = session?.turns.at(-1)
+  const conversation = state.conversation
+  const questions = conversation?.questions.filter((request) => request.sessionId === selected) ?? []
+  const activeProgress = turn ? conversation?.progress[turn.id] : undefined
+  const questionCounts: Record<string, number> = {}
+  for (const request of conversation?.questions ?? []) {
+    if (request.status === 'pending') questionCounts[request.sessionId] = (questionCounts[request.sessionId] ?? 0) + 1
+  }
   const block = controller.block
   const provider = setup?.provider ?? 'Codex'
   const allSessions = orderedSessions(snapshot?.sessions ?? [])
@@ -158,22 +170,33 @@ export function SessionScreen({ controller }: { controller: SessionController })
       }
       trailingControls={
         selection ? (
-          <ModelOptionsPicker
-            provider={codexInstance.provider}
-            models={models}
-            modelId={selection.model}
-            effort={
-              selection.effort
-                ? { valueId: selection.effort, defaultId: selectedModel?.defaultEffort ?? selection.effort }
-                : undefined
-            }
-            options={[]}
-            disabledReason={selected ? sessionOptionsFixedReason : undefined}
-            onModelChange={(model) => configure(model)}
-            onEffortChange={(effort) => void configure(setup?.selection?.model, effort)}
-            onFastChange={() => {}}
-            onOptionChange={() => {}}
-          />
+          <>
+            <ModelOptionsPicker
+              provider={codexInstance.provider}
+              models={models}
+              modelId={selection.model}
+              effort={
+                selection.effort
+                  ? { valueId: selection.effort, defaultId: selectedModel?.defaultEffort ?? selection.effort }
+                  : undefined
+              }
+              options={[]}
+              disabledReason={selected ? sessionOptionsFixedReason : undefined}
+              onModelChange={(model) => configure(model)}
+              onEffortChange={(effort) => void configure(setup?.selection?.model, effort)}
+              onFastChange={() => {}}
+              onOptionChange={() => {}}
+            />
+            {activeProgress?.context ? (
+              <ContextUsageRing
+                usage={{
+                  usedLabel: activeProgress.context.usedTokens.toLocaleString(),
+                  windowLabel: activeProgress.context.windowTokens.toLocaleString(),
+                  fraction: activeProgress.context.usedTokens / activeProgress.context.windowTokens
+                }}
+              />
+            ) : null}
+          </>
         ) : undefined
       }
       onSend={() => void send()}
@@ -198,6 +221,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
         <SessionSidebar
           projects={allProjects}
           sessions={allSessions}
+          questionCounts={questionCounts}
           selected={selected}
           renaming={renaming}
           onRenameDone={() => setRenaming(undefined)}
@@ -300,6 +324,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
                   const parts = partitionTurnItems(items, active)
                   const requests = session.requests.filter((request) => request.turnId === turn.id)
                   const pending = requests.filter((request) => request.status === 'pending')
+                  const turnQuestions = questions.filter((request) => request.turnId === turn.id)
+                  const pendingQuestions = turnQuestions.filter((request) => request.status === 'pending')
+                  const progress = conversation?.progress[turn.id]
                   return (
                     <div
                       key={turn.id}
@@ -322,13 +349,29 @@ export function SessionScreen({ controller }: { controller: SessionController })
                             {pending.map((request) => (
                               <AwaitingRequestRow key={request.id} kind="approval" title={awaitingTitle(request)} />
                             ))}
-                            {active && !pending.length ? (
-                              <TurnActivityLine label={turn.status === 'stopping' ? 'Stopping…' : 'Working…'} />
+                            {pendingQuestions.map((request) => (
+                              <AwaitingRequestRow
+                                key={request.id}
+                                kind="question"
+                                title={request.questions[0]?.prompt ?? 'Question from the agent'}
+                              />
+                            ))}
+                            {active && !pending.length && !pendingQuestions.length ? (
+                              <TurnActivityLine
+                                label={
+                                  turn.status === 'stopping'
+                                    ? 'Stopping…'
+                                    : progress?.phase === 'finalizing'
+                                      ? 'Finalizing changes…'
+                                      : 'Working…'
+                                }
+                              />
                             ) : null}
                           </>
                         }
                         kept={
                           <>
+                            {progress ? <ConversationArtifacts {...conversationArtifacts(progress, active)} /> : null}
                             {parts.kept.map((id) => (
                               <SessionItem key={id} id={id} source={controller.connection.items} active={active} />
                             ))}
@@ -337,6 +380,13 @@ export function SessionScreen({ controller }: { controller: SessionController })
                               .map((request) => (
                                 <div key={request.id} data-request-id={request.id}>
                                   <RequestReceipt receipt={requestReceipt(request)} />
+                                </div>
+                              ))}
+                            {turnQuestions
+                              .filter((request) => request.status !== 'pending')
+                              .map((request) => (
+                                <div key={request.id} data-question-receipt={request.id}>
+                                  <RequestReceipt receipt={questionReceipt(request)} />
                                 </div>
                               ))}
                             {active ? null : (
@@ -371,23 +421,50 @@ export function SessionScreen({ controller }: { controller: SessionController })
               </>
             }
             dock={
-              !storageError && session?.requests.some((request) => request.status === 'pending')
-                ? session.requests
-                    .filter((request) => request.status === 'pending')
-                    .map((request) => (
-                      <div
-                        key={request.id}
-                        data-request-id={request.id}
-                        data-response-submitted={request.responseSubmitted}
-                      >
-                        <ApprovalCard
-                          request={approvalView(request)}
-                          submittingOptionId={request.selectedOption ?? undefined}
-                          onChoose={(optionId) => void answer(request.id, optionId)}
-                        />
-                      </div>
-                    ))
-                : undefined
+              <>
+                {!storageError && session?.requests.some((request) => request.status === 'pending')
+                  ? session.requests
+                      .filter((request) => request.status === 'pending')
+                      .map((request) => (
+                        <div
+                          key={request.id}
+                          data-request-id={request.id}
+                          data-response-submitted={request.responseSubmitted}
+                        >
+                          <ApprovalCard
+                            request={approvalView(request)}
+                            submittingOptionId={request.selectedOption ?? undefined}
+                            onChoose={(optionId) => void answer(request.id, optionId)}
+                          />
+                        </div>
+                      ))
+                  : undefined}
+                {!storageError
+                  ? questions
+                      .filter((request) => request.status === 'pending')
+                      .map((request) => (
+                        <div
+                          key={request.id}
+                          data-question-request={request.id}
+                          data-response-submitted={request.submitting}
+                        >
+                          <QuestionCard
+                            questions={request.questions}
+                            submitting={request.submitting}
+                            draft={controller.questionDraft(request)}
+                            onDraftChange={(draft) => controller.setQuestionDraft(request.id, draft)}
+                            onSubmit={() => void controller.answerQuestion(request)}
+                            onCancel={request.canCancel ? () => void controller.cancelQuestion(request.id) : undefined}
+                          />
+                        </div>
+                      ))
+                  : null}
+                {activeProgress &&
+                (turn?.status === 'working' || turn?.status === 'stopping') &&
+                !questions.some((q) => q.status === 'pending') ? (
+                  <DockedTaskList list={{ tasks: activeProgress.tasks }} />
+                ) : null}
+              </>
             }
             composer={composer}
           />

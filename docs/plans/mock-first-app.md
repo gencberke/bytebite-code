@@ -489,6 +489,8 @@ this plan are replaced by links.
 | --- | --- | --- | --- |
 | PC-01 | Use product checkpoint `0b2c1e7` as the working visual baseline. Fixture revision approval remains pending. | Wait for an owner-pinned revision, or use the historically suggested `7665f69`; neither has a confirmed approval identity. The checkpoint preserves the exact existing state without delaying the mock. | All journeys. [Fixture register](../design/mock-first-baseline.md). On owner selection, compare the affected states against that revision, list differences and reopen review; never rewrite the approved reference to make a match. |
 
+| PC-02 | A cancellable mock question closes its Request and lets the simulated Turn finalize; Stop interrupts the Turn separately. | Some providers may require cancellation to terminate work or may offer no cancellation. Capability and adapter evidence must decide actual availability. | J05 breadth only. Replace the source cancellation mapping and replay the journey after provider evidence; keep the existing QuestionCard and do not imply that cancelling granted an approval. |
+
 ## Implementation review
 
 - **State:** R1 code/design and permanent-document continuation review complete; no open findings.
@@ -507,14 +509,18 @@ this plan are replaced by links.
 
 ## Next step
 
-R0 complete at `bc31d07`; R1 is complete in the `ui: Establish the shared-source
-mock pilot` commit. Advance R2 in order
-J03/J05, J02, J04, J06, J01, J08, J10, J07, J09. Completion owner: coordinating
+R0 complete at `bc31d07`; R1 complete at `141b480`. J03/J05 breadth is complete
+in `ui: Make conversation and question journeys walkable`; R2 is 2/10. Advance
+J02 next, then J04, J06, J01, J08, J10, J07, J09. Completion owner: coordinating
 Codex session. The [board](../journeys.md) owns evidence and open review items.
+Eight app checks, both native mock walks and affected real approval pass;
+independent code/design review is closed. New conversation-artifacts fixtures are
+pending; full-motion, narrow/keyboard and depth failure states remain unverified.
 
-E1 and E4 are held for integration. `engine_foundations` advances E2 then E3 and
-is the sole generated-contract writer. `research_provider` advances E5 Rust in a
-separate checkout with no generated TS writes; E6 peer and depth research are
-held. The coordinator resolves overlaps, checks decisive evidence and runs the
-combined checks. Native acceptance never overlaps. No delegated result postpones
-R2. C3 remains the sole owner gate that blocks implementation beyond breadth.
+E1/E2/E5 and the E6 peer are frozen in an isolated assembled checkout with passing
+worker engine/contracts/process checks, held for coordinator review/integration.
+`research_provider` advances E3 and is the sole generated-contract writer.
+`engine_foundations` fixes the independently reproduced E4 capture-boundary gaps.
+The coordinator resolves overlaps, checks decisive evidence and runs combined
+checks. Native acceptance never overlaps. No delegated result postpones R2.
+C3 remains the sole owner gate that blocks implementation beyond breadth.

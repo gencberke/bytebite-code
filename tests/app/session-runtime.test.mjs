@@ -15,6 +15,106 @@ const platform = {
   }
 }
 
+test('question drafts survive navigation; required answers precede finalizing and settlement', async () => {
+  const world = new MockWorld(5, 'ready', 'm1')
+  const controller = new SessionController(createMockSessionSource(world), platform)
+  try {
+    await setImmediate()
+    const saved = controller.read().snapshot.sessions[0].id
+    controller.setDraft('Plan and verify the change')
+    await controller.send()
+    await setImmediate()
+    const active = controller.read().selected
+    world.clock.advance(1800)
+    const approval = controller.read().detail.session.requests[0]
+    await controller.answer(approval.id, approval.options[0].id)
+    world.clock.advance(1000)
+    const question = controller.read().conversation.questions[0]
+    assert.equal(controller.read().snapshot.sessions.find((s) => s.id === active).pendingRequests, 1)
+    const refused = await world.conversation.answer(question.id, controller.questionDraft(question).answers, world.id())
+    assert.equal(refused.accepted, false)
+    const draft = {
+      step: 1,
+      answers: [
+        { questionId: 'color', optionIds: [], text: 'Slate' },
+        { questionId: 'scope', optionIds: ['sidebar', 'composer'], text: '' }
+      ]
+    }
+    controller.setQuestionDraft(question.id, draft)
+    await controller.select(saved)
+    await controller.select(active)
+    assert.deepEqual(controller.questionDraft(question), draft)
+    await controller.answerQuestion(question)
+    assert.equal(controller.read().conversation.questions[0].submitting, true)
+    world.clock.advance(500)
+    const turnId = question.turnId
+    assert.equal(controller.read().conversation.progress[turnId].phase, 'finalizing')
+    assert.equal(controller.read().detail.session.turns[0].status, 'working')
+    world.clock.advance(1200)
+    assert.equal(controller.read().detail.session.turns[0].status, 'completed')
+    assert.equal(controller.read().snapshot.sessions.find((s) => s.id === active).pendingRequests, 0)
+    assert.equal(controller.read().conversation.questions[0].status, 'resolved')
+    assert.ok(controller.read().conversation.progress[turnId].tasks.every((task) => task.status === 'done'))
+    assert.equal(
+      controller.read().detail.session.items.find((item) => item.work?.title === 'ls /nope').work.status,
+      'failed'
+    )
+  } finally {
+    controller.close()
+    world.close()
+  }
+})
+
+test('Stop during question submission cancels the Request and fences late finalization', async () => {
+  const world = new MockWorld(6, 'ready', 'm1')
+  const id = world.seed('question')
+  const controller = new SessionController(createMockSessionSource(world), platform)
+  try {
+    await controller.select(id)
+    const question = controller.read().conversation.questions[0]
+    controller.setQuestionDraft(question.id, {
+      step: 1,
+      answers: [
+        { questionId: 'color', optionIds: ['blue'], text: '' },
+        { questionId: 'scope', optionIds: [], text: '' }
+      ]
+    })
+    await controller.answerQuestion(question)
+    await controller.stop()
+    world.clock.advance(10000)
+    assert.equal(controller.read().detail.session.turns[0].status, 'interrupted')
+    assert.equal(controller.read().conversation.questions[0].status, 'cancelled')
+    assert.equal(controller.read().conversation.progress[question.turnId].usage, null)
+  } finally {
+    controller.close()
+    world.close()
+  }
+})
+
+test('accepted Stop immediately closes questions and rejects a later answer', async () => {
+  const world = new MockWorld(7, 'ready', 'm1')
+  const id = world.seed('question')
+  const controller = new SessionController(createMockSessionSource(world), platform)
+  try {
+    await controller.select(id)
+    const request = controller.read().conversation.questions[0]
+    const answers = [
+      { questionId: 'color', optionIds: ['blue'], text: '' },
+      { questionId: 'scope', optionIds: [], text: '' }
+    ]
+    controller.setQuestionDraft(request.id, { step: 1, answers })
+    await controller.stop()
+    assert.equal(controller.read().detail.session.turns[0].status, 'stopping')
+    assert.equal(controller.read().conversation.questions[0].status, 'cancelled')
+    assert.equal(controller.read().snapshot.sessions.find((s) => s.id === id).pendingRequests, 0)
+    assert.equal(controller.read().questionDrafts[request.id], undefined)
+    assert.equal((await world.conversation.answer(request.id, answers, world.id())).accepted, false)
+  } finally {
+    controller.close()
+    world.close()
+  }
+})
+
 test('follow-up retains its Session model and active work excludes another Session in that workspace', async () => {
   const world = new MockWorld(4)
   try {
