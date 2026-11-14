@@ -6,10 +6,10 @@ plan on 2026-11-14 as an unattended run with no deadline; the
 [run assignment](#run-assignment) states its authority and limits. Session-to-Project
 move and exact Revert are deferred beyond M1; C3 is closed by deferral.
 
-Run execution **resumed at the owner's request on 2026-11-14**. The owner asks
-for clean foundations and evaluation of simpler, efficient history disk/CPU
-alternatives. The [pause/resume record](../journeys.md#owner-requested-pause)
-identifies clean checkpoints and the remaining integration work.
+Run execution **paused at the owner's request on 2026-11-14**. No further
+implementation, delegated work or acceptance run is active. Resume only after
+an explicit owner request. The [current pause handoff](../journeys.md#owner-requested-pause-after-mounted-consumer-checks)
+records checkpoints, preserved work and remaining integration.
 
 This plan does two jobs: it moves Sphyrna to mock-first development, and it
 carries M1 to delivery inside that structure. Parts 1 and 2 are the lasting
@@ -586,14 +586,16 @@ historical mock choices, not pending M1 owner decisions. Other choices remain op
 
 ## Next step
 
-**Resumed by the owner.** Apply D-41: no further Session-to-Project move or exact
-Revert work in this run; both are in the backlog. Continue J06 as the current R5
-slice. Controller R8–R11 and ordinary-text transport R12 are independently closed. Shared screens compile and have a first browser mock walkthrough. R13–R17 now have independent source and controlled-browser closure. Continue bounded large-output/diff, nested resync anchors and near-budget viewport evidence, then combined engine/native verification. Current app types, targeted lint/build and 55 selected data/controller checks pass; exact clipboard contents and native parity remain unverified. The separate owner-requested architecture planning work does not gate this run. B2 R7 and isolated process verification are complete; keep
+**Paused by the owner. No current dispatch.** On explicit resume, apply D-41:
+Session-to-Project move and exact Revert remain outside M1. Inspect engine
+checkpoint `a1c1e08` and UI checkpoint `7f04f26` before continuing J06. Do not
+activate the post-M1 architecture work. The next R5 work remains the bounded
+large-output/diff consumer and remaining viewport/anchor evidence. Controller R8–R11 and ordinary-text transport R12 are independently closed. Shared screens compile and have a first browser mock walkthrough. R13–R17 now have independent source and controlled-browser closure. Continue bounded large-output/diff, nested resync anchors and near-budget viewport evidence, then combined engine/native verification. Current app types, targeted lint/build and 55 selected data/controller checks pass; exact clipboard contents and native parity remain unverified. The separate owner-requested architecture planning work does not gate this run. B2 R7 and isolated process verification are complete; keep
 ordinary Markdown and evaluate volatile unsaved retention separately from saved
 history bounds. Stage B1 R3/R4 and UI preparation
-reviews are closed at their recorded boundaries. Both checkouts remain
-uncommitted; the [pause/resume record](../journeys.md#owner-requested-pause) retains
-the clean checkpoints and current evidence. Preserve the cold-start red/green
+reviews are closed at their recorded boundaries. Both isolated preparations are
+checkpointed; the [current pause handoff](../journeys.md#owner-requested-pause-after-mounted-consumer-checks)
+retains their refs, evidence and incomplete integration obligations. Preserve the cold-start red/green
 record while completing the remaining runtime work; do not commit unfinished
 delegated work.
 Compare alternatives with bounded measurements without weakening acceptance.

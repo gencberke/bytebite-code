@@ -5,11 +5,13 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
 
 ## Now
 
-- **Run resumed by the owner, 2026-11-14.** The
+- **Run paused by the owner, 2026-11-14.** The
   [mock-first M1 plan](plans/mock-first-app.md) remains active; completion owner:
   coordinating Codex session. **R4 complete at `bc81003`: engine foundations integrated and verified.**
-  R2 is recorded at `1d5fbc7`, R3 at `bbdee78`. Continue R5–R6, comparing simpler
-  history designs against actual disk/CPU cost before expanding infrastructure.
+  R2 is recorded at `1d5fbc7`, R3 at `bbdee78`. No implementation, subagent or
+  native acceptance continues. Resume only after an explicit owner request; the
+  [current pause handoff](journeys.md#owner-requested-pause-after-mounted-consumer-checks)
+  records completed preparation and remaining integration.
 - `pnpm dev:mock` opens the shared-screen mock at
   `http://127.0.0.1:5177/mock.html` (responding). It uses an isolated in-memory
   world; no real provider, app store or workspace.
@@ -51,7 +53,7 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
 
 | Owner | Exclusive writes | Current work |
 | --- | --- | --- |
-| Coordinating session | Root UI/mock and `/tmp/sphyrna-r5-paging-ui` preparation, generated contracts, native harness/runs, docs, integrations and commits | Shared bounded screens compile; R13–R17 have source/controlled-browser closure. Completing bounded large-output/diff, nested anchors and combined native evidence. No special giant-Markdown renderer per owner direction. |
+| Coordinating session | Paused; no active writes | Engine preparation checkpoint `a1c1e08`; shared consumer checkpoint `7f04f26`. R13–R17 have source/controlled-browser closure. Large-output/diff UI, nested anchors and combined native evidence remain open. |
 | Terra max paging engine delegate | Rust engine/contracts and host in `/tmp/sphyrna-r5-paging-engine` only | Released Rust ownership after R7 correction/review. Staged engine coverage is complete through exact-binary reuse plus remaining checks; isolated host compiles. Shared UI/native integration remains. |
 
 Ordinary-text, child-page and mock-delay delegates released ownership. Sol xhigh
@@ -63,10 +65,11 @@ The separate owner-requested architecture chat has completed its queued post-M1
 planning edits; they remain separate from this run's product work.
 Question-source and mock bounded-event delegates released product ownership; B2 independent review completed. Root owns their combined inspection and integration.
 The board owns exact checks, failures, build identities and visual limitations.
-No native acceptance is active. Named refs `codex/r5-paging-storage` and
-`codex/r5-paging-text` retain the clean resume checkpoints. The
-[pause/resume record](journeys.md#owner-requested-pause) owns the next actions and
-review limits; the resumed run does not imply acceptance of isolated preparation.
+No native acceptance or delegate is active. New refs `codex/r5-paging-runtime-pause`
+and `codex/r5-paging-consumer-pause` retain the reviewed preparation; earlier refs
+are preserved. The temporary port-5181 probe server is stopped. The
+[current pause handoff](journeys.md#owner-requested-pause-after-mounted-consumer-checks)
+owns the restart steps and limits. Neither checkpoint is integrated in the main app.
 Two staged runs exposed obsolete SQL fault-injection table names; corrected probes and remaining executables now pass with hash-verified prior evidence. Failed runs remain recorded, and stages were removed. The intermediate cold-start pass does not close B2 or production paging. One
 delegate-run self-spawning test bypassed prescribed staging; its result is not
 process acceptance. The board records the scope and evidence limitation.

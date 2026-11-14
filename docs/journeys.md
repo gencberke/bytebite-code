@@ -5,7 +5,8 @@ Updated: 2026-11-14. Completion owner: coordinating Codex session. The
 [journey workflow](workflows/journey.md) owns method and evidence classes.
 
 Current boundary: **R4 complete at `bc81003`; R5 default-Codex slice committed at `e02c173`; durable queue committed at `b91292e`; J05 conditional subset committed at `c78501b`; J06 mock selection depth committed at `9c89044` after verification and independent review**.
-The walkable mock is ready for owner review; work continues toward R6. R7 requires owner
+The walkable mock is ready for owner review; the run is paused at the owner’s request.
+See the [current pause handoff](#owner-requested-pause-after-mounted-consumer-checks). R7 requires owner
 acceptance and packaging authority. A stage below is filled only from observed
 evidence; historical real deliveries do not establish today's assembled pass.
 
@@ -1341,3 +1342,62 @@ UTF-8 width calculation: four runs on a 2.25 MB patch took 455–486 ms before a
 51–60 ms after; a 1.8 MB Unicode line took 159–224 ms before and 14–24 ms after.
 These include result/bound measurement and differing warmup, not native latency,
 RSS or PH3 acceptance. No persisted line index or contract change was added.
+
+
+## Owner-requested pause after mounted consumer checks
+
+2026-11-14: the owner explicitly requested stopping work and recording what is
+and is not done. This supersedes the earlier pause/resume instructions above.
+No implementation, subagent or native acceptance continues. All delegates are
+complete and have released ownership. The owned temporary Vite probe server on
+port 5181 was stopped (session 70197 exited 130); the owner's mock on 5177 was
+left untouched. No new large-output/diff UI implementation started after the
+preceding mounted-consumer boundary; the continuation only inspected its inputs.
+
+Completed and preserved:
+
+- R0–R4 and the original ten-journey mock remain delivered at their recorded
+  boundaries. R5's default-provider, durable-queue and conditional-question
+  slices remain committed in main; R5/R6 are not complete.
+- D-41 defers Session-to-Project move and exact Revert beyond M1; backlog entries
+  and current acceptance scope are committed at `419089b`. Checkpoints, diffs
+  and managed projectless launch remain M1.
+- Engine preparation is checkpointed at **`a1c1e08`**, named ref
+  **`codex/r5-paging-runtime-pause`**, in `/tmp/sphyrna-r5-paging-engine`.
+  All 26 files exactly matched the previously reviewed B2 snapshot before commit.
+  Tracked/untracked source is clean there. Earlier `d7caedb` is preserved.
+- Shared UI/source preparation is checkpointed at **`7f04f26`**, named ref
+  **`codex/r5-paging-consumer-pause`**, in `/tmp/sphyrna-r5-paging-ui`.
+  Its 65 reviewed source entries exactly matched the mounted-review snapshot;
+  the two released parser files are included with their separately recorded
+  focused checks. Only the existing untracked dependency symlinks remain; they
+  are not committed. Earlier `adf7c5f` is preserved.
+- Generated contracts match between the two preparations. These are isolated
+  preparation checkpoints, **not** merged production/native delivery. Main's
+  product read/storage path is unchanged. No stash, reset, checkout switch,
+  push, tag or PR was used.
+- R13–R17 source/controlled-browser closure, the 55 selected checks, app typecheck,
+  lint/build and parser checks remain the evidence recorded above, not a new
+  aggregate pass. Whitespace checks pass on both checkpoint trees. The latest
+  earlier evidence commit is `b1d8a94`.
+
+Not done / safe next action after explicit resume:
+
+1. Inspect the two checkpoint refs and current main before writing; do not infer
+   integration from their separate passing checks. Root remains sole generated
+   contract writer and native acceptance runner when work is reassigned.
+2. Connect bounded large work/output/diff presentation using normal scrolling.
+   Only the incremental diff parser is prepared; it is not yet consumed by the
+   UI. Whole-content copy behavior and native clipboard contents still need proof.
+3. Complete nested resync reading anchors and near-budget frozen/replacement
+   view checks. Assemble engine/host/real source/shared consumer, then run PH1–PH9,
+   affected real flows and fixture/mock/real visual comparisons. No native paging
+   cutover, full parity, fixture approval or owner acceptance is claimed.
+4. Continue remaining in-scope M1 integrations in the plan's dependency order.
+   Packaging/signing remains unauthorized; post-M1 architecture stays queued.
+
+The separate owner-requested architecture chat's planning edits in main are
+preserved, unstaged and uncommitted: its new plan plus navigation/roadmap/status
+and active-plan links. They were not folded into these pause checkpoints and do
+not authorize implementation. Ignored snapshots, captures and logs remain local;
+source survives through the named refs even if temporary worktrees are removed.
