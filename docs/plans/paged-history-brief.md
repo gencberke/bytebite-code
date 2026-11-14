@@ -42,6 +42,10 @@ Current reconciliation preserves all bounded-read/cache and recovery obligations
   presentation and copy semantics must survive bounded reads. No rejected body
   navigator, clipboard redesign, truncation or unbounded compatibility fallback
   is adopted.
+  The owner's follow-up expects hundred-page single-message material as `.md`
+  files and rules out building a special giant-Markdown renderer for M1. Keep
+  normal message behavior and the remaining bounds; no automatic export or
+  blanket plain-text fallback has been selected.
 
 Engine stage A supplies bounded Rust contracts, normalized storage/migration,
 indexed reads and receipts with real-store tests. Stage B replaces eager resident

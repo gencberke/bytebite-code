@@ -1076,3 +1076,48 @@ current-control merging, the added page-limit evidence, or the
 [measured accounting optimization](reference/journey-j06-recovery-findings.md#focused-alternatives-after-resume--2026-11-14).
 The eight typed real read adapters match the draft contract but remain unconnected.
 No runtime/native paging pass, visual acceptance or owner choice is inferred.
+
+
+### B2 review and shared-source cutover — 2026-11-14
+
+The owner expects exceptional hundred-page message material as `.md` files;
+no special giant-Markdown renderer will be built for M1. Ordinary messages,
+copy fidelity and bounded history/work/diff reads remain required. Real Revert
+may be deferred if it delays delivery; it is still breadth-only and does not
+block this independent history package.
+
+Independent Sol xhigh B2 review found **R5-J06-R7 (P2, open)**: fallible wire
+projection after committing an accepted command could return a rejected receipt
+while its durable receipt stayed accepted and its effect was skipped. Root
+confirmed the call chain; Terra max owns its transactional correction and actual
+red/green evidence. The same review flagged accumulated unsaved bodies after
+terminal Turns. Existing lifecycle behavior retains accepted live output on
+failure, so silent eviction is not an authorized fix. The saved-history bound
+and volatile unsaved retention must be reported separately while this boundary
+is reconciled; no total constant-memory claim is made.
+
+Root ran `CARGO_NET_OFFLINE=true node scripts/engine-integration.mjs` in the
+engine checkout with diagnostics enabled only for compiled test targets. The
+staged run failed at `process_lifecycle::sqlite_failure_rolls_back_message_receipt_event_and_start_intent`:
+its fault injection still referenced the removed `turns` table. The invariant
+remains required; update the injection to the canonical v8 table and rerun.
+`artifacts/engine/2026-11-14T12-21-21.077Z` in that checkout retains output and
+`staging-cleanup.json` confirms the temporary root was removed. No native or
+live model run occurred. Other unexecuted suites remain unverified.
+
+Shared UI preparation found **R5-J06-R6**, a delayed error from `open()` waiting
+for an unrelated read; its per-read reporting fix has retained red/green evidence
+(`/tmp/sphyrna-r5-r6-{red,green}.txt`) and independent closure. Proposed R5-J06-R5
+was withdrawn because the separate mock question validator did not permit the
+claimed empty-answer path; it is not a verified regression.
+
+The mock reader and bounded event stream now pass ten focused tests, including
+actual `MockWorld` transitions through `SessionHistoryState`, and targeted lint
+(`/tmp/sphyrna-mock-bounded-events{,-eslint}.log`). The selected real question
+source reconciles snapshot/control reads without background Session reads;
+six focused checks and lint pass (`/tmp/sphyrna-real-question-reconciliation-*.log`).
+These slices still need root combined review. Root has started source/controller
+cutover; old full-history screen/test consumers remain and desktop typecheck is
+not green. Earlier green preparation checks do not describe this intermediate
+tree. Both implementation checkouts remain isolated; no product commit or
+production schema/read change is made at this documentation boundary.

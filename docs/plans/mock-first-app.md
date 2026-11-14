@@ -40,6 +40,17 @@ that already have fixtures; missing designs can be created during the work.
   the owner wants to see is a healthy, walkable mock app, with research,
   groundwork and real engine slices continuing behind it.
 
+Follow-up, 2026-11-14: the owner does not expect hundreds of pages inside one
+chat message; they would provide that input as an `.md` file and expect the same
+for extraordinary agent output. Do not build a special giant-Markdown renderer
+for M1. Preserve normal message presentation and focus on bounded long-history
+reads, retention and CPU cost. This does not authorize silent truncation, a
+blanket plain-text fallback, or dropping large Turn/work-output/diff obligations.
+The owner also permits excluding real Revert if it delays delivery. It has not
+been started beyond mock breadth and is not blocking the current history work;
+record any actual deferral at the C3 boundary rather than infer it from recovery
+work, which is independent of Revert.
+
 ## Goal and user outcome
 
 - The owner can experience and judge the current milestone's complete product in
@@ -513,6 +524,8 @@ this plan are replaced by links.
 
 | PC-14 | Treat Codex's outcome-less question closure as insufficient to confirm our answer. Keep the accepted answer inspectable and delivery-uncertain after terminal settlement, even when the Turn completed. | Resolve on closure plus normal terminal, or prioritize native reads before answer controls. Neither establishes that the closure acknowledged this answer; it can predate the local write. The conservative choice preserves the existing confirmation requirement. | J05 provisional blocking subset. If verified provider evidence adds answer-specific acknowledgement, map that evidence to resolution, update adapter/native checks and replay receipt captures; never infer confirmation from timing alone. |
 
+| PC-15 | Preserve already accepted, unsaved partial output in volatile engine memory until restart, including terminal Turns, while bounding loaded saved history separately. | Evict old unsaved bodies with an explicit loss indication, or durably retain them under a revised durability policy. Both change existing promises; silent eviction or indirect persistence is not adopted. Measure repeated interrupted/failed Turns and report this memory limitation separately. | J06 provisional retention boundary, preserving existing lifecycle behavior. If the owner selects a different policy, revise the draft lifecycle/durability boundary and implement explicit eviction/recovery with affected native evidence; do not claim constant total engine memory meanwhile. |
+
 ## Implementation review
 
 - **State:** R1, all ten breadth journeys, R4 engine integration and R5 J01/queue/question slices reviewed; no open P1/P2 findings on those delivered slices.
@@ -526,7 +539,10 @@ this plan are replaced by links.
   R5-J06-R4 in pending Request content/projection comparison; that correction is
   now independently closed with nine red/green cases. Page/text/control and
   accounting/read-adapter preparation have no open review finding. B2 is in
-  progress; its first cold-start regression pass is intermediate evidence only.
+  progress; B2 review now has open R5-J06-R7 (post-commit receipt inconsistency).
+  The staged process run failed an obsolete table-name fault injection; root owns
+  the rerun after correction. UI source/controller cutover is incomplete and
+  typecheck is not green; the board owns exact boundaries and retained failures.
   No production paging completion is claimed.
   R4-INT1–INT5 closed with combined engine and affected native evidence on the board.
   Independent Sol xhigh `provider_state_closure` closed R5-J01-R1/R2 on the
@@ -556,8 +572,11 @@ this plan are replaced by links.
 
 ## Next step
 
-**Resumed by the owner.** Finish B2 compact runtime/live overlays/bounded host
-events and connect the shared UI consumer. Stage B1 R3/R4 and UI preparation
+**Resumed by the owner.** Close B2 review R7 and update retained SQL fault
+injections without weakening their atomicity requirement, then rerun staged
+process checks. Finish the actual shared source/controller/screen cutover; keep
+ordinary Markdown and evaluate volatile unsaved retention separately from saved
+history bounds. Stage B1 R3/R4 and UI preparation
 reviews are closed at their recorded boundaries. Both checkouts remain
 uncommitted; the [pause/resume record](../journeys.md#owner-requested-pause) retains
 the clean checkpoints and current evidence. Preserve the cold-start red/green

@@ -216,6 +216,13 @@ not native PH acceptance or owner-approved rendering changes.
   26.9.0, headless cache accounting only: these are not native streaming,
   Markdown parsing or DOM-layout timings.
 
+**Owner clarification, 2026-11-14:** hundreds of pages in one chat message are an
+outlier the owner would exchange as an `.md` file. A special renderer for that
+outlier is not the M1 target; preserve normal Markdown and prioritize ordinary
+long-history paging/cache/CPU behavior. No plain-text fallback or automatic file
+export was selected. Existing stored content remains intact; this clarification
+does not remove the bounds for large Turns, output, diffs or read transport.
+
 Reproducible scripts, exact outputs and failed-case stderr are under the ignored
 `artifacts/history-alternatives/` directory. The Rust experiment used a disposable
 Cargo cache under `/private/tmp/sphyrna-markdown-probe.et5hzk`; it installed no
