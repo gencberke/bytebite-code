@@ -4,8 +4,8 @@ Updated: 2026-11-14. Completion owner: coordinating Codex session. The
 [active plan](plans/mock-first-app.md) owns scope/assignment; the
 [journey workflow](workflows/journey.md) owns method and evidence classes.
 
-Current boundary: **R1 complete (`141b480`); R2 in progress (10/10 individual breadth walks; assembled run next)**. R2 (all ten walkable mock journeys) is the
-first owner-viewing outcome; work then continues toward R6. R7 requires owner
+Current boundary: **R2 complete: all ten breadth journeys passed together on `adc250b`**.
+The walkable mock is ready for owner review; work continues toward R6. R7 requires owner
 acceptance and packaging authority. A stage below is filled only from observed
 evidence; historical real deliveries do not establish today's assembled pass.
 
@@ -26,7 +26,7 @@ a fresh seeded world. Mock tools also provide **Reload renderer** (recreate the
 controller over the same world) and **Restart app** (simulate interruption and
 recovery). These development actions do not establish real process persistence.
 
-All ten breadth journeys are individually walkable; the assembled R2 run is next. The entry uses only in-memory
+All ten breadth journeys passed the assembled R2 walk. The entry uses only in-memory
 state and simulated platform actions; it never opens the real store/workspace
 or starts a provider.
 
@@ -560,13 +560,25 @@ and native continuation remain outside this breadth implementation. Physical men
 input, exhaustive narrow/focus and full-motion coverage remain unverified. The
 existing Revert fixture is preserved; all new designs await owner review.
 
+## R2 assembled breadth
+
+`pnpm test:native --mock --built` passed on product commit `adc250b`, binary
+`2b000f2df00094152c44c61f998328fa5b04d553bcfdd3f436cc4d2049aa112e`.
+The [combined results](../artifacts/native/2026-11-14T07-24-57.375Z/mock/results.json)
+cover all ten M1 journeys plus the original pilot (J03/J05 share one case).
+Every case verified unchanged isolated native storage, no provider traffic and
+owned-process cleanup. The staged acceptance directory was removed successfully.
+Per-journey capture comparisons and independent reviews above remain applicable
+to this unchanged binary. No live provider, physical input, real integration or
+owner acceptance is inferred from the mock pass. J09 remains breadth-only at C3.
+
 ## Current work and next boundary
 
 R1 is complete at `141b480`; J03/J05 at `2d280fe`; J02 at `f98129f`; J04 at
 `d4cfa61`; J06 at `283c5d0`; J01 at `5f63748`; J08 at `3c35c53`; J10 at
-`86e2567`; J07 at `6101f2b`; J09 closes here. Run the assembled ten-journey mock
-for R2, then integrate the held depth dossiers for R3 and reviewed engine assembly
-for R4. The engine assembly is frozen in its isolated checkout; its narrow queued
-admission handoff changes have follow-up review in progress. The coordinator is
+`86e2567`; J07 at `6101f2b`; J09 at `adc250b`. R2's assembled run passed; integrate
+the held depth dossiers for R3, then the reviewed engine assembly for R4.
+The engine assembly is frozen in its isolated checkout; independent follow-up
+review closed its queued admission changes with no open P1/P2. The coordinator is
 now sole generated-contract writer. Native runs and combined commits have one
 coordinator owner. C3 still limits J09 to breadth; no owner acceptance is claimed.

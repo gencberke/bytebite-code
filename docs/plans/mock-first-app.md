@@ -528,9 +528,9 @@ this plan are replaced by links.
 
 R0 complete at `bc31d07`; R1 at `141b480`; J03/J05 at `2d280fe`; J02 at `f98129f`;
 J04 at `d4cfa61`; J06 at `283c5d0`; J01 at `5f63748`; J08 at `3c35c53`; J10 at
-`86e2567`; J07 at `6101f2b`. J09 closes in `ui: Make simulated Revert walkable`.
-All ten individual breadth walks pass; run the assembled mock suite to close R2,
-then integrate depth research for R3 and the engine foundations for R4. Completion
+`86e2567`; J07 at `6101f2b`; J09 at `adc250b`. R2 is complete: the assembled mock
+suite passed on `adc250b`. Integrate depth research for R3, then the engine
+foundations for R4. Completion
 owner: coordinating Codex session. The [board](../journeys.md) owns evidence,
 failed attempts and review. J09-R1–R4 are fixed with focused/native and independent
 review evidence. New Revert/narrow composer designs remain pending; existing
@@ -538,7 +538,7 @@ fixtures are unchanged. C3 still gates any implementation beyond J09 breadth.
 
 E1–E6 are assembled and frozen in `/tmp/sphyrna-mock-engine-final`, not yet in the
 root app. Combined engine/process/store checks and Git checks passed there. Narrow
-queued admission handoff changes for the quality gate need follow-up review;
-`engine_assembly_review` owns it. The coordinator now holds sole generated-contract
+queued admission handoff changes passed independent follow-up review;
+`engine_assembly_review` found no open P1/P2. The coordinator holds sole generated-contract
 ownership for integration. Concrete provider settings, persisted account identity
 and actual Claude adapter remain later work. Native runs never overlap.
