@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile, rm, symlink, link } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
-import { DatabaseSync } from 'node:sqlite'
+import { backup, DatabaseSync } from 'node:sqlite'
 import { CodexApp, until, jsonLines, alive } from './codex-app.mjs'
 
 const database = (app) => join(app.dataDir, 'history.sqlite3')
@@ -37,6 +37,36 @@ export function inspect(app) {
     }
   } finally {
     db.close()
+  }
+}
+/** A consistent copy of the actual isolated app store, retained for migration checks. */
+export async function captureStore(app, name) {
+  const destination = join(app.output, `${name}.sqlite3`)
+  const db = new DatabaseSync(database(app), { readOnly: true })
+  try {
+    await backup(db, destination)
+  } finally {
+    db.close()
+  }
+  const copy = new DatabaseSync(destination, { readOnly: true })
+  try {
+    await writeFile(
+      join(app.output, `${name}-provenance.json`),
+      JSON.stringify(
+        {
+          source: 'SQLite backup of the running isolated native acceptance application',
+          schema: copy.prepare('PRAGMA user_version').get().user_version,
+          sequence: copy.prepare('SELECT sequence FROM metadata').get().sequence,
+          sha256: createHash('sha256')
+            .update(await readFile(destination))
+            .digest('hex')
+        },
+        null,
+        2
+      )
+    )
+  } finally {
+    copy.close()
   }
 }
 async function saveStore(app, name) {

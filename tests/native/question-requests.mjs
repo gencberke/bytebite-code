@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { until } from './codex-app.mjs'
-import { crash, inspect, passiveStartup } from './durable-history.mjs'
+import { captureStore, crash, inspect, passiveStartup } from './durable-history.mjs'
 
 const card = (app) => app.browser.$('[data-question-request]')
 const receipt = (app) => app.browser.$('[data-question-receipt]')
@@ -67,6 +67,7 @@ export async function questionAnswers(app) {
   await resize(app, 1280)
   await submit(app, id)
   await app.appearance('question-submitting')
+  await captureStore(app, 'question-submitting-store')
 
   // Reload loses local drafts, but the accepted answer is authoritative saved data.
   await app.browser.refresh()
@@ -100,6 +101,7 @@ export async function questionAnswers(app) {
   assert.equal(await app.browser.$(`[data-session-row-id="${id}"]`).getAttribute('data-session-state'), 'completed')
   await app.appearance('question-completed-unconfirmed')
   await writeFile(join(app.output, 'question-store.json'), JSON.stringify(inspect(app), null, 2))
+  await captureStore(app, 'question-settled-store')
   app.result.assertions.push(
     'Required choice/Other uses exact native RPC and values once; partial drafts survive navigation; accepted answers survive renderer reload; Settings does not stop work; outcome-less native closure and a completed Turn never invent answer confirmation; one inspectable uncertain receipt and no duplicate approval card'
   )

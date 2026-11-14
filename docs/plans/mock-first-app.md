@@ -510,7 +510,9 @@ this plan are replaced by links.
 
 ## Implementation review
 
-- **State:** R1, all ten breadth journeys, R4 engine integration and R5 J01/queue/question slices reviewed; no open P1/P2 findings.
+- **State:** R1, all ten breadth journeys, R4 engine integration and R5 J01/queue/question slices reviewed; no open P1/P2 findings on those delivered slices.
+  Isolated J06 stage A has R5-J06-R1/R2 open and under correction: validate
+  canonical header identities and avoid invented skipped answers after unanswered closure.
   R4-INT1–INT5 closed with combined engine and affected native evidence on the board.
   Independent Sol xhigh `provider_state_closure` closed R5-J01-R1/R2 on the
   default-Codex slice; selected native provider/T1/T4/T7/C1 and mock checks pass.
@@ -555,7 +557,10 @@ and mock checks; R5-J05-R1 is independently closed and the slice is committed at
 queue/question receipts and ordinary bounded rendering; engine work proceeds in an
 isolated checkout before the shared UI cutover. Mock latest-window reselection and
 stale-read fencing pass application/native checks and independent Sol review.
-Engine stage A and root text-range preparation remain isolated and unconnected.
+The mock depth fix is committed at `9c89044`. Engine stage A and root text-range
+preparation remain isolated and unconnected. Close R5-J06-R1/R2 with red/green
+checks and independent review, verify migration from the captured native v6
+fixtures, then continue the runtime/control/host stage and shared consumer.
 Broad question availability and installed-provider
 mode fidelity remain unadvertised/unverified; continue remaining depth in dependency order. Preserve existing continuation
 and history behavior. Instance

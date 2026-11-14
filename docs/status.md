@@ -30,8 +30,10 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
   app-mode fidelity remain unverified; PC-14 keeps outcome-less delivery uncertain.
   J06 paging is next: reconcile the current schema/queue/question contract and
   implement bounded engine reads in an isolated checkout before the shared UI cutover.
-  Mock selection/reset and stale-read fencing pass the history walkthrough;
-  independent native Sol review has no open finding. The board owns its evidence.
+  Mock selection/reset and stale-read fencing are committed at `9c89044` after the history walkthrough;
+  independent native Sol review has no open finding on that mock slice. Isolated
+  engine stage A has R5-J06-R1/R2 open and under correction; genuine native v6
+  migration fixtures are captured. The board owns the evidence and remaining gaps.
 - PC-01 keeps `0b2c1e7` as the working fixture baseline. Existing fixtures are
   unchanged; new composites and PC-02–PC-14 await owner review. Exact Revert
   stays breadth-only at C3. Specs remain draft; packaging is unauthorized.
@@ -41,7 +43,7 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
 | Owner | Exclusive writes | Current work |
 | --- | --- | --- |
 | Coordinating session | Root UI/mock and `/tmp/sphyrna-r5-paging-ui` preparation, generated contracts, native harness/runs, docs, integrations and commits | J06 contract/rendering reconciliation and shared UI integration. |
-| Terra max paging engine delegate | Rust engine/contracts and host in `/tmp/sphyrna-r5-paging-engine` only | Stage A ready for independent review; stage B has not begun. No root cutover or generated TypeScript writes. |
+| Terra max paging engine delegate | Rust engine/contracts and host in `/tmp/sphyrna-r5-paging-engine` only | Stage A R5-J06-R1/R2 correction and genuine-v6 checks; stage B has not begun. No root cutover or generated TypeScript writes. |
 
 Question adapter/source delegates and independent review released ownership.
 The board owns exact checks, failures, build identities and visual limitations.

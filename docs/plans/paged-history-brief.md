@@ -44,9 +44,15 @@ paging pass or performance claim exists at this boundary.
 
 ## Implementation review
 
-- **State:** review required — isolated implementation assigned under the M1 run; no combined cutover yet.
-- **Last review:** none; no implemented revision has been reviewed.
-- **Open findings:** not assessed for implementation.
+- **State:** stage A reviewed with two open P2 findings; no combined cutover.
+- **Last review:** native Sol xhigh on the isolated engine tree based on `c78501b`,
+  2026-11-14; root mock selection depth separately cleared and committed at `9c89044`.
+- **Open findings:** R5-J06-R1 requires canonical row/header identity, parent and
+  position validation; R5-J06-R2 requires the existing receipt predicate for
+  skipped answers. Both have red tests and are under correction. Stage B remains
+  unimplemented. Root captured genuine v6 runtime fixtures; the
+  [board](../journeys.md#current-isolated-engine-review-and-migration-provenance)
+  owns provenance, verification and remaining rendering/measurement gaps.
 
 ## Goal and entry points
 

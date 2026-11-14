@@ -475,3 +475,9 @@ are not proof of a real provider capability. PC-14 keeps a submitted Codex answe
 unconfirmed even when its Turn completes, because the wire closure has no
 answer-specific outcome. Installed-provider question/Plan fidelity remains a
 separate live gate; these cases establish neither full J05 nor owner acceptance.
+
+The `--ui-parity --case questions` flow also saves consistent SQLite backups at
+submitted and settled boundaries, with schema/sequence/hash provenance. The
+[paged-history v6 fixtures](../tests/fixtures/paged-history/README.md) were exported
+from these actual runtime stores. Backup/import comparison proves the fixture
+origin; it does not establish the new schema's migration or bounded paging.

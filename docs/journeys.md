@@ -4,7 +4,7 @@ Updated: 2026-11-14. Completion owner: coordinating Codex session. The
 [active plan](plans/mock-first-app.md) owns scope/assignment; the
 [journey workflow](workflows/journey.md) owns method and evidence classes.
 
-Current boundary: **R4 complete at `bc81003`; R5 default-Codex slice committed at `e02c173`; durable queue committed at `b91292e`; J05 conditional subset committed at `c78501b` after verification and independent review**.
+Current boundary: **R4 complete at `bc81003`; R5 default-Codex slice committed at `e02c173`; durable queue committed at `b91292e`; J05 conditional subset committed at `c78501b`; J06 mock selection depth committed at `9c89044` after verification and independent review**.
 The walkable mock is ready for owner review; work continues toward R6. R7 requires owner
 acceptance and packaging authority. A stage below is filled only from observed
 evidence; historical real deliveries do not establish today's assembled pass.
@@ -924,3 +924,30 @@ no new composite/style difference was observed. Independent native Sol xhigh rev
 difference after inspecting the red/green evidence and both-theme latest,
 reselected, loading/prepended and fixture captures. This is mock depth evidence,
 not real paging or owner acceptance.
+
+### Current isolated engine review and migration provenance
+
+Engine stage A is not integrated. Independent native Sol xhigh review found
+**R5-J06-R1** (valid-JSON header identity/parent/order mismatch accepted by reads)
+and **R5-J06-R2** (nonresolved unanswered questions exposed as skipped-answer rows).
+Both have reproduced red tests in the isolated checkout and are being corrected.
+The current receipt predicate stays `Resolved || answers.length > 0`; resolved
+optional empty answers remain skipped, while unanswered expiry does not invent a
+response. Runtime/startup/live-overlay/host cutover is still stage B work.
+
+The actual v6 native app now supplies
+[genuine migration fixtures](../tests/fixtures/paged-history/README.md), including
+working/submitted/unfinished and settled/uncertain states. The
+[fixture provenance](../tests/fixtures/paged-history/provenance.json) records source
+commit, binary and original database/export hashes. The
+[native question run](../artifacts/native/2026-11-14T10-02-18.947Z/ui-parity/results.json)
+passed; its owned processes and staging were cleaned up. Each SQL export roundtrips
+to schema 6 and all nine original tables unchanged. The capture helper uses SQLite
+backup on the isolated app database, never the user's app store. This closes the
+fixture-origin gap; migration against the new index remains pending verification.
+
+Root's separate `/tmp/sphyrna-r5-paging-ui` checkout has an unconnected text-range
+consumer using generated Rust types. Five focused checks cover late revisions,
+selection/eviction, Unicode overlap, bounded retention across more than 16 MiB,
+coalescing/concurrency and retry. These are preparation only: combined page/text
+budgets, live app integration and ordinary huge Markdown/diff rendering remain open.

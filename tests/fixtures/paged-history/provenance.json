@@ -1,0 +1,23 @@
+{
+  "productCommit": "9c89044",
+  "engineSchemaSourceCommit": "c78501b",
+  "binarySha256": "713af066c7ce12b779f9daefba2c4f62d863440871544b9302842db59374e266",
+  "nativeResult": "artifacts/native/2026-11-14T10-02-18.947Z/ui-parity/results.json",
+  "capture": "Node SQLite backup of the running isolated application, exported through Python sqlite3.iterdump. user_version is read from each captured database and emitted explicitly because iterdump omits the pragma. No table contents or identities are rewritten.",
+  "fixtures": [
+    {
+      "file": "submitted-v6.sql",
+      "schema": 6,
+      "sha256": "fc8cf7f5bf7012cbc660f9fa4880faa2cde0f693b3a8f09a8b8f26ca9608103e",
+      "capturedStoreSha256": "e07bd9d5de27dc97b6a6dd267b11f4e91149e4d3618752894cf7af56327aa5d0",
+      "sourceArtifact": "artifacts/native/2026-11-14T10-02-18.947Z/ui-parity/questions/question-submitting-store.sqlite3"
+    },
+    {
+      "file": "settled-v6.sql",
+      "schema": 6,
+      "sha256": "8a9a01e3d96676517b8d045db9291f93c72b6a2a0bd401d97ceac18572c144d8",
+      "capturedStoreSha256": "4c353d5a09682c533d20d5110d774d59aa0a187b6de7f48fa45a4edfe3a4e30b",
+      "sourceArtifact": "artifacts/native/2026-11-14T10-02-18.947Z/ui-parity/questions/question-settled-store.sqlite3"
+    }
+  ]
+}
