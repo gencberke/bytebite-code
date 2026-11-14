@@ -208,8 +208,8 @@ export function Composer({
         onKeyDown={handleKeyDown}
         className="max-h-42 min-h-12 w-full resize-none bg-transparent px-2 py-1 text-sm text-chat-foreground-strong outline-none placeholder:text-chat-foreground-faint"
       />
-      <div className="flex items-center justify-between gap-2 text-chat-foreground-faint">
-        <div className="flex min-w-0 items-center gap-0.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-chat-foreground-faint">
+        <div className="flex min-w-0 flex-wrap items-center gap-0.5">
           {onAttach ? (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -230,7 +230,7 @@ export function Composer({
             </Button>
           ) : null}
         </div>
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className="ml-auto flex min-w-0 items-center gap-1.5">
           {trailingControls}
           <SendButton
             turn={turn}

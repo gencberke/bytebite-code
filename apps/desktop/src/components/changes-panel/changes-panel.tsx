@@ -32,6 +32,7 @@ type ChangesPanelProps = {
   onScopeChange: (id: string) => void
   onClose: () => void
   onRevert?: (scopeId: string) => void
+  onInspectRevert?: (scopeId: string) => void
   onInitializeGit?: () => void
   onRetry?: () => void
   onLoadDiff?: (path: string) => void
@@ -50,6 +51,7 @@ export function ChangesPanel({
   onScopeChange,
   onClose,
   onRevert,
+  onInspectRevert,
   onInitializeGit,
   onRetry,
   onLoadDiff
@@ -99,13 +101,17 @@ export function ChangesPanel({
 
       {notice}
 
-      {state.kind === 'ready' && files.length > 0 ? (
+      {state.kind === 'ready' && (files.length > 0 || (scope?.revertible && onInspectRevert)) ? (
         <div className="flex h-8 shrink-0 items-center gap-2 border-y border-sidebar-border pr-1.5 pl-3 text-xs text-sidebar-secondary-foreground">
           <span className="tabular-nums">{files.length === 1 ? '1 file' : `${files.length} files`}</span>
           <ChangeCounts additions={additions} deletions={deletions} />
           <div className="flex-1" />
-          {scope?.revertible && onRevert ? (
-            <Button variant="ghost" size="xs" onClick={() => setConfirmingRevert(true)}>
+          {scope?.revertible && (onRevert || onInspectRevert) ? (
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => (onInspectRevert ? onInspectRevert(scope.id) : setConfirmingRevert(true))}
+            >
               <RotateCcw />
               Revert…
             </Button>

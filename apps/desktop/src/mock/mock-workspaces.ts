@@ -2,6 +2,7 @@ import type { WorkspaceChoice, WorkspaceMove, WorkspaceSource, WorkspaceState } 
 import type { TitleModelSelection } from '../app-source/settings-source'
 import type { Project, Session } from '../generated/contracts'
 import type { MockClock } from './mock-clock'
+import type { ChangeFile } from '../app-source/changes-source'
 
 export type WorkspaceProfile =
   'ready' | 'missing-folder' | 'move-failure' | 'title-unavailable' | 'continuation-unsupported'
@@ -24,6 +25,12 @@ export class MockWorkspaces implements WorkspaceSource {
   private files = new Map<string, Map<string, string>>([
     ['/mock/ledger-api', new Map([['README.md', 'Ledger README']])]
   ])
+  private turnBaselines = new Map<
+    string,
+    { sessionId: string; workspace: string; version: number; files: Map<string, string> }
+  >()
+  private workspaceVersions = new Map<string, number>()
+  private workspaceWrites: { workspace: string; sessionId: string; version: number }[] = []
   private titleVersions = new Map<string, number>()
   private generation = 0
   private live = true
@@ -71,17 +78,92 @@ export class MockWorkspaces implements WorkspaceSource {
   managedPath() {
     return `/mock/workspaces/${this.context.id()}`
   }
-  started(sessionId: string, titleSelection?: TitleModelSelection, generateTitle = true) {
-    const session = this.context.sessions.get(sessionId)
-    if (!session) return
-    if (!this.files.has(session.workspace))
+  private ensureFiles(workspace: string) {
+    if (!this.files.has(workspace))
       this.files.set(
-        session.workspace,
+        workspace,
         new Map([
           ['README.md', 'Session README'],
           ['notes.txt', 'Session notes']
         ])
       )
+    return this.files.get(workspace)!
+  }
+  captureTurn(sessionId: string, turnId: string) {
+    const session = this.context.sessions.get(sessionId)
+    if (!session) return
+    this.turnBaselines.set(turnId, {
+      sessionId,
+      workspace: session.workspace,
+      version: this.workspaceVersion(session.workspace),
+      files: new Map(this.ensureFiles(session.workspace))
+    })
+  }
+  workspaceVersion(workspace: string) {
+    return this.workspaceVersions.get(workspace) ?? 0
+  }
+  private wrote(workspace: string, sessionId: string) {
+    const version = this.workspaceVersion(workspace) + 1
+    this.workspaceVersions.set(workspace, version)
+    this.workspaceWrites.push({ workspace, sessionId, version })
+  }
+  recordTurn(sessionId: string, turnId: string, files: ChangeFile[]) {
+    const session = this.context.sessions.get(sessionId)
+    const baseline = this.turnBaselines.get(turnId)
+    if (!session || baseline?.workspace !== session.workspace) return
+    const workspace = this.ensureFiles(session.workspace)
+    for (const file of files) {
+      if (file.previousPath) workspace.delete(file.previousPath)
+      if (file.change === 'deleted') workspace.delete(file.path)
+      else
+        workspace.set(
+          file.path,
+          `Simulated ${turnId}: ${file.hunks
+            .flat()
+            .map((line) => line.text)
+            .join('\n')}`
+        )
+    }
+    if (files.length) this.wrote(session.workspace, sessionId)
+  }
+  canRestore(sessionId: string, turnId: string) {
+    const baseline = this.turnBaselines.get(turnId)
+    return (
+      !!baseline &&
+      baseline.sessionId === sessionId &&
+      baseline.workspace === this.context.sessions.get(sessionId)?.workspace &&
+      !this.workspaceWrites.some(
+        (entry) =>
+          entry.workspace === baseline.workspace && entry.sessionId !== sessionId && entry.version > baseline.version
+      )
+    )
+  }
+  restorePaths(sessionId: string, turnId: string) {
+    const session = this.context.sessions.get(sessionId)
+    const baseline = this.turnBaselines.get(turnId)
+    if (!session || !baseline || baseline.workspace !== session.workspace) return []
+    const current = this.files.get(session.workspace) ?? new Map<string, string>()
+    return [...new Set([...current.keys(), ...baseline.files.keys()])].filter(
+      (path) => current.get(path) !== baseline.files.get(path)
+    )
+  }
+  restoreTurn(sessionId: string, turnId: string, removed: Set<string>) {
+    const session = this.context.sessions.get(sessionId)
+    const baseline = this.turnBaselines.get(turnId)
+    if (!session || !baseline || baseline.workspace !== session.workspace) return
+    this.files.set(session.workspace, new Map(baseline.files))
+    for (const [id, other] of this.turnBaselines)
+      if (
+        removed.has(id) ||
+        (other.workspace === session.workspace && other.sessionId !== sessionId && other.version >= baseline.version)
+      )
+        this.turnBaselines.delete(id)
+    this.wrote(session.workspace, sessionId)
+  }
+  started(sessionId: string, titleSelection?: TitleModelSelection, generateTitle = true) {
+    const session = this.context.sessions.get(sessionId)
+    if (!session) return
+    this.ensureFiles(session.workspace)
     if (!generateTitle) return
     const version = (this.titleVersions.get(sessionId) ?? 0) + 1
     this.titleVersions.set(sessionId, version)

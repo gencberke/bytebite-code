@@ -31,6 +31,7 @@ export class MockWorkControl implements WorkControlSource {
   private receipts = new Map<string, CommandReceipt>()
   private generations = new Map<string, number>()
   private startedTurns = new Map<string, string>()
+  private revertPauses = new Map<string, string | undefined>()
   private profile: WorkControlProfile = 'ready'
   private live = true
   constructor(context: Context) {
@@ -238,11 +239,13 @@ export class MockWorkControl implements WorkControlSource {
     const error =
       !this.live || !this.context.sessions.has(sessionId) || !current
         ? 'Session not found.'
-        : !current.pausedReason || !current.queue.length
-          ? 'No paused queued work.'
-          : this.busy(sessionId)
-            ? 'Wait for active work to stop.'
-            : this.context.unavailableReason(sessionId)
+        : this.revertPauses.has(sessionId)
+          ? 'Queued work is paused during simulated Revert.'
+          : !current.pausedReason || !current.queue.length
+            ? 'No paused queued work.'
+            : this.busy(sessionId)
+              ? 'Wait for active work to stop.'
+              : this.context.unavailableReason(sessionId)
     if (!error && current) {
       this.update(sessionId, { ...current, pausedReason: undefined })
       this.schedule(sessionId)
@@ -341,6 +344,38 @@ export class MockWorkControl implements WorkControlSource {
   simulateRestart() {
     for (const sessionId of Object.keys(this.state.sessions))
       this.fence(sessionId, 'App restarted; resume queued work when ready.')
+  }
+  pauseForRevert(sessionId: string) {
+    const current = this.state.sessions[sessionId]
+    if (!current || this.revertPauses.has(sessionId)) return
+    this.revertPauses.set(sessionId, current.pausedReason)
+    this.generation(sessionId)
+    if (current.queue.length) this.update(sessionId, { ...current, pausedReason: 'Paused during simulated Revert.' })
+  }
+  cancelRevert(sessionId: string) {
+    if (!this.revertPauses.has(sessionId)) return
+    const previous = this.revertPauses.get(sessionId)
+    this.revertPauses.delete(sessionId)
+    const current = this.state.sessions[sessionId]
+    if (!current) return
+    this.update(sessionId, { ...current, pausedReason: current.queue.length ? previous : undefined })
+    if (this.context.sessions.has(sessionId) && current.queue.length && !previous && !this.busy(sessionId))
+      this.schedule(sessionId)
+  }
+  pruneTurns(sessionId: string) {
+    this.generation(sessionId)
+    this.revertPauses.delete(sessionId)
+    this.startedTurns.delete(sessionId)
+    const current = this.state.sessions[sessionId]
+    if (!current) return
+    this.update(sessionId, {
+      ...current,
+      queue: [],
+      pausedReason: undefined,
+      steer: undefined,
+      appliedGuidance: [],
+      canSteer: false
+    })
   }
   close() {
     this.live = false

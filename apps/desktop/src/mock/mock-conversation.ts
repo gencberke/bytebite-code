@@ -114,8 +114,8 @@ export class MockConversation implements ConversationSource {
     if (error || !request) return receipt
     this.update({ ...request, answers: structuredClone(answers), submitting: true })
     this.context.clock.schedule(500, () => {
-      const current = this.state.questions.find((q) => q.id === id)!
-      if (current.status !== 'pending' || !this.context.working(request.sessionId, request.turnId)) return
+      const current = this.state.questions.find((q) => q.id === id)
+      if (!current || current.status !== 'pending' || !this.context.working(request.sessionId, request.turnId)) return
       this.update({ ...current, submitting: false, status: 'resolved' })
       this.finalize(request.sessionId, request.turnId)
     })
@@ -215,6 +215,13 @@ export class MockConversation implements ConversationSource {
           : {})
       }
     }
+  }
+  pruneTurns(sessionId: string, removed: Set<string>) {
+    const progress = Object.fromEntries(Object.entries(this.state.progress).filter(([id]) => !removed.has(id)))
+    this.publish(sessionId, {
+      progress,
+      questions: this.state.questions.filter((question) => !removed.has(question.turnId))
+    })
   }
   close() {
     this.listeners.clear()

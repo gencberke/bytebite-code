@@ -320,6 +320,24 @@ export class MockChanges implements ChangesSource {
     })
     return true
   }
+  pruneTurns(id: string, removed: Set<string>) {
+    const current = this.state.sessions[id]
+    if (!current) return
+    this.fence(id)
+    const turns = current.turns
+      .filter((turn) => !removed.has(turn.turnId))
+      .map((turn) => ({
+        ...turn,
+        files: turn.files.map((file) =>
+          file.availability === 'loading' ? { ...file, availability: 'large' as const } : file
+        )
+      }))
+    this.save(id, {
+      ...current,
+      selectedScope: removed.has(current.selectedScope) ? 'all' : current.selectedScope,
+      turns
+    })
+  }
   close() {
     this.live = false
     this.listeners.clear()

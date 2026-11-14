@@ -13,6 +13,7 @@ export function createMockSessionSource(world: MockWorld): SessionSource {
     changes: world.changes,
     providers: world.providers,
     attachments: world.attachments,
+    revert: world.revert,
     commandId: world.id,
     submit: world.submit,
     submitWithAttachments: world.attachments ? world.submitWithAttachments : undefined,
@@ -31,6 +32,22 @@ export function createMockSessionSource(world: MockWorld): SessionSource {
               observer.detail(undefined)
             }
             observer.removed(update.sessionId)
+          }
+          if (update.kind === 'sessionChanged' && selected === update.session.id) {
+            const previous = state.read()?.session
+            const current = world.sessions.get(selected)
+            if (
+              previous &&
+              current &&
+              (previous.turns.length > current.turns.length ||
+                previous.items.length > current.items.length ||
+                previous.requests.length > current.requests.length)
+            ) {
+              const detail = world.detail(selected)
+              state.reset(detail)
+              observer.detail(detail)
+              continue
+            }
           }
           if (state.apply(event)) observer.detail(state.read())
         }

@@ -24,6 +24,7 @@ export function changesScopes(value: SessionChanges): ChangeScopeView[] {
     ...value.turns.map((turn) => ({
       id: turn.turnId,
       label: `Turn ${turn.position + 1}`,
+      revertible: turn.status === 'ready',
       detail:
         turn.status === 'untracked'
           ? 'Untracked'

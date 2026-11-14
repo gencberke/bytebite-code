@@ -137,6 +137,23 @@ export function MockDevelopmentPanel({
               </select>
             </label>
           ) : null}
+          {world.revert ? (
+            <label className="flex flex-col gap-1">
+              Revert scenario
+              <select
+                aria-label="Revert scenario"
+                className="w-full rounded-md border bg-input px-2 py-1"
+                defaultValue={world.revert.profileFor()}
+                onChange={(event) =>
+                  world.revert!.setProfile(event.target.value as import('./mock-revert').RevertProfile)
+                }
+              >
+                <option value="provider-default">Provider default</option>
+                <option value="supported">Simulated support</option>
+                <option value="unsupported">Unavailable</option>
+              </select>
+            </label>
+          ) : null}
           {world.history ? (
             <>
               <label className="flex flex-col gap-1">

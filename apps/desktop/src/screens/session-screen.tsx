@@ -1,3 +1,5 @@
+import { RevertFlow } from '@/components/changes-panel/revert-flow'
+import { revertView } from './revert-mapping'
 import type { AttachmentTarget } from '@/app-source/attachment-source'
 import { AttachmentIntake } from '@/components/attachments/attachment-intake'
 import { AttachmentPicker } from '@/components/attachments/attachment-picker'
@@ -180,7 +182,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
       'previous-session': () => changeSelection(-1),
       'next-session': () => changeSelection(1)
     },
-    !settingsOpen && !attachmentPickerTarget && !inspectingAttachment
+    !settingsOpen && !attachmentPickerTarget && !inspectingAttachment && !state.revert?.operation
   )
 
   const sessionActions = (row: SessionSummary): SessionMenuActions => ({
@@ -432,6 +434,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 onInitializeGit={() => controller.source.changes!.initializeGit(selected)}
                 onRetry={canRetryCapture(changes) ? () => controller.source.changes!.retry(selected) : undefined}
                 onLoadDiff={(path) => controller.source.changes!.loadLargeFile(selected, path)}
+                onInspectRevert={controller.source.revert ? controller.previewRevert : undefined}
               />
             ) : undefined
           }
@@ -443,6 +446,14 @@ export function SessionScreen({ controller }: { controller: SessionController })
           }
         >
           <>
+            {state.revert?.operation ? (
+              <RevertFlow
+                view={revertView(state.revert.operation)}
+                onCancel={controller.cancelRevert}
+                onConfirm={controller.confirmRevert}
+                onClose={controller.dismissRevert}
+              />
+            ) : null}
             {attachmentPickerTarget && attachmentSource ? (
               <AttachmentPicker
                 choices={attachmentSource.selectionChoices.map(attachmentChoice)}

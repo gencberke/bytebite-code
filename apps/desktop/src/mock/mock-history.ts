@@ -183,6 +183,18 @@ export class MockHistory implements HistorySource {
     this.update(sessionId, { recovery: { ...recovery, autoContinueAt: undefined } })
     return this.receipt(sessionId, commandId, undefined, recovery)
   }
+  pruneTurns(sessionId: string, removed: Set<string>) {
+    const current = this.state.sessions[sessionId]
+    if (!current) return
+    this.fence(sessionId)
+    const last = this.context.sessions.get(sessionId)?.turns.at(-1)?.position ?? 0
+    this.update(sessionId, {
+      loading: false,
+      error: undefined,
+      firstVisiblePosition: Math.min(current.firstVisiblePosition, last),
+      ...(current.recovery && removed.has(current.recovery.turnId) ? { recovery: undefined } : {})
+    })
+  }
   close() {
     this.closed = true
     for (const sessionId of Object.keys(this.state.sessions)) this.fence(sessionId)

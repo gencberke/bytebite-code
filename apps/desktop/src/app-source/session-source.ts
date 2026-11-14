@@ -8,6 +8,7 @@ import type { SettingsSource } from './settings-source'
 import type { DiagnosticsSource } from './diagnostics-source'
 import type { HistorySource } from './history-source'
 import type { AttachmentSource } from './attachment-source'
+import type { RevertSource } from './revert-source'
 
 export type SessionMessageCommand = Extract<Command, { kind: 'startSession' | 'sendMessage' }>
 export type AttachmentDraftContext = { workspace: string; projectId: string | null }
@@ -43,6 +44,7 @@ export interface SessionSource {
   readonly diagnostics?: DiagnosticsSource
   readonly history?: HistorySource
   readonly attachments?: AttachmentSource
+  readonly revert?: RevertSource
   connect(observer: SessionObserver): SessionConnection
   submit(command: Command): Promise<CommandReceipt>
   /** Mock-only capability: admit and save the capture with the actual user Item. */

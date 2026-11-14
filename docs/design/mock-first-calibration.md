@@ -255,3 +255,29 @@ frame is scrolled above its new card; native row assertions and the narrow saved
 preview supply separate behavior/appearance evidence. Existing fixtures are untouched.
 Physical chooser/drop/paste, exhaustive narrow/focus/motion, actual extraction and
 editor launch remain unverified. New fixtures and PC-13 await owner review.
+
+## J09 breadth comparison
+
+Pending design, 2026-11-14. Final captures: `2026-11-14T07-22-06.051Z`, binary
+`2b000f2df00094152c44c61f998328fa5b04d553bcfdd3f436cc4d2049aa112e`.
+Root opened inspect, success, restored workspace/history, unavailable dialogs and
+the narrow composer/fixture. Independent Sol xhigh inspected seven original app
+and five fixture pairs, then the storage/reference and responsive follow-ups.
+J09-R1–R3 are source/behavior findings; R4's real button overlap failed a native
+rectangle check before the toolbar wrap and passes afterwards.
+
+| State | Connected mock | Pending reference |
+| --- | --- | --- |
+| Effects preview | [Light](../../artifacts/native/2026-11-14T07-22-06.051Z/mock/revert/inspect-light.png), [dark](../../artifacts/native/2026-11-14T07-22-06.051Z/mock/revert/inspect-dark.png) | [Preview](../../artifacts/native/2026-11-14T07-22-06.051Z/mock/revert/fixture-inspect-light.png) |
+| Restoring | [Dark](../../artifacts/native/2026-11-14T07-22-06.051Z/mock/revert/restoring-dark.png) | [Restoring](../../artifacts/native/2026-11-14T07-22-06.051Z/mock/revert/fixture-restoring-dark.png) |
+| Unavailable reference | [Dark](../../artifacts/native/2026-11-14T07-22-06.051Z/mock/revert/conversation-unavailable-dark.png) | [Unsupported](../../artifacts/native/2026-11-14T07-22-06.051Z/mock/revert/fixture-unavailable-dark.png) |
+| Narrow read-only composer | [Light](../../artifacts/native/2026-11-14T07-22-06.051Z/mock/revert/read-only-panel-light.png), [dark](../../artifacts/native/2026-11-14T07-22-06.051Z/mock/revert/read-only-panel-dark.png) | [Light](../../artifacts/native/2026-11-14T07-22-06.051Z/mock/revert/fixture-read-only-panel-light.png), [dark](../../artifacts/native/2026-11-14T07-22-06.051Z/mock/revert/fixture-read-only-panel-dark.png) |
+
+Dialogs retain existing tokens, destructive confirmation and quiet Cancel/Close.
+App preview targets Turn 6 with zero queued messages; the fixture targets Turn 2
+with one queued message and different paths. The 520-pixel narrow composer frame
+provides the same 496-pixel content width as the open-panel app and wraps controls
+into two rows. Whole-window placement, data and focus differ; exact pixel parity
+is not claimed. Existing fixtures remain untouched. Narrower windows, physical
+menus, exhaustive focus and full motion remain unverified. No owner acceptance,
+real backup or rollback capability follows from these simulated captures.

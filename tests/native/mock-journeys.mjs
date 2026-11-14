@@ -1571,6 +1571,190 @@ async function runAttachments({ service, binary, run }) {
   return app.result
 }
 
+async function runRevert({ service, binary, run }) {
+  const app = new CodexApp(service, binary, run, 'revert', 'ordinary')
+  await app.run(async () => {
+    const { browser } = app
+    const origin = await browser.getUrl()
+    await browser.$('[data-selection-pending="false"]').waitForExist()
+    const before = savedState(app)
+    const panel = () => browser.$('[data-slot="changes-panel"]')
+    const scope = async (label) => {
+      await panel().$('header button[aria-haspopup="menu"]').click()
+      await browser.keys('ArrowDown')
+      await browser.$(`[role="menuitemradio"]*=${label}`).click()
+    }
+    const profile = async (value) => {
+      await tools(browser, true)
+      await chooseSelect(browser, 'Revert scenario', value)
+      await tools(browser, false)
+    }
+    const turnIds = () =>
+      browser.execute(() =>
+        [...document.querySelectorAll('[data-turn-id]')].map((node) => node.getAttribute('data-turn-id'))
+      )
+    try {
+      await browser.url(
+        new URL('/mock.html?scenario=m1&stage=launch&autoplay=0&checks=ready&motion=reduced', origin).href
+      )
+      await browser.$('[data-selection-pending="false"]').waitForExist()
+      await browser.setWindowSize(1280, 850)
+      const inner = await browser.execute(() => ({ width: innerWidth, height: innerHeight }))
+      await browser.setWindowSize(2560 - inner.width, 1700 - inner.height)
+      const saved = await browser.$('[data-session-row-id]').getAttribute('data-session-row-id')
+      await app.selectSession(saved)
+      await browser.$('textarea[aria-label="Message"]').setValue('Keep this draft after Revert')
+      const originalTurns = await turnIds()
+      assert.equal(originalTurns.length, 3)
+      await browser.$('button[aria-label="Show changes"]').click()
+      await panel().$('section[aria-label="src/workspace-7.ts"]').waitForDisplayed()
+      await scope('Turn 6')
+      await panel().$('button=Revert…').click()
+      await browser.$('[data-revert-phase="inspect"]').waitForDisplayed()
+      assert.match(await browser.$('[role="dialog"]').getText(), /2 turns · 0 queued messages/)
+      assert.match(await browser.$('[aria-label="Affected files"]').getText(), /workspace-6/)
+      assert.match(await browser.$('[aria-label="Affected files"]').getText(), /workspace-7/)
+      await browser.keys(['Meta', 'n'])
+      assert.equal((await app.identity()).session, saved)
+      await capture(app, 'inspect')
+      await browser.$('[role="dialog"]').$('button=Cancel').click()
+      assert.deepEqual(await turnIds(), originalTurns)
+      assert.equal(await browser.$('textarea[aria-label="Message"]').getValue(), 'Keep this draft after Revert')
+      await tools(browser, true)
+      await chooseSelect(browser, 'History scenario', 'storage-failure')
+      await tools(browser, false)
+      await panel().$('button=Revert…').click()
+      await browser.$('[data-revert-phase="unavailable"]').waitForDisplayed()
+      assert.match(await browser.$('[role="dialog"]').getText(), /storage.*unavailable/i)
+      await capture(app, 'storage-unavailable')
+      await browser.$('[role="dialog"]').$('button=Close').click()
+      await tools(browser, true)
+      await chooseSelect(browser, 'History scenario', 'ready')
+      await tools(browser, false)
+      assert.deepEqual(await turnIds(), originalTurns)
+      await tools(browser, true)
+      await chooseSelect(browser, 'History scenario', 'read-only')
+      await tools(browser, false)
+      const overlap = await browser.execute(() => {
+        const composer = document.querySelector('[data-slot="composer"]')
+        const bounds = composer.getBoundingClientRect()
+        const buttons = [...composer.querySelectorAll('button')]
+          .map((button) => ({
+            label: button.getAttribute('aria-label') || button.textContent,
+            rect: button.getBoundingClientRect()
+          }))
+          .filter(({ rect }) => rect.width && rect.height)
+        const problems = []
+        for (let i = 0; i < buttons.length; i++) {
+          const a = buttons[i]
+          if (a.rect.left < bounds.left - 1 || a.rect.right > bounds.right + 1)
+            problems.push(`${a.label} outside composer`)
+          for (const b of buttons.slice(i + 1)) {
+            if (
+              Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left) > 1 &&
+              Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top) > 1
+            )
+              problems.push(`${a.label} overlaps ${b.label}`)
+          }
+        }
+        return problems
+      })
+      assert.deepEqual(overlap, [], 'read-only controls remain distinct with Changes open')
+      await capture(app, 'read-only-panel')
+      await panel().$('button=Revert…').click()
+      await browser.$('[data-revert-phase="unavailable"]').waitForDisplayed()
+      assert.match(await browser.$('[role="dialog"]').getText(), /no provider conversation reference/i)
+      await capture(app, 'conversation-unavailable')
+      await browser.$('[role="dialog"]').$('button=Close').click()
+      await tools(browser, true)
+      await chooseSelect(browser, 'History scenario', 'ready')
+      await tools(browser, false)
+      assert.deepEqual(await turnIds(), originalTurns)
+      await profile('unsupported')
+      await panel().$('button=Revert…').click()
+      await browser.$('[data-revert-phase="unavailable"]').waitForDisplayed()
+      assert.match(await browser.$('[role="dialog"]').getText(), /rollback is unavailable/)
+      assert.equal(await browser.$('[role="dialog"]').$('button=Revert').isExisting(), false)
+      await capture(app, 'unsupported')
+      await browser.$('[role="dialog"]').$('button=Close').click()
+      assert.deepEqual(await turnIds(), originalTurns)
+      await profile('provider-default')
+      await panel().$('button=Revert…').click()
+      await browser.$('[role="dialog"]').$('button=Revert').click()
+      await browser.$('[data-revert-phase="backing-up"]').waitForDisplayed()
+      await capture(app, 'backing-up')
+      await browser.keys('Escape')
+      assert.equal(await browser.$('[data-revert-phase="backing-up"]').isExisting(), true)
+      await advance(browser, '500ms')
+      await browser.$('[data-revert-phase="restoring"]').waitForDisplayed()
+      await capture(app, 'restoring')
+      await advance(browser, '500ms')
+      await browser.$('[data-revert-phase="success"]').waitForDisplayed()
+      await capture(app, 'success')
+      await browser.$('[role="dialog"]').$('button=Close').click()
+      assert.equal((await app.identity()).session, saved)
+      const retained = await turnIds()
+      assert.equal(retained.includes(originalTurns[1]), false)
+      assert.equal(retained.includes(originalTurns[2]), false)
+      assert.equal(retained.includes(originalTurns[0]), true)
+      assert.equal((await panel().$$('section')).length, 5)
+      assert.equal(await panel().$('section[aria-label="src/workspace-6.ts"]').isExisting(), false)
+      assert.equal(await panel().$('section[aria-label="src/workspace-7.ts"]').isExisting(), false)
+      assert.equal(await browser.$('textarea[aria-label="Message"]').getValue(), 'Keep this draft after Revert')
+      await capture(app, 'restored-world')
+      await tools(browser, true)
+      await browser.$('button=Restart app').click()
+      await advance(browser, '500ms')
+      assert.equal((await app.identity()).session, saved)
+      const restarted = await turnIds()
+      assert.equal(restarted.length, 3, 'restart opens the latest three retained Turns')
+      assert.deepEqual(restarted.slice(-retained.length), retained)
+      assert.equal(restarted.includes(originalTurns[1]), false)
+      assert.equal(restarted.includes(originalTurns[2]), false)
+      assert.equal(await panel().isExisting(), false, 'restart recreates the shell with the panel closed')
+      await app.send('Continue after the restored point')
+      await browser.$('button[aria-label="Stop the agent"]').click()
+      await advance(browser, '500ms')
+      const nextTurns = await turnIds()
+      assert.equal(nextTurns.length, restarted.length + 1)
+      assert.equal(nextTurns.includes(originalTurns[1]), false)
+      assert.equal(nextTurns.includes(originalTurns[2]), false)
+      await capture(app, 'subsequent-work')
+      assert.deepEqual(savedState(app), before)
+      assert.deepEqual(await app.records(), [])
+      for (const state of ['inspect', 'backingUp', 'restoring', 'success', 'unavailable']) {
+        await browser.url(
+          new URL(
+            `/fixtures.html?file=components/changes-panel/revert-flow&state=${state}&bare=1&motion=reduced`,
+            origin
+          ).href
+        )
+        await browser.$('[data-fixture-root]').waitForExist()
+        await capture(app, `fixture-${state}`)
+      }
+      await browser.url(
+        new URL(
+          '/fixtures.html?file=components/composer/composer-responsive&state=readOnlyPanel&bare=1&motion=reduced',
+          origin
+        ).href
+      )
+      await browser.$('[data-fixture-root]').waitForExist()
+      await capture(app, 'fixture-read-only-panel')
+      app.result.assertions.push(
+        'J09 breadth only: inspect affected files and later conversation, cancel unchanged, unsupported provider refusal, simulated backup/restore, coherent history/Changes pruning, retained draft, restart and subsequent work; unchanged native store and zero provider traffic. No real restore or backup claimed; C3 remains open.'
+      )
+    } catch (error) {
+      await app.capture('revert-failure')
+      await writeFile(join(app.output, 'revert-failure-dom.html'), await browser.getPageSource())
+      throw error
+    } finally {
+      await browser.url(origin)
+      await browser.$('[data-engine-ready="true"]').waitForExist()
+    }
+  })
+  return app.result
+}
+
 export async function runMockJourneys({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
   const cases = {
@@ -1582,7 +1766,8 @@ export async function runMockJourneys({ service, binary, run, only }) {
     providers: runProviders,
     changes: runChanges,
     settings: runSettings,
-    attachments: runAttachments
+    attachments: runAttachments,
+    revert: runRevert
   }
   assert.ok(!only || cases[only], `Unknown mock journey: ${only}`)
   const results = []

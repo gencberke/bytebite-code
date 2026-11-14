@@ -508,7 +508,7 @@ this plan are replaced by links.
 
 ## Implementation review
 
-- **State:** R1, J01–J08 and J10 code/design review complete; no open P1/P2 findings.
+- **State:** R1 and all ten breadth journeys code/design review complete; no open P1/P2 findings.
   J02 native inputs are scripted; physical pointer/select remains unverified.
   The board owns current checks; the R1 record below is historical.
 - **Code review:** Sol xhigh found R1-CR1 (follow-up option inheritance) and
@@ -528,19 +528,17 @@ this plan are replaced by links.
 
 R0 complete at `bc31d07`; R1 at `141b480`; J03/J05 at `2d280fe`; J02 at `f98129f`;
 J04 at `d4cfa61`; J06 at `283c5d0`; J01 at `5f63748`; J08 at `3c35c53`; J10 at
-`86e2567`. J07 closes in `ui: Make attachments and editor links walkable`; R2 is
-9/10. Advance J09 breadth, then assembled ten-journey R2. Completion owner:
-coordinating Codex session. J09 nonvisual integration is delegated in an isolated
-checkout; UI and native checks remain with the coordinator. The [board](../journeys.md)
-owns evidence and review. New attachments/editor composites and PC-13 stay pending;
-existing fixtures remain intact. J07 review findings R1/R2 are independently closed.
+`86e2567`; J07 at `6101f2b`. J09 closes in `ui: Make simulated Revert walkable`.
+All ten individual breadth walks pass; run the assembled mock suite to close R2,
+then integrate depth research for R3 and the engine foundations for R4. Completion
+owner: coordinating Codex session. The [board](../journeys.md) owns evidence,
+failed attempts and review. J09-R1–R4 are fixed with focused/native and independent
+review evidence. New Revert/narrow composer designs remain pending; existing
+fixtures are unchanged. C3 still gates any implementation beyond J09 breadth.
 
-E1/E2/E3/E5/E6 are held in isolated assembled checkouts. E3 passive probe fixes
-have independent closure. Owned admission probes pass eight worker process scenarios,
-concurrent shutdown and two queued-preflight regressions; independent review is
-closed. Actual provider settings and persisted external account identity remain
-gaps. E4's frozen snapshot has independent closure and 33 executed Git checks plus
-a conditional filesystem skip; it is not app-connected. `research_provider`
-retains sole generated-contract ownership until integration. Native acceptance
-never overlaps. No delegated result postpones R2. C3 gates implementation beyond
-J09 breadth.
+E1–E6 are assembled and frozen in `/tmp/sphyrna-mock-engine-final`, not yet in the
+root app. Combined engine/process/store checks and Git checks passed there. Narrow
+queued admission handoff changes for the quality gate need follow-up review;
+`engine_assembly_review` owns it. The coordinator now holds sole generated-contract
+ownership for integration. Concrete provider settings, persisted account identity
+and actual Claude adapter remain later work. Native runs never overlap.

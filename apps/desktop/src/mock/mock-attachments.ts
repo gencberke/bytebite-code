@@ -343,6 +343,16 @@ export class MockAttachments implements AttachmentSource {
     this.state = { ...this.state, drafts, saved }
     this.publish()
   }
+  pruneTurns(sessionId: string, removed: Set<string>) {
+    if (!this.live) return
+    for (const [id, capture] of this.captures)
+      if (capture.settlement?.saved.some((item) => item.sessionId === sessionId && removed.has(item.turnId)))
+        this.captures.delete(id)
+    const saved = this.state.saved.filter((item) => item.sessionId !== sessionId || !removed.has(item.turnId))
+    if (saved.length === this.state.saved.length) return
+    this.state = { ...this.state, saved }
+    this.publish()
+  }
   setEditorPreference = (preference: EditorPreference) => {
     if (!this.live || !(['system', 'vscode', 'cursor'] as const).includes(preference)) return
     if (this.state.editor.preference === preference) return

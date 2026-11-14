@@ -12,6 +12,7 @@ import type { ChangesSourceState } from '../app-source/changes-source'
 import type { SettingsState } from '../app-source/settings-source'
 import type { DiagnosticsState } from '../app-source/diagnostics-source'
 import type { HistoryState } from '../app-source/history-source'
+import type { RevertState } from '../app-source/revert-source'
 import type {
   AttachmentDestination,
   AttachmentInput,
@@ -42,6 +43,7 @@ export type SessionControllerState = {
   diagnostics?: DiagnosticsState
   history?: HistoryState
   attachments?: AttachmentState
+  revert?: RevertState
   providers?: ProviderState
   questionDrafts: Record<string, QuestionDraft>
 }
@@ -76,6 +78,7 @@ export class SessionController {
   private stopHistory?: () => void
   private stopProviders?: () => void
   private stopAttachments?: () => void
+  private stopRevert?: () => void
   readonly connection: SessionConnection
   readonly source: SessionSource
   readonly platform: PlatformSource
@@ -99,6 +102,7 @@ export class SessionController {
           workControl: this.source.workControl?.read(),
           history: this.source.history?.read(),
           attachments: this.source.attachments?.read(),
+          revert: this.source.revert?.read(),
           settings: this.source.settings?.read(),
           diagnostics: this.source.diagnostics?.read(),
           changes: this.source.changes?.read(),
@@ -124,6 +128,7 @@ export class SessionController {
     this.stopHistory = source.history?.subscribe(() => this.update({ history: source.history?.read() }))
     this.stopProviders = source.providers?.subscribe(() => this.update({ providers: source.providers?.read() }))
     this.stopAttachments = source.attachments?.subscribe(() => this.update({ attachments: source.attachments?.read() }))
+    this.stopRevert = source.revert?.subscribe(() => this.update({ revert: source.revert?.read() }))
     // A renderer start selects the draft; navigating/remounting a screen never reconnects.
     void this.select()
   }
@@ -267,6 +272,7 @@ export class SessionController {
 
   select = (id?: string): Promise<void> => {
     if (this.closed) return Promise.resolve()
+    if (id !== this.state.selected) this.source.revert?.cancel()
     this.desiredSelection = id
     this.update({ selectionPending: true })
     const generation = ++this.selectionGeneration
@@ -311,6 +317,19 @@ export class SessionController {
       this.setError(String(error))
       return false
     }
+  }
+  previewRevert = (turnId: string) => {
+    if (!this.closed && !this.state.selectionPending && !this.state.sending && this.state.selected)
+      this.source.revert?.preview(this.state.selected, turnId)
+  }
+  cancelRevert = () => {
+    if (!this.closed) this.source.revert?.cancel()
+  }
+  confirmRevert = () => {
+    if (!this.closed && !this.state.selectionPending && !this.state.sending) this.source.revert?.confirm()
+  }
+  dismissRevert = () => {
+    if (!this.closed) this.source.revert?.dismiss()
   }
 
   get block(): ComposerBlock | undefined {
@@ -365,6 +384,12 @@ export class SessionController {
       return
     }
     if (!text.trim() && !attachments.length) return
+    // A pending send must not race a preview of the old history.
+    if (this.state.revert?.operation?.phase === 'inspect') this.source.revert?.cancel()
+    if (this.state.revert?.operation?.phase === 'backing-up' || this.state.revert?.operation?.phase === 'restoring') {
+      this.setError('Simulated Revert is in progress.')
+      return
+    }
     let snapshotId: string | undefined
     if (attachments.length) {
       if (!this.source.submitWithAttachments || !this.source.attachments) {
@@ -547,6 +572,8 @@ export class SessionController {
     }
   }
   close() {
+    this.source.revert?.cancel()
+    this.stopRevert?.()
     this.stopAttachments?.()
     this.stopProviders?.()
     this.stopChanges?.()

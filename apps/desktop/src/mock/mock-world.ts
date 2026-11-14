@@ -26,6 +26,7 @@ import { MockProviders } from './mock-providers.ts'
 import { MockSettings } from './mock-settings.ts'
 import { MockDiagnostics } from './mock-diagnostics.ts'
 import { MockAttachments } from './mock-attachments.ts'
+import { MockRevert } from './mock-revert.ts'
 import { mockAttachmentChoices } from './attachment-samples.ts'
 import type { AttachmentDraftContext, SessionMessageCommand } from '../app-source/session-source'
 import type { TitleModelSelection } from '../app-source/settings-source'
@@ -50,6 +51,7 @@ export class MockWorld {
   readonly settings?: MockSettings
   readonly diagnostics?: MockDiagnostics
   readonly attachments?: MockAttachments
+  readonly revert?: MockRevert
   recoveryProfile: 'ready' | 'storage-failure' | 'runtime-loss' | 'read-only' | 'provider-unavailable' = 'ready'
   private listeners = new Set<(events: EngineEvent[]) => void>()
   private sequence = 0
@@ -224,6 +226,18 @@ export class MockWorld {
       })
     if (scenario === 'm1') this.history?.setAutoContinue(this.settings!.read().committed.autoContinue)
     if (scenario === 'm1') this.changes = new MockChanges({ clock: this.clock, sessions: this.sessions })
+    if (scenario === 'm1')
+      this.revert = new MockRevert({
+        clock: this.clock,
+        sessions: this.sessions,
+        changes: this.changes!,
+        workControl: this.workControl!,
+        workspaces: this.workspaces!,
+        selected: () => this.selected,
+        unavailableReason: (session) =>
+          this.recoveryUnavailableReason() ?? this.summary(session).continuationUnavailableReason ?? undefined,
+        restore: (sessionId, turnId) => this.restoreTurn(sessionId, turnId)
+      })
     const saved = this.createSession('Inspect the project notes', '/mock/ledger-api', 'ledger')
     this.addTurn(saved.id, 'Inspect the project notes', true)
     if (this.history)
@@ -348,7 +362,7 @@ export class MockWorld {
     return {
       ...session,
       latestTurnStatus: turn?.status ?? 'completed',
-      latestModelSelection: turn?.modelSelection ?? selection,
+      latestModelSelection: turn?.modelSelection ?? this.workControl?.options(session.id)?.selection ?? selection,
       pendingRequests:
         session.requests.filter((request) => request.status === 'pending').length +
         (this.conversation?.pending(session.id) ?? 0),
@@ -363,9 +377,16 @@ export class MockWorld {
         (this.profile === 'unavailable' ? 'Provider is unavailable; saved history remains readable.' : null)
     }
   }
-  private workUnavailable(id?: string) {
+  private recoveryUnavailableReason() {
     if (this.recoveryProfile === 'storage-failure') return 'History storage is unavailable.'
     if (this.recoveryProfile === 'runtime-loss') return 'Earlier provider work could not be cleaned up.'
+    return undefined
+  }
+  private workUnavailable(id?: string) {
+    const workspace = id ? this.sessions.get(id)?.workspace : this.setup.workspace
+    if (workspace && this.revert?.busyWorkspace(workspace)) return 'Simulated Revert is in progress.'
+    const recoveryReason = this.recoveryUnavailableReason()
+    if (recoveryReason) return recoveryReason
     if (!id) {
       if (this.profile === 'unavailable') return 'Provider is unavailable.'
       if (this.providers) {
@@ -413,6 +434,7 @@ export class MockWorld {
       else if (update.kind === 'projectRemoved') this.projects.delete(update.projectId)
       else if (update.kind === 'sessionRemoved') {
         this.sessions.delete(update.sessionId)
+        if (this.selected === update.sessionId) this.revert?.navigationChanged(undefined)
         this.attachments?.removeSession(update.sessionId)
       } else if (update.kind === 'draftChanged' && update.setup) this.setup = update.setup
       else if ('sessionId' in update) {
@@ -449,6 +471,22 @@ export class MockWorld {
   }
   private changed(session: Session): EntityUpdate {
     return { kind: 'sessionChanged', session: this.summary(session) }
+  }
+  private restoreTurn(sessionId: string, turnId: string) {
+    const session = this.sessions.get(sessionId)
+    const target = session?.turns.find((turn) => turn.id === turnId)
+    if (!session || !target) return
+    const removed = new Set(session.turns.filter((turn) => turn.position >= target.position).map((turn) => turn.id))
+    this.workspaces?.restoreTurn(sessionId, turnId, removed)
+    session.turns = session.turns.filter((turn) => !removed.has(turn.id))
+    session.items = session.items.filter((item) => !removed.has(item.turnId))
+    session.requests = session.requests.filter((request) => !removed.has(request.turnId))
+    this.changes?.pruneTurns(sessionId, removed)
+    this.history?.pruneTurns(sessionId, removed)
+    this.workControl?.pruneTurns(sessionId)
+    this.attachments?.pruneTurns(sessionId, removed)
+    this.conversation?.pruneTurns(sessionId, removed)
+    this.publish([this.changed(session)])
   }
   private createSession(text: string, workspace = this.setup.workspace, projectId = this.setup.projectId): Session {
     const providerInstance = this.providers?.read().selectedId ?? 'default'
@@ -515,6 +553,7 @@ export class MockWorld {
     session.lastActivityAtMs = this.clock.now()
     session.unread = this.selected !== id
     session.turns.push(turn)
+    this.workspaces?.captureTurn(id, turn.id)
     const user = this.item(session, turn, 'userMessage', text)
     session.items.push(user)
     if (attachmentSnapshotId) {
@@ -529,6 +568,11 @@ export class MockWorld {
     this.changes?.started(id, turn.id)
     if (settled) {
       this.changes?.settled(id, turn.id)
+      this.workspaces?.recordTurn(
+        id,
+        turn.id,
+        this.changes?.read().sessions[id]?.turns.find((entry) => entry.turnId === turn.id)?.files ?? []
+      )
       session.items.push(this.item(session, turn, 'assistantMessage', answer.text))
       return turn
     }
@@ -690,6 +734,11 @@ export class MockWorld {
     updates.push({ kind: 'turnChanged', sessionId: id, turn: settled }, this.changed(session))
     this.stage = 'settled'
     this.changes?.settled(id, turnId)
+    this.workspaces?.recordTurn(
+      id,
+      turnId,
+      this.changes?.read().sessions[id]?.turns.find((entry) => entry.turnId === turnId)?.files ?? []
+    )
     this.conversation?.settled(turnId, status !== 'completed')
     this.publish(updates)
     this.workControl?.settled(id, status)
@@ -778,6 +827,7 @@ export class MockWorld {
       switch (command.kind) {
         case 'selectSession':
           this.selected = command.sessionId ?? undefined
+          this.revert?.navigationChanged(this.selected)
           if (session) {
             session.unread = false
             this.publish([this.changed(session)])
@@ -883,6 +933,10 @@ export class MockWorld {
             (this.workspaces && !this.setup.projectId && this.setup.workspace === '/mock/workspaces/new-session'
               ? this.workspaces.managedPath()
               : this.setup.workspace)
+          if (this.revert?.busyWorkspace(workspace)) {
+            reject('Simulated Revert is in progress.')
+            break
+          }
           if (
             [...this.sessions.values()].some(
               (other) =>
@@ -1072,6 +1126,7 @@ export class MockWorld {
     this.closedWindowStopsWork = false
   }
   simulateRestart() {
+    this.revert?.cancel()
     this.closedWindowStopsWork = false
     this.settings?.restart()
     if (this.settings) this.history?.setAutoContinue(this.settings.read().committed.autoContinue)
@@ -1106,6 +1161,7 @@ export class MockWorld {
     this.providers?.restartChecks()
   }
   close() {
+    this.revert?.close()
     this.attachments?.close()
     this.settings?.close()
     this.diagnostics?.close()
