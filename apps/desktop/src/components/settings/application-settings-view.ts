@@ -1,0 +1,14 @@
+export type TitleChoiceView = { id: string; label: string }
+export type ApplicationSettingsView = {
+  keepRunning: boolean
+  autoContinue: boolean
+  editor: 'system' | 'vscode' | 'cursor'
+  title: { selected: string; choices: TitleChoiceView[]; effort: string | null; efforts: string[]; notice?: string }
+  save: { status: 'saved' | 'saving' | 'error'; error?: string }
+}
+export type ErrorLogView = {
+  status: 'closed' | 'loading' | 'ready' | 'error'
+  path: string
+  content: string
+  error?: string
+}

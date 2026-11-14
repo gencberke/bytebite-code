@@ -7,11 +7,13 @@ import type { MockProfile, MockWorld, PilotStage } from './mock-world'
 export function MockDevelopmentPanel({
   world,
   controller,
+  closeWindow,
   reset,
   reload
 }: {
   world: MockWorld
   controller: SessionController
+  closeWindow?: () => void
   reset: (stage: PilotStage, profile: MockProfile) => void
   reload(restart?: boolean): void
 }) {
@@ -34,7 +36,8 @@ export function MockDevelopmentPanel({
     world.changes?.subscribe ?? (() => () => {}),
     world.changes?.read ?? (() => undefined)
   )
-  const snapshot = useSyncExternalStore(controller.subscribe, controller.read).selected
+  const controllerState = useSyncExternalStore(controller.subscribe, controller.read)
+  const snapshot = controllerState.selected
   const [providerId, setProviderId] = useState('default')
   // This is the development target, independent of the product's retained provider selection.
   const scenarioProviderId = providers?.instances.some((instance) => instance.id === providerId)
@@ -170,8 +173,8 @@ export function MockDevelopmentPanel({
                 <input
                   type="checkbox"
                   aria-label="Simulate auto-continue setting"
-                  defaultChecked={world.history.read().autoContinue}
-                  onChange={(event) => world.history!.setAutoContinue(event.target.checked)}
+                  checked={controllerState.settings?.draft.autoContinue ?? false}
+                  onChange={(event) => world.settings?.update({ autoContinue: event.target.checked })}
                 />
                 Auto-continue setting (mock scenario)
               </label>
@@ -183,6 +186,39 @@ export function MockDevelopmentPanel({
                   Restart app
                 </Button>
               </div>
+            </>
+          ) : null}
+          {world.settings ? (
+            <>
+              <label className="flex flex-col gap-1">
+                Settings scenario
+                <select
+                  aria-label="Settings scenario"
+                  className="w-full rounded-md border bg-input px-2 py-1"
+                  defaultValue={world.settings.profileFor()}
+                  onChange={(event) => world.settings!.setProfile(event.target.value as 'ready' | 'save-failure')}
+                >
+                  <option value="ready">Settings save succeeds</option>
+                  <option value="save-failure">Settings save fails</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1">
+                Local log scenario
+                <select
+                  aria-label="Local log scenario"
+                  className="w-full rounded-md border bg-input px-2 py-1"
+                  defaultValue={world.diagnostics?.profileFor()}
+                  onChange={(event) => world.diagnostics?.setProfile(event.target.value as 'ready' | 'unavailable')}
+                >
+                  <option value="ready">Local log is readable</option>
+                  <option value="unavailable">Local log is unavailable</option>
+                </select>
+              </label>
+              {closeWindow ? (
+                <Button size="xs" variant="outline" onClick={closeWindow}>
+                  Close window
+                </Button>
+              ) : null}
             </>
           ) : null}
           {world.workControl ? (
@@ -263,5 +299,20 @@ export function MockDevelopmentPanel({
         Mock · {open ? 'Close tools' : 'Scenario tools'}
       </Button>
     </aside>
+  )
+}
+
+/** Development-only representation; the actual browser/native window is never closed. */
+export function MockClosedWindow({ onReopen }: { onReopen(): void }) {
+  return (
+    <div className="flex h-dvh flex-col items-center justify-center gap-4 bg-background p-8 text-foreground">
+      <p className="font-medium">Mock window closed</p>
+      <p className="max-w-md text-center text-sm text-muted-foreground">
+        The simulated application is still open. Reopen the window to inspect your Sessions.
+      </p>
+      <Button variant="outline" onClick={onReopen}>
+        Reopen window
+      </Button>
+    </div>
   )
 }

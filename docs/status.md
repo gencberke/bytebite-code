@@ -6,37 +6,38 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
 ## Now
 
 - Active [mock-first M1 run](plans/mock-first-app.md), completion owner:
-  coordinating Codex session. **R1 complete (`141b480`); R2 is 7/10 breadth walks (J01–J06, J08).**
-  J10 is next, then remaining breadth and R3–R6.
+  coordinating Codex session. **R1 complete (`141b480`); R2 is 8/10 breadth walks (J01–J06, J08, J10).**
+  J07 is next, then remaining breadth and R3–R6.
 - `pnpm dev:mock` opens the shared-screen mock at
   `http://127.0.0.1:5177/mock.html`. It uses an isolated in-memory world; no real
   provider, app store or workspace. The ten-journey mock is not complete yet.
-- Seventy app checks plus two review regressions pass. J08 native breadth
-  and affected real main parity pass; the later mock-only large-patch fix also passes; independent code/design
-  review closed both findings. Earlier six combined mock cases and final J01 pass.
-  Real aggregate's physical PJ2/PJ5/PJ6 chooser gaps remain. The
-  [board](journeys.md#r2-git-and-changes) records identities and limits.
+- Eighty-five app checks pass. J10 native Settings, affected provider navigation
+  and history walks plus real main pass; independent code/design review has no
+  open P1/P2 findings. Real aggregate's physical PJ2/PJ5/PJ6 chooser gaps
+  remain. The [board](journeys.md#r2-settings-and-shell) owns identities and limits.
 - All ten breadth dossiers are integrated. Depth research and the E1/E2/E3/E5/E6
   assemblies are held for coordinator integration; E3 remains partial and its passive-check fixes have independent review closure; E4 review
   fixes are closed in its isolated checkout. No worker pass means app-connected.
 - PC-01 preserves `0b2c1e7` as the provisional working fixture baseline. Existing fixtures
   are unchanged; new conversation-artifacts, project-adoption/workspace notices,
-  work-control dock, history/recovery, provider management, changes boundary/capture feedback and PC-02–PC-08 are pending owner review. Exact Revert stays breadth-only at C3;
+  work-control dock, history/recovery, provider management, changes boundary/capture feedback Settings/log feedback and PC-02–PC-12 are pending owner review. Exact Revert stays breadth-only at C3;
   specs stay draft, and packaging is unauthorized.
 
 ## Active ownership
 
-| Owner                   | Exclusive writes                                                                 | Current work                                                                                                                      |
-| ----------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Coordinating session    | UI/mock, shared native harness/runs, board/status/plan, integrations and commits | J10 and remaining R2 breadth.                                                                                                     |
-| engine_foundations      | Git capture crate/spec/tests in isolated checkout                                | E4 frozen; review closed, 33 Git checks executed and one conditional skip.                                                        |
-| research_provider       | Engine/provider/host and generated contracts in isolated checkout                | Assemblies frozen; E3 passive probe fixes reviewed. Settings/account identity remain unconnected. Sole generated-contract writer. |
-| provider_journey_review | Read-only, complete                                                              | J08 code/design review closed; both findings verified.                                                                            |
-| mock_changes_domain     | Three new nonvisual J08 source/test files in isolated checkout                   | Integrated J08 source; coordinator owns combined checks.                                                                          |
-| mock_provider_domain    | Three new nonvisual J10 source/test files in isolated checkout                   | Frozen, six focused checks; held for integration.                                                                                 |
-| mock_attachments_domain | Three new nonvisual J07 source/test files in isolated checkout                   | Frozen, seven focused checks; held for integration.                                                                               |
-| admission_probe         | Adapter/provider admission and necessary engine callers in isolated checkout     | Closing synchronous version-probe cwd/process ownership gap; no contracts or UI writes.                                           |
-| provider_probe_review   | Read-only, complete                                                              | E3 passive version-probe fix closure; 11 scripted checks passed.                                                                  |
+| Owner                   | Exclusive writes                                                                 | Current work                                                                                                                             |
+| ----------------------- | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Coordinating session    | UI/mock, shared native harness/runs, board/status/plan, integrations and commits | J07 and remaining R2 breadth.                                                                                                            |
+| engine_foundations      | Git capture crate/spec/tests in isolated checkout                                | E4 frozen; review closed, 33 Git checks executed and one conditional skip.                                                               |
+| research_provider       | Engine/provider/host and generated contracts in isolated checkout                | Assemblies frozen; E3 passive probe fixes reviewed. Settings/account identity remain unconnected. Sole generated-contract writer.        |
+| provider_journey_review | Read-only, complete                                                              | J10 code/design review closed; no open P1/P2 findings.                                                                                   |
+| mock_changes_domain     | Three new nonvisual J08 source/test files in isolated checkout                   | Integrated J08 source; coordinator owns combined checks.                                                                                 |
+| mock_provider_domain    | J10 nonvisual sources/integration in isolated checkout in isolated checkout      | Integrated; thirteen focused settings checks pass.                                                                                       |
+| mock_attachments_domain | Three new nonvisual J07 source/test files in isolated checkout                   | Frozen, seven focused checks; held for integration.                                                                                      |
+| admission_probe         | Adapter/provider admission and necessary engine callers in isolated checkout     | Frozen; eight scripted admission scenarios and combined engine pass; review found no P1/P2; focused queued-preflight regression follows. |
+| attachments_integration | Nonvisual J07 source/controller integration in isolated checkout                 | Preparing accepted-send snapshots, saved attachments and committed editor preference.                                                    |
+| admission_slice_review  | Read-only                                                                        | Review closed with no P1/P2; requested one meaningful regression.                                                                        |
+| provider_probe_review   | Read-only, complete                                                              | E3 passive version-probe fix closure; 11 scripted checks passed.                                                                         |
 
 E4 independent follow-up review: `git_capture_review` (read-only).
 

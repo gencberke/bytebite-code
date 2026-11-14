@@ -743,6 +743,7 @@ async function runHistory({ service, binary, run }) {
       assert.equal((await browser.$$('[data-turn-status]')).length, 2)
       await tools(browser, true)
       await browser.$('input[aria-label="Simulate auto-continue setting"]').click()
+      await advance(browser, '500ms')
       await tools(browser, false)
       await lifecycle('Restart app')
       await browser.$('[data-slot="history-recovery"]').$('button=Continue now').waitForDisplayed()
@@ -825,6 +826,7 @@ async function runProviders({ service, binary, run }) {
     const settings = async () => {
       await browser.$('button[aria-label="Settings"]').click()
       await browser.$('[data-slot="settings-page"]').waitForDisplayed()
+      await browser.$('aside[aria-label="Settings pages"]').$('button=Providers').click()
     }
     const closeSettings = async () => {
       await browser.$('button[aria-label="Close settings"]').click()
@@ -1139,6 +1141,234 @@ async function runChanges({ service, binary, run }) {
   return app.result
 }
 
+async function runSettings({ service, binary, run }) {
+  const app = new CodexApp(service, binary, run, 'settings', 'ordinary')
+  await app.run(async () => {
+    const { browser } = app
+    const origin = await browser.getUrl()
+    await browser.$('[data-selection-pending="false"]').waitForExist()
+    const before = savedState(app)
+    const page = async (name) => {
+      await browser.$('aside[aria-label="Settings pages"]').$(`button=${name}`).click()
+    }
+    const open = async (name = 'General') => {
+      await browser.$('button[aria-label="Settings"]').click()
+      await browser.$('[data-slot="settings-page"]').waitForDisplayed()
+      await page(name)
+    }
+    const close = async () => {
+      await browser.$('button[aria-label="Close settings"]').click()
+      await browser.$('[data-engine-ready="true"]').waitForExist()
+    }
+    const saved = async () => {
+      await advance(browser, '500ms')
+      await browser.$('[data-save-status="saved"]').waitForExist()
+    }
+    const detailChoice = async (label, value) => {
+      await browser.$(`[aria-label="${label}"]`).$(`button=${value}`).click()
+    }
+    const settingProfile = async (label, value) => {
+      await tools(browser, true)
+      await chooseSelect(browser, label, value)
+      await tools(browser, false)
+    }
+    const windowAction = async (label) => {
+      await tools(browser, true)
+      await browser.$(`button=${label}`).click()
+      await tools(browser, false)
+    }
+    try {
+      await browser.url(
+        new URL('/mock.html?scenario=m1&stage=launch&autoplay=0&checks=ready&motion=reduced', origin).href
+      )
+      await browser.$('[data-selection-pending="false"]').waitForExist()
+      await browser.setWindowSize(1280, 850)
+      const inner = await browser.execute(() => ({ width: innerWidth, height: innerHeight }))
+      await browser.setWindowSize(2560 - inner.width, 1700 - inner.height)
+      await app.send('Inspect settings while the work continues')
+      const active = (await app.identity()).session
+      await open()
+      assert.match(await browser.$('[data-slot="working-sessions-count"]').getText(), /1 working/)
+      assert.equal(await browser.$('button=Appearance').isExisting(), false)
+      assert.equal(await browser.$('button=Notifications').isExisting(), false)
+      await capture(app, 'general-working')
+      await chooseSelect(browser, 'Title model', JSON.stringify(['claude-default', 'claude-haiku-5-5']))
+      await chooseSelect(browser, 'Title reasoning effort', 'high')
+      await detailChoice('Preferred editor', 'Cursor')
+      await browser.$('button[aria-label="Continue interrupted turns automatically"]').click()
+      await browser.$('[data-save-status="saving"]').waitForExist()
+      await capture(app, 'saving')
+      await saved()
+      await page('Session view')
+      await detailChoice('Reasoning', 'Hidden')
+      await detailChoice('Tool calls', 'Open')
+      await detailChoice('Command output', 'Open')
+      await saved()
+      await capture(app, 'session-detail')
+      await close()
+      await until(
+        async () => (await browser.execute(() => document.activeElement?.getAttribute('aria-label'))) === 'Settings',
+        'settings trigger focus restored'
+      )
+      await advance(browser)
+      assert.equal(await browser.$('[data-slot="reasoning-row"]').isExisting(), false)
+      assert.match(await browser.$('[data-slot="tool-line"]').getText(), /9143148 Initial demo files/)
+      await capture(app, 'detail-applied')
+      await browser.$('button=Run once').click()
+      await advance(browser)
+      await browser.$('[data-question-request] button[aria-label="Cancel request"]').click()
+      await advance(browser)
+      await app.terminal('completed')
+      await open('Session view')
+      await settingProfile('Settings scenario', 'save-failure')
+      await detailChoice('Reasoning', 'Open')
+      await advance(browser, '500ms')
+      await browser.$('[data-save-status="error"]').waitForExist()
+      await capture(app, 'save-failure')
+      await close()
+      await browser.$('button[data-slot="turn-bar"]').click()
+      assert.equal(
+        await browser.$('[data-slot="reasoning-row"]').isExisting(),
+        false,
+        'failed settings do not change timeline'
+      )
+      await open('Session view')
+      await settingProfile('Settings scenario', 'ready')
+      await browser.$('button=Retry save').click()
+      await saved()
+      await close()
+      await browser.$('button[data-slot="turn-bar"]').click()
+      await browser.$('[data-slot="reasoning-row"]').waitForDisplayed()
+      await capture(app, 'saved-detail-applied')
+      await open()
+      assert.equal(await browser.$('select[aria-label="Title reasoning effort"]').getValue(), 'high')
+      assert.equal(
+        await browser.$('[aria-label="Preferred editor"]').$('button=Cursor').getAttribute('aria-checked'),
+        'true'
+      )
+      await browser.$('button=Open log').click()
+      await capture(app, 'log-loading')
+      await advance(browser, '500ms')
+      await browser.$('pre[aria-label="Error log contents"]').waitForDisplayed()
+      await capture(app, 'log-ready')
+      await browser.keys('Escape')
+      await browser.$('[data-slot="settings-page"]').waitForDisplayed()
+      await settingProfile('Local log scenario', 'unavailable')
+      await browser.$('button=Open log').click()
+      await advance(browser, '500ms')
+      await browser.$('button=Retry reading log').waitForDisplayed()
+      await capture(app, 'log-failed')
+      // Change the scenario after closing the dialog; product retry remains visible when reopened.
+      await browser.keys('Escape')
+      await settingProfile('Local log scenario', 'ready')
+      await browser.$('button=Open log').click()
+      await advance(browser, '500ms')
+      await browser.$('pre[aria-label="Error log contents"]').waitForDisplayed()
+      await browser.keys('Escape')
+      await browser.setWindowSize(720, 800)
+      await capture(app, 'narrow-general')
+      await page('Session view')
+      await capture(app, 'narrow-session-view')
+      await page('General')
+      await browser.setWindowSize(1280, 850)
+      await close()
+      await app.send('Stop when the window closes')
+      await windowAction('Close window')
+      await browser.$('button=Reopen window').waitForDisplayed()
+      await capture(app, 'window-closed')
+      await advance(browser, '500ms')
+      await browser.$('button=Reopen window').click()
+      assert.equal(
+        await (await browser.$$('[data-turn-status]')).at(-1).getAttribute('data-turn-status'),
+        'interrupted'
+      )
+      assert.equal(await browser.$('[data-slot="history-recovery"]').isExisting(), false)
+      await open()
+      await browser.$('button[aria-label="Keep sessions running when the window closes"]').click()
+      await saved()
+      await close()
+      await app.send('Keep running with the window closed')
+      await windowAction('Close window')
+      await advance(browser)
+      await browser.$('button=Reopen window').click()
+      await browser.$('button=Run once').waitForDisplayed()
+      assert.equal((await app.identity()).session, active)
+      await capture(app, 'window-reopened-working')
+      await browser.$('button[aria-label="Stop the agent"]').click()
+      await advance(browser, '500ms')
+      await open()
+      await tools(browser, true)
+      await browser.$('button=Restart app').click()
+      await advance(browser, '500ms')
+      await open()
+      assert.equal(
+        await browser
+          .$('button[aria-label="Keep sessions running when the window closes"]')
+          .getAttribute('aria-checked'),
+        'true'
+      )
+      assert.equal(
+        await browser.$('select[aria-label="Title model"]').getValue(),
+        JSON.stringify(['claude-default', 'claude-haiku-5-5'])
+      )
+      await capture(app, 'settings-after-restart')
+      await close()
+      await browser.$('textarea[aria-label="Message"]').click()
+      await browser.keys(['Meta', ','])
+      await browser.$('[data-slot="settings-page"]').waitForDisplayed()
+      await browser.keys('Escape')
+      await until(
+        async () => (await browser.execute(() => document.activeElement?.getAttribute('aria-label'))) === 'Message',
+        'composer focus restored after Settings shortcut'
+      )
+      await tools(browser, true)
+      await chooseSelect(browser, 'Scenario provider instance', 'claude-default')
+      await chooseSelect(browser, 'Provider scenario', 'signed-out')
+      await tools(browser, false)
+      await advance(browser, '500ms')
+      await open()
+      assert.match(await browser.$('[data-slot="settings-page"]').getText(), /selected model is unavailable/)
+      await capture(app, 'title-model-unavailable')
+      await close()
+      await app.newSession()
+      await advance(browser, '500ms')
+      await app.send('Fallback title from the selected model')
+      const fallbackSession = (await app.identity()).session
+      await advance(browser)
+      const fallbackRow = await browser.$(`[data-session-row-id="${fallbackSession}"]`).getText()
+      assert.match(fallbackRow, /Fallback title from the selected model/)
+      assert.doesNotMatch(fallbackRow, /Working on/)
+      assert.match(await browser.$('button[aria-label="Model and options, Codex"]').getText(), /GPT-6 Luna/)
+      await capture(app, 'title-fallback')
+      await browser.$('button[aria-label="Stop the agent"]').click()
+      await advance(browser, '500ms')
+      assert.deepEqual(savedState(app), before)
+      assert.deepEqual(await app.records(), [])
+      for (const state of ['general', 'saving', 'saveFailed', 'titleUnavailable', 'log', 'logFailed']) {
+        await browser.url(
+          new URL(
+            `/fixtures.html?file=components/settings/application-settings&state=${state}&bare=1&motion=reduced`,
+            origin
+          ).href
+        )
+        await browser.$('[data-fixture-root]').waitForExist()
+        await capture(app, `fixture-${state}`)
+      }
+      app.result.assertions.push(
+        'J10: M1 Settings pages, active count, global title model/editor, autosave and failure preserving committed timeline, retry, detail preferences, log read/failure, narrow navigation, focus return, both window-close policies, restart retained settings; native store unchanged and zero provider traffic'
+      )
+    } catch (error) {
+      await app.capture('settings-failure')
+      await writeFile(join(app.output, 'settings-failure-dom.html'), await browser.getPageSource())
+      throw error
+    } finally {
+      await browser.url(origin)
+      await browser.$('[data-engine-ready="true"]').waitForExist()
+    }
+  })
+  return app.result
+}
+
 export async function runMockJourneys({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
   const cases = {
@@ -1148,7 +1378,8 @@ export async function runMockJourneys({ service, binary, run, only }) {
     controls: runWorkControl,
     history: runHistory,
     providers: runProviders,
-    changes: runChanges
+    changes: runChanges,
+    settings: runSettings
   }
   assert.ok(!only || cases[only], `Unknown mock journey: ${only}`)
   const results = []

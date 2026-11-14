@@ -201,3 +201,29 @@ are structural comparisons, not exact matched-state pixel parity. The narrower
 hiding the sidebar. Physical pointer menus, resize dragging, full-motion behavior
 and exhaustive narrow/focus coverage remain open. No owner acceptance, Git
 capture implementation or Revert acceptance is claimed.
+
+## J10 breadth comparison
+
+Pending design, 2026-11-14. Captures: `2026-11-14T02-04-23.946Z`, binary
+`71375efb9c5bbff651ee0ad12006bdeb44a6d7852fa69fb3f24d5d0ca74b4f1c`.
+Root opened General, applied timeline details, log ready/failure, title unavailable,
+narrow General/Session view and pending General fixture. Existing Settings rows,
+segmented choices, dialog, tokens and timeline composites remain the visual basis.
+Independent Sol xhigh opened all 16 app state pairs and six new fixture pairs
+and closed the code/design review with no open P1/P2 finding.
+
+| State           | Connected mock                                                                                                                                                                                                | Pending reference                                                                                                                                                                                  |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| General         | [Light](../../artifacts/native/2026-11-14T02-04-23.946Z/mock/settings/general-working-light.png), [dark](../../artifacts/native/2026-11-14T02-04-23.946Z/mock/settings/general-working-dark.png)              | [General](../../artifacts/native/2026-11-14T02-04-23.946Z/mock/settings/fixture-general-light.png)                                                                                                 |
+| Failed save     | [Light](../../artifacts/native/2026-11-14T02-04-23.946Z/mock/settings/save-failure-light.png), [dark](../../artifacts/native/2026-11-14T02-04-23.946Z/mock/settings/save-failure-dark.png)                    | [Failed save](../../artifacts/native/2026-11-14T02-04-23.946Z/mock/settings/fixture-saveFailed-dark.png)                                                                                           |
+| Read-only log   | [Ready](../../artifacts/native/2026-11-14T02-04-23.946Z/mock/settings/log-ready-dark.png), [failed](../../artifacts/native/2026-11-14T02-04-23.946Z/mock/settings/log-failed-light.png)                       | [Log](../../artifacts/native/2026-11-14T02-04-23.946Z/mock/settings/fixture-log-dark.png), [failed log](../../artifacts/native/2026-11-14T02-04-23.946Z/mock/settings/fixture-logFailed-light.png) |
+| Narrow Settings | [General](../../artifacts/native/2026-11-14T02-04-23.946Z/mock/settings/narrow-general-dark.png), [Session view](../../artifacts/native/2026-11-14T02-04-23.946Z/mock/settings/narrow-session-view-light.png) | New pending responsive composition of existing page                                                                                                                                                |
+
+The narrow page moves navigation above content; Settings retains its scrollable
+body, and diagnostics can fall below the viewport. The pending fixture is
+1100×760 CSS pixels versus the 1280×850 connected viewport; its shorter body
+clips the lower diagnostics section at the scroll boundary. Data, selections and
+focus rings differ, so this is structural comparison rather than exact pixel
+parity. Existing fixtures are untouched. Physical native selects, resize dragging,
+complete focus traversal and full-motion sequences are unverified. No owner
+acceptance or real log/background lifecycle is implied.

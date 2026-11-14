@@ -1,4 +1,4 @@
-import { StrictMode } from 'react'
+import { StrictMode, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './fonts'
 import '@/styles/main.css'
@@ -8,7 +8,7 @@ import { PresentationClock } from '@/lib/presentation-clock'
 import { SessionController } from './session-controller'
 import { MockWorld, type MockProfile, type PilotStage } from '@/mock/mock-world'
 import { createMockSessionSource } from '@/mock/session-source'
-import { MockDevelopmentPanel } from '@/mock/development-panel'
+import { MockDevelopmentPanel, MockClosedWindow } from '@/mock/development-panel'
 
 const root = createRoot(document.getElementById('root')!)
 let runId = 0
@@ -32,17 +32,49 @@ function mount(world: MockWorld, selected?: string) {
     <StrictMode>
       <TooltipProvider>
         <PresentationClock.Provider value={world.clock}>
-          <SessionScreen key={render} controller={controller} />
-          <MockDevelopmentPanel
-            key={`tools-${render}`}
-            world={world}
-            controller={controller}
-            reset={reset}
-            reload={reload}
-          />
+          <MockApplication key={render} controller={controller} world={world} reload={reload} />
         </PresentationClock.Provider>
       </TooltipProvider>
     </StrictMode>
+  )
+}
+function MockApplication({
+  controller,
+  world,
+  reload
+}: {
+  controller: SessionController
+  world: MockWorld
+  reload(restart?: boolean): void
+}) {
+  const [windowClosed, setWindowClosed] = useState(false)
+  return (
+    <>
+      {windowClosed ? (
+        <MockClosedWindow
+          onReopen={() => {
+            world.simulateWindowOpen()
+            setWindowClosed(false)
+          }}
+        />
+      ) : (
+        <SessionScreen controller={controller} />
+      )}
+      <MockDevelopmentPanel
+        controller={controller}
+        world={world}
+        reset={reset}
+        reload={reload}
+        closeWindow={
+          world.settings
+            ? () => {
+                world.simulateWindowClose()
+                setWindowClosed(true)
+              }
+            : undefined
+        }
+      />
+    </>
   )
 }
 function reset(stage: PilotStage, profile: MockProfile) {

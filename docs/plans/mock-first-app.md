@@ -499,10 +499,14 @@ this plan are replaced by links.
 | PC-06 | Provider instances have a name, driver, command and configuration directory. Once a Session references an instance, only its name can change; changing execution identity requires a new instance. Removing it preserves history and blocks continuation. | Permit edits after verifying identity/account equivalence, or add an explicit migration flow. Stable identity avoids silently redirecting saved conversations. | J01 mock only. Replace edit/removal rules and the pending form after account/resume evidence and owner choice; replay Session-binding tests. No real credential or command parsing contract is approved. |
 | PC-07 | Simulated Claude untested versions use explicit acknowledgement for this app run, like the current Codex flow. Restart clears it. | Block every untested Claude version until verified. The mock exposes the existing warning interaction without claiming compatibility. | J01 breadth only. Replace the Claude policy/capability mapping and rerun warning/restart captures; the real adapter needs protocol evidence. |
 | PC-08 | Failed refresh retains a labelled last-known model catalog but blocks new work until a successful check. | Clear the catalog entirely. Keeping it preserves selection context while the state explicitly denies current availability. | J01 mock only. Clear cached models and update the pending settings mapping/captures if the owner prefers it; do not silently select another model or instance. |
+| PC-09 | Keep running when the window closes defaults to off. Closing under that committed setting stops current work, pauses queued work and cancels automatic recovery; explicit Quit ends the mock world. | Default on, or prompt when closing with active work. D-11 leaves the default and detailed lifecycle open. Off gives the owner an explicit choice before background work is simulated. | J10 mock only; change the default/close mapping and replay both window-close journeys. Native application lifecycle requires a draft spec and real process verification. A save pending at close cannot silently restart stopped work. |
+| PC-10 | General and Session view edits autosave after a short delay; only saved values affect behavior, while failed edits remain retryable. | An explicit Save/Cancel form. Autosave fits the existing settings controls, with visible saving/error feedback and the prior value retained on failure. | J10 mock only; replace the pending save presentation/source scheduling and replay failure/restart flows. Provider instance editors retain their explicit Save action. |
+| PC-11 | Editor choices are System, VS Code and Cursor, with System as the provisional default. | A detected-only catalog or user-specified editor command. No installation/detection support is established by these mock choices. | J10/J07 mock only; replace the catalog and preference mapping after actual platform evidence, without silently changing a saved unavailable choice. |
+| PC-12 | Open local error log shows a read-only in-app viewer with loading/error/retry. | Reveal the log in the file manager or open it in an external editor. An inline viewer makes access and failure inspectable without depending on external app behavior. | J10 mock only; replace the diagnostics action/composite with the selected native path and replay access/failure/focus checks. No actual application log is read in mock. |
 
 ## Implementation review
 
-- **State:** R1, J01–J06 and J08 code/design review complete; no open P1/P2 findings.
+- **State:** R1, J01–J06, J08 and J10 code/design review complete; no open P1/P2 findings.
   J02 native inputs are scripted; physical pointer/select remains unverified.
   The board owns current checks; the R1 record below is historical.
 - **Code review:** Sol xhigh found R1-CR1 (follow-up option inheritance) and
@@ -521,19 +525,22 @@ this plan are replaced by links.
 ## Next step
 
 R0 complete at `bc31d07`; R1 at `141b480`; J03/J05 at `2d280fe`; J02 at `f98129f`;
-J04 at `d4cfa61`; J06 at `283c5d0`; J01 at `5f63748`. J08 closes in
-`ui: Make Git changes walkable`; R2 is 7/10. Advance J10 next, then J07 and J09.
-Completion owner: coordinating Codex session. Frozen J10/J07 nonvisual sources
-await its integration. The [board](../journeys.md) owns checks/captures and owner
-review. J08 native breadth and affected real main parity pass; new baseline,
-capture-failure and binary/loading feedback stay pending design. Existing fixtures
-remain intact. Physical-input/motion and real-provider/Git gaps remain explicit.
+J04 at `d4cfa61`; J06 at `283c5d0`; J01 at `5f63748`; J08 at `3c35c53`.
+J10 closes in `ui: Make settings and shell walkable`; R2 is 8/10. Advance J07 next,
+then J09 breadth. Completion owner: coordinating Codex session. J07 nonvisual
+integration is delegated in an isolated checkout; UI and native checks remain
+with the coordinator. The [board](../journeys.md) owns checks, captures and owner
+review. New Settings contents/log/close-window behavior and PC-09–PC-12 stay
+pending. Existing fixtures remain intact; physical and real-integration gaps
+remain explicit.
 
-E1/E2/E3/E5/E6 are held in isolated assembled checkouts. E3 passive probe cwd and
-descendant cleanup fixes pass worker combined checks and independent closure (11 scripted checks);
-its synchronous admission probe, actual provider settings and persisted external
-account identity remain gaps. E4 final frozen snapshot has independent review
-closure and 33 executed Git checks plus a conditional filesystem skip; it is not
-app-connected. `research_provider` retains sole generated-contract ownership until
-integration. Native acceptance never overlaps. No delegated result postpones R2.
-C3 remains the gate on implementation beyond J09 breadth.
+E1/E2/E3/E5/E6 are held in isolated assembled checkouts. E3 passive probe fixes
+have independent closure. Owned admission probes now pass eight worker process
+scenarios plus concurrent shutdown coverage; independent review found no P1/P2 and a focused queued-preflight
+regression follows.
+Actual provider settings and persisted external account identity remain gaps.
+E4 frozen snapshot has independent closure and 33 executed Git checks plus a
+conditional filesystem skip; it is not app-connected. `research_provider`
+retains sole generated-contract ownership until integration. Native acceptance
+never overlaps. No delegated result postpones R2. C3 gates implementation beyond
+J09 breadth.

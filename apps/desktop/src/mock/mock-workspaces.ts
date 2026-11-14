@@ -1,4 +1,5 @@
 import type { WorkspaceChoice, WorkspaceMove, WorkspaceSource, WorkspaceState } from '../app-source/workspace-source'
+import type { TitleModelSelection } from '../app-source/settings-source'
 import type { Project, Session } from '../generated/contracts'
 import type { MockClock } from './mock-clock'
 
@@ -9,6 +10,8 @@ type Context = {
   id(): string
   sessions: Map<string, Session>
   projects: Map<string, Project>
+  titleSelection?(): TitleModelSelection
+  titleUnavailableReason?(selection: TitleModelSelection): string | undefined
   changed(sessionIds: string[], projectIds?: string[]): void
 }
 
@@ -68,7 +71,7 @@ export class MockWorkspaces implements WorkspaceSource {
   managedPath() {
     return `/mock/workspaces/${this.context.id()}`
   }
-  started(sessionId: string) {
+  started(sessionId: string, titleSelection?: TitleModelSelection) {
     const session = this.context.sessions.get(sessionId)
     if (!session) return
     if (!this.files.has(session.workspace))
@@ -81,15 +84,21 @@ export class MockWorkspaces implements WorkspaceSource {
       )
     const version = (this.titleVersions.get(sessionId) ?? 0) + 1
     this.titleVersions.set(sessionId, version)
+    const titleInput = session.title
+    const selection = titleSelection ?? this.context.titleSelection?.()
+    const unavailableAtStart = selection && this.context.titleUnavailableReason?.(selection)
     this.state = { ...this.state, titles: { ...this.state.titles, [sessionId]: 'pending' } }
     this.notify()
     this.context.clock.schedule(1200, () => {
       if (!this.live || this.titleVersions.get(sessionId) !== version) return
       const current = this.context.sessions.get(sessionId)
       if (!current) return
-      const unavailable = this.profile === 'title-unavailable'
+      const unavailable =
+        this.profile === 'title-unavailable' ||
+        !!unavailableAtStart ||
+        !!(selection && this.context.titleUnavailableReason?.(selection))
       if (!unavailable) {
-        const subject = current.title.trim().split(/\s+/).slice(0, 5).join(' ').slice(0, 48)
+        const subject = titleInput.trim().split(/\s+/).slice(0, 5).join(' ').slice(0, 48)
         current.title = subject ? `Working on ${subject}` : 'New Session'
       }
       this.state = {

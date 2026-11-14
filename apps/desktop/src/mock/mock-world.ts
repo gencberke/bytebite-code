@@ -5,6 +5,7 @@ import type {
   EngineEvent,
   EntityUpdate,
   Item,
+  ModelInfo,
   ModelSelection,
   Project,
   Session,
@@ -22,6 +23,9 @@ import { MockWorkControl } from './mock-work-control.ts'
 import { MockChanges } from './mock-changes.ts'
 import { MockHistory } from './mock-history.ts'
 import { MockProviders } from './mock-providers.ts'
+import { MockSettings } from './mock-settings.ts'
+import { MockDiagnostics } from './mock-diagnostics.ts'
+import type { TitleModelSelection } from '../app-source/settings-source'
 import type { WorkOptions } from '../app-source/work-control-source'
 
 export type PilotStage = 'launch' | 'working' | 'approval' | 'question' | 'finalizing' | 'settled'
@@ -40,12 +44,16 @@ export class MockWorld {
   readonly changes?: MockChanges
   readonly history?: MockHistory
   readonly providers?: MockProviders
+  readonly settings?: MockSettings
+  readonly diagnostics?: MockDiagnostics
   recoveryProfile: 'ready' | 'storage-failure' | 'runtime-loss' | 'read-only' | 'provider-unavailable' = 'ready'
   private listeners = new Set<(events: EngineEvent[]) => void>()
   private sequence = 0
   private setupGeneration = 0
   private setupPending = false
   private setupProviderIdentity?: string
+  private closedWindowStopsWork = false
+  private titleCatalog = new Map<string, { identity: string; models: ModelInfo[] }>()
   private nextId = 0
   private selected?: string
   private receipts = new Map<string, CommandReceipt>()
@@ -113,6 +121,16 @@ export class MockWorld {
       })
       this.setupProviderIdentity = this.providerIdentity()
       this.setup = this.providerSetup(this.setup)
+      this.rememberTitleModels()
+      this.settings = new MockSettings({
+        clock: this.clock,
+        validateTitle: (selection) => this.titleIdentityReason(selection),
+        onCommitted: (values) => {
+          this.history?.setAutoContinue(values.autoContinue)
+          if (this.closedWindowStopsWork) this.cancelRecoveryCountdowns()
+        }
+      })
+      this.diagnostics = new MockDiagnostics(this.clock)
     }
     if (scenario === 'm1')
       this.workspaces = new MockWorkspaces({
@@ -120,6 +138,8 @@ export class MockWorld {
         id: this.id,
         sessions: this.sessions,
         projects: this.projects,
+        titleSelection: () => ({ ...this.settings!.read().committed.titleModel }),
+        titleUnavailableReason: (selection) => this.titleUnavailableReason(selection),
         changed: (sessionIds, projectIds = []) =>
           this.publish([
             ...projectIds.flatMap((id) => {
@@ -196,6 +216,7 @@ export class MockWorld {
           return true
         }
       })
+    if (scenario === 'm1') this.history?.setAutoContinue(this.settings!.read().committed.autoContinue)
     if (scenario === 'm1') this.changes = new MockChanges({ clock: this.clock, sessions: this.sessions })
     const saved = this.createSession('Inspect the project notes', '/mock/ledger-api', 'ledger')
     this.addTurn(saved.id, 'Inspect the project notes', true)
@@ -220,6 +241,37 @@ export class MockWorld {
     return instance
       ? JSON.stringify([instance.id, instance.provider, instance.command, instance.configDirectory])
       : state?.selectedId
+  }
+  private rememberTitleModels() {
+    const instances = this.providers?.read().instances ?? []
+    for (const id of this.titleCatalog.keys())
+      if (!instances.some((instance) => instance.id === id)) this.titleCatalog.delete(id)
+    for (const instance of instances) {
+      const identity = JSON.stringify([instance.id, instance.provider, instance.command, instance.configDirectory])
+      if (this.titleCatalog.get(instance.id)?.identity !== identity) this.titleCatalog.delete(instance.id)
+      if (instance.models.length && !instance.catalogStale)
+        this.titleCatalog.set(instance.id, { identity, models: structuredClone(instance.models) })
+    }
+  }
+  private titleIdentityReason(selection: TitleModelSelection) {
+    const instance = this.providers?.read().instances.find((entry) => entry.id === selection.providerInstance)
+    const model = this.titleCatalog
+      .get(selection.providerInstance)
+      ?.models.find((entry) => entry.id === selection.model)
+    if (!instance || !model) return 'Title model is not known for this provider instance.'
+    if (selection.effort !== null && !model.efforts.includes(selection.effort))
+      return 'Title model effort is unavailable.'
+    return undefined
+  }
+  private titleUnavailableReason(selection: TitleModelSelection) {
+    if (this.profile === 'unavailable') return 'Provider is unavailable.'
+    const instance = this.providers?.read().instances.find((entry) => entry.id === selection.providerInstance)
+    if (!instance || !this.providers) return 'Title provider instance is unavailable.'
+    return this.providers.selectionReason(instance.id, {
+      provider: instance.provider,
+      model: selection.model,
+      effort: selection.effort
+    })
   }
   private providerSetup(setup: SetupState, resetSelection = false): SetupState {
     if (!this.providers) return setup
@@ -257,6 +309,7 @@ export class MockWorld {
     }
   }
   private providerChanged() {
+    this.rememberTitleModels()
     const identity = this.providerIdentity()
     const changed = identity !== this.setupProviderIdentity
     if (changed) {
@@ -552,6 +605,24 @@ export class MockWorld {
     this.stage = 'approval'
     this.publish([{ kind: 'requestChanged', sessionId: id, request }, this.changed(session)])
   }
+  private interruptTurn(session: Session, turn: Turn) {
+    const stopping: Turn = { ...turn, status: 'stopping' }
+    session.turns = session.turns.map((item) => (item.id === turn.id ? stopping : item))
+    this.conversation?.interrupt(turn.id)
+    this.workControl?.stopping(session.id)
+    this.publish([
+      ...session.requests
+        .filter((request) => request.turnId === turn.id && request.status === 'pending')
+        .map((request): EntityUpdate => ({
+          kind: 'requestChanged',
+          sessionId: session.id,
+          request: { ...request, status: 'cancelled', responseSubmitted: false }
+        })),
+      { kind: 'turnChanged', sessionId: session.id, turn: stopping },
+      this.changed(session)
+    ])
+    this.clock.schedule(500, () => this.settle(session.id, turn.id, 'interrupted'))
+  }
   private settle(id: string, turnId: string, status: Turn['status'] = 'completed') {
     const session = this.sessions.get(id)
     const turn = session?.turns.find((t) => t.id === turnId)
@@ -774,10 +845,12 @@ export class MockWorld {
             reject('Another Session is already working in this workspace')
             break
           }
+          const titleSelection =
+            !session && this.settings ? { ...this.settings.read().committed.titleModel } : undefined
           const target = session ?? this.createSession(command.text, workspace)
           receipt.sessionId = target.id
           receipt.turnId = this.addTurn(target.id, command.text).id
-          if (!session) this.workspaces?.started(target.id)
+          if (!session) this.workspaces?.started(target.id, titleSelection)
           break
         }
         case 'answerRequest': {
@@ -823,22 +896,7 @@ export class MockWorld {
             reject('Work is no longer running')
             break
           }
-          const stopping: Turn = { ...turn, status: 'stopping' }
-          session!.turns = session!.turns.map((t) => (t.id === turn.id ? stopping : t))
-          this.conversation?.interrupt(turn.id)
-          this.workControl?.stopping(session!.id)
-          this.publish([
-            ...session!.requests
-              .filter((request) => request.turnId === turn.id && request.status === 'pending')
-              .map((request): EntityUpdate => ({
-                kind: 'requestChanged',
-                sessionId: session!.id,
-                request: { ...request, status: 'cancelled', responseSubmitted: false }
-              })),
-            { kind: 'turnChanged', sessionId: session!.id, turn: stopping },
-            this.changed(session!)
-          ])
-          this.clock.schedule(500, () => this.settle(session!.id, turn.id, 'interrupted'))
+          this.interruptTurn(session!, turn)
           break
         }
         case 'renameSession':
@@ -946,7 +1004,28 @@ export class MockWorld {
       ...[...this.sessions.values()].map((session) => this.changed(session))
     ])
   }
+  private cancelRecoveryCountdowns() {
+    for (const [id, state] of Object.entries(this.history?.read().sessions ?? {}))
+      if (state.recovery?.autoContinueAt !== undefined) void this.history?.cancelContinuation(id, this.id())
+  }
+  simulateWindowClose() {
+    this.closedWindowStopsWork = !this.settings?.read().committed.keepRunning
+    if (!this.closedWindowStopsWork) return
+    this.cancelRecoveryCountdowns()
+    for (const session of this.sessions.values()) {
+      const active = session.turns.find((turn) => turn.status === 'working')
+      if (active) this.interruptTurn(session, active)
+      else this.workControl?.stopping(session.id)
+    }
+  }
+  simulateWindowOpen() {
+    this.closedWindowStopsWork = false
+  }
   simulateRestart() {
+    this.closedWindowStopsWork = false
+    this.settings?.restart()
+    if (this.settings) this.history?.setAutoContinue(this.settings.read().committed.autoContinue)
+    this.diagnostics?.restart()
     this.workControl?.simulateRestart()
     for (const session of this.sessions.values()) {
       // Every Session is reconstructed from completed durable Items, including previously stopped work.
@@ -977,6 +1056,8 @@ export class MockWorld {
     this.providers?.restartChecks()
   }
   close() {
+    this.settings?.close()
+    this.diagnostics?.close()
     this.changes?.close()
     this.history?.close()
     this.workControl?.close()

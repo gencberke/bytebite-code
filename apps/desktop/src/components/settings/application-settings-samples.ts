@@ -1,0 +1,22 @@
+import type { ApplicationSettingsView, ErrorLogView } from './application-settings-view'
+export const applicationSettings: ApplicationSettingsView = {
+  keepRunning: false,
+  autoContinue: false,
+  editor: 'system',
+  title: {
+    selected: 'default:gpt-6-luna',
+    choices: [
+      { id: 'default:gpt-6-luna', label: 'Codex · Default · GPT-6 Luna' },
+      { id: 'claude-default:claude-haiku-5-5', label: 'Claude · Default · Claude Haiku 5.5' }
+    ],
+    effort: 'medium',
+    efforts: ['low', 'medium', 'high']
+  },
+  save: { status: 'saved' }
+}
+export const errorLog: ErrorLogView = {
+  status: 'ready',
+  path: '/mock/application/logs/errors.log',
+  content:
+    'Mock diagnostic record\nProvider check failed: temporary connection error.\nNo real application log was read.'
+}
