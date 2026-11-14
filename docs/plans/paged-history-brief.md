@@ -21,9 +21,9 @@ delegate writes Rust engine/contracts and the host only in the isolated
 TypeScript or change root production. Cutover still requires the combined consumer.
 
 Execution paused and then resumed at the owner's request on 2026-11-14. Stage A
-resumed clean at
-`d7caedb`; root's text preparation is clean at `6774f08` on that base. Stage B has
-no code changes. The [pause handoff](../journeys.md#owner-requested-pause) records
+resumed clean at `d7caedb`; root's text preparation resumed at `6774f08` on that
+base. Isolated Stage B1 storage/recovery and shared UI preparation now have
+uncommitted changes. The [pause/resume record](../journeys.md#owner-requested-pause) records
 the next implementation step, remaining review and integration limits. The owner
 explicitly asks to compare simpler disk/CPU approaches before adding infrastructure.
 
@@ -51,15 +51,21 @@ paging pass or performance claim exists at this boundary.
 
 ## Implementation review
 
-- **State:** stage A reviewed/checkpointed at `d7caedb`; no open finding on that
-  isolated slice and no combined cutover.
-- **Last review:** native Sol xhigh on the isolated engine tree based on `c78501b`,
-  2026-11-14; root mock selection depth separately cleared and committed at `9c89044`.
+- **State:** stage A reviewed/checkpointed at `d7caedb`; no combined cutover.
+  Stage B1 review closed R5-J06-R3's corrupt active/unfinished headers, but found
+  R5-J06-R4: pending Request content must match its historical projection before
+  recovery mutates anything. Correction and independent closure are required.
+- **Last review:** native Sol xhigh on the isolated engine changes above `d7caedb`
+  and page/text preparation above `adf7c5f`, 2026-11-14. No concrete page/text
+  finding; new current-control preparation is under separate review. Root mock
+  selection depth separately cleared and committed at `9c89044`.
 - **Closed findings:** R5-J06-R1 canonical row/header identity, parent, position and
   text ownership validation; R5-J06-R2 the existing receipt predicate for skipped
   answers. Red/green checks and independent closure pass. Eighteen focused history
   checks include genuine v6 migration/rollback; clippy and formatting pass.
-  Stage B remains unimplemented. Root captured genuine v6 runtime fixtures; the
+  Compact runtime, overlay, host and shared consumer cutover remain unimplemented.
+  The cold-start regression stays red until eager history hydration is removed.
+  Root captured genuine v6 runtime fixtures; the
   [board](../journeys.md#current-isolated-engine-review-and-migration-provenance)
   owns provenance, verification and remaining rendering/measurement gaps.
 

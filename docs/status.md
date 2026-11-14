@@ -48,10 +48,11 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
 
 | Owner | Exclusive writes | Current work |
 | --- | --- | --- |
-| Coordinating session | Root UI/mock and `/tmp/sphyrna-r5-paging-ui` preparation, generated contracts, native harness/runs, docs, integrations and commits | Bounded page/replay/text preparation: 19 focused + 21 retained mock history checks pass. Independent review required; rendering choice remains open. |
-| Native Sol xhigh reviewer | Read-only isolated engine and UI checkouts | Review Stage B1 canonical storage/recovery, R5-J06-R3 source correction and shared page/text preparation. Terra has released writes until review ends. |
+| Coordinating session | Root UI/mock and `/tmp/sphyrna-r5-paging-ui` preparation, generated contracts, native harness/runs, docs, integrations and commits | Page/text review has no concrete finding. New current-control preparation and two review-requested wire/replay cases pass 18 focused checks; rendering choice remains open. |
+| Terra max paging engine delegate | Rust engine/contracts and host in `/tmp/sphyrna-r5-paging-engine` only | Correct R5-J06-R4 pending Request content/projection mismatch before B2. R3's reported cases are independently closed. |
+| Native Sol xhigh reviewer | Read-only isolated UI checkout | Review new current-control preparation; Rust source frozen for review only after Terra releases its correction. |
 
-Question adapter/source delegates and independent review released ownership.
+Question adapter/source delegates released ownership.
 The board owns exact checks, failures, build identities and visual limitations.
 No native acceptance is active. Named refs `codex/r5-paging-storage` and
 `codex/r5-paging-text` retain the clean resume checkpoints. The

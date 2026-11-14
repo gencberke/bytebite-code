@@ -522,9 +522,12 @@ this plan are replaced by links.
   migration/rollback. This is not a production cutover or complete paging proof.
   Stage B1 has a source correction for coordinator finding R5-J06-R3: validate
   existing-v8 recovery candidates before mutation. Red/green evidence is retained;
-  independent closure precedes compact-runtime stage B2. Native Sol xhigh is
-  reviewing storage/recovery and the new page/text preparation. The cold-start
-  regression remains red; no production paging completion is claimed.
+  native Sol xhigh independently closed those reported cases. It found
+  R5-J06-R4 in pending Request content/projection comparison; correction and
+  independent closure precede compact-runtime stage B2. Page/text preparation
+  has no concrete review finding; new current-control preparation is under
+  separate review. The cold-start regression remains red; no production paging
+  completion is claimed.
   R4-INT1–INT5 closed with combined engine and affected native evidence on the board.
   Independent Sol xhigh `provider_state_closure` closed R5-J01-R1/R2 on the
   default-Codex slice; selected native provider/T1/T4/T7/C1 and mock checks pass.
@@ -553,8 +556,9 @@ this plan are replaced by links.
 
 ## Next step
 
-**Resumed by the owner.** Independently review the isolated Stage B1 changes
-above `d7caedb` and the shared page/text preparation above `adf7c5f`. Both remain
+**Resumed by the owner.** Correct and independently close R5-J06-R4 in the
+isolated Stage B1 changes above `d7caedb`, then complete the current-control review
+in the shared UI preparation above `adf7c5f`. Both checkouts remain
 uncommitted; the [pause/resume record](../journeys.md#owner-requested-pause) retains
 the clean checkpoints and current evidence. After review, continue compact-runtime
 stage B2 and the shared consumer. Keep the known cold-start regression visible
@@ -564,8 +568,8 @@ The [focused comparison](../reference/journey-j06-recovery-findings.md#focused-a
 now selects existing normalized chunks as canonical Turn/Item storage at cutover,
 after exact reconstruction and atomic rollback proof. No replacement Markdown
 parser is selected. Stage B and the shared page/replay consumer are in progress.
-Before the broader runtime cutover, close R5-J06-R3 on the existing-v8 recovery
-path and independently review the storage/recovery and current page/text changes.
+Before the broader runtime cutover, close R5-J06-R4 on the existing-v8 recovery
+path and independently review the new control changes.
 
 R0 complete at `bc31d07`; R1 at `141b480`; J03/J05 at `2d280fe`; J02 at `f98129f`;
 J04 at `d4cfa61`; J06 at `283c5d0`; J01 at `5f63748`; J08 at `3c35c53`; J10 at

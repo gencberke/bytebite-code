@@ -1037,3 +1037,21 @@ mock app restart. Retention/empty-page failures are preserved in
 `/tmp/sphyrna-r5-history-retain-empty-red.txt`. This is headless preparation only.
 The isolated docs check reports missing external sibling links/artifacts; the
 owning main checkout's documentation check passes. No native paging run exists.
+
+Native Sol xhigh independently closed R3's reported failures and found no concrete
+page/text preparation defect. It identified **R5-J06-R4**: an active pending
+Request's original text/answer payload can differ from its internally valid
+historical projection and recovery still commits. Terra is correcting this with
+bounded content equality checks before mutation; cold completed bodies must stay
+unread. R4 blocks broad storage/recovery review closure. Its nine failing cases,
+including differences beyond the first 64 KiB, are retained in the isolated
+`target/v8-review/r4-red.log`.
+
+Root filled the review's two specific page-test gaps: replay-byte overflow before
+the event limit, and Turn/nested row and encoded-byte wire limits preserving the
+valid window. New current-control preparation keeps latest work, cleanup and full
+pending actions independent from visible historical pages. A delayed latest-Turn
+selection regression is red in `/tmp/sphyrna-r5-control-position-red.txt`, then
+green in `/tmp/sphyrna-r5-control-state-tests.txt`; all 12 page and six control
+checks pass in `/tmp/sphyrna-r5-page-control-tests.txt`. Current-control code is
+under separate independent review. No source/controller/screen cutover is claimed.
