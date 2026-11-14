@@ -1055,3 +1055,24 @@ selection regression is red in `/tmp/sphyrna-r5-control-position-red.txt`, then
 green in `/tmp/sphyrna-r5-control-state-tests.txt`; all 12 page and six control
 checks pass in `/tmp/sphyrna-r5-page-control-tests.txt`. Current-control code is
 under separate independent review. No source/controller/screen cutover is claimed.
+
+**B1 review closure:** native Sol independently closed R4 after inspecting the
+shared chunkwise Request validator and recovery call before mutation. Nine
+corruptions are red/green, including differences past 64 KiB; valid large Unicode
+answers and eleven named nonprocess adjacent checks pass. Root inspected the
+decisive code/logs. Before B2 edits, the delegate retained all 11 dirty B1 files in
+`/tmp/sphyrna-r5-paging-engine/target/v8-review/b1-reviewed-snapshot`, based on
+`d7caedb`; its SHA256SUMS manifest hashes to
+`3a26965116de299287b4288ad5df1fd0624c7fd50ef56e4f7a604a331c0fad00`.
+B1 remains uncommitted with the unfinished runtime; this snapshot identifies the
+reviewed preparation, not production acceptance.
+
+B2 has started. The existing cold-start regression is now green in
+`target/v8-review/b2-cold-green-attempt.log` after summary/indexed-recovery startup;
+cold commands, active overlays, bounded events and host wiring are still in
+progress. Full-store inspection will be test-only/nondefault diagnostics, with no
+production full-history fallback. Independent UI follow-ups found no defect in
+current-control merging, the added page-limit evidence, or the
+[measured accounting optimization](reference/journey-j06-recovery-findings.md#focused-alternatives-after-resume--2026-11-14).
+The eight typed real read adapters match the draft contract but remain unconnected.
+No runtime/native paging pass, visual acceptance or owner choice is inferred.

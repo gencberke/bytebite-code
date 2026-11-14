@@ -202,6 +202,19 @@ not native PH acceptance or owner-approved rendering changes.
   event for that sample. Its speed result therefore cannot justify a drop-in
   replacement. The current Markdown behavior remains the comparison target;
   the raw text/page client work proceeds independently.
+- **Observed UI accounting cost:** in the actual isolated text-cache class, 100
+  one-byte appends alongside 96 unchanged 64 KiB chunks took 84.98 ms elapsed /
+  88.75 ms CPU before caching encoded sizes. A per-instance WeakMap of sizes for
+  immutable descriptors/chunks reduced this sample to 1.16 ms / 1.35 ms. The
+  encoded retained total stayed exactly 6,315,593 bytes; the 0/32-chunk samples
+  also retain identical accounting. Weak keys do not retain evicted payloads.
+  This small change avoids re-serializing unrelated history without adding a
+  second content cache or changing the 16 MiB/1,000-entry bound. Nine focused
+  text-cache checks and independent review pass. Scripts/results are
+  `sphyrna-text-cache-cost.mjs`, `sphyrna-text-cache-cost-before.json` and
+  `sphyrna-text-cache-cost-after.json` in the artifact directory below. Node
+  26.9.0, headless cache accounting only: these are not native streaming,
+  Markdown parsing or DOM-layout timings.
 
 Reproducible scripts, exact outputs and failed-case stderr are under the ignored
 `artifacts/history-alternatives/` directory. The Rust experiment used a disposable

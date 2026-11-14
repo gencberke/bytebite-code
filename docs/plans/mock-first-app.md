@@ -523,11 +523,11 @@ this plan are replaced by links.
   Stage B1 has a source correction for coordinator finding R5-J06-R3: validate
   existing-v8 recovery candidates before mutation. Red/green evidence is retained;
   native Sol xhigh independently closed those reported cases. It found
-  R5-J06-R4 in pending Request content/projection comparison; correction and
-  independent closure precede compact-runtime stage B2. Page/text preparation
-  has no concrete review finding; new current-control preparation is under
-  separate review. The cold-start regression remains red; no production paging
-  completion is claimed.
+  R5-J06-R4 in pending Request content/projection comparison; that correction is
+  now independently closed with nine red/green cases. Page/text/control and
+  accounting/read-adapter preparation have no open review finding. B2 is in
+  progress; its first cold-start regression pass is intermediate evidence only.
+  No production paging completion is claimed.
   R4-INT1–INT5 closed with combined engine and affected native evidence on the board.
   Independent Sol xhigh `provider_state_closure` closed R5-J01-R1/R2 on the
   default-Codex slice; selected native provider/T1/T4/T7/C1 and mock checks pass.
@@ -556,20 +556,20 @@ this plan are replaced by links.
 
 ## Next step
 
-**Resumed by the owner.** Correct and independently close R5-J06-R4 in the
-isolated Stage B1 changes above `d7caedb`, then complete the current-control review
-in the shared UI preparation above `adf7c5f`. Both checkouts remain
+**Resumed by the owner.** Finish B2 compact runtime/live overlays/bounded host
+events and connect the shared UI consumer. Stage B1 R3/R4 and UI preparation
+reviews are closed at their recorded boundaries. Both checkouts remain
 uncommitted; the [pause/resume record](../journeys.md#owner-requested-pause) retains
-the clean checkpoints and current evidence. After review, continue compact-runtime
-stage B2 and the shared consumer. Keep the known cold-start regression visible
-until full-history hydration is removed; do not commit unfinished delegated work.
+the clean checkpoints and current evidence. Preserve the cold-start red/green
+record while completing the remaining runtime work; do not commit unfinished
+delegated work.
 Compare alternatives with bounded measurements without weakening acceptance.
 The [focused comparison](../reference/journey-j06-recovery-findings.md#focused-alternatives-after-resume--2026-11-14)
 now selects existing normalized chunks as canonical Turn/Item storage at cutover,
 after exact reconstruction and atomic rollback proof. No replacement Markdown
 parser is selected. Stage B and the shared page/replay consumer are in progress.
-Before the broader runtime cutover, close R5-J06-R4 on the existing-v8 recovery
-path and independently review the new control changes.
+Before the production cutover, review the combined runtime and consumer and run
+the affected staged process/native evidence.
 
 R0 complete at `bc31d07`; R1 at `141b480`; J03/J05 at `2d280fe`; J02 at `f98129f`;
 J04 at `d4cfa61`; J06 at `283c5d0`; J01 at `5f63748`; J08 at `3c35c53`; J10 at

@@ -48,17 +48,16 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
 
 | Owner | Exclusive writes | Current work |
 | --- | --- | --- |
-| Coordinating session | Root UI/mock and `/tmp/sphyrna-r5-paging-ui` preparation, generated contracts, native harness/runs, docs, integrations and commits | Page/text review has no concrete finding. New current-control preparation and two review-requested wire/replay cases pass 18 focused checks; rendering choice remains open. |
-| Terra max paging engine delegate | Rust engine/contracts and host in `/tmp/sphyrna-r5-paging-engine` only | Correct R5-J06-R4 pending Request content/projection mismatch before B2. R3's reported cases are independently closed. |
-| Native Sol xhigh reviewer | Read-only isolated UI checkout | Review new current-control preparation; Rust source frozen for review only after Terra releases its correction. |
+| Coordinating session | Root UI/mock and `/tmp/sphyrna-r5-paging-ui` preparation, generated contracts, native harness/runs, docs, integrations and commits | Page/text/control and read-adapter preparation reviewed without open findings; connect the shared consumer. Rendering choice remains open. |
+| Terra max paging engine delegate | Rust engine/contracts and host in `/tmp/sphyrna-r5-paging-engine` only | B2 compact startup/runtime, live overlays and bounded wire/host reads. R3/R4 are independently closed; the cold-start regression is green in an intermediate tree. |
 
-Question adapter/source delegates released ownership.
+Question adapter/source delegates and independent reviewer released ownership.
 The board owns exact checks, failures, build identities and visual limitations.
 No native acceptance is active. Named refs `codex/r5-paging-storage` and
 `codex/r5-paging-text` retain the clean resume checkpoints. The
 [pause/resume record](journeys.md#owner-requested-pause) owns the next actions and
 review limits; the resumed run does not imply acceptance of isolated preparation.
-The cold-start regression remains red pending compact-runtime stage B2. One
+The intermediate cold-start pass does not close B2 or production paging. One
 delegate-run self-spawning test bypassed prescribed staging; its result is not
 process acceptance. The board records the scope and evidence limitation.
 

@@ -52,19 +52,22 @@ paging pass or performance claim exists at this boundary.
 ## Implementation review
 
 - **State:** stage A reviewed/checkpointed at `d7caedb`; no combined cutover.
-  Stage B1 review closed R5-J06-R3's corrupt active/unfinished headers, but found
-  R5-J06-R4: pending Request content must match its historical projection before
-  recovery mutates anything. Correction and independent closure are required.
+  Stage B1 review closed R5-J06-R3's corrupt active/unfinished headers and
+  R5-J06-R4's pending Request content/projection mismatch after red/green
+  corrections. B2 compact runtime and the shared consumer remain in progress.
 - **Last review:** native Sol xhigh on the isolated engine changes above `d7caedb`
   and page/text preparation above `adf7c5f`, 2026-11-14. No concrete page/text
-  finding; new current-control preparation is under separate review. Root mock
+  finding; current-control and accounting/read-adapter follow-ups also have no
+  open finding. Root mock
   selection depth separately cleared and committed at `9c89044`.
 - **Closed findings:** R5-J06-R1 canonical row/header identity, parent, position and
   text ownership validation; R5-J06-R2 the existing receipt predicate for skipped
   answers. Red/green checks and independent closure pass. Eighteen focused history
   checks include genuine v6 migration/rollback; clippy and formatting pass.
-  Compact runtime, overlay, host and shared consumer cutover remain unimplemented.
-  The cold-start regression stays red until eager history hydration is removed.
+  Compact runtime, overlay, host and shared consumer cutover remain incomplete.
+  The cold-start regression is green in the intermediate B2 tree, not a complete
+  runtime acceptance. Full reconstruction inspection is gated to unit tests or
+  a nondefault `diagnostics` feature, never the desktop dependency/native build.
   Root captured genuine v6 runtime fixtures; the
   [board](../journeys.md#current-isolated-engine-review-and-migration-provenance)
   owns provenance, verification and remaining rendering/measurement gaps.
