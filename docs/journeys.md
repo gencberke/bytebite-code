@@ -989,3 +989,10 @@ The main app remains on its existing schema/read path with the verified mock.
   diff rendering and clipboard fidelity remain unresolved integration work.
 - No schema cutover, full paging pass, owner acceptance or fixture approval is
   claimed. HB is prohibited. The previous run limits and J09/C3 gate still apply.
+
+**Resumed, 2026-11-14:** the owner explicitly resumed the goal and asked for clean
+foundations, focused delivery and consideration of simpler disk/CPU alternatives.
+Root rechecked all three clean trees. Terra compares storage/runtime paths against
+the existing bounds; root compares rendering costs and continues the shared
+consumer. The pause evidence remains historical; its outstanding integration and
+review limits still apply. No requirement is relaxed by this comparison.

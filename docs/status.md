@@ -5,10 +5,11 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
 
 ## Now
 
-- **Run paused at the owner's request, 2026-11-14.** The
+- **Run resumed by the owner, 2026-11-14.** The
   [mock-first M1 plan](plans/mock-first-app.md) remains active; completion owner:
   coordinating Codex session. **R4 complete at `bc81003`: engine foundations integrated and verified.**
-  R2 is recorded at `1d5fbc7`, R3 at `bbdee78`. Resume R5–R6 only on owner direction.
+  R2 is recorded at `1d5fbc7`, R3 at `bbdee78`. Continue R5–R6, comparing simpler
+  history designs against actual disk/CPU cost before expanding infrastructure.
 - `pnpm dev:mock` opens the shared-screen mock at
   `http://127.0.0.1:5177/mock.html` (responding). It uses an isolated in-memory
   world; no real provider, app store or workspace.
@@ -43,19 +44,19 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
   unchanged; new composites and PC-02–PC-14 await owner review. Exact Revert
   stays breadth-only at C3. Specs remain draft; packaging is unauthorized.
 
-## Ownership on resume
+## Active ownership
 
 | Owner | Exclusive writes | Current work |
 | --- | --- | --- |
-| Coordinating session | Root UI/mock and `/tmp/sphyrna-r5-paging-ui` preparation, generated contracts, native harness/runs, docs, integrations and commits | Paused. Resume J06 contract/rendering reconciliation and shared UI integration. |
-| Terra max paging engine delegate | Rust engine/contracts and host in `/tmp/sphyrna-r5-paging-engine` only | Released at clean `d7caedb`; stage B has no code changes. Redispatch explicitly after resume. |
+| Coordinating session | Root UI/mock and `/tmp/sphyrna-r5-paging-ui` preparation, generated contracts, native harness/runs, docs, integrations and commits | J06 rendering cost/alternatives and shared consumer; final shared-budget review remains required. |
+| Terra max paging engine delegate | Rust engine/contracts and host in `/tmp/sphyrna-r5-paging-engine` only | Bounded storage/runtime alternatives comparison, then stage B after the seam is confirmed. |
 
 Question adapter/source delegates and independent review released ownership.
 The board owns exact checks, failures, build identities and visual limitations.
-No native acceptance or worker run is active at this boundary. Both isolated
-trees are clean; named refs `codex/r5-paging-storage` and `codex/r5-paging-text`
-retain their checkpoints. The [pause record](journeys.md#owner-requested-pause)
-owns the exact next actions and review limits.
+No native acceptance is active. Named refs `codex/r5-paging-storage` and
+`codex/r5-paging-text` retain the clean resume checkpoints. The
+[pause/resume record](journeys.md#owner-requested-pause) owns the next actions and
+review limits; the resumed run does not imply acceptance of isolated preparation.
 
 Owner direction: use native collaboration only; do not use HB.
 
