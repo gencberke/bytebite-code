@@ -48,8 +48,8 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
 
 | Owner | Exclusive writes | Current work |
 | --- | --- | --- |
-| Coordinating session | Root UI/mock and `/tmp/sphyrna-r5-paging-ui` preparation, generated contracts, native harness/runs, docs, integrations and commits | Bounded page/replay state and shared consumer; 12 focused prep checks pass, independent review remains required. Rendering alternatives are measured, no parser selected. |
-| Terra max paging engine delegate | Rust engine/contracts and host in `/tmp/sphyrna-r5-paging-engine` only | Stage B: canonical normalized storage migration/roundtrip/rollback, then summary-only runtime, bounded events and host reads. |
+| Coordinating session | Root UI/mock and `/tmp/sphyrna-r5-paging-ui` preparation, generated contracts, native harness/runs, docs, integrations and commits | Bounded page/replay/text preparation: 19 focused + 21 retained mock history checks pass. Independent review required; rendering choice remains open. |
+| Terra max paging engine delegate | Rust engine/contracts and host in `/tmp/sphyrna-r5-paging-engine` only | Stage B1 canonical storage/indexed recovery; fix coordinator finding R5-J06-R3 before independent review and compact-runtime stage B2. |
 
 Question adapter/source delegates and independent review released ownership.
 The board owns exact checks, failures, build identities and visual limitations.

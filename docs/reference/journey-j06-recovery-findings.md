@@ -196,6 +196,12 @@ not native PH acceptance or owner-approved rendering changes.
   or bounded historical reads. One giant paragraph still produces a giant event.
   CommonMark/GFM parity, safe URL/HTML handling and virtualized ordinary rendering
   remain unproved. No parser/index replacement is selected or added to the app.
+- **Observed compatibility counterexample:** installed remark/GFM turns the bare
+  `www.example.com`, `https://example.com` and `me@example.com` sample into three
+  links. The disposable pulldown-cmark probe with all options emits a plain text
+  event for that sample. Its speed result therefore cannot justify a drop-in
+  replacement. The current Markdown behavior remains the comparison target;
+  the raw text/page client work proceeds independently.
 
 Reproducible scripts, exact outputs and failed-case stderr are under the ignored
 `artifacts/history-alternatives/` directory. The Rust experiment used a disposable

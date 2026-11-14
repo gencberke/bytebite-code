@@ -1005,3 +1005,23 @@ bounded page-local state and a shared pending replay budget, with 12 focused
 page/text checks passing and desktop typecheck/lint passing. Both changes remain
 isolated and unreviewed at this new boundary. Rendering measurements establish
 the existing full-body parser's cost, not a replacement or a complete PH pass.
+
+The coordinator's Stage B1 inspection found **R5-J06-R3**: recovery from an
+already-v8 store did not reuse bounded canonical header/text validation before
+rewriting active Turns or unfinished Items. The delegate reproduced seven corrupt
+header variants and an invalid older-active/newer-terminal ordering in
+`/tmp/sphyrna-r5-paging-engine/target/v8-review/r3-red.log`; correction and
+independent closure remain pending. The broader compact runtime is held at this
+review boundary. B1's cold-start integration regression is still red because the
+temporary eager diagnostic reconstruction has not yet been removed.
+
+Root UI preparation is now based on merge `adf7c5f`, incorporating the verified
+main-tree mock fixes. New page/replay/text work remains uncommitted for review:
+19 focused cache checks plus 21 retained mock history checks pass together
+(`/tmp/sphyrna-r5-history-merged-tests.txt`). Typecheck and focused lint pass.
+Tests cover revision-bound append/UTF-8 trim, old-selection read limits, same-view
+retention during pending reads, empty-page insertions and epoch changes only on
+mock app restart. Retention/empty-page failures are preserved in
+`/tmp/sphyrna-r5-history-retain-empty-red.txt`. This is headless preparation only.
+The isolated docs check reports missing external sibling links/artifacts; the
+owning main checkout's documentation check passes. No native paging run exists.

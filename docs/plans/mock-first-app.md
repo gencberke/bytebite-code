@@ -520,6 +520,10 @@ this plan are replaced by links.
   closed with red/green evidence for canonical header identities and truthful
   skipped-answer receipts. Eighteen focused history checks include genuine v6
   migration/rollback. This is not a production cutover or complete paging proof.
+  Stage B1 has coordinator finding R5-J06-R3 open: validate existing-v8 recovery
+  candidates before mutation. Red evidence is retained; correction and independent
+  closure precede the compact-runtime stage B2. New page/text preparation also
+  requires review before integration.
   R4-INT1–INT5 closed with combined engine and affected native evidence on the board.
   Independent Sol xhigh `provider_state_closure` closed R5-J01-R1/R2 on the
   default-Codex slice; selected native provider/T1/T4/T7/C1 and mock checks pass.
@@ -558,6 +562,8 @@ The [focused comparison](../reference/journey-j06-recovery-findings.md#focused-a
 now selects existing normalized chunks as canonical Turn/Item storage at cutover,
 after exact reconstruction and atomic rollback proof. No replacement Markdown
 parser is selected. Stage B and the shared page/replay consumer are in progress.
+Before the broader runtime cutover, close R5-J06-R3 on the existing-v8 recovery
+path and independently review the storage/recovery and current page/text changes.
 
 R0 complete at `bc31d07`; R1 at `141b480`; J03/J05 at `2d280fe`; J02 at `f98129f`;
 J04 at `d4cfa61`; J06 at `283c5d0`; J01 at `5f63748`; J08 at `3c35c53`; J10 at
