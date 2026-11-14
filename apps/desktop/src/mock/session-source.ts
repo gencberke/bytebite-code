@@ -72,6 +72,7 @@ export function createMockSessionSource(world: MockWorld): SessionSource {
         async select(id) {
           if (closed) return
           selected = id
+          world.history?.select(id)
           const detail = id ? world.detail(id) : undefined
           state.reset(detail)
           observer.detail(detail)
@@ -79,6 +80,7 @@ export function createMockSessionSource(world: MockWorld): SessionSource {
         },
         close() {
           closed = true
+          world.history?.select(undefined)
           stop()
         }
       }

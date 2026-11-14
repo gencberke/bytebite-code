@@ -16,6 +16,7 @@ export class MockHistory implements HistorySource {
   private listeners = new Set<() => void>()
   private receipts = new Map<string, CommandReceipt>()
   private generations = new Map<string, number>()
+  private pageGeneration = 0
   private profile: Profile = 'ready'
   private closed = false
   private context: Context
@@ -71,6 +72,21 @@ export class MockHistory implements HistorySource {
   setProfile(profile: Profile) {
     if (!this.closed) this.profile = profile
   }
+  select(sessionId?: string) {
+    if (this.closed) return
+    this.pageGeneration++
+    for (const [id, state] of Object.entries(this.state.sessions)) {
+      if (state.loading) this.update(id, { loading: false })
+    }
+    if (!sessionId) return
+    this.initialize(sessionId)
+    const turns = [...(this.context.sessions.get(sessionId)?.turns ?? [])].sort((a, b) => a.position - b.position)
+    this.update(sessionId, {
+      firstVisiblePosition: turns[Math.max(0, turns.length - 3)]?.position ?? 0,
+      loading: false,
+      error: undefined
+    })
+  }
   loadOlder = (sessionId: string) => {
     if (this.closed) return
     this.initialize(sessionId)
@@ -84,11 +100,19 @@ export class MockHistory implements HistorySource {
     )
       return
     const boundary = current.firstVisiblePosition
+    const generation = this.pageGeneration
     this.update(sessionId, { loading: true, error: undefined })
     this.context.clock.schedule(500, () => {
       const state = this.state.sessions[sessionId]
       const latest = this.context.sessions.get(sessionId)
-      if (this.closed || !state?.loading || state.firstVisiblePosition !== boundary || !latest) return
+      if (
+        this.closed ||
+        generation !== this.pageGeneration ||
+        !state?.loading ||
+        state.firstVisiblePosition !== boundary ||
+        !latest
+      )
+        return
       if (this.profile === 'older-failure') {
         this.update(sessionId, { loading: false, error: 'Could not load older messages. Try again.' })
         return

@@ -440,7 +440,7 @@ Given by the owner on 2026-11-14.
 | Item                     | Value                                                                                                                                                                                                                 |
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Deadline                 | None. The run continues until R6 or until nothing independent remains unblocked.                                                                                                                                      |
-| Sessions                 | One coordinating session as completion owner, delegating in parallel to subagents; independent review subagents are permitted for design review and at the end of a work package.                                     |
+| Sessions                 | One coordinating session as completion owner, delegating in parallel to native subagents; independent review subagents are permitted for design review and at the end of a work package. Owner correction: do not use HB.                                     |
 | Target and first outcome | Target: M1, which unattended means R6. First outcome the owner wants to see: R2, the walkable mock.                                                                                                                   |
 | Research                 | Repository documents, pinned references and web research.                                                                                                                                                             |
 | Commits                  | Local commits at clean boundaries, with the `engine:`, `ui:` or `docs:` prefix. No push, tag or PR.                                                                                                                   |
@@ -550,8 +550,13 @@ verification. The [board](../journeys.md#r5-j01-automatic-provider-state) owns c
 failed attempts, build identities and visual gaps. Full J01 remains incomplete.
 Durable queue controls are committed at `b91292e` after native FIFO/recovery, mock,
 adjacent checks and independent review. The conditional blocking Codex question source/UI passes selected scripted-native
-and mock checks; R5-J05-R1 is independently closed. Commit the question slice,
-then advance paged history (J06). Broad question availability and installed-provider
+and mock checks; R5-J05-R1 is independently closed and the slice is committed at
+`c78501b`. Advance paged history (J06): reconcile the existing draft with schema v6,
+queue/question receipts and ordinary bounded rendering; engine work proceeds in an
+isolated checkout before the shared UI cutover. Mock latest-window reselection and
+stale-read fencing pass application/native checks and independent Sol review.
+Engine stage A and root text-range preparation remain isolated and unconnected.
+Broad question availability and installed-provider
 mode fidelity remain unadvertised/unverified; continue remaining depth in dependency order. Preserve existing continuation
 and history behavior. Instance
 management/account identity and complete provider failure classification remain

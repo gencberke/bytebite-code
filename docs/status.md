@@ -24,11 +24,14 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
   are fixed and independently closed. Complete J01 still needs instance
   management, account identity and Claude support.
 - Durable queue controls are committed at `b91292e`. The conditional Codex
-  question source/UI passes selected scripted-native answer, Stop, host-loss,
+  question source/UI is committed at `c78501b` after selected scripted-native answer, Stop, host-loss,
   preclosure, adjacent and mock checks; independent code/design review has no
   open finding. R5-J05-R1 is closed. General question availability and installed
   app-mode fidelity remain unverified; PC-14 keeps outcome-less delivery uncertain.
-  Commit this boundary, then advance paged history (J06).
+  J06 paging is next: reconcile the current schema/queue/question contract and
+  implement bounded engine reads in an isolated checkout before the shared UI cutover.
+  Mock selection/reset and stale-read fencing pass the history walkthrough;
+  independent native Sol review has no open finding. The board owns its evidence.
 - PC-01 keeps `0b2c1e7` as the working fixture baseline. Existing fixtures are
   unchanged; new composites and PC-02–PC-14 await owner review. Exact Revert
   stays breadth-only at C3. Specs remain draft; packaging is unauthorized.
@@ -37,11 +40,14 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
 
 | Owner | Exclusive writes | Current work |
 | --- | --- | --- |
-| Coordinating session | Root UI/mock, generated contracts, native harness/runs, docs, integrations and commits | Commit verified conditional question slice, then advance J06 paging. |
+| Coordinating session | Root UI/mock and `/tmp/sphyrna-r5-paging-ui` preparation, generated contracts, native harness/runs, docs, integrations and commits | J06 contract/rendering reconciliation and shared UI integration. |
+| Terra max paging engine delegate | Rust engine/contracts and host in `/tmp/sphyrna-r5-paging-engine` only | Stage A ready for independent review; stage B has not begun. No root cutover or generated TypeScript writes. |
 
 Question adapter/source delegates and independent review released ownership.
 The board owns exact checks, failures, build identities and visual limitations.
 No native acceptance run is active at this boundary.
+
+Owner direction: use native collaboration only; do not use HB.
 
 Native acceptance never overlaps. Coordinator inspects decisive evidence and
 assembled source before local commits. No push/tag/PR. Checkpoints: `1fd09b7`

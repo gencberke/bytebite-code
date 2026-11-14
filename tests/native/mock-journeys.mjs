@@ -755,6 +755,17 @@ async function runHistory({ service, binary, run }) {
       await capture(app, 'saved-session-read-only')
       await historyProfile('ready')
       await app.newSession()
+      await app.selectSession(saved)
+      assert.equal((await browser.$$('[data-turn-status]')).length, 3, 'reopening starts at the latest three Turns')
+      await top()
+      await browser.$('[data-slot="history-edge"]*=Loading older messages').waitForDisplayed()
+      await app.newSession()
+      await app.selectSession(saved)
+      await advance(browser, '500ms')
+      assert.equal((await browser.$$('[data-turn-status]')).length, 3, 'an old selection read cannot prepend')
+      assert.equal(await browser.$('[data-slot="history-edge"]*=Loading older messages').isExisting(), false)
+      await capture(app, 'reselected-latest-three')
+      await app.newSession()
       await advance(browser, '500ms')
       await app.send('Continue safely after a restart')
       const active = (await app.identity()).session
@@ -834,7 +845,7 @@ async function runHistory({ service, binary, run }) {
       assert.deepEqual(savedState(app), before)
       assert.deepEqual(await app.records(), [])
       app.result.assertions.push(
-        'Latest three Turns, top-edge loading/failure/retry and stable prepend anchor; readable unavailable-provider history; renderer reconnect versus app restart; interrupted Requests, paused queue, continuation retry/countdown/cancel, explicit Stop never restarts, storage/runtime failures; native store unchanged and zero provider traffic'
+        'Latest three Turns, top-edge loading/failure/retry and stable prepend anchor; reselect resets to latest and fences old reads; readable unavailable-provider history; renderer reconnect versus app restart; interrupted Requests, paused queue, continuation retry/countdown/cancel, explicit Stop never restarts, storage/runtime failures; native store unchanged and zero provider traffic'
       )
       for (const state of ['loading', 'retry']) {
         await browser.url(

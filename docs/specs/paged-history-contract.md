@@ -1,6 +1,8 @@
 # Paged history: engine–UI contract
 
-Status: draft, 2026-11-13; unimplemented. The owner clarified ordinary upward
+Status: draft; isolated implementation assigned under the
+[mock-first run](../plans/mock-first-app.md#run-assignment) on 2026-11-14.
+Production paging remains unimplemented. The owner clarified ordinary upward
 conversation loading after rejecting the first visual drafts (D-38). The latest
 three Turns open initially; the top edge loads one older Turn with a small
 indicator. This remains a proposed technical seam, not blanket approval of nested
@@ -58,6 +60,8 @@ write no command receipt or selection/read marker.
 | `read_session_history` | `sessionId`, `window` | `HistoryPage<TurnOverview>` |
 | `read_turn_items` | `sessionId`, `turnId`, `collection` (`all` or `notices`), `window` | `HistoryPage<HistoryItem>` |
 | `read_turn_requests` | `sessionId`, `turnId`, `window` | `HistoryPage<HistoryRequest>` |
+| `read_request_questions` | `sessionId`, `requestId`, `window` | `HistoryPage<HistoryQuestionAnswer>` |
+| `read_question_selections` | `sessionId`, `requestId`, `questionId`, `window` | `HistoryPage<HistoryQuestionSelection>` |
 | `read_item_changes` | `sessionId`, `itemId`, `window` | `HistoryPage<HistoryFileChange>` |
 | `read_history_text` | `sessionId`, `textRef`, `window` | `HistoryTextChunk` |
 
@@ -98,7 +102,7 @@ memory claim for arbitrary active-work/control payloads.
   `HistoryTextValue` fields. They are raw stored values; UI label formatting stays
   in the mapping. The actual continuation uses engine metadata, never previews.
 - `userMessage`: its `HistoryItem` header; `finalAssistantMessage`: its header or
-  null. The final reply is the last assistant Item of a terminal Turn under the
+  null. The final reply is the last completed assistant Item of a terminal Turn under the
   current rule; while working it is null. These are bounded headers, not bodies.
 - `itemCount`, `requestCount`, `noticeCount`, and `hasUnfinishedContent`. These are
   authoritative across the entire Turn and updated transactionally when needed.
@@ -123,6 +127,19 @@ title/subject/selected-option label as `HistoryTextValue`. It does not embed the
 original option array or create a new historical inspection surface. Historical
 options are never actionable. The engine preserves the complete original Request;
 the bounded historical projection is not a rewritten durable record.
+
+Reconciliation for the R5 question implementation (2026-11-14, still draft):
+`HistoryRequest` also carries `isQuestion`, `questionCount` and `hasAnswers`.
+The latter means the original answer array contains at least one entry; an
+expired or cancelled question without answers must not acquire invented skipped
+answers. `HistoryQuestionAnswer` has an opaque part id/position, optional header,
+prompt and optional free text as `HistoryTextValue`, plus `skipped` and
+`selectionCount`. Selected labels are separately paged `HistoryQuestionSelection`
+entries with an opaque part id/position and `label: HistoryTextValue`. Both nested
+collections obey descriptor page limits and bind cursors to their exact parent.
+This preserves the existing receipt's answer lines without putting an arbitrary
+question/options/answer array inside one history row. Full pending questions stay
+in control state; original durable Requests and their exact answers are retained.
 
 `HistoryFileChange` contains an Item-owned part id/position stable within its
 file-list revision, path and change
@@ -157,7 +174,7 @@ tests (not user settings):
 | Read/projection | Maximum |
 | --- | --- |
 | Turn page | Latest/around: at most 3 overviews; before/after: at most 1 overview; 256 KiB UTF-8 encoded response |
-| Item, Request or file descriptor page | 100 entries, 256 KiB UTF-8 encoded response |
+| Item, Request, file, question-answer or selected-label descriptor page | 100 entries, 256 KiB UTF-8 encoded response |
 | Text preview | 512 UTF-8 bytes per value |
 | Text chunk | 64 KiB source UTF-8 bytes; encoded response at most 512 KiB including JSON escaping |
 | Single content fragment on the UI wire | 64 KiB source UTF-8 bytes; larger incoming provider fragments are split in order |

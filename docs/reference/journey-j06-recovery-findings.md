@@ -128,3 +128,30 @@ that document differ, the concrete implementation is recorded separately.
   approval, unconfirmed operation and partial text boundaries, retry older-page
   failure without a reading jump, and verify one countdown/cancellation across
   navigation. These are unrun scenarios, not new product acceptance claims.
+
+## Integration reconciliation — 2026-11-14
+
+- **Read:** At `c78501b`, `HistoryStore::load` in
+  `crates/sphyrna-engine/src/history_store.rs` reads full Turn/Item/Request payloads
+  and all command receipts. `Engine::detail` clones the resident full Session.
+  Current schema is v6, including settings and provider-instance runtime ownership;
+  the older paging brief's v4 migration target is stale.
+- **Read:** `queue.rs`, `question.rs` and `session_state.rs` add durable queue and
+  answer state absent from the original paging draft. Current controls and pending
+  Requests must remain independent of historical cache coverage. Historical
+  question receipts need bounded answer/selected-label descriptors, preserving
+  exact accepted answers and uncertain delivery from J05.
+- **Read:** `SessionTurnWork` chooses the last completed assistant Item as the
+  answer only after the Turn is terminal. Runtime cleanup occupancy outlasts
+  terminal Turn status. Neither fact can be inferred from a partial page.
+- **Read:** Existing `ChatMarkdown` uses `react-markdown` with GFM over one full
+  string. Installed micromark 4.0.3 `stream.js` feeds chunks but emits compiled
+  output at end; `lib/create-tokenizer.js` retains chunks/events. Merely feeding
+  it bounded transport chunks does not establish bounded historical rendering.
+  The large-body presentation seam remains unresolved; no parser replacement,
+  body navigator or semantic index is adopted by this observation.
+- **Observed:** The selected mock history run and a red/green application check
+  on the [journey board](../journeys.md#r5-j06-paging-integration-in-progress)
+  reproduce and fix stale older reads across selection. Recovery countdown
+  ownership remains separate from page generations. These are mock checks,
+  not measurements of the planned real history store.

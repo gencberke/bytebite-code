@@ -92,3 +92,19 @@ The [mock/real comparison](mock-first-calibration.md#j05-real-question-compariso
 records inspected required/submitting/draft/narrow and cancelled/expired/uncertain
 states, capability differences and missing exact/physical-motion evidence.
 Fixtures remain unchanged; PC-01/PC-14 and owner acceptance are pending.
+
+## J06 mock selection depth — 2026-11-14
+
+The mock now opens the latest three Turns after reselecting a Session and ignores
+older reads from a prior selection. Existing composites and fixtures are unchanged.
+The [board](../journeys.md#r5-j06-paging-integration-in-progress) records the red/green
+check, native history pass, binary identity and cleanup. Root and an independent
+native Sol xhigh reviewer opened fresh
+[latest light](../../artifacts/native/2026-11-14T09-38-07.789Z/mock/history/latest-three-light.png),
+[reselected light](../../artifacts/native/2026-11-14T09-38-07.789Z/mock/history/reselected-latest-three-light.png),
+[loading dark](../../artifacts/native/2026-11-14T09-38-07.789Z/mock/history/older-loading-dark.png)
+and [unchanged fixture dark](../../artifacts/native/2026-11-14T09-38-07.789Z/mock/history/fixture-loading-dark.png).
+The reviewer additionally inspected corresponding opposite-theme and prepended
+captures: no unlisted visible difference. These full-width reduced-motion captures
+do not establish new narrow/full-motion or physical-input evidence. Real paging,
+fixture approval and owner acceptance remain open.

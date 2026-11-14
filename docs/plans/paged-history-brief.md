@@ -9,9 +9,42 @@ dispatch. The old body-navigation/copy/render-index expansion is withdrawn.
 Documentation correction owner: Codex; ownership is released after the focused
 document/preview checks. Application implementation remains unassigned.
 
+## Current mock-first assignment — 2026-11-14
+
+The [active M1 run](mock-first-app.md#run-assignment) now authorizes provisional
+implementation. The older document-only assignment and its approval language
+below are historical; the run does not make the drafts or fixtures accepted.
+Completion owner: coordinating Codex session. Root owns UI, generated TypeScript,
+shared documents, native acceptance and local commits. The Terra max engine
+delegate writes Rust engine/contracts and the host only in the isolated
+`/tmp/sphyrna-r5-paging-engine` checkout based on `c78501b`; it does not generate
+TypeScript or change root production. Cutover still requires the combined consumer.
+
+Current reconciliation preserves all bounded-read/cache and recovery obligations:
+
+- The genuine current schema is **v6**, including settings and provider-instance
+  runtime ownership; migration must preserve these and all older supported stores.
+- Automatic launch checks now belong to J01/D-39. PH1 prohibits extra provider
+  traffic from selecting/reading history, without removing those launch checks.
+- Queue recovery pauses accepted queued work after restart even for a settled
+  Session. Historical question receipts retain submitted answers and uncertainty
+  through bounded descriptors; full actionable questions stay in control state.
+- The final reply is the last **completed** assistant Item of a terminal Turn.
+  Runtime occupancy includes the finishing cleanup interval.
+- Large-body rendering remains an integration task: ordinary Markdown/diff
+  presentation and copy semantics must survive bounded reads. No rejected body
+  navigator, clipboard redesign, truncation or unbounded compatibility fallback
+  is adopted.
+
+Engine stage A supplies bounded Rust contracts, normalized storage/migration,
+indexed reads and receipts with real-store tests. Stage B replaces eager resident
+history/recovery and connects current overlays/events/host reads. These stages
+remain isolated until the UI consumer and combined acceptance are ready. No
+paging pass or performance claim exists at this boundary.
+
 ## Implementation review
 
-- **State:** not reviewed — implementation has not started.
+- **State:** review required — isolated implementation assigned under the M1 run; no combined cutover yet.
 - **Last review:** none; no implemented revision has been reviewed.
 - **Open findings:** not assessed for implementation.
 

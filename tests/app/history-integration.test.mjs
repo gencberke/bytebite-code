@@ -44,6 +44,34 @@ async function start(controller) {
   return controller.read().selected
 }
 
+test('reselecting history opens the latest three Turns and ignores an older selection read', async () => {
+  const f = await fixture()
+  try {
+    const saved = f.controller.read().snapshot.sessions[0].id
+    await f.controller.select(saved)
+    const latestBoundary = f.controller.read().history.sessions[saved].firstVisiblePosition
+    f.world.history.loadOlder(saved)
+    f.world.clock.advance(200)
+    await f.controller.openDraft()
+    await f.controller.select(saved)
+    const reopened = f.controller.read().history.sessions[saved]
+    assert.equal(reopened.firstVisiblePosition, latestBoundary)
+    assert.equal(reopened.loading, false)
+    f.world.history.loadOlder(saved)
+    f.world.clock.advance(300)
+    assert.equal(f.controller.read().history.sessions[saved].loading, true)
+    assert.equal(f.controller.read().history.sessions[saved].firstVisiblePosition, latestBoundary)
+    f.world.clock.advance(200)
+    assert.equal(f.controller.read().history.sessions[saved].loading, false)
+    assert.ok(f.controller.read().history.sessions[saved].firstVisiblePosition < latestBoundary)
+    await f.controller.openDraft()
+    await f.controller.select(saved)
+    assert.equal(f.controller.read().history.sessions[saved].firstVisiblePosition, latestBoundary)
+  } finally {
+    f.close()
+  }
+})
+
 test('recreating the renderer preserves the active world and history without another Turn', async () => {
   const f = await fixture()
   try {

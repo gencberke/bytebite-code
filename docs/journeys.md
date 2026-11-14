@@ -4,7 +4,7 @@ Updated: 2026-11-14. Completion owner: coordinating Codex session. The
 [active plan](plans/mock-first-app.md) owns scope/assignment; the
 [journey workflow](workflows/journey.md) owns method and evidence classes.
 
-Current boundary: **R4 complete at `bc81003`; R5 default-Codex slice committed at `e02c173`; durable queue committed at `b91292e`; J05 conditional subset verified and independently reviewed**.
+Current boundary: **R4 complete at `bc81003`; R5 default-Codex slice committed at `e02c173`; durable queue committed at `b91292e`; J05 conditional subset committed at `c78501b` after verification and independent review**.
 The walkable mock is ready for owner review; work continues toward R6. R7 requires owner
 acceptance and packaging authority. A stage below is filled only from observed
 evidence; historical real deliveries do not establish today's assembled pass.
@@ -888,3 +888,39 @@ remaining provider question shapes/gates; a conditional scripted pass does not
 close those obligations. C3 still limits J09 to breadth. The coordinator alone
 writes generated contracts, runs native acceptance and commits the assembled
 tree. Specs remain draft and owner acceptance is pending.
+
+## R5 J06 paging integration in progress
+
+Baseline `c78501b` preserves the verified question slice. Current production still
+uses full Session history; no paging acceptance is claimed. The coordinating
+session owns the UI, generated TypeScript and native runs. A Terra max delegate
+owns Rust engine/contracts and host changes only in
+`/tmp/sphyrna-r5-paging-engine`, with no production cutover until integration.
+
+The current code trace confirms schema v6, full-history startup and receipt
+hydration, and full Session array dependencies in recovery/control paths. The
+draft must include queue recovery and historical question answers, preserve the
+last **completed** assistant reply as the final answer, and keep runtime cleanup
+occupancy separate from terminal Turn status. Automatic J01 launch checks remain;
+history reads must cause no additional provider traffic. Large Markdown/diff
+rendering must remain ordinary scrolling with bounded content, without the
+rejected body-part controls or silently clipped content. The
+[paging brief](plans/paged-history-brief.md) owns the technical handoff.
+
+J06 mock depth now resets the visible range to the latest three Turns on selection
+and fences an older read from a prior selection, without resetting recovery
+countdowns. The regression failed on the preceding source (`loading` remained
+true), then passed after the fix; a second timing assertion protects a new read
+at the same boundary. [Red](../artifacts/native/2026-11-14T09-38-07.789Z/selection-before-fix.txt)
+and [green](../artifacts/native/2026-11-14T09-38-07.789Z/selection-after-fix.txt)
+are retained. All 170 app tests, native build/typecheck, touched lint/format and
+[the native mock history journey](../artifacts/native/2026-11-14T09-38-07.789Z/mock/results.json)
+pass on binary SHA-256
+`2e27a416fff5644dab50300b8c4c7f987a9b481f600b14aefe6d2b8a657be85b`.
+The mock run left the isolated native store unchanged, caused zero provider
+traffic and verified process/staging cleanup. Root viewed the new reselected
+light capture and loading dark capture against the unchanged loading fixture;
+no new composite/style difference was observed. Independent native Sol xhigh review found no concrete code or unlisted visual
+difference after inspecting the red/green evidence and both-theme latest,
+reselected, loading/prepended and fixture captures. This is mock depth evidence,
+not real paging or owner acceptance.
