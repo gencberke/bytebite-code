@@ -957,9 +957,35 @@ runtime tokens. Tests never execute those tokens. Independent review checked the
 export/backup hashes, integrity and migration assertions.
 
 Root's separate `/tmp/sphyrna-r5-paging-ui` checkout has an unconnected text-range
-consumer using generated Rust types. Five focused checks cover late revisions,
+consumer using generated Rust types. Six focused checks cover late revisions,
 selection/eviction, Unicode overlap, bounded retention across more than 16 MiB,
-coalescing/concurrency and retry. Native Sol xhigh inspected the raw text cache
+coalescing/concurrency, retry and shared admission/read limits between consumers.
+Native Sol xhigh inspected the initial raw text cache
 source/tests with no concrete finding; root ran the checks. These are preparation
-only: combined page/text
-budgets, live app integration and ordinary huge Markdown/diff rendering remain open.
+only: actual page/text integration, live app behavior and ordinary huge
+Markdown/diff rendering remain open.
+
+### Owner-requested pause
+
+2026-11-14: the owner requested a healthy pause. R0–R4 are complete, R5 remains
+incomplete, and no background implementation or native acceptance continues.
+The main app remains on its existing schema/read path with the verified mock.
+
+- Engine checkout `/tmp/sphyrna-r5-paging-engine` is clean at `d7caedb`, retained
+  by `codex/r5-paging-storage`. Stage B has no code edits. The proposed internal
+  `EntityUpdate` / wire `EngineUpdate` split remains a proposal, not a finalized API.
+- UI preparation `/tmp/sphyrna-r5-paging-ui` is clean at `6774f08`, retained by
+  `codex/r5-paging-text`, based on `d7caedb` so its generated and Rust contracts
+  match. Six text-state tests, desktop typecheck, focused lint/format and whitespace
+  pass. The final shared budget/read-pool addition needs independent review before
+  integration; the earlier raw text review does not cover that addition.
+  `/tmp/sphyrna-r5-text-state-pause-tests.txt` retains the focused result. Temporary
+  dependency symlinks were removed after checks; no dependencies were installed.
+- On resume, inspect both checkpoints before writing. Begin stage B with
+  summary-only startup/indexed recovery and receipt lookup, without decoding a
+  full latest Turn just to obtain control metadata. Then connect active overlays,
+  bounded wire events and host reads under a consistent sequence fence. Root
+  owns generated TypeScript and the shared UI consumer; huge ordinary Markdown/
+  diff rendering and clipboard fidelity remain unresolved integration work.
+- No schema cutover, full paging pass, owner acceptance or fixture approval is
+  claimed. HB is prohibited. The previous run limits and J09/C3 gate still apply.

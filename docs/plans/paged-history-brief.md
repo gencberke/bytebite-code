@@ -20,6 +20,11 @@ delegate writes Rust engine/contracts and the host only in the isolated
 `/tmp/sphyrna-r5-paging-engine` checkout based on `c78501b`; it does not generate
 TypeScript or change root production. Cutover still requires the combined consumer.
 
+Execution paused at the owner's request on 2026-11-14. Stage A is clean at
+`d7caedb`; root's text preparation is clean at `6774f08` on that base. Stage B has
+no code changes. The [pause handoff](../journeys.md#owner-requested-pause) records
+the next implementation step, remaining review and integration limits.
+
 Current reconciliation preserves all bounded-read/cache and recovery obligations:
 
 - The genuine current schema is **v6**, including settings and provider-instance

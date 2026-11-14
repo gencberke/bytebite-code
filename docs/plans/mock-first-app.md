@@ -6,6 +6,10 @@ plan on 2026-11-14 as an unattended run with no deadline; the
 [run assignment](#run-assignment) states its authority and limits. Exact Revert
 keeps its cost/feasibility gate.
 
+Run execution is **paused at the owner's request on 2026-11-14**. The plan stays
+active; resume work only after owner direction. The [pause record](../journeys.md#owner-requested-pause)
+identifies clean isolated checkpoints and the remaining integration work.
+
 This plan does two jobs: it moves Sphyrna to mock-first development, and it
 carries M1 to delivery inside that structure. Parts 1 and 2 are the lasting
 method and technical structure; the method moves in Phase 0 and the technical
@@ -542,6 +546,11 @@ this plan are replaced by links.
   the board-link correction was applied.
 
 ## Next step
+
+**Paused by the owner.** On resume, start from the clean main tree and isolated
+checkpoints `d7caedb` (engine stage A) and `6774f08` (UI text preparation). No stage B
+code is in progress. Preserve the [pause handoff](../journeys.md#owner-requested-pause)
+and complete the final shared-budget review before integrating the UI preparation.
 
 R0 complete at `bc31d07`; R1 at `141b480`; J03/J05 at `2d280fe`; J02 at `f98129f`;
 J04 at `d4cfa61`; J06 at `283c5d0`; J01 at `5f63748`; J08 at `3c35c53`; J10 at

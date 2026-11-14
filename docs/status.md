@@ -5,9 +5,10 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
 
 ## Now
 
-- Active [mock-first M1 run](plans/mock-first-app.md), completion owner:
+- **Run paused at the owner's request, 2026-11-14.** The
+  [mock-first M1 plan](plans/mock-first-app.md) remains active; completion owner:
   coordinating Codex session. **R4 complete at `bc81003`: engine foundations integrated and verified.**
-  R2 is recorded at `1d5fbc7`, R3 at `bbdee78`. Continue through R5–R6.
+  R2 is recorded at `1d5fbc7`, R3 at `bbdee78`. Resume R5–R6 only on owner direction.
 - `pnpm dev:mock` opens the shared-screen mock at
   `http://127.0.0.1:5177/mock.html` (responding). It uses an isolated in-memory
   world; no real provider, app store or workspace.
@@ -35,21 +36,26 @@ Updated: 2026-11-14. Current handoff only; [open work](backlog.md),
   engine stage A is checkpointed separately at `d7caedb`; R5-J06-R1/R2 are independently
   closed and 18 focused history checks pass, including genuine native v6 migration
   and rollback. Production remains v6 until the runtime and shared UI cutover.
+  Isolated text-cache preparation is checkpointed at `6774f08`; six focused tests,
+  typecheck, lint and formatting pass. Neither isolated checkpoint is integrated.
   The board owns the evidence and remaining gaps.
 - PC-01 keeps `0b2c1e7` as the working fixture baseline. Existing fixtures are
   unchanged; new composites and PC-02–PC-14 await owner review. Exact Revert
   stays breadth-only at C3. Specs remain draft; packaging is unauthorized.
 
-## Active ownership
+## Ownership on resume
 
 | Owner | Exclusive writes | Current work |
 | --- | --- | --- |
-| Coordinating session | Root UI/mock and `/tmp/sphyrna-r5-paging-ui` preparation, generated contracts, native harness/runs, docs, integrations and commits | J06 contract/rendering reconciliation and shared UI integration. |
-| Terra max paging engine delegate | Rust engine/contracts and host in `/tmp/sphyrna-r5-paging-engine` only | Stage A reviewed/checkpointed; next is stage B bounded runtime/control/events/host. No root cutover or generated TypeScript writes. |
+| Coordinating session | Root UI/mock and `/tmp/sphyrna-r5-paging-ui` preparation, generated contracts, native harness/runs, docs, integrations and commits | Paused. Resume J06 contract/rendering reconciliation and shared UI integration. |
+| Terra max paging engine delegate | Rust engine/contracts and host in `/tmp/sphyrna-r5-paging-engine` only | Released at clean `d7caedb`; stage B has no code changes. Redispatch explicitly after resume. |
 
 Question adapter/source delegates and independent review released ownership.
 The board owns exact checks, failures, build identities and visual limitations.
-No native acceptance run is active at this boundary.
+No native acceptance or worker run is active at this boundary. Both isolated
+trees are clean; named refs `codex/r5-paging-storage` and `codex/r5-paging-text`
+retain their checkpoints. The [pause record](journeys.md#owner-requested-pause)
+owns the exact next actions and review limits.
 
 Owner direction: use native collaboration only; do not use HB.
 
