@@ -65,9 +65,18 @@ expand the implementation scope above.
   needed, disabled while the master is off. Provider rows show each instance's
   mark, command, readiness/version or missing/sign-in hint, and Check again.
 - Transparency has Low 20%, Medium 40%, High 60% presets for how much shows through
-  the sidebar; the conversation remains more opaque. Exact native contrast still
-  needs verification. Neutral/Warm/Cool are the agreed token themes, not permission
-  to introduce arbitrary palette values.
+  the sidebar; the conversation remains more opaque. A Material choice picks what the
+  window shows behind translucent surfaces: Frosted (the system's sidebar material, the
+  default) or Liquid Glass, which shows more of the desktop and reads lighter in dark
+  mode (GEN-47). The window has no native title bar: the traffic lights sit on the
+  sidebar header's line, in the inset the shell reserves, and the headers drag the
+  window. Over a busy desktop, secondary text on a translucent
+  surface moves toward the foreground so it keeps 4.5:1 at High. Neutral/Warm/Cool are
+  the agreed token themes, not permission to introduce arbitrary palette values:
+  Warm and Cool keep Neutral's lightness steps and add one quiet tint per mode.
+  Appearance (System/Light/Dark, color theme, both switches, the amount and the
+  material) is saved
+  and applied by the real app; Motion is shown only in fixtures until it is scheduled.
 - New worktree opens a searchable base-branch submenu, current branch first and
   marked current; the main row picks current, another selection closes the menu.
   Its trigger says New worktree from the selected branch.

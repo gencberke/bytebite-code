@@ -40,6 +40,15 @@ or enforce that restriction on arbitrary values.
   cannot be opened, including malformed saved settings, reports an error rather
   than returning an apparently empty settings collection.
 
+## Defined keys
+
+- `appearance` ([GEN-47](https://linear.app/gencberke/issue/GEN-47)): the typed
+  `AppearancePreferences` value in `sphyrna-contracts` (mode, color theme, sidebar and
+  conversation transparency, amount, window material). A missing key or a field that does
+  not decode uses its default (System, Neutral, both off, Medium, Frosted), so a value from another version never
+  blocks startup. The UI saves it with `saveSetting`; the host reads it at startup and on
+  every change to set the window's light/dark and the native material. No secrets.
+
 ## Integration and open choices
 
 The generic key/value seam is provisional. Each setting's owning journey must

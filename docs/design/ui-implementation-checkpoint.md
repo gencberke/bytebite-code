@@ -49,7 +49,7 @@ First parity pass, 2026-11-13, dirty tree on HEAD `eb28811`. Evidence: [`artifac
 | Approval receipt | Receipt keeps the subject and answer (UI-4). It can say delivery is uncertain. | UI-4 asserted in the live flow. Not checked after a relaunch. | `approval-receipt` matches. The settle time is absent ([engine needs](engine-needs.md)). | Not accepted. |
 | Storage, runtime-recovery and action errors | `state-notices.tsx` composites. | Not reached natively. | Fixture only (pending `stateNotices`). | Not accepted. |
 | Resync while streaming (UI-1) | Buffered events survive the detail reread. | Not verified. It needs a host hook to force `resyncRequired` ([engine needs](engine-needs.md)). | Not applicable. | Not accepted. |
-| Window chrome, titlebar More menu | More menu = Session items + Quit. | Quit was not exercised. | `window-settled`, `window-new-session`. PAR-1: the reserved inset may sit under a native title bar (host-owned). The More menu was not captured. | Not accepted. |
+| Window chrome, titlebar More menu | More menu = Session items + Quit. | Quit was not exercised. | `window-settled`, `window-new-session`. PAR-1: resolved by GEN-47 (overlay title bar; the traffic lights sit in the reserved inset). The More menu was not captured. | Not accepted. |
 | Narrow window (760 px) | Unchanged. | Captured. | `narrow` is paired with `settledSession` only; there is no approved narrow fixture. | Not accepted. |
 | Center header / folder identity | No change. The title-less header stays. | Not applicable. | PAR-2 open design question. | No new placement approved. |
 
@@ -331,3 +331,34 @@ Owner acceptance, 2026-11-15: the owner accepted the delivered GEN-11/GEN-12
 behavior and scoped appearance after the fixes and requested closure. This
 includes the corrected Retry placement with the listed evidence limits; it
 does not approve unrelated fixtures or establish GEN-30's shared baseline.
+
+## GEN-47 color themes and window transparency — 2026-11-15
+
+The real app's Settings has an Appearance page (System/Light/Dark, Neutral/Warm/Cool,
+translucent sidebar and conversation, Low/Medium/High). Choices save to the engine's
+settings store, apply at once and survive restart; the native window shows the system
+sidebar material behind translucent surfaces. Warm and Cool were rebuilt on Neutral's
+lightness steps with one quiet tint each, so contrast matches Neutral: text 4.5:1 or
+more and marks and the focus ring 3:1 or more on every opaque surface in all six
+theme/mode pairs (measured from the computed tokens). Light `agent-working` moved from
+1.75:1 to 3.2:1. Over the owner's busy desktop at High, sampled translucent surfaces
+were `#ebebeb`/`#f2f4f5` (light) and `#393c3c`/`#25282b` (dark); secondary text on
+translucent surfaces is strengthened so it keeps about 5.4:1 there; the chat's faint
+text is derived from it again on translucent surfaces.
+
+Evidence is local and ignored: fixture before/after per theme under
+`artifacts/gen-47/before` and `artifacts/gen-47/after` (`node scripts/ui-capture.mjs
+--palettes neutral,warm,cool`), whole-window captures over the owner's desktop under
+`artifacts/gen-47/real-after` (isolated acceptance build, fake provider, 840×760 window:
+each theme and mode at High, Low and Medium, sidebar-only, and the Appearance page in
+dark and light, the light one switched live through its controls), and the material
+comparison under `artifacts/gen-47/real-material`. Liquid Glass worked on macOS 27.2,
+including resize and restart, but read lighter in dark mode (`#595d5e` sidebar at High)
+and lost secondary-text contrast, so Frosted (the sidebar material) is the default.
+The owner then asked for both (2026-11-15): Settings has a Material choice, Frosted or
+Liquid Glass, applied live and kept after restart (`artifacts/gen-47/real-overlay`). The window also lost its native title bar (overlay style,
+hidden title, traffic lights at 14,20 so they center on the 36px header line), so the
+material reaches the top edge; double-click on a header zooms the window. Not verified:
+owner acceptance, dragging the window by a header (synthetic mouse input did not move
+it, so the owner needs to try it by hand), the composer, approval and diff surfaces in the real window under every
+theme, and Motion, which stays fixture-only.

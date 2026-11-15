@@ -27,7 +27,7 @@ work is tracked. Research dossiers are linked from the journey names.
 | [Attachments and editor links](reference/journey-j07-attachments-findings.md) | Not connected | [GEN-23](https://linear.app/gencberke/issue/GEN-23), [GEN-24](https://linear.app/gencberke/issue/GEN-24) |
 | [Git and changes](reference/journey-j08-changes-findings.md) | Read-only panel of current uncommitted changes | Owner acceptance: [GEN-12](https://linear.app/gencberke/issue/GEN-12). Per-Turn diffs and Git actions are later |
 | [Exact Revert](reference/journey-j09-revert-findings.md) | Deferred beyond M1 (D-41) | [GEN-42](https://linear.app/gencberke/issue/GEN-42) |
-| [Settings and shell](reference/journey-j10-settings-findings.md) | Shell and provider page | [GEN-25](https://linear.app/gencberke/issue/GEN-25), [GEN-26](https://linear.app/gencberke/issue/GEN-26), [GEN-27](https://linear.app/gencberke/issue/GEN-27) |
+| [Settings and shell](reference/journey-j10-settings-findings.md) | Shell, provider page; Appearance (light/dark, Neutral/Warm/Cool, sidebar and conversation transparency) saved and applied, owner acceptance pending ([GEN-47](https://linear.app/gencberke/issue/GEN-47), [checkpoint](design/ui-implementation-checkpoint.md#gen-47-color-themes-and-window-transparency--2026-11-15)) | [GEN-25](https://linear.app/gencberke/issue/GEN-25), [GEN-26](https://linear.app/gencberke/issue/GEN-26), [GEN-27](https://linear.app/gencberke/issue/GEN-27) |
 
 Every in-scope journey still needs the owner's acceptance where its issue says
 so. The [roadmap](roadmap.md) gives scope and dependencies.
