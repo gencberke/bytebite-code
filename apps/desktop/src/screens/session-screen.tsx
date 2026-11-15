@@ -67,6 +67,7 @@ import { modelLabeller, orderedProjects, orderedSessions, projectView, recentFol
 import { providerSetup } from './setup-mapping'
 import { conversationArtifacts } from './conversation-mapping'
 import { SettingsScreen } from './settings-screen'
+import { useAppearance } from './use-appearance'
 import type { SettingsPageId } from '@/components/settings/settings-view'
 import { TimelineDetailContext, defaultTimelineDetail } from '@/components/session-timeline/timeline-detail'
 import { providerChoice, providerMark } from './provider-mapping'
@@ -77,6 +78,7 @@ const codexInstance = { id: 'default', provider: { name: 'Codex', mark: 'codex' 
 
 export function SessionScreen({ controller }: { controller: SessionController }) {
   const state = useSyncExternalStore(controller.subscribe, controller.read)
+  const appearance = useAppearance(controller.source.appearance)?.draft
   const { snapshot, selected, draftProjectId, workspaceDraft, error } = state
   const {
     select,
@@ -391,6 +393,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
       <OpenFileContext.Provider value={attachmentSource ? controller.openEditor : undefined}>
         <AppShell
           className="h-dvh"
+          translucentSidebar={appearance?.translucentSidebar}
+          translucentConversation={appearance?.translucentConversation}
+          transparency={appearance?.transparency}
           sidebarCollapsed={collapsed}
           onSidebarCollapsedChange={setCollapsed}
           sidebar={

@@ -76,6 +76,7 @@ export function AppShell({
         {sidebarCollapsed ? null : (
           <aside
             aria-label="Sessions"
+            data-translucent={translucentSidebar || undefined}
             style={{ width: sidebarWidth }}
             className={cn('relative flex shrink-0 flex-col border-r border-sidebar-border text-sidebar-foreground', translucentSidebar ? 'bg-sidebar/(--translucent-sidebar)' : 'bg-sidebar')}
           >
@@ -88,7 +89,7 @@ export function AppShell({
           </aside>
         )}
 
-        <div className={cn('flex min-w-0 flex-1 flex-col', translucentConversation ? 'bg-chat-pane/(--translucent-conversation)' : 'bg-chat-pane')}>
+        <div data-translucent={translucentConversation || undefined} className={cn('flex min-w-0 flex-1 flex-col', translucentConversation ? 'bg-chat-pane/(--translucent-conversation)' : 'bg-chat-pane')}>
           <header data-tauri-drag-region className="flex h-bar shrink-0 items-center gap-1 px-1.5">
             {sidebarCollapsed ? (
               <>

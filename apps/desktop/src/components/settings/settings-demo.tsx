@@ -25,7 +25,8 @@ export function SettingsDemo({ pageId: initialPage = 'general', checking = false
     motion: 'system',
     translucentSidebar: false,
     translucentConversation: false,
-    transparency: 'medium'
+    transparency: 'medium',
+    material: 'frosted'
   })
   const [detail, setDetail] = useState<TimelineDetail>(defaultTimelineDetail)
   const [notifications, setNotifications] = useState<NotificationSettingsValue>({ enabled: true, workCompletes: true, inputNeeded: true })

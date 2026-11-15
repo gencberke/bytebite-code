@@ -76,18 +76,28 @@ const motionChoices: ChoiceView<MotionSetting>[] = [
   { value: 'reduced', label: 'Reduced' }
 ]
 
-/** Light and dark, and motion. Transparency and color themes come with their design (X20). */
+/** The color theme: Neutral, or a quiet Warm or Cool tint (main.css, D-46). */
 export type PaletteSetting = 'neutral' | 'warm' | 'cool'
 
 export type AppearanceSettingsValue = {
   theme: ThemeSetting
   palette: PaletteSetting
-  motion: MotionSetting
-  /** Answer 18: the native macOS material shows through; needs the Tauri shell (U2). */
+  /** Shown only where motion is wired (the fixtures); the real app does not offer it yet. */
+  motion?: MotionSetting
+  /** Answer 18: the window's native macOS material shows through (GEN-47). */
   translucentSidebar: boolean
   translucentConversation: boolean
   transparency: TransparencyLevel
+  material: WindowMaterialSetting
 }
+
+/** The native material behind translucent surfaces (GEN-47). */
+export type WindowMaterialSetting = 'frosted' | 'liquidGlass'
+
+const materialChoices: ChoiceView<WindowMaterialSetting>[] = [
+  { value: 'frosted', label: 'Frosted' },
+  { value: 'liquidGlass', label: 'Liquid Glass' }
+]
 
 const transparencyChoices: ChoiceView<TransparencyLevel>[] = [
   { value: 'low', label: 'Low 20%' },
@@ -112,9 +122,11 @@ export function AppearanceSettings({ value, onValueChange }: { value: Appearance
         <SettingsRow label="Color theme" description="Tints the neutral surfaces, in light and in dark.">
           <SettingsChoice label="Color theme" value={value.palette} choices={paletteChoices} onValueChange={(palette) => onValueChange({ ...value, palette })} />
         </SettingsRow>
-        <SettingsRow label="Motion" description="Reduced turns off animations such as the word fade while a reply streams.">
-          <SettingsChoice label="Motion" value={value.motion} choices={motionChoices} onValueChange={(motion) => onValueChange({ ...value, motion })} />
-        </SettingsRow>
+        {value.motion ? (
+          <SettingsRow label="Motion" description="Reduced turns off animations such as the word fade while a reply streams.">
+            <SettingsChoice label="Motion" value={value.motion} choices={motionChoices} onValueChange={(motion) => onValueChange({ ...value, motion })} />
+          </SettingsRow>
+        ) : null}
       </SettingsGroup>
       <SettingsGroup title="Transparency">
         <SettingsRow label="Translucent sidebar" description="The desktop shows through the sidebar, blurred.">
@@ -138,6 +150,19 @@ export function AppearanceSettings({ value, onValueChange }: { value: Appearance
             choices={transparencyChoices}
             disabled={!value.translucentSidebar && !value.translucentConversation}
             onValueChange={(transparency) => onValueChange({ ...value, transparency })}
+          />
+        </SettingsRow>
+        <SettingsRow
+          label="Material"
+          description="Frosted keeps text easiest to read. Liquid Glass shows more of the desktop and looks lighter in dark mode."
+          disabled={!value.translucentSidebar && !value.translucentConversation}
+        >
+          <SettingsChoice
+            label="Material"
+            value={value.material}
+            choices={materialChoices}
+            disabled={!value.translucentSidebar && !value.translucentConversation}
+            onValueChange={(material) => onValueChange({ ...value, material })}
           />
         </SettingsRow>
       </SettingsGroup>

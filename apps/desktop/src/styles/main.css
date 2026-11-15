@@ -244,7 +244,8 @@
     0 0 0 1px rgb(0 0 0 / 0.02), 0 2px 6px -1px rgb(0 0 0 / 0.06), 0 14px 36px -6px rgb(0 0 0 / 0.16);
   --ai-action-accent: var(--color-violet-500);
   --agent-question: var(--color-orange-600);
-  --agent-working: var(--color-yellow-500);
+  /* Darker than yellow-500 so the working spinner keeps 3:1 on light surfaces. */
+  --agent-working: color-mix(in oklch, var(--color-yellow-600) 60%, var(--color-yellow-700));
   --agent-question-text: var(--color-orange-700);
   /* Lifted sidebar: Orca's --worktree-sidebar* values (owner answer 1 in orca-screens.md). */
   --sidebar: #f5f5f5;
@@ -319,6 +320,7 @@
     0 0 0 1px rgb(0 0 0 / 0.4), 0 4px 10px -2px rgb(0 0 0 / 0.35), 0 12px 32px -12px rgb(0 0 0 / 0.45);
   --ai-action-accent: var(--color-violet-400);
   --agent-question: var(--color-orange-500);
+  --agent-working: var(--color-yellow-500);
   --agent-question-text: var(--color-orange-300);
   --sidebar: #2a2a2a;
   --sidebar-foreground: #f0f0f0;
@@ -421,88 +423,92 @@
   --translucent-sidebar: 40%;
   --translucent-conversation: 60%;
 }
+/*
+ * Over the window material a translucent surface reads lighter or darker than its token, so its
+ * secondary text moves toward the foreground to keep 4.5:1 over a busy desktop at High.
+ */
+[data-translucent],
+[data-translucent-sidebar] [data-slot='status-bar'] {
+  --muted-foreground: color-mix(in oklab, var(--foreground) 62%, var(--background));
+  /* The chat's faint text is resolved at the root, so it is derived again here. */
+  --chat-foreground-faint: color-mix(in srgb, var(--muted-foreground) var(--chat-faint-mix), var(--chat-canvas));
+}
+.dark [data-translucent],
+.dark [data-translucent-sidebar] [data-slot='status-bar'] {
+  --muted-foreground: color-mix(in oklab, var(--foreground) 76%, var(--background));
+  --chat-foreground-faint: color-mix(in srgb, var(--muted-foreground) var(--chat-faint-mix), var(--chat-canvas));
+}
+
+/* The window material shows only where a surface lets it through, so the page stays unpainted. */
+:root[data-window-material] body {
+  background-color: transparent;
+}
 
 /*
- * Color themes (orca-screens.md, answer 18): Neutral is the default above; Warm and Cool
- * tint the neutral surfaces with Tailwind's stone and slate scales. Set on the root element
- * with the light or dark class, so the derived chat and sidebar tokens below follow.
+ * Color themes (orca-screens.md, answer 18; D-46): Neutral is the default above. Warm and Cool
+ * keep Neutral's lightness steps and add one quiet tint, so contrast and hierarchy stay the
+ * same and only the temperature changes. A theme is a hue and two chroma amounts per mode:
+ * one for surfaces, one for text. Set on the root element with the light or dark class, so
+ * the derived washes, focus ring, chat and sidebar tokens follow.
  */
-:root[data-palette='warm']:not(.dark) {
-  --background: var(--color-stone-50);
-  --editor-surface: var(--color-stone-50);
-  --foreground: var(--color-stone-950);
-  --card: var(--color-stone-50);
-  --card-foreground: var(--color-stone-950);
-  --popover: var(--color-stone-50);
-  --popover-foreground: var(--color-stone-950);
-  --secondary: var(--color-stone-100);
-  --secondary-foreground: var(--color-stone-950);
-  --muted: var(--color-stone-100);
-  --muted-foreground: var(--color-stone-500);
-  --border: var(--color-stone-200);
-  --input: var(--color-stone-200);
-  --sidebar: var(--color-stone-100);
-  --sidebar-foreground: var(--color-stone-950);
-  --sidebar-accent: var(--color-stone-200);
-  --sidebar-accent-foreground: var(--color-stone-950);
-  --sidebar-border: var(--color-stone-200);
+:root[data-palette]:not(.dark) {
+  --background: oklch(99% var(--tint-surface) var(--tint-hue));
+  --editor-surface: var(--background);
+  --foreground: oklch(14.5% var(--tint-text) var(--tint-hue));
+  --card: var(--background);
+  --card-foreground: var(--foreground);
+  --popover: var(--background);
+  --popover-foreground: var(--foreground);
+  --secondary: oklch(96.5% var(--tint-surface) var(--tint-hue));
+  --secondary-foreground: var(--foreground);
+  --muted: var(--secondary);
+  --muted-foreground: oklch(50% var(--tint-text) var(--tint-hue));
+  --border: oklch(91.5% var(--tint-surface) var(--tint-hue));
+  --input: var(--border);
+  --sidebar: oklch(96.5% var(--tint-surface) var(--tint-hue));
+  --sidebar-foreground: var(--foreground);
+  --sidebar-accent: oklch(93% var(--tint-surface) var(--tint-hue));
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
 }
 
+:root.dark[data-palette] {
+  --background: oklch(14.5% var(--tint-surface) var(--tint-hue));
+  --editor-surface: oklch(23.5% var(--tint-surface) var(--tint-hue));
+  --foreground: oklch(95.5% var(--tint-text) var(--tint-hue));
+  --card: oklch(20.5% var(--tint-surface) var(--tint-hue));
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --secondary: oklch(26.9% var(--tint-surface) var(--tint-hue));
+  --secondary-foreground: var(--foreground);
+  --muted: var(--secondary);
+  --muted-foreground: oklch(74.4% var(--tint-text) var(--tint-hue));
+  --sidebar: oklch(28.5% var(--tint-surface) var(--tint-hue));
+  --sidebar-foreground: var(--foreground);
+  --sidebar-accent: oklch(32.9% var(--tint-surface) var(--tint-hue));
+  --sidebar-accent-foreground: var(--foreground);
+}
+
+:root[data-palette='warm'] {
+  --tint-hue: 70;
+  --tint-surface: 0.008;
+  --tint-text: 0.012;
+}
 :root.dark[data-palette='warm'] {
-  --background: var(--color-stone-950);
-  --editor-surface: var(--color-stone-900);
-  --foreground: var(--color-stone-100);
-  --card: var(--color-stone-900);
-  --card-foreground: var(--color-stone-100);
-  --popover: var(--color-stone-900);
-  --popover-foreground: var(--color-stone-100);
-  --secondary: var(--color-stone-800);
-  --secondary-foreground: var(--color-stone-100);
-  --muted: var(--color-stone-800);
-  --muted-foreground: var(--color-stone-400);
-  --sidebar: var(--color-stone-800);
-  --sidebar-foreground: var(--color-stone-100);
-  --sidebar-accent: var(--color-stone-700);
-  --sidebar-accent-foreground: var(--color-stone-100);
+  --tint-hue: 60;
+  --tint-surface: 0.01;
+  --tint-text: 0.01;
 }
-
-:root[data-palette='cool']:not(.dark) {
-  --background: var(--color-slate-50);
-  --editor-surface: var(--color-slate-50);
-  --foreground: var(--color-slate-950);
-  --card: var(--color-slate-50);
-  --card-foreground: var(--color-slate-950);
-  --popover: var(--color-slate-50);
-  --popover-foreground: var(--color-slate-950);
-  --secondary: var(--color-slate-100);
-  --secondary-foreground: var(--color-slate-950);
-  --muted: var(--color-slate-100);
-  --muted-foreground: var(--color-slate-500);
-  --border: var(--color-slate-200);
-  --input: var(--color-slate-200);
-  --sidebar: var(--color-slate-100);
-  --sidebar-foreground: var(--color-slate-950);
-  --sidebar-accent: var(--color-slate-200);
-  --sidebar-accent-foreground: var(--color-slate-950);
-  --sidebar-border: var(--color-slate-200);
+:root[data-palette='cool'] {
+  --tint-hue: 250;
+  --tint-surface: 0.008;
+  --tint-text: 0.016;
 }
-
 :root.dark[data-palette='cool'] {
-  --background: var(--color-slate-950);
-  --editor-surface: var(--color-slate-900);
-  --foreground: var(--color-slate-100);
-  --card: var(--color-slate-900);
-  --card-foreground: var(--color-slate-100);
-  --popover: var(--color-slate-900);
-  --popover-foreground: var(--color-slate-100);
-  --secondary: var(--color-slate-800);
-  --secondary-foreground: var(--color-slate-100);
-  --muted: var(--color-slate-800);
-  --muted-foreground: var(--color-slate-400);
-  --sidebar: var(--color-slate-800);
-  --sidebar-foreground: var(--color-slate-100);
-  --sidebar-accent: var(--color-slate-700);
-  --sidebar-accent-foreground: var(--color-slate-100);
+  --tint-hue: 255;
+  --tint-surface: 0.012;
+  --tint-text: 0.012;
 }
 
 :root,

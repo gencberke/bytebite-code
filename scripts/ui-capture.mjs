@@ -4,6 +4,7 @@
 //
 //   node scripts/ui-capture.mjs --out artifacts/ui-capture/before
 //   node scripts/ui-capture.mjs --out artifacts/ui-capture/after --only session-list
+//   node scripts/ui-capture.mjs --out artifacts/ui-capture/themes --palettes neutral,warm,cool
 //
 // It needs a running Vite server for apps/desktop (`--origin`, default http://127.0.0.1:5179).
 // Chrome is not the native webview: these pictures compare a design with itself across a
@@ -21,6 +22,14 @@ const origin = option('origin', 'http://127.0.0.1:5179')
 const out = resolve(option('out', 'artifacts/ui-capture/latest'))
 const only = option('only')
 const themes = option('themes', 'light,dark').split(',')
+// Color themes (main.css, data-palette). Neutral keeps the plain `<state>.<theme>` names.
+const palettes = option('palettes', 'neutral').split(',')
+const variants = palettes.flatMap((palette) =>
+  themes.map((theme) => ({
+    suffix: palette === 'neutral' ? theme : `${palette}.${theme}`,
+    query: `theme=${theme}${palette === 'neutral' ? '' : `&palette=${palette}`}`
+  }))
+)
 const scale = Number(option('scale', '2'))
 const chromePath = option('chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
 const WINDOW = { width: 1280, height: 850 }
@@ -190,11 +199,11 @@ try {
       )
     })
     for (const state of states) {
-      for (const theme of themes) {
-        const name = `fixtures/${id.replaceAll('/', '--')}/${state}.${theme}`
+      for (const variant of variants) {
+        const name = `fixtures/${id.replaceAll('/', '--')}/${state}.${variant.suffix}`
         await attempt(name, async () => {
           await viewport(WINDOW.width, WINDOW.height)
-          await page('Page.navigate', { url: `${file}&state=${state}&theme=${theme}` })
+          await page('Page.navigate', { url: `${file}&state=${state}&${variant.query}` })
           await waitFor(fixtureReady, name)
           // Let menus, popovers and first paints settle before measuring.
           await sleep(180)
@@ -221,7 +230,7 @@ try {
     })
   }
   mkdirSync(out, { recursive: true })
-  writeFileSync(join(out, 'index.json'), JSON.stringify({ origin, scale, themes, captured }, null, 2))
+  writeFileSync(join(out, 'index.json'), JSON.stringify({ origin, scale, themes, palettes, captured }, null, 2))
   process.stdout.write(`\n${captured.length} captured, ${failed} failed. ${out}\n`)
   browser.close()
 } finally {

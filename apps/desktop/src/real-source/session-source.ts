@@ -7,8 +7,9 @@ import { createRealWorkControlSource } from './work-control-source'
 import { realHistoryReader } from './history-reader'
 import { invoke } from '@tauri-apps/api/core'
 import { RealWorkspaceChanges } from './workspace-changes-source'
+import { RealAppearance } from './appearance-source'
 
-export function createRealSessionSource(): SessionSource {
+export function createRealSessionSource(): SessionSource & { appearance: RealAppearance } {
   let closed = false
   const submit = (command: Command): Promise<CommandReceipt> =>
     closed
@@ -25,7 +26,13 @@ export function createRealSessionSource(): SessionSource {
   const conversation = createRealConversationSource(submit)
   const workControl = createRealWorkControlSource(submit)
   const workspaceChanges = new RealWorkspaceChanges((sessionId) => invoke('read_workspace_changes', { sessionId }))
+  const appearance = new RealAppearance(
+    submit,
+    () => invoke('read_settings'),
+    () => crypto.randomUUID()
+  )
   return {
+    appearance,
     historyReader: realHistoryReader,
     providers,
     conversation,
@@ -47,11 +54,13 @@ export function createRealSessionSource(): SessionSource {
           conversation.publish()
         },
         (event) => {
+          appearance.event(event)
           conversation.event(event)
           observer.event(event)
           workspaceChanges.event(event)
         },
         () => {
+          void appearance.load()
           conversation.resync()
           workspaceChanges.resync()
           observer.resync()

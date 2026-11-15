@@ -7,6 +7,7 @@ import type { ProviderSource } from './provider-source'
 import type { ChangesSource } from './changes-source'
 import type { WorkspaceChangesSource } from './workspace-changes-source'
 import type { SettingsSource } from './settings-source'
+import type { AppearanceSource } from './appearance-source'
 import type { DiagnosticsSource } from './diagnostics-source'
 import type { HistorySource } from './history-source'
 import type { AttachmentSource } from './attachment-source'
@@ -40,6 +41,7 @@ export interface SessionSource {
   readonly changes?: ChangesSource
   readonly workspaceChanges?: WorkspaceChangesSource
   readonly settings?: SettingsSource
+  readonly appearance?: AppearanceSource
   readonly diagnostics?: DiagnosticsSource
   readonly history?: HistorySource
   readonly attachments?: AttachmentSource

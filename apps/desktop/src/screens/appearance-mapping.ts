@@ -1,0 +1,26 @@
+import type { AppearanceSettingsValue } from '@/components/settings/settings-sections'
+import type { AppearancePreferences } from '@/generated/contracts'
+
+/** The saved preferences as the Appearance page shows them. */
+export function appearanceSettingsValue(value: AppearancePreferences): AppearanceSettingsValue {
+  return {
+    theme: value.mode,
+    palette: value.colorTheme,
+    translucentSidebar: value.translucentSidebar,
+    translucentConversation: value.translucentConversation,
+    transparency: value.transparency,
+    material: value.material
+  }
+}
+
+/** The Appearance page's value as the preferences to save. */
+export function appearanceFromSettings(value: AppearanceSettingsValue): AppearancePreferences {
+  return {
+    mode: value.theme,
+    colorTheme: value.palette,
+    translucentSidebar: value.translucentSidebar,
+    translucentConversation: value.translucentConversation,
+    transparency: value.transparency,
+    material: value.material
+  }
+}
