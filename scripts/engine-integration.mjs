@@ -5,10 +5,14 @@ import { basename, join, resolve } from 'node:path'
 import { stageProcesses, cleanupStage, preserveFixtures } from './process-staging.mjs'
 
 const env = { ...process.env, PATH: `${homedir()}/.cargo/bin:${process.env.PATH}` }
-const build = spawnSync('cargo', ['build', '-p', 'sphyrna-provider', '-p', 'sphyrna-codex', '--bins'], {
-  stdio: 'inherit',
-  env
-})
+const build = spawnSync(
+  'cargo',
+  ['build', '-p', 'sphyrna-provider-test-support', '-p', 'sphyrna-codex', '-p', 'sphyrna-runtime', '--bins'],
+  {
+    stdio: 'inherit',
+    env
+  }
+)
 if (build.status !== 0) process.exit(build.status ?? 1)
 const compiled = spawnSync(
   'cargo',
@@ -20,6 +24,12 @@ const compiled = spawnSync(
     'sphyrna-contracts',
     '-p',
     'sphyrna-codex',
+    '-p',
+    'sphyrna-claude',
+    '-p',
+    'sphyrna-runtime',
+    '-p',
+    'sphyrna-provider-test-support',
     '--features',
     'sphyrna-engine/diagnostics',
     '--no-run',
@@ -29,17 +39,23 @@ const compiled = spawnSync(
 )
 process.stderr.write(compiled.stderr ?? '')
 if (compiled.status !== 0) process.exit(compiled.status ?? 1)
-const tests = compiled.stdout
+const artifacts = compiled.stdout
   .split('\n')
   .filter(Boolean)
   .map((line) => JSON.parse(line))
   .filter((artifact) => artifact.reason === 'compiler-artifact' && artifact.profile.test && artifact.executable)
-  .map((artifact) => artifact.executable)
+const tests = artifacts.map((artifact) => artifact.executable)
+// Claude fixtures launch several owned checks per case; bound launchd pressure.
+const serialTests = new Set(
+  artifacts
+    .filter((artifact) => artifact.manifest_path.endsWith('/sphyrna-claude/Cargo.toml'))
+    .map((artifact) => artifact.executable)
+)
 if (!tests.length) throw new Error('Cargo produced no executable tests')
 const stage = await stageProcesses([
   ...tests,
-  ...['sphyrna-fake-provider', 'sphyrna-codex-launcher', 'sphyrna-scripted-codex'].map((name) =>
-    resolve('target/debug', name)
+  ...['sphyrna-fake-provider', 'sphyrna-runtime-launcher', 'sphyrna-scripted-codex', 'sphyrna-scripted-claude'].map(
+    (name) => resolve('target/debug', name)
   )
 ])
 const output = resolve('artifacts/engine', new Date().toISOString().replaceAll(':', '-'))
@@ -53,9 +69,14 @@ try {
   const results = []
   for (const test of tests) {
     const executable = join(stage.bin, basename(test))
-    const result = spawnSync(executable, ['--nocapture'], {
+    const result = spawnSync(executable, ['--nocapture', ...(serialTests.has(test) ? ['--test-threads=1'] : [])], {
       cwd: stage.root,
-      env: { ...env, TMPDIR: `${stage.temporary}/`, SPHYRNA_FAKE_PROVIDER: join(stage.bin, 'sphyrna-fake-provider') },
+      env: {
+        ...env,
+        TMPDIR: `${stage.temporary}/`,
+        SPHYRNA_FAKE_PROVIDER: join(stage.bin, 'sphyrna-fake-provider'),
+        SPHYRNA_TEST_CLAUDE: join(stage.bin, 'sphyrna-scripted-claude')
+      },
       encoding: 'utf8',
       maxBuffer: 32 * 1024 * 1024
     })
@@ -71,7 +92,22 @@ try {
   if (status === 0) {
     const result = spawnSync(
       'cargo',
-      ['test', '--doc', '-p', 'sphyrna-engine', '-p', 'sphyrna-contracts', '-p', 'sphyrna-codex'],
+      [
+        'test',
+        '--doc',
+        '-p',
+        'sphyrna-engine',
+        '-p',
+        'sphyrna-contracts',
+        '-p',
+        'sphyrna-codex',
+        '-p',
+        'sphyrna-claude',
+        '-p',
+        'sphyrna-runtime',
+        '-p',
+        'sphyrna-provider-test-support'
+      ],
       {
         env,
         encoding: 'utf8',

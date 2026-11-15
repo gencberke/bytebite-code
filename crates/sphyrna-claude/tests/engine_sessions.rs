@@ -1,0 +1,273 @@
+#![cfg(target_os = "macos")]
+
+use sphyrna_claude::ClaudeProvider;
+use sphyrna_contracts::{Command, TurnStatus};
+use sphyrna_engine::{Engine, ProviderRegistry};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use tempfile::TempDir;
+use tokio::time::{Duration, sleep, timeout};
+
+fn quote(path: &Path) -> String {
+    format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
+}
+
+struct Fixture {
+    root: TempDir,
+    workspace: PathBuf,
+    control: PathBuf,
+    executable: PathBuf,
+    other_control: PathBuf,
+    other_executable: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let root = TempDir::new().unwrap();
+        let workspace = root.path().join("workspace");
+        let control = root.path().join("control");
+        let other_control = root.path().join("other-control");
+        for path in [&workspace, &control, &other_control] {
+            fs::create_dir(path).unwrap();
+        }
+        let current = std::env::current_exe().unwrap();
+        let parent = current.parent().unwrap();
+        let peer = [
+            parent.join("sphyrna-scripted-claude"),
+            parent.join("../sphyrna-scripted-claude"),
+        ]
+        .into_iter()
+        .find(|path| path.is_file())
+        .expect("build and stage scripted Claude first")
+        .canonicalize()
+        .unwrap();
+        let wrapper = |control: &Path| {
+            fs::write(control.join("scenario"), "resume").unwrap();
+            let executable = control.join("claude");
+            let script = format!(
+                "#!/bin/sh\nexport SPHYRNA_CLAUDE_CONTROL_DIR={}\nexport SPHYRNA_CLAUDE_SCENARIO=\"$(cat {})\"\nexec {} \"$@\"\n",
+                quote(control),
+                quote(&control.join("scenario")),
+                quote(&peer)
+            );
+            fs::write(&executable, script).unwrap();
+            fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
+            executable
+        };
+        let executable = wrapper(&control);
+        let other_executable = wrapper(&other_control);
+        Self {
+            root,
+            workspace,
+            control,
+            executable,
+            other_control,
+            other_executable,
+        }
+    }
+    fn open(&self, primary: &str) -> Engine {
+        let original = Arc::new(ClaudeProvider::new(self.executable.clone()));
+        let other = Arc::new(ClaudeProvider::new(self.other_executable.clone()));
+        let registry = if primary == "claude" {
+            let mut registry = ProviderRegistry::new("claude", original).unwrap();
+            registry.register("other", other).unwrap();
+            registry
+        } else {
+            let mut registry = ProviderRegistry::new("other", other).unwrap();
+            registry.register("claude", original).unwrap();
+            registry
+        };
+        Engine::open_with_registry(
+            self.workspace.clone(),
+            registry,
+            self.root.path().join("store"),
+        )
+    }
+}
+
+async fn wait(mut condition: impl FnMut() -> bool) {
+    timeout(Duration::from_secs(15), async {
+        while !condition() {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("engine fixture deadline");
+}
+
+async fn ready(engine: &Engine, workspace: &Path) {
+    engine.start_provider_checks();
+    wait(|| engine.snapshot().setup.is_some_and(|setup| !setup.checking)).await;
+    let setup = engine.snapshot().setup.unwrap();
+    assert!(setup.selection.is_some(), "setup failed: {setup:?}");
+    let receipt = engine.dispatch(Command::Configure {
+        command_id: "select-haiku".into(),
+        workspace: workspace.to_string_lossy().into_owned(),
+        model: Some("haiku".into()),
+        effort: Some("medium".into()),
+        project_id: None,
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+}
+
+async fn wait_turn(engine: &Engine, session: &str, count: usize) {
+    wait(|| {
+        engine.detail(session).is_ok_and(|detail| {
+            detail.session.turns.len() == count
+                && !detail.session.turns[count - 1].status.is_active()
+        })
+    })
+    .await;
+}
+
+fn start(engine: &Engine) -> String {
+    let receipt = engine.dispatch(Command::StartSession {
+        command_id: "first".into(),
+        text: "first message".into(),
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    receipt.session_id.unwrap()
+}
+
+fn follow(engine: &Engine, session: &str, id: &str) {
+    let receipt = engine.dispatch(Command::SendMessage {
+        command_id: id.into(),
+        session_id: session.into(),
+        text: "follow-up message".into(),
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restored_session_resumes_original_claude_instance_and_alias() {
+    let fixture = Fixture::new();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    let first = engine.detail(&session).unwrap().session;
+    assert_eq!(
+        first.turns[0].status,
+        TurnStatus::Completed,
+        "{:?}",
+        first.turns[0].error
+    );
+    assert_eq!(first.provider_instance, "claude");
+    assert_eq!(first.turns[0].model_selection.model, "haiku");
+    assert_eq!(
+        first.turns[0].resolved_model.as_deref(),
+        Some("claude-haiku-5-5")
+    );
+    let reference = first
+        .provider_conversation_reference
+        .clone()
+        .expect("confirmed session reference");
+    assert_eq!(
+        fs::read_to_string(fixture.control.join("session")).unwrap(),
+        reference
+    );
+    engine.shutdown().await;
+    drop(engine);
+
+    let engine = fixture.open("other");
+    wait(|| engine.subscribe().snapshot.runtime_recovery_error.is_none()).await;
+    follow(&engine, &session, "follow");
+    wait_turn(&engine, &session, 2).await;
+    let restored = engine.detail(&session).unwrap().session;
+    assert_eq!(restored.provider_instance, "claude");
+    assert_eq!(
+        restored.provider_conversation_reference.as_deref(),
+        Some(reference.as_str())
+    );
+    assert_eq!(
+        restored.turns[1].status,
+        TurnStatus::Completed,
+        "{:?}",
+        restored.turns[1].error
+    );
+    assert_eq!(
+        restored.turns[0].resolved_model.as_deref(),
+        Some("claude-haiku-5-5")
+    );
+    assert_eq!(restored.turns[1].model_selection.model, "haiku");
+    assert_eq!(
+        restored.turns[1].resolved_model.as_deref(),
+        Some("claude-haiku-5-5")
+    );
+    assert!(!fixture.other_control.join("user-received").exists());
+    engine.shutdown().await;
+    drop(engine);
+    let engine = fixture.open("other");
+    let saved = engine.detail(&session).unwrap().session;
+    assert_eq!(saved.provider_instance, "claude");
+    assert_eq!(
+        saved.provider_conversation_reference.as_deref(),
+        Some(reference.as_str())
+    );
+    assert_eq!(saved.turns[1].model_selection.model, "haiku");
+    assert_eq!(
+        saved.turns[1].resolved_model.as_deref(),
+        Some("claude-haiku-5-5")
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn missing_native_conversation_fails_followup_without_replacement() {
+    let fixture = Fixture::new();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    assert_eq!(
+        engine.detail(&session).unwrap().session.turns[0].status,
+        TurnStatus::Completed
+    );
+    let reference = engine
+        .detail(&session)
+        .unwrap()
+        .session
+        .provider_conversation_reference
+        .unwrap();
+    engine.shutdown().await;
+    drop(engine);
+    fs::remove_file(fixture.control.join("session")).unwrap();
+    let engine = fixture.open("other");
+    wait(|| engine.subscribe().snapshot.runtime_recovery_error.is_none()).await;
+    follow(&engine, &session, "missing");
+    wait_turn(&engine, &session, 2).await;
+    let detail = engine.detail(&session).unwrap().session;
+    assert_eq!(detail.turns[1].status, TurnStatus::Failed);
+    assert_eq!(
+        detail.provider_conversation_reference.as_deref(),
+        Some(reference.as_str())
+    );
+    assert!(
+        detail
+            .items
+            .iter()
+            .any(|item| item.text == "follow-up message")
+    );
+    assert!(!fixture.control.join("session").exists());
+    assert!(!fixture.other_control.join("user-received").exists());
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_mode_verification_never_sends_the_user_message() {
+    let fixture = Fixture::new();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    fs::write(fixture.control.join("scenario"), "mode-mismatch").unwrap();
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    let detail = engine.detail(&session).unwrap().session;
+    assert_eq!(detail.turns[0].status, TurnStatus::Failed);
+    assert!(detail.provider_conversation_reference.is_none());
+    assert!(!fixture.control.join("user-received").exists());
+    engine.shutdown().await;
+}

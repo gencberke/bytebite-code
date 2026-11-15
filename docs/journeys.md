@@ -32,6 +32,24 @@ work is tracked. Research dossiers are linked from the journey names.
 Every in-scope journey still needs the owner's acceptance where its issue says
 so. The [roadmap](roadmap.md) gives scope and dependencies.
 
+## GEN-59 and GEN-87 Claude engine evidence
+
+2026-11-15: the engine-only integration is built on `564e81c`, uncommitted in the
+GEN-87 worktree. Test providers have left the production interface. Codex and
+Claude share the existing owned-process mechanism; the Claude adapter drives
+stream-JSON, approvals, questions, Stop and native conversation resume.
+
+The assembled deterministic checks passed: 22 Claude adapter process cases,
+3 real-engine/SQLite cases, 14 peer cases, 21 existing runtime/registry/admission
+cases, and the resolved-model persistence case. Native C2-command and C6 also
+passed for the Codex path after the shared-runtime move. Source identity, evidence
+paths and command/check limits are in the [engine plan](plans/claude-engine.md#observed-checks).
+
+This proves an engine slice, not Claude availability in the ordinary UI. No live
+model call, native Claude journey, final design comparison or owner acceptance
+was performed. The design branch advanced separately; these native results do
+not accept its assembled appearance. GEN-15 retains those integration gates.
+
 ## Owner review queue
 
 What waits for the owner is the set of Linear issues assigned to the owner. The

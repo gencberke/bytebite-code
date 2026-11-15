@@ -211,7 +211,7 @@ bounded at 7s. Explicit Quit is the normal teardown; a failure also attempts Qui
 before emergency service teardown/PID cleanup, and leaked children fail the run.
 Presentation inspection waits for finite animations and paint frames, not sleeps.
 The fake protocol, frame bounds and watchdog defaults are documented in
-[README.md](../crates/sphyrna-provider/README.md).
+[README.md](../crates/sphyrna-provider-test-support/README.md).
 
 The engine tests add controls not available in the UI: duplicate first-message
 and Stop delivery; updates buffered across the snapshot/subscription handoff;
@@ -231,7 +231,7 @@ catalog frames larger than 128 KiB; C2-file expands real update hunks and retain
 add/delete bodies; C6 quits double-forked/reparented work with an unrelated live
 sentinel and a gated delayed disk effect. Headless tests force the unsent-selection
 closure race and terminal/Stop/Quit reparenting while the adapter cannot observe
-the intermediate forks. The Codex launcher is built alongside the peers/host.
+the intermediate forks. The shared `sphyrna-runtime-launcher` is built alongside the peers/host.
 Live fixture setup selects the owner's requested model/effort through the actual
 menu and rejects unavailable catalog values before submitting model work.
 

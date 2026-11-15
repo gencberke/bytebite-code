@@ -1,8 +1,8 @@
-use crate::{
-    Provider, ProviderControl, ProviderDescriptor, StartRequest,
-    protocol::{PeerCommand, ProviderEvent},
-};
+use crate::PeerCommand;
 use async_trait::async_trait;
+use sphyrna_provider::{
+    Provider, ProviderControl, ProviderDescriptor, StartRequest, protocol::ProviderEvent,
+};
 use std::{path::PathBuf, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},

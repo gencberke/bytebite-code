@@ -1,0 +1,17 @@
+[package]
+name = "sphyrna-claude"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+tokio.workspace = true
+sphyrna-contracts = { path = "../sphyrna-contracts" }
+sphyrna-provider = { path = "../sphyrna-provider" }
+sphyrna-runtime = { path = "../sphyrna-runtime" }
+
+[dev-dependencies]
+sphyrna-engine = { path = "../sphyrna-engine", features = ["diagnostics"] }
+tempfile = "3"

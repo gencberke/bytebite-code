@@ -123,6 +123,9 @@ pub struct TurnOverview {
     pub model_provider: HistoryTextValue,
     pub model_id: HistoryTextValue,
     pub model_effort: Option<HistoryTextValue>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub resolved_model: Option<String>,
     pub runtime_mode: HistoryTextValue,
     pub error: Option<HistoryTextValue>,
     pub user_message: HistoryItem,

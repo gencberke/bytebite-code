@@ -56,9 +56,13 @@ if (!process.argv.includes('--runner')) {
     }
   }
   const stage = await stageProcesses(
-    ['sphyrna-desktop', 'sphyrna-fake-provider', 'sphyrna-codex-launcher', 'sphyrna-scripted-codex'].map((name) =>
-      resolve('target/debug', name)
-    )
+    [
+      'sphyrna-desktop',
+      'sphyrna-fake-provider',
+      'sphyrna-runtime-launcher',
+      'sphyrna-scripted-codex',
+      'sphyrna-scripted-claude'
+    ].map((name) => resolve('target/debug', name))
   )
   const stagedRun = join(stage.root, 'run')
   let result

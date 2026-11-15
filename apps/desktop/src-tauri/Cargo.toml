@@ -4,18 +4,20 @@ version.workspace = true
 edition.workspace = true
 
 [features]
-acceptance = ["dep:tauri-plugin-wdio-webdriver"]
+acceptance = ["dep:tauri-plugin-wdio-webdriver", "dep:sphyrna-provider-test-support"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+sphyrna-claude = { path = "../../../crates/sphyrna-claude" }
 tauri = { version = "2", features = [] }
 tauri-plugin-wdio-webdriver = { version = "1", optional = true }
 
 sphyrna-contracts = { path = "../../../crates/sphyrna-contracts" }
 sphyrna-engine = { path = "../../../crates/sphyrna-engine" }
 sphyrna-provider = { path = "../../../crates/sphyrna-provider" }
+sphyrna-provider-test-support = { path = "../../../crates/sphyrna-provider-test-support", optional = true }
 tokio.workspace = true
 
 sphyrna-codex = { path = "../../../crates/sphyrna-codex" }

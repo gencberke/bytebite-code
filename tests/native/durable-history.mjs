@@ -130,7 +130,7 @@ print(json.dumps(jobs))
 `,
         tmpdir(),
         app.workspace,
-        join(app.binary, '..', 'sphyrna-codex-launcher')
+        join(app.binary, '..', 'sphyrna-runtime-launcher')
       ],
       { encoding: 'utf8' }
     )

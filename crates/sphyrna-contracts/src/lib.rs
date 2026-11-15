@@ -57,6 +57,9 @@ pub struct Turn {
     pub id: String,
     pub session_id: String,
     pub model_selection: ModelSelection,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub resolved_model: Option<String>,
     pub runtime_mode: String,
     pub status: TurnStatus,
     pub error: Option<String>,

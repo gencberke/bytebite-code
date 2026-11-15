@@ -1,4 +1,9 @@
 use super::*;
+
+pub(super) fn valid_resolved_model(model: &str) -> bool {
+    !model.trim().is_empty() && model.len() <= 256
+}
+
 impl Engine {
     pub(super) fn ingest(&self, session_id: &str, turn_id: &str, event: ProviderEvent) {
         let mut state = self.0.state.lock().unwrap();
@@ -123,6 +128,17 @@ impl Engine {
         let resolved = matches!(&event, ProviderEvent::RequestResolved { .. });
         match event {
             ProviderEvent::VersionDetected { .. } => unreachable!(),
+            ProviderEvent::ModelResolved { model } => {
+                if !valid_resolved_model(&model) || turn.resolved_model.is_some() {
+                    return;
+                }
+                let mut turn = turn.clone();
+                turn.resolved_model = Some(model);
+                changes.push(EntityUpdate::TurnChanged {
+                    session_id: session_id.into(),
+                    turn,
+                });
+            }
             ProviderEvent::ConversationConfirmed { reference } => {
                 if reference.is_empty() {
                     return;

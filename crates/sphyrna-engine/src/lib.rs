@@ -1605,6 +1605,7 @@ impl Engine {
                                 session_id: session_id.clone(),
                                 position: 0,
                                 model_selection: selection.clone(),
+                                resolved_model: None,
                                 runtime_mode: descriptor.runtime_mode,
                                 status: TurnStatus::Working,
                                 error: None,

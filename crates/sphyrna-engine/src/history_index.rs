@@ -85,6 +85,8 @@ pub(super) struct TurnHeader {
     pub model_provider: HistoryTextValue,
     pub model_id: HistoryTextValue,
     pub model_effort: Option<HistoryTextValue>,
+    #[serde(default)]
+    pub resolved_model: Option<String>,
     pub runtime_mode: HistoryTextValue,
     pub error: Option<HistoryTextValue>,
 }
@@ -427,6 +429,7 @@ fn index_turn(tx: &Transaction<'_>, turn: &Turn) -> Result<(), String> {
             .as_ref()
             .map(|v| put_text(tx, session, owner, "modelEffort", v))
             .transpose()?,
+        resolved_model: turn.resolved_model.clone(),
         runtime_mode: put_text(tx, session, owner, "runtimeMode", &turn.runtime_mode)?,
         error: turn
             .error

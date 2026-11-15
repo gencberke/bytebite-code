@@ -77,8 +77,11 @@ its app-server, and reads account status, policy and model catalog. It does not 
 thread-start, turn-start, login, hook or MCP requests. Scripted process tests verify
 the messages sent and cleanup; they do not prove what an installed CLI does
 internally. There is no live provider call, installation, sign-in or global config
-change in this slice. Claude passive authentication and catalog discovery remain
-unverified and are not implemented here.
+change in this slice. Claude uses owned `--version` and `auth status --json` probes, then safe-mode
+`initialize` with no tools or session persistence. Deterministic adapter checks
+are distinct from installed-CLI evidence; live service sign-in is not proven by
+a local auth report. The real provider Settings source still maps only Codex,
+so the Claude engine check does not close its UI integration.
 
 The current provider registry is immutable during an engine run and E1 defines no
 provider-configuration setting. Consequently the host/startup and workspace triggers

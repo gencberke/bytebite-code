@@ -7,6 +7,7 @@ holds the technical detail an issue links to. Historical package assignments are
 
 | Plan | Lifecycle | Entry gate |
 | --- | --- | --- |
+| [Claude engine](claude-engine.md) | active | GEN-59 and GEN-87; owner-authorized engine work, separate design and live acceptance. |
 | [Paged history](paged-history-brief.md) | draft | Retained technical scope and acceptance matrix for the built paging; owner acceptance is [GEN-11](https://linear.app/gencberke/issue/GEN-11). No separate old assignment resumes. |
 | [M1 investigations](m1-investigations.md) | queued | Claude protocol ([GEN-14](https://linear.app/gencberke/issue/GEN-14)) and installable packaging ([GEN-28](https://linear.app/gencberke/issue/GEN-28)); no current model-call or configuration authority. |
 | [Orca reference captures](orca-screenshot-brief.md) | queued, partially performed | Confirm outstanding reference needs before another capture assignment ([GEN-51](https://linear.app/gencberke/issue/GEN-51)). |
