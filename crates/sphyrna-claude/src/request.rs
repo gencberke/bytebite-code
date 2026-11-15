@@ -194,9 +194,13 @@ impl Pending {
             }
             let text = answer.text.trim();
             let value = if !text.is_empty() && answer.option_ids.is_empty() {
-                json!(answer.text)
-            } else if text.is_empty()
-                && !answer.option_ids.is_empty()
+                if q.multi {
+                    json!([answer.text])
+                } else {
+                    json!(answer.text)
+                }
+            } else if !answer.option_ids.is_empty()
+                && (text.is_empty() || q.multi)
                 && (q.multi || answer.option_ids.len() == 1)
             {
                 let mut picked = vec![];
@@ -212,6 +216,9 @@ impl Pending {
                     picked.push(q.options.get(n).ok_or("Invalid Claude option")?.clone());
                 }
                 if q.multi {
+                    if !text.is_empty() {
+                        picked.push(answer.text.clone());
+                    }
                     json!(picked)
                 } else {
                     json!(picked[0])

@@ -7,11 +7,14 @@ use tokio::sync::mpsc;
 #[derive(Default)]
 pub struct Streams {
     messages: HashMap<Option<String>, Message>,
+    finished: HashMap<(Option<String>, String), Message>,
 }
 struct Message {
     id: String,
     blocks: HashMap<u64, String>,
     seen_blocks: HashSet<u64>,
+    kinds: HashMap<u64, String>,
+    snapshots: HashMap<u64, Value>,
 }
 impl Streams {
     pub fn ingest(
@@ -43,6 +46,8 @@ impl Streams {
                         id: id.into(),
                         blocks: HashMap::new(),
                         seen_blocks: HashSet::new(),
+                        kinds: HashMap::new(),
+                        snapshots: HashMap::new(),
                     },
                 );
             }
@@ -62,6 +67,7 @@ impl Streams {
                     return Err("Claude stream block started twice".into());
                 }
                 message.blocks.insert(index, kind.into());
+                message.kinds.insert(index, kind.into());
             }
             Some("content_block_delta") => {
                 let message = self
@@ -126,9 +132,87 @@ impl Streams {
                 if !message.blocks.is_empty() {
                     return Err("Claude stream message stopped with open blocks".into());
                 }
+                self.finished.insert((parent, message.id.clone()), message);
             }
             _ => {}
         }
         Ok(())
+    }
+
+    /// Assistant snapshots can contain one completed block, even when that
+    /// block's stream index is not zero. Correlate against that message's
+    /// stream, retaining completed messages for snapshots arriving after stop.
+    pub fn snapshot_indices(&mut self, frame: &Value) -> Result<Vec<u64>, String> {
+        let parent = match frame.get("parent_tool_use_id") {
+            Some(Value::Null) => None,
+            Some(Value::String(id)) if !id.is_empty() => Some(id.clone()),
+            _ => return Err("Claude assistant has invalid parent tool use id".into()),
+        };
+        let id = frame["message"]["id"]
+            .as_str()
+            .ok_or("Claude assistant missing message id")?;
+        let content = frame["message"]["content"]
+            .as_array()
+            .ok_or("Claude assistant missing content")?;
+        let message = match self.messages.get_mut(&parent) {
+            Some(message) if message.id == id => Some(message),
+            _ => self.finished.get_mut(&(parent, id.to_owned())),
+        };
+        let Some(message) = message else {
+            return Ok((0..content.len() as u64).collect());
+        };
+        let full_snapshot = content.len() > 1
+            && content.iter().enumerate().all(|(i, block)| {
+                message.kinds.get(&(i as u64)).map(String::as_str) == block["type"].as_str()
+            });
+        let mut result = Vec::with_capacity(content.len());
+        for (position, block) in content.iter().enumerate() {
+            let kind = block["type"]
+                .as_str()
+                .ok_or("Claude assistant block missing type")?;
+            let index = if full_snapshot {
+                position as u64
+            } else {
+                let active: Vec<_> = message
+                    .blocks
+                    .iter()
+                    .filter(|(_, k)| k.as_str() == kind)
+                    .map(|(i, _)| *i)
+                    .collect();
+                if active.len() == 1 {
+                    active[0]
+                } else {
+                    let matching: Vec<_> = message
+                        .snapshots
+                        .iter()
+                        .filter_map(|(i, previous)| (previous == block).then_some(*i))
+                        .collect();
+                    if matching.len() == 1 {
+                        result.push(matching[0]);
+                        continue;
+                    }
+                    if matching.len() > 1 {
+                        return Err(
+                            "Claude assistant block matches multiple streamed blocks".into()
+                        );
+                    }
+                    let candidates: Vec<_> = message
+                        .kinds
+                        .iter()
+                        .filter(|(i, k)| k.as_str() == kind && !message.snapshots.contains_key(i))
+                        .map(|(i, _)| *i)
+                        .collect();
+                    if candidates.len() != 1 {
+                        return Err(
+                            "Claude assistant block cannot be correlated to its stream".into()
+                        );
+                    }
+                    candidates[0]
+                }
+            };
+            message.snapshots.insert(index, block.clone());
+            result.push(index);
+        }
+        Ok(result)
     }
 }

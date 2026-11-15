@@ -719,7 +719,8 @@ async fn run_turn(
                         let content = frame["message"]["content"]
                             .as_array()
                             .ok_or("Claude assistant missing content")?;
-                        for (index, block) in content.iter().enumerate() {
+                        let indices = streams.snapshot_indices(&frame)?;
+                        for (index, block) in indices.into_iter().zip(content) {
                             let reference = format!("{id}:{index}");
                             match block["type"].as_str() {
                                 Some("text") => {
