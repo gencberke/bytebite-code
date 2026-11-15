@@ -23,7 +23,8 @@ function walk(dir) {
   if (!existsSync(dir)) return []
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const file = path.join(dir, entry.name)
-    if (entry.isDirectory()) return walk(file)
+    // A session's worktree under .claude/worktrees is another checkout, not this repo's documents.
+    if (entry.isDirectory()) return entry.name === 'worktrees' || entry.name === 'node_modules' ? [] : walk(file)
     return entry.isFile() && entry.name.endsWith('.md') ? [file] : []
   })
 }
