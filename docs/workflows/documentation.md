@@ -49,6 +49,7 @@ conversations/reviews do not automatically create notes or update status.
 | Behavior the user can see or rely on | The domain [spec](../specs/README.md); the [glossary](../glossary.md) for a new term |
 | A boundary, dependency or structure | [Architecture](../architecture.md), including its planned structure changes table |
 | A visible surface | [Surfaces](../design/surfaces.md) for the decision, the [checkpoint](../design/ui-implementation-checkpoint.md) for the comparison, [engine needs](../design/engine-needs.md) for what the design still lacks |
+| A shared control, state, motion or surface rule, token or recipe | The [style guide](../design/STYLEGUIDE.md); the `components/ui/controls` fixture for a new control |
 | A product or design choice by the owner | [Decisions](../decisions.md), dated |
 | A command, check or runner | [Testing](../testing.md) or the [native guide](../testing-native.md); the command table in the [map](../README.md) |
 | What a feature was observed to do | The [journey record](../journeys.md), with build identity |

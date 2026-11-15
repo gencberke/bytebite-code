@@ -10,7 +10,7 @@ Monochrome and quiet. Neutral grays carry the chrome; color is reserved for stat
 
 - Reach for `muted` / `accent` / `border` before color.
 - Reach for a CSS variable before a hex value.
-- Reach for a shadcn primitive before custom CSS.
+- Reach for a `components/ui/` primitive before custom CSS.
 
 Two identity exceptions to "color is for state":
 
@@ -19,12 +19,12 @@ Two identity exceptions to "color is for state":
 
 ## Layers
 
-| Layer      | Lives in                                 | Rule                                                                 |
-| ---------- | ---------------------------------------- | -------------------------------------------------------------------- |
-| Tokens     | `apps/desktop/src/styles/main.css`       | The only place a raw color, font size, radius or shadow is defined   |
-| Primitives | `apps/desktop/src/components/ui/`        | shadcn (`new-york-v4`, neutral, CSS variables); no product knowledge |
-| Composites | `apps/desktop/src/components/<feature>/` | Product pieces: session list row, message, tool-call card, composer   |
-| Screens    | `apps/desktop/src/screens/`              | Layout and data wiring only; no new visual decisions                 |
+| Layer      | Lives in                                 | Rule                                                                                                                                          |
+| ---------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tokens     | `apps/desktop/src/styles/main.css`       | The only place a raw color, font size, radius or shadow is defined                                                                            |
+| Primitives | `apps/desktop/src/components/ui/`        | shadcn (`new-york-v4`, neutral, CSS variables) and the app's own (`IconButton`, `RowButton`, `Field`, `Kbd`, `Spinner`); no product knowledge |
+| Composites | `apps/desktop/src/components/<feature>/` | Product pieces: session list row, message, tool-call card, composer                                                                           |
+| Screens    | `apps/desktop/src/screens/`              | Layout and data wiring only; no new visual decisions                                                                                          |
 
 A lower layer never imports a higher one. A visual decision that a composite needs and no token covers becomes a token first.
 
@@ -32,7 +32,7 @@ A lower layer never imports a higher one. A visual decision that a composite nee
 
 - Never hardcode a hex value in component code. A new token goes in `main.css` in both `:root` and `.dark`, is exposed in `@theme inline`, then used.
 - Need a tint? `color-mix(in srgb, var(--token) N%, var(--background))` against an existing token, so light and dark stay in step.
-- Every change must hold in light and dark.
+- Every change must hold in light and dark, and in each color theme ([Appearance options](#appearance-options)).
 - Shapes and states that several components share are recipes: `@utility` classes at the end of `main.css`, listed under [Controls](#controls), [States](#states), [Motion](#motion) and [Surfaces](#surfaces). Use the recipe; do not assemble its classes again.
 - `pnpm check:ui` enforces the mechanical part of this guide ([Verifying UI work](#verifying-ui-work)).
 
@@ -173,10 +173,10 @@ A menu row with a second line (a description under its label) takes `py-1.5`; it
 
 ## Components
 
-- Adding a primitive: run `pnpm dlx shadcn@latest add <name>` in `apps/desktop`, then check the result. The CLI may import `cn` from a package called `cn` and install it: point the import at `@/lib/class-names` and remove the package. Replace `shadow-md` and `shadow-lg` with `shadow-floating`, and any raw color or radius with a token.
+- Adding a primitive: run `pnpm dlx shadcn@latest add <name>` in `apps/desktop`, then check the result. The CLI may import `cn` from a package called `cn` and install it: point the import at `@/lib/class-names` and remove the package. Replace `shadow-md` and `shadow-lg` with `shadow-floating`, and any raw color or radius with a token. Then put it on the system: the control step its role calls for, the [state](#states) and focus recipes, `transition-control`, and `menu-item` / `floating-motion` where it is a menu or floating surface. Show it in the `components/ui/controls` fixture. `pnpm check:ui` skips `components/ui/`, so this step is not checked for you.
 - Use a primitive from `components/ui/` before anything custom. Never reimplement headless behavior; extend the wrapper. Keep `data-slot` on roots, merge with `cn()` passing the caller's `className` last, use CVA for variants.
-- Buttons: `default` is the single affirmative action; `secondary` sits next to it; `outline` for toolbar and standalone; `ghost` for icon buttons and row triggers; `link` inline in prose; `destructive` never for Cancel.
-- Picking a primitive: `Tooltip` (icon label), `HoverCard` (rich preview), `DropdownMenu` (click menu), `ContextMenu` (right-click), `Popover` (click-revealed form or picker), `Dialog` (blocking decision only), `Sheet` (edge panel), `Select` (known list), `Command` in `Popover` (search), `sonner` (transient confirmation), inline text plus `Badge` (persistent status). Do not style one to act like another.
+- Buttons: `default` is the single affirmative action; `secondary` sits next to it; `outline` for toolbar and standalone; `ghost` for row triggers (an icon-only control is an `IconButton`); `link` inline in prose; `destructive` never for Cancel.
+- Picking a primitive: `Tooltip` (icon label), `HoverCard` (rich preview), `DropdownMenu` (click menu), `ContextMenu` (right-click), `Popover` (click-revealed form or picker), `Dialog` (blocking decision only), `Sheet` (edge panel), `Select` (known list; the form controls are under [Controls](#controls)), `Command` in `Popover` (search), `sonner` (transient confirmation), inline text plus `Badge` (persistent status). Do not style one to act like another.
 - Icons: `lucide-react` only, `size-4`, default stroke, color inherited. Loading is `Spinner` from `components/ui/spinner`, never a hand-spun icon.
 - Tooltips only name unlabeled controls; never carry critical messages. A tooltip opens on hover and on keyboard focus, not when the app itself moves focus to the control.
 - Keys are drawn with `Kbd`; a shortcut next to a tooltip's label goes in `TooltipHint`.
@@ -194,24 +194,6 @@ A menu row with a second line (a description under its label) takes `py-1.5`; it
 - Missing data shows a direct action to get it. Toasts for transient results; inline persistent errors when the user must read, retry or act.
 - Shortcuts: `metaKey` on macOS, `ctrlKey` elsewhere; labels show the binding the platform actually uses. Every binding lives in `lib/shortcuts.ts`; show one with `ShortcutHint`, never a typed label.
 
-## Verifying UI work
-
-Each composite ships with a fixture (`<name>.fixture.tsx`) that renders it with fixed data in each meaningful state. A UI change is verified by rendering the fixture in light and dark and looking at it, not by reading the diff.
-
-- **Writing a fixture.** Put `<name>.fixture.tsx` next to the component. Each named export, wrapped in `defineFixture` from `@/fixtures/define-fixture`, is one state. Name exports after the state they show. The gallery lists them alphabetically, not in source order.
-- **Opening the gallery.** Run `pnpm fixtures` in `apps/desktop`. The URL carries the selection (`/fixtures.html?file=components/ui/button&theme=dark`), so a state can be reopened or captured directly.
-- **Checking motion.** The gallery's Motion switch cycles through `system`, `full` and `reduced` (`&motion=full` in the URL). Check an animated composite at both `full` and `reduced`, whatever the machine's own setting. Use the `motion-safe:` and `motion-reduce:` variants, which honor this override, and `motionReduced()` from `@/lib/motion-preference` in code.
-- **Checking the system.** `pnpm check:ui` reads every class name under `apps/desktop/src` and rejects what this guide forbids: raw colors and arbitrary values, off-scale spacing, raw control heights, hand-built focus rings, bare elements where a primitive exists, hand-spun spinners, extra radii, shadows, weights and layers. It is part of `pnpm check`. A line that must break a rule says why, on the line or the one above it: `// ui-check-ignore raw-button: the thumbnail itself is the control`. The check reads text; it cannot judge a design.
-- **Comparing pictures.** `node scripts/ui-capture.mjs --out artifacts/ui-capture/before` captures every fixture state and the mock app's stages in light and dark; run it again after the change (`--only <part of a fixture path>` narrows it) and compare the two folders. These are Chrome pictures of a design against itself. They are not parity evidence for the connected app ([UI parity](../workflows/ui-parity.md)).
-
-## When this guide is silent
-
-1. Follow the closest sibling in `apps/desktop/src/components/`.
-2. Check `components/ui/` for a primitive that already encodes the pattern.
-3. Check `orca-reference/` for the upstream rule. Its rules and role tables apply; its file paths, lint commands and Orca-only surfaces (worktree sidebar, settings shell, Monaco, plugin themes, SSH latency) do not.
-4. If a token question, `main.css` is canonical: use what is there or add a token in both light and dark.
-5. Otherwise ask the owner before inventing.
-
 ## Appearance options
 
 Light and dark modes, independently selectable sidebar and conversation transparency (including both at once), and the Neutral, Warm and Cool color themes in each mode. The agreed design is in [surfaces](surfaces.md).
@@ -219,6 +201,24 @@ Light and dark modes, independently selectable sidebar and conversation transpar
 - **Themes are token values.** The root carries `.dark` and `data-palette`. Warm and Cool reuse Neutral's lightness steps with one hue and two chroma amounts per mode (`--tint-hue`, `--tint-surface`, `--tint-text` in `main.css`), so every derived token (washes, focus ring, chat and sidebar) and every contrast ratio follows. Never style a component per theme; a theme that needs a new value gets a token.
 - **Transparency is a surface opacity.** The window draws one native material, Frosted or Liquid Glass (the owner's choice; Frosted keeps text easiest to read); `AppShell` paints the sidebar and the conversation with `--translucent-sidebar` and `--translucent-conversation` from the preset, marks them `data-translucent`, and the page stays unpainted (`data-window-material` on the root). Secondary text inside a translucent surface is stronger than on an opaque one. Dialogs, menus and Settings stay opaque.
 - **Contrast holds in every theme:** 4.5:1 for text, 3:1 for marks and the focus ring, on the opaque surfaces and over a busy desktop at High.
+
+## Verifying UI work
+
+Each composite ships with a fixture (`<name>.fixture.tsx`) that renders it with fixed data in each meaningful state. A UI change is verified by rendering the fixture in light and dark and looking at it, not by reading the diff.
+
+- **Writing a fixture.** Put `<name>.fixture.tsx` next to the component. Each named export, wrapped in `defineFixture` from `@/fixtures/define-fixture`, is one state. Name exports after the state they show. The gallery lists them alphabetically, not in source order.
+- **Opening the gallery.** Run `pnpm fixtures` in `apps/desktop`. The URL carries the selection (`/fixtures.html?file=components/ui/button&theme=dark`, plus `&palette=warm` or `&palette=cool` for a color theme), so a state can be reopened or captured directly.
+- **Checking motion.** The gallery's Motion switch cycles through `system`, `full` and `reduced` (`&motion=full` in the URL). Check an animated composite at both `full` and `reduced`, whatever the machine's own setting. Use the `motion-safe:` and `motion-reduce:` variants, which honor this override, and `motionReduced()` from `@/lib/motion-preference` in code.
+- **Checking the system.** `pnpm check:ui` reads every class name under `apps/desktop/src` and rejects what this guide forbids: raw colors and arbitrary values, off-scale spacing, raw control heights, hand-built focus rings, bare elements where a primitive exists, hand-spun spinners, extra radii, shadows, weights and layers. It is part of `pnpm check`. A line that must break a rule says why, on the line or the one above it: `// ui-check-ignore raw-button: the thumbnail itself is the control`. The check reads text; it cannot judge a design.
+- **Comparing pictures.** `node scripts/ui-capture.mjs --out artifacts/ui-capture/before` captures every fixture state and the mock app's stages in light and dark; run it again after the change (`--only <part of a fixture path>` narrows it; `--palettes neutral,warm,cool` adds the color themes) and compare the two folders. These are Chrome pictures of a design against itself. They are not parity evidence for the connected app ([UI parity](../workflows/ui-parity.md)).
+
+## When this guide is silent
+
+1. Follow the closest sibling in `apps/desktop/src/components/`.
+2. Check `components/ui/` for a primitive that already encodes the pattern.
+3. Check `orca-reference/` for the reasoning behind a rule. It is an unchanged upstream copy, so where it differs from this guide this guide wins: its loading icon, hand-built focus rings, hover washes, label tracking, elevation levels and button sizes are replaced by [Controls](#controls), [States](#states) and [Surfaces](#surfaces). Its file paths, lint commands and Orca-only surfaces (worktree sidebar, settings shell, Monaco, plugin themes, SSH latency) do not apply.
+4. If a token question, `main.css` is canonical: use what is there or add a token in both light and dark.
+5. Otherwise ask the owner before inventing.
 
 ## Planned sidebar views
 

@@ -16,6 +16,11 @@ The [2026-11-13 parity record](ui-implementation-checkpoint.md) retains its own
 build and captures. These are historical comparisons, not acceptance of a newly
 built app. New comparisons identify commit, scenario, profile, theme and viewport.
 
+The working revision predates the GEN-63 UI system pass (`78654d5`), which
+changed how every composite renders while keeping its states. The register
+below still lists the states; a new comparison pins a later provisional
+revision ([UI parity](../workflows/ui-parity.md)) rather than this one.
+
 ## Fixture register
 
 All 134 named states in 25 fixture modules at the working revision are listed.

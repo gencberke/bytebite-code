@@ -31,7 +31,9 @@ recorded acceptance of an older build does not verify today's tree.
 - **Design:** approved composites are the visual contract. Preserve their approved
   version; do not change a fixture merely to claim parity. Screens map and compose,
   with no product markup/layout/copy of their own. Use tokens from
-  `apps/desktop/src/styles/main.css`. Visible changes follow the parity workflow
+  `apps/desktop/src/styles/main.css` and the style guide's control scale,
+  recipes and `components/ui/` primitives; `pnpm check:ui` enforces its
+  mechanical rules. Visible changes follow the parity workflow
   before owner testing, including independent design review. Reuse existing
   primitives and simple composition; preserve keyboard access, focus, reduced
   motion and truthful feedback. Protect reader-controlled scrolling and literal

@@ -8,17 +8,22 @@ if source investigation is needed. Check new capability scope against the invent
 1. Keep `<feature>-view.ts`, `<feature>-samples.ts` and named state exports in
    `*.fixture.tsx` beside the composite. Views describe presentation, not engine
    state; composites do not import contracts/stores. Screens own the mapping.
-2. Consider compatible ready-made libraries before custom generic UI. Record actual
-   compatibility, adaptation and deletion evidence for the choice. Follow
-   style-guide layers/tokens. An uncovered value becomes a token in
-   `apps/desktop/src/styles/main.css`, with light/dark definitions.
+2. Build from the `components/ui/` primitives, the style guide's
+   [control scale](../design/STYLEGUIDE.md#controls) and its state, motion and
+   surface recipes first. Consider compatible ready-made libraries before custom
+   generic UI, and record actual compatibility, adaptation and deletion evidence
+   for the choice. Follow style-guide layers/tokens. An uncovered value becomes
+   a token in `apps/desktop/src/styles/main.css`, with light/dark definitions.
    For new shadcn primitives, run `pnpm dlx shadcn@latest add <name>` in
    `apps/desktop`, use `@/lib/class-names`, remove the `cn` dependency and replace
-   `shadow-md`/`shadow-lg` with `shadow-floating` as the guide specifies.
-3. Inspect meaningful affected states at a fixed viewport in light/dark, and
-   full/reduced motion for animations. Run `pnpm --dir apps/desktop check` and
-   other [impact-selected checks](../testing.md). Search touched files for raw
-   hex colors, `text-[`, `rounded-[` and `shadow-[`; use approved tokens instead.
+   `shadow-md`/`shadow-lg` with `shadow-floating`, then put the primitive on the
+   system as the guide's [Components](../design/STYLEGUIDE.md#components) section says.
+3. Inspect meaningful affected states at a fixed viewport in light/dark, in the
+   color themes when color changes, and full/reduced motion for animations. Run
+   `pnpm check:ui` (fix a finding, or justify it with `ui-check-ignore` on the
+   line), `pnpm --dir apps/desktop check` and other
+   [impact-selected checks](../testing.md). `node scripts/ui-capture.mjs` gives
+   before/after pictures of the design against itself; they are not parity evidence.
 4. For an authorized journey, build design gaps as **pending**
    composites using existing tokens and list them for owner review on the
    feature's Linear issue ([tracking](tracking.md)). Preserve existing approved fixture versions;
