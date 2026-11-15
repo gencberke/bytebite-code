@@ -21,6 +21,14 @@ delivery is accepted; linking the issues grants no visual approval.
 
 **UI system pass (2026-11-15, [GEN-63](https://linear.app/gencberke/issue/GEN-63), commit `78654d5`, merged into `main` by `f6c1a15`):** every composite moved onto one control scale, one set of state, focus, motion and surface recipes, and shared primitives ([style guide](STYLEGUIDE.md#controls)). The fixtures' data and states are unchanged; their rendering is not, so each comparison below predates this pass and needs a rerun before it counts. Evidence is `node scripts/ui-capture.mjs` before and after (396 fixture states and mock stages, light and dark, headless Chrome), reviewed as side-by-side sheets; the captures are git-ignored. No native WebKit run and no parity pass was made. Owner acceptance of the whole pass: not given. The owner approved its bolder moves in their fixtures on 2026-11-16 ([decision record](../decisions.md#gen-63-bolder-moves--2026-11-16)).
 
+**The pass's review notes and Motion (2026-11-16, GEN-63 and [GEN-47](https://linear.app/gencberke/issue/GEN-47)):**
+- An unavailable provider's label is now as readable as its reason: 5.5:1 in light, 7.9:1 in dark.
+- The attachment remove target is 25×24 px and stops at the next tile's edge.
+- Dialog Close has its "Close" tooltip. The tooltip stays shut for the dialog's own opening focus and opens on keyboard focus, checked with real keys in headless Chrome.
+- Settings → Appearance shows Motion and a note on the disabled Amount and Material. The note is pending owner acceptance.
+
+Evidence (git-ignored): `artifacts/gen-63-review` (98 before/after fixture states, the dialog keyboard probe, the Appearance note in light and dark). The independent design review found only the target-size slip, which is now fixed. No native capture of these four changes was made.
+
 New integration compares fixture and native app (decision D-42). Prior mock/real
 comparisons below keep their source identities and limits; mock acceptance is
 not a development gate. The full earlier evidence is in

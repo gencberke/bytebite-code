@@ -74,9 +74,10 @@ expand the implementation scope above.
   surface moves toward the foreground so it keeps 4.5:1 at High. Neutral/Warm/Cool are
   the agreed token themes, not permission to introduce arbitrary palette values:
   Warm and Cool keep Neutral's lightness steps and add one quiet tint per mode.
-  Appearance (System/Light/Dark, color theme, both switches, the amount and the
-  material) is saved
-  and applied by the real app; Motion is shown only in fixtures until it is scheduled.
+  Appearance (System/Light/Dark, color theme, Motion System/Full/Reduced, both
+  switches, the amount and the material) is saved and applied by the real app; Motion
+  joined M1 in D-47. While both surfaces are opaque, a note says Amount and Material
+  apply once one of them is translucent (pending owner acceptance, GEN-47).
 - The UI system pass's bolder moves (GEN-63), approved in their fixtures on
   2026-11-16: an empty surface (the landing, New session) has one 20px title; the
   composer comes forward while it holds focus; a working Turn's "Working for …"

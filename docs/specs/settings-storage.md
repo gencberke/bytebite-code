@@ -44,10 +44,12 @@ or enforce that restriction on arbitrary values.
 
 - `appearance` ([GEN-47](https://linear.app/gencberke/issue/GEN-47)): the typed
   `AppearancePreferences` value in `sphyrna-contracts` (mode, color theme, sidebar and
-  conversation transparency, amount, window material). A missing key or a field that does
-  not decode uses its default (System, Neutral, both off, Medium, Frosted), so a value from another version never
-  blocks startup. The UI saves it with `saveSetting`; the host reads it at startup and on
-  every change to set the window's light/dark and the native material. No secrets.
+  conversation transparency, amount, window material, motion). A missing key or a field
+  that does not decode uses its default (System, Neutral, both off, Medium, Frosted,
+  System motion), so a value from another version never blocks startup. The UI saves it
+  with `saveSetting` and applies mode, theme and motion to the page; the host reads it at
+  startup and on every change to set the window's light/dark and the native material.
+  No secrets.
 
 ## Integration and open choices
 

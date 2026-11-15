@@ -825,3 +825,20 @@ This approves these design moves as surface choices
 ([surfaces](design/surfaces.md)). It does not approve the other fixtures, pin the
 [GEN-30](https://linear.app/gencberke/issue/GEN-30) baseline, or verify the
 real app.
+
+## D-47: The motion setting moves into M1
+
+Status: accepted
+
+Owner, 2026-11-16, answering GEN-47's open questions: the Motion setting joins M1
+("m1'e girsin").
+
+- Settings → Appearance offers Motion (System, Full, Reduced) in the real app, saved in
+  the `appearance` setting and applied to the whole page. This moves X20's motion part
+  from M3 and replaces D-46's "keeps its M3 place" for it; tracked in
+  [GEN-47](https://linear.app/gencberke/issue/GEN-47).
+- The same answer accepts the deeper amber "working" color in Neutral light, which
+  reaches 3:1.
+- Dragging the window by a header is marked OK for now on the owner's word, without a
+  hands-on test; [GEN-32](https://linear.app/gencberke/issue/GEN-32) keeps the window
+  chrome check.

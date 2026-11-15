@@ -48,9 +48,17 @@ inputs](https://reactcosmos.org/docs/fixtures/fixture-inputs) documentation.
 `pnpm --dir apps/desktop check:cosmos` typechecks Cosmos separately and runs the
 selected SDK checks. `pnpm --dir apps/desktop test:ui-patterns` runs only the
 SDK tests. They exercise the actual ApplicationSettings switch and its local
-callback using a simulated DOM, plus a missing-name negative control. Add a
+callback using a simulated DOM, plus a missing-name negative control and the
+dialog Close tooltip's focus rule. Add a
 specific pattern check only when the component and test state fit; there is no
 whole-app or mandatory aggregate gate.
+
+A regression in the dialog check does not fail by itself: the render never
+settles, and memory keeps growing until the machine runs short
+([GEN-63](https://linear.app/gencberke/issue/GEN-63)). So that test runs last,
+with its own timeout, and the script caps the heap at 1 GB, sets a default test
+timeout and exits when the tests end (`--test-force-exit`). Keep these limits
+when you add a check that renders Radix layers.
 
 `@ui-sdk/core/testing` checks selected WAI-ARIA patterns, including accessible
 names, roles, state and keyboard behavior. It dispatches events and can activate

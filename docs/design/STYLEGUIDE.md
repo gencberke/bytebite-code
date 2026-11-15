@@ -196,10 +196,11 @@ A menu row with a second line (a description under its label) takes `py-1.5`; it
 
 ## Appearance options
 
-Light and dark modes, independently selectable sidebar and conversation transparency (including both at once), and the Neutral, Warm and Cool color themes in each mode. The agreed design is in [surfaces](surfaces.md).
+Light and dark modes, independently selectable sidebar and conversation transparency (including both at once), the Neutral, Warm and Cool color themes in each mode, and Motion (System, Full or Reduced). The agreed design is in [surfaces](surfaces.md).
 
 - **Themes are token values.** The root carries `.dark` and `data-palette`. Warm and Cool reuse Neutral's lightness steps with one hue and two chroma amounts per mode (`--tint-hue`, `--tint-surface`, `--tint-text` in `main.css`), so every derived token (washes, focus ring, chat and sidebar) and every contrast ratio follows. Never style a component per theme; a theme that needs a new value gets a token.
 - **Transparency is a surface opacity.** The window draws one native material, Frosted or Liquid Glass (the owner's choice; Frosted keeps text easiest to read); `AppShell` paints the sidebar and the conversation with `--translucent-sidebar` and `--translucent-conversation` from the preset, marks them `data-translucent`, and the page stays unpainted (`data-window-material` on the root). Secondary text inside a translucent surface is stronger than on an opaque one. Dialogs, menus and Settings stay opaque.
+- **Motion is a root attribute.** System follows the system's reduced-motion setting; Full and Reduced set `data-motion` on the root, which the `motion-safe:` / `motion-reduce:` variants, the recipes and `motionReduced()` already honor. Never read the reduced-motion media query directly.
 - **Contrast holds in every theme:** 4.5:1 for text, 3:1 for marks and the focus ring, on the opaque surfaces and over a busy desktop at High.
 
 ## Verifying UI work
