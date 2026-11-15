@@ -1,22 +1,20 @@
 # Architecture recovery and M1 integration
 
-Status: active. Owner-approved direction and planning/preservation assignment,
+Status: completed 2026-11-15 (was active). Owner-approved direction and planning/preservation assignment,
 2026-11-14 ([D-42](../decisions.md#d-42-real-application-first-development-and-two-stage-recovery)).
 Completion owner: coordinating Codex session. This replaces the post-M1-only
 proposal and the mock-first execution assignment; their original records remain
-in the [archive](../archive/README.md).
+in the [archive](README.md).
 
-> **Tracking moved to Linear on 2026-11-15.** This file is the technical record
-> of the foundation cleanup, not a task list. Its steps are finished: the work
-> is committed and the old worktrees were retired on 2026-11-15 ([GEN-8](https://linear.app/gencberke/issue/GEN-8)). What
-> remains is tracked as issues: the owner's acceptance of the history and
-> Changes results [GEN-11](https://linear.app/gencberke/issue/GEN-11) and [GEN-12](https://linear.app/gencberke/issue/GEN-12), the independent code review [GEN-13](https://linear.app/gencberke/issue/GEN-13) and
-> the failing app tests [GEN-52](https://linear.app/gencberke/issue/GEN-52). The remaining M1 features are the issues in
-> the "M1 — Daily use" milestone ([roadmap](../roadmap.md#remaining-m1-work)).
-> Step codes below (A0–A5, Stage A/B) are kept as written; the
-> [old identifier map](../backlog.md#old-identifiers) translates them. This
-> plan is archived once its lasting guidance (part ownership, library selection,
-> M1 feature boundaries, invariants) has a permanent home: [GEN-54](https://linear.app/gencberke/issue/GEN-54).
+> **Historical record, archived 2026-11-15.** The foundation cleanup this plan
+> describes is finished: the work is committed on `main` and the old worktrees
+> are retired. It is not a current instruction or permission. Its lasting
+> guidance now lives in [architecture](../architecture.md#parts-and-what-they-own)
+> (part ownership, libraries, invariants), [testing](../testing.md#measuring-performance)
+> and the [roadmap](../roadmap.md#remaining-m1-work). Open follow-ups are Linear
+> issues: owner acceptance [GEN-11](https://linear.app/gencberke/issue/GEN-11) and [GEN-12](https://linear.app/gencberke/issue/GEN-12), code review [GEN-13](https://linear.app/gencberke/issue/GEN-13), failing app
+> tests [GEN-52](https://linear.app/gencberke/issue/GEN-52). Step codes (A0–A5, Stage A/B) are kept as written; the
+> [old identifier map](../backlog.md#old-identifiers) translates them.
 
 ## Goal and current boundary
 
@@ -558,7 +556,7 @@ to port.
 | Already integrated (files identical here, or committed in history) | `mock-engine-final`, `mock-git`, `mock-research-core`, `mock-research-provider`, `mock-settings-integration`, `mock-attachment-integration`, `r5-provider-state`, `r5-queue-integration`, `r5-question-source` |
 | Superseded drafts (this checkout holds a later form) | `mock-admission-checks`, `mock-attachments`, `mock-changes`, `mock-engine`, `mock-engine-assembled`, `mock-history`, `mock-provider-checks`, `mock-provider-integration`, `mock-providers`, `mock-queue`, `mock-revert-breadth`, `mock-settings`, `r5-codex-questions`, `r5-queue-source` |
 | Paging preparation, assembled here | `r5-paging-engine`, `r5-paging-ui`. Their content is in this checkout's working tree; their review evidence is in archive tarballs 20 and 21. |
-| Rejected trial, kept as reference | `assistant-ui-trial`. Its record is now [in the archive](../archive/assistant-ui-trial.md); nothing of it is in the product. |
+| Rejected trial, kept as reference | `assistant-ui-trial`. Its record is now [in the archive](assistant-ui-trial.md); nothing of it is in the product. |
 | Ported on 2026-11-15 | `ui-dev-boost-cosmos-vercel`. The Cosmos previews and pattern checks are in this checkout; its uncommitted state is archived below. |
 
 The comparison rests on identical files, committed blobs and line coverage of the
@@ -572,7 +570,7 @@ Added preservation, 2026-11-15, under
   records cite but that sit outside any worktree;
 - the uncommitted state of the UI tooling worktree (file archive and patch);
 - the docs tree as it was before the tracking rewrite, apart from the board and
-  status sections already archived under [historical records](../archive/README.md).
+  status sections already archived under [historical records](README.md).
 
 After removal, evidence links in the [journey record](../journeys.md) that point
 into `/tmp/sphyrna-r5-paging-engine` or `/tmp/sphyrna-r5-paging-ui` resolve
@@ -641,7 +639,7 @@ No native performance benefit is claimed by structural changes or old Node probe
 
 PC-01 remains provisional at 0b2c1e7; no fixture revision is approved by this plan.
 The owner's review queue in Linear ([GEN-30](https://linear.app/gencberke/issue/GEN-30); see the [journey record](../journeys.md#owner-review-queue)) owns current visual
-review. The original [choice alternatives/reversal register](../archive/mock-first-m1-run.md#provisional-choices-awaiting-the-owner)
+review. The original [choice alternatives/reversal register](mock-first-m1-run.md#provisional-choices-awaiting-the-owner)
 is preserved; current disposition:
 
 - PC-02, PC-05–08 and PC-10–14 remain provisional within their real feature scope.
@@ -667,7 +665,7 @@ not in a second status history.
   the assembled product or the retained A3 test. The rejected candidate is not
   part of the current application. Independent visual comparison is separate.
 - Prior proposal: author self-check at 04645bf, retained in the
-  [historical proposal](../archive/architecture-transition-proposal-2026-11-14.md);
+  [historical proposal](architecture-transition-proposal-2026-11-14.md);
   it does not review this plan or a future assembled implementation.
 - Current verification: [A2 first flow](../journeys.md#a2-first-assembled-native-history-and-message-flow),
   [A3 library comparison](../journeys.md#a3-assistant-ui-comparison-and-diff-candidate)

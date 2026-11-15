@@ -18,7 +18,7 @@ file, not every document in a category.
 | Observed visual parity and owner acceptance | [UI checkpoint](design/ui-implementation-checkpoint.md) |
 | Work, handoffs and owner decisions | [Working agreement](working-agreement.md), task [workflows](workflows/README.md) |
 | Check selection / execution details | [Testing policy](testing.md) / [native testing guide](testing-native.md) |
-| Substantial package assignment | One [plan](plans/README.md); current [architecture recovery](plans/architecture-recovery.md), no plan per chat or routine edit |
+| Technical plan for substantial work | One [plan](plans/README.md) linked from its issue; no plan per chat or routine edit |
 | Why a choice was made / previous observations | [Decisions](decisions.md) / [archive](archive/README.md) |
 | Findings from other projects | [References](reference/README.md) |
 

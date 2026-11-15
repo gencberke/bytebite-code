@@ -1,7 +1,7 @@
 # Mock-first working visual baseline
 
 Working revision: `0b2c1e79371260b101d9bf5bf71d806b987c17e9` (2026-11-14).
-This is PC-01 in the [active recovery plan](../plans/architecture-recovery.md#pending-owner-choices-and-delivery-gates),
+This is PC-01 in the [archived recovery plan](../archive/architecture-recovery-2026-11-15.md#pending-owner-choices-and-delivery-gates),
 not an owner-approved fixture revision. The historical checkpoint mentions
 `7665f69` as a possible owner-reviewed set, explicitly unconfirmed. No exact
 revision/export approval is inferred from that statement.

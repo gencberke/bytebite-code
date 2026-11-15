@@ -15,7 +15,7 @@ Source: inventory O18 and S1–S4; D-24–D-27, D-30, D-32–D-34;
 T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, paths and differences
 recorded in [t3code-history-paging-findings.md](../reference/t3code-history-paging-findings.md).
 
-D-42 update, 2026-11-14: the [recovery plan](../plans/architecture-recovery.md)
+D-42 update, 2026-11-14: the [recovery plan](../archive/architecture-recovery-2026-11-15.md)
 owns current sequencing. Links to the former mock-first assignment below retain
 historical scope/evidence only, not current execution or acceptance authority.
 

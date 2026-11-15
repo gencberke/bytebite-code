@@ -687,7 +687,7 @@ non-destructive source/evidence preservation, not an unattended product run.
    completion on the journey board. Separate source, native behavior, visual
    comparison and owner acceptance; test counts do not establish delivery.
 
-The [recovery plan](plans/architecture-recovery.md) replaces the old mock-first
+The [recovery plan](archive/architecture-recovery-2026-11-15.md) replaces the old mock-first
 execution assignment and post-M1-only sequencing. D-39 scope and D-41 deferrals
 remain. This decision grants no fixture acceptance, spec approval, dependency
 installation, live-provider use, Git publication or packaging authority. Current

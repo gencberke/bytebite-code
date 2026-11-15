@@ -4,15 +4,16 @@ Status: current implementation boundaries and target architecture. Exact behavio
 
 Step 3 and the first Codex Turn are accepted under their specs (D-17 to D-23). The first bounded durable-history subset is implemented and accepted under [durable-history.md](specs/durable-history.md) (D-24/D-25). Session foundation and native Codex continuation are implemented; Project management is implemented and accepted in Group 2; checkpoints remain a target. Acceptance state is recorded in their briefs. Workspace file changes persist independently of app history.
 
-## Desktop application and recovery
+## Desktop application
 
-D-42 establishes the real application with fixture design previews as the
-working direction. Recovery has two stages: stabilize and consolidate now, then
-narrow boundaries during the rest of M1, without waiting for R7. The
-[recovery plan](plans/architecture-recovery.md) owns the work and evidence;
-this direction does not claim a production feature refactor has occurred.
+Features are developed in the real application, with fixture design previews as
+the visual reference (decision D-42). The foundation was rebuilt and consolidated
+into one checkout in November 2026; the
+[archived recovery plan](archive/architecture-recovery-2026-11-15.md) keeps that
+record. Responsibilities are narrowed feature by feature during the rest of M1;
+no broad refactor is claimed.
 
-The assembled A2 source has `SessionController`, `SessionControlState` and
+The source has `SessionController`, `SessionControlState` and
 `SessionHistoryState` under `src/app`, a `SessionSource` under `src/app-source`,
 and real/legacy-mock composition roots. `SessionScreen` composes shared composites including `AppShell`;
 `real-source` owns Tauri connection and platform calls. Reuse the real
@@ -43,13 +44,82 @@ the affected specs while narrowing responsibilities around the one real
 connection. Create the source outside screens so navigation and remounts do not
 restart work; controllers retain selection, send ordering and drafts. Derived
 caches never invent outcomes. Capabilities absent from the engine remain absent
-from the real UI and are tracked as Linear issues. Libraries for generic UI are considered before custom construction,
-with actual compatibility, adaptation and deletion evidence.
+from the real UI and are tracked as Linear issues.
+
+### Parts and what they own
+
+| Part | Owns |
+| --- | --- |
+| Application root | Source construction, connection, disposal and application lifetime |
+| AppShell | Sidebar/center/right-panel layout and navigation presentation |
+| Feature state/actions | Conversation/history, composer/attachments, settings/providers, changes; each subscribes to the data it needs |
+| Visual composite and fixture | Shared markup/tokens and fixed-data design states |
+| Real source/host | Generated-contract transport; no invented product outcomes |
+| Engine | Authoritative transitions, durable state, runtime/workspace ownership |
+
+Reuse the current AppShell, fixture gallery, composites, pure presentation
+mapping, source ports and the application-lifetime connection. Narrow
+`SessionController` and screen responsibilities where an actual feature needs
+it; do not build a second empty shell or a generic plugin framework. Moving
+files or keeping broad access to a parent state is not ownership separation.
+
+### Libraries for generic interface work
+
+Look for a suitable maintained library before writing generic interface
+machinery. Prefer headless APIs or documented theming hooks that preserve the
+visual contract, and reuse Radix, cmdk and react-markdown where they already
+fit. Popularity alone does not adopt a library, and none is banned. The engine
+stays authoritative: a UI library must not introduce a competing durable queue,
+provider lifetime or outcome store.
+
+| Need | State | Notes |
+| --- | --- | --- |
+| Diffs and code presentation | [Pierre Diffs](https://diffs.com/) 1.6.4 adopted (Apache-2.0) | Renders file-change cards and the Changes panel. Copy, history data and paging stay in the app. |
+| Chat viewport, follow and prepend | Own `SessionView`; assistant-ui rejected | The trial could not preserve the reader's position ([record](archive/assistant-ui-trial.md)). One owner of scroll and anchor behavior. |
+| Long lists | [TanStack Virtual](https://tanstack.com/virtual/latest/docs/introduction), candidate | Only where real viewport work needs it. A virtual DOM does not bound stored or read data. |
+| File tree | [Headless Tree](https://headless-tree.lukasbach.com/), candidate | For an in-scope tree, with our own markup. |
+| Resizable panels | [react-resizable-panels](https://react-resizable-panels.vercel.app/), candidate | Only if it removes meaningful maintenance. |
+| Streaming Markdown | react-markdown in use; [Streamdown](https://streamdown.ai/docs) if a named gap remains | Preserve Markdown, file links, copy and design semantics. |
+| Component previews and pattern checks | React Cosmos and the UI SDK test helper, development only | See [UI tooling](workflows/ui-tooling.md). Radix remains the runtime. |
+
+Record each evaluation where the decision lands (this table, and
+[decisions](decisions.md) when it changes product behavior or adds material
+weight): exact version and license; maintenance and React/native-WebKit
+compatibility; which custom code disappears and what adapter is added; fit with
+canonical engine data, partial history and required states; theming hooks and
+bundle impact; one representative native success and one failure or large-input
+case; and the decision to adopt, reject or defer, with its reason. Record failed
+behavior rather than weakening the comparison to adopt a library.
+
+### Invariants to preserve
+
+Any change to engine or host structure keeps these:
+
+- Durable state and its receipt commit atomically. Commands are idempotent,
+  publication follows commit, and sequence/epoch/revision fences hold. A failed
+  projection rolls back, and a failed transaction has no effects. An accepted
+  command is not completed work.
+- Runtime, response permits, shutdown/recovery and workspace ownership stay
+  truthful. A missing cache entry proves neither deletion nor a terminal outcome.
+- Unfinished content stays readable until relaunch (D-37): no silent eviction,
+  persistence or truncation. Saved history and receipts are never pruned
+  automatically. Normal Markdown, whole-reply copy and supported large-output
+  and diff behavior are preserved.
+- Provider I/O stays outside decision and SQL work; Tauri and UI types stay out
+  of the engine.
+
+Extract engine decisions one concrete command family at a time: give the
+decision only the inputs it needs and have it return proposed changes, receipt
+and effects, while admission revalidation, serialization, the writer and
+transition ordering stay where they are. Do not combine a feature with a
+concurrency rewrite, WAL/readers, an event bus or outbox framework, new OS
+ports, remote infrastructure or a later milestone's features. Structural work
+continues when the next feature needs it; unneeded restructuring does not gate M1.
 
 ## Current durable-history boundary
 
-A2 integrates the previously isolated paging engine and shared consumer in the
-authoritative checkout. Source uses schema v8: normalized Turn/Item headers and
+The paging engine and the shared history interface are assembled in this
+checkout. Source uses schema v8: normalized Turn/Item headers and
 text parts are canonical, and duplicate legacy Turn/Item payload tables are
 removed transactionally. Sessions, original Requests, command receipts, settings,
 Projects and owned-runtime records remain durable. The owning

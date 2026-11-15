@@ -1,7 +1,7 @@
 # UI implementation checkpoint
 
 D-42 update, 2026-11-14: new integration uses fixture/native-app comparisons
-under the [recovery plan](../plans/architecture-recovery.md). Prior mock/real
+under the [recovery plan](../archive/architecture-recovery-2026-11-15.md). Prior mock/real
 comparisons below retain their source identities and limits; mock acceptance
 is no longer a development gate. Fixture/owner acceptance remains explicit.
 

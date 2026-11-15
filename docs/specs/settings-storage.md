@@ -6,7 +6,7 @@ authorizes the storage foundation; individual settings and their meaning remain
 to be specified by the relevant journeys. This is not owner acceptance of the
 UI-facing contract.
 
-D-42 update, 2026-11-14: the [recovery plan](../plans/architecture-recovery.md)
+D-42 update, 2026-11-14: the [recovery plan](../archive/architecture-recovery-2026-11-15.md)
 owns current sequencing. Links to the former mock-first assignment below retain
 historical scope/evidence only, not current execution or acceptance authority.
 

@@ -69,7 +69,8 @@ milestone is unscheduled.
    an artificial daily report.
 3. **Finish.** Replace the summary with a `## Result`: what the user can now do,
    what was actually tried, and what remains. Put commands, source identity and
-   pictures in their repo home and link them. If the owner must accept or decide,
+   pictures in their repo home and link them. Commits name the issue; branch
+   rules are in the [working agreement](../working-agreement.md#git). If the owner must accept or decide,
    move the issue to In Review, assign the owner and say exactly what to look at.
    Otherwise move it to Done.
 4. **Leftovers.** File follow-up work as its own issue and link it. A follow-up

@@ -7,7 +7,7 @@
 > or permission. Original wording is kept; only link paths were adjusted.
 
 Updated: 2026-11-15. Completion owner: coordinating Codex session. The
-[architecture recovery plan](../plans/architecture-recovery.md) owns the active
+[architecture recovery plan](architecture-recovery-2026-11-15.md) owns the active
 assignment; the [journey workflow](../workflows/journey.md) owns the method.
 
 ## Current recovery
@@ -24,7 +24,7 @@ authoritative checkout and verifies the first scripted-native flow.
 | A4 technical completion is verified: all 15 PH1–PH9 native cases pass on one build, including ordinary/nested anchors, 2,122-Item repeated traversal, actual resync, live revisions, complete retained Copy, near-budget Retry, real locks, migration/corruption and restart. | Pending reference/owner acceptance and physical-input/motion timing; measured multi-MiB WebKit rendering cost is U-27. | [A4 completion evidence](../journeys.md#a4-foundation-completion); review pending pairs, then separately assigned A5 disposition. |
 | A0 preserved 26 non-main worktrees, 365 dirty paths and selected evidence; main planning inputs are saved separately. | Archive exclusions and disposition must be assessed before removing any tree. | One working checkout after useful source is integrated and affected real flows pass. |
 
-[Preservation records and stage checklist](../plans/architecture-recovery.md#progress-and-next-action)
+[Preservation records and stage checklist](architecture-recovery-2026-11-15.md#progress-and-next-action)
 are current. The [prior pause handoff](../journeys.md#owner-requested-pause-after-mounted-consumer-checks)
 retains exact checkpoint/review identities. Source fixes, native behavior, visual
 comparison and owner acceptance remain distinct. Historical entries below do not
@@ -101,6 +101,6 @@ commit or live-run permission is renewed.
 11. A4 command-output Copy success/failure/drop-notice fixtures are pending. Review the [large-content native/fixture comparison](../journeys.md#a4-large-messages-and-command-output); existing approved fixture definitions remain unchanged.
 
 New pending composites and other provisional choices will be linked here as they
-are built. The [current choice disposition](../plans/architecture-recovery.md#pending-owner-choices-and-delivery-gates)
+are built. The [current choice disposition](architecture-recovery-2026-11-15.md#pending-owner-choices-and-delivery-gates)
 links the preserved alternatives/reversal register. Existing provisional designs
 are not approved by changing the development method.

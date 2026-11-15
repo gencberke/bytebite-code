@@ -73,6 +73,20 @@ model prose alone is insufficient. Missing prerequisites, quota/auth failures or
 an approval never elicited remain failed or unverified, not silently skipped or
 replaced by scripted evidence. See [live gates](testing-native.md#first-real-provider-gate).
 
+## Measuring performance
+
+Measure only a named resource problem: startup or navigation scaling, stream
+IPC/CPU, control latency, cache or buffer retention, or renderer work.
+Distinguish encoded bytes, retained content and process memory. Record the
+baseline, source, fixture, tools and budget before optimizing; use paired
+samples and account for variance. Try removing redundant work before
+redesigning concurrency or buffering. An unnecessary optimization may be
+rejected; a correctness obligation stays open. A structural change or an old
+probe claims no native performance benefit.
+
+When the affected coverage is unknown, say so and choose checks deliberately;
+unknown coverage never silently selects zero checks.
+
 ## Command routes
 
 Run from the repository root. `pnpm docs:check` plus whitespace checks covers

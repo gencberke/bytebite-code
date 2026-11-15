@@ -31,8 +31,8 @@ and owner acceptance. The [journey record](journeys.md) defines the ten journeys
 and keeps their evidence. Historical mock evidence remains separate. Decision
 D-41 defers exact Revert and moving a Session into a Project beyond M1.
 
-The [recovery plan](plans/architecture-recovery.md) records how the working
-foundation was rebuilt before the remaining M1 features. Engine and UI
+The [archived recovery plan](archive/architecture-recovery-2026-11-15.md) records
+how the working foundation was rebuilt before the remaining M1 features. Engine and UI
 responsibilities may be held by one session or divided across models (D-36); the
 completion owner checks the assembled app. Fixture-only controls do not
 establish real behavior.
@@ -81,6 +81,19 @@ owner's request, and its UI is integrated with it rather than left to the end.
 | The app is installable | [GEN-28](https://linear.app/gencberke/issue/GEN-28) | Owner choice of code identity |
 | Pending designs are approved; keyboard and hover are tried by hand; window chrome matches | [GEN-30](https://linear.app/gencberke/issue/GEN-30), [GEN-31](https://linear.app/gencberke/issue/GEN-31), [GEN-32](https://linear.app/gencberke/issue/GEN-32), [GEN-33](https://linear.app/gencberke/issue/GEN-33) | Owner review |
 | M1 acceptance on Codex and Claude Code | [GEN-29](https://linear.app/gencberke/issue/GEN-29) | Everything above |
+
+Before a feature expands, establish its boundary:
+
+- **Providers and Claude Code:** the existing provider trait and registry,
+  instance-owned configuration and host composition; separate test or process
+  transport from the production interface where required.
+- **Settings, composer and attachments:** feature-owned drafts, actions and
+  subscriptions; one coordinated path from preparation through admission to
+  association.
+- **Controls and questions:** current controls independent of history; narrow
+  queue and question decisions with explicit accepted and uncertain outcomes.
+- **M1 acceptance:** the deferred scope (D-41), pending designs and choices, and
+  the installed-provider gates.
 
 The current Changes panel and the history foundation are built and await the
 owner's acceptance ([GEN-12](https://linear.app/gencberke/issue/GEN-12), [GEN-11](https://linear.app/gencberke/issue/GEN-11)).

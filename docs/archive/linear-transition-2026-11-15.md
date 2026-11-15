@@ -41,7 +41,7 @@ continues to own A4 scope and order throughout the pilot.
 ## Pilot: delayed revisions on an open history diff
 
 Suggested issue title: **Preserve the latest revision in an open history diff card**.
-This is one slice of [A4 completion](../plans/architecture-recovery.md#a4-completion-run--2026-11-14),
+This is one slice of [A4 completion](architecture-recovery-2026-11-15.md#a4-completion-run--2026-11-14),
 not the current-workspace Changes panel and not full A4 closure.
 
 User outcome: when a provider file-change card updates while its earlier diff

@@ -1,6 +1,6 @@
 # Mock-first M1 run — historical record
 
-> The owner superseded the development method and assignment on 2026-11-14 (D-42). The current recovery plan is [Architecture recovery](../plans/architecture-recovery.md); current M1 scope and evidence remain in the roadmap and journey board. This body retains its original context, links, permissions and statuses as historical evidence only; it grants no authority to resume, commit or run providers.
+> The owner superseded the development method and assignment on 2026-11-14 (D-42). The current recovery plan is [Architecture recovery](architecture-recovery-2026-11-15.md); current M1 scope and evidence remain in the roadmap and journey board. This body retains its original context, links, permissions and statuses as historical evidence only; it grants no authority to resume, commit or run providers.
 
 ---
 

@@ -1320,7 +1320,7 @@ RSS or PH3 acceptance. No persisted line index or contract change was added.
 ## Owner-requested pause after mounted consumer checks
 
 D-42 continuation note, 2026-11-14: this preserves the product-source pause
-and exact unfinished obligations. The current [recovery plan](plans/architecture-recovery.md)
+and exact unfinished obligations. The current [recovery plan](archive/architecture-recovery-2026-11-15.md)
 supersedes its post-M1 sequencing and old execution assignment. Documentation
 and non-destructive preservation proceeded; product/native execution did not.
 
@@ -1472,7 +1472,7 @@ this A2 closeout.
 2026-11-14, owner-assigned assembled evaluation. Completion owner: coordinating
 Codex session; sole product writer/native runner. Read-only API/diff research
 and independent image comparison released their scopes. No commit or worktree
-cleanup occurred. [Decision and next slice](plans/architecture-recovery.md#a3-viewport-evaluation--closed-without-adoption).
+cleanup occurred. [Decision and next slice](archive/architecture-recovery-2026-11-15.md#a3-viewport-evaluation--closed-without-adoption).
 
 The old isolated trial was adapted to the current bounded history UI using
 `@assistant-ui/store@0.3.23`'s public client viewport controller. No full runtime
@@ -1549,7 +1549,7 @@ takes a full string, while Sphyrna has no canonical before/after file bodies;
 partial metadata does not make it an incremental history parser. Existing
 DiffLines also serves Changes and Turn rollups.
 
-The [plan's selected native trial](plans/architecture-recovery.md#a3-next-slice--real-diff-body-evaluation)
+The [plan's selected native trial](archive/architecture-recovery-2026-11-15.md#a3-next-slice--real-diff-body-evaluation)
 defines success, large/Unicode/error/revision/clipboard, WebKit/theme/scroll and
 bundle checks. No Pierre package was installed or native diff behavior verified
 in this slice. A3 continues there; A4/A5/M1 are not closed by this evaluation.
@@ -1560,7 +1560,7 @@ in this slice. A3 continues there; A4/A5/M1 are not closed by this evaluation.
 completion, product/dependency/test writes and the sole native runner. No new
 checkout, commit, checkpoint/index/HEAD/ref operation or live provider call. Only the external
 Codex peer is scripted; UI, WebKit/Tauri, engine, SQLite and adapter remain real.
-[Selection/remaining boundary](plans/architecture-recovery.md#a3-pierre-result--provider-cards-and-quiet-composer).
+[Selection/remaining boundary](archive/architecture-recovery-2026-11-15.md#a3-pierre-result--provider-cards-and-quiet-composer).
 
 ### Observed result and code responsibility
 

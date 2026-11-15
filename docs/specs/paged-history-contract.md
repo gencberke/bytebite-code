@@ -10,7 +10,7 @@ three Turns open initially; the top edge loads one older Turn with a small
 indicator. The current source implements the generated seam, while this draft is not
 blanket approval of nested body UX or complete delivered behavior.
 
-D-42 update, 2026-11-14: the [recovery plan](../plans/architecture-recovery.md)
+D-42 update, 2026-11-14: the [recovery plan](../archive/architecture-recovery-2026-11-15.md)
 owns current sequencing. Links to the former mock-first assignment below retain
 historical scope/evidence only, not current execution or acceptance authority.
 

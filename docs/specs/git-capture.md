@@ -13,7 +13,7 @@ establish owner acceptance or a complete checkpoint policy. The assigned scope
 is C1/C2 in the [inventory](../reference/t3code-inventory.md) and E4 in the
 [mock-first plan](../archive/mock-first-m1-run.md).
 
-D-42 update, 2026-11-14: the [recovery plan](../plans/architecture-recovery.md)
+D-42 update, 2026-11-14: the [recovery plan](../archive/architecture-recovery-2026-11-15.md)
 owns current sequencing. Links to the former mock-first assignment below retain
 historical scope/evidence only, not current execution or acceptance authority.
 

@@ -10,14 +10,14 @@ Documentation correction owner: Codex; ownership is released after the focused
 document/preview checks. A2 integration is assigned to the coordinating session under the recovery plan.
 
 D-42 update, 2026-11-14: retained technical draft and acceptance obligations.
-Current sequencing/ownership is in [Architecture recovery](architecture-recovery.md),
+Current sequencing/ownership is in [Architecture recovery](../archive/architecture-recovery-2026-11-15.md),
 not the historical mock-first assignment. No new execution authority follows
 from this draft; reconcile current checkpoints at A1 before product changes.
 
 ## Recovery input and implementation review
 
 Current assignment and ownership are in [status](../status.md) and the
-[recovery plan](architecture-recovery.md), not this retained technical draft.
+[recovery plan](../archive/architecture-recovery-2026-11-15.md), not this retained technical draft.
 The earlier mock-first execution/commit allowances are superseded. Delegates
 released their paths; the owner subsequently assigned A2 integration and
 scripted-native verification to the coordinating session.

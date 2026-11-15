@@ -60,8 +60,10 @@ the issue's current summary or the plan and notify known collaborators. Stale
 assignments are not current ownership; an issue is coordination, not a
 filesystem lock.
 
-Substantial parallel code work uses separate branches/worktrees. The completion
-owner arranges transfer and integration within current authority. A solo feature
+Substantial parallel code work uses separate issue branches, in worktrees when
+sessions run at the same time. The completion owner arranges transfer and
+integration within current authority and removes each worktree once its branch
+is merged; record any worktree in the issue while it exists. A solo feature
 needs no worktree split. Do not stash, reset or switch another session's checkout.
 
 Give workers a self-contained brief: goal, context, scope/path ownership, done
@@ -70,9 +72,20 @@ The completion owner checks decisive evidence and the assembled result.
 
 ## Git
 
-Only commit/push/tag/open a PR when asked. Commit your own changes, with an
-imperative subject of at most 72 characters prefixed `engine:`, `ui:` or `docs:`,
-and a body explaining why.
+`main` is the daily branch and there is one checkout. Only commit, push, tag or
+open a PR when asked.
+
+- A routine change is committed on `main`.
+- Substantial, risky or parallel work gets a short-lived branch named after its
+  issue, `gen-<number>-<short-name>` (Linear suggests one), cut from `main` and
+  merged back when the issue closes. Delete the branch after the merge. Do not
+  keep long-lived side branches.
+- Commit your own changes, with an imperative subject of at most 72 characters
+  prefixed `engine:`, `ui:` or `docs:`, and a body explaining why. Name the
+  issue (`GEN-21`) in the body.
+- Uncommitted work is the only copy of itself. When a task pauses with changes
+  in the tree, say so in the issue's current summary and ask the owner for a
+  checkpoint commit.
 
 ## Related policies
 

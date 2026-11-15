@@ -1,6 +1,6 @@
 # Original post-M1 architecture proposal — historical record
 
-> Superseded on 2026-11-14 by the owner-approved [two-stage recovery plan](../plans/architecture-recovery.md). The original proposal is retained below with its original source identity and sequencing assumptions. It grants no current implementation or execution authority.
+> Superseded on 2026-11-14 by the owner-approved [two-stage recovery plan](architecture-recovery-2026-11-15.md). The original proposal is retained below with its original source identity and sequencing assumptions. It grants no current implementation or execution authority.
 
 ---
 

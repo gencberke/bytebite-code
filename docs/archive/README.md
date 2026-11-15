@@ -23,6 +23,9 @@ These snapshots keep the last repo-tracked state; the
 - [Status snapshot](status-2026-11-15.md): the last long-form handoff.
 - [Linear transition record](linear-transition-2026-11-15.md): ownership mapping,
   playground and connection verification.
+- [Architecture recovery plan](architecture-recovery-2026-11-15.md): how the
+  working foundation was rebuilt and consolidated (steps A0–A5), the library
+  trials and the disposition of every old worktree. Completed 2026-11-15.
 - [assistant-ui viewport trial](assistant-ui-trial.md): the rejected scroll
   library trial, copied from its worktree before retirement.
 - [Vercel frontend tools assessment](vercel-frontend-findings-2026-11-14.md):
@@ -38,7 +41,7 @@ These snapshots keep the last repo-tracked state; the
   evidence and permissions; superseded by D-42, with no renewed run authority.
 - [Original post-M1 architecture proposal](architecture-transition-proposal-2026-11-14.md):
   preserves the initial analysis and sequencing. The current
-  [two-stage recovery plan](../plans/architecture-recovery.md) replaces it.
+  [two-stage recovery plan](architecture-recovery-2026-11-15.md) replaces it.
 
 ## Accepted packages and coordination
 
