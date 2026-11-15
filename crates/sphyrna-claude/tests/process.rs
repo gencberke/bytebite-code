@@ -737,3 +737,46 @@ async fn multi_select_with_other_sends_all_literal_values() {
         );
     }
 }
+
+#[test]
+fn descriptor_matches_the_registered_ui_provider() {
+    let provider = ClaudeProvider::new(std::path::PathBuf::from("/unused/claude"));
+    assert_eq!(provider.descriptor().name, "Claude");
+}
+#[tokio::test]
+async fn snapshot_only_child_blocks_keep_distinct_identity() {
+    use std::collections::HashMap;
+    let f = Fixture::new("snapshot-only-child");
+    let (_controls, mut events, task) = f.start();
+    let mut items = HashMap::new();
+    loop {
+        match next(&mut events).await {
+            ProviderEvent::ItemUpdated {
+                reference,
+                item_kind,
+                text,
+                completed: true,
+                ..
+            } => {
+                items.insert(reference, (item_kind, text));
+            }
+            ProviderEvent::Terminal {
+                outcome: Outcome::Completed,
+            } => break,
+            _ => {}
+        }
+    }
+    task.await.unwrap().unwrap();
+    assert_eq!(items.len(), 3);
+    assert!(
+        items.values().any(
+            |(kind, text)| *kind == sphyrna_contracts::ItemKind::Reasoning && text == "Reason"
+        )
+    );
+    assert!(items.values().any(|(kind, text)| *kind
+        == sphyrna_contracts::ItemKind::AssistantMessage
+        && text == "First"));
+    assert!(items.values().any(|(kind, text)| *kind
+        == sphyrna_contracts::ItemKind::AssistantMessage
+        && text == "Second"));
+}

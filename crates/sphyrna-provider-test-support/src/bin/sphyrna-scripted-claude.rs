@@ -67,6 +67,7 @@ enum Scenario {
     InvalidStreamOrder,
     EarlyPermission,
     OrphanToolResult,
+    SnapshotOnlyChild,
     BlocksEmpty,
     BlocksThinking,
 }
@@ -98,6 +99,7 @@ impl Scenario {
             Ok("invalid-stream-order") => Ok(Self::InvalidStreamOrder),
             Ok("early-permission") => Ok(Self::EarlyPermission),
             Ok("orphan-tool-result") => Ok(Self::OrphanToolResult),
+            Ok("snapshot-only-child") => Ok(Self::SnapshotOnlyChild),
             Ok("blocks-empty") => Ok(Self::BlocksEmpty),
             Ok("blocks-thinking") => Ok(Self::BlocksThinking),
             _ => Err("set a supported SPHYRNA_CLAUDE_SCENARIO".into()),
@@ -501,6 +503,24 @@ impl Peer {
                 )?;
                 stream(&self.session, json!({"type":"message_stop"}))?;
                 result(&self.session, &self.options.model, RESPONSE)?;
+                self.finished = true;
+            }
+            Scenario::SnapshotOnlyChild => {
+                for (uuid, kind, text) in [
+                    ("child-frame-1", "thinking", "Reason"),
+                    ("child-frame-2", "text", "First"),
+                    ("child-frame-3", "text", "Second"),
+                ] {
+                    let field = if kind == "thinking" {
+                        "thinking"
+                    } else {
+                        "text"
+                    };
+                    let frame = json!({"type":"assistant","uuid":uuid,"session_id":self.session,"parent_tool_use_id":"parent-tool", "message":{"id":MESSAGE,"role":"assistant","content":[{"type":kind,field:text}]}});
+                    send(frame.clone())?;
+                    send(frame)?;
+                }
+                result(&self.session, &self.options.model, "FirstSecond")?;
                 self.finished = true;
             }
             Scenario::OrphanToolResult => {

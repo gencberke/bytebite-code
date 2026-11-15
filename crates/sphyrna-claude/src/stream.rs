@@ -142,7 +142,7 @@ impl Streams {
     /// Assistant snapshots can contain one completed block, even when that
     /// block's stream index is not zero. Correlate against that message's
     /// stream, retaining completed messages for snapshots arriving after stop.
-    pub fn snapshot_indices(&mut self, frame: &Value) -> Result<Vec<u64>, String> {
+    pub fn snapshot_references(&mut self, frame: &Value) -> Result<Vec<String>, String> {
         let parent = match frame.get("parent_tool_use_id") {
             Some(Value::Null) => None,
             Some(Value::String(id)) if !id.is_empty() => Some(id.clone()),
@@ -159,7 +159,13 @@ impl Streams {
             _ => self.finished.get_mut(&(parent, id.to_owned())),
         };
         let Some(message) = message else {
-            return Ok((0..content.len() as u64).collect());
+            let uuid = frame["uuid"]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .ok_or("Claude assistant snapshot missing uuid")?;
+            return Ok((0..content.len())
+                .map(|position| format!("claude-snapshot:{uuid}:{position}"))
+                .collect());
         };
         let full_snapshot = content.len() > 1
             && content.iter().enumerate().all(|(i, block)| {
@@ -188,7 +194,7 @@ impl Streams {
                         .filter_map(|(i, previous)| (previous == block).then_some(*i))
                         .collect();
                     if matching.len() == 1 {
-                        result.push(matching[0]);
+                        result.push(format!("{id}:{}", matching[0]));
                         continue;
                     }
                     if matching.len() > 1 {
@@ -211,7 +217,7 @@ impl Streams {
                 }
             };
             message.snapshots.insert(index, block.clone());
-            result.push(index);
+            result.push(format!("{id}:{index}"));
         }
         Ok(result)
     }
