@@ -7,14 +7,16 @@ proposal and the mock-first execution assignment; their original records remain
 in the [archive](../archive/README.md).
 
 > **Tracking moved to Linear on 2026-11-15.** This file is the technical record
-> of the foundation cleanup, not a task list. What remains is tracked as issues:
-> retiring the old worktrees [GEN-8](https://linear.app/gencberke/issue/GEN-8), committing the work [GEN-34](https://linear.app/gencberke/issue/GEN-34), the owner's
-> acceptance of the history and Changes results [GEN-11](https://linear.app/gencberke/issue/GEN-11) and [GEN-12](https://linear.app/gencberke/issue/GEN-12), and the
-> independent code review [GEN-13](https://linear.app/gencberke/issue/GEN-13). The remaining M1 features are the issues in
+> of the foundation cleanup, not a task list. Its steps are finished: the work
+> is committed and the old worktrees were retired on 2026-11-15 ([GEN-8](https://linear.app/gencberke/issue/GEN-8)). What
+> remains is tracked as issues: the owner's acceptance of the history and
+> Changes results [GEN-11](https://linear.app/gencberke/issue/GEN-11) and [GEN-12](https://linear.app/gencberke/issue/GEN-12), the independent code review [GEN-13](https://linear.app/gencberke/issue/GEN-13) and
+> the failing app tests [GEN-52](https://linear.app/gencberke/issue/GEN-52). The remaining M1 features are the issues in
 > the "M1 — Daily use" milestone ([roadmap](../roadmap.md#remaining-m1-work)).
 > Step codes below (A0–A5, Stage A/B) are kept as written; the
-> [old identifier map](../backlog.md#old-identifiers) translates them. Archive
-> this plan when [GEN-8](https://linear.app/gencberke/issue/GEN-8) closes.
+> [old identifier map](../backlog.md#old-identifiers) translates them. This
+> plan is archived once its lasting guidance (part ownership, library selection,
+> M1 feature boundaries, invariants) has a permanent home: [GEN-54](https://linear.app/gencberke/issue/GEN-54).
 
 ## Goal and current boundary
 
@@ -53,7 +55,7 @@ commit/publication or packaging authority is implied.
 | A2 — Exercise the assembled path early | Complete for the selected first flow | Engine/host/UI are assembled in the current checkout. Native latest-three/older-read/message/restart and adjacent main/Stop pass; affected visual comparison is scoped. Full paging remains A4. |
 | A3 — Replace justified generic UI work | Selected trials and current Changes connected; owner review pending | assistant-ui viewport rejected; Pierre provider-card trial and D-43 current-workspace panel pass selected native cases. Quiet composer remains. Broader history adoption/performance gates remain A4. |
 | A4 — Close the foundation | Technical completion verified; owner acceptance pending | All 15 assembled PH1–PH9 native cases and affected engine/controller checks pass on the recorded source. Nested/repeated traversal, actual resync, near-budget Retry, live revisions, full retained Copy, migration/restart and resource measurement are covered. Pending references, physical-input/motion timing and owner acceptance remain explicit. |
-| A5 — Consolidate and retire worktrees | Disposition recorded 2026-11-15; removal awaits the owner ([GEN-8](https://linear.app/gencberke/issue/GEN-8)) | Nothing remains to port; the UI tooling branch is in this checkout ([GEN-9](https://linear.app/gencberke/issue/GEN-9)). Every tree has a disposition below and a verified archive. No tree is removed yet. |
+| A5 — Consolidate and retire worktrees | Complete, 2026-11-15 ([GEN-8](https://linear.app/gencberke/issue/GEN-8)) | Nothing remained to port; the UI tooling branch is in this checkout ([GEN-9](https://linear.app/gencberke/issue/GEN-9)). Every tree has a disposition below and a verified archive. All 27 non-main worktrees were removed after the work was committed; branches are kept. |
 | B — Remaining M1 integrations | Queued behind A's working foundation | Ordered feature slices below; each closes before its dependent slice expands. |
 
 ### Preservation records
@@ -576,10 +578,12 @@ After removal, evidence links in the [journey record](../journeys.md) that point
 into `/tmp/sphyrna-r5-paging-engine` or `/tmp/sphyrna-r5-paging-ui` resolve
 through tarballs 20 and 21, not on disk.
 
-Remaining before the folders are deleted: the owner's approval, and preferably a
-commit of this checkout first, because its working tree is the only copy of the
-assembled work. Removal uses `git worktree remove` per tree and deletes no
-branch. The 27 non-main trees hold about 39.8 GiB, almost all build output.
+Removal, 2026-11-15: the owner approved deletion after a commit. The assembled
+work was committed (`e98d3ff`, `2538c01`, `e3b5b62`, `b7710fd`), then all 27
+non-main trees were removed with `git worktree remove`; no branch was deleted.
+`git worktree list` shows only this checkout. The trees held about 39.8 GiB,
+almost all build output. Unregistered folders under `/tmp` (research clones,
+probes and build targets named `sphyrna-*`) were not part of this removal.
 
 ## Stage B — complete M1 through explicit owners
 

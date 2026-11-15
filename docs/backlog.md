@@ -23,7 +23,7 @@ meet; do not use the codes for new work.
 | A2 | First history and message flow assembled in the real app | Done; [evidence](journeys.md#a2-first-assembled-native-history-and-message-flow) |
 | A3 | Library trials: scroll library (rejected), Pierre diff cards, current Changes panel | Owner acceptance: [GEN-12](https://linear.app/gencberke/issue/GEN-12) |
 | A4 | History foundation: reading position, large output, Retry, diff updates | Owner acceptance: [GEN-11](https://linear.app/gencberke/issue/GEN-11); code review: [GEN-13](https://linear.app/gencberke/issue/GEN-13) |
-| A5 | One checkout; retire old worktrees | [GEN-8](https://linear.app/gencberke/issue/GEN-8) |
+| A5 | One checkout; retire old worktrees | Done 2026-11-15 ([GEN-8](https://linear.app/gencberke/issue/GEN-8)); [record](plans/architecture-recovery.md#one-checkout-and-worktree-disposition) |
 | Stage A / Stage B | Foundation cleanup / the remaining M1 features | Milestones "Foundation cleanup" and "M1 — Daily use" |
 | R0–R5 | Rounds of the earlier mock-first run | Historical; [archive](archive/mock-first-m1-run.md) |
 | R6, R7 | Verified M1 candidate; owner acceptance and installable delivery | [GEN-29](https://linear.app/gencberke/issue/GEN-29), [GEN-28](https://linear.app/gencberke/issue/GEN-28) |

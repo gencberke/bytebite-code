@@ -29,20 +29,25 @@ their issues.
 ## Now and next
 
 See the [board](https://linear.app/gencberke/project/sphyrna-e25be85fa014).
-The "Foundation cleanup" milestone holds what closes this phase: retiring the old
-worktrees ([GEN-8](https://linear.app/gencberke/issue/GEN-8)), committing the work ([GEN-34](https://linear.app/gencberke/issue/GEN-34)), the owner's acceptance of the
-history and Changes results ([GEN-11](https://linear.app/gencberke/issue/GEN-11), [GEN-12](https://linear.app/gencberke/issue/GEN-12)), an independent code review
-([GEN-13](https://linear.app/gencberke/issue/GEN-13)) and the failing app tests ([GEN-52](https://linear.app/gencberke/issue/GEN-52)). The first M1 items are the Claude Code investigation ([GEN-14](https://linear.app/gencberke/issue/GEN-14)) and the
-question card Enter bug ([GEN-21](https://linear.app/gencberke/issue/GEN-21)).
+The "Foundation cleanup" milestone holds what closes this phase: the owner's
+acceptance of the history and Changes results ([GEN-11](https://linear.app/gencberke/issue/GEN-11), [GEN-12](https://linear.app/gencberke/issue/GEN-12)), an independent
+code review ([GEN-13](https://linear.app/gencberke/issue/GEN-13)), the failing app tests ([GEN-52](https://linear.app/gencberke/issue/GEN-52)), the choice of the daily
+branch ([GEN-34](https://linear.app/gencberke/issue/GEN-34)) and closing the recovery plan ([GEN-54](https://linear.app/gencberke/issue/GEN-54)). The first M1 items are
+the Claude Code investigation ([GEN-14](https://linear.app/gencberke/issue/GEN-14)) and the question card Enter bug
+([GEN-21](https://linear.app/gencberke/issue/GEN-21)).
 
 ## Before you work
 
 - **One checkout:** `/Users/gencberke/Documents/github/sphyrna-v2`, branch
   `chore/consolidate-and-linear-tracking`, created 2026-11-15 from
-  `codex/durable-history` at `0fca238`. Everything since that commit is
-  uncommitted ([GEN-34](https://linear.app/gencberke/issue/GEN-34)). Do not stash, reset or switch branches here.
-- **Old worktrees** still exist until [GEN-8](https://linear.app/gencberke/issue/GEN-8) closes. Do not work in them; their
-  disposition is recorded in the [recovery plan](plans/architecture-recovery.md#one-checkout-and-worktree-disposition).
+  `codex/durable-history` at `0fca238` and pushed to `origin`. The history,
+  Changes, UI tooling and tracking work is committed there. `main` does not
+  have it yet; which branch becomes the daily one is [GEN-34](https://linear.app/gencberke/issue/GEN-34). Do not stash,
+  reset or switch another session's work.
+- **No other worktrees.** The 27 old ones were retired on 2026-11-15; their
+  branches, the preservation archive and the
+  [disposition record](plans/architecture-recovery.md#one-checkout-and-worktree-disposition)
+  remain. Create a worktree only for substantial parallel work.
 - **Evidence** under `artifacts/` is local and ignored by Git. Transfer or rerun
   it in another checkout; its absence is never a fresh pass.
 - **Native tests** script only the external provider; UI, Tauri, engine, adapter
