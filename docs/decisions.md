@@ -805,3 +805,23 @@ Transparency is included, and the system's Liquid Glass material is acceptable f
 - The themes stay token themes: no palette values outside the token system and no
   accent choice yet. The motion setting, which shares GEN-47, was not named by the
   owner and keeps its M3 place until the owner decides.
+
+## GEN-63 bolder moves — 2026-11-16
+
+The owner looked at the UI system pass's bolder moves in the fixture gallery and
+approved them as they are for now ("şuanlık böyle okydir … fixture'ları
+onaylıyorum"). The shown states, rendered from `main` at `435a75e` (components as
+of `78654d5` and `248334f`), dark theme unless noted:
+
+- `app-shell` / `landing`: the empty-surface title and the shortcut keycaps.
+- `new-session` / `gitProjectReady`: the New session title.
+- `composer` / `idleMultilineDraft`, light theme: the composer coming forward while
+  focused.
+- `session-turn` / `working`, motion full: the shimmer on the working line.
+- `session-menu` / `deleteWithWorktree`: the dimmed, softly blurred dialog backdrop.
+- `session-search` / `palette`: the palette's keycap footer.
+
+This approves these design moves as surface choices
+([surfaces](design/surfaces.md)). It does not approve the other fixtures, pin the
+[GEN-30](https://linear.app/gencberke/issue/GEN-30) baseline, or verify the
+real app.

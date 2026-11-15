@@ -77,6 +77,12 @@ expand the implementation scope above.
   Appearance (System/Light/Dark, color theme, both switches, the amount and the
   material) is saved
   and applied by the real app; Motion is shown only in fixtures until it is scheduled.
+- The UI system pass's bolder moves (GEN-63), approved in their fixtures on
+  2026-11-16: an empty surface (the landing, New session) has one 20px title; the
+  composer comes forward while it holds focus; a working Turn's "Working for …"
+  line carries one soft shimmer; a dialog dims and softly blurs the app behind it;
+  keys are drawn as keycaps (shortcut list, palette footer). The
+  [style guide](STYLEGUIDE.md) owns how they are built.
 - New worktree opens a searchable base-branch submenu, current branch first and
   marked current; the main row picks current, another selection closes the menu.
   Its trigger says New worktree from the selected branch.
