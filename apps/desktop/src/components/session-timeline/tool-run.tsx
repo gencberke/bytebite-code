@@ -12,12 +12,15 @@ const callsClass = 'ml-3 flex flex-col border-l border-chat-code-border pl-3'
 export function ToolRun({
   run,
   defaultExpanded,
-  renderCalls
+  renderCalls,
+  historyEntryId
 }: {
   run: ToolRunView
   defaultExpanded?: boolean
   /** Renders the calls itself, given whether the run is open; the run keeps the indented column. */
   renderCalls?: (expanded: boolean) => ReactNode
+  /** A paging marker belongs to the header, never the whole expanded run. */
+  historyEntryId?: string
 }) {
   const level = useTimelineDetail().toolCalls
   const [expanded, setExpanded] = useFold(defaultExpanded ?? level === 'open')
@@ -32,21 +35,23 @@ export function ToolRun({
 
   return (
     <div data-slot="tool-run" className="flex flex-col">
-      <DisclosureRow
-        expanded={expanded}
-        onToggle={() => setExpanded(!expanded)}
-        icon={<Icon aria-hidden="true" className="size-3.5" />}
-        trailing={
-          run.live && latest ? <span className="max-w-[40%] truncate text-xs">{latest.target}</span> : undefined
-        }
-      >
-        <span className={cn('truncate', run.live && 'text-chat-foreground motion-safe:animate-pulse')}>
-          {run.summary}
-        </span>
-        {failed > 0 && <span className="shrink-0 text-xs">· {failed} failed</span>}
-        {interrupted > 0 && <span className="shrink-0 text-xs">· {interrupted} interrupted</span>}
-        {settledClean && <Check aria-label="All succeeded" className="size-3 shrink-0" />}
-      </DisclosureRow>
+      <span data-history-entry={historyEntryId} className="contents">
+        <DisclosureRow
+          expanded={expanded}
+          onToggle={() => setExpanded(!expanded)}
+          icon={<Icon aria-hidden="true" className="size-3.5" />}
+          trailing={
+            run.live && latest ? <span className="max-w-[40%] truncate text-xs">{latest.target}</span> : undefined
+          }
+        >
+          <span className={cn('truncate', run.live && 'text-chat-foreground motion-safe:animate-pulse')}>
+            {run.summary}
+          </span>
+          {failed > 0 && <span className="shrink-0 text-xs">· {failed} failed</span>}
+          {interrupted > 0 && <span className="shrink-0 text-xs">· {interrupted} interrupted</span>}
+          {settledClean && <Check aria-label="All succeeded" className="size-3 shrink-0" />}
+        </DisclosureRow>
+      </span>
       {declined > 0 && <span className="text-xs text-chat-foreground-faint">{declined} declined</span>}
       {renderCalls ? (
         // Rendered folded too: a screen keeps per-call state subscriptions alive under the fold.

@@ -5,6 +5,27 @@ import { SessionController } from '../../apps/desktop/src/app/session-controller
 import { MockWorld } from '../../apps/desktop/src/mock/mock-world.ts'
 import { createMockSessionSource } from '../../apps/desktop/src/mock/session-source.ts'
 
+async function turnAt(controller, position) {
+  const reader = controller.source.historyReader,
+    id = controller.read().selected
+  let page = await reader.turns(id, { kind: 'first' })
+  while (page.entries.at(-1)?.position < position && page.hasNewer)
+    page = await reader.turns(id, { kind: 'after', cursor: page.afterCursor })
+  const turn = page.entries.find((entry) => entry.position === position)
+  assert.ok(turn, `Turn ${position} must exist`)
+  return turn
+}
+async function latestTurns(controller) {
+  const page = await controller.source.historyReader.turns(controller.read().selected, { kind: 'latest' })
+  assert.equal(page.hasOlder, false)
+  return page.entries
+}
+async function turnItems(controller, turnId) {
+  const page = await controller.source.historyReader.items(controller.read().selected, turnId, 'all', { kind: 'first' })
+  assert.equal(page.hasNewer, false)
+  return page.entries
+}
+
 const platform = {
   chooseWorkspace: async () => {
     throw new Error('Unexpected host access')
@@ -38,7 +59,7 @@ async function sendAttachment(world, controller, name) {
   controller.intakeAttachments('select', [sample(name)])
   world.clock.advance(500)
   await send(controller, name)
-  return controller.read().detail.session.turns.at(-1).id
+  return controller.read().control.latestTurn.id
 }
 async function workspacePaths(world, sessionId) {
   await world.workspaces.preview(sessionId, { name: 'Destination' })
@@ -67,7 +88,9 @@ test('mock restore removes the selected and later work across the same world and
     world.clock.advance(1800)
     const approval = controller
       .read()
-      .detail.session.requests.find((request) => request.turnId === later && request.status === 'pending')
+      .control.pendingRequests.find(
+        (request) => request.turnId === later && request.status === 'pending' && !request.question
+      )
     await controller.answer(approval.id, approval.options[0].id)
     world.clock.advance(1000)
     const question = controller
@@ -86,7 +109,7 @@ test('mock restore removes the selected and later work across the same world and
     controller.setDraft('Keep this unsent draft')
     controller.intakeAttachments('paste', [sample('unsent.txt')])
     world.clock.advance(500)
-    const old = structuredClone(controller.read().detail.session)
+    const oldRetainedItems = await turnItems(controller, retained)
     const oldPaths = await workspacePaths(world, id)
     assert.ok(oldPaths.length > beforePaths.length)
     world.changes.selectScope(id, target)
@@ -114,21 +137,20 @@ test('mock restore removes the selected and later work across the same world and
     assert.equal(controller.read().revert.operation.phase, 'restoring')
     world.clock.advance(500)
     assert.equal(controller.read().revert.operation.phase, 'success')
-    const session = controller.read().detail.session
-    assert.equal(session.id, id)
-    assert.equal(session.title, 'Manual title')
+    await setImmediate()
+    const summary = controller.read().control.summary
+    assert.equal(summary.id, id)
+    assert.equal(summary.title, 'Manual title')
     assert.deepEqual(
-      session.turns.map((turn) => turn.id),
+      (await latestTurns(controller)).map((turn) => turn.id),
       [retained]
     )
-    assert.deepEqual(
-      session.items,
-      old.items.filter((item) => item.turnId === retained)
-    )
-    assert.equal(
-      session.requests.some((request) => [target, later].includes(request.turnId)),
-      false
-    )
+    assert.deepEqual(await turnItems(controller, retained), oldRetainedItems)
+    for (const turnId of [target, later])
+      await assert.rejects(
+        controller.source.historyReader.requests(id, turnId, { kind: 'first' }),
+        (error) => error.code === 'entityNotFound'
+      )
     assert.equal(
       controller.read().conversation.questions.some((entry) => [target, later].includes(entry.turnId)),
       false
@@ -152,14 +174,14 @@ test('mock restore removes the selected and later work across the same world and
     assert.deepEqual(await workspacePaths(world, id), beforePaths)
     world.clock.advance(20000)
     assert.deepEqual(
-      controller.read().detail.session.turns.map((turn) => turn.id),
+      (await latestTurns(controller)).map((turn) => turn.id),
       [retained]
     )
     controller.dismissRevert()
     controller.removeAttachment(controller.draftAttachments[0].id)
     await controller.send()
-    assert.equal(controller.read().detail.session.turns.length, 2)
-    assert.equal(controller.read().detail.session.items.at(-1).text, 'Keep this unsent draft')
+    assert.equal((await latestTurns(controller)).length, 2)
+    assert.equal(controller.read().control.latestTurn.userMessage.text.preview, 'Keep this unsent draft')
   } finally {
     close()
   }
@@ -170,7 +192,7 @@ test('cancel and unsupported rollback leave the world untouched; Claude defaults
   try {
     const id = [...world.sessions.keys()][0]
     await controller.select(id)
-    const turn = controller.read().detail.session.turns[2]
+    const turn = await turnAt(controller, 2)
     const before = structuredClone(world.detail(id).session)
     controller.previewRevert(turn.id)
     assert.equal(controller.read().revert.operation.phase, 'inspect')
@@ -194,7 +216,7 @@ test('cancel and unsupported rollback leave the world untouched; Claude defaults
     world.clock.advance(500)
     await send(controller, 'Tracked Claude work')
     await stop(world, controller)
-    const tracked = controller.read().detail.session.turns.at(-1)
+    const tracked = controller.read().control.latestTurn
     controller.previewRevert(tracked.id)
     assert.equal(controller.read().revert.operation.phase, 'unavailable')
     world.revert.setProfile('supported')
@@ -211,7 +233,7 @@ test('new work, navigation and delayed callbacks cannot apply a stale confirmati
   try {
     const id = [...world.sessions.keys()][0]
     await controller.select(id)
-    const target = controller.read().detail.session.turns[2].id
+    const target = (await turnAt(controller, 2)).id
     controller.previewRevert(target)
     const newWork = await world.submit({
       kind: 'sendMessage',
@@ -247,7 +269,7 @@ test('another Session working in the shared workspace blocks the preview', async
   try {
     const saved = world.snapshot().sessions[0]
     await controller.select(saved.id)
-    const target = controller.read().detail.session.turns[0].id
+    const target = (await turnAt(controller, 0)).id
     await controller.openDraft()
     await controller.chooseTarget(saved.workspace, saved.projectId)
     world.clock.advance(500)
@@ -274,12 +296,14 @@ test('confirm fences a scheduled queue and cancellation resumes the original pen
   try {
     const id = [...world.sessions.keys()][0]
     await controller.select(id)
-    const target = controller.read().detail.session.turns[4].id
+    const target = (await turnAt(controller, 4)).id
     await send(controller, 'Current work')
     controller.setDraft('Next queued work')
     await controller.send('queue')
     world.clock.advance(1800)
-    const approval = controller.read().detail.session.requests.find((request) => request.status === 'pending')
+    const approval = controller
+      .read()
+      .control.pendingRequests.find((request) => request.status === 'pending' && !request.question)
     await controller.answer(approval.id, approval.options[0].id)
     world.clock.advance(1000)
     const question = controller.read().conversation.questions.find((entry) => entry.status === 'pending')
@@ -291,14 +315,14 @@ test('confirm fences a scheduled queue and cancellation resumes the original pen
     controller.confirmRevert()
     world.clock.advance(500)
     assert.equal(controller.read().revert.operation.phase, 'restoring')
-    assert.equal(controller.read().detail.session.turns.at(-1).status, 'completed')
+    assert.equal(controller.read().control.latestTurn.status, 'completed')
     assert.equal(controller.read().workControl.sessions[id].queue.length, 1)
     controller.cancelRevert()
     world.clock.advance(100)
-    assert.equal(controller.read().detail.session.items.at(-1).text, 'Next queued work')
-    assert.equal(controller.read().detail.session.turns.at(-1).status, 'working')
+    assert.equal(controller.read().control.latestTurn.userMessage.text.preview, 'Next queued work')
+    assert.equal(controller.read().control.latestTurn.status, 'working')
     world.clock.advance(1000)
-    assert.equal(controller.read().detail.session.turns.length, 9)
+    assert.equal(controller.read().control.latestTurn.position, 8)
   } finally {
     close()
   }
@@ -309,7 +333,7 @@ test('untracked and active Turns cannot be targets', async () => {
   try {
     await send(controller, 'Untracked work')
     const id = controller.read().selected
-    const turn = controller.read().detail.session.turns[0]
+    const turn = controller.read().control.latestTurn
     controller.previewRevert(turn.id)
     assert.equal(controller.read().revert.operation.phase, 'unavailable')
     assert.match(controller.read().revert.operation.reason, /settled, tracked/i)
@@ -337,7 +361,7 @@ test('a delayed send invalidates the preview and cannot race a confirmation', as
   try {
     const id = [...world.sessions.keys()][0]
     await controller.select(id)
-    const target = controller.read().detail.session.turns[2].id
+    const target = (await turnAt(controller, 2)).id
     controller.previewRevert(target)
     assert.equal(controller.read().revert.operation.phase, 'inspect')
     controller.setDraft('Delayed work')
@@ -368,7 +392,7 @@ test('a workspace move started after inspection makes the confirmation unavailab
     world.clock.advance(500)
     await send(controller, 'Tracked work')
     await stop(world, controller)
-    const target = controller.read().detail.session.turns.at(-1).id
+    const target = controller.read().control.latestTurn.id
     controller.previewRevert(target)
     assert.equal(controller.read().revert.operation.phase, 'inspect')
     await world.workspaces.preview(id, { name: 'Moved Project' })
@@ -392,7 +416,7 @@ test('storage or runtime loss blocks Revert at every phase without changing the 
         try {
           const id = [...world.sessions.keys()][0]
           await controller.select(id)
-          const target = controller.read().detail.session.turns[2].id
+          const target = (await turnAt(controller, 2)).id
           await send(controller, 'Work before recovery loss')
           controller.setDraft('Keep this queued work')
           await controller.send('queue')
@@ -520,7 +544,7 @@ test('explicit Claude mock support still requires its bound instance and convers
     world.clock.advance(500)
     await send(controller, 'Tracked Claude work')
     await stop(world, controller)
-    const target = controller.read().detail.session.turns.at(-1).id
+    const target = controller.read().control.latestTurn.id
     controller.previewRevert(target)
     assert.equal(controller.read().revert.operation.phase, 'unavailable')
     world.revert.setProfile('supported')
@@ -553,8 +577,8 @@ test('reverting the first tracked Claude Turn retains its bound model for displa
     await send(controller, 'Claude work in Ledger')
     const id = controller.read().selected
     await stop(world, controller)
-    const first = controller.read().detail.session.turns[0]
-    assert.equal(first.modelSelection.provider, 'Claude')
+    const first = controller.read().control.latestTurn
+    assert.equal(first.modelProvider.preview, 'Claude')
     const captured = structuredClone(world.workControl.options(id).selection)
     world.revert.setProfile('supported')
     await world.providers.select('default', world.id())
@@ -563,15 +587,19 @@ test('reverting the first tracked Claude Turn retains its bound model for displa
     controller.confirmRevert()
     world.clock.advance(1000)
     assert.equal(controller.read().revert.operation.phase, 'success')
-    assert.equal(controller.read().detail.session.turns.length, 0)
+    await setImmediate()
+    assert.equal(controller.read().control.latestTurn, null)
+    assert.equal((await latestTurns(controller)).length, 0)
     const summary = controller.read().snapshot.sessions.find((entry) => entry.id === id)
     assert.equal(summary.provider, 'Claude')
     assert.deepEqual(summary.latestModelSelection, captured)
     controller.dismissRevert()
     await send(controller, 'Continue after mock restore')
-    const next = controller.read().detail.session.turns[0]
+    const next = controller.read().control.latestTurn
     assert.equal(next.status, 'working')
-    assert.deepEqual(next.modelSelection, captured)
+    assert.equal(next.modelProvider.preview, captured.provider)
+    assert.equal(next.modelId.preview, captured.model)
+    assert.equal(next.modelEffort?.preview ?? null, captured.effort)
   } finally {
     close()
   }

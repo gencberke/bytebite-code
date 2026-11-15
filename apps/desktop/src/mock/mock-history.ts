@@ -17,11 +17,14 @@ export class MockHistory implements HistorySource {
   private receipts = new Map<string, CommandReceipt>()
   private generations = new Map<string, number>()
   private pageGeneration = 0
+  private olderReads = new Set<() => void>()
   private profile: Profile = 'ready'
   private closed = false
   private context: Context
+  private stopClockReset: () => void
   constructor(context: Context) {
     this.context = context
+    this.stopClockReset = context.clock.subscribeReset(() => this.cancelOlderReads())
   }
 
   read = () => this.state
@@ -74,6 +77,7 @@ export class MockHistory implements HistorySource {
   }
   select(sessionId?: string) {
     if (this.closed) return
+    this.cancelOlderReads()
     this.pageGeneration++
     for (const [id, state] of Object.entries(this.state.sessions)) {
       if (state.loading) this.update(id, { loading: false })
@@ -85,6 +89,31 @@ export class MockHistory implements HistorySource {
       firstVisiblePosition: turns[Math.max(0, turns.length - 3)]?.position ?? 0,
       loading: false,
       error: undefined
+    })
+  }
+  private cancelOlderReads() {
+    for (const cancel of this.olderReads) cancel()
+    this.olderReads.clear()
+  }
+  /** The shared reader owns cursors and rows; this only simulates transport delay/failure. */
+  readOlder(sessionId: string): Promise<void> {
+    if (this.closed) return Promise.reject(new Error('History source is closed.'))
+    return new Promise((resolve, reject) => {
+      let settled = false
+      const finish = (error?: string) => {
+        if (settled) return
+        settled = true
+        this.olderReads.delete(cancel)
+        if (error) reject(new Error(error))
+        else resolve()
+      }
+      const cancel = () => finish('History read was interrupted.')
+      this.olderReads.add(cancel)
+      this.context.clock.schedule(500, () => {
+        if (!this.context.sessions.has(sessionId)) finish('Session not found.')
+        else if (this.profile === 'older-failure') finish('Could not load older messages. Try again.')
+        else finish()
+      })
     })
   }
   loadOlder = (sessionId: string) => {
@@ -221,6 +250,8 @@ export class MockHistory implements HistorySource {
   }
   close() {
     this.closed = true
+    this.cancelOlderReads()
+    this.stopClockReset()
     for (const sessionId of Object.keys(this.state.sessions)) this.fence(sessionId)
     this.listeners.clear()
   }

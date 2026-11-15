@@ -1,0 +1,313 @@
+import { memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type { HistoryPageState } from '@/app/history-page-state'
+import { useHistoryChild } from './use-history-child'
+import { HistoryEntry } from '@/components/session-timeline/history-content'
+import type { HistoryItem, HistoryFileChange, TurnOverview } from '@/generated/contracts'
+import type { SessionHistoryState } from '@/app/session-history-state'
+import type { FileChangeView, ToolCallView } from '@/components/session-timeline/timeline-view'
+import { ToolRun } from '@/components/session-timeline/tool-run'
+import { ToolLine, ToolDetailContent } from '@/components/session-timeline/tool-line'
+import { toolCallVerb, toolRunSummary } from '@/components/session-timeline/tool-call-wording'
+import { FileChangeCard } from '@/components/session-timeline/file-change-card'
+import { useHistoryText } from '@/app/use-history-text'
+import { HistoryContent } from '@/components/session-timeline/history-content'
+import { HistoryMessage } from './history-messages'
+import { HistoryCollection } from './history-collection'
+import { providerFileChange } from './timeline-mapping'
+
+function callHeader(item: HistoryItem, active: boolean): ToolCallView {
+  const status = item.work?.status
+  const outcome = !status || status === 'unconfirmed' || (!active && status === 'running') ? 'unknown' : status
+  const kind = item.kind === 'fileChange' ? 'edit' : item.kind === 'commandExecution' ? 'command' : 'other'
+  return {
+    id: item.id,
+    kind,
+    status: outcome,
+    verb: toolCallVerb(kind, outcome),
+    target: item.work?.title.preview ?? ''
+  }
+}
+const FileChange = memo(function FileChange({
+  history,
+  file,
+  sequence,
+  refreshing
+}: {
+  history: SessionHistoryState
+  file: HistoryFileChange
+  sequence: number
+  refreshing: boolean
+}) {
+  const path = useHistoryText(history, file.path, sequence)
+  const kind = useHistoryText(history, file.change, sequence)
+  const diff = useHistoryText(history, file.diff, sequence)
+  const values = [path, kind, diff]
+  const error = values.find((value) => value.error)?.error
+  const pending = values.some((value) => value.pending)
+  const current = useMemo(
+    () =>
+      path.text !== undefined && kind.text !== undefined && diff.text !== undefined && !pending && !error
+        ? providerFileChange({ path: path.text, change: kind.text, diff: diff.text })
+        : undefined,
+    [path.text, kind.text, diff.text, pending, error]
+  )
+  const [accepted, setAccepted] = useState<FileChangeView>()
+  useLayoutEffect(() => {
+    if (current) setAccepted(current)
+  }, [current])
+  const display = current ?? accepted
+  return (
+    <HistoryContent view={{ pending, error }} onRetry={() => values.forEach((value) => value.retry())}>
+      {display ? <FileChangeCard file={display} copyDisabled={refreshing || !current} /> : null}
+    </HistoryContent>
+  )
+})
+
+function Files({ history, item }: { history: SessionHistoryState; item: HistoryItem }) {
+  const page = useHistoryChild(
+    history,
+    `changes:${item.id}`,
+    () => history.changes(item.turnId, item.id),
+    (expected) => history.releaseChanges(item.turnId, item.id, expected)
+  )
+  useSyncExternalStore(page.subscribe, page.version)
+  const refresh = page.refreshing()
+  return (
+    <>
+      <HistoryCollection page={page}>
+        {(rows) =>
+          rows.map((file) => (
+            <HistoryEntry key={file.id} id={file.id}>
+              <FileChange
+                history={history}
+                file={file}
+                sequence={page.sequenceFor(file.id) ?? 0}
+                refreshing={refresh.pending || !!refresh.error}
+              />
+            </HistoryEntry>
+          ))
+        }
+      </HistoryCollection>
+      {refresh.pending || refresh.error ? (
+        <HistoryContent view={refresh} onRetry={() => void page.retryRefresh()} />
+      ) : null}
+    </>
+  )
+}
+const Tool = memo(function Tool({
+  history,
+  item,
+  sequence,
+  active
+}: {
+  history: SessionHistoryState
+  item: HistoryItem
+  sequence: number
+  active: boolean
+}) {
+  const work = item.work!
+  const title = useHistoryText(history, work.title, sequence)
+  const header = callHeader(item, active)
+  const command = item.kind === 'commandExecution' ? title.text : undefined
+  return (
+    <HistoryContent view={title} onRetry={title.retry}>
+      {title.text !== undefined ? (
+        <ToolLine
+          call={{ ...header, target: title.text, command }}
+          hasContent={!!command || work.output.byteLength !== '0' || work.changeCount > 0}
+          renderDetails={() => (
+            <>
+              <Output
+                history={history}
+                item={item}
+                sequence={sequence}
+                command={command}
+                failed={header.status === 'failed'}
+              />
+              {work.changeCount ? <Files history={history} item={item} /> : null}
+            </>
+          )}
+        />
+      ) : null}
+    </HistoryContent>
+  )
+})
+
+function Output({
+  history,
+  item,
+  sequence,
+  command,
+  failed
+}: {
+  history: SessionHistoryState
+  item: HistoryItem
+  sequence: number
+  command?: string
+  failed: boolean
+}) {
+  const work = item.work!
+  const output = useHistoryText(history, work.output, sequence, true, item.completed)
+  const current = output.text !== undefined && !output.pending && !output.error
+  const accepted = useRef(0)
+  useLayoutEffect(() => {
+    if (current) accepted.current = work.outputDroppedBytes
+  }, [current, work.outputDroppedBytes])
+  return (
+    <HistoryContent view={output} onRetry={output.retry}>
+      {output.text !== undefined ? (
+        <ToolDetailContent
+          command={command}
+          output={output.text}
+          failed={failed}
+          outputDroppedBytes={current ? work.outputDroppedBytes : accepted.current}
+          copyDisabled={!current}
+        />
+      ) : null}
+    </HistoryContent>
+  )
+}
+
+function Item({
+  history,
+  item,
+  sequence,
+  active
+}: {
+  history: SessionHistoryState
+  item: HistoryItem
+  sequence: number
+  active: boolean
+}) {
+  if (!item.work || item.kind === 'assistantMessage' || item.kind === 'reasoning')
+    return <HistoryMessage history={history} item={item} sequence={sequence} active={active} />
+  const header = callHeader(item, active)
+  if (item.kind === 'fileChange' && item.work.status === 'succeeded')
+    return (
+      <div data-item-id={item.id} data-work-status={item.work.status}>
+        <Files history={history} item={item} />
+      </div>
+    )
+  return (
+    <div data-item-id={item.id} data-work-status={header.status}>
+      <ToolRun
+        run={{
+          calls: [header],
+          summary: toolRunSummary([header], header.status === 'running'),
+          live: header.status === 'running'
+        }}
+        renderCalls={(expanded) =>
+          expanded ? <Tool history={history} item={item} sequence={sequence} active={active} /> : null
+        }
+      />
+    </div>
+  )
+}
+
+export function HistoryWork({ history, turn }: { history: SessionHistoryState; turn: TurnOverview }) {
+  const active = turn.status === 'working' || turn.status === 'stopping'
+  const page = useHistoryChild(
+    history,
+    `items:${turn.id}`,
+    () => history.items(turn.id, 'all'),
+    (expected) => history.releaseItems(turn.id, 'all', expected)
+  )
+  return (
+    <HistoryCollection page={page} first={active ? 'latest' : 'first'}>
+      {(rows) => <WorkRows history={history} turn={turn} page={page} rows={rows} />}
+    </HistoryCollection>
+  )
+}
+
+/** Overlapping resident groups retain their identity when their first page leaves. */
+function WorkRows({
+  history,
+  turn,
+  page,
+  rows
+}: {
+  history: SessionHistoryState
+  turn: TurnOverview
+  page: HistoryPageState<HistoryItem>
+  rows: HistoryItem[]
+}) {
+  const active = turn.status === 'working' || turn.status === 'stopping'
+  const previous = useRef<Array<{ key: string; first: number; last: number }>>([])
+  const groups: HistoryItem[][] = []
+  let adjacentTools = false
+  for (const item of rows) {
+    if (item.kind === 'userMessage' || item.kind === 'notice' || item.id === turn.finalAssistantMessage?.id) {
+      adjacentTools = false
+      continue
+    }
+    const tool = (item.kind === 'tool' || item.kind === 'commandExecution') && !!item.work
+    if (tool && adjacentTools) groups.at(-1)!.push(item)
+    else groups.push([item])
+    adjacentTools = tool
+  }
+  const identified = groups.map((items) => {
+    const first = items[0]!,
+      last = items.at(-1)!
+    const tools = items.every((item) => (item.kind === 'tool' || item.kind === 'commandExecution') && !!item.work)
+    const prior = tools
+      ? previous.current.find((range) => range.first <= last.position && range.last >= first.position)
+      : undefined
+    return { items, tools, key: prior?.key ?? first.id, first: first.position, last: last.position }
+  })
+  useLayoutEffect(() => {
+    previous.current = identified.filter((group) => group.tools).map(({ key, first, last }) => ({ key, first, last }))
+  })
+  return identified.map((group) => {
+    const first = group.items[0]!
+    if (!group.tools)
+      return (
+        <HistoryEntry key={group.key} id={first.id}>
+          <Item history={history} item={first} sequence={page.sequenceFor(first.id) ?? 0} active={active} />
+        </HistoryEntry>
+      )
+    const calls = group.items.map((item) => callHeader(item, active))
+    const live = calls.some((call) => call.status === 'running')
+    return (
+      <ToolRun
+        key={group.key}
+        historyEntryId={first.id}
+        run={{ calls, summary: toolRunSummary(calls, live), live }}
+        renderCalls={(expanded) =>
+          group.items.map((item) => (
+            <div
+              key={item.id}
+              data-history-entry={expanded ? item.id : undefined}
+              data-item-id={item.id}
+              data-work-status={callHeader(item, active).status}
+            >
+              {expanded ? (
+                <Tool history={history} item={item} sequence={page.sequenceFor(item.id) ?? 0} active={active} />
+              ) : null}
+            </div>
+          ))
+        }
+      />
+    )
+  })
+}
+
+export function HistoryNotices({ history, turn }: { history: SessionHistoryState; turn: TurnOverview }) {
+  const page = useHistoryChild(
+    history,
+    `notices:${turn.id}`,
+    () => history.items(turn.id, 'notices'),
+    (expected) => history.releaseItems(turn.id, 'notices', expected)
+  )
+  if (!turn.noticeCount) return null
+  return (
+    <HistoryCollection page={page}>
+      {(rows) =>
+        rows.map((item) => (
+          <HistoryEntry key={item.id} id={item.id}>
+            <HistoryMessage history={history} item={item} sequence={page.sequenceFor(item.id) ?? 0} active={false} />
+          </HistoryEntry>
+        ))
+      }
+    </HistoryCollection>
+  )
+}

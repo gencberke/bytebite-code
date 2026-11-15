@@ -71,6 +71,8 @@ export type FileChangeView = {
   additions: number
   deletions: number
   hunks: DiffHunkView[]
+  /** A provider supplied a body that could not be projected into line changes. */
+  diffUnavailable?: boolean
   /** Only part of the patch is shown. */
   truncated?: boolean
 }

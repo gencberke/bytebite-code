@@ -1,0 +1,65 @@
+import { LoaderCircle } from 'lucide-react'
+import type { ReactNode, Ref } from 'react'
+import { Button } from '@/components/ui/button'
+import type { HistoryContentView } from './history-content-view'
+import { useHistoryLayout } from '@/components/session-view/history-layout'
+
+/** Pending loading/retry state for content read through the normal conversation. */
+export function HistoryContent({
+  view,
+  onRetry,
+  children
+}: {
+  view: HistoryContentView
+  onRetry(): void
+  children?: ReactNode
+}) {
+  useHistoryLayout(children)
+  if (!view.pending && !view.error) return children
+  return (
+    <>
+      {children}
+      <div
+        data-slot="history-content"
+        role="status"
+        className="flex min-h-7 items-center gap-2 text-xs text-chat-foreground-faint"
+      >
+        {view.error ? (
+          <>
+            {children ? <span>Showing previously loaded content.</span> : null}
+            <span>{view.error}</span>
+            <Button variant="ghost" size="xs" onClick={onRetry}>
+              Retry
+            </Button>
+          </>
+        ) : (
+          <>
+            <LoaderCircle aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
+            Loading content…
+          </>
+        )}
+      </div>
+    </>
+  )
+}
+
+/** An unobtrusive observation point, not a second paging toolbar. */
+export function HistoryContinuation({ ref }: { ref: Ref<HTMLDivElement> }) {
+  return <div ref={ref} aria-hidden="true" className="h-px" />
+}
+
+/** Transparent ownership markers keep normal message/receipt layout intact. */
+export function HistoryRange({ ref, children }: { ref: Ref<HTMLSpanElement>; children: ReactNode }) {
+  return (
+    <span ref={ref} className="contents">
+      {children}
+    </span>
+  )
+}
+export function HistoryEntry({ id, children }: { id: string; children: ReactNode }) {
+  return (
+    <span data-history-entry={id} className="contents">
+      {children}
+    </span>
+  )
+}

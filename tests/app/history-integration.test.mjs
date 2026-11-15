@@ -5,6 +5,22 @@ import { SessionController } from '../../apps/desktop/src/app/session-controller
 import { MockWorld } from '../../apps/desktop/src/mock/mock-world.ts'
 import { createMockSessionSource } from '../../apps/desktop/src/mock/session-source.ts'
 
+async function turns(controller) {
+  const page = await controller.source.historyReader.turns(controller.read().selected, { kind: 'latest' })
+  assert.equal(page.hasOlder, false)
+  return page.entries
+}
+async function items(controller, turnId) {
+  const page = await controller.source.historyReader.items(controller.read().selected, turnId, 'all', { kind: 'first' })
+  assert.equal(page.hasNewer, false)
+  return page.entries
+}
+async function requests(controller, turnId) {
+  const page = await controller.source.historyReader.requests(controller.read().selected, turnId, { kind: 'first' })
+  assert.equal(page.hasNewer, false)
+  return page.entries
+}
+
 const platform = {
   chooseWorkspace: async () => {
     throw new Error('Unexpected platform operation')
@@ -77,13 +93,17 @@ test('recreating the renderer preserves the active world and history without ano
   try {
     const id = await start(f.controller)
     f.world.clock.advance(400)
-    const before = structuredClone(f.controller.read().detail.session)
+    const before = await turns(f.controller)
+    const beforeItems = await items(f.controller, before[0].id)
+    const epoch = f.controller.read().snapshot.epoch
     await f.remount(id)
-    assert.deepEqual(f.controller.read().detail.session, before)
-    assert.equal(f.controller.read().detail.session.turns.length, 1)
+    assert.equal(f.controller.read().snapshot.epoch, epoch)
+    assert.deepEqual(await turns(f.controller), before)
+    assert.deepEqual(await items(f.controller, before[0].id), beforeItems)
+    assert.equal((await turns(f.controller)).length, 1)
     f.world.clock.advance(1400)
-    assert.equal(f.controller.read().detail.session.requests[0].status, 'pending')
-    assert.equal(f.controller.read().detail.session.turns.length, 1)
+    assert.equal(f.controller.read().control.pendingRequests[0].status, 'pending')
+    assert.equal((await turns(f.controller)).length, 1)
   } finally {
     f.close()
   }
@@ -99,33 +119,29 @@ test('app restart closes pending requests, discards partial items and pauses que
         await f.controller.send('queue')
         f.world.clock.advance(1800)
         if (requestType === 'question') {
-          const approval = f.controller.read().detail.session.requests[0]
+          const approval = f.controller.read().control.pendingRequests[0]
           await f.controller.answer(approval.id, approval.options[0].id)
           f.world.clock.advance(1000)
         }
-        const session = f.controller.read().detail.session
-        const turnId = session.turns[0].id
+        const turnId = f.controller.read().control.latestTurn.id
         const request =
           requestType === 'approval'
-            ? session.requests.find((r) => r.status === 'pending')
+            ? f.controller.read().control.pendingRequests.find((r) => r.status === 'pending' && !r.question)
             : f.controller.read().conversation.questions.find((q) => q.status === 'pending')
         assert.ok(request)
+        const epoch = f.controller.read().snapshot.epoch
         f.world.simulateRestart()
         await f.remount(id)
         const state = f.controller.read()
-        assert.equal(state.detail.session.turns[0].status, 'interrupted')
-        assert.equal(
-          requestType === 'approval'
-            ? state.detail.session.requests.find((r) => r.id === request.id).status
-            : state.conversation.questions.find((q) => q.id === request.id).status,
-          'expired'
-        )
-        assert.ok(state.detail.session.items.every((item) => item.completed))
+        assert.notEqual(state.snapshot.epoch, epoch)
+        assert.equal(state.control.latestTurn.status, 'interrupted')
+        assert.equal((await requests(f.controller, turnId)).find((r) => r.id === request.id).status, 'expired')
+        assert.ok((await items(f.controller, turnId)).every((item) => item.completed))
         assert.equal(state.history.sessions[id].recovery.turnId, turnId)
         assert.equal(state.workControl.sessions[id].queue.length, 1)
         assert.ok(state.workControl.sessions[id].pausedReason)
         f.world.clock.advance(10000)
-        assert.equal(f.controller.read().detail.session.turns.length, 1)
+        assert.equal((await turns(f.controller)).length, 1)
       } finally {
         f.close()
       }
@@ -135,10 +151,10 @@ test('app restart closes pending requests, discards partial items and pauses que
     try {
       const id = await start(f.controller)
       f.world.clock.advance(400)
-      assert.ok(f.controller.read().detail.session.items.some((item) => !item.completed))
+      assert.ok((await items(f.controller, f.controller.read().control.latestTurn.id)).some((item) => !item.completed))
       f.world.simulateRestart()
       await f.remount(id)
-      assert.ok(f.controller.read().detail.session.items.every((item) => item.completed))
+      assert.ok((await items(f.controller, f.controller.read().control.latestTurn.id)).every((item) => item.completed))
     } finally {
       f.close()
     }
@@ -158,7 +174,7 @@ test('continuation retains interrupted settings and cancellation fences the coun
       )
     )
     const id = await start(f.controller)
-    const original = structuredClone(f.controller.read().detail.session.turns[0])
+    const original = structuredClone(f.controller.read().control.latestTurn)
     f.world.settings.update({ autoContinue: true })
     f.world.clock.advance(300)
     f.world.simulateRestart()
@@ -171,15 +187,17 @@ test('continuation retains interrupted settings and cancellation fences the coun
     assert.ok(f.controller.read().history.sessions[id].recovery.autoContinueAt)
     assert.equal((await f.world.history.cancelContinuation(id, f.controller.commandId())).accepted, true)
     f.world.clock.advance(10000)
-    assert.equal(f.controller.read().detail.session.turns.length, 1)
+    assert.equal((await turns(f.controller)).length, 1)
     assert.equal((await f.world.history.continue(id, f.controller.commandId())).accepted, true)
-    const continued = f.controller.read().detail.session.turns.at(-1)
-    assert.deepEqual(continued.modelSelection, original.modelSelection)
-    assert.equal(continued.runtimeMode, original.runtimeMode)
+    const continued = f.controller.read().control.latestTurn
+    assert.equal(continued.modelProvider.preview, original.modelProvider.preview)
+    assert.equal(continued.modelId.preview, original.modelId.preview)
+    assert.equal(continued.modelEffort.preview, original.modelEffort.preview)
+    assert.equal(continued.runtimeMode.preview, original.runtimeMode.preview)
     await f.controller.stop()
     f.world.clock.advance(10000)
-    assert.equal(f.controller.read().detail.session.turns.length, 2)
-    assert.equal(f.controller.read().detail.session.turns.at(-1).status, 'interrupted')
+    assert.equal((await turns(f.controller)).length, 2)
+    assert.equal(f.controller.read().control.latestTurn.status, 'interrupted')
   } finally {
     f.close()
   }
@@ -193,15 +211,17 @@ test('unavailable storage, runtime or provider blocks work while saved history r
         const id = await start(f.controller)
         f.world.simulateRestart()
         await f.remount(id)
-        const saved = structuredClone(f.controller.read().detail.session)
+        const saved = await turns(f.controller)
+        const savedItems = await items(f.controller, saved[0].id)
         f.world.setRecoveryProfile(profile)
         assert.ok(f.controller.block)
         f.controller.setDraft('Must not start')
         await f.controller.send()
         const receipt = await f.world.history.continue(id, f.controller.commandId())
         assert.equal(receipt.accepted, false)
-        assert.deepEqual(f.controller.read().detail.session, saved)
-        assert.equal(f.controller.read().history.sessions[id].recovery.turnId, saved.turns[0].id)
+        assert.deepEqual(await turns(f.controller), saved)
+        assert.deepEqual(await items(f.controller, saved[0].id), savedItems)
+        assert.equal(f.controller.read().history.sessions[id].recovery.turnId, saved[0].id)
       } finally {
         f.close()
       }

@@ -14,13 +14,19 @@ export type ChangeScopeView = {
 }
 
 export type ChangedFileView = FileChangeView & {
+  id?: string
+  layer?: string
+  layerLabel?: string
+  patch?: string
+  previewMessage?: string
   /** The patch is too large to show without asking. */
   tooLarge?: boolean
-  availability?: 'binary' | 'loading'
+  availability?: 'binary' | 'loading' | 'large' | 'conflict' | 'unsupported' | 'metadata'
 }
 
 export type ChangesState =
-  | { kind: 'ready'; files: ChangedFileView[] }
+  | { kind: 'ready'; files: ChangedFileView[]; truncated?: boolean }
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
   | { kind: 'no-git' }
+  | { kind: 'unavailable'; message: string }

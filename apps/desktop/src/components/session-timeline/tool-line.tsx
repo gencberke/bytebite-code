@@ -1,7 +1,9 @@
 import { Eye, FilePen, Folder, Globe, Loader2, Plug, Search, SquareTerminal, Wrench } from 'lucide-react'
 import { cn } from '@/lib/class-names'
+import { CopyButton } from './copy-button'
 import { DisclosureRow } from './disclosure-row'
 import { useFold, useTimelineDetail } from './timeline-detail'
+import type { ReactNode } from 'react'
 import type { ToolCallKind, ToolCallView } from './timeline-view'
 
 export const toolKindIcon: Record<ToolCallKind, typeof Wrench> = {
@@ -39,13 +41,23 @@ function ToolCallResult({ call }: { call: ToolCallView }) {
 }
 
 /** One tool call inside a run: icon, verb, target, then exit code and duration. Opens to its command and output. */
-export function ToolLine({ call, defaultExpanded }: { call: ToolCallView; defaultExpanded?: boolean }) {
+export function ToolLine({
+  call,
+  defaultExpanded,
+  hasContent,
+  renderDetails
+}: {
+  call: ToolCallView
+  defaultExpanded?: boolean
+  hasContent?: boolean
+  renderDetails?(): ReactNode
+}) {
   // Command output follows its own detail setting (X20).
   const level = useTimelineDetail().commandOutput
   const [expanded, setExpanded] = useFold(defaultExpanded ?? level === 'open')
   const Icon = toolKindIcon[call.kind]
   const failed = call.status === 'failed'
-  const hasDetail = Boolean(call.command || call.output)
+  const hasDetail = hasContent ?? Boolean(call.command || call.output)
 
   const label = (
     <>
@@ -76,23 +88,54 @@ export function ToolLine({ call, defaultExpanded }: { call: ToolCallView; defaul
       )}
       {expanded && hasDetail && (
         <div className="mt-1 mb-2 ml-7 flex flex-col gap-2">
-          {call.command && (
-            <pre className="overflow-x-auto rounded-lg border border-chat-code-border bg-chat-code-surface p-2 font-mono text-chat-code whitespace-pre-wrap text-chat-code-foreground">
-              {call.command}
-            </pre>
-          )}
-          {call.output && (
-            <pre
-              className={cn(
-                'max-h-64 overflow-auto px-2 font-mono text-chat-code whitespace-pre-wrap',
-                failed ? 'text-destructive' : 'text-chat-foreground-faint'
-              )}
-            >
-              {call.output}
-            </pre>
+          {renderDetails ? (
+            renderDetails()
+          ) : (
+            <ToolDetailContent command={call.command} output={call.output} failed={failed} />
           )}
         </div>
       )}
     </div>
+  )
+}
+
+export function ToolDetailContent({
+  command,
+  output,
+  failed,
+  outputDroppedBytes = 0,
+  copyDisabled = false
+}: {
+  command?: string
+  output?: string
+  failed: boolean
+  outputDroppedBytes?: number
+  copyDisabled?: boolean
+}) {
+  const prefix = outputDroppedBytes
+    ? `[Output truncated: ${outputDroppedBytes === 4294967295 ? 'at least ' : ''}${outputDroppedBytes} bytes dropped]\n`
+    : ''
+  const displayed = prefix + (output ?? '')
+  return (
+    <>
+      {command && (
+        <pre className="overflow-x-auto rounded-lg border border-chat-code-border bg-chat-code-surface p-2 font-mono text-chat-code whitespace-pre-wrap text-chat-code-foreground">
+          {command}
+        </pre>
+      )}
+      {displayed && (
+        <div className="relative">
+          <CopyButton text={displayed} label="Copy output" disabled={copyDisabled} className="absolute top-0 right-0" />
+          <pre
+            className={cn(
+              'max-h-64 overflow-auto pr-9 pl-2 font-mono text-chat-code whitespace-pre-wrap',
+              failed ? 'text-destructive' : 'text-chat-foreground-faint'
+            )}
+          >
+            {displayed}
+          </pre>
+        </div>
+      )}
+    </>
   )
 }

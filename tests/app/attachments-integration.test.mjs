@@ -49,11 +49,10 @@ test('attachment-only first and follow-up messages retain their exact saved item
     await controller.send()
     await setImmediate()
     const id = controller.read().selected
-    const first = controller.read().detail.session
-    const firstTurn = first.turns[0]
-    const firstMessage = first.items.find((item) => item.turnId === firstTurn.id && item.kind === 'userMessage')
-    assert.equal(first.title, 'New Session')
-    assert.equal(firstMessage.text, '')
+    const firstTurn = controller.read().control.latestTurn
+    const firstMessage = firstTurn.userMessage
+    assert.equal(controller.read().control.summary.title, 'New Session')
+    assert.equal(firstMessage.text.preview, '')
     assert.equal(controller.draftAttachments.length, 0)
     const firstSaved = controller.savedAttachments({ sessionId: id, turnId: firstTurn.id, messageId: firstMessage.id })
     assert.equal(firstSaved[0].draftAttachmentId, image)
@@ -63,6 +62,7 @@ test('attachment-only first and follow-up messages retain their exact saved item
     assert.equal(world.sessions.get(id).title, 'New Session')
     await stop(world, controller)
     world.simulateRestart()
+    await setImmediate()
     assert.deepEqual(
       controller.savedAttachments({ sessionId: id, turnId: firstTurn.id, messageId: firstMessage.id }),
       firstSaved
@@ -72,10 +72,10 @@ test('attachment-only first and follow-up messages retain their exact saved item
     world.clock.advance(500)
     controller.setDraft('Follow up')
     await controller.send()
-    const second = controller.read().detail.session
-    const secondTurn = second.turns.at(-1)
-    const secondMessage = second.items.find((item) => item.turnId === secondTurn.id && item.kind === 'userMessage')
-    assert.equal(secondMessage.text, 'Follow up')
+    await setImmediate()
+    const secondTurn = controller.read().control.latestTurn
+    const secondMessage = secondTurn.userMessage
+    assert.equal(secondMessage.text.preview, 'Follow up')
     const secondSaved = controller.savedAttachments({
       sessionId: id,
       turnId: secondTurn.id,
@@ -155,10 +155,10 @@ test('a delayed send captures only its original attachments and preserves newer 
     release()
     await sending
     await setImmediate()
-    const session = controller.read().detail.session
-    const turn = session.turns[0]
-    const item = session.items.find((entry) => entry.turnId === turn.id && entry.kind === 'userMessage')
-    assert.equal(item.text, 'Captured text')
+    const session = controller.read().control.summary
+    const turn = controller.read().control.latestTurn
+    const item = turn.userMessage
+    assert.equal(item.text.preview, 'Captured text')
     assert.deepEqual(
       controller
         .savedAttachments({ sessionId: session.id, turnId: turn.id, messageId: item.id })
@@ -218,9 +218,8 @@ test('drafts follow project and Session identity; deletion removes only that Ses
     await controller.send()
     await setImmediate()
     const id = controller.read().selected
-    const session = controller.read().detail.session
-    const turn = session.turns[0]
-    const item = session.items.find((entry) => entry.turnId === turn.id && entry.kind === 'userMessage')
+    const turn = controller.read().control.latestTurn
+    const item = turn.userMessage
     const destination = { sessionId: id, turnId: turn.id, messageId: item.id }
     assert.equal(controller.savedAttachments(destination).length, 1)
     const [pending] = controller.intakeAttachments('drop', [file('pending.txt')])
@@ -339,7 +338,7 @@ test('sources without mock attachment capability retain their ordinary text send
     controller.setDraft('Text-only message')
     await controller.send()
     await setImmediate()
-    assert.equal(controller.read().detail.session.items[0].text, 'Text-only message')
+    assert.equal(controller.read().control.latestTurn.userMessage.text.preview, 'Text-only message')
   } finally {
     controller.close()
     world.close()

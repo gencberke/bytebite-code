@@ -1,0 +1,386 @@
+import assert from 'node:assert/strict'
+import { readFile, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { until, waitForHistoryContent } from './codex-app.mjs'
+
+const prompts = ['Paging first message', 'Paging second message', 'Paging third message', 'Paging fourth message']
+const turns = (app) => app.browser.$$('[data-turn-status]')
+
+async function sendCompleted(app, prompt, visiblePrompt = prompt) {
+  const startsBefore = (await app.records()).filter(
+    (r) => r.direction === 'out' && r.message.method === 'turn/start'
+  ).length
+  await app.send(prompt)
+  await until(
+    async () => {
+      const starts = (await app.records()).filter((r) => r.direction === 'out' && r.message.method === 'turn/start')
+      const rows = await turns(app)
+      return (
+        starts.length === startsBefore + 1 &&
+        rows.length &&
+        (await rows.at(-1).getAttribute('data-turn-status')) === 'completed' &&
+        (await rows.at(-1).getText()).includes(visiblePrompt)
+      )
+    },
+    `completed Turn for ${visiblePrompt}`,
+    45000
+  )
+}
+
+async function selectSaved(app, id) {
+  await app.browser.$(`[data-session-row-id="${id}"] [role="button"]`).click()
+  await until(async () => (await app.browser.$$('[data-turn-status]')).length === 3, 'latest three saved Turns')
+  assert.equal((await app.identity()).session, id)
+  const text = await until(async () => {
+    const value = await app.browser.$('[data-slot="history-scroll"]').getText()
+    return prompts.slice(1).every((prompt) => value.includes(prompt)) && value
+  }, 'latest messages visible')
+  assert.ok(!text.includes(prompts[0]), 'oldest Turn is not eagerly loaded on selection')
+  for (const prompt of prompts.slice(1)) assert.ok(text.includes(prompt), `latest window contains ${prompt}`)
+}
+
+async function captureThemes(app, name) {
+  await waitForHistoryContent(app.browser)
+  for (const theme of ['light', 'dark']) {
+    await app.browser.execute((value) => {
+      document.documentElement.classList.toggle('dark', value === 'dark')
+      document.documentElement.dataset.motion = 'reduced'
+    }, theme)
+    await app.capture(`${name}-${theme}`)
+  }
+  await app.browser.execute(() => document.documentElement.classList.remove('dark'))
+}
+
+const bodyReadsFinished = (app) =>
+  until(
+    async () => (await app.browser.$$('[data-slot="history-scroll"] [data-slot="history-content"]')).length === 0,
+    'all mounted message bodies hydrated'
+  )
+
+async function readingPoint(app) {
+  return app.browser.executeAsync((done) =>
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const scroller = document.querySelector('[data-slot="history-scroll"]')
+        const top = scroller.getBoundingClientRect().top
+        const item = [...scroller.querySelectorAll('[data-item-id]')].find(
+          (row) => row.getBoundingClientRect().bottom > top
+        )
+        done({
+          id: item?.dataset.itemId,
+          offset: item ? item.getBoundingClientRect().top - top : null,
+          top: scroller.scrollTop,
+          distance: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop
+        })
+      })
+    )
+  )
+}
+
+async function stableReadingPoint(app, point) {
+  const offsets = await app.browser.executeAsync((id, done) => {
+    const offsets = []
+    const sample = () => {
+      const scroller = document.querySelector('[data-slot="history-scroll"]')
+      const item = [...scroller.querySelectorAll('[data-item-id]')].find((row) => row.dataset.itemId === id)
+      offsets.push(item ? item.getBoundingClientRect().top - scroller.getBoundingClientRect().top : null)
+      if (offsets.length === 8) done(offsets)
+      else requestAnimationFrame(sample)
+    }
+    requestAnimationFrame(sample)
+  }, point.id)
+  assert.ok(
+    offsets.every((offset) => offset !== null && Math.abs(offset - point.offset) <= 2),
+    `reading Item stays within 2 CSS px across hydration frames: ${JSON.stringify({ point, offsets })}`
+  )
+  return offsets
+}
+
+/** Delay delivery of actual text responses; IPC requests/results and persisted content stay real. */
+async function delayedPrepend(app, id, moveReader) {
+  await app.newSession()
+  await selectSaved(app, id)
+  await bodyReadsFinished(app)
+  await app.browser.setWindowSize(1280, 640)
+  await app.browser.executeAsync((done) => {
+    const scroller = document.querySelector('[data-slot="history-scroll"]')
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'instant' })
+    requestAnimationFrame(() => requestAnimationFrame(done))
+  })
+  const installed = await app.browser.execute(() => {
+    const original = window.fetch
+    const target = window.__TAURI_INTERNALS__.convertFileSrc('read_history_text', 'ipc')
+    let release
+    const gate = new Promise((resolve) => {
+      release = resolve
+    })
+    const state = { original, release, held: 0, released: false, seen: [] }
+    window.__prependAcceptance = state
+    const wrapper = async function (...args) {
+      state.seen.push(String(args[0]))
+      const response = await original.apply(this, args)
+      if (String(args[0]) === target && !state.released) {
+        state.held++
+        await gate
+      }
+      return response
+    }
+    window.fetch = wrapper
+    return window.fetch === wrapper
+  })
+  assert.equal(installed, true, 'actual history-text transport gate installed')
+  try {
+    const before = await app.browser.execute(() => {
+      const scroller = document.querySelector('[data-slot="history-scroll"]')
+      scroller.scrollTo({ top: 0, behavior: 'instant' })
+      const top = scroller.getBoundingClientRect().top
+      const item = [...scroller.querySelectorAll('[data-item-id]')].find(
+        (row) => row.getBoundingClientRect().bottom > top
+      )
+      return { id: item?.dataset.itemId, offset: item ? item.getBoundingClientRect().top - top : null }
+    })
+    assert.ok(before.id)
+    await until(
+      async () =>
+        (await turns(app)).length === 4 && (await app.browser.execute(() => window.__prependAcceptance.held > 0)),
+      'older overview mounted with real text responses held'
+    )
+    const pendingOffsets = await stableReadingPoint(app, before)
+    let expected = before
+    if (moveReader) {
+      await app.browser.execute(() => {
+        const scroller = document.querySelector('[data-slot="history-scroll"]')
+        scroller.scrollTo({ top: scroller.scrollTop + 168, behavior: 'instant' })
+      })
+      expected = await readingPoint(app)
+      assert.ok(expected.id)
+      assert.ok(expected.distance > 48, 'the changed reading position remains away from live follow')
+      assert.ok(
+        expected.id !== before.id || Math.abs(expected.offset - before.offset) > 20,
+        'the reader changed position while body delivery was held'
+      )
+    }
+    await app.appearance(moveReader ? 'delayed-reader-moved' : 'delayed-reader-held')
+    await app.browser.execute(() => {
+      window.__prependAcceptance.released = true
+      window.__prependAcceptance.release()
+    })
+    await bodyReadsFinished(app)
+    const settledOffsets = await stableReadingPoint(app, expected)
+    app.result.delayedPrepend ??= []
+    app.result.delayedPrepend.push({ moveReader, before, expected, pendingOffsets, settledOffsets })
+    await app.appearance(moveReader ? 'hydrated-reader-moved' : 'hydrated-reader-held')
+  } finally {
+    app.result.lastPrependTransport = await app.browser.execute(() => ({
+      held: window.__prependAcceptance.held,
+      urls: window.__prependAcceptance.seen,
+      mountedTurns: document.querySelectorAll('[data-turn-status]').length,
+      top: document.querySelector('[data-slot="history-scroll"]').scrollTop
+    }))
+    await app.browser.execute(() => {
+      const state = window.__prependAcceptance
+      state.release()
+      window.fetch = state.original
+      delete window.__prependAcceptance
+    })
+    await app.browser.setWindowSize(1280, 850)
+  }
+}
+
+/** The native app owns history and the adapter; only the external Codex process is scripted. */
+export async function pagingSmoke(app) {
+  await app.setup()
+  await app.gate('continue')
+  for (const prompt of prompts) await sendCompleted(app, prompt)
+  const id = (await app.identity()).session
+  await app.newSession()
+  await selectSaved(app, id)
+  app.result.assertions.push(
+    'Reselecting the saved Session shows the latest three Turns without eagerly loading the first'
+  )
+  await captureThemes(app, 'latest-three')
+
+  // Observe real input delivery and geometry without changing the scroll position or app state.
+  await app.browser.execute(() => {
+    const scroller = document.querySelector('[data-slot="history-scroll"]')
+    const describe = (element) =>
+      element && {
+        tag: element.tagName,
+        slot: element.getAttribute?.('data-slot'),
+        className: typeof element.className === 'string' ? element.className : null
+      }
+    const geometry = () => {
+      const rect = scroller.getBoundingClientRect()
+      return {
+        scrollTop: scroller.scrollTop,
+        clientHeight: scroller.clientHeight,
+        scrollHeight: scroller.scrollHeight,
+        pending: [...scroller.querySelectorAll('[data-slot="history-content"]')].map((node) => node.textContent),
+        items: [...scroller.querySelectorAll('[data-item-id]')].slice(0, 10).map((node) => ({
+          id: node.dataset.itemId,
+          top: node.getBoundingClientRect().top - rect.top,
+          height: node.getBoundingClientRect().height
+        })),
+        rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+        centerTarget: describe(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+      }
+    }
+    const events = []
+    const listener = (event) =>
+      events.push({
+        type: event.type,
+        isTrusted: event.isTrusted,
+        deltaY: event.deltaY ?? null,
+        target: describe(event.target),
+        geometry: geometry()
+      })
+    document.addEventListener('wheel', listener, true)
+    document.addEventListener('scroll', listener, true)
+    window.__pagingInputDiagnostic = { events, geometry, listener }
+  })
+  const diagnostic = async () =>
+    app.browser.execute(() => {
+      const data = window.__pagingInputDiagnostic
+      return { geometry: data.geometry(), events: [...data.events] }
+    })
+  app.result.pagingInput = { before: await diagnostic() }
+  try {
+    // Position the actual viewport; its normal scroll handler and edge loading remain real.
+    // Do not send another wheel while measuring: that would move the reading position.
+    app.result.pagingInput.method =
+      'DOM viewport positioning triggers the real scroll/edge path; not physical-wheel acceptance'
+    const positioned = await app.browser.execute(() => {
+      const scroller = document.querySelector('[data-slot="history-scroll"]')
+      scroller.scrollTo({ top: 0, behavior: 'instant' })
+      const top = scroller.getBoundingClientRect().top
+      const item = [...scroller.querySelectorAll('[data-item-id]')].find(
+        (row) => row.getBoundingClientRect().bottom > top
+      )
+      return {
+        top: scroller.scrollTop,
+        id: item?.dataset.itemId,
+        offset: item ? item.getBoundingClientRect().top - top : null
+      }
+    })
+    assert.equal(positioned.top, 0, 'history viewport reached the older edge')
+    assert.ok(positioned.id, 'a stable reading item exists before prepend')
+    app.result.prependAnchor = { before: positioned }
+    app.result.pagingInput.afterPositioning = await diagnostic()
+    await until(
+      async () => (await app.browser.$('[data-slot="history-scroll"]').getText()).includes(prompts[0]),
+      'older message loaded'
+    )
+    await until(
+      async () =>
+        await app.browser.execute(
+          () =>
+            ![...document.querySelectorAll('[data-slot="history-scroll"] [data-slot="history-content"]')].some((node) =>
+              node.textContent.includes('Loading content…')
+            )
+        ),
+      'prepended message bodies hydrated'
+    )
+    await waitForHistoryContent(app.browser)
+    const offset = await app.browser.execute((id) => {
+      const scroller = document.querySelector('[data-slot="history-scroll"]')
+      const item = [...scroller.querySelectorAll('[data-item-id]')].find((row) => row.dataset.itemId === id)
+      return item ? item.getBoundingClientRect().top - scroller.getBoundingClientRect().top : null
+    }, positioned.id)
+    app.result.prependAnchor.afterOffset = offset
+    await captureThemes(app, 'anchor-after')
+    assert.notEqual(offset, null, 'the reading item remains mounted after prepend')
+    assert.ok(Math.abs(offset - positioned.offset) <= 2, 'real older-page hydration preserves the reading item offset')
+    app.result.assertions.push('Older-page prepend and hydration preserve the same reading item within 2 CSS pixels')
+  } finally {
+    app.result.pagingInput.final = await diagnostic()
+    await app.browser.execute(() => {
+      const data = window.__pagingInputDiagnostic
+      document.removeEventListener('wheel', data.listener, true)
+      document.removeEventListener('scroll', data.listener, true)
+      delete window.__pagingInputDiagnostic
+    })
+  }
+  // Loading preserves the reader's anchor. A separate reading movement reveals the older message.
+  await app.browser.execute(() =>
+    document.querySelector('[data-slot="history-scroll"]').scrollTo({ top: 0, behavior: 'instant' })
+  )
+  const visibleOlder = await until(
+    () =>
+      app.browser.execute((prompt) => {
+        const viewport = document.querySelector('[data-slot="history-scroll"]')
+        const message = [...viewport.querySelectorAll('[data-slot="user-message"]')].find((item) =>
+          item.textContent.includes(prompt)
+        )
+        if (!message) return false
+        const view = viewport.getBoundingClientRect()
+        const rect = message.getBoundingClientRect()
+        return rect.bottom > view.top && rect.top < view.bottom && rect.right > view.left && rect.left < view.right
+      }, prompts[0]),
+    'oldest user message intersects the history viewport'
+  )
+  assert.ok(visibleOlder)
+  app.result.assertions.push(
+    'Older history loads and the first user message is visible after a separate reading movement'
+  )
+  await captureThemes(app, 'older-loaded')
+  await app.browser.$('button=Jump to latest').click()
+  await until(
+    () =>
+      app.browser.execute((prompt) => {
+        const viewport = document.querySelector('[data-slot="history-scroll"]')
+        const messages = [...viewport.querySelectorAll('[data-slot="user-message"]')]
+        const message = messages.at(-1)
+        if (!message?.textContent.includes(prompt)) return false
+        const view = viewport.getBoundingClientRect()
+        const rect = message.getBoundingClientRect()
+        return rect.bottom > view.top && rect.top < view.bottom && rect.right > view.left && rect.left < view.right
+      }, prompts.at(-1)),
+    'latest Turn visible after Jump to latest'
+  )
+  app.result.assertions.push('Jump to latest returns the reader to the latest Turn before sending')
+
+  const effect = join(app.workspace, 'ordinary.txt')
+  await rm(effect, { force: true })
+  await sendCompleted(app, 'Paging follow-up in the same session')
+  assert.equal((await app.identity()).session, id)
+  assert.equal(await readFile(effect, 'utf8'), 'ordinary\n')
+  const rows = await turns(app)
+  const latest = rows.at(-1)
+  const bar = latest.$('[data-slot="turn-bar"][aria-expanded="false"]')
+  if (await bar.isExisting()) await bar.click()
+  await until(async () => (await latest.getText()).includes('Codex peer finished.'), 'follow-up answer visible')
+  app.result.assertions.push('The same-Session follow-up displays the provider answer and recreates ordinary.txt')
+  await captureThemes(app, 'followup-completed')
+
+  await app.close()
+  await app.open()
+  await app.browser.$(`[data-session-row-id="${id}"] [role="button"]`).click()
+  await until(
+    async () =>
+      (await app.browser.$('[data-slot="history-scroll"]').getText()).includes('Paging follow-up in the same session'),
+    'follow-up restored after restart'
+  )
+  assert.equal((await app.identity()).session, id)
+  app.result.assertions.push('The same-Session follow-up is visible after Quit and restart')
+  await captureThemes(app, 'restart')
+  app.result.assertions.push(
+    'Four UI-sent completed Turns reopen as the latest three; older history loads at the top edge; a same-Session follow-up shows its answer and creates a file, and survives restart'
+  )
+  // Short messages arrive inline. A separate UI-created long message exercises
+  // genuine asynchronous body hydration without replacing the transport/store.
+  await app.newSession()
+  await app.setup()
+  for (const prompt of prompts) {
+    const body =
+      prompt === prompts[0]
+        ? `${prompt}\n\n${Array.from({ length: 32 }, (_, index) => `Older paragraph ${index + 1}. Keep the reading position while this persisted message loads.`).join('\n\n')}`
+        : prompt
+    await sendCompleted(app, body, prompt)
+  }
+  const longSession = (await app.identity()).session
+  await delayedPrepend(app, longSession, false)
+  await delayedPrepend(app, longSession, true)
+  app.result.assertions.push(
+    'Actual delayed history-text responses preserve the reader, including a new reading position chosen during loading'
+  )
+}

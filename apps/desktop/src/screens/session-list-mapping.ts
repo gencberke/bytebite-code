@@ -4,12 +4,11 @@ import type { ProjectColor, ProjectView, SessionRowView } from '@/components/ses
 export function sessionRow(
   session: SessionSummary,
   modelLabel: (model: string) => string,
-  now: number,
-  pendingQuestions = 0
+  now: number
 ): Omit<SessionRowView, 'project'> {
   const pending = session.pendingRequests > 0
   const state = pending
-    ? session.pendingRequests > pendingQuestions
+    ? session.pendingRequests > session.pendingQuestions
       ? 'needs-approval'
       : 'needs-answer'
     : session.latestTurnStatus === 'working' || session.latestTurnStatus === 'stopping'

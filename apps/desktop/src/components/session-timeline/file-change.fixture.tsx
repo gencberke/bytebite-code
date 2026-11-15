@@ -42,3 +42,15 @@ export const turnChangesWithoutGit = defineFixture({
     </ChatFrame>
   )
 })
+
+/** Pending: a provider body exists but has no usable line diff. */
+export const fileChangeUnavailable = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <FileChangeCard
+        file={{ ...editedFile, hunks: [], additions: 0, deletions: 0, diffUnavailable: true }}
+        defaultExpanded
+      />
+    </ChatFrame>
+  )
+})

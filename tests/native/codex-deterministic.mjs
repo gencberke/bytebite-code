@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { copyFile, readFile, writeFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { fileDiffRows, copyFileDiff } from './file-diff.mjs'
 import { CodexApp, until, exists, jsonLines, alive } from './codex-app.mjs'
 export async function runCodexAcceptance({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
@@ -176,7 +177,10 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
         assert.match(await file.getText(), /Created/)
         assert.match(await file.getText(), /\+1/)
         await file.$('button').click()
-        assert.match(await file.$('[data-slot="diff-lines"]').getText(), /approved/)
+        await until(
+          async () => (await fileDiffRows(app, 0)).some((row) => row[2] === 'approved'),
+          'created file diff visible'
+        )
         await app.capture('file-change-expanded')
         const cards = await app.browser.$$('[data-slot="file-change-card"]')
         assert.equal(cards.length, 3)
@@ -185,14 +189,10 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
         assert.match(await update.getText(), /\+2/)
         assert.match(await update.getText(), /−2/)
         await update.$('button').click()
-        const rows = await app.browser.execute(() =>
-          [
-            ...document.querySelectorAll('[data-slot="file-change-card"]')[1].querySelector('[data-slot="diff-lines"]')
-              .children
-          ]
-            .filter((row) => row.children.length === 3)
-            .map((row) => [...row.children].map((column) => column.textContent))
-        )
+        const rows = await until(async () => {
+          const rows = await fileDiffRows(app, 1)
+          return rows.length === 5 ? rows : false
+        }, 'five visible update diff rows')
         assert.deepEqual(rows, [
           ['1', '-', '-- count'],
           ['1', '+', '++ count'],
@@ -210,9 +210,47 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
           deletedAbsent: true
         }
         await cards[2].$('button').click()
-        assert.match(await cards[2].getText(), /\+\+\+ old content/)
+        await until(
+          async () => (await fileDiffRows(app, 2)).some((row) => row[2] === '+++ old content'),
+          'deleted file diff visible'
+        )
         app.result.updateRows = rows
         await app.capture('update-diff-expanded')
+        app.result.diffDom = await app.browser.execute(() => {
+          const body = document.querySelector('[data-slot="file-change-card"] [data-slot="diff-lines"]')
+          const nodes = [body, ...body.querySelectorAll('*')]
+          const shadow = body.querySelector('diffs-container')?.shadowRoot
+          if (shadow)
+            nodes.push(
+              ...shadow.querySelectorAll('pre,code,[data-code],[data-gutter],[data-line],[data-column-number]')
+            )
+          return nodes.slice(0, 25).map((node) => {
+            const css = getComputedStyle(node),
+              box = node.getBoundingClientRect()
+            return {
+              tag: node.tagName,
+              attributes: node.getAttributeNames().filter((name) => name.startsWith('data-')),
+              height: box.height,
+              top: box.top,
+              background: css.backgroundColor,
+              padding: css.padding,
+              margin: css.margin,
+              diffsBg: css.getPropertyValue('--diffs-bg'),
+              codeBg: css.getPropertyValue('--chat-code-surface'),
+              scrollbarGutter: css.getPropertyValue('--diffs-scrollbar-gutter')
+            }
+          })
+        })
+        await app.appearance('file-diff')
+        await app.browser.setWindowSize(760, 700)
+        await app.appearance('file-diff-narrow')
+        await app.browser.setWindowSize(1280, 850)
+        await copyFileDiff(app, 0, '+approved')
+        await copyFileDiff(app, 1, '--- count\n+++ count\n keep\n...\n-old last\n+new last')
+        await copyFileDiff(app, 2, '-+++ old content')
+        app.result.assertions.push(
+          'Add/update/delete diff rows, hunk line numbers, literal diff-prefix source text and exact OS clipboard contents'
+        )
       }
       assert.equal((await jsonLines(join(app.control, 'peer.jsonl'))).filter((r) => r.stage === 'answer').length, 1)
       assert.equal(

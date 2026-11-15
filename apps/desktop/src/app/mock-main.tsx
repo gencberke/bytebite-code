@@ -1,7 +1,7 @@
 import { StrictMode, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './fonts'
-import '@/styles/main.css'
+import '@/styles/app.css'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { SessionScreen } from '@/screens/session-screen'
 import { PresentationClock } from '@/lib/presentation-clock'

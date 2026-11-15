@@ -4,6 +4,9 @@ import { connectEngine, dispatch } from './engine-connection'
 import { RealProviders } from './provider-source'
 import { createRealConversationSource } from './conversation-source'
 import { createRealWorkControlSource } from './work-control-source'
+import { realHistoryReader } from './history-reader'
+import { invoke } from '@tauri-apps/api/core'
+import { RealWorkspaceChanges } from './workspace-changes-source'
 
 export function createRealSessionSource(): SessionSource {
   let closed = false
@@ -21,10 +24,13 @@ export function createRealSessionSource(): SessionSource {
   const providers = new RealProviders(submit)
   const conversation = createRealConversationSource(submit)
   const workControl = createRealWorkControlSource(submit)
+  const workspaceChanges = new RealWorkspaceChanges((sessionId) => invoke('read_workspace_changes', { sessionId }))
   return {
+    historyReader: realHistoryReader,
     providers,
     conversation,
     workControl,
+    workspaceChanges,
     commandId: () => crypto.randomUUID(),
     submit,
     connect(observer) {
@@ -34,19 +40,29 @@ export function createRealSessionSource(): SessionSource {
           providers.update(snapshot)
           // Publish only after the observer has adopted the corresponding Session snapshot.
           workControl.update(snapshot, false)
-          conversation.updateSnapshot(snapshot, false)
+          conversation.snapshot(snapshot)
+          workspaceChanges.snapshot(snapshot)
           observer.snapshot(snapshot)
           workControl.publish()
           conversation.publish()
         },
-        observer.detail,
-        observer.error,
-        observer.removed,
-        conversation
+        (event) => {
+          conversation.event(event)
+          observer.event(event)
+          workspaceChanges.event(event)
+        },
+        () => {
+          conversation.resync()
+          workspaceChanges.resync()
+          observer.resync()
+        },
+        observer.error
       )
       return {
-        select: (id) => (closed ? Promise.resolve() : connection.select(id)),
-        items: connection.detailState,
+        select: async () => {
+          if (!closed) conversation.control(undefined)
+        },
+        control: (value) => conversation.control(value),
         close: () => {
           if (closed) return
           closed = true
@@ -54,6 +70,7 @@ export function createRealSessionSource(): SessionSource {
           providers.close()
           workControl.close()
           conversation.close()
+          workspaceChanges.close()
         }
       }
     }

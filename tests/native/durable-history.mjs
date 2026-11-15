@@ -6,38 +6,11 @@ import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
 import { backup, DatabaseSync } from 'node:sqlite'
 import { CodexApp, until, jsonLines, alive } from './codex-app.mjs'
+import { inspectHistoryStore } from './history-store-inspection.mjs'
 
 const database = (app) => join(app.dataDir, 'history.sqlite3')
 export function inspect(app) {
-  const db = new DatabaseSync(database(app), { readOnly: true })
-  try {
-    const summaries = db
-      .prepare("SELECT id,payload FROM sessions ORDER BY json_extract(payload,'$.createdAtMs') DESC,rowid DESC")
-      .all()
-    const sessions = summaries.map((row) => ({
-      ...JSON.parse(row.payload),
-      turns: db
-        .prepare('SELECT payload FROM turns WHERE session_id=? ORDER BY position')
-        .all(row.id)
-        .map((r) => JSON.parse(r.payload)),
-      items: db
-        .prepare('SELECT payload FROM items WHERE session_id=? ORDER BY position')
-        .all(row.id)
-        .map((r) => JSON.parse(r.payload)),
-      requests: db
-        .prepare('SELECT payload FROM requests WHERE session_id=? ORDER BY rowid')
-        .all(row.id)
-        .map((r) => JSON.parse(r.payload))
-    }))
-    return {
-      history: { sequence: db.prepare('SELECT sequence FROM metadata').get().sequence, sessions },
-      receipts: db.prepare('SELECT * FROM receipts ORDER BY rowid').all(),
-      schema: db.prepare('PRAGMA user_version').get().user_version,
-      journal: db.prepare('PRAGMA journal_mode').get()
-    }
-  } finally {
-    db.close()
-  }
+  return inspectHistoryStore(database(app))
 }
 /** A consistent copy of the actual isolated app store, retained for migration checks. */
 export async function captureStore(app, name) {

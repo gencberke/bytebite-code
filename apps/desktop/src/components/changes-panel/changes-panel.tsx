@@ -6,6 +6,7 @@ import {
   GitBranchPlus,
   Loader2,
   RotateCcw,
+  RefreshCw,
   TextWrap,
   X
 } from 'lucide-react'
@@ -27,9 +28,12 @@ import { RevertDialog } from './revert-dialog'
 type ChangesPanelProps = {
   notice?: ReactNode
   state: ChangesState
-  scopes: ChangeScopeView[]
-  scopeId: string
-  onScopeChange: (id: string) => void
+  scopes?: ChangeScopeView[]
+  scopeId?: string
+  onScopeChange?: (id: string) => void
+  workspace?: boolean
+  refreshing?: boolean
+  onRefresh?: () => void
   onClose: () => void
   onRevert?: (scopeId: string) => void
   onInspectRevert?: (scopeId: string) => void
@@ -39,14 +43,12 @@ type ChangesPanelProps = {
 }
 
 /**
- * The session's workspace changes in the right panel (C2): all of them or one turn's, file by
- * file, with sticky headers. A turn can be reverted from here (C3). Without Git there are no
- * checkpoints, so the panel explains that and offers to initialize Git (D-8, answer 9).
+ * Current uncommitted files in the real app; legacy Turn scopes remain fixture-only.
  */
 export function ChangesPanel({
   notice,
   state,
-  scopes,
+  scopes = [],
   scopeId,
   onScopeChange,
   onClose,
@@ -54,16 +56,28 @@ export function ChangesPanel({
   onInspectRevert,
   onInitializeGit,
   onRetry,
-  onLoadDiff
+  onLoadDiff,
+  workspace = false,
+  refreshing = false,
+  onRefresh
 }: ChangesPanelProps) {
   const scope = scopes.find((candidate) => candidate.id === scopeId) ?? scopes[0]
   const files = state.kind === 'ready' ? state.files : []
   const [collapsed, setCollapsed] = useState<string[]>([])
+  const [workspaceExpanded, setWorkspaceExpanded] = useState<string[]>([])
   const [wrap, setWrap] = useState(true)
   const [confirmingRevert, setConfirmingRevert] = useState(false)
-  const allCollapsed = files.length > 0 && files.every((file) => collapsed.includes(file.path))
+  const identity = (file: (typeof files)[number]) => file.id ?? file.path
+  const allCollapsed =
+    files.length > 0 &&
+    files.every((file) =>
+      workspace ? !workspaceExpanded.includes(identity(file)) : collapsed.includes(identity(file))
+    )
+  const fileCount = new Set(files.map((file) => file.path)).size
   const additions = files.reduce((sum, file) => sum + file.additions, 0)
   const deletions = files.reduce((sum, file) => sum + file.deletions, 0)
+  const completeCounts =
+    !workspace || (state.kind === 'ready' && !state.truncated && files.every((file) => !file.availability))
 
   return (
     <div data-slot="changes-panel" className="flex min-h-0 flex-1 flex-col">
@@ -71,7 +85,8 @@ export function ChangesPanel({
         <span className="text-2xs font-semibold tracking-wider text-sidebar-secondary-foreground uppercase">
           Changes
         </span>
-        {state.kind === 'no-git' || !scope ? null : (
+        {workspace ? <span className="ml-1 text-xs text-sidebar-secondary-foreground">Uncommitted</span> : null}
+        {workspace || state.kind === 'no-git' || !scope || !onScopeChange ? null : (
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" size="xs" className="ml-1 max-w-48">
@@ -94,17 +109,27 @@ export function ChangesPanel({
           </DropdownMenu>
         )}
         <div data-tauri-drag-region className="flex-1 self-stretch" />
+        {onRefresh ? (
+          <PanelIconButton label="Refresh changes" disabled={refreshing} onClick={onRefresh}>
+            <RefreshCw className={refreshing ? 'motion-safe:animate-spin' : ''} />
+          </PanelIconButton>
+        ) : null}
         <PanelIconButton label="Close changes" onClick={onClose}>
           <X />
         </PanelIconButton>
       </header>
 
       {notice}
+      {state.kind === 'ready' && state.truncated ? (
+        <p role="status" className="border-y border-sidebar-border px-3 py-2 text-xs text-muted-foreground">
+          Showing the first 200 change entries. More changes are outside this preview.
+        </p>
+      ) : null}
 
       {state.kind === 'ready' && (files.length > 0 || (scope?.revertible && onInspectRevert)) ? (
         <div className="flex h-8 shrink-0 items-center gap-2 border-y border-sidebar-border pr-1.5 pl-3 text-xs text-sidebar-secondary-foreground">
-          <span className="tabular-nums">{files.length === 1 ? '1 file' : `${files.length} files`}</span>
-          <ChangeCounts additions={additions} deletions={deletions} />
+          <span className="tabular-nums">{fileCount === 1 ? '1 file' : `${fileCount} files`}</span>
+          {completeCounts ? <ChangeCounts additions={additions} deletions={deletions} /> : null}
           <div className="flex-1" />
           {scope?.revertible && (onRevert || onInspectRevert) ? (
             <Button
@@ -118,7 +143,11 @@ export function ChangesPanel({
           ) : null}
           <PanelIconButton
             label={allCollapsed ? 'Expand all' : 'Collapse all'}
-            onClick={() => setCollapsed(allCollapsed ? [] : files.map((file) => file.path))}
+            onClick={() =>
+              workspace
+                ? setWorkspaceExpanded(allCollapsed ? files.map(identity) : [])
+                : setCollapsed(allCollapsed ? [] : files.map(identity))
+            }
           >
             {allCollapsed ? <ChevronsUpDown /> : <ChevronsDownUp />}
           </PanelIconButton>
@@ -138,7 +167,7 @@ export function ChangesPanel({
             <Loader2 className="size-4 animate-spin" />
             Loading changes
           </PanelMessage>
-        ) : state.kind === 'error' ? (
+        ) : state.kind === 'error' || state.kind === 'unavailable' ? (
           <PanelMessage>
             <CircleAlert className="size-4 text-destructive" />
             <span>{state.message}</span>
@@ -150,10 +179,14 @@ export function ChangesPanel({
           </PanelMessage>
         ) : state.kind === 'no-git' ? (
           <div className="flex flex-col items-start gap-3 px-3 py-4 text-xs text-muted-foreground">
-            <p>
-              Changes per turn need Git. This folder is not a Git repository, so no checkpoints were taken and turns
-              cannot be reverted.
-            </p>
+            {workspace ? (
+              <p>This folder is not a Git repository.</p>
+            ) : (
+              <p>
+                Changes per turn need Git. This folder is not a Git repository, so no checkpoints were taken and turns
+                cannot be reverted.
+              </p>
+            )}
             {onInitializeGit ? (
               <Button variant="outline" size="xs" onClick={onInitializeGit}>
                 <GitBranchPlus />
@@ -166,14 +199,18 @@ export function ChangesPanel({
         ) : (
           files.map((file) => (
             <ChangedFileSection
-              key={file.path}
+              key={identity(file)}
               file={file}
               wrap={wrap}
-              expanded={!collapsed.includes(file.path)}
+              expanded={workspace ? workspaceExpanded.includes(identity(file)) : !collapsed.includes(identity(file))}
               onExpandedChange={(expanded) =>
-                setCollapsed((current) =>
-                  expanded ? current.filter((path) => path !== file.path) : [...current, file.path]
-                )
+                workspace
+                  ? setWorkspaceExpanded((current) =>
+                      expanded ? [...current, identity(file)] : current.filter((id) => id !== identity(file))
+                    )
+                  : setCollapsed((current) =>
+                      expanded ? current.filter((id) => id !== identity(file)) : [...current, identity(file)]
+                    )
               }
               onLoadDiff={onLoadDiff ? () => onLoadDiff(file.path) : undefined}
             />
@@ -205,12 +242,14 @@ function PanelIconButton({
   label,
   pressed,
   onClick,
-  children
+  children,
+  disabled
 }: {
   label: string
   pressed?: boolean
   onClick: () => void
   children: ReactNode
+  disabled?: boolean
 }) {
   return (
     <Tooltip>
@@ -220,6 +259,7 @@ function PanelIconButton({
           size="icon-xs"
           aria-label={label}
           aria-pressed={pressed}
+          disabled={disabled}
           onClick={onClick}
           className="text-sidebar-secondary-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground"
         >

@@ -10,6 +10,9 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 
+/* Test code must not generate utilities in the application stylesheet. */
+@source not '../../tests';
+
 @custom-variant dark (&:is(.dark *));
 @custom-variant can-hover (@media (hover: hover));
 

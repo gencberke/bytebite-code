@@ -1,0 +1,509 @@
+import type { HistoryTextValue } from '../generated/contracts'
+import { HISTORY_CACHE_BYTES, HistoryCacheBudget, historyEncodedBytes } from './history-cache-budget.ts'
+import type { HistoryTextState } from './history-text-state.ts'
+
+export type OrdinaryTextSnapshot = {
+  text?: string
+  pending: boolean
+  error?: string
+  revision?: string
+  lineage?: number
+  sequence?: number
+  appendFrom?: string
+}
+export type OrdinaryTextObservation = { view: object; key: string; snapshot: OrdinaryTextSnapshot }
+export type AcceptedTextLineage = { view: object; key: string; lineage: number; revision: string; sequence: number }
+export type ReadyOrdinaryText = Readonly<{ value: HistoryTextValue; text: string }>
+class ReadyTextCandidate implements ReadyOrdinaryText {
+  readonly value: HistoryTextValue
+  readonly text: string
+  constructor(value: HistoryTextValue, text: string) {
+    this.value = Object.freeze({ ...value, textRef: Object.freeze({ ...value.textRef }) })
+    this.text = text
+    Object.freeze(this)
+  }
+}
+
+function sameValue(a: HistoryTextValue, b: HistoryTextValue) {
+  return (
+    a.textRef.id === b.textRef.id &&
+    a.textRef.revision === b.textRef.revision &&
+    a.byteLength === b.byteLength &&
+    a.preview === b.preview
+  )
+}
+
+/** Select only observations belonging to the mounted view and requested revision. */
+export function selectOrdinaryText(
+  view: object,
+  value: HistoryTextValue,
+  current: OrdinaryTextObservation | undefined,
+  accepted: AcceptedTextLineage | undefined,
+  enabled: boolean,
+  sequence: number
+): OrdinaryTextSnapshot {
+  if (!enabled) return { pending: false }
+  const key = value.textRef.id
+  const observed = current?.view === view && current.key === key ? current.snapshot : undefined
+  if (!observed) return value.complete ? { text: value.preview, pending: false } : { pending: true }
+  const advancedAppend =
+    !!observed.text &&
+    observed.lineage !== undefined &&
+    accepted?.view === view &&
+    accepted.key === key &&
+    accepted.lineage === observed.lineage &&
+    observed.sequence !== undefined &&
+    observed.sequence > sequence &&
+    accepted.sequence <= sequence &&
+    (accepted.revision === value.textRef.revision || observed.appendFrom === value.textRef.revision)
+  return observed.revision === value.textRef.revision || advancedAppend ? observed : { pending: true }
+}
+export type OrdinaryTextLease = {
+  read(): OrdinaryTextSnapshot
+  markCompleted(): void
+  reconcile(value: HistoryTextValue, sequence: number): void
+  subscribe(listener: () => void): () => void
+  retry(): void
+  close(): void
+}
+type Entry = {
+  value: HistoryTextValue
+  sequence: number
+  users: number
+  generation: number
+  completed: boolean
+  snapshot: OrdinaryTextSnapshot
+  materializedRevision?: string
+  construction?: AbortController
+  lineage: number
+  listeners: Set<() => void>
+  unsubscribe: () => void
+}
+const decoder = new TextDecoder('utf-8', { fatal: true })
+const encoder = new TextEncoder()
+const loading: OrdinaryTextSnapshot = { pending: true }
+
+/** Mounted ordinary messages share one bounded body and one materialized string. */
+export class HistoryTextResidency {
+  private entries = new Map<string, Entry>()
+  private closed = false
+  private nextLineage = 0
+  private text: HistoryTextState
+  private budget: HistoryCacheBudget
+  private subscribeText: (id: string, listener: () => void) => () => void
+  constructor(
+    text: HistoryTextState,
+    budget: HistoryCacheBudget,
+    subscribeText: (id: string, listener: () => void) => () => void
+  ) {
+    this.text = text
+    this.budget = budget
+    this.subscribeText = subscribeText
+  }
+  private notify(entry: Entry, snapshot: OrdinaryTextSnapshot) {
+    entry.snapshot = {
+      ...snapshot,
+      sequence: entry.sequence,
+      appendFrom: this.text.appendFrom(entry.value.textRef.id)
+    }
+    for (const listener of entry.listeners) listener()
+  }
+  private releaseMaterialized(entry: Entry) {
+    this.budget.replace(entry, { bytes: 0, entries: 0 })
+    entry.materializedRevision = undefined
+  }
+  private invalidate(entry: Entry) {
+    entry.generation++
+    entry.construction?.abort()
+    this.releaseMaterialized(entry)
+    this.notify(entry, loading)
+  }
+  acquire(value: HistoryTextValue, sequence: number, completed = false): OrdinaryTextLease {
+    if (this.closed) throw new Error('History view is closed')
+    const id = value.textRef.id
+    let entry = this.entries.get(id)
+    if (entry && entry.value.textRef.revision !== value.textRef.revision) {
+      // A delayed older descriptor must not replace a newer revision.
+      if (entry.sequence > sequence) throw new Error('This message changed. Reload it to continue.')
+      this.entries.delete(id)
+      this.invalidate(entry)
+      entry.unsubscribe()
+      this.text.releaseOrdinary(entry.value.textRef)
+      entry = undefined
+    }
+    if (!entry) {
+      entry = this.create(value, sequence, completed)
+      this.start(entry)
+    } else {
+      if (sequence > entry.sequence) entry.sequence = sequence
+      if (completed) this.markCompleted(entry)
+    }
+    return this.lease(entry)
+  }
+  private create(value: HistoryTextValue, sequence: number, completed: boolean) {
+    const id = value.textRef.id
+    const entry: Entry = {
+      value,
+      sequence,
+      users: 0,
+      generation: 0,
+      completed,
+      snapshot: loading,
+      lineage: ++this.nextLineage,
+      listeners: new Set(),
+      unsubscribe: () => {}
+    }
+    this.entries.set(id, entry)
+    const current = entry
+    current.unsubscribe = this.subscribeText(id, () => {
+      const descriptor = this.text.current(id)
+      if (descriptor?.textRef.revision === current.value.textRef.revision) return
+      const matching = !!descriptor && this.text.appendFrom(id) === current.value.textRef.revision
+      if (!descriptor) {
+        current.lineage = ++this.nextLineage
+        this.invalidate(current)
+        return
+      }
+      current.value = descriptor
+      current.sequence = this.text.sequenceFor(id) ?? current.sequence
+      if (matching && current.snapshot.text !== undefined) {
+        current.generation++
+        current.construction?.abort()
+        try {
+          const append = this.text.appendUpdate(id)
+          if (
+            append &&
+            current.materializedRevision === append.previousRevision &&
+            this.materializeAppend(current, descriptor, append.fragment, append.trimStartBytes)
+          )
+            return
+          if (this.materialize(current, descriptor)) return
+          this.notify(current, {
+            text: current.snapshot.text,
+            pending: false,
+            revision: descriptor.textRef.revision,
+            lineage: current.lineage
+          })
+          this.start(current, true)
+        } catch (error) {
+          this.notify(current, {
+            text: current.snapshot.text,
+            pending: false,
+            error:
+              error instanceof Error
+                ? error.message
+                : typeof error === 'object' && error !== null && 'message' in error
+                  ? String(error.message)
+                  : String(error),
+            revision: descriptor.textRef.revision,
+            lineage: current.lineage
+          })
+        }
+      } else {
+        current.lineage = ++this.nextLineage
+        this.start(current)
+      }
+    })
+
+    return entry
+  }
+  /** Capture only an exact, fully materialized revision for a same-scope handoff. */
+  ready(value: HistoryTextValue): ReadyOrdinaryText | undefined {
+    const snapshot = this.readReady(value)
+    return snapshot?.text === undefined ? undefined : new ReadyTextCandidate(value, snapshot.text)
+  }
+  /** Rendering an adopted body must not unmount its existing content before lease effects run. */
+  readReady(value: HistoryTextValue): Readonly<OrdinaryTextSnapshot> | undefined {
+    const entry = this.entries.get(value.textRef.id)
+    const current = this.text.current(value.textRef.id)
+    const snapshot = entry?.snapshot
+    if (
+      this.closed ||
+      !entry ||
+      !current ||
+      !sameValue(value, entry.value) ||
+      !sameValue(value, current) ||
+      entry.materializedRevision !== value.textRef.revision ||
+      snapshot?.pending ||
+      snapshot?.error ||
+      snapshot?.text === undefined
+    )
+      return undefined
+    return snapshot
+  }
+  /** Adopt after the prior view releases its budget; caller ensures same epoch and session. */
+  adoptReady(value: HistoryTextValue, sequence: number, candidate: ReadyOrdinaryText): boolean {
+    if (
+      this.closed ||
+      !(candidate instanceof ReadyTextCandidate) ||
+      this.entries.has(value.textRef.id) ||
+      !sameValue(value, candidate.value) ||
+      !/^(0|[1-9]\d*)$/.test(value.byteLength) ||
+      BigInt(value.byteLength) > BigInt(HISTORY_CACHE_BYTES) ||
+      BigInt(encoder.encode(candidate.text).byteLength) !== BigInt(value.byteLength) ||
+      !candidate.text.startsWith(value.preview)
+    )
+      return false
+    const previous = this.text.current(value.textRef.id)
+    if (previous && (!sameValue(previous, value) || (this.text.sequenceFor(value.textRef.id) ?? 0) > sequence))
+      return false
+    const entry = this.create(value, sequence, false)
+    try {
+      this.budget.replace(entry, { bytes: historyEncodedBytes(candidate.text), entries: 1 })
+      if (!this.text.descriptor(value, sequence)) throw new Error('History text changed')
+      entry.materializedRevision = value.textRef.revision
+      this.notify(entry, {
+        text: candidate.text,
+        pending: false,
+        revision: value.textRef.revision,
+        lineage: entry.lineage
+      })
+      return true
+    } catch {
+      this.entries.delete(value.textRef.id)
+      entry.unsubscribe()
+      this.releaseMaterialized(entry)
+      if (!previous) this.text.releaseOrdinary(value.textRef)
+      return false
+    }
+  }
+  /** Release a handoff that did not become a mounted lease. */
+  releaseReady(value: HistoryTextValue) {
+    const entry = this.entries.get(value.textRef.id)
+    if (!entry || entry.users || !sameValue(value, entry.value)) return
+    this.entries.delete(value.textRef.id)
+    entry.unsubscribe()
+    this.releaseMaterialized(entry)
+    this.text.releaseOrdinary(entry.value.textRef)
+  }
+  private markCompleted(entry: Entry) {
+    if (entry.completed) return
+    entry.completed = true
+    const snapshot = entry.snapshot
+    if (
+      snapshot.text !== undefined &&
+      entry.materializedRevision === entry.value.textRef.revision &&
+      BigInt(encoder.encode(snapshot.text).byteLength) === BigInt(entry.value.byteLength)
+    )
+      this.text.discardChunks(entry.value.textRef)
+  }
+  private lease(entry: Entry): OrdinaryTextLease {
+    entry.users++
+    let closed = false
+    return {
+      read: () => entry.snapshot,
+      markCompleted: () => {
+        if (!closed && !this.closed && this.entries.get(entry.value.textRef.id) === entry) this.markCompleted(entry)
+      },
+      reconcile: (value, sequence) => {
+        if (closed || this.closed || this.entries.get(entry.value.textRef.id) !== entry) return
+        if (value.textRef.id !== entry.value.textRef.id) throw new Error('Text identity changed')
+        if (sequence < entry.sequence) return
+        if (value.textRef.revision === entry.value.textRef.revision) {
+          entry.sequence = Math.max(entry.sequence, sequence)
+          return
+        }
+        if (sequence === entry.sequence) return
+        try {
+          // The text-state notification advances the existing lease and retires old reads.
+          this.text.descriptor(value, sequence)
+        } catch (error) {
+          entry.generation++
+          entry.construction?.abort()
+          entry.value = value
+          entry.sequence = sequence
+          entry.lineage = ++this.nextLineage
+          this.releaseMaterialized(entry)
+          this.notify(entry, {
+            pending: false,
+            revision: value.textRef.revision,
+            lineage: entry.lineage,
+            error:
+              error instanceof Error
+                ? error.message
+                : typeof error === 'object' && error !== null && 'message' in error
+                  ? String(error.message)
+                  : String(error)
+          })
+        }
+      },
+      subscribe: (listener) => {
+        entry.listeners.add(listener)
+        return () => entry.listeners.delete(listener)
+      },
+      retry: () => {
+        if (!closed && entry.snapshot.error && this.entries.get(entry.value.textRef.id) === entry)
+          this.start(entry, entry.snapshot.text !== undefined)
+      },
+      close: () => {
+        if (closed) return
+        closed = true
+        if (--entry.users) return
+        if (this.entries.get(entry.value.textRef.id) === entry) this.entries.delete(entry.value.textRef.id)
+        entry.generation++
+        entry.construction?.abort()
+        entry.unsubscribe()
+        this.releaseMaterialized(entry)
+        entry.snapshot = { pending: false }
+        this.text.releaseOrdinary(entry.value.textRef)
+        entry.listeners.clear()
+      }
+    }
+  }
+  private start(entry: Entry, preserve = false) {
+    const generation = ++entry.generation
+    entry.construction?.abort()
+    const controller = preserve ? new AbortController() : undefined
+    entry.construction = controller
+    if (!preserve) {
+      this.releaseMaterialized(entry)
+      this.notify(entry, { ...loading, revision: entry.value.textRef.revision, lineage: entry.lineage })
+    } else this.notify(entry, { ...entry.snapshot, pending: true, error: undefined })
+    void this.load(entry, generation, controller).catch((error: unknown) => {
+      if (generation !== entry.generation || this.closed) return
+      if (!preserve) this.releaseMaterialized(entry)
+      this.notify(entry, {
+        text: preserve ? entry.snapshot.text : undefined,
+        pending: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : typeof error === 'object' && error !== null && 'message' in error
+              ? String(error.message)
+              : String(error),
+        revision: entry.value.textRef.revision,
+        lineage: entry.lineage
+      })
+    })
+  }
+  private async load(entry: Entry, generation: number, construction?: AbortController) {
+    const value = entry.value,
+      ref = value.textRef
+    if (!/^(0|[1-9]\d*)$/.test(value.byteLength) || BigInt(value.byteLength) > BigInt(HISTORY_CACHE_BYTES))
+      throw new Error('This message exceeds the available history memory.')
+    if (!this.text.descriptor(value, entry.sequence)) throw new Error('This message changed. Reload it to continue.')
+    if (construction && !value.complete) {
+      const release = await this.budget.construction.wait(construction.signal)
+      if (!release) return
+      try {
+        if (generation !== entry.generation || this.closed || construction.signal.aborted) return
+        // Retire unneeded cached ranges before constructing a replacement. Any
+        // separately retained raw ranges stay charged and remain available.
+        this.text.discardChunks(ref)
+        const total = Number(BigInt(value.byteLength))
+        const buffer = new Uint8Array(total)
+        const preview = encoder.encode(value.preview)
+        buffer.set(preview)
+        let covered = preview.byteLength
+        while (covered < total) {
+          const chunk = await this.text.readTransient(
+            ref,
+            covered ? { kind: 'around', byteOffset: String(covered) } : { kind: 'head' }
+          )
+          if (generation !== entry.generation || this.closed || construction.signal.aborted || !chunk) return
+          const start = Number(BigInt(chunk.startByte)),
+            end = Number(BigInt(chunk.endByte))
+          if (start > covered || end <= covered) throw new Error('The message could not be read completely.')
+          buffer.set(encoder.encode(chunk.text).subarray(covered - start), covered)
+          covered = end
+        }
+        const text = decoder.decode(buffer)
+        this.budget.replace(entry, { bytes: historyEncodedBytes(text), entries: 1 })
+        entry.materializedRevision = ref.revision
+        this.notify(entry, { text, pending: false, revision: ref.revision, lineage: entry.lineage })
+      } finally {
+        release()
+      }
+      return
+    }
+    if (!value.complete) {
+      let covered = 0n
+      while (covered < BigInt(value.byteLength)) {
+        if (generation !== entry.generation || this.closed) return
+        // Matching appends already move retained chunks to the new revision. Read
+        // only a missing range; a token must not reread the complete live body.
+        const resident = this.text
+          .chunks(ref)
+          .find((part) => BigInt(part.startByte) <= covered && BigInt(part.endByte) > covered)
+        if (resident) {
+          covered = BigInt(resident.endByte)
+          continue
+        }
+        if (
+          !(await this.text.request(
+            ref,
+            covered === 0n ? { kind: 'head' } : { kind: 'around', byteOffset: String(covered) }
+          ))
+        )
+          return
+        if (generation !== entry.generation || this.closed) return
+        const chunks = this.text.chunks(ref)
+        const chunk = chunks.find((part) => BigInt(part.startByte) <= covered && BigInt(part.endByte) > covered)
+        if (!chunk) throw new Error('The message could not be read completely.')
+        covered = BigInt(chunk.endByte)
+      }
+    }
+    if (generation !== entry.generation || this.closed) return
+    if (!this.materialize(entry, value)) throw new Error('The message could not be read completely.')
+  }
+  /** Materialize only fully covered cached bytes, without transport or partial Markdown. */
+  private materializeAppend(entry: Entry, value: HistoryTextValue, fragment: string, trimStartBytes: number) {
+    const previous = encoder.encode(entry.snapshot.text!)
+    const added = encoder.encode(fragment)
+    const trimmedPrevious = Math.min(trimStartBytes, previous.byteLength)
+    const trimmedFragment = Math.max(0, trimStartBytes - previous.byteLength)
+    const text = decoder.decode(previous.subarray(trimmedPrevious)) + decoder.decode(added.subarray(trimmedFragment))
+    if (BigInt(encoder.encode(text).byteLength) !== BigInt(value.byteLength) || !text.startsWith(value.preview))
+      throw new Error('Invalid history text append')
+    const bytes = historyEncodedBytes(text)
+    this.budget.replace(entry, { bytes, entries: 1 })
+    entry.materializedRevision = value.textRef.revision
+    this.text.discardChunks(value.textRef)
+    this.notify(entry, { text, pending: false, revision: value.textRef.revision, lineage: entry.lineage })
+    return true
+  }
+  private materialize(entry: Entry, value: HistoryTextValue) {
+    const total = BigInt(value.byteLength)
+    const chunks = [...this.text.chunks(value.textRef)].sort((a, b) =>
+      Number(BigInt(a.startByte) - BigInt(b.startByte))
+    )
+    let covered = BigInt(encoder.encode(value.preview).byteLength)
+    const ranges: { text: string; skip: number }[] = []
+    for (const chunk of chunks) {
+      const start = BigInt(chunk.startByte),
+        end = BigInt(chunk.endByte)
+      if (start > covered) break
+      if (end <= covered) continue
+      ranges.push({ text: chunk.text, skip: Number(covered - start) })
+      covered = end
+    }
+    if (covered !== total) return false
+    // The exact materialized body replaces redundant ranges, including for live
+    // output; independently retained raw ranges remain available.
+    this.text.discardChunks(value.textRef)
+    const parts = [
+      value.preview,
+      ...ranges.map((range) => decoder.decode(encoder.encode(range.text).subarray(range.skip)))
+    ]
+    const text = parts.join('')
+    const bytes = historyEncodedBytes(text)
+    this.budget.replace(entry, { bytes, entries: 1 })
+    entry.materializedRevision = value.textRef.revision
+    this.notify(entry, { text, pending: false, revision: value.textRef.revision, lineage: entry.lineage })
+    return true
+  }
+  close() {
+    if (this.closed) return
+    this.closed = true
+    for (const entry of this.entries.values()) {
+      entry.generation++
+      entry.construction?.abort()
+      entry.listeners.clear()
+      entry.unsubscribe()
+      this.releaseMaterialized(entry)
+      this.notify(entry, { pending: false })
+      this.text.releaseOrdinary(entry.value.textRef)
+    }
+    this.entries.clear()
+  }
+}

@@ -1,0 +1,132 @@
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { SessionController } from '@/app/session-controller'
+import type { SessionHistoryState } from '@/app/session-history-state'
+import { historyEdges, historyWindowIds } from '@/app/history-window'
+import type { HistoryWindow } from '@/generated/contracts'
+import type { HistoryViewport } from '@/components/session-view/session-view'
+
+const noSubscribe = () => () => {}
+const zero = () => 0
+
+export function useSessionPaging(
+  history: SessionHistoryState | undefined,
+  controller: Pick<SessionController, 'setHistoryAnchor'>
+) {
+  const revision = useSyncExternalStore(history?.turns.subscribe ?? noSubscribe, history?.turns.version ?? zero)
+  const current = useRef(history)
+  current.current = history
+  const running = useRef<{ view: SessionHistoryState; window: HistoryWindow; settled: Promise<void> } | undefined>(
+    undefined
+  )
+  const latestIntent = useRef<{ view: SessionHistoryState; done: Promise<void> } | undefined>(undefined)
+  const following = useRef(true)
+  const [pending, setPending] = useState<'before' | 'after' | 'latest'>()
+  const [failure, setFailure] = useState<{ kind: 'before' | 'after' | 'latest'; message: string }>()
+  const load = useCallback(
+    async (window: HistoryWindow, replace = false) => {
+      if (!history || history.refreshing() || running.current?.view === history) return
+      if (latestIntent.current?.view === history && !replace) return
+      const kind = window.kind === 'before' ? 'before' : window.kind === 'after' ? 'after' : 'latest'
+      let finish!: () => void
+      const settled = new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      const ticket = { view: history, window, settled }
+      running.current = ticket
+      setPending(kind)
+      setFailure(undefined)
+      try {
+        const installed = await history.turns.request(window)
+        if (current.current !== history || !installed) return
+        if (replace)
+          history.retainTurns(
+            history.turns
+              .entries()
+              .slice(-3)
+              .map((row) => row.id)
+          )
+        return true
+      } catch (error) {
+        if (current.current === history)
+          setFailure({
+            kind,
+            message:
+              error instanceof Error
+                ? error.message
+                : typeof error === 'object' && error !== null && 'message' in error
+                  ? String(error.message)
+                  : String(error)
+          })
+      } finally {
+        if (running.current === ticket) running.current = undefined
+        if (current.current === history) setPending(undefined)
+        finish()
+      }
+    },
+    [history]
+  )
+  useEffect(() => {
+    running.current = undefined
+    setPending(undefined)
+    setFailure(undefined)
+    // A same-Session resync preserves the reader's following/anchor intent.
+  }, [history])
+  const { first, last } = history ? historyEdges(history.turns) : {}
+  const jumpLatest = useCallback(() => {
+    if (!history) return Promise.resolve()
+    if (latestIntent.current?.view === history) return latestIntent.current.done
+    following.current = false
+    const active = running.current?.view === history ? running.current.settled : Promise.resolve()
+    const intent = { view: history, done: Promise.resolve() }
+    latestIntent.current = intent
+    intent.done = active
+      .then(async () => {
+        if (current.current !== history) return
+        if (await load({ kind: 'latest' }, true)) following.current = true
+      })
+      .finally(() => {
+        if (latestIntent.current === intent) latestIntent.current = undefined
+      })
+    return intent.done
+  }, [history, load])
+  const loadOlder = useCallback(() => {
+    if (first?.hasOlder && first.beforeCursor) void load({ kind: 'before', cursor: first.beforeCursor })
+  }, [first?.hasOlder, first?.beforeCursor, load])
+  const loadNewer = useCallback(() => {
+    if (failure?.kind === 'latest') {
+      void jumpLatest()
+      return
+    }
+    if (!last?.hasNewer) return
+    void load(last.afterCursor ? { kind: 'after', cursor: last.afterCursor } : { kind: 'latest' })
+  }, [last?.hasNewer, last?.afterCursor, load, failure?.kind, jumpLatest])
+  const onViewport = useCallback(
+    (viewport: HistoryViewport) => {
+      if (latestIntent.current?.view === history) return
+      following.current = viewport.following
+      controller.setHistoryAnchor(viewport.anchorId, viewport.anchorItemId, viewport.anchorEntryId)
+      if (!history || running.current?.view === history) return
+      const keep = historyWindowIds(history.turns, viewport.visibleIds)
+      if (keep.length < history.turns.entries().length) history.retainTurns(keep)
+    },
+    [history, controller]
+  )
+  useEffect(() => {
+    if (following.current && last?.hasNewer && !pending && !failure) loadNewer()
+  }, [revision, last?.hasNewer, pending, failure, loadNewer])
+  return history
+    ? {
+        firstVisiblePosition: history.turns.entries()[0]?.position ?? 0,
+        hasOlder: !!first?.hasOlder,
+        hasNewer: !!last?.hasNewer,
+        loading: pending === 'before',
+        error: failure?.kind === 'before' ? failure.message : undefined,
+        newerLoading: pending === 'after' || pending === 'latest',
+        newerError: failure && failure.kind !== 'before' ? failure.message : undefined,
+        onLoad: loadOlder,
+        onLoadNewer: loadNewer,
+        onLatest: jumpLatest,
+        onViewport
+      }
+    : undefined
+}

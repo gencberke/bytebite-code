@@ -1,3 +1,5 @@
+import { HistoryTurn } from './history-turn'
+import { useSessionPaging } from './use-session-paging'
 import { RevertFlow } from '@/components/changes-panel/revert-flow'
 import { revertView } from './revert-mapping'
 import type { AttachmentTarget } from '@/app-source/attachment-source'
@@ -11,6 +13,7 @@ import {
 } from '@/components/attachments/attachment-details'
 import { attachmentChip, attachmentChoice, attachmentDetail, editorAttempt } from './attachment-mapping'
 import { OpenFileContext } from '@/components/session-timeline/file-reference'
+import { workspaceChangesView } from './workspace-changes-mapping'
 import { ChangesPanel } from '@/components/changes-panel/changes-panel'
 import { ChangesBoundary } from '@/components/changes-panel/changes-boundary'
 import { changesView, changesScopes, changesBoundary, canRetryCapture, captureFailureView } from './changes-mapping'
@@ -39,20 +42,16 @@ import { DeleteSessionDialog } from '@/components/session-list/delete-session-di
 import { SessionDropdownMenuItems, type SessionMenuActions } from '@/components/session-list/session-menu'
 import { ApprovalCard } from '@/components/session-requests/approval-card'
 import { AwaitingRequestRow } from '@/components/session-requests/awaiting-request-row'
-import { RequestReceipt } from '@/components/session-requests/request-receipt'
 import { QuestionCard } from '@/components/session-requests/question-card'
 import { ConversationArtifacts } from '@/components/session-timeline/conversation-artifacts'
 import { DockedTaskList } from '@/components/session-timeline/docked-task-list'
-import { SessionTurn } from '@/components/session-timeline/session-turn'
 import {
   ActionErrorNotice,
   RuntimeRecoveryNotice,
   StorageErrorNotice,
-  TurnOutcomeNotice,
   UntestedVersionNotice
 } from '@/components/session-timeline/state-notices'
 import { TurnActivityLine } from '@/components/session-timeline/turn-activity-line'
-import { UserMessage } from '@/components/session-timeline/user-message'
 import { SessionActions } from '@/components/session-view/session-actions'
 import { SessionView } from '@/components/session-view/session-view'
 import { StatusBar } from '@/components/status-bar/status-bar'
@@ -61,14 +60,11 @@ import { DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import type { SessionSummary } from '@/generated/contracts'
 import { useShortcuts } from '@/lib/use-shortcuts'
 import { composerTurn } from './composer-mapping'
-import { approvalView, awaitingTitle, requestReceipt } from './request-mapping'
-import { SessionItem } from './session-item'
+import { approvalView, awaitingTitle } from './request-mapping'
 import { SessionSidebar } from './session-sidebar'
 import { modelLabeller, orderedProjects, orderedSessions, projectView, recentFolders } from './session-list-mapping'
-import { partitionTurnItems, SessionTurnWork } from './session-turn-content'
 import { providerSetup } from './setup-mapping'
-import { turnBar, userMessage } from './timeline-mapping'
-import { conversationArtifacts, questionReceipt } from './conversation-mapping'
+import { conversationArtifacts } from './conversation-mapping'
 import { SettingsScreen } from './settings-screen'
 import type { SettingsPageId } from '@/components/settings/settings-view'
 import { TimelineDetailContext, defaultTimelineDetail } from '@/components/session-timeline/timeline-detail'
@@ -80,7 +76,7 @@ const codexInstance = { id: 'default', provider: { name: 'Codex', mark: 'codex' 
 
 export function SessionScreen({ controller }: { controller: SessionController }) {
   const state = useSyncExternalStore(controller.subscribe, controller.read)
-  const { snapshot, detail, selected, draftProjectId, workspaceDraft, error } = state
+  const { snapshot, selected, draftProjectId, workspaceDraft, error } = state
   const {
     select,
     action,
@@ -122,7 +118,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const setup = snapshot?.setup
   const recoveryError = snapshot?.runtimeRecoveryError
   const draft = state.drafts[selected ?? ''] ?? ''
-  const session = detail?.session
+  const session = state.control?.summary
   const instanceId = selected ? session?.providerInstance : state.providers?.selectedId
   const instance = state.providers?.instances.find((entry) => entry.id === instanceId)
   const versionWarning = controller.source.providers
@@ -133,20 +129,22 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const versionBlocked =
     !!versionWarning &&
     (controller.source.providers ? instance?.acknowledgedVersion : setup?.acknowledgedVersion) !== versionWarning
-  const turn = session?.turns.at(-1)
+  const turn = state.control?.latestTurn ?? undefined
   const changes = selected ? state.changes?.sessions[selected] : undefined
   const boundary = changes ? changesBoundary(changes) : undefined
+  const workspaceChanges = controller.source.workspaceChanges
+  useEffect(() => {
+    workspaceChanges?.open(changesOpen ? selected : undefined)
+    return () => workspaceChanges?.open()
+  }, [workspaceChanges, changesOpen, selected])
   useEffect(() => {
     if (selected && !changes) controller.source.changes?.selectScope(selected, 'all')
   }, [controller, selected, changes])
   const history = selected ? state.history?.sessions[selected] : undefined
+  const paging = useSessionPaging(state.timeline, controller)
   const conversation = state.conversation
   const questions = conversation?.questions.filter((request) => request.sessionId === selected) ?? []
   const activeProgress = turn ? conversation?.progress[turn.id] : undefined
-  const questionCounts: Record<string, number> = {}
-  for (const request of conversation?.questions ?? []) {
-    if (request.status === 'pending') questionCounts[request.sessionId] = (questionCounts[request.sessionId] ?? 0) + 1
-  }
   const control = selected ? state.workControl?.sessions[selected] : undefined
   const workSource = controller.source.workControl
   const controlModes = selected
@@ -183,7 +181,10 @@ export function SessionScreen({ controller }: { controller: SessionController })
     {
       'open-settings': controller.source.providers ? () => openSettings(true) : undefined,
       'toggle-sidebar': () => setCollapsed((value) => !value),
-      'toggle-changes': selected && controller.source.changes ? () => setChangesOpen((value) => !value) : undefined,
+      'toggle-changes':
+        selected && (controller.source.changes || workspaceChanges)
+          ? () => setChangesOpen((value) => !value)
+          : undefined,
       'new-session': () => {
         void openDraft()
       },
@@ -215,7 +216,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   })
   const selectedSummary = snapshot?.sessions.find((row) => row.id === selected)
   const currentProject = allProjects.find((project) => project.id === draftProjectId)
-  const selection = control?.next.selection ?? (selected ? turn?.modelSelection : setup?.selection)
+  const selection = control?.next.selection ?? (selected ? session?.latestModelSelection : setup?.selection)
   const catalog = controller.source.providers ? (instance?.models ?? []) : (setup?.availability?.models ?? [])
   const selectedModel = catalog.find((model) => model.id === selection?.model)
   const models = catalog.map((model) => ({
@@ -395,7 +396,6 @@ export function SessionScreen({ controller }: { controller: SessionController })
             <SessionSidebar
               projects={allProjects}
               sessions={allSessions}
-              questionCounts={questionCounts}
               selected={selected}
               renaming={renaming}
               onRenameDone={() => setRenaming(undefined)}
@@ -414,7 +414,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
           titlebarActions={
             <SessionActions
               changesOpen={changesOpen}
-              onChangesOpenChange={selected && controller.source.changes ? setChangesOpen : undefined}
+              onChangesOpenChange={
+                selected && (controller.source.changes || workspaceChanges) ? setChangesOpen : undefined
+              }
               moreMenu={
                 <>
                   {selectedSummary ? (
@@ -432,7 +434,19 @@ export function SessionScreen({ controller }: { controller: SessionController })
             />
           }
           rightPanel={
-            changesOpen && selected && changes ? (
+            changesOpen && selected && workspaceChanges ? (
+              <ChangesPanel
+                key={`workspace:${selected}`}
+                workspace
+                state={workspaceChangesView(
+                  state.workspaceChanges?.sessionId === selected ? state.workspaceChanges : undefined
+                )}
+                refreshing={state.workspaceChanges?.sessionId !== selected || state.workspaceChanges.pending}
+                onClose={() => setChangesOpen(false)}
+                onRefresh={workspaceChanges.refresh}
+                onRetry={workspaceChanges.refresh}
+              />
+            ) : changesOpen && selected && changes ? (
               <ChangesPanel
                 key={selected}
                 state={changesView(changes)}
@@ -596,16 +610,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
               />
             ) : (
               <SessionView
-                key={history ? selected : undefined}
-                history={
-                  history && selected
-                    ? {
-                        ...history,
-                        hasOlder: !!session?.turns.some((turn) => turn.position < history.firstVisiblePosition),
-                        onLoad: () => controller.source.history!.loadOlder(selected)
-                      }
-                    : undefined
-                }
+                key={selected}
+                history={paging}
                 timeline={
                   <>
                     {notices}
@@ -615,179 +621,107 @@ export function SessionScreen({ controller }: { controller: SessionController })
                         titleState={state.workspaces.titles[session.id]}
                       />
                     ) : null}
-                    {session?.turns
-                      .filter((turn) => turn.position >= (history?.firstVisiblePosition ?? 0))
-                      .map((turn) => {
-                        const active = turn.status === 'working' || turn.status === 'stopping'
-                        const items = session.items.filter((item) => item.turnId === turn.id)
-                        const parts = partitionTurnItems(items, active)
-                        const requests = session.requests.filter(
-                          (request) => request.turnId === turn.id && !request.question
-                        )
-                        const pending = requests.filter((request) => request.status === 'pending')
-                        const turnQuestions = questions.filter((request) => request.turnId === turn.id)
-                        const pendingQuestions = turnQuestions.filter((request) => request.status === 'pending')
-                        const progress = conversation?.progress[turn.id]
-                        return (
-                          <div
-                            key={turn.id}
-                            data-session-id={session.id}
-                            data-turn-id={turn.id}
-                            data-turn-status={turn.status}
-                          >
-                            <SessionTurn
-                              user={items
-                                .filter((item) => item.kind === 'userMessage')
-                                .map((item) => (
-                                  <div key={item.id} data-item-id={item.id}>
-                                    <UserMessage
-                                      message={userMessage(item)}
-                                      attachments={
-                                        state.attachments?.saved.some(
-                                          (attachment) => attachment.messageId === item.id
-                                        ) ? (
-                                          <SavedAttachments
-                                            items={controller
-                                              .savedAttachments({
-                                                sessionId: session.id,
-                                                turnId: turn.id,
-                                                messageId: item.id
-                                              })
-                                              .map(attachmentDetail)}
-                                            onInspect={setInspectingAttachment}
-                                          />
-                                        ) : undefined
-                                      }
-                                    />
-                                  </div>
-                                ))}
-                              bar={turnBar(turn, now, modelLabel)}
-                              work={
-                                <>
-                                  <SessionTurnWork
-                                    groups={parts.work}
-                                    source={controller.connection.items}
-                                    active={active}
-                                  />
-                                  {pending.map((request) => (
-                                    <AwaitingRequestRow
-                                      key={request.id}
-                                      kind="approval"
-                                      title={awaitingTitle(request)}
-                                    />
-                                  ))}
-                                  {pendingQuestions.map((request) => (
-                                    <AwaitingRequestRow
-                                      key={request.id}
-                                      kind="question"
-                                      title={request.questions[0]?.prompt ?? 'Question from the agent'}
-                                    />
-                                  ))}
-                                  {active && !pending.length && !pendingQuestions.length ? (
-                                    <TurnActivityLine
-                                      label={
-                                        turn.status === 'stopping'
-                                          ? 'Stopping…'
-                                          : progress?.phase === 'finalizing'
-                                            ? 'Finalizing changes…'
-                                            : 'Working…'
-                                      }
-                                    />
-                                  ) : null}
-                                </>
-                              }
-                              kept={
-                                <>
-                                  {progress ? (
-                                    <ConversationArtifacts {...conversationArtifacts(progress, active)} />
-                                  ) : null}
-                                  {parts.kept.map((id) => (
-                                    <SessionItem
-                                      key={id}
-                                      id={id}
-                                      source={controller.connection.items}
-                                      active={active}
-                                    />
-                                  ))}
-                                  {requests
-                                    .filter((request) => request.status !== 'pending')
-                                    .map((request) => (
-                                      <div key={request.id} data-request-id={request.id}>
-                                        <RequestReceipt receipt={requestReceipt(request)} />
-                                      </div>
-                                    ))}
-                                  {turnQuestions
-                                    .filter((request) => request.status !== 'pending')
-                                    .map((request) => (
-                                      <div key={request.id} data-question-receipt={request.id}>
-                                        <RequestReceipt receipt={questionReceipt(request)} />
-                                      </div>
-                                    ))}
-                                  {changes?.turns.some(
-                                    (capture) => capture.turnId === turn.id && capture.status === 'failed'
-                                  ) ? (
-                                    <ChangesBoundary
-                                      view={captureFailureView}
-                                      onReview={() => {
-                                        controller.source.changes!.selectScope(session.id, turn.id)
-                                        setChangesOpen(true)
-                                      }}
-                                    />
-                                  ) : null}
-                                  {history?.recovery?.turnId === turn.id ? (
-                                    <RecoveryNotice
-                                      view={{
-                                        ...history.recovery,
-                                        canContinue: history.recovery.canContinue && !block,
-                                        reason:
-                                          block && block.kind === 'engine' ? block.reason : history.recovery.reason
-                                      }}
-                                      onContinue={() =>
-                                        void controller.workAction(() =>
-                                          controller.source.history!.continue(session.id, controller.commandId())
-                                        )
-                                      }
-                                      onCancel={() =>
-                                        void controller.workAction(() =>
-                                          controller.source.history!.cancelContinuation(
-                                            session.id,
-                                            controller.commandId()
-                                          )
-                                        )
-                                      }
-                                    />
-                                  ) : null}
-                                  {active ? null : (
-                                    <TurnOutcomeNotice
-                                      status={
-                                        turn.status === 'working' || turn.status === 'stopping'
-                                          ? 'completed'
-                                          : turn.status
-                                      }
-                                      error={turn.error ?? undefined}
-                                      unsavedContent={items.some(
-                                        (item) =>
-                                          !item.completed &&
-                                          (item.kind === 'assistantMessage' || item.kind === 'reasoning')
-                                      )}
-                                    />
-                                  )}
-                                </>
-                              }
-                              answer={
-                                parts.answer ? (
-                                  <SessionItem
-                                    id={parts.answer}
-                                    source={controller.connection.items}
-                                    active={active}
-                                    showControls
-                                  />
-                                ) : undefined
-                              }
-                            />
-                          </div>
-                        )
-                      })}
+                    {state.timeline?.turns.entries().map((row) => {
+                      const active = row.status === 'working' || row.status === 'stopping'
+                      const pending =
+                        state.control?.pendingRequests.filter(
+                          (request) => request.turnId === row.id && !request.question
+                        ) ?? []
+                      const pendingQuestions = questions.filter(
+                        (request) => request.turnId === row.id && request.status === 'pending'
+                      )
+                      const progress = conversation?.progress[row.id]
+                      const recovery = history?.recovery?.turnId === row.id ? history.recovery : undefined
+                      return (
+                        <HistoryTurn
+                          key={row.id}
+                          history={state.timeline!}
+                          turn={row}
+                          now={now}
+                          modelLabel={modelLabel}
+                          attachments={
+                            state.attachments?.saved.some(
+                              (attachment) => attachment.messageId === row.userMessage.id
+                            ) ? (
+                              <SavedAttachments
+                                items={controller
+                                  .savedAttachments({
+                                    sessionId: row.sessionId,
+                                    turnId: row.id,
+                                    messageId: row.userMessage.id
+                                  })
+                                  .map(attachmentDetail)}
+                                onInspect={setInspectingAttachment}
+                              />
+                            ) : undefined
+                          }
+                          workFooter={
+                            <>
+                              {pending.map((request) => (
+                                <AwaitingRequestRow key={request.id} kind="approval" title={awaitingTitle(request)} />
+                              ))}
+                              {pendingQuestions.map((request) => (
+                                <AwaitingRequestRow
+                                  key={request.id}
+                                  kind="question"
+                                  title={request.questions[0]?.prompt ?? 'Question from the agent'}
+                                />
+                              ))}
+                              {active &&
+                              !pending.length &&
+                              !pendingQuestions.length &&
+                              (row.status === 'stopping' || progress?.phase === 'finalizing') ? (
+                                <TurnActivityLine
+                                  label={row.status === 'stopping' ? 'Stopping…' : 'Finalizing changes…'}
+                                />
+                              ) : null}
+                            </>
+                          }
+                          artifacts={
+                            progress ? (
+                              <ConversationArtifacts {...conversationArtifacts(progress, active)} />
+                            ) : undefined
+                          }
+                          kept={
+                            <>
+                              {changes?.turns.some(
+                                (capture) => capture.turnId === row.id && capture.status === 'failed'
+                              ) ? (
+                                <ChangesBoundary
+                                  view={captureFailureView}
+                                  onReview={() => {
+                                    controller.source.changes!.selectScope(row.sessionId, row.id)
+                                    setChangesOpen(true)
+                                  }}
+                                />
+                              ) : null}
+                              {recovery ? (
+                                <RecoveryNotice
+                                  view={{
+                                    ...recovery,
+                                    canContinue: recovery.canContinue && !block,
+                                    reason: block?.kind === 'engine' ? block.reason : recovery.reason
+                                  }}
+                                  onContinue={() =>
+                                    void controller.workAction(() =>
+                                      controller.source.history!.continue(row.sessionId, controller.commandId())
+                                    )
+                                  }
+                                  onCancel={() =>
+                                    void controller.workAction(() =>
+                                      controller.source.history!.cancelContinuation(
+                                        row.sessionId,
+                                        controller.commandId()
+                                      )
+                                    )
+                                  }
+                                />
+                              ) : null}
+                            </>
+                          }
+                        />
+                      )
+                    })}
                     {error ? <ActionErrorNotice error={error} /> : null}
                   </>
                 }
@@ -821,8 +755,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
                       />
                     ) : null}
                     {!storageError &&
-                    session?.requests.some((request) => !request.question && request.status === 'pending')
-                      ? session.requests
+                    state.control?.pendingRequests.some((request) => !request.question && request.status === 'pending')
+                      ? state.control.pendingRequests
                           .filter((request) => !request.question && request.status === 'pending')
                           .map((request) => (
                             <div

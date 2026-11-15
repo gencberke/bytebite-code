@@ -18,6 +18,23 @@ export async function until(check, description, timeout = 15000) {
   }
   throw new Error(`Timed out: ${description}${last ? ` (${last})` : ''}`)
 }
+/** Wait for visible lazy history reads; an error is evidence, not a settled capture. */
+export async function waitForHistoryContent(browser) {
+  await browser.executeAsync((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+  const state = await until(async () => {
+    const pending = []
+    const errors = []
+    for (const item of await browser.$$('[data-slot="history-content"]')) {
+      if (!(await item.isDisplayed())) continue
+      const text = await item.getText()
+      if (text.includes('Loading content…')) pending.push(text)
+      else errors.push(text)
+    }
+    if (errors.length) return { errors }
+    return pending.length ? false : { errors: [] }
+  }, 'visible history content hydrated')
+  assert.deepEqual(state.errors, [], 'history content failed to load')
+}
 export const exists = async (path) =>
   access(path).then(
     () => true,
@@ -123,7 +140,21 @@ export class CodexApp {
   }
   async expandWork() {
     for (const bar of await this.browser.$$('[data-slot="turn-bar"][aria-expanded="false"]')) await bar.click()
-    for (const row of await this.browser.$$('[data-slot="tool-run"] > button[aria-expanded="false"]')) await row.click()
+    await waitForHistoryContent(this.browser)
+    for (const run of await this.browser.$$('[data-slot="tool-run"]')) {
+      const disclosure = run.$(':scope > span > button[aria-expanded]')
+      await disclosure.waitForExist({ timeout: 10000 })
+      if ((await disclosure.getAttribute('aria-expanded')) === 'false') await disclosure.click()
+      await until(async () => (await disclosure.getAttribute('aria-expanded')) === 'true', 'tool run expanded')
+      await until(
+        async () =>
+          (await run.$('[data-slot="tool-line"]').isExisting()) ||
+          (await run.$('[data-slot="history-content"]').isExisting()),
+        'tool run content appears'
+      )
+      await waitForHistoryContent(this.browser)
+      assert.ok(await run.$('[data-slot="tool-line"]').isExisting(), 'expanded tool run shows its calls')
+    }
   }
   async setup() {
     await this.connectionDetails()

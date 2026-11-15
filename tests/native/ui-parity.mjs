@@ -7,13 +7,68 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
-import { CodexApp, until } from './codex-app.mjs'
+import { CodexApp, until, waitForHistoryContent } from './codex-app.mjs'
 import { providerState } from './provider-state.mjs'
+import { largeFileDiff, unavailableFileDiff } from './file-diff.mjs'
+import { chatScroll } from './chat-scroll.mjs'
+import { pagingSmoke } from './paging-smoke.mjs'
+import { workspaceChanges } from './workspace-changes.mjs'
+import { largeContent, retainedLargeOutput } from './large-content.mjs'
+import { historyReadRetry } from './history-read-retry.mjs'
+import {
+  historyDiffRevisions,
+  historyResync,
+  historyTraversal,
+  historySelection,
+  historyNestedResync,
+  historyFilePages,
+  historyMigration,
+  historyColdCorruption,
+  historyMultiRestart,
+  prepareMigration,
+  prepareColdCorruption,
+  prepareLargeHistory
+} from './paged-history.mjs'
+import { withHistoryResources } from './history-resource-sampling.mjs'
+import { historyPressure, historyPressureFixtures } from './history-pressure.mjs'
 import { queuedRecovery, queuedWork } from './queued-work.mjs'
 import { questionAnswers, questionExpiry, questionRestart, questionStop } from './question-requests.mjs'
 
 const VIEWPORT = { width: 1280, height: 850 }
 const themes = ['light', 'dark']
+
+// Native portions of PH1–PH9. Real-store decode/rollback measurements remain
+// engine checks; these cases exercise the assembled renderer and controls.
+const pagedHistoryCases = {
+  PH1: ['history-traversal'],
+  PH2: ['paging-smoke', 'history-traversal', 'history-nested-resync'],
+  PH3: ['large-content', 'large-output'],
+  PH4: ['history-diff-revisions', 'history-file-pages', 'history-pressure', 'history-read-retry'],
+  PH5: ['history-selection', 'history-resync', 'history-nested-resync'],
+  PH6: ['history-resync', 'chat-scroll'],
+  PH7: ['history-multi-restart'],
+  PH8: ['history-migration', 'history-corruption'],
+  PH9: ['history-traversal', 'history-pressure']
+}
+
+export async function runPagedHistoryAcceptance({ service, binary, run, only }) {
+  const all = [...new Set(Object.values(pagedHistoryCases).flat())]
+  const selection = only ? (pagedHistoryCases[only] ?? (all.includes(only) ? [only] : undefined)) : all
+  if (!selection) throw new Error(`Unknown paged-history case: ${only}`)
+  const cases = []
+  let status = 'failed'
+  await mkdir(run, { recursive: true })
+  try {
+    for (const id of selection) {
+      const directory = join(run, id)
+      await runUiParityCapture({ service, binary, run: directory, only: id })
+      cases.push({ id, status: 'passed', results: `${id}/results.json` })
+    }
+    status = 'passed'
+  } finally {
+    await writeFile(join(run, 'results.json'), JSON.stringify({ status, selection, cases }, null, 2))
+  }
+}
 
 /** Regions the pairs crop from an app capture, measured at capture time in CSS pixels. */
 const regions = {
@@ -66,6 +121,7 @@ async function dispatch(app, command) {
  */
 async function shot(app, name, { keepFocus = false } = {}) {
   const { browser } = app
+  await waitForHistoryContent(browser)
   if (!keepFocus) await browser.execute(() => document.activeElement?.blur?.())
   for (const theme of themes) {
     await browser.execute((theme) => {
@@ -195,6 +251,32 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await mkdir(app.control, { recursive: true })
     await app.gate('hold-models')
   })
+  await scenario('diff-large', 'diff-large', largeFileDiff)
+  await scenario('diff-unavailable', 'diff-unavailable', unavailableFileDiff)
+  await scenario('chat-scroll', 'ordinary', chatScroll)
+  await scenario('paging-smoke', 'ordinary', pagingSmoke)
+  await scenario('workspace-changes', 'ordinary', workspaceChanges)
+  await scenario('large-content', 'large-content', largeContent)
+  await scenario('large-output', 'large-output', retainedLargeOutput)
+  await scenario('history-read-retry', 'ordinary', historyReadRetry)
+  await scenario('history-diff-revisions', 'paged-history', (app) => withHistoryResources(app, historyDiffRevisions))
+  await scenario('history-resync', 'paged-history', (app) => withHistoryResources(app, historyResync))
+  await scenario('history-selection', 'paged-history', historySelection)
+  await scenario('history-nested-resync', 'paged-history', (app) => withHistoryResources(app, historyNestedResync))
+  await scenario('history-file-pages', 'paged-history', (app) => withHistoryResources(app, historyFilePages))
+  await scenario('history-pressure', 'paged-history', async (app) => {
+    await withHistoryResources(app, historyPressure)
+    await historyPressureFixtures(app)
+  })
+  await scenario('history-migration', 'ordinary', historyMigration, prepareMigration)
+  await scenario('history-corruption', 'ordinary', historyColdCorruption, prepareColdCorruption)
+  await scenario('history-multi-restart', 'history-crash', historyMultiRestart, prepareLargeHistory)
+  await scenario(
+    'history-traversal',
+    'ordinary',
+    (app) => withHistoryResources(app, historyTraversal),
+    prepareLargeHistory
+  )
   await scenario('queue', 'ordinary', queuedWork)
   await scenario('queue-recovery', 'ordinary', queuedRecovery)
   await scenario('questions', 'question-number', questionAnswers)
@@ -372,114 +454,240 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   })
 
   // The approved fixtures in the same webview and viewport, then the pairs.
-  await scenario('fixtures', 'fixture-only', async (app) => {
+  const captureFixtures = async (app, selection = 'all') => {
     const { browser } = app
     const origin = await browser.getUrl()
-    const fixture = async (file, state) => {
-      const name = `${file.replaceAll('/', '_')}-${state}`
-      await browser.url(
-        new URL(`/fixtures.html?file=components/${file}&state=${state}&bare=1&motion=reduced`, origin).href
-      )
-      await browser.$('[data-fixture-root]').waitForExist({ timeout: 15000 })
-      if (state.endsWith('Open') || state === 'effortPanelOpen' || state === 'codexSessionEffortPanel')
-        await browser
-          .$('[data-state="open"]')
-          .waitForExist({ timeout: 5000 })
-          .catch(() => {})
-      // A fixture taller than the window is captured whole: grow the window to its content.
-      const content = await browser.execute(() => {
-        const root = document.querySelector('[data-fixture-root] > *')
-        return Math.ceil(Math.max(root?.scrollHeight ?? 0, root?.getBoundingClientRect().bottom ?? 0))
-      })
-      if (content > VIEWPORT.height) await viewport(browser, VIEWPORT.width, content)
-      for (const theme of themes) {
-        await browser.execute((theme) => document.documentElement.classList.toggle('dark', theme === 'dark'), theme)
-        await settle(browser)
-        await browser.saveScreenshot(join(app.output, `${name}-${theme}.png`))
-      }
-      const rects = await measure(browser, { root: '[data-fixture-root] > *', ...regions })
-      if (rects.root) rects.root.height = Math.max(rects.root.height, content - rects.root.y)
-      if (content > VIEWPORT.height) await viewport(browser, VIEWPORT.width, VIEWPORT.height)
-      app.result.captures.push({ name, rects })
-      await writeFile(join(app.output, 'captures.json'), JSON.stringify(app.result.captures, null, 2))
-    }
-    for (const [file, state] of fixtureStates) await fixture(file, state)
-
-    const captures = {}
-    for (const result of results)
-      for (const capture of result.captures ?? []) captures[capture.name] = { ...capture, dir: join(run, result.id) }
-    for (const capture of app.result.captures) captures[capture.name] = { ...capture, dir: app.output }
-    await mkdir(join(run, 'pairs'), { recursive: true })
-    for (const pair of pairs) {
-      const sides = [pair.design, pair.app].map(([name, region]) => ({ name, region, capture: captures[name] }))
-      if (sides.some((side) => !side.capture?.rects[side.region])) {
-        app.result.missingPairs ??= []
-        app.result.missingPairs.push(pair.id)
-        continue
-      }
-      for (const theme of themes) {
-        const images = []
-        for (const side of sides)
-          images.push({
-            data: (await readFile(join(side.capture.dir, `${side.name}-${theme}.png`))).toString('base64'),
-            rect: side.capture.rects[side.region],
-            page: side.capture.rects.window.width
-          })
-        const size = await browser.execute(
-          (images, labels, theme) => {
-            document.documentElement.classList.toggle('dark', theme === 'dark')
-            const gap = 16
-            const label = 28
-            const natural = images.reduce((sum, image) => sum + image.rect.width, gap * 3)
-            const scale = Math.min(
-              1,
-              (1280 - gap * 3) / (natural - gap * 3),
-              790 / Math.max(...images.map((i) => i.rect.height))
+    try {
+      const fixture = async (file, state) => {
+        const name = `${file.replaceAll('/', '_')}-${state}`
+        await browser.url(
+          new URL(`/fixtures.html?file=components/${file}&state=${state}&bare=1&motion=reduced`, origin).href
+        )
+        await browser.$('[data-fixture-root]').waitForExist({ timeout: 15000 })
+        if (selection === 'output') {
+          const expected = {
+            commandOutputSuccess: 'Build step 20 completed',
+            commandOutputFailed: 'Build failed.',
+            commandOutputDropNotice: 'Retained output follows.',
+            commandOutputRefreshing: 'Loading content…',
+            commandOutputRetainedRetry: 'Showing previously loaded content.',
+            commandOutputRetainedReady: 'Previously loaded output line 20'
+          }[state]
+          // Native navigation may return while the previous fixture is still mounted.
+          await until(
+            () =>
+              browser.execute(
+                (text) => document.querySelector('[data-fixture-root]')?.textContent.includes(text),
+                expected
+              ),
+            'requested command-output fixture rendered'
+          )
+        }
+        if (file === 'session-timeline/file-change' && state === 'fileChangeOpenWithGap') {
+          await until(
+            () =>
+              browser.execute(() => {
+                const bodies = [...document.querySelectorAll('[data-slot="diff-lines"]')]
+                return (
+                  bodies.length === 2 &&
+                  bodies.every((body) =>
+                    body.querySelector('diffs-container')?.shadowRoot?.querySelector('[data-line]')
+                  )
+                )
+              }),
+            'file-change fixture diffs hydrated'
+          )
+        }
+        if (state.endsWith('Open') || state === 'effortPanelOpen' || state === 'codexSessionEffortPanel')
+          await browser
+            .$('[data-state="open"]')
+            .waitForExist({ timeout: 5000 })
+            .catch(() => {})
+        // A fixture taller than the window is captured whole: grow the window to its content.
+        const content = await browser.execute(() => {
+          const root = document.querySelector('[data-fixture-root] > *')
+          return Math.ceil(Math.max(root?.scrollHeight ?? 0, root?.getBoundingClientRect().bottom ?? 0))
+        })
+        if (content > VIEWPORT.height) await viewport(browser, VIEWPORT.width, content)
+        for (const theme of themes) {
+          await browser.execute((theme) => document.documentElement.classList.toggle('dark', theme === 'dark'), theme)
+          await settle(browser)
+          await browser.saveScreenshot(join(app.output, `${name}-${theme}.png`))
+        }
+        const rects = await measure(browser, { root: '[data-fixture-root] > *', ...regions })
+        if (rects.root) rects.root.height = Math.max(rects.root.height, content - rects.root.y)
+        if (content > VIEWPORT.height) await viewport(browser, VIEWPORT.width, VIEWPORT.height)
+        app.result.captures.push({ name, rects })
+        if (selection === 'workspace' && state === 'currentChanges') {
+          for (const [variant, selectors] of [
+            ['staged', ['[data-change-layer="staged"]']],
+            [
+              'limits',
+              [
+                '[data-change-layer="unstaged"][data-change-path="same.txt"]',
+                '[data-change-path="new.txt"]',
+                '[data-change-path="binary.bin"]',
+                '[data-change-path="large.txt"]'
+              ]
+            ]
+          ]) {
+            for (const selector of selectors) await browser.$(`${selector} button[aria-expanded]`).click()
+            await until(
+              () =>
+                browser.execute(() =>
+                  [...document.querySelectorAll('[data-slot="diff-lines"]')].every((body) =>
+                    body.querySelector('diffs-container')?.shadowRoot?.querySelector('[data-line]')
+                  )
+                ),
+              'workspace fixture diff hydration'
             )
-            document.body.innerHTML = ''
-            document.body.style.cssText = `margin:0;padding:${gap}px;display:flex;gap:${gap}px;align-items:flex-start;background:${theme === 'dark' ? '#2a2a2a' : '#e8e8e8'};font:600 13px -apple-system,system-ui;color:${theme === 'dark' ? '#eee' : '#222'}`
-            images.forEach((image, index) => {
-              const column = document.createElement('div')
-              const caption = document.createElement('div')
-              caption.textContent = labels[index]
-              caption.style.cssText = `height:${label}px`
-              const frame = document.createElement('div')
-              const { x, y, width, height } = image.rect
-              frame.style.cssText = `width:${width * scale}px;height:${height * scale}px;overflow:hidden;position:relative;outline:1px solid ${theme === 'dark' ? '#555' : '#bbb'}`
-              const img = document.createElement('img')
-              img.src = `data:image/png;base64,${image.data}`
-              img.style.cssText = `position:absolute;left:${-x * scale}px;top:${-y * scale}px;width:${image.page * scale}px;max-width:none`
-              frame.append(img)
-              column.append(caption, frame)
-              document.body.append(column)
-            })
-            return {
-              width: Math.ceil(images.reduce((sum, image) => sum + image.rect.width * scale, gap * 3)),
-              height: Math.ceil(Math.max(...images.map((image) => image.rect.height)) * scale + label + gap * 2)
+            for (const theme of themes) {
+              await browser.execute(
+                (theme) => document.documentElement.classList.toggle('dark', theme === 'dark'),
+                theme
+              )
+              await settle(browser)
+              await browser.saveScreenshot(join(app.output, `${name}-${variant}-${theme}.png`))
             }
-          },
-          images,
-          ['Approved design', 'App'],
-          theme
-        )
-        await browser.setWindowSize(Math.max(size.width, 400), Math.max(size.height, 200))
-        // The window size includes its title bar; grow it until the page itself fits.
-        const inner = await browser.execute(() => innerHeight)
-        if (inner < size.height) await browser.setWindowSize(Math.max(size.width, 400), size.height * 2 - inner)
-        await until(
-          () => browser.execute(() => [...document.images].every((image) => image.complete && image.naturalWidth > 0)),
-          'pair images decoded'
-        )
-        await settle(browser)
-        await browser.saveScreenshot(join(run, 'pairs', `${pair.id}-${theme}.png`))
+            app.result.captures.push({ name: `${name}-${variant}`, rects })
+          }
+        }
+        await writeFile(join(app.output, 'captures.json'), JSON.stringify(app.result.captures, null, 2))
       }
+      const states =
+        selection === 'output'
+          ? [
+              'commandOutputSuccess',
+              'commandOutputFailed',
+              'commandOutputDropNotice',
+              'commandOutputRefreshing',
+              'commandOutputRetainedRetry',
+              'commandOutputRetainedReady'
+            ].map((state) => ['session-timeline/command-output', state])
+          : selection === 'workspace'
+            ? [
+                'currentChanges',
+                'currentClean',
+                'currentNoGit',
+                'currentLoading',
+                'currentUnavailable',
+                'currentError'
+              ].map((state) => ['changes-panel/workspace-changes', state])
+            : selection === 'history'
+              ? historyFixtureStates
+              : selection === 'diff'
+                ? [
+                    ['session-timeline/file-change', 'fileChangesFolded'],
+                    ['session-timeline/file-change', 'fileChangeOpenWithGap'],
+                    ['session-timeline/file-change', 'fileChangeUnavailable'],
+                    ['composer/work-control', 'paused'],
+                    ['composer/work-control', 'uncertain']
+                  ]
+                : fixtureStates
+      for (const [file, state] of states) await fixture(file, state)
+      if (selection !== 'all') return
+
+      const captures = {}
+      for (const result of results)
+        for (const capture of result.captures ?? []) captures[capture.name] = { ...capture, dir: join(run, result.id) }
+      for (const capture of app.result.captures) captures[capture.name] = { ...capture, dir: app.output }
+      await mkdir(join(run, 'pairs'), { recursive: true })
+      for (const pair of pairs) {
+        const sides = [pair.design, pair.app].map(([name, region]) => ({ name, region, capture: captures[name] }))
+        if (sides.some((side) => !side.capture?.rects[side.region])) {
+          app.result.missingPairs ??= []
+          app.result.missingPairs.push(pair.id)
+          continue
+        }
+        for (const theme of themes) {
+          const images = []
+          for (const side of sides)
+            images.push({
+              data: (await readFile(join(side.capture.dir, `${side.name}-${theme}.png`))).toString('base64'),
+              rect: side.capture.rects[side.region],
+              page: side.capture.rects.window.width
+            })
+          const size = await browser.execute(
+            (images, labels, theme) => {
+              document.documentElement.classList.toggle('dark', theme === 'dark')
+              const gap = 16
+              const label = 28
+              const natural = images.reduce((sum, image) => sum + image.rect.width, gap * 3)
+              const scale = Math.min(
+                1,
+                (1280 - gap * 3) / (natural - gap * 3),
+                790 / Math.max(...images.map((i) => i.rect.height))
+              )
+              document.body.innerHTML = ''
+              document.body.style.cssText = `margin:0;padding:${gap}px;display:flex;gap:${gap}px;align-items:flex-start;background:${theme === 'dark' ? '#2a2a2a' : '#e8e8e8'};font:600 13px -apple-system,system-ui;color:${theme === 'dark' ? '#eee' : '#222'}`
+              images.forEach((image, index) => {
+                const column = document.createElement('div')
+                const caption = document.createElement('div')
+                caption.textContent = labels[index]
+                caption.style.cssText = `height:${label}px`
+                const frame = document.createElement('div')
+                const { x, y, width, height } = image.rect
+                frame.style.cssText = `width:${width * scale}px;height:${height * scale}px;overflow:hidden;position:relative;outline:1px solid ${theme === 'dark' ? '#555' : '#bbb'}`
+                const img = document.createElement('img')
+                img.src = `data:image/png;base64,${image.data}`
+                img.style.cssText = `position:absolute;left:${-x * scale}px;top:${-y * scale}px;width:${image.page * scale}px;max-width:none`
+                frame.append(img)
+                column.append(caption, frame)
+                document.body.append(column)
+              })
+              return {
+                width: Math.ceil(images.reduce((sum, image) => sum + image.rect.width * scale, gap * 3)),
+                height: Math.ceil(Math.max(...images.map((image) => image.rect.height)) * scale + label + gap * 2)
+              }
+            },
+            images,
+            ['Approved design', 'App'],
+            theme
+          )
+          await browser.setWindowSize(Math.max(size.width, 400), Math.max(size.height, 200))
+          // The window size includes its title bar; grow it until the page itself fits.
+          const inner = await browser.execute(() => innerHeight)
+          if (inner < size.height) await browser.setWindowSize(Math.max(size.width, 400), size.height * 2 - inner)
+          await until(
+            () =>
+              browser.execute(() => [...document.images].every((image) => image.complete && image.naturalWidth > 0)),
+            'pair images decoded'
+          )
+          await settle(browser)
+          await browser.saveScreenshot(join(run, 'pairs', `${pair.id}-${theme}.png`))
+        }
+      }
+    } finally {
+      await browser.setWindowSize(VIEWPORT.width, VIEWPORT.height)
+      await browser.url(origin)
+      await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
     }
-    await browser.setWindowSize(VIEWPORT.width, VIEWPORT.height)
-    await browser.url(origin)
-    await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
-  })
+  }
+  await scenario('fixtures', 'fixture-only', captureFixtures)
+  if (only === 'history-fixtures')
+    await scenario('history-fixtures', 'fixture-only', (app) => captureFixtures(app, 'history'))
+  if (only === 'diff-fixtures') await scenario('diff-fixtures', 'fixture-only', (app) => captureFixtures(app, 'diff'))
+  if (only === 'workspace-fixtures')
+    await scenario('workspace-fixtures', 'fixture-only', (app) => captureFixtures(app, 'workspace'))
+  if (only === 'output-fixtures')
+    await scenario('output-fixtures', 'fixture-only', (app) => captureFixtures(app, 'output'))
   if (failures.length) throw new Error(`Unreached parity states: ${failures.join('; ')}`)
 }
+
+/** Focused history captures are independent images, not app/fixture parity pairs. */
+const historyFixtureStates = [
+  ['session-timeline/session-turn', 'settledFolded'],
+  ['session-timeline/session-turn', 'settledUnfolded'],
+  ['session-timeline/session-turn', 'working'],
+  ['composer/composer', 'codexSessionIdle'],
+  ['composer/composer', 'codexSessionWorkingDraft'],
+  ['composer/composer', 'stopping'],
+  ['session-timeline/tool-run', 'openRunWithFailure'],
+  ['session-view/history-edge', 'loading'],
+  ['session-view/history-edge', 'retry'],
+  ['session-timeline/history-content', 'loading'],
+  ['session-timeline/history-content', 'retry']
+]
 
 /** Fixture states captured for the pairs. */
 const fixtureStates = [

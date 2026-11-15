@@ -1,5 +1,7 @@
 import { attachmentTargetKey } from '../app-source/attachment-source.ts'
-import type { Command, Project, SessionDetail, Snapshot } from '../generated/contracts'
+import type { Command, Project, SessionControl, Snapshot, HistoryTextValue } from '../generated/contracts'
+import { SessionHistoryState } from './session-history-state.ts'
+import { HistoryCacheBudget, HistoryReadPool } from './history-cache-budget.ts'
 import type { PlatformSource } from '../app-source/platform-source'
 import type { SessionConnection, SessionSource } from '../app-source/session-source'
 import type { ComposerBlock } from '../components/composer/composer-availability'
@@ -9,6 +11,7 @@ import type { WorkControlState, WorkOptions } from '../app-source/work-control-s
 import type { CommandReceipt } from '../generated/contracts'
 import type { ProviderState } from '../app-source/provider-source'
 import type { ChangesSourceState } from '../app-source/changes-source'
+import type { WorkspaceChangesState } from '../app-source/workspace-changes-source'
 import type { SettingsState } from '../app-source/settings-source'
 import type { DiagnosticsState } from '../app-source/diagnostics-source'
 import type { HistoryState } from '../app-source/history-source'
@@ -26,7 +29,8 @@ export type QuestionDraft = { step: number; answers: QuestionAnswer[] }
 
 export type SessionControllerState = {
   snapshot?: Snapshot
-  detail?: SessionDetail
+  control?: SessionControl
+  timeline?: SessionHistoryState
   selected?: string
   draftProjectId: string | null
   workspaceDraft: { value: string; checked: boolean }
@@ -39,6 +43,7 @@ export type SessionControllerState = {
   workspaces?: WorkspaceState
   workControl?: WorkControlState
   changes?: ChangesSourceState
+  workspaceChanges?: WorkspaceChangesState
   settings?: SettingsState
   diagnostics?: DiagnosticsState
   history?: HistoryState
@@ -73,12 +78,21 @@ export class SessionController {
   private stopWorkspaces?: () => void
   private stopWorkControl?: () => void
   private stopChanges?: () => void
+  private stopWorkspaceChanges?: () => void
   private stopSettings?: () => void
   private stopDiagnostics?: () => void
   private stopHistory?: () => void
   private stopProviders?: () => void
   private stopAttachments?: () => void
   private stopRevert?: () => void
+  private currentHistory?: SessionHistoryState
+  private historyAnchor?: string
+  private historyItemAnchor?: string
+  private historyEntryAnchor?: string
+  private awaitingHistorySnapshot = false
+  private historyResyncs = 0
+  readonly historyBudget = new HistoryCacheBudget()
+  readonly historyReads = new HistoryReadPool()
   readonly connection: SessionConnection
   readonly source: SessionSource
   readonly platform: PlatformSource
@@ -88,6 +102,9 @@ export class SessionController {
     this.platform = platform
     this.connection = source.connect({
       snapshot: (snapshot) => {
+        const replaceHistory =
+          this.awaitingHistorySnapshot ||
+          (this.state.snapshot !== undefined && this.state.snapshot.epoch !== snapshot.epoch)
         const current = new Set(snapshot.projects.map((project) => project.id))
         const removed =
           this.state.draftProjectId &&
@@ -106,16 +123,31 @@ export class SessionController {
           settings: this.source.settings?.read(),
           diagnostics: this.source.diagnostics?.read(),
           changes: this.source.changes?.read(),
+          workspaceChanges: this.source.workspaceChanges?.read(),
           providers: this.source.providers?.read(),
           ...(removed ? { draftProjectId: null } : {}),
           ...(snapshot.setup && this.state.workspaceDraft.checked
             ? { workspaceDraft: { value: snapshot.setup.workspace, checked: true } }
             : {})
         })
+        if (replaceHistory) {
+          this.awaitingHistorySnapshot = false
+          const selected = this.state.selected
+          if (selected && !snapshot.sessions.some((session) => session.id === selected)) this.removed(selected)
+          else if (selected) this.openHistory(true)
+        }
       },
-      detail: (detail) => this.update({ detail, ...this.conversationUpdate() }),
-      error: this.setError,
-      removed: (id) => this.removed(id)
+      event: (event) => {
+        if (event.update.kind === 'sessionRemoved') this.removed(event.update.sessionId)
+        else this.currentHistory?.event(event.sequence, event.update)
+      },
+      resync: () => {
+        this.awaitingHistorySnapshot = true
+        this.currentHistory?.disconnect()
+        this.connection?.control?.(undefined)
+        this.update({ control: undefined })
+      },
+      error: this.setError
     })
     this.stopConversation = source.conversation?.subscribe(() => {
       this.update(this.conversationUpdate())
@@ -123,6 +155,9 @@ export class SessionController {
     this.stopWorkspaces = source.workspaces?.subscribe(() => this.update({ workspaces: source.workspaces?.read() }))
     this.stopWorkControl = source.workControl?.subscribe(() => this.update({ workControl: source.workControl?.read() }))
     this.stopChanges = source.changes?.subscribe(() => this.update({ changes: source.changes?.read() }))
+    this.stopWorkspaceChanges = source.workspaceChanges?.subscribe(() =>
+      this.update({ workspaceChanges: source.workspaceChanges?.read() })
+    )
     this.stopSettings = source.settings?.subscribe(() => this.update({ settings: source.settings?.read() }))
     this.stopDiagnostics = source.diagnostics?.subscribe(() => this.update({ diagnostics: source.diagnostics?.read() }))
     this.stopHistory = source.history?.subscribe(() => this.update({ history: source.history?.read() }))
@@ -134,6 +169,195 @@ export class SessionController {
   }
 
   read = () => this.state
+  /** Read-only acceptance diagnostics; the normal UI never depends on these values. */
+  historyDiagnostics = () => ({
+    ...this.historyBudget.usage(),
+    pendingReads: this.historyReads.usage(),
+    constructionSlots: this.historyBudget.construction.usage(),
+    selected: this.state.selected,
+    controlStatus: this.state.control?.latestTurn?.status,
+    controlTurnId: this.state.control?.latestTurn?.id,
+    readingAnchor: { turnId: this.historyAnchor, itemId: this.historyItemAnchor, entryId: this.historyEntryAnchor },
+    frozen: !!this.state.timeline && this.state.timeline !== this.currentHistory,
+    displayed: this.state.timeline?.diagnostics(),
+    replacement: this.currentHistory !== this.state.timeline ? this.currentHistory?.diagnostics() : undefined
+  })
+  setHistoryAnchor = (id?: string, itemId?: string, entryId?: string) => {
+    const changed =
+      this.historyAnchor !== id || this.historyItemAnchor !== itemId || this.historyEntryAnchor !== entryId
+    this.historyAnchor = id
+    this.historyItemAnchor = itemId
+    this.historyEntryAnchor = entryId
+    if (changed && this.currentHistory && this.state.timeline && this.state.timeline !== this.currentHistory) {
+      const pending = this.currentHistory
+      queueMicrotask(() => {
+        if (!this.closed && this.currentHistory === pending && this.state.timeline !== pending) this.openHistory(true)
+      })
+    }
+  }
+  private clearHistory() {
+    const current = this.currentHistory
+    this.currentHistory = undefined
+    current?.close()
+    if (this.state.timeline !== current) this.state.timeline?.close()
+    this.historyAnchor = undefined
+    this.historyItemAnchor = undefined
+    this.historyEntryAnchor = undefined
+    this.connection?.control?.(undefined)
+    this.update({ control: undefined, timeline: undefined })
+  }
+  private openHistory(preserve = false) {
+    const { selected, snapshot } = this.state
+    if (!selected || !snapshot) {
+      this.clearHistory()
+      return
+    }
+    const previous = this.currentHistory
+    const anchor = preserve
+      ? { turnId: this.historyAnchor, itemId: this.historyItemAnchor, entryId: this.historyEntryAnchor }
+      : undefined
+    let preparingAnchor = !!anchor?.itemId
+    const initialControl = preserve && previous?.scope.epoch === snapshot.epoch ? previous.control.read() : undefined
+    this.currentHistory = undefined
+    if (preserve) previous?.disconnect()
+    else this.clearHistory()
+    // At most one frozen display and one replacement share the same budget.
+    if (previous && previous !== this.state.timeline) previous.close()
+    const changed = () => {
+      if (this.closed || this.currentHistory !== view) return
+      const control = view.control.read()
+      if (
+        control?.sequence !== this.state.control?.sequence ||
+        control?.epoch !== this.state.control?.epoch ||
+        control?.sessionId !== this.state.control?.sessionId
+      )
+        this.connection.control?.(control)
+      if (!preparingAnchor && view.turns.windows().length && this.state.timeline !== view) {
+        // Transfer exact ready immutable bodies after retiring the frozen owner.
+        // Metadata is already current; mismatched revisions are never adopted.
+        const old = this.state.timeline
+        const candidates: { value: HistoryTextValue; sequence: number }[] = []
+        for (const turn of view.turns.entries()) {
+          const sequence = view.turns.sequenceFor(turn.id) ?? 0
+          candidates.push({ value: turn.userMessage.text, sequence })
+          if (turn.finalAssistantMessage) candidates.push({ value: turn.finalAssistantMessage.text, sequence })
+        }
+        if (anchor?.turnId && anchor.itemId) {
+          const items = view.items(anchor.turnId, 'all')
+          // The bounded anchor window may contain several open outputs. Transfer
+          // every already-ready matching body without issuing more page reads.
+          for (const item of items.entries()) {
+            const sequence = items.sequenceFor(item.id) ?? 0
+            candidates.push({ value: item.text, sequence })
+            if (item.work) candidates.push({ value: item.work.output, sequence }, { value: item.work.title, sequence })
+            if (item.id === anchor.itemId && item.work?.changeCount) {
+              const files = view.changes(anchor.turnId, item.id)
+              for (const file of files.entries()) {
+                const sequence = files.sequenceFor(file.id) ?? 0
+                candidates.push(
+                  { value: file.path, sequence },
+                  { value: file.change, sequence },
+                  { value: file.diff, sequence }
+                )
+              }
+            }
+          }
+        }
+        const ready =
+          old?.scope.epoch === view.scope.epoch && old.scope.sessionId === view.scope.sessionId
+            ? candidates
+                .filter(({ value }) => !value.complete)
+                .map(({ value, sequence }) => ({ value, sequence, ready: old.ordinaryText.ready(value) }))
+            : []
+        this.state.timeline?.close()
+        for (const candidate of ready)
+          if (candidate.ready) view.ordinaryText.adoptReady(candidate.value, candidate.sequence, candidate.ready)
+        this.update({ timeline: view, control, ...this.conversationUpdate() })
+      } else this.update({ control, ...this.conversationUpdate() })
+    }
+    const view = new SessionHistoryState(
+      this.source.historyReader,
+      snapshot.epoch,
+      selected,
+      this.historyBudget,
+      this.historyReads,
+      changed,
+      () => {},
+      (error) => {
+        if (this.closed || this.currentHistory !== view) return
+        if (
+          preserve &&
+          this.historyAnchor &&
+          typeof error === 'object' &&
+          error !== null &&
+          'code' in error &&
+          error.code === 'entityNotFound' &&
+          'entityId' in error &&
+          error.entityId === this.historyAnchor
+        ) {
+          this.historyAnchor = undefined
+          this.setError('The previous reading position is no longer available. Showing the latest history.')
+          void view.turns.request({ kind: 'latest' }).catch((reason) => {
+            if (this.currentHistory === view) this.setError(reason instanceof Error ? reason.message : String(reason))
+          })
+          return
+        }
+        // The connection is already replacing an expected stream gap. It is
+        // neither a failed user command nor a persistent historical read error.
+        if (this.awaitingHistorySnapshot && view.refreshing()) return
+        this.setError(
+          error instanceof Error
+            ? error.message
+            : typeof error === 'object' && error !== null && 'message' in error
+              ? String(error.message)
+              : String(error)
+        )
+        if (view.refreshing() && !this.awaitingHistorySnapshot && this.historyResyncs++ < 2)
+          queueMicrotask(() => {
+            if (this.currentHistory === view) this.openHistory(true)
+          })
+      },
+      initialControl
+    )
+    this.currentHistory = view
+    this.update({ control: initialControl })
+    void (async () => {
+      await view.open(anchor?.turnId ? { kind: 'around', anchorId: anchor.turnId } : { kind: 'latest' })
+      if (this.currentHistory !== view) return
+      try {
+        if (anchor?.turnId && anchor.itemId) {
+          const turn = view.turns.entry(anchor.turnId)
+          if (turn && turn.userMessage.id !== anchor.itemId && turn.finalAssistantMessage?.id !== anchor.itemId) {
+            const items = view.items(turn.id, 'all')
+            await items.request({ kind: 'around', anchorId: anchor.itemId })
+            const item = items.entry(anchor.itemId)
+            if (item?.work?.changeCount)
+              await view
+                .changes(turn.id, item.id)
+                .request(anchor.entryId ? { kind: 'around', anchorId: anchor.entryId } : { kind: 'first' })
+          }
+        }
+      } catch (error) {
+        if (this.currentHistory === view)
+          this.setError(
+            error instanceof Error
+              ? error.message
+              : typeof error === 'object' && error !== null && 'message' in error
+                ? String(error.message)
+                : String(error)
+          )
+      } finally {
+        if (this.currentHistory === view) {
+          preparingAnchor = false
+          changed()
+        }
+      }
+    })()
+  }
+  reloadHistory = () => {
+    this.historyResyncs = 0
+    this.openHistory(true)
+  }
   private conversationUpdate(snapshot = this.state.snapshot) {
     const conversation = this.source.conversation?.read()
     const questionDrafts = Object.fromEntries(
@@ -239,8 +463,8 @@ export class SessionController {
   openEditor = (target: EditorTarget) => {
     const source = this.source.attachments
     if (this.closed || !source) return
-    const { selected, detail } = this.state
-    const workspace = selected && detail?.session.id === selected ? detail.session.workspace : undefined
+    const { selected, control } = this.state
+    const workspace = selected && control?.sessionId === selected ? control.summary.workspace : undefined
     const error = !workspace?.trim()
       ? 'Open a Session with a workspace before opening a file.'
       : !target.path?.trim()
@@ -276,13 +500,17 @@ export class SessionController {
       const invalidated = ++this.selectionGeneration
       this.desiredSelection = undefined
       this.update({ selected: undefined })
+      this.clearHistory()
       void this.connection.select()
       if (this.state.selectionPending) {
         this.selectionQueue = this.selectionQueue.finally(() => {
           if (this.selectionGeneration === invalidated) this.update({ selectionPending: false })
         })
       }
-    } else if (this.state.selected === id) this.update({ selected: undefined })
+    } else if (this.state.selected === id) {
+      this.update({ selected: undefined })
+      this.clearHistory()
+    }
   }
 
   select = (id?: string): Promise<void> => {
@@ -309,7 +537,10 @@ export class SessionController {
             return
           }
           this.update({ selected: id, ...(generation === this.selectionGeneration ? { error: undefined } : {}) })
-          void this.connection.select(id)
+          await this.connection.select(id)
+          this.historyResyncs = 0
+          this.awaitingHistorySnapshot = false
+          this.openHistory()
         } finally {
           if (this.inFlightSelection === flight) this.inFlightSelection = undefined
         }
@@ -348,12 +579,12 @@ export class SessionController {
   }
 
   get block(): ComposerBlock | undefined {
-    const { snapshot, detail, selected, selectionPending, configurePending, sending, workspaceDraft } = this.state
+    const { snapshot, control, selected, selectionPending, configurePending, sending, workspaceDraft } = this.state
     const setup = snapshot?.setup
-    const instanceId = selected ? detail?.session.providerInstance : this.state.providers?.selectedId
+    const instanceId = selected ? control?.summary.providerInstance : this.state.providers?.selectedId
     const instance = this.state.providers?.instances.find((entry) => entry.id === instanceId)
-    const provider = instance?.provider ?? detail?.session.provider ?? setup?.provider ?? 'Codex'
-    const turn = detail?.session.turns.at(-1)
+    const provider = instance?.provider ?? control?.summary.provider ?? setup?.provider ?? 'Codex'
+    const turn = control?.latestTurn
     const reason = selected
       ? snapshot?.sessions.find((row) => row.id === selected)?.continuationUnavailableReason
       : undefined
@@ -370,13 +601,14 @@ export class SessionController {
         : setup?.untestedVersion && setup.acknowledgedVersion !== setup.untestedVersion
     )
       return { kind: 'version-unacknowledged', provider }
-    if (selected && !detail?.session) return { kind: 'loading-session' }
+    if (selected && !control) return { kind: 'loading-session' }
     const workspaceReason = !selected
       ? this.source.workspaces?.workspaceUnavailableReason(workspaceDraft.value)
       : undefined
     if (workspaceReason) return { kind: 'engine', reason: workspaceReason, continuable: true }
     if (selected && reason) return { kind: 'engine', reason, continuable: false }
-    if (turn?.status === 'working' || turn?.status === 'stopping') return { kind: 'turn-working' }
+    if (turn?.status === 'working' || turn?.status === 'stopping' || control?.runtimePresent)
+      return { kind: 'turn-working' }
     if (!selected && setup && !workspaceDraft.value) return { kind: 'no-target' }
     if (!selected && setup && (!setup.selection || setup.checking || setup.error))
       return { kind: 'setup-incomplete', provider }
@@ -478,8 +710,8 @@ export class SessionController {
     if (id && source?.configure) void this.workAction(() => source.configure!(id, patch, this.commandId()))
   }
   stop = async () => {
-    const session = this.state.detail?.session
-    const turn = session?.turns.at(-1)
+    const session = this.state.control?.summary
+    const turn = this.state.control?.latestTurn
     if (session && turn?.status === 'working')
       await this.action({ kind: 'interrupt', commandId: this.commandId(), sessionId: session.id, turnId: turn.id })
   }
@@ -560,7 +792,7 @@ export class SessionController {
     }
   }
   answer = async (requestId: string, optionId: string) => {
-    const session = this.state.detail?.session
+    const session = this.state.control?.summary
     if (session)
       await this.action({
         kind: 'answerRequest',
@@ -571,7 +803,7 @@ export class SessionController {
       })
   }
   acknowledgeVersion = async () => {
-    const id = this.state.selected ? this.state.detail?.session.providerInstance : this.state.providers?.selectedId
+    const id = this.state.selected ? this.state.control?.summary.providerInstance : this.state.providers?.selectedId
     const instance = this.state.providers?.instances.find((entry) => entry.id === id)
     if (this.source.providers) {
       if (instance?.version)
@@ -597,11 +829,13 @@ export class SessionController {
     }
   }
   close() {
+    this.clearHistory()
     this.source.revert?.cancel()
     this.stopRevert?.()
     this.stopAttachments?.()
     this.stopProviders?.()
     this.stopChanges?.()
+    this.stopWorkspaceChanges?.()
     this.stopSettings?.()
     this.stopDiagnostics?.()
     this.stopHistory?.()

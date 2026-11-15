@@ -6,6 +6,8 @@ import { createHash } from 'node:crypto'
 import { stageProcesses, cleanupStage, preserveFixtures } from './process-staging.mjs'
 
 const selectedCase = process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : undefined
+if (/^PH[1-9]$/.test(selectedCase ?? '') && !process.argv.includes('--paged-history'))
+  process.argv.push('--paged-history')
 if (selectedCase?.startsWith('PJ') && !process.argv.includes('--projects')) process.argv.push('--projects')
 if (/^(LT|T)\d/.test(selectedCase ?? '') && !process.argv.includes('--continuation'))
   process.argv.push('--continuation')
@@ -22,21 +24,23 @@ if (!process.argv.includes('--runner')) {
         status: 'unverified',
         suite: process.argv.includes('--mock')
           ? 'mock'
-          : process.argv.includes('--ui-parity')
-            ? 'ui-parity'
-            : process.argv.includes('--ui-focus')
-              ? 'ui-focus'
-              : process.argv.includes('--projects')
-                ? 'projects'
-                : process.argv.includes('--continuation')
-                  ? 'continuation'
-                  : process.argv.includes('--foundation')
-                    ? 'foundation'
-                    : process.argv.includes('--live')
-                      ? 'live-codex'
-                      : process.argv.includes('--codex')
-                        ? 'codex'
-                        : 'deterministic'
+          : process.argv.includes('--paged-history')
+            ? 'paged-history'
+            : process.argv.includes('--ui-parity')
+              ? 'ui-parity'
+              : process.argv.includes('--ui-focus')
+                ? 'ui-focus'
+                : process.argv.includes('--projects')
+                  ? 'projects'
+                  : process.argv.includes('--continuation')
+                    ? 'continuation'
+                    : process.argv.includes('--foundation')
+                      ? 'foundation'
+                      : process.argv.includes('--live')
+                        ? 'live-codex'
+                        : process.argv.includes('--codex')
+                          ? 'codex'
+                          : 'deterministic'
       },
       null,
       2
@@ -94,7 +98,7 @@ if (!process.argv.includes('--runner')) {
     }
     await writeFile(join(run, 'staging.json'), JSON.stringify(stage, null, 2))
     console.log(
-      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--projects') ? 'PJ1–PJ6 and migration' : process.argv.includes('--continuation') ? (process.argv.includes('--live') ? 'LT1–LT2' : 'T1–T8') : process.argv.includes('--mock') ? 'Mock journey walkthroughs' : process.argv.includes('--ui-parity') ? 'UI parity captures' : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--foundation') ? 'N1–N5' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'A1–A6, C1–C6, H1–H5, N1–N5, T1–T8 and PJ1–PJ6'} in native WebKit`
+      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--paged-history') ? 'PH1–PH9 native cases' : process.argv.includes('--projects') ? 'PJ1–PJ6 and migration' : process.argv.includes('--continuation') ? (process.argv.includes('--live') ? 'LT1–LT2' : 'T1–T8') : process.argv.includes('--mock') ? 'Mock journey walkthroughs' : process.argv.includes('--ui-parity') ? 'UI parity captures' : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--foundation') ? 'N1–N5' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'A1–A6, C1–C6, H1–H5, N1–N5, T1–T8 and PJ1–PJ6'} in native WebKit`
     )
     result = spawnSync(
       process.execPath,
@@ -111,6 +115,7 @@ if (!process.argv.includes('--runner')) {
         ...(process.argv.includes('--projects') ? ['--projects'] : []),
         ...(process.argv.includes('--ui-focus') ? ['--ui-focus'] : []),
         ...(process.argv.includes('--ui-parity') ? ['--ui-parity'] : []),
+        ...(process.argv.includes('--paged-history') ? ['--paged-history'] : []),
         ...(process.argv.includes('--mock') ? ['--mock'] : []),
         ...(process.argv.includes('--case') ? ['--case', process.argv[process.argv.indexOf('--case') + 1]] : [])
       ],
@@ -167,6 +172,10 @@ try {
     const { runMockJourneys } = await import('../tests/native/mock-journeys.mjs')
     await runMockJourneys({ service, binary, run: join(run, 'mock'), only: selectedCase })
     results.push({ suite: 'mock', status: 'passed', results: 'mock/results.json' })
+  } else if (process.argv.includes('--paged-history')) {
+    const { runPagedHistoryAcceptance } = await import('../tests/native/ui-parity.mjs')
+    await runPagedHistoryAcceptance({ service, binary, run: join(run, 'paged-history'), only: selectedCase })
+    results.push({ suite: 'paged-history', status: 'passed', results: 'paged-history/results.json' })
   } else if (process.argv.includes('--ui-parity')) {
     const { runUiParityCapture } = await import('../tests/native/ui-parity.mjs')
     await runUiParityCapture({ service, binary, run: join(run, 'ui-parity'), only: selectedCase })
@@ -254,6 +263,9 @@ try {
       const { runFoundationAcceptance } = await import('../tests/native/session-foundation.mjs')
       await runFoundationAcceptance({ service, binary, run: join(run, 'foundation') })
       results.push({ suite: 'foundation', status: 'passed', results: 'foundation/results.json' })
+      const { runPagedHistoryAcceptance } = await import('../tests/native/ui-parity.mjs')
+      await runPagedHistoryAcceptance({ service, binary, run: join(run, 'paged-history') })
+      results.push({ suite: 'paged-history', status: 'passed', results: 'paged-history/results.json' })
       const { runContinuationAcceptance } = await import('../tests/native/session-continuation.mjs')
       await runContinuationAcceptance({ service, binary, run: join(run, 'continuation') })
       results.push({ suite: 'continuation', status: 'passed', results: 'continuation/results.json' })
@@ -273,6 +285,7 @@ try {
         completed: results,
         error: String(error),
         ...(process.argv.includes('--ui-focus') ? { cases: 'ui-focus/results.json' } : {}),
+        ...(process.argv.includes('--paged-history') ? { cases: 'paged-history/results.json' } : {}),
         ...(error.code === 'NATIVE_INPUT_UNVERIFIED' && !process.argv.includes('--ui-focus')
           ? { cases: 'projects/results.json' }
           : {})

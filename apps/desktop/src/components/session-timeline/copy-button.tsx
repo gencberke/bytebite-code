@@ -4,7 +4,17 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/class-names'
 
 /** Icon button that copies text and confirms with a check for a moment. */
-export function CopyButton({ text, label, className }: { text: string; label: string; className?: string }) {
+export function CopyButton({
+  text,
+  label,
+  className,
+  disabled
+}: {
+  text: string
+  label: string
+  className?: string
+  disabled?: boolean
+}) {
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
@@ -18,6 +28,7 @@ export function CopyButton({ text, label, className }: { text: string; label: st
       variant="ghost"
       size="icon-xs"
       aria-label={copied ? 'Copied' : label}
+      disabled={disabled}
       onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}
       className={cn('text-chat-foreground-faint hover:text-chat-foreground', className)}
     >

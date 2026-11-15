@@ -1,0 +1,444 @@
+import type { HistoryReader } from '../app-source/history-reader'
+import type {
+  EngineUpdate,
+  HistoryFileChange,
+  HistoryItem,
+  HistoryItemCollection,
+  HistoryQuestionAnswer,
+  HistoryQuestionSelection,
+  HistoryRequest,
+  HistoryTextValue,
+  HistoryWindow,
+  SessionControl,
+  TurnOverview
+} from '../generated/contracts'
+import { HistoryCacheBudget, HistoryReadPool } from './history-cache-budget.ts'
+import { HistoryPageState, HistoryReadScope } from './history-page-state.ts'
+import { HistoryTextState } from './history-text-state.ts'
+import { HistoryTextResidency } from './history-text-residency.ts'
+import { SessionControlState } from './session-control-state.ts'
+
+function itemText(item: HistoryItem): HistoryTextValue[] {
+  return [item.text, ...(item.work ? [item.work.title, item.work.output] : [])]
+}
+function turnText(turn: TurnOverview): HistoryTextValue[] {
+  return [
+    turn.modelProvider,
+    turn.modelId,
+    turn.runtimeMode,
+    ...(turn.modelEffort ? [turn.modelEffort] : []),
+    ...(turn.error ? [turn.error] : []),
+    ...itemText(turn.userMessage),
+    ...(turn.finalAssistantMessage ? itemText(turn.finalAssistantMessage) : [])
+  ]
+}
+
+type TurnCollections = {
+  items: Map<HistoryItemCollection, HistoryPageState<HistoryItem>>
+  requests?: HistoryPageState<HistoryRequest>
+  questions: Map<string, HistoryPageState<HistoryQuestionAnswer>>
+  selections: Map<string, HistoryPageState<HistoryQuestionSelection>>
+  changes: Map<string, HistoryPageState<HistoryFileChange>>
+}
+
+/** Shared selected-view owner; current controls keep advancing while history resynchronizes. */
+export class SessionHistoryState {
+  readonly control: SessionControlState
+  readonly turns: HistoryPageState<TurnOverview>
+  readonly text: HistoryTextState
+  readonly ordinaryText: HistoryTextResidency
+  readonly scope: HistoryReadScope
+  private closed = false
+  private stale = false
+  private readonly reader: HistoryReader
+  private readonly changed: () => void
+  private readonly failed: (error: unknown) => void
+  private children = new Map<string, TurnCollections>()
+  private childrenRevision = 0
+  private childrenListeners = new Set<() => void>()
+  private textListeners = new Map<string, Set<() => void>>()
+
+  constructor(
+    reader: HistoryReader,
+    epoch: string,
+    sessionId: string,
+    budget: HistoryCacheBudget,
+    reads: HistoryReadPool,
+    changed: () => void,
+    textChanged: (id?: string) => void,
+    failed: (error: unknown) => void,
+    initialControl?: SessionControl
+  ) {
+    this.reader = reader
+    this.changed = changed
+    this.failed = failed
+    this.control = new SessionControlState(epoch, sessionId, reads, changed, () => {
+      if (!this.closed) failed(new Error('Current controls require resynchronization'))
+    })
+    if (initialControl) this.control.adopt(initialControl, false)
+    this.text = new HistoryTextState(
+      epoch,
+      sessionId,
+      (id, ref, window) => reader.text(id, ref, window),
+      (id) => {
+        textChanged(id)
+        if (id) for (const listener of this.textListeners.get(id) ?? []) listener()
+        else for (const listeners of this.textListeners.values()) for (const listener of listeners) listener()
+      },
+      budget,
+      reads
+    )
+    this.ordinaryText = new HistoryTextResidency(this.text, budget, (id, listener) => this.subscribeText(id, listener))
+    this.scope = new HistoryReadScope(epoch, sessionId, (reason) => this.suspend(reason), budget, reads)
+    this.turns = new HistoryPageState(
+      this.scope,
+      null,
+      (window) => reader.turns(sessionId, window),
+      (update) => (update.kind === 'turnChanged' ? update.turn : undefined),
+      changed
+    )
+  }
+
+  private collections(turnId: string) {
+    if (this.closed) throw new Error('History view is closed')
+    let collections = this.children.get(turnId)
+    if (!collections) {
+      collections = { items: new Map(), questions: new Map(), selections: new Map(), changes: new Map() }
+      this.children.set(turnId, collections)
+    }
+    return collections
+  }
+
+  items(turnId: string, collection: HistoryItemCollection) {
+    const children = this.collections(turnId)
+    let page = children.items.get(collection)
+    if (!page) {
+      page = new HistoryPageState(
+        this.scope,
+        turnId,
+        (window) => this.reader.items(this.scope.sessionId, turnId, collection, window),
+        (update, lookup) => {
+          if (update.kind === 'itemChanged')
+            return update.item.turnId === turnId && (collection === 'all' || update.item.kind === 'notice')
+              ? update.item
+              : undefined
+          if (update.kind !== 'contentAppended') return undefined
+          const item = lookup(update.itemId)
+          if (!item || item.turnId !== turnId || (collection === 'notices' && item.kind !== 'notice')) return undefined
+          if (update.field === 'text') return { ...item, text: update.value }
+          if (!item.work) return undefined
+          return {
+            ...item,
+            work: {
+              ...item.work,
+              output: update.value,
+              outputDroppedBytes: update.outputDroppedBytes ?? item.work.outputDroppedBytes
+            }
+          }
+        }
+      )
+      children.items.set(collection, page)
+    }
+    return page
+  }
+
+  requests(turnId: string) {
+    const children = this.collections(turnId)
+    return (children.requests ??= new HistoryPageState(
+      this.scope,
+      turnId,
+      (window) => this.reader.requests(this.scope.sessionId, turnId, window),
+      (update) => (update.kind === 'requestChanged' && update.history.turnId === turnId ? update.history : undefined)
+    ))
+  }
+
+  questions(turnId: string, requestId: string) {
+    const children = this.collections(turnId)
+    let page = children.questions.get(requestId)
+    if (!page) {
+      page = new HistoryPageState(
+        this.scope,
+        requestId,
+        (window) => this.reader.questions(this.scope.sessionId, requestId, window),
+        () => undefined
+      )
+      children.questions.set(requestId, page)
+    }
+    return page
+  }
+
+  selections(turnId: string, requestId: string, questionId: string) {
+    const children = this.collections(turnId),
+      key = JSON.stringify([requestId, questionId])
+    let page = children.selections.get(key)
+    if (!page) {
+      page = new HistoryPageState(
+        this.scope,
+        questionId,
+        (window) => this.reader.selections(this.scope.sessionId, requestId, questionId, window),
+        () => undefined
+      )
+      children.selections.set(key, page)
+    }
+    return page
+  }
+
+  changes(turnId: string, itemId: string) {
+    const children = this.collections(turnId)
+    let page = children.changes.get(itemId)
+    if (!page) {
+      page = new HistoryPageState(
+        this.scope,
+        itemId,
+        (window) => this.reader.changes(this.scope.sessionId, itemId, window),
+        () => undefined
+      )
+      children.changes.set(itemId, page)
+    }
+    return page
+  }
+
+  /** Mounted consumers observe invalidations and reacquire the current page instance. */
+  childRevision = () => this.childrenRevision
+  subscribeChildren = (listener: () => void) => {
+    if (this.closed) return () => {}
+    this.childrenListeners.add(listener)
+    return () => {
+      this.childrenListeners.delete(listener)
+    }
+  }
+  private childChanged() {
+    this.childrenRevision++
+    for (const listener of this.childrenListeners) listener()
+  }
+  releaseItems(turnId: string, collection: HistoryItemCollection, expected?: HistoryPageState<HistoryItem>) {
+    const pages = this.children.get(turnId)?.items
+    const page = pages?.get(collection)
+    if (!page || (expected && page !== expected)) return
+    pages!.delete(collection)
+    page.close()
+  }
+  releaseRequests(turnId: string, expected?: HistoryPageState<HistoryRequest>) {
+    const children = this.children.get(turnId)
+    const page = children?.requests
+    if (!page || (expected && page !== expected)) return
+    children!.requests = undefined
+    page.close()
+  }
+  releaseQuestions(turnId: string, requestId: string, expected?: HistoryPageState<HistoryQuestionAnswer>) {
+    const pages = this.children.get(turnId)?.questions
+    const page = pages?.get(requestId)
+    if (!page || (expected && page !== expected)) return
+    pages!.delete(requestId)
+    page.close()
+  }
+  releaseSelections(
+    turnId: string,
+    requestId: string,
+    questionId: string,
+    expected?: HistoryPageState<HistoryQuestionSelection>
+  ) {
+    const pages = this.children.get(turnId)?.selections
+    const key = JSON.stringify([requestId, questionId])
+    const page = pages?.get(key)
+    if (!page || (expected && page !== expected)) return
+    pages!.delete(key)
+    page.close()
+  }
+  releaseChanges(turnId: string, itemId: string, expected?: HistoryPageState<HistoryFileChange>) {
+    const pages = this.children.get(turnId)?.changes
+    const page = pages?.get(itemId)
+    if (!page || (expected && page !== expected)) return
+    pages!.delete(itemId)
+    page.close()
+  }
+  private invalidateChildren(update: EngineUpdate, sequence: number) {
+    if (update.kind === 'itemChanged') {
+      const children = this.children.get(update.item.turnId)
+      const page = children?.changes.get(update.item.id)
+      if (!page) return
+      void page.refreshVisible(sequence)
+    } else if (update.kind === 'requestChanged') {
+      const children = this.children.get(update.history.turnId)
+      if (!children) return
+      let changed = false
+      if (children.questions.has(update.history.id)) {
+        this.releaseQuestions(update.history.turnId, update.history.id)
+        changed = true
+      }
+      for (const [key, page] of children.selections) {
+        const [requestId] = JSON.parse(key) as [string, string]
+        if (requestId !== update.history.id) continue
+        children.selections.delete(key)
+        page.close()
+        changed = true
+      }
+      if (changed) this.childChanged()
+    }
+  }
+
+  private closeChildren(children: TurnCollections) {
+    for (const page of children.items.values()) page.close()
+    children.requests?.close()
+    for (const page of children.questions.values()) page.close()
+    for (const page of children.selections.values()) page.close()
+    for (const page of children.changes.values()) page.close()
+  }
+
+  retainTurns(ids: Iterable<string>) {
+    const keep = new Set(ids)
+    this.turns.retain(keep)
+    for (const [id, children] of this.children) {
+      if (keep.has(id)) continue
+      this.children.delete(id)
+      this.closeChildren(children)
+    }
+  }
+
+  /** Each read reports its own failure; a history read never withholds current controls. */
+  async open(window: HistoryWindow = { kind: 'latest' }) {
+    const report = (error: unknown) => {
+      if (!this.closed) this.failed(error)
+    }
+    await Promise.allSettled([
+      ...(this.control.read()
+        ? []
+        : [this.control.refresh(() => this.reader.control(this.scope.sessionId)).catch(report)]),
+      this.turns.request(window).catch(report)
+    ])
+  }
+  refreshing() {
+    return this.stale
+  }
+  diagnostics() {
+    const collections = [...this.children.entries()].flatMap(([turnId, children]) => [
+      ...[...children.items].map(([kind, page]) => ({ kind: `items:${kind}`, parentId: turnId, page })),
+      ...(children.requests ? [{ kind: 'requests', parentId: turnId, page: children.requests }] : []),
+      ...[...children.questions].map(([parentId, page]) => ({ kind: 'questions', parentId, page })),
+      ...[...children.selections].map(([parentId, page]) => ({ kind: 'selections', parentId, page })),
+      ...[...children.changes].map(([parentId, page]) => ({ kind: 'changes', parentId, page }))
+    ])
+    const pages = collections.map(({ page }) => page)
+    return {
+      sessionId: this.scope.sessionId,
+      stale: this.stale,
+      turns: this.turns.entries().length,
+      turnWindows: this.turns.windows().length,
+      childPages: pages.length,
+      childEntries: pages.reduce((count, page) => count + page.entries().length, 0),
+      childWindows: pages.reduce((count, page) => count + page.windows().length, 0),
+      activeOutputs: [...this.children.values()].flatMap((children) =>
+        (children.items.get('all')?.entries() ?? [])
+          .filter((item) => item.work && !item.completed)
+          .map((item) => ({
+            id: item.id,
+            byteLength: item.work!.output.byteLength,
+            revision: item.work!.output.textRef.revision,
+            droppedBytes: item.work!.outputDroppedBytes
+          }))
+      ),
+      collections: collections.map(({ kind, parentId, page }) => {
+        const windows = page.windows()
+        const first = windows.toSorted(
+          (a, b) =>
+            (page.entry(a.ids[0] ?? '')?.position ?? Infinity) - (page.entry(b.ids[0] ?? '')?.position ?? Infinity)
+        )[0]
+        const last = windows.toSorted(
+          (a, b) => (page.entry(b.ids.at(-1) ?? '')?.position ?? -1) - (page.entry(a.ids.at(-1) ?? '')?.position ?? -1)
+        )[0]
+        return {
+          kind,
+          parentId,
+          visibleAnchorId: page.visibleAnchorId(),
+          entries: page.entries().length,
+          windows: windows.length,
+          firstId: page.entries()[0]?.id,
+          lastId: page.entries().at(-1)?.id,
+          hasOlder: !!first?.hasOlder,
+          hasNewer: !!last?.hasNewer
+        }
+      })
+    }
+  }
+  subscribeText(id: string, listener: () => void) {
+    const listeners = this.textListeners.get(id) ?? new Set<() => void>()
+    this.textListeners.set(id, listeners)
+    listeners.add(listener)
+    return () => {
+      listeners.delete(listener)
+      if (!listeners.size) this.textListeners.delete(id)
+    }
+  }
+
+  /** Caller validates connection continuity before delivering events to this view. */
+  event(sequence: number, update: EngineUpdate) {
+    if (this.closed) return
+    if (update.kind === 'sessionRemoved' && update.sessionId === this.scope.sessionId) {
+      this.close()
+      return
+    }
+    this.control.event(sequence, update)
+    if (this.stale) return
+    if ('sessionId' in update && update.sessionId === this.scope.sessionId) this.invalidateChildren(update, sequence)
+    // Retained append provenance and text must be ready before Item-page subscribers render it.
+    if (update.kind === 'contentAppended' && update.sessionId === this.scope.sessionId) {
+      try {
+        this.text.append(update, sequence)
+      } catch (error) {
+        this.suspend(error)
+        return
+      }
+    }
+    this.scope.event(sequence, update)
+    if (this.stale || !('sessionId' in update) || update.sessionId !== this.scope.sessionId) return
+    try {
+      if (update.kind !== 'contentAppended') {
+        const values =
+          update.kind === 'itemChanged'
+            ? itemText(update.item)
+            : update.kind === 'turnChanged'
+              ? turnText(update.turn)
+              : update.kind === 'requestChanged'
+                ? [
+                    update.history.title,
+                    update.history.subject,
+                    ...(update.history.selectedOptionLabel ? [update.history.selectedOptionLabel] : [])
+                  ]
+                : []
+        for (const value of values) this.text.refresh(value, sequence)
+      }
+    } catch (error) {
+      this.suspend(error)
+    }
+  }
+
+  /** Freeze the validated display at a history gap; the connection owns replacement around its anchor. */
+  suspend(reason: unknown) {
+    if (this.closed || this.stale) return
+    this.stale = true
+    this.scope.invalidate()
+    this.text.suspend()
+    this.changed()
+    this.failed(reason)
+  }
+  /** Global gaps also retire actionable controls until a new control read is coherent. */
+  disconnect() {
+    if (this.closed) return
+    this.control.close()
+    this.suspend(new Error('Connection requires resynchronization'))
+  }
+  close() {
+    if (this.closed) return
+    this.closed = true
+    this.scope.invalidate()
+    this.control.close()
+    for (const children of this.children.values()) this.closeChildren(children)
+    this.children.clear()
+    this.childrenListeners.clear()
+    this.turns.close()
+    this.ordinaryText.close()
+    this.text.reset(this.scope.epoch, this.scope.sessionId)
+    this.text.suspend()
+    this.textListeners.clear()
+  }
+}

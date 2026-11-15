@@ -4,8 +4,7 @@ export type WorkControlView = {
   canSteer: boolean
   paused?: boolean
   pausedReason?: string
-  activeLabel?: string
-  nextLabel: string
+  active: boolean
   steer?: { text: string; status: 'submitting' | 'applied' | 'rejected' | 'uncertain'; reason?: string }
   stopVisible: boolean
 }

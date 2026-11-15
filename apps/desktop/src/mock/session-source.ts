@@ -1,9 +1,17 @@
 import type { SessionSource } from '../app-source/session-source'
-import { SessionDetailState } from '../app/session-detail-state.ts'
+import { createMockHistoryReader } from './history-reader.ts'
 import type { MockWorld } from './mock-world'
 
 export function createMockSessionSource(world: MockWorld): SessionSource {
+  const reader = createMockHistoryReader(world)
   return {
+    historyReader: {
+      ...reader,
+      async turns(sessionId, window) {
+        if (window.kind === 'before') await world.history?.readOlder(sessionId)
+        return reader.turns(sessionId, window)
+      }
+    },
     conversation: world.conversation,
     workspaces: world.workspaces,
     workControl: world.workControl,
@@ -18,39 +26,12 @@ export function createMockSessionSource(world: MockWorld): SessionSource {
     submit: world.submit,
     submitWithAttachments: world.attachments ? world.submitWithAttachments : undefined,
     connect(observer) {
-      const state = new SessionDetailState()
       let selected: string | undefined
       let closed = false
       const stop = world.listen((events) => {
         if (closed) return
-        for (const event of events) {
-          const update = event.update
-          if (update.kind === 'sessionRemoved') {
-            if (selected === update.sessionId) {
-              selected = undefined
-              state.reset()
-              observer.detail(undefined)
-            }
-            observer.removed(update.sessionId)
-          }
-          if (update.kind === 'sessionChanged' && selected === update.session.id) {
-            const previous = state.read()?.session
-            const current = world.sessions.get(selected)
-            if (
-              previous &&
-              current &&
-              (previous.turns.length > current.turns.length ||
-                previous.items.length > current.items.length ||
-                previous.requests.length > current.requests.length)
-            ) {
-              const detail = world.detail(selected)
-              state.reset(detail)
-              observer.detail(detail)
-              continue
-            }
-          }
-          if (state.apply(event)) observer.detail(state.read())
-        }
+        for (const event of events) observer.event(event)
+        // Mock commits transitions before publishing their bounded events.
         if (
           events.some(({ update }) =>
             [
@@ -60,28 +41,28 @@ export function createMockSessionSource(world: MockWorld): SessionSource {
               'projectRemoved',
               'draftChanged',
               'storageChanged',
-              'runtimeRecoveryChanged'
+              'runtimeRecoveryChanged',
+              'providerCheckChanged'
             ].includes(update.kind)
           )
         )
           observer.snapshot(world.snapshot())
       })
+      const stopInvalidation = world.listenHistoryInvalidation((id) => {
+        if (!closed && selected === id) observer.resync()
+      })
       observer.snapshot(world.snapshot())
       return {
-        items: state,
         async select(id) {
           if (closed) return
           selected = id
           world.history?.select(id)
-          const detail = id ? world.detail(id) : undefined
-          state.reset(detail)
-          observer.detail(detail)
-          if (id && !detail) observer.removed(id)
         },
         close() {
           closed = true
           world.history?.select(undefined)
           stop()
+          stopInvalidation()
         }
       }
     }

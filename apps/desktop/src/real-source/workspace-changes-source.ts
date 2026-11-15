@@ -1,0 +1,110 @@
+import type { EngineEvent, Snapshot, WorkspaceChangesSnapshot } from '../generated/contracts'
+import type { WorkspaceChangesSource, WorkspaceChangesState } from '../app-source/workspace-changes-source'
+
+/** One selected-session cache, one running read and at most one trailing refresh. */
+export class RealWorkspaceChanges implements WorkspaceChangesSource {
+  private state: WorkspaceChangesState = { pending: false }
+  private listeners = new Set<() => void>()
+  private context?: Pick<Snapshot, 'epoch' | 'sessions'>
+  private generation = 0
+  private running = false
+  private queued = false
+  private closed = false
+
+  private readonly query: (sessionId: string) => Promise<WorkspaceChangesSnapshot>
+  constructor(query: (sessionId: string) => Promise<WorkspaceChangesSnapshot>) {
+    this.query = query
+  }
+
+  read = () => this.state
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+  private publish(value: WorkspaceChangesState) {
+    this.state = value
+    for (const listener of this.listeners) listener()
+  }
+  snapshot(value: Pick<Snapshot, 'epoch' | 'sessions'>) {
+    if (this.closed) return
+    const id = this.state.sessionId
+    const before = this.context?.sessions.find((session) => session.id === id)?.workspace
+    const epoch = this.context?.epoch
+    this.context = value
+    if (!id) return
+    const current = value.sessions.find((session) => session.id === id)
+    if (!current) this.open()
+    else if (epoch !== value.epoch || before !== current.workspace) {
+      this.generation++
+      this.refresh()
+    }
+  }
+  event(value: EngineEvent) {
+    const update = value.update
+    if (
+      update.kind === 'turnChanged' &&
+      update.turn.sessionId === this.state.sessionId &&
+      ['completed', 'failed', 'interrupted'].includes(update.turn.status)
+    )
+      this.refresh()
+  }
+  resync() {
+    this.generation++
+    this.context = undefined
+    this.queued = false
+    if (this.state.sessionId) this.publish({ sessionId: this.state.sessionId, pending: true })
+  }
+  open = (sessionId?: string) => {
+    if (this.closed || sessionId === this.state.sessionId) return
+    this.generation++
+    this.queued = false
+    this.publish({ sessionId, pending: !!sessionId })
+    if (sessionId) this.refresh()
+  }
+  refresh = () => {
+    if (this.closed || !this.state.sessionId) return
+    this.queued = true
+    this.publish({ sessionId: this.state.sessionId, pending: true })
+    this.pump()
+  }
+  private pump() {
+    const id = this.state.sessionId
+    const context = this.context
+    if (this.closed || this.running || !this.queued || !id || !context) return
+    this.queued = false
+    const workspace = context.sessions.find((session) => session.id === id)?.workspace
+    if (workspace === undefined) {
+      this.open()
+      return
+    }
+    const token = this.generation
+    const active = () => !this.closed && this.generation === token && this.state.sessionId === id
+    this.running = true
+    void Promise.resolve()
+      .then(() => this.query(id))
+      .then((snapshot) => {
+        if (!active() || this.queued) return
+        if (snapshot.sessionId !== id || snapshot.epoch !== context.epoch || snapshot.workspace !== workspace)
+          throw new Error('Workspace changed while reading. Refresh to try again.')
+        this.publish({ sessionId: id, pending: false, snapshot })
+      })
+      .catch((error) => {
+        if (active() && !this.queued)
+          this.publish({ sessionId: id, pending: false, error: error instanceof Error ? error.message : String(error) })
+      })
+      .finally(() => {
+        this.running = false
+        this.pump()
+      })
+  }
+  close() {
+    this.closed = true
+    this.generation++
+    this.queued = false
+    this.context = undefined
+    this.state = { pending: false }
+    this.listeners.clear()
+  }
+}

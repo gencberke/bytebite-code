@@ -6,6 +6,18 @@ import { MockClock } from '../../apps/desktop/src/mock/mock-clock.ts'
 import { MockWorld } from '../../apps/desktop/src/mock/mock-world.ts'
 import { createMockSessionSource } from '../../apps/desktop/src/mock/session-source.ts'
 
+const readItems = async (controller, turnId) => {
+  const id = controller.read().selected
+  const page = await controller.source.historyReader.items(id, turnId, 'all', { kind: 'first' })
+  assert.equal(page.hasNewer, false)
+  return page.entries
+}
+const readRequests = async (controller, turnId) => {
+  const page = await controller.source.historyReader.requests(controller.read().selected, turnId, { kind: 'first' })
+  assert.equal(page.hasNewer, false)
+  return page.entries
+}
+
 const platform = {
   chooseWorkspace: async () => {
     throw new Error('Unexpected platform operation')
@@ -26,7 +38,7 @@ test('question drafts survive navigation; required answers precede finalizing an
     await setImmediate()
     const active = controller.read().selected
     world.clock.advance(1800)
-    const approval = controller.read().detail.session.requests[0]
+    const approval = controller.read().control.pendingRequests[0]
     await controller.answer(approval.id, approval.options[0].id)
     world.clock.advance(1000)
     const question = controller.read().conversation.questions[0]
@@ -49,14 +61,14 @@ test('question drafts survive navigation; required answers precede finalizing an
     world.clock.advance(500)
     const turnId = question.turnId
     assert.equal(controller.read().conversation.progress[turnId].phase, 'finalizing')
-    assert.equal(controller.read().detail.session.turns[0].status, 'working')
+    assert.equal(controller.read().control.latestTurn.status, 'working')
     world.clock.advance(1200)
-    assert.equal(controller.read().detail.session.turns[0].status, 'completed')
+    assert.equal(controller.read().control.latestTurn.status, 'completed')
     assert.equal(controller.read().snapshot.sessions.find((s) => s.id === active).pendingRequests, 0)
     assert.equal(controller.read().conversation.questions[0].status, 'resolved')
     assert.ok(controller.read().conversation.progress[turnId].tasks.every((task) => task.status === 'done'))
     assert.equal(
-      controller.read().detail.session.items.find((item) => item.work?.title === 'ls /nope').work.status,
+      (await readItems(controller, turnId)).find((item) => item.work?.title.preview === 'ls /nope').work.status,
       'failed'
     )
   } finally {
@@ -82,7 +94,7 @@ test('Stop during question submission cancels the Request and fences late finali
     await controller.answerQuestion(question)
     await controller.stop()
     world.clock.advance(10000)
-    assert.equal(controller.read().detail.session.turns[0].status, 'interrupted')
+    assert.equal(controller.read().control.latestTurn.status, 'interrupted')
     assert.equal(controller.read().conversation.questions[0].status, 'cancelled')
     assert.equal(controller.read().conversation.progress[question.turnId].usage, null)
   } finally {
@@ -104,7 +116,7 @@ test('accepted Stop immediately closes questions and rejects a later answer', as
     ]
     controller.setQuestionDraft(request.id, { step: 1, answers })
     await controller.stop()
-    assert.equal(controller.read().detail.session.turns[0].status, 'stopping')
+    assert.equal(controller.read().control.latestTurn.status, 'stopping')
     assert.equal(controller.read().conversation.questions[0].status, 'cancelled')
     assert.equal(controller.read().snapshot.sessions.find((s) => s.id === id).pendingRequests, 0)
     assert.equal(controller.read().questionDrafts[request.id], undefined)
@@ -157,11 +169,11 @@ test('answer and background settlement update the same Request, sidebar and hist
     const active = controller.read().selected
     assert.notEqual(active, saved)
     world.clock.advance(1800)
-    const request = controller.read().detail.session.requests[0]
+    const request = controller.read().control.pendingRequests[0]
     assert.equal(request.status, 'pending')
     assert.equal(controller.read().snapshot.sessions.find((s) => s.id === active).pendingRequests, 1)
     await controller.answer(request.id, request.options[0].id)
-    assert.equal(controller.read().detail.session.requests[0].responseSubmitted, true)
+    assert.equal(controller.read().control.pendingRequests[0].responseSubmitted, true)
     await controller.select(saved)
     controller.setDraft('Keep this independent draft')
     world.clock.advance(2000)
@@ -171,9 +183,11 @@ test('answer and background settlement update the same Request, sidebar and hist
     assert.equal(summary.pendingRequests, 0)
     assert.equal(summary.unread, true)
     await controller.select(active)
-    assert.equal(controller.read().detail.session.requests[0].status, 'resolved')
-    assert.equal(controller.read().detail.session.requests[0].selectedOption, request.options[0].id)
-    assert.match(controller.read().detail.session.items.at(-1).text, /README/)
+    const history = (await readRequests(controller, request.turnId))[0]
+    assert.equal(history.status, 'resolved')
+    assert.equal(history.hasSelectedOption, true)
+    assert.equal(history.selectedOptionLabel.preview, request.options[0].label)
+    assert.match((await readItems(controller, request.turnId)).at(-1).text.preview, /README/)
     assert.equal(controller.read().drafts[saved], 'Keep this independent draft')
   } finally {
     controller.close()
@@ -250,16 +264,19 @@ test('Stop during answer delivery cancels the Request and rejects late work', as
     await controller.send()
     await setImmediate()
     world.clock.advance(1800)
-    const request = controller.read().detail.session.requests[0]
+    const request = controller.read().control.pendingRequests[0]
     await controller.answer(request.id, request.options[0].id)
     await controller.stop()
-    assert.equal(controller.read().detail.session.turns[0].status, 'stopping')
+    assert.equal(controller.read().control.latestTurn.status, 'stopping')
     world.clock.advance(10000)
-    const session = controller.read().detail.session
-    assert.equal(session.turns[0].status, 'interrupted')
-    assert.equal(session.requests[0].status, 'cancelled')
-    assert.equal(controller.read().snapshot.sessions.find((s) => s.id === session.id).pendingRequests, 0)
-    assert.equal(session.items.filter((item) => item.kind === 'assistantMessage').length, 1)
+    const control = controller.read().control
+    assert.equal(control.latestTurn.status, 'interrupted')
+    assert.equal((await readRequests(controller, request.turnId))[0].status, 'cancelled')
+    assert.equal(controller.read().snapshot.sessions.find((s) => s.id === control.sessionId).pendingRequests, 0)
+    assert.equal(
+      (await readItems(controller, request.turnId)).filter((item) => item.kind === 'assistantMessage').length,
+      1
+    )
   } finally {
     controller.close()
     world.close()
@@ -277,18 +294,20 @@ test('adoption updates the selected workspace and sidebar together without repla
     const id = controller.read().selected
     await controller.stop()
     world.clock.advance(500)
-    const before = controller.read().detail.session
+    const before = controller.read().control.summary
+    const beforeTurns = await controller.source.historyReader.turns(id, { kind: 'latest' })
+    const beforeItems = await readItems(controller, controller.read().control.latestTurn.id)
     await world.workspaces.preview(id, { projectId: 'ledger' })
     world.workspaces.resolve('README.md', 'keep-destination')
     await world.workspaces.confirm()
     world.clock.advance(800)
-    const after = controller.read().detail.session
+    const after = controller.read().control.summary
     assert.equal(after.workspace, '/mock/ledger-api')
     assert.equal(after.projectId, 'ledger')
     assert.equal(after.id, before.id)
     assert.equal(after.providerConversationReference, before.providerConversationReference)
-    assert.deepEqual(after.turns, before.turns)
-    assert.deepEqual(after.items, before.items)
+    assert.deepEqual((await controller.source.historyReader.turns(id, { kind: 'latest' })).entries, beforeTurns.entries)
+    assert.deepEqual(await readItems(controller, controller.read().control.latestTurn.id), beforeItems)
     const summary = controller.read().snapshot.sessions.find((s) => s.id === id)
     assert.equal(summary.workspace, after.workspace)
     assert.equal(summary.continuationUnavailableReason, null)

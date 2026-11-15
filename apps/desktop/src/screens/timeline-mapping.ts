@@ -65,7 +65,8 @@ export function providerFileChange(change: FileChange): FileChangeView {
     change: change.change === 'add' ? 'added' : change.change === 'delete' ? 'deleted' : 'modified',
     additions: hunks.flat().filter((line) => line.kind === 'added').length,
     deletions: hunks.flat().filter((line) => line.kind === 'removed').length,
-    hunks
+    hunks,
+    diffUnavailable: change.change === 'update' && lines.length > 0 && hunks.length === 0
   }
 }
 

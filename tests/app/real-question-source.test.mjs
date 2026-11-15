@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createRealConversationSource } from '../../apps/desktop/src/real-source/conversation-source.ts'
+import { SessionControlState } from '../../apps/desktop/src/app/session-control-state.ts'
+import { HistoryReadPool } from '../../apps/desktop/src/app/history-cache-budget.ts'
 
 const questions = [
   {
@@ -33,10 +35,18 @@ const request = (patch = {}) => ({
   question: { questions, answers: null },
   ...patch
 })
-const detail = (sequence, requests) => ({ sequence, session: { id: 'session-1', requests } })
-const changed = (sequence, value) => ({
+const control = (sequence, pendingRequests = [request()], sessionId = 'session-1') => ({
+  epoch: 'epoch-1',
   sequence,
-  update: { kind: 'requestChanged', sessionId: 'session-1', request: value }
+  sessionId,
+  summary: { id: sessionId },
+  latestTurn: { id: 'turn-1', sessionId, position: 0 },
+  runtimePresent: true,
+  pendingRequests
+})
+const changed = (sequence, current, sessionId = 'session-1') => ({
+  sequence,
+  update: { kind: 'requestChanged', sessionId, request: current, history: { id: 'request-1' } }
 })
 const receipt = (command, accepted = true) => ({
   commandId: command.commandId,
@@ -46,82 +56,196 @@ const receipt = (command, accepted = true) => ({
   accepted,
   error: accepted ? null : 'Answer rejected'
 })
+const deferred = () => {
+  let resolve, reject
+  const promise = new Promise((yes, no) => {
+    resolve = yes
+    reject = no
+  })
+  return { promise, resolve, reject }
+}
 
-test('engine data alone determines question lifecycle, answers and uncertainty', async () => {
-  const commands = []
-  let resolve
-  const source = createRealConversationSource((command) => {
-    commands.push(command)
-    return new Promise((complete) => (resolve = complete))
+test('selected control preserves complete pending payload, partial and canonical empty answers', async () => {
+  const source = createRealConversationSource(async () => {
+    throw new Error('Unexpected command')
   })
-  source.detail(detail(5, [request(), request({ id: 'approval', question: null })]))
-  const initial = source.read().questions[0]
-  assert.deepEqual(initial, {
-    id: 'request-1',
-    sessionId: 'session-1',
-    turnId: 'turn-1',
-    questions,
-    answers: [],
-    status: 'pending',
-    submitting: false,
-    uncertain: false,
-    canCancel: false
-  })
+  source.control(control(5, [request(), request({ id: 'approval', question: null })]))
+  assert.deepEqual(source.read().questions, [
+    {
+      id: 'request-1',
+      sessionId: 'session-1',
+      turnId: 'turn-1',
+      questions,
+      answers: [],
+      status: 'pending',
+      submitting: false,
+      uncertain: false,
+      canCancel: false
+    }
+  ])
   assert.deepEqual(source.read().progress, {})
-  const first = source.answer(initial.id, answers, 'command-1')
-  const duplicate = source.answer(initial.id, answers, 'command-1')
-  assert.equal((await source.answer(initial.id, answers, 'competing')).accepted, false)
-  assert.equal(commands.length, 1)
-  assert.deepEqual(commands[0], {
-    kind: 'answerQuestion',
-    commandId: 'command-1',
-    sessionId: 'session-1',
-    requestId: 'request-1',
-    answers
-  })
-  resolve(receipt(commands[0]))
-  assert.deepEqual(await duplicate, await first)
-  assert.deepEqual(source.read().questions[0], initial, 'admission must not claim delivery or resolution')
-  source.event(changed(6, request({ question: { questions, answers } })))
+  source.control(control(6, [request({ question: { questions, answers } })]))
   assert.equal(source.read().questions[0].submitting, true)
   assert.deepEqual(source.read().questions[0].answers, answers)
-  source.event(changed(7, request({ responseSubmitted: true, question: { questions, answers } })))
-  assert.equal(source.read().questions[0].status, 'pending')
+  source.control(control(7, [request({ question: { questions, answers: [] } })]))
   assert.equal(source.read().questions[0].submitting, true)
-  source.event(changed(8, request({ status: 'expired', uncertain: true, question: { questions, answers } })))
-  assert.equal(source.read().questions[0].status, 'expired')
-  assert.equal(source.read().questions[0].submitting, false)
+  assert.deepEqual(source.read().questions[0].answers, [])
+  source.control(control(8, [request({ responseSubmitted: true })]))
+  assert.equal(source.read().questions[0].submitting, true)
+  source.control(control(9, [request({ uncertain: true })]))
   assert.equal(source.read().questions[0].uncertain, true)
+  assert.equal((await source.answer('request-1', answers, 'uncertain')).accepted, false)
+  source.control(control(10, [request({ status: 'expired', uncertain: true })]))
+  assert.deepEqual(source.read().questions, [])
+  assert.equal((await source.answer('request-1', answers, 'terminal')).accepted, false)
+  source.close()
+})
+
+test('answer coalescing clones payload, preserves unknown delivery and only refusal allows retry', async () => {
+  const calls = [],
+    result = deferred()
+  const source = createRealConversationSource((command) => {
+    calls.push(command)
+    return result.promise
+  })
+  source.control(control(5))
+  const input = structuredClone(answers)
+  const one = source.answer('request-1', input, 'first')
+  assert.equal(source.answer('request-1', input, 'first'), one)
+  assert.equal((await source.answer('request-1', input, 'competing')).accepted, false)
+  input[0].optionIds.push('mutated')
+  await Promise.resolve()
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].answers, answers)
+  result.reject(new Error('lost receipt'))
+  await assert.rejects(one, /lost receipt/)
+  assert.equal(source.answer('request-1', answers, 'first'), one)
+  assert.equal((await source.answer('request-1', answers, 'other')).accepted, false)
+  source.event(changed(6, null))
+  source.control(control(7))
+  const retry = source.answer('request-1', answers, 'retry')
+  await assert.rejects(retry, /lost receipt/)
+  source.close()
+
+  let count = 0
+  const refused = createRealConversationSource(async (command) => {
+    count++
+    return receipt(command, false)
+  })
+  refused.control(control(5))
+  assert.equal((await refused.answer('request-1', answers, 'refused')).accepted, false)
+  assert.equal((await refused.answer('request-1', answers, 'retry')).accepted, false)
+  assert.equal(count, 2)
+  refused.close()
+})
+
+test('selection and reconnect clear visible actions but keep outstanding submission fences', async () => {
+  const pending = deferred(),
+    calls = []
+  const source = createRealConversationSource((command) => {
+    calls.push(command)
+    return pending.promise
+  })
+  source.control(control(20))
+  const answer = source.answer('request-1', answers, 'one')
+  source.control(undefined)
+  assert.deepEqual(source.read().questions, [])
+  source.control(control(21, [], 'session-2'))
+  source.control(control(22))
+  assert.equal((await source.answer('request-1', answers, 'other')).accepted, false)
+  source.resync()
+  assert.deepEqual(source.read().questions, [])
+  source.control(control(23, [request({ question: { questions, answers } })]))
+  assert.equal(source.read().questions[0].submitting, true)
+  source.control(control(24))
+  source.event(changed(19, null))
+  assert.equal((await source.answer('request-1', answers, 'other')).accepted, false)
+  source.control(undefined)
+  source.event(changed(25, null))
+  source.control(control(26))
+  const replacement = source.answer('request-1', answers, 'other')
+  await Promise.resolve()
+  assert.equal(calls.length, 2)
+  pending.resolve(receipt(calls[0]))
+  await answer
+  await replacement
+  source.close()
+})
+
+test('session removal releases fences even when unselected', async () => {
+  const source = createRealConversationSource(async (command) => receipt(command))
+  source.control(control(3))
+  await source.answer('request-1', answers, 'first')
+  source.control(undefined)
+  source.event({ sequence: 4, update: { kind: 'sessionRemoved', sessionId: 'session-1' } })
+  source.control(control(5))
+  assert.equal((await source.answer('request-1', answers, 'next')).accepted, true)
+  source.close()
+})
+
+test('control-state merges delayed reads with newer pending and terminal events', async () => {
+  const source = createRealConversationSource(async () => {
+    throw new Error('Unexpected command')
+  })
+  let selected
+  selected = new SessionControlState(
+    'epoch-1',
+    'session-1',
+    new HistoryReadPool(),
+    () => source.control(selected.read()),
+    () => {}
+  )
+  await selected.refresh(async () => control(10))
+  const delayed = deferred()
+  const refresh = selected.refresh(() => delayed.promise)
+  await Promise.resolve()
+  selected.event(12, changed(12, request({ question: { questions, answers } })).update)
+  delayed.resolve(control(11))
+  await refresh
   assert.deepEqual(source.read().questions[0].answers, answers)
+  assert.equal(source.read().questions[0].submitting, true)
+  const terminal = deferred()
+  const refreshTerminal = selected.refresh(() => terminal.promise)
+  await Promise.resolve()
+  selected.event(14, changed(14, null).update)
+  terminal.resolve(control(13))
+  await refreshTerminal
+  assert.deepEqual(source.read().questions, [])
+  source.resync()
+  assert.deepEqual(source.read().questions, [])
+  selected.close()
   source.close()
 })
 
-test('sequence-stamped detail reads cannot overwrite newer updates or resurrect removed Sessions', () => {
-  const source = createRealConversationSource(async () => {
-    throw new Error('Unexpected command')
+test('gap reconciliation clears only older fences when control or snapshot proves closure', async () => {
+  let count = 0
+  const source = createRealConversationSource(async (command) => {
+    count++
+    return receipt(command)
   })
-  source.detail(detail(10, [request()]))
-  source.event(changed(12, request({ status: 'resolved', question: { questions, answers } })))
-  source.detail(detail(11, [request()]))
-  assert.equal(source.read().questions[0].status, 'resolved')
-  source.event(changed(11, request()))
-  assert.equal(source.read().questions[0].status, 'resolved')
-  source.event(changed(13, request({ question: null })))
-  source.detail(detail(12, [request()]))
-  assert.deepEqual(source.read().questions, [])
-  source.updateSnapshot({ sequence: 14, sessions: [] })
-  assert.deepEqual(source.read().questions, [])
-  source.close()
-})
-
-test('a snapshot older than a Request event cannot remove that Session from the projection', () => {
-  const source = createRealConversationSource(async () => {
-    throw new Error('Unexpected command')
-  })
-  source.event(changed(32, request()))
-  source.updateSnapshot({ sequence: 31, sessions: [] })
-  assert.equal(source.read().questions[0].id, 'request-1')
-  source.updateSnapshot({ sequence: 33, sessions: [] })
-  assert.deepEqual(source.read().questions, [])
+  source.control(control(20))
+  await source.answer('request-1', answers, 'first')
+  source.resync()
+  source.snapshot({ sequence: 19, sessions: [] })
+  source.control(control(21))
+  assert.equal((await source.answer('request-1', answers, 'competing')).accepted, false)
+  source.snapshot({ sequence: 22, sessions: [{ id: 'session-1', pendingQuestions: 1 }] })
+  assert.equal((await source.answer('request-1', answers, 'competing')).accepted, false)
+  source.snapshot({ sequence: 23, sessions: [{ id: 'session-1', pendingQuestions: 0 }] })
+  await source.answer('request-1', answers, 'second')
+  assert.equal(count, 2)
+  // A control older than the second submission cannot erase its fence.
+  source.control(control(20, []))
+  source.control(control(24))
+  assert.equal((await source.answer('request-1', answers, 'competing')).accepted, false)
+  source.control(control(25, []))
+  source.control(control(26))
+  await source.answer('request-1', answers, 'third')
+  assert.equal(count, 3)
+  source.control(undefined)
+  source.snapshot({ sequence: 27, sessions: [] })
+  source.control(control(28))
+  await source.answer('request-1', answers, 'fourth')
+  assert.equal(count, 4)
   source.close()
 })

@@ -37,7 +37,7 @@ export function workOptionsLabel(options: WorkControlOptions, modelLabel: (id: s
 }
 export function workControlView(
   control: SessionWorkControl,
-  turn: Turn | undefined,
+  turn: Pick<Turn, 'status'> | undefined,
   modelLabel: (id: string) => string,
   draft: string
 ): WorkControlView {
@@ -51,12 +51,7 @@ export function workControlView(
     canSteer: control.canSteer,
     paused: control.paused,
     pausedReason: control.pausedReason,
-    activeLabel: active
-      ? [modelLabel(turn.modelSelection.model), turn.modelSelection.effort, turn.runtimeMode]
-          .filter(Boolean)
-          .join(' · ')
-      : undefined,
-    nextLabel: workOptionsLabel(control.next, modelLabel),
+    active,
     steer: control.steer,
     stopVisible: turn?.status === 'working' && !!draft.trim()
   }

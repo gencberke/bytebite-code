@@ -3,6 +3,7 @@ import type {
   Command,
   CommandReceipt,
   EngineEvent,
+  EngineUpdate,
   EntityUpdate,
   Item,
   ModelInfo,
@@ -17,6 +18,8 @@ import type {
 import { answer, interimReply, prompt, reasoning } from '../components/session-timeline/timeline-samples.ts'
 import { describedCommandApproval } from '../components/session-requests/request-samples.ts'
 import { MockClock } from './mock-clock.ts'
+import { createMockHistoryReader } from './history-reader.ts'
+import type { QuestionRequest as MockQuestion } from '../app-source/conversation-source'
 import { MockConversation } from './mock-conversation.ts'
 import { MockWorkspaces } from './mock-workspaces.ts'
 import { MockWorkControl } from './mock-work-control.ts'
@@ -54,7 +57,11 @@ export class MockWorld {
   readonly revert?: MockRevert
   recoveryProfile: 'ready' | 'storage-failure' | 'runtime-loss' | 'read-only' | 'provider-unavailable' = 'ready'
   private listeners = new Set<(events: EngineEvent[]) => void>()
+  private historyInvalidationListeners = new Set<(sessionId: string) => void>()
+  private readonly projection = createMockHistoryReader(this).project
+  private readonly publishedQuestions = new WeakSet<MockQuestion>()
   private sequence = 0
+  private epochRevision = 0
   private setupGeneration = 0
   private setupPending = false
   private setupProviderIdentity?: string
@@ -255,6 +262,10 @@ export class MockWorld {
       this.listeners.delete(listener)
     }
   }
+  listenHistoryInvalidation(listener: (sessionId: string) => void) {
+    this.historyInvalidationListeners.add(listener)
+    return () => this.historyInvalidationListeners.delete(listener)
+  }
   private providerIdentity() {
     const state = this.providers?.read()
     const instance = state?.instances.find((entry) => entry.id === state.selectedId)
@@ -359,13 +370,21 @@ export class MockWorld {
   }
   summary(session: Session): SessionSummary {
     const turn = session.turns.at(-1)
+    const { turns: _turns, items: _items, requests: _requests, ...summary } = session
+    const pendingQuestions = (this.conversation?.read().questions ?? []).filter(
+      (question) =>
+        question.sessionId === session.id &&
+        question.status === 'pending' &&
+        session.turns.some((entry) => entry.id === question.turnId)
+    ).length
     return {
-      ...session,
+      ...summary,
       latestTurnStatus: turn?.status ?? 'completed',
       latestModelSelection: turn?.modelSelection ?? this.workControl?.options(session.id)?.selection ?? selection,
-      pendingRequests:
-        session.requests.filter((request) => request.status === 'pending').length +
-        (this.conversation?.pending(session.id) ?? 0),
+      pendingRequests: session.requests.filter((request) => request.status === 'pending').length + pendingQuestions,
+      pendingQuestions:
+        session.requests.filter((request) => request.status === 'pending' && request.question !== null).length +
+        pendingQuestions,
       continuationUnavailableReason:
         (this.recoveryProfile === 'read-only'
           ? 'This saved Session has no provider conversation reference. Start a new Session to work.'
@@ -406,6 +425,7 @@ export class MockWorld {
   }
   snapshot(): Snapshot {
     return {
+      epoch: `mock-${this.runId}-${this.epochRevision}`,
       providerChecks: [],
       sequence: this.sequence,
       projects: [...this.projects.values()],
@@ -461,14 +481,77 @@ export class MockWorld {
           )
       }
     }
-    const events = updates.map((update) => ({
-      sequence: ++this.sequence,
-      update:
-        update.kind === 'sessionChanged'
-          ? { kind: 'sessionChanged' as const, session: this.summary(this.sessions.get(update.session.id)!) }
-          : update
-    }))
-    for (const listener of this.listeners) listener(events)
+    // Every projection is made after the full mutation, so its sequence describes
+    // the same state as a simultaneous bounded read.
+    const projected: EngineUpdate[] = []
+    const turns = new Map<string, { sessionId: string; turnId: string }>()
+    const markTurn = (sessionId: string, turnId: string) => turns.set(`${sessionId}\0${turnId}`, { sessionId, turnId })
+    for (const update of updates) {
+      switch (update.kind) {
+        case 'sessionChanged': {
+          const session = this.sessions.get(update.session.id)
+          if (session) projected.push({ kind: 'sessionChanged', session: this.summary(session) })
+          break
+        }
+        case 'turnChanged':
+          if (this.sessions.get(update.sessionId)?.turns.some((turn) => turn.id === update.turn.id))
+            markTurn(update.sessionId, update.turn.id)
+          break
+        case 'itemChanged':
+        case 'contentAppended': {
+          const itemId = update.kind === 'itemChanged' ? update.item.id : update.itemId
+          const item = this.sessions.get(update.sessionId)?.items.find((row) => row.id === itemId)
+          if (item) {
+            projected.push({
+              kind: 'itemChanged',
+              sessionId: update.sessionId,
+              item: this.projection.item(update.sessionId, itemId)
+            })
+            if (update.kind === 'itemChanged') markTurn(update.sessionId, item.turnId)
+          }
+          break
+        }
+        case 'requestChanged':
+          if (this.sessions.get(update.sessionId)?.requests.some((row) => row.id === update.request.id)) {
+            projected.push({
+              kind: 'requestChanged',
+              sessionId: update.sessionId,
+              ...this.projection.request(update.sessionId, update.request.id)
+            })
+            markTurn(update.sessionId, update.request.turnId)
+          }
+          break
+        default:
+          projected.push(update)
+      }
+    }
+    const currentQuestions = this.conversation?.read().questions ?? []
+    for (const question of currentQuestions) {
+      const session = this.sessions.get(question.sessionId)
+      if (!session?.turns.some((turn) => turn.id === question.turnId)) continue
+      if (this.publishedQuestions.has(question)) continue
+      this.publishedQuestions.add(question)
+      projected.push({
+        kind: 'requestChanged',
+        sessionId: question.sessionId,
+        ...this.projection.request(question.sessionId, question.id)
+      })
+      markTurn(question.sessionId, question.turnId)
+    }
+    for (const { sessionId, turnId } of turns.values()) {
+      const session = this.sessions.get(sessionId)
+      if (!session?.turns.some((turn) => turn.id === turnId)) continue
+      projected.push({ kind: 'turnChanged', sessionId, turn: this.projection.turn(sessionId, turnId) })
+      const latest = session.turns.at(-1)
+      if (latest?.id === turnId)
+        projected.push({
+          kind: 'sessionControlChanged',
+          sessionId,
+          runtimePresent: latest.status === 'working' || latest.status === 'stopping'
+        })
+    }
+    const events: EngineEvent[] = projected.map((update) => ({ sequence: ++this.sequence, update }))
+    if (events.length) for (const listener of this.listeners) listener(events)
   }
   private changed(session: Session): EntityUpdate {
     return { kind: 'sessionChanged', session: this.summary(session) }
@@ -486,6 +569,7 @@ export class MockWorld {
     this.history?.pruneTurns(sessionId, removed)
     this.workControl?.pruneTurns(sessionId)
     this.attachments?.pruneTurns(sessionId, removed)
+    for (const listener of this.historyInvalidationListeners) listener(sessionId)
     this.conversation?.pruneTurns(sessionId, removed)
     this.publish([this.changed(session)])
   }
@@ -1129,6 +1213,7 @@ export class MockWorld {
     this.closedWindowStopsWork = false
   }
   simulateRestart() {
+    this.epochRevision++
     this.revert?.cancel()
     this.closedWindowStopsWork = false
     this.settings?.restart()
@@ -1138,6 +1223,9 @@ export class MockWorld {
     for (const session of this.sessions.values()) {
       // Every Session is reconstructed from completed durable Items, including previously stopped work.
       session.items = session.items.filter((item) => item.completed)
+      const expiredRequests = session.requests
+        .filter((request) => request.status === 'pending')
+        .map((request) => request.id)
       session.requests = session.requests.map((request) =>
         request.status === 'pending'
           ? {
@@ -1149,6 +1237,16 @@ export class MockWorld {
           : request
       )
       for (const turn of session.turns) this.conversation?.expire(turn.id)
+      this.publish([
+        ...session.requests
+          .filter((request) => expiredRequests.includes(request.id))
+          .map((request): EntityUpdate => ({
+            kind: 'requestChanged',
+            sessionId: session.id,
+            request
+          })),
+        this.changed(session)
+      ])
       const turn = session.turns.at(-1)
       if (!turn || (turn.status !== 'working' && turn.status !== 'stopping')) continue
       const eligible = turn.status === 'working'
@@ -1176,5 +1274,6 @@ export class MockWorld {
     this.providers?.close()
     this.clock.close()
     this.listeners.clear()
+    this.historyInvalidationListeners.clear()
   }
 }

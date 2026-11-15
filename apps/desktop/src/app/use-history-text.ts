@@ -1,0 +1,106 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { HistoryTextValue } from '../generated/contracts'
+import type { SessionHistoryState } from './session-history-state'
+import { selectOrdinaryText } from './history-text-residency'
+import type { AcceptedTextLineage, OrdinaryTextLease, OrdinaryTextObservation } from './history-text-residency'
+
+/** Ordinary messages render only complete values; nested large-body UX remains separate. */
+export function useHistoryText(
+  view: SessionHistoryState,
+  value: HistoryTextValue,
+  sequence: number,
+  enabled = true,
+  completed = false
+) {
+  const key = value.textRef.id
+  const inline = enabled && value.complete
+  const [current, setCurrent] = useState<OrdinaryTextObservation>()
+  const [attempt, setAttempt] = useState(0)
+  const leaseRef = useRef<{ view: SessionHistoryState; key: string; lease: OrdinaryTextLease } | undefined>(undefined)
+  const accepted = useRef<AcceptedTextLineage | undefined>(undefined)
+  const retry = useCallback(() => {
+    if (leaseRef.current?.view === view && leaseRef.current.key === key) leaseRef.current.lease.retry()
+    else setAttempt((value) => value + 1)
+  }, [view, key])
+  useEffect(() => {
+    // Complete previews already belong to the bounded descriptor page. Keeping
+    // another descriptor/lease for every short path/label duplicates residency.
+    if (!enabled || value.complete) return
+    let lease: OrdinaryTextLease
+    try {
+      lease = view.ordinaryText.acquire(value, sequence, completed)
+    } catch (error) {
+      setCurrent({
+        view,
+        key,
+        snapshot: {
+          pending: false,
+          error:
+            error instanceof Error
+              ? error.message
+              : typeof error === 'object' && error !== null && 'message' in error
+                ? String(error.message)
+                : String(error),
+          revision: value.textRef.revision
+        }
+      })
+      return
+    }
+    leaseRef.current = { view, key, lease }
+    const update = () => setCurrent({ view, key, snapshot: lease.read() })
+    const unsubscribe = lease.subscribe(update)
+    update()
+    return () => {
+      unsubscribe()
+      if (leaseRef.current?.lease === lease) leaseRef.current = undefined
+      lease.close()
+      setCurrent(undefined)
+    }
+  }, [view, key, enabled, value.complete, attempt])
+  const matching = current?.view === view && current.key === key
+  const seeded = enabled && !inline && !matching ? view.ordinaryText.readReady(value) : undefined
+  const observation = seeded ? { view, key, snapshot: seeded } : current
+  const observed = observation?.view === view && observation.key === key ? observation.snapshot : undefined
+  useLayoutEffect(() => {
+    if (
+      enabled &&
+      !inline &&
+      observed?.text !== undefined &&
+      observed.revision === value.textRef.revision &&
+      observed.lineage !== undefined
+    )
+      accepted.current = {
+        view,
+        key,
+        lineage: observed.lineage,
+        revision: observed.revision,
+        sequence: observed.sequence ?? sequence
+      }
+  }, [
+    view,
+    enabled,
+    inline,
+    key,
+    observed?.lineage,
+    observed?.revision,
+    observed?.text,
+    observed?.sequence,
+    value.textRef.revision,
+    sequence
+  ])
+  useLayoutEffect(() => {
+    if (enabled && !inline && leaseRef.current?.view === view && leaseRef.current.key === key)
+      leaseRef.current.lease.reconcile(value, sequence)
+  }, [view, key, enabled, inline, value.textRef.revision, sequence, observed?.revision])
+  useLayoutEffect(() => {
+    if (completed && !inline && leaseRef.current?.view === view && leaseRef.current.key === key)
+      leaseRef.current.lease.markCompleted()
+  }, [view, key, completed, inline])
+  const snapshot = inline
+    ? { text: value.preview, pending: false }
+    : selectOrdinaryText(view, value, observation, accepted.current, enabled, sequence)
+  return useMemo(
+    () => ({ text: snapshot.text, pending: snapshot.pending, error: snapshot.error, retry }),
+    [snapshot.text, snapshot.pending, snapshot.error, retry]
+  )
+}

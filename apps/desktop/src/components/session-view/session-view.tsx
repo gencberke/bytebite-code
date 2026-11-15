@@ -1,120 +1,280 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { motionReduced } from '@/lib/motion-preference'
+import { HistoryContent } from '@/components/session-timeline/history-content'
 import { JumpToLatest } from './jump-to-latest'
 import { HistoryEdge, type HistoryEdgeView } from './history-edge'
+import { HistoryLayout, historyEntryBounds, traceHistoryLayout } from './history-layout'
 
-/** How far from the end the reader may scroll and still count as following the latest. */
 const FOLLOW_THRESHOLD = 48
-
+export type HistoryViewport = {
+  visibleIds: string[]
+  anchorId?: string
+  anchorItemId?: string
+  anchorEntryId?: string
+  following: boolean
+}
+type HistoryNavigation = HistoryEdgeView & {
+  hasNewer?: boolean
+  newerLoading?: boolean
+  newerError?: string
+  onLoadNewer?(): void
+  onLatest?(): Promise<void>
+  onViewport?(view: HistoryViewport): void
+}
 type SessionViewProps = {
-  /** The timeline: turns and their Items. */
   timeline: ReactNode
-  /** Cards docked above the composer: a pending Request, queued messages. */
   dock?: ReactNode
   composer: ReactNode
-  history?: HistoryEdgeView
+  history?: HistoryNavigation
+}
+type Anchor = {
+  turnId: string
+  itemId?: string
+  entryId?: string
+  entryOffset?: number
+  offset: number
+  turnOffset: number
 }
 
-/**
- * The open session: a scrolling timeline and, below it, the dock and the composer, all in
- * one column. While the reader is at the end, new content keeps the view at the end;
- * once they scroll away, a pill offers the way back.
- */
+/** Shared conversation scroll: live following and stable anchors are independent of page residency. */
 export function SessionView({ timeline, dock, composer, history }: SessionViewProps) {
   const scroller = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const following = useRef(true)
   const previousTop = useRef(0)
-  const anchor = useRef<{ element: HTMLElement; offset: number; boundary: number } | undefined>(undefined)
-  const rememberAnchor = () => {
+  const previousGeometry = useRef({ height: 0, client: 0 })
+  const automaticTop = useRef<number | undefined>(undefined)
+  const anchor = useRef<Anchor | undefined>(undefined)
+  const latestHistory = useRef(history)
+  latestHistory.current = history
+  const [awayFromEnd, setAwayFromEnd] = useState(false)
+
+  const rememberAnchor = useCallback(() => {
     const element = scroller.current
-    if (!element || !history) return
-    const visible = [...element.querySelectorAll<HTMLElement>('[data-turn-id]')].find(
-      (turn) => turn.getBoundingClientRect().bottom > element.getBoundingClientRect().top
+    if (!element) return
+    const top = element.getBoundingClientRect().top
+    const turns = [...element.querySelectorAll<HTMLElement>('[data-turn-id]')]
+    const turn = turns.find((row) => row.getBoundingClientRect().bottom > top)
+    if (!turn?.dataset.turnId) return
+    const item = [...turn.querySelectorAll<HTMLElement>('[data-item-id]')].find((row) => {
+      const box = row.getBoundingClientRect()
+      return box.height > 0 && box.bottom > top
+    })
+    const entry = [...(item?.querySelectorAll<HTMLElement>('[data-history-entry]') ?? [])].find((row) => {
+      const box = historyEntryBounds(row)
+      return box.bottom > top && box.height > 0
+    })
+    anchor.current = {
+      turnId: turn.dataset.turnId,
+      itemId: item?.dataset.itemId,
+      entryId: entry?.dataset.historyEntry,
+      entryOffset: entry ? historyEntryBounds(entry).top - top : undefined,
+      offset: (item ?? turn).getBoundingClientRect().top - top,
+      turnOffset: turn.getBoundingClientRect().top - top
+    }
+  }, [])
+  const restoreAnchor = useCallback(() => {
+    const element = scroller.current,
+      saved = anchor.current
+    if (!element || !saved || following.current) return
+    const turn = [...element.querySelectorAll<HTMLElement>('[data-turn-id]')].find(
+      (row) => row.dataset.turnId === saved.turnId
     )
-    if (visible)
-      anchor.current = {
-        element: visible,
-        offset: visible.getBoundingClientRect().top - element.getBoundingClientRect().top,
-        boundary: history.firstVisiblePosition
-      }
-  }
-  const loadOlder = () => {
+    if (!turn) return
+    const item = saved.itemId
+      ? [...turn.querySelectorAll<HTMLElement>('[data-item-id]')].find((row) => row.dataset.itemId === saved.itemId)
+      : undefined
+    const entry = saved.entryId
+      ? [...turn.querySelectorAll<HTMLElement>('[data-history-entry]')].find(
+          (row) => row.dataset.historyEntry === saved.entryId
+        )
+      : undefined
+    const entryBox = entry ? historyEntryBounds(entry) : undefined
+    const delta =
+      (entryBox ?? (item ?? turn).getBoundingClientRect()).top -
+      element.getBoundingClientRect().top -
+      (entryBox ? saved.entryOffset! : item ? saved.offset : saved.turnOffset)
+    const previous = element.scrollTop
+    traceHistoryLayout('restore', { top: previous, previousTop: previousTop.current, delta, anchor: saved })
+    if (Math.abs(delta) > 0.5) element.scrollTop += delta
+    if (element.scrollTop !== previous) {
+      previousTop.current = element.scrollTop
+      automaticTop.current = element.scrollTop
+    }
+  }, [])
+  const reportViewport = useCallback(() => {
+    const element = scroller.current
+    if (!element) return
+    const viewport = element.getBoundingClientRect()
+    const visibleIds = [...element.querySelectorAll<HTMLElement>('[data-turn-id]')]
+      .filter((row) => {
+        const box = row.getBoundingClientRect()
+        return box.bottom > viewport.top && box.top < viewport.bottom
+      })
+      .map((row) => row.dataset.turnId!)
+    const saved = !following.current && anchor.current?.turnId === visibleIds[0] ? anchor.current : undefined
+    latestHistory.current?.onViewport?.({
+      visibleIds,
+      anchorId: visibleIds[0],
+      anchorItemId: saved?.itemId,
+      anchorEntryId: saved?.entryId,
+      following: following.current
+    })
+  }, [])
+  const loadOlder = useCallback(() => {
+    const history = latestHistory.current
     if (!history?.hasOlder || history.loading) return
     rememberAnchor()
     following.current = false
+    setAwayFromEnd(true)
     history.onLoad()
-  }
-  useLayoutEffect(() => {
+  }, [rememberAnchor])
+  const recordGeometryClamp = useCallback((element: HTMLElement) => {
+    const changed =
+      previousGeometry.current.height !== element.scrollHeight ||
+      previousGeometry.current.client !== element.clientHeight
+    const maximum = Math.max(0, element.scrollHeight - element.clientHeight)
+    if (!changed || previousTop.current <= maximum || Math.abs(element.scrollTop - maximum) > 0.5) return false
+    // Collapsing content can clamp scrollTop before the next layout callback.
+    // Preserve reader intent and mark that movement before child residency reads.
+    previousTop.current = element.scrollTop
+    automaticTop.current = element.scrollTop
+    traceHistoryLayout('clamp', { top: element.scrollTop, maximum })
+    return true
+  }, [])
+  const onScroll = useCallback(() => {
     const element = scroller.current
-    const saved = anchor.current
-    if (!element || !saved) return
-    if (history?.firstVisiblePosition !== saved.boundary) {
-      element.scrollTop +=
-        saved.element.getBoundingClientRect().top - element.getBoundingClientRect().top - saved.offset
-      previousTop.current = element.scrollTop
-      anchor.current = undefined
-    } else if (!history.loading) anchor.current = undefined
-  }, [history?.firstVisiblePosition, history?.loading])
-  const [awayFromEnd, setAwayFromEnd] = useState(false)
-
+    if (!element) return
+    if (recordGeometryClamp(element)) return
+    const history = latestHistory.current
+    const upward = element.scrollTop < previousTop.current
+    const downward = element.scrollTop > previousTop.current
+    traceHistoryLayout('scroll', {
+      top: element.scrollTop,
+      previousTop: previousTop.current,
+      automatic: automaticTop.current,
+      following: following.current,
+      anchor: anchor.current
+    })
+    // Anchor restoration already records its offset, independently of follow.
+    if (!upward && !downward) return
+    automaticTop.current = undefined
+    previousTop.current = element.scrollTop
+    const distance = element.scrollHeight - element.scrollTop - element.clientHeight
+    following.current = distance <= FOLLOW_THRESHOLD
+    setAwayFromEnd(!following.current)
+    if (!following.current) rememberAnchor()
+    reportViewport()
+    if (upward && element.scrollTop <= 8 && !history?.error) loadOlder()
+    if (downward && distance <= 8 && !history?.newerError) history?.onLoadNewer?.()
+  }, [rememberAnchor, reportViewport, loadOlder, recordGeometryClamp])
   const scrollToEnd = useCallback((smooth: boolean) => {
     const element = scroller.current
     if (!element) return
+    const previous = element.scrollTop
+    traceHistoryLayout('follow', {
+      top: previous,
+      previousTop: previousTop.current,
+      height: element.scrollHeight,
+      client: element.clientHeight
+    })
     element.scrollTo({ top: element.scrollHeight, behavior: smooth && !motionReduced() ? 'smooth' : 'auto' })
+    if ((!smooth || motionReduced()) && element.scrollTop !== previous) {
+      previousTop.current = element.scrollTop
+      automaticTop.current = element.scrollTop
+    }
   }, [])
-
-  useLayoutEffect(() => scrollToEnd(false), [scrollToEnd])
-
+  const settleLayout = useCallback(() => {
+    const element = scroller.current
+    if (!element) return
+    recordGeometryClamp(element)
+    const unchangedGeometry =
+      previousGeometry.current.height === element.scrollHeight &&
+      previousGeometry.current.client === element.clientHeight
+    const maximum = Math.max(0, element.scrollHeight - element.clientHeight)
+    const unprocessedUpward = element.scrollTop < Math.min(previousTop.current, maximum)
+    // WebKit may commit layout before delivering a native scroll event. Accept
+    // that movement first; a height-change clamp is geometry, not reader input.
+    if (
+      element.scrollTop !== previousTop.current &&
+      automaticTop.current !== element.scrollTop &&
+      (unchangedGeometry || unprocessedUpward)
+    )
+      onScroll()
+    if (following.current) scrollToEnd(false)
+    else restoreAnchor()
+    previousGeometry.current = { height: element.scrollHeight, client: element.clientHeight }
+  }, [onScroll, restoreAnchor, scrollToEnd, recordGeometryClamp])
+  const layout = useMemo(
+    () => ({ settle: settleLayout, automatic: (top: number) => automaticTop.current === top, following: !awayFromEnd }),
+    [settleLayout, awayFromEnd]
+  )
+  useLayoutEffect(() => {
+    settleLayout()
+    reportViewport()
+  })
   useEffect(() => {
     const element = content.current
     if (!element) return
     const observer = new ResizeObserver(() => {
-      if (following.current) scrollToEnd(false)
+      settleLayout()
+      reportViewport()
     })
     observer.observe(element)
     return () => observer.disconnect()
-  }, [scrollToEnd])
-
-  const onScroll = () => {
-    const element = scroller.current
-    if (!element) return
-    const upward = element.scrollTop < previousTop.current
-    previousTop.current = element.scrollTop
-    if (anchor.current && history?.loading) rememberAnchor()
-    const distance = element.scrollHeight - element.scrollTop - element.clientHeight
-    following.current = distance <= FOLLOW_THRESHOLD
-    setAwayFromEnd(!following.current)
-    if (upward && element.scrollTop <= 8 && !history?.error) loadOlder()
-  }
-
+  }, [settleLayout, reportViewport])
   return (
-    <div data-slot="session-view" className="relative flex min-h-0 flex-1 flex-col text-chat-foreground">
-      <div
-        ref={scroller}
-        data-slot="history-scroll"
-        onScroll={onScroll}
-        onWheel={(event) => {
-          if (event.deltaY < 0 && scroller.current && scroller.current.scrollTop <= 8 && !history?.error) loadOlder()
-        }}
-        className={`min-h-0 flex-1 overflow-y-auto px-3 pt-10 pb-10 [scrollbar-gutter:stable]${history ? ' [overflow-anchor:none]' : ''}`}
-      >
-        <div ref={content} className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-5">
-          {history ? <HistoryEdge view={{ ...history, onLoad: loadOlder }} /> : null}
-          {timeline}
-        </div>
-      </div>
-      <div className="relative shrink-0 px-3 pb-3">
-        {awayFromEnd ? (
-          <div className="absolute inset-x-0 -top-12 flex justify-center">
-            <JumpToLatest onJump={() => scrollToEnd(true)} />
+    <HistoryLayout.Provider value={layout}>
+      <div data-slot="session-view" className="relative flex min-h-0 flex-1 flex-col text-chat-foreground">
+        <div
+          ref={scroller}
+          data-slot="history-scroll"
+          onScroll={onScroll}
+          onWheel={(event) => {
+            automaticTop.current = undefined
+            const element = scroller.current
+            if (!element) return
+            if (event.deltaY < 0 && element.scrollTop <= 8 && !history?.error) loadOlder()
+            if (
+              event.deltaY > 0 &&
+              element.scrollHeight - element.scrollTop - element.clientHeight <= 8 &&
+              !history?.newerError
+            )
+              history?.onLoadNewer?.()
+          }}
+          className={`min-h-0 flex-1 overflow-y-auto px-3 pt-10 pb-10 [scrollbar-gutter:stable]${history ? ' [overflow-anchor:none]' : ''}`}
+        >
+          <div ref={content} className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-5">
+            {history ? <HistoryEdge view={{ ...history, onLoad: loadOlder }} /> : null}
+            {timeline}
+            {history?.newerLoading || history?.newerError ? (
+              <HistoryContent
+                view={{ pending: !!history.newerLoading, error: history.newerError }}
+                onRetry={() => history.onLoadNewer?.()}
+              />
+            ) : null}
           </div>
-        ) : null}
-        <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2">
-          {dock}
-          {composer}
+        </div>
+        <div className="relative shrink-0 px-3 pb-3">
+          {awayFromEnd || history?.hasNewer ? (
+            <div className="absolute inset-x-0 -top-12 flex justify-center">
+              <JumpToLatest
+                onJump={() => {
+                  following.current = true
+                  anchor.current = undefined
+                  setAwayFromEnd(false)
+                  if (history?.onLatest) void history.onLatest().then(() => scrollToEnd(false))
+                  else scrollToEnd(true)
+                }}
+              />
+            </div>
+          ) : null}
+          <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2">
+            {dock}
+            {composer}
+          </div>
         </div>
       </div>
-    </div>
+    </HistoryLayout.Provider>
   )
 }

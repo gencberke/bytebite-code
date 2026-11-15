@@ -28,9 +28,9 @@ export function WorkControlDock({
           <div className="min-w-0">
             <p className="font-medium">Queue paused</p>
             <p className="mt-0.5 text-muted-foreground">{view.pausedReason ?? 'Resume queued work when ready.'}</p>
-            {view.activeLabel ? <p className="mt-0.5 text-muted-foreground">Resume after current work ends.</p> : null}
+            {view.active ? <p className="mt-0.5 text-muted-foreground">Resume after current work ends.</p> : null}
           </div>
-          <Button size="xs" variant="outline" onClick={onResume} disabled={!!view.activeLabel}>
+          <Button size="xs" variant="outline" onClick={onResume} disabled={view.active}>
             <Play />
             Resume
           </Button>
@@ -64,27 +64,14 @@ export function WorkControlDock({
           </div>
         </div>
       ) : null}
-      <div className="flex items-center justify-between gap-2 px-1" data-slot="work-options-status">
-        <div className="min-w-0 space-y-0.5">
-          {view.activeLabel ? (
-            <p className="truncate" title={view.activeLabel}>
-              Current work: {view.activeLabel}
-            </p>
-          ) : null}
-          <p className="truncate" title={view.nextLabel}>
-            Next turn: {view.nextLabel}
-          </p>
-          {view.activeLabel && !view.canSteer ? (
-            <p>Steering is unavailable for this work. Queue a follow-up instead.</p>
-          ) : null}
-        </div>
-        {view.stopVisible ? (
+      {view.stopVisible ? (
+        <div className="flex justify-end px-1">
           <Button size="xs" variant="outline" onClick={onStop}>
             <Square className="size-3 fill-current" />
             Stop
           </Button>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </section>
   )
 }

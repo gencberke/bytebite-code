@@ -20,6 +20,8 @@ const compiled = spawnSync(
     'sphyrna-contracts',
     '-p',
     'sphyrna-codex',
+    '--features',
+    'sphyrna-engine/diagnostics',
     '--no-run',
     '--message-format=json'
   ],

@@ -1,0 +1,53 @@
+import { memo, type ReactNode } from 'react'
+import type { SessionHistoryState } from '@/app/session-history-state'
+import type { HistoryItem } from '@/generated/contracts'
+import { UserMessage } from '@/components/session-timeline/user-message'
+import { AssistantMessage } from '@/components/session-timeline/assistant-message'
+import { ReasoningRow } from '@/components/session-timeline/reasoning-row'
+import { PlainNotice } from '@/components/session-timeline/notice-row'
+import { HistoryText } from './history-text'
+
+const time = (stamp: number) => new Date(stamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+
+export const HistoryMessage = memo(function HistoryMessage({
+  history,
+  item,
+  sequence,
+  active,
+  showControls = false,
+  attachments
+}: {
+  history: SessionHistoryState
+  item: HistoryItem
+  sequence: number
+  active: boolean
+  showControls?: boolean
+  attachments?: ReactNode
+}) {
+  if (!item.completed && item.text.byteLength === '0') return null
+  return (
+    <div data-item-id={item.id}>
+      <HistoryText history={history} value={item.text} sequence={sequence} completed={item.completed}>
+        {(text) => {
+          if (item.kind === 'userMessage')
+            return (
+              <UserMessage
+                message={{ text, timeLabel: time(item.createdAtMs), delivery: 'sent' }}
+                attachments={attachments}
+              />
+            )
+          if (item.kind === 'assistantMessage')
+            return (
+              <AssistantMessage
+                message={{ text, timeLabel: time(item.createdAtMs) }}
+                streaming={active && !item.completed}
+                showControls={showControls && !active && item.completed}
+              />
+            )
+          if (item.kind === 'reasoning') return <ReasoningRow reasoning={{ text, label: 'Reasoning' }} />
+          return <PlainNotice>{text}</PlainNotice>
+        }}
+      </HistoryText>
+    </div>
+  )
+})

@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { RealWorkspaceChanges } from '../../apps/desktop/src/real-source/workspace-changes-source.ts'
+
+const tick = () => new Promise((resolve) => setImmediate(resolve))
+function fixture() {
+  const requests = []
+  const source = new RealWorkspaceChanges(
+    (id) => new Promise((resolve, reject) => requests.push({ id, resolve, reject }))
+  )
+  const snapshot = (
+    epoch = 'e1',
+    sessions = [
+      { id: 'a', workspace: '/a' },
+      { id: 'b', workspace: '/b' }
+    ]
+  ) => source.snapshot({ epoch, sessions })
+  snapshot()
+  return { source, requests, snapshot }
+}
+const reply = (id, name = 'current', epoch = 'e1', workspace = `/${id}`) => ({
+  epoch,
+  sessionId: id,
+  workspace,
+  data: { kind: 'ready', truncated: false, files: [{ path: name }] }
+})
+
+test('A→B→A fences the old result and reads only the latest selected workspace', async () => {
+  const { source, requests } = fixture()
+  source.open('a')
+  await tick()
+  source.open('b')
+  source.open('a')
+  requests[0].resolve(reply('a', 'stale'))
+  await tick()
+  assert.equal(requests.length, 2)
+  assert.equal(requests[1].id, 'a')
+  assert.equal(source.read().snapshot, undefined)
+  assert.equal(source.read().pending, true)
+  requests[1].resolve(reply('a', 'latest'))
+  await tick()
+  assert.equal(source.read().snapshot.data.files[0].path, 'latest')
+})
+
+test('settlement and repeated refresh during a read coalesce without publishing its older result', async () => {
+  const { source, requests } = fixture()
+  source.open('a')
+  await tick()
+  source.event({ update: { kind: 'turnChanged', turn: { sessionId: 'a', status: 'completed' } } })
+  source.refresh()
+  source.refresh()
+  requests[0].resolve(reply('a', 'before-settlement'))
+  await tick()
+  assert.equal(requests.length, 2)
+  assert.equal(source.read().pending, true)
+  assert.equal(source.read().snapshot, undefined)
+  requests[1].resolve(reply('a', 'after-settlement'))
+  await tick()
+  assert.equal(source.read().snapshot.data.files[0].path, 'after-settlement')
+  source.event({ update: { kind: 'turnChanged', turn: { sessionId: 'b', status: 'completed' } } })
+  source.event({ update: { kind: 'turnChanged', turn: { sessionId: 'a', status: 'working' } } })
+  await tick()
+  assert.equal(requests.length, 2)
+})
+
+test('error stays distinct from clean and manual retry recovers', async () => {
+  const { source, requests } = fixture()
+  source.open('a')
+  await tick()
+  requests[0].reject(new Error('Git is unavailable'))
+  await tick()
+  assert.equal(source.read().error, 'Git is unavailable')
+  assert.equal(source.read().snapshot, undefined)
+  source.refresh()
+  await tick()
+  requests[1].resolve({ ...reply('a'), data: { kind: 'ready', files: [], truncated: false } })
+  await tick()
+  assert.equal(source.read().error, undefined)
+  assert.deepEqual(source.read().snapshot.data.files, [])
+})
+
+test('resync epoch, workspace change and deletion invalidate pending results', async () => {
+  const { source, requests, snapshot } = fixture()
+  source.open('a')
+  await tick()
+  source.resync()
+  requests[0].resolve(reply('a', 'old-epoch'))
+  await tick()
+  assert.equal(source.read().snapshot, undefined)
+  snapshot('e2')
+  await tick()
+  requests[1].resolve(reply('a', 'new-epoch', 'e2'))
+  await tick()
+  assert.equal(source.read().snapshot.epoch, 'e2')
+  snapshot('e2', [{ id: 'a', workspace: '/moved' }])
+  await tick()
+  requests[2].resolve(reply('a', 'wrong-binding', 'e2'))
+  await tick()
+  assert.match(source.read().error, /Workspace changed/)
+  source.refresh()
+  await tick()
+  snapshot('e2', [])
+  requests[3].resolve(reply('a', 'deleted', 'e2', '/moved'))
+  await tick()
+  assert.equal(source.read().sessionId, undefined)
+  assert.equal(source.read().snapshot, undefined)
+})
+
+test('closing the panel or lifetime discards delayed responses and releases cached bodies', async () => {
+  const { source, requests } = fixture()
+  let emissions = 0
+  source.subscribe(() => emissions++)
+  source.open('a')
+  await tick()
+  source.open()
+  const closedCount = emissions
+  requests[0].resolve(reply('a', 'closed-panel'))
+  await tick()
+  assert.equal(emissions, closedCount)
+  assert.equal(source.read().snapshot, undefined)
+  source.open('a')
+  await tick()
+  source.close()
+  const disposedCount = emissions
+  requests[1].resolve(reply('a', 'disposed'))
+  await tick()
+  assert.equal(emissions, disposedCount)
+  assert.equal(source.read().snapshot, undefined)
+})

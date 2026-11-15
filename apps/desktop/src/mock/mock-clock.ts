@@ -9,6 +9,7 @@ export class MockClock implements Clock {
   private order = 0
   private events: Scheduled[] = []
   private listeners = new Set<() => void>()
+  private resetListeners = new Set<() => void>()
   private timer?: ReturnType<typeof setInterval>
   readonly epoch: number
   constructor(epoch = Date.UTC(2026, 10, 14, 10, 53)) {
@@ -20,6 +21,12 @@ export class MockClock implements Clock {
     this.listeners.add(listener)
     return () => {
       this.listeners.delete(listener)
+    }
+  }
+  subscribeReset = (listener: () => void) => {
+    this.resetListeners.add(listener)
+    return () => {
+      this.resetListeners.delete(listener)
     }
   }
   private notify() {
@@ -59,11 +66,13 @@ export class MockClock implements Clock {
     this.order = 0
     this.events = []
     this.time = this.epoch
+    for (const listener of this.resetListeners) listener()
     this.notify()
   }
   close() {
     this.pause()
     this.reset()
     this.listeners.clear()
+    this.resetListeners.clear()
   }
 }

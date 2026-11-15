@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { until } from './codex-app.mjs'
+
+const run = promisify(execFile)
+const cpuMilliseconds = (time) => time.split(':').reduce((total, value) => total * 60 + Number(value), 0) * 1000
+
+/** Attribute only the exact host and WKWebView WebContent getter PID. */
+export async function withHistoryResources(app, body) {
+  const samples = []
+  let busy = Promise.resolve()
+  let stopped = false
+  const sample = async () => {
+    const identity = JSON.parse(await readFile(join(app.control, 'renderer-process.json'), 'utf8'))
+    assert.ok(
+      identity.valid && identity.webContent > 0 && identity.host !== identity.webContent,
+      'exact WebContent attribution available'
+    )
+    const { stdout } = await run('/bin/ps', [
+      '-p',
+      `${identity.host},${identity.webContent}`,
+      '-o',
+      'pid=,rss=,pcpu=,time=,lstart=,comm='
+    ])
+    const processes = stdout
+      .trim()
+      .split('\n')
+      .map((line) => {
+        const [pid, kib, cpu, time, ...parts] = line.trim().split(/\s+/)
+        const started = parts.slice(0, 5).join(' ')
+        const command = parts.slice(5).join(' ')
+        const role = Number(pid) === identity.host ? 'host' : 'webContent'
+        if (role === 'webContent')
+          assert.ok(command.includes('WebContent'), 'getter identifies a real WebContent process')
+        return {
+          pid: Number(pid),
+          role,
+          started,
+          rssBytes: Number(kib) * 1024,
+          psCpuPercent: Number(cpu),
+          cpuMilliseconds: cpuMilliseconds(time)
+        }
+      })
+    assert.equal(processes.length, 2, 'both exact processes sampled')
+    const cache = await app.browser.execute(() => window.__SPHYRNA_HISTORY_METRICS__?.())
+    samples.push({ elapsedMs: performance.now() - start, processes, cache })
+  }
+  await until(async () => {
+    try {
+      return JSON.parse(await readFile(join(app.control, 'renderer-process.json'), 'utf8')).valid
+    } catch {
+      return false
+    }
+  }, 'native renderer process identity')
+  const start = performance.now()
+  await sample()
+  const timer = setInterval(() => {
+    if (stopped) return
+    busy = busy.then(sample)
+  }, 500)
+  try {
+    return await body(app)
+  } finally {
+    stopped = true
+    clearInterval(timer)
+    await busy
+    await sample()
+    app.result.resources = {
+      intervalMs: 500,
+      attribution: 'acceptance-only exact WKWebView getter; guarded int signature; host + WebContent only',
+      limits:
+        'RSS is resident memory, not heap or physical footprint; ps CPU is sampled. Networking/GPU and other browser processes excluded. Allocator release need not return RSS immediately.',
+      samples,
+      peakRssBytes: Object.fromEntries(
+        ['host', 'webContent'].map((role) => [
+          role,
+          Math.max(...samples.flatMap((s) => s.processes.filter((p) => p.role === role).map((p) => p.rssBytes)))
+        ])
+      ),
+      peakRetainedBytes: Math.max(...samples.map((s) => s.cache?.bytes ?? 0)),
+      peakRetainedEntries: Math.max(...samples.map((s) => s.cache?.entries ?? 0))
+    }
+  }
+}

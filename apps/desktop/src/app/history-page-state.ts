@@ -1,0 +1,473 @@
+import type { EngineUpdate, HistoryPage, HistoryWindow } from '../generated/contracts'
+import {
+  HistoryCacheBudget,
+  HistoryCacheLimitError,
+  HistoryReadPool,
+  historyEncodedBytes
+} from './history-cache-budget.ts'
+
+type Update = { sequence: number; update: EngineUpdate }
+type Ticket = { generation: number; release: () => void }
+type Row = { id: string; position: number }
+type Resident<T> = { value: T; sequence: number }
+type Edge = Omit<HistoryPage<never>, 'entries'> & { ids: string[] }
+type Invalidation = 'sessionRemoved' | 'replayOverflow' | 'cacheLimit' | 'invalidProjection'
+
+/** A single selected view journals history updates once while bounded reads are pending. */
+export class HistoryReadScope {
+  readonly budget: HistoryCacheBudget
+  readonly reads: HistoryReadPool
+  private generation = 0
+  private suspended = false
+  private pending = new Set<Ticket>()
+  private waiting = new Set<AbortController>()
+  private updates: Update[] = []
+  private updateBytes = 0
+  private listeners = new Set<(event: Update) => void>()
+  readonly epoch: string
+  readonly sessionId: string
+  private invalidated: (reason: Invalidation) => void
+
+  constructor(
+    epoch: string,
+    sessionId: string,
+    invalidated: (reason: Invalidation) => void,
+    budget: HistoryCacheBudget,
+    reads: HistoryReadPool
+  ) {
+    this.epoch = epoch
+    this.sessionId = sessionId
+    this.invalidated = invalidated
+    this.budget = budget
+    this.reads = reads
+  }
+  begin(): Ticket {
+    if (this.suspended) throw new Error('History view requires resynchronization')
+    const release = this.reads.acquire()
+    const ticket = {
+      generation: this.generation,
+      release: () => {
+        release()
+        this.pending.delete(ticket)
+        if (!this.pending.size) {
+          this.updates = []
+          this.updateBytes = 0
+        }
+      }
+    }
+    this.pending.add(ticket)
+    return ticket
+  }
+  async wait(controller: AbortController): Promise<Ticket | undefined> {
+    if (this.suspended) throw new Error('History view requires resynchronization')
+    const generation = this.generation
+    this.waiting.add(controller)
+    let release: (() => void) | undefined
+    try {
+      release = await this.reads.wait(controller.signal)
+    } finally {
+      this.waiting.delete(controller)
+    }
+    if (!release) return undefined
+    if (controller.signal.aborted || this.suspended || this.generation !== generation) {
+      release()
+      return undefined
+    }
+    const ticket: Ticket = {
+      generation,
+      release: () => {
+        release!()
+        this.pending.delete(ticket)
+        if (!this.pending.size) {
+          this.updates = []
+          this.updateBytes = 0
+        }
+      }
+    }
+    this.pending.add(ticket)
+    return ticket
+  }
+  valid(ticket: Ticket) {
+    return !this.suspended && ticket.generation === this.generation
+  }
+  later(ticket: Ticket, sequence: number) {
+    return this.valid(ticket) ? this.updates.filter((entry) => entry.sequence > sequence) : []
+  }
+  invalidate() {
+    this.generation++
+    this.suspended = true
+    for (const controller of this.waiting) controller.abort()
+    this.waiting.clear()
+    this.updates = []
+    this.updateBytes = 0
+  }
+  subscribe(listener: (event: Update) => void) {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+  event(sequence: number, incoming: EngineUpdate) {
+    if (this.suspended) return
+    const sessionId =
+      incoming.kind === 'sessionChanged'
+        ? incoming.session.id
+        : 'sessionId' in incoming
+          ? incoming.sessionId
+          : undefined
+    if (sessionId !== this.sessionId) return
+    if (incoming.kind === 'sessionRemoved') {
+      this.invalidate()
+      this.invalidated('sessionRemoved')
+      return
+    }
+    if (!['turnChanged', 'itemChanged', 'requestChanged', 'contentAppended'].includes(incoming.kind)) return
+    // Full actionable Requests belong to control state, not the historical replay budget.
+    const update = incoming.kind === 'requestChanged' ? { ...incoming, request: null } : incoming
+    const entry = { sequence, update }
+    try {
+      for (const listener of this.listeners) listener(entry)
+    } catch (error) {
+      this.invalidate()
+      this.invalidated(error instanceof HistoryCacheLimitError ? 'cacheLimit' : 'invalidProjection')
+      return
+    }
+    if (!this.pending.size) return
+    const bytes = historyEncodedBytes(entry)
+    if (this.updates.length >= 512 || this.updateBytes + bytes > 2 * 1024 * 1024) {
+      this.invalidate()
+      this.invalidated('replayOverflow')
+      return
+    }
+    this.updates.push(entry)
+    this.updateBytes += bytes
+  }
+  usage() {
+    return { pending: this.pending.size, replayEvents: this.updates.length, replayBytes: this.updateBytes }
+  }
+}
+
+/**
+ * One generated collection, indexed by app identity. The viewport retains rows
+ * explicitly; this never treats a loaded subset as the complete Turn or Session.
+ */
+export class HistoryPageState<T extends Row> {
+  private rows = new Map<string, Resident<T>>()
+  private snapshot: T[] = []
+  private revision = 0
+  private listeners = new Set<() => void>()
+  private edges = new Map<string, Edge>()
+  private pending = new Map<string, Promise<boolean>>()
+  private waiting = new Set<AbortController>()
+  private lifetime = 0
+  private refreshGeneration = 0
+  private refreshState: { pending: boolean; error?: string } = { pending: false }
+  private lastRefresh?: { window: HistoryWindow; minimumSequence: number }
+  private visibleAnchor?: string
+  private closed = false
+  private collectionRevision: string | null | undefined
+  private revisionSequence = 0
+  private unsubscribe: () => void
+  private scope: HistoryReadScope
+  private parentId: string | null
+  private readPage: (window: HistoryWindow) => Promise<HistoryPage<T>>
+  private project: (update: EngineUpdate, lookup: (id: string) => T | undefined) => T | undefined
+  private changed: () => void
+
+  constructor(
+    scope: HistoryReadScope,
+    parentId: string | null,
+    readPage: (window: HistoryWindow) => Promise<HistoryPage<T>>,
+    project: (update: EngineUpdate, lookup: (id: string) => T | undefined) => T | undefined,
+    changed: () => void = () => {}
+  ) {
+    this.scope = scope
+    this.parentId = parentId
+    this.readPage = readPage
+    this.project = project
+    this.changed = changed
+    this.unsubscribe = scope.subscribe((event) => this.apply(event))
+  }
+  entries = () => this.snapshot
+  /** Edge-only changes also need to wake a following viewport. */
+  version = () => this.revision
+  entry(id: string) {
+    return this.rows.get(id)?.value
+  }
+  sequenceFor(id: string) {
+    return this.rows.get(id)?.sequence
+  }
+  subscribe = (listener: () => void) => {
+    if (this.closed) return () => {}
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+  windows() {
+    return [...this.edges.values()]
+  }
+  refreshing() {
+    return this.refreshState
+  }
+  visibleAnchorId() {
+    return this.visibleAnchor
+  }
+  /** Remember real visibility without letting transient layout erase reader intent. */
+  setVisibleAnchor(id?: string, passive = false) {
+    const anchor = id && this.rows.has(id) ? id : undefined
+    if (!anchor || (passive && this.visibleAnchor)) return
+    if (anchor === this.visibleAnchor) return
+    this.visibleAnchor = anchor
+    if (anchor && this.refreshState.pending && this.lastRefresh)
+      void this.refreshVisible(this.lastRefresh.minimumSequence)
+  }
+  refreshVisible(minimumSequence: number) {
+    return this.refresh(
+      this.visibleAnchor ? { kind: 'around', anchorId: this.visibleAnchor } : { kind: 'first' },
+      minimumSequence
+    )
+  }
+  private notifyRefresh() {
+    this.revision++
+    this.changed()
+    for (const listener of this.listeners) listener()
+  }
+  private cost(rows: Map<string, Resident<T>>, edges: Map<string, Edge>) {
+    let bytes = 0
+    for (const value of rows.values()) bytes += historyEncodedBytes(value)
+    for (const value of edges.values()) bytes += historyEncodedBytes(value)
+    return { bytes, entries: rows.size + edges.size }
+  }
+  private install(rows: Map<string, Resident<T>>, edges: Map<string, Edge>) {
+    this.scope.budget.replace(this, this.cost(rows, edges))
+    if (rows !== this.rows)
+      this.snapshot = [...rows.values()].map((row) => row.value).sort((a, b) => a.position - b.position)
+    this.rows = rows
+    this.edges = edges
+    this.revision++
+    this.changed()
+    for (const listener of this.listeners) listener()
+  }
+  private apply(event: Update) {
+    if (this.closed) return
+    const value = this.project(event.update, (id) => this.rows.get(id)?.value)
+    if (!value) return
+    const previous = this.rows.get(value.id)
+    if (previous && previous.sequence < event.sequence) {
+      if (previous.value.position !== value.position) throw new Error('History entity changed its position')
+      this.install(new Map(this.rows).set(value.id, { value, sequence: event.sequence }), this.edges)
+    } else if (!previous) {
+      const edges = new Map(this.edges)
+      let changed = false
+      for (const [key, edge] of edges) {
+        if (!edge.ids.length && !edge.hasNewer) {
+          edges.set(key, { ...edge, hasNewer: true })
+          changed = true
+        }
+        const first = this.rows.get(edge.ids[0] ?? '')?.value.position
+        const last = this.rows.get(edge.ids.at(-1) ?? '')?.value.position
+        if (first !== undefined && value.position < first && !edge.hasOlder) {
+          edges.set(key, { ...edge, hasOlder: true })
+          changed = true
+        }
+        if (last !== undefined && value.position > last && !edge.hasNewer) {
+          edges.set(key, { ...edge, hasNewer: true })
+          changed = true
+        }
+      }
+      if (changed) this.install(this.rows, edges)
+    }
+  }
+  retain(ids: Iterable<string>) {
+    const retained = new Set(ids)
+    const rows = new Map([...this.rows].filter(([id]) => retained.has(id)))
+    if (this.visibleAnchor && !rows.has(this.visibleAnchor)) this.visibleAnchor = undefined
+    const edges = new Map([...this.edges].filter(([, edge]) => edge.ids.every((id) => rows.has(id))))
+    if (retained.size && rows.size === this.rows.size && edges.size === this.edges.size) return
+    for (const controller of this.waiting) controller.abort()
+    this.waiting.clear()
+    // Eviction is a lifetime boundary: an old read cannot silently restore released rows.
+    this.lifetime++
+    this.install(rows, edges)
+  }
+  clear() {
+    for (const controller of this.waiting) controller.abort()
+    this.waiting.clear()
+    this.lifetime++
+    this.visibleAnchor = undefined
+    this.collectionRevision = undefined
+    this.revisionSequence = 0
+    this.install(new Map(), new Map())
+  }
+  close() {
+    if (this.closed) return
+    this.closed = true
+    this.unsubscribe()
+    // The parent retires this view atomically. Publishing its empty cache first
+    // would briefly unmount displayed rows before the replacement is installed.
+    this.listeners.clear()
+    this.clear()
+  }
+  request(window: HistoryWindow): Promise<boolean> {
+    return this.read(window, this.refreshGeneration)
+  }
+  /** Refresh a resident window without releasing its validated rows. */
+  refresh(window: HistoryWindow, minimumSequence: number): Promise<boolean> {
+    if (this.closed) return Promise.resolve(false)
+    if (this.lastRefresh && minimumSequence < this.lastRefresh.minimumSequence) return Promise.resolve(false)
+    this.lastRefresh = { window, minimumSequence }
+    const generation = ++this.refreshGeneration
+    // Superseded queued reads need not occupy admission slots; in-flight reads
+    // remain counted until their transport promises settle.
+    for (const controller of this.waiting) controller.abort()
+    this.waiting.clear()
+    this.refreshState = { pending: true }
+    this.notifyRefresh()
+    return this.read(window, generation, minimumSequence)
+      .catch((error: unknown) => {
+        if (
+          generation === this.refreshGeneration &&
+          !this.closed &&
+          window.kind === 'around' &&
+          typeof error === 'object' &&
+          error !== null &&
+          'code' in error &&
+          error.code === 'entityNotFound' &&
+          'sessionId' in error &&
+          error.sessionId === this.scope.sessionId &&
+          'entityId' in error &&
+          error.entityId === window.anchorId
+        ) {
+          if (this.visibleAnchor === window.anchorId) this.visibleAnchor = undefined
+          return this.read({ kind: 'first' }, generation, minimumSequence)
+        }
+        throw error
+      })
+      .catch((error: unknown) => {
+        if (generation === this.refreshGeneration && !this.closed) {
+          this.refreshState = {
+            pending: false,
+            error:
+              error instanceof Error
+                ? error.message
+                : typeof error === 'object' && error !== null && 'message' in error
+                  ? String(error.message)
+                  : String(error)
+          }
+          this.notifyRefresh()
+        }
+        return false
+      })
+      .then((result) => {
+        if (generation === this.refreshGeneration && !this.closed && this.refreshState.pending) {
+          this.refreshState = result
+            ? { pending: false }
+            : { pending: false, error: 'This content could not be refreshed. Retry to continue.' }
+          this.notifyRefresh()
+        }
+        return result
+      })
+  }
+  retryRefresh() {
+    return this.lastRefresh
+      ? this.refresh(this.lastRefresh.window, this.lastRefresh.minimumSequence)
+      : Promise.resolve(false)
+  }
+  private read(window: HistoryWindow, refreshGeneration: number, minimumSequence?: number): Promise<boolean> {
+    if (this.closed) return Promise.resolve(false)
+    const lifetime = this.lifetime
+    const key = JSON.stringify([lifetime, refreshGeneration, window])
+    const existing = this.pending.get(key)
+    if (existing) return existing
+    const controller = new AbortController()
+    this.waiting.add(controller)
+    let ticket: Ticket | undefined
+    const promise = this.scope
+      .wait(controller)
+      .then((acquired) => {
+        this.waiting.delete(controller)
+        ticket = acquired
+        if (
+          !ticket ||
+          this.closed ||
+          lifetime !== this.lifetime ||
+          refreshGeneration !== this.refreshGeneration ||
+          !this.scope.valid(ticket)
+        )
+          return undefined
+        return this.readPage(window)
+      })
+      .then((page) => {
+        if (
+          !page ||
+          !ticket ||
+          this.closed ||
+          lifetime !== this.lifetime ||
+          refreshGeneration !== this.refreshGeneration ||
+          !this.scope.valid(ticket)
+        )
+          return false
+        if (
+          page.epoch !== this.scope.epoch ||
+          page.sessionId !== this.scope.sessionId ||
+          page.parentId !== this.parentId
+        )
+          throw new Error('History page response has a different identity')
+        const maximum = this.parentId === null ? (window.kind === 'before' || window.kind === 'after' ? 1 : 3) : 100
+        if (page.entries.length > maximum || historyEncodedBytes(page) > 256 * 1024)
+          throw new Error('History page exceeds its wire budget')
+        if (!Number.isInteger(page.sequence) || page.sequence < 0 || page.sequence > 0xffffffff)
+          throw new Error('Invalid history page sequence')
+        if (minimumSequence !== undefined && page.sequence < minimumSequence)
+          throw new Error('This content is not up to date. Retry to refresh it.')
+        const replaced = this.collectionRevision !== undefined && this.collectionRevision !== page.collectionRevision
+        if (replaced && page.sequence < this.revisionSequence) return false
+        const rows = replaced ? new Map<string, Resident<T>>() : new Map(this.rows)
+        const ids = new Set<string>()
+        let position = -1
+        for (const value of page.entries) {
+          if (
+            ids.has(value.id) ||
+            !Number.isInteger(value.position) ||
+            value.position <= position ||
+            value.position > 0xffffffff
+          )
+            throw new Error('Invalid history page order')
+          position = value.position
+          ids.add(value.id)
+          const previous = rows.get(value.id)
+          if (previous && previous.value.position !== value.position)
+            throw new Error('History entity changed its position')
+          if (!previous || previous.sequence <= page.sequence) rows.set(value.id, { value, sequence: page.sequence })
+        }
+        for (const event of this.scope.later(ticket, page.sequence)) {
+          const value = this.project(event.update, (id) => rows.get(id)?.value)
+          if (!value || !ids.has(value.id)) continue
+          const previous = rows.get(value.id)!
+          if (previous.value.position !== value.position) throw new Error('History entity changed its position')
+          if (previous.sequence < event.sequence) rows.set(value.id, { value, sequence: event.sequence })
+        }
+        const { entries: _entries, ...edge } = page
+        const edges = (replaced ? new Map<string, Edge>() : new Map(this.edges)).set(JSON.stringify(window), {
+          ...edge,
+          ids: [...ids]
+        })
+        if (minimumSequence !== undefined && !replaced) {
+          const referenced = new Set([...edges.values()].flatMap((entry) => entry.ids))
+          for (const id of rows.keys()) if (!referenced.has(id)) rows.delete(id)
+        }
+        if (replaced) this.lifetime++
+        this.install(rows, edges)
+        this.collectionRevision = page.collectionRevision
+        this.revisionSequence = Math.max(this.revisionSequence, page.sequence)
+        for (const event of this.scope.later(ticket, page.sequence)) this.apply(event)
+        return true
+      })
+      .finally(() => {
+        this.waiting.delete(controller)
+        this.pending.delete(key)
+        ticket?.release()
+      })
+    this.pending.set(key, promise)
+    return promise
+  }
+}

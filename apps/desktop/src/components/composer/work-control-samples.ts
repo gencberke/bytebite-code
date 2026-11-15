@@ -8,14 +8,14 @@ export const pausedQueue: WorkControlView = {
     }
   ],
   canSteer: false,
+  active: false,
   pausedReason: 'Work was stopped. Accepted messages stay queued.',
-  nextLabel: 'GPT-6 Luna · Medium · Workspace write',
   stopVisible: false
 }
 export const uncertainGuidance: WorkControlView = {
   ...pausedQueue,
   pausedReason: undefined,
-  activeLabel: 'GPT-6 Luna · Medium · Workspace write',
+  active: true,
   canSteer: true,
   stopVisible: true,
   steer: {

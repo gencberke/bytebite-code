@@ -1,7 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './fonts'
-import '@/styles/main.css'
+import '@/styles/app.css'
 import { TooltipProvider } from '@/components/ui/tooltip'
 
 import { SessionScreen } from '@/screens/session-screen'
@@ -12,6 +12,8 @@ import { createSystemClock } from '@/lib/clock'
 import { PresentationClock } from '@/lib/presentation-clock'
 
 const controller = new SessionController(createRealSessionSource(), realPlatform)
+if (import.meta.env.VITE_SPHYRNA_ACCEPTANCE === '1')
+  Object.defineProperty(window, '__SPHYRNA_HISTORY_METRICS__', { value: controller.historyDiagnostics })
 const clock = createSystemClock()
 import.meta.hot?.dispose(() => controller.close())
 
