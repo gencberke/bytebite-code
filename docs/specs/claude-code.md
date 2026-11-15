@@ -146,13 +146,15 @@ tools and no session persistence; Turns load the user's normal setup.
 
 ## Events and controls
 
-The adapter emits the existing provider events; no new engine vocabulary is
-required for M1.
+The adapter emits normalized provider events. `ModelResolved` is an additive
+metadata event after complete `system/init` verification: it records the resolved
+catalog id on the Turn while retaining the requested alias and effort. Older
+stored headers without this optional field remain readable.
 
 | Native input | Provider event |
 | --- | --- |
 | `initialize` reply | `VersionDetected` (version, tested) |
-| `system/init` with matching `session_id` | `ConversationConfirmed` |
+| Fully verified `system/init` | `ModelResolved`; first Turn also emits `ConversationConfirmed` |
 | `stream_event` text delta | `Text`; the complete `assistant` text block gives `TextCompleted` without duplicating streamed text |
 | Thinking, tool use, tool result, subagent messages (`parent_tool_use_id`) | `ItemDelta`, `OutputDelta`, `ItemUpdated`. Thinking may arrive with empty text and only a signature (observed); an empty thinking block creates no visible Item. |
 | A tool result that Claude Code itself rejected (for example `Blocked: standalone sleep …`) | The tool Item completes as failed with that text; no Request is created (observed). |

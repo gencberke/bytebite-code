@@ -45,7 +45,7 @@ export type QueuedMessage = { id: string, text: string, modelSelection: ModelSel
 
 export type TurnStatus = "working" | "stopping" | "completed" | "interrupted" | "failed";
 
-export type Turn = { position: number, id: string, sessionId: string, modelSelection: ModelSelection, runtimeMode: string, status: TurnStatus, error: string | null, startedAtMs: number, settledAtMs: number | null, };
+export type Turn = { position: number, id: string, sessionId: string, modelSelection: ModelSelection, resolvedModel?: string | null, runtimeMode: string, status: TurnStatus, error: string | null, startedAtMs: number, settledAtMs: number | null, };
 
 export type ItemKind = "userMessage" | "assistantMessage" | "reasoning" | "commandExecution" | "fileChange" | "tool" | "notice";
 
@@ -93,7 +93,7 @@ export type HistoryWorkItem = { title: HistoryTextValue, status: WorkStatus, out
 
 export type HistoryItem = { id: string, sessionId: string, turnId: string, position: number, kind: ItemKind, completed: boolean, createdAtMs: number, text: HistoryTextValue, work: HistoryWorkItem | null, };
 
-export type TurnOverview = { id: string, sessionId: string, position: number, status: TurnStatus, startedAtMs: number, settledAtMs: number | null, modelProvider: HistoryTextValue, modelId: HistoryTextValue, modelEffort: HistoryTextValue | null, runtimeMode: HistoryTextValue, error: HistoryTextValue | null, userMessage: HistoryItem, finalAssistantMessage: HistoryItem | null, itemCount: number, requestCount: number, noticeCount: number, hasUnfinishedContent: boolean, hasUnfinishedMessageContent: boolean, };
+export type TurnOverview = { id: string, sessionId: string, position: number, status: TurnStatus, startedAtMs: number, settledAtMs: number | null, modelProvider: HistoryTextValue, modelId: HistoryTextValue, modelEffort: HistoryTextValue | null, resolvedModel?: string | null, runtimeMode: HistoryTextValue, error: HistoryTextValue | null, userMessage: HistoryItem, finalAssistantMessage: HistoryItem | null, itemCount: number, requestCount: number, noticeCount: number, hasUnfinishedContent: boolean, hasUnfinishedMessageContent: boolean, };
 
 export type SessionControl = { epoch: string, sequence: number, sessionId: string, summary: SessionSummary, latestTurn: TurnOverview | null, runtimePresent: boolean, pendingRequests: Array<ApprovalRequest>, };
 

@@ -3,10 +3,8 @@ mod executable;
 mod question;
 pub use executable::ExecutableSearch;
 mod runtime;
-mod runtime_job;
 use async_trait::async_trait;
 use runtime::Runtime;
-pub use runtime_job::launcher as launch_runtime_job;
 use serde_json::{Value, json};
 use sphyrna_contracts::{
     FileChange, ItemKind, ModelInfo, ProviderAvailability, WorkItem, WorkStatus,
@@ -15,6 +13,7 @@ use sphyrna_provider::{
     Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
     protocol::{Outcome, ProviderEvent},
 };
+use sphyrna_runtime as runtime_job;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},

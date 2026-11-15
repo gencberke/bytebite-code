@@ -1,0 +1,134 @@
+use serde_json::Value;
+use sphyrna_contracts::ItemKind;
+use sphyrna_provider::protocol::ProviderEvent;
+use std::collections::{HashMap, HashSet};
+use tokio::sync::mpsc;
+
+#[derive(Default)]
+pub struct Streams {
+    messages: HashMap<Option<String>, Message>,
+}
+struct Message {
+    id: String,
+    blocks: HashMap<u64, String>,
+    seen_blocks: HashSet<u64>,
+}
+impl Streams {
+    pub fn ingest(
+        &mut self,
+        frame: &Value,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<(), String> {
+        let parent = match frame.get("parent_tool_use_id") {
+            Some(Value::Null) => None,
+            Some(Value::String(id)) if !id.is_empty() => Some(id.clone()),
+            _ => return Err("Claude stream has invalid parent tool use id".into()),
+        };
+        let event = &frame["event"];
+        match event["type"].as_str() {
+            Some("message_start") => {
+                let id = event["message"]["id"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or("Claude stream missing message id")?;
+                if self.messages.contains_key(&parent) {
+                    return Err(
+                        "Claude stream started a message before the previous message stopped"
+                            .into(),
+                    );
+                }
+                self.messages.insert(
+                    parent,
+                    Message {
+                        id: id.into(),
+                        blocks: HashMap::new(),
+                        seen_blocks: HashSet::new(),
+                    },
+                );
+            }
+            Some("content_block_start") => {
+                let message = self
+                    .messages
+                    .get_mut(&parent)
+                    .ok_or("Claude stream block started before message")?;
+                let index = event["index"]
+                    .as_u64()
+                    .ok_or("Claude stream missing block index")?;
+                let kind = event["content_block"]["type"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or("Claude stream block missing type")?;
+                if !message.seen_blocks.insert(index) {
+                    return Err("Claude stream block started twice".into());
+                }
+                message.blocks.insert(index, kind.into());
+            }
+            Some("content_block_delta") => {
+                let message = self
+                    .messages
+                    .get(&parent)
+                    .ok_or("Claude stream delta arrived before message")?;
+                let index = event["index"]
+                    .as_u64()
+                    .ok_or("Claude stream missing block index")?;
+                let kind = message
+                    .blocks
+                    .get(&index)
+                    .ok_or("Claude stream delta arrived before block")?;
+                let delta = &event["delta"];
+                let (item_kind, field, expected) = match delta["type"].as_str() {
+                    Some("text_delta") => (ItemKind::AssistantMessage, "text", "text"),
+                    Some("thinking_delta") => (ItemKind::Reasoning, "thinking", "thinking"),
+                    Some("input_json_delta") if kind != "tool_use" => {
+                        return Err("Claude tool input delta has wrong block type".into());
+                    }
+                    Some("signature_delta") if kind != "thinking" => {
+                        return Err("Claude signature delta has wrong block type".into());
+                    }
+                    _ => return Ok(()),
+                };
+                if kind != expected {
+                    return Err("Claude stream delta has wrong block type".into());
+                }
+                let text = delta[field]
+                    .as_str()
+                    .ok_or("Claude stream delta missing text")?;
+                if !text.is_empty() {
+                    let _ = events.send(ProviderEvent::ItemDelta {
+                        reference: format!("{}:{index}", message.id),
+                        item_kind,
+                        text: text.into(),
+                    });
+                }
+            }
+            Some("content_block_stop") => {
+                let message = self
+                    .messages
+                    .get_mut(&parent)
+                    .ok_or("Claude stream block stopped before message")?;
+                let index = event["index"]
+                    .as_u64()
+                    .ok_or("Claude stream missing block index")?;
+                if message.blocks.remove(&index).is_none() {
+                    return Err("Claude stream block stopped before start".into());
+                }
+            }
+            Some("message_delta") => {
+                if !self.messages.contains_key(&parent) {
+                    return Err("Claude stream message delta arrived before start".into());
+                }
+            }
+            Some("message_stop") => {
+                let message = self
+                    .messages
+                    .remove(&parent)
+                    .ok_or("Claude stream message stopped before start")?;
+                if !message.blocks.is_empty() {
+                    return Err("Claude stream message stopped with open blocks".into());
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}

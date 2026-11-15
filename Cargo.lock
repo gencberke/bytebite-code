@@ -3320,17 +3320,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "sphyrna-claude"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "serde_json",
+ "sphyrna-contracts",
+ "sphyrna-engine",
+ "sphyrna-provider",
+ "sphyrna-runtime",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "sphyrna-codex"
 version = "0.0.0"
 dependencies = [
  "async-trait",
  "libc",
  "rusqlite",
- "serde",
  "serde_json",
  "sphyrna-contracts",
  "sphyrna-engine",
  "sphyrna-provider",
+ "sphyrna-provider-test-support",
+ "sphyrna-runtime",
  "tempfile",
  "tokio",
 ]
@@ -3348,6 +3364,7 @@ dependencies = [
 name = "sphyrna-desktop"
 version = "0.0.0"
 dependencies = [
+ "sphyrna-claude",
  "sphyrna-codex",
  "sphyrna-contracts",
  "sphyrna-engine",
@@ -3396,6 +3413,17 @@ dependencies = [
  "serde",
  "serde_json",
  "sphyrna-contracts",
+ "sphyrna-provider",
+ "tokio",
+]
+
+[[package]]
+name = "sphyrna-runtime"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
  "sphyrna-provider",
  "tokio",
 ]

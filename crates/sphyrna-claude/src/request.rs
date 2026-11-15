@@ -1,0 +1,229 @@
+use serde_json::{Map, Value, json};
+use sphyrna_contracts::{ApprovalOption, Question, QuestionAnswer, QuestionOption};
+use sphyrna_provider::protocol::ProviderEvent;
+use std::collections::{HashMap, HashSet};
+
+pub enum Pending {
+    Approval {
+        input: Value,
+        tool_id: String,
+    },
+    Question {
+        input: Value,
+        tool_id: String,
+        questions: Vec<NativeQuestion>,
+    },
+}
+pub struct NativeQuestion {
+    prompt: String,
+    options: Vec<String>,
+    multi: bool,
+}
+pub fn normalize(id: &str, request: &Value) -> Result<(Pending, ProviderEvent), String> {
+    let tool = request["tool_name"]
+        .as_str()
+        .ok_or("Claude request missing tool name")?;
+    let item = request["tool_use_id"]
+        .as_str()
+        .ok_or("Claude request missing tool use id")?;
+    let input = request
+        .get("input")
+        .filter(|v| v.is_object())
+        .ok_or("Claude request missing input")?
+        .clone();
+    if tool == "AskUserQuestion" {
+        if request["requires_user_interaction"] != true {
+            return Err("Claude question does not require user interaction".into());
+        }
+        let raw = input["questions"]
+            .as_array()
+            .filter(|v| (1..=4).contains(&v.len()))
+            .ok_or("Unsupported Claude questions")?;
+        let mut questions = vec![];
+        let mut native = vec![];
+        let mut prompts = HashSet::new();
+        for (i, q) in raw.iter().enumerate() {
+            let prompt = q["question"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or("Claude question missing prompt")?
+                .to_owned();
+            if !prompts.insert(prompt.clone()) {
+                return Err("Claude questions have duplicate prompts".into());
+            }
+            let header = q["header"]
+                .as_str()
+                .ok_or("Claude question missing header")?
+                .to_owned();
+            let multi = q["multiSelect"]
+                .as_bool()
+                .ok_or("Claude question missing multiSelect")?;
+            let choices = q["options"]
+                .as_array()
+                .filter(|v| (2..=4).contains(&v.len()))
+                .ok_or("Unsupported Claude question options")?;
+            let mut labels = vec![];
+            let mut options = vec![];
+            for (j, c) in choices.iter().enumerate() {
+                let label = c["label"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or("Claude option missing label")?
+                    .to_owned();
+                if labels.contains(&label) {
+                    return Err("Claude question has duplicate labels".into());
+                }
+                labels.push(label.clone());
+                options.push(QuestionOption {
+                    id: format!("option-{j}"),
+                    label,
+                    description: Some(
+                        c["description"]
+                            .as_str()
+                            .ok_or("Claude option missing description")?
+                            .into(),
+                    ),
+                });
+            }
+            questions.push(Question {
+                id: format!("question-{i}"),
+                header: Some(header),
+                prompt: prompt.clone(),
+                options,
+                multi_select: multi,
+                allow_free_text: true,
+                optional: false,
+            });
+            native.push(NativeQuestion {
+                prompt,
+                options: labels,
+                multi,
+            });
+        }
+        Ok((
+            Pending::Question {
+                input,
+                tool_id: item.into(),
+                questions: native,
+            },
+            ProviderEvent::Question {
+                reference: id.into(),
+                title: "Claude question".into(),
+                questions,
+            },
+        ))
+    } else {
+        let subject = input["command"].as_str().unwrap_or(tool).to_string();
+        let details = format!(
+            "{}{}",
+            request["description"].as_str().unwrap_or(""),
+            request["blocked_path"]
+                .as_str()
+                .map(|p| format!("\nBlocked path: {p}"))
+                .unwrap_or_default()
+        );
+        let options = vec![
+            ApprovalOption {
+                id: "allow".into(),
+                label: "Allow once".into(),
+                detail: "Allow this action once.".into(),
+            },
+            ApprovalOption {
+                id: "deny".into(),
+                label: "Deny".into(),
+                detail: "Do not allow this action.".into(),
+            },
+        ];
+        Ok((
+            Pending::Approval {
+                input,
+                tool_id: item.into(),
+            },
+            ProviderEvent::Approval {
+                reference: id.into(),
+                item_reference: item.into(),
+                title: format!("{tool} approval"),
+                subject,
+                is_command: tool == "Bash",
+                reason: request["decision_reason"].as_str().unwrap_or("").into(),
+                scope: "Once".into(),
+                details,
+                options,
+            },
+        ))
+    }
+}
+impl Pending {
+    pub fn tool_id(&self) -> &str {
+        match self {
+            Self::Approval { tool_id, .. } | Self::Question { tool_id, .. } => tool_id,
+        }
+    }
+    pub fn approval(&self, option: &str) -> Result<Value, String> {
+        match (self, option) {
+            (Self::Approval { input, .. }, "allow") => {
+                Ok(json!({"behavior":"allow","updatedInput":input}))
+            }
+            (Self::Approval { .. }, "deny") => {
+                Ok(json!({"behavior":"deny","message":"Denied by the user"}))
+            }
+            _ => Err("Invalid Claude approval answer".into()),
+        }
+    }
+    pub fn question(&self, answers: &[QuestionAnswer]) -> Result<Value, String> {
+        let Self::Question {
+            input, questions, ..
+        } = self
+        else {
+            return Err("Not a Claude question".into());
+        };
+        if answers.len() != questions.len() {
+            return Err("Incomplete Claude question answer".into());
+        }
+        let mut values = Map::new();
+        let mut seen = HashSet::new();
+        for answer in answers {
+            let i = answer
+                .question_id
+                .strip_prefix("question-")
+                .and_then(|s| s.parse::<usize>().ok())
+                .ok_or("Invalid Claude question id")?;
+            let q = questions.get(i).ok_or("Invalid Claude question id")?;
+            if !seen.insert(i) {
+                return Err("Duplicate Claude answer".into());
+            }
+            let text = answer.text.trim();
+            let value = if !text.is_empty() && answer.option_ids.is_empty() {
+                json!(answer.text)
+            } else if text.is_empty()
+                && !answer.option_ids.is_empty()
+                && (q.multi || answer.option_ids.len() == 1)
+            {
+                let mut picked = vec![];
+                let mut unique = HashSet::new();
+                for id in &answer.option_ids {
+                    let n = id
+                        .strip_prefix("option-")
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .ok_or("Invalid Claude option")?;
+                    if !unique.insert(n) {
+                        return Err("Duplicate Claude option".into());
+                    }
+                    picked.push(q.options.get(n).ok_or("Invalid Claude option")?.clone());
+                }
+                if q.multi {
+                    json!(picked)
+                } else {
+                    json!(picked[0])
+                }
+            } else {
+                return Err("Invalid Claude answer".into());
+            };
+            values.insert(q.prompt.clone(), value);
+        }
+        let mut updated = input.clone();
+        updated["answers"] = Value::Object(values);
+        Ok(json!({"behavior":"allow","updatedInput":updated}))
+    }
+}
+pub type Requests = HashMap<String, Pending>;

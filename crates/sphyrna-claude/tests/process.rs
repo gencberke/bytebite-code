@@ -1,0 +1,632 @@
+#![cfg(target_os = "macos")]
+use sphyrna_claude::ClaudeProvider;
+use sphyrna_contracts::ModelSelection;
+use sphyrna_provider::{
+    Provider, ProviderControl, ResponsePermit, StartRequest,
+    protocol::{Outcome, ProviderEvent},
+};
+use std::{os::unix::fs::PermissionsExt, path::PathBuf, sync::Arc, time::Duration};
+use tokio::{sync::mpsc, time::timeout};
+
+struct Fixture {
+    root: PathBuf,
+    provider: Arc<ClaudeProvider>,
+}
+impl Fixture {
+    fn new(scenario: &str) -> Self {
+        let root =
+            std::env::temp_dir().join(format!("sphyrna-claude-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("workspace")).unwrap();
+        let peer = std::env::var("SPHYRNA_TEST_CLAUDE").unwrap_or_else(|_| {
+            let executable = std::env::current_exe().unwrap();
+            let parent = executable.parent().unwrap();
+            [
+                parent.join("sphyrna-scripted-claude"),
+                parent.join("../sphyrna-scripted-claude"),
+            ]
+            .into_iter()
+            .find(|p| p.is_file())
+            .expect("build scripted Claude peer first")
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+        });
+        let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+        let executable = root.join("claude");
+        std::fs::write(&executable,format!("#!/bin/sh\nexport SPHYRNA_CLAUDE_SCENARIO={}\nexport SPHYRNA_CLAUDE_CONTROL_DIR={}\nexec {} \"$@\"\n",quote(scenario),quote(root.to_str().unwrap()),quote(&peer))).unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Self {
+            root,
+            provider: Arc::new(ClaudeProvider::new(executable)),
+        }
+    }
+    fn start(
+        &self,
+    ) -> (
+        mpsc::UnboundedSender<ProviderControl>,
+        mpsc::UnboundedReceiver<ProviderEvent>,
+        tokio::task::JoinHandle<Result<(), String>>,
+    ) {
+        let (ct, cr) = mpsc::unbounded_channel();
+        let (et, er) = mpsc::unbounded_channel();
+        let p = self.provider.clone();
+        let request = StartRequest {
+            workspace: self.root.join("workspace"),
+            text: "Hello".into(),
+            model_selection: ModelSelection {
+                provider: "claude".into(),
+                model: "scripted-model".into(),
+                effort: Some("medium".into()),
+            },
+            conversation_reference: None,
+            acknowledged_versions: vec![],
+            runtime_registry: None,
+        };
+        (
+            ct,
+            er,
+            tokio::spawn(async move { p.run(request, cr, et).await }),
+        )
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+async fn next(events: &mut mpsc::UnboundedReceiver<ProviderEvent>) -> ProviderEvent {
+    timeout(Duration::from_secs(10), events.recv())
+        .await
+        .unwrap()
+        .expect("provider stopped before event")
+}
+#[tokio::test]
+async fn text_stream_and_completed_share_identity() {
+    let f = Fixture::new("text");
+    let (_controls, mut events, task) = f.start();
+    let mut deltas = String::new();
+    let mut id = None;
+    let mut completed = None;
+    loop {
+        match next(&mut events).await {
+            ProviderEvent::ItemDelta {
+                reference, text, ..
+            } => {
+                if let Some(existing) = &id {
+                    assert_eq!(existing, &reference)
+                } else {
+                    id = Some(reference)
+                }
+                deltas.push_str(&text)
+            }
+            ProviderEvent::ItemUpdated {
+                reference,
+                text,
+                completed: true,
+                ..
+            } => {
+                assert_eq!(Some(&reference), id.as_ref());
+                completed = Some(text)
+            }
+            ProviderEvent::Terminal {
+                outcome: Outcome::Completed,
+            } => break,
+            _ => {}
+        }
+    }
+    assert_eq!(deltas, "Hello, world.");
+    assert_eq!(completed.as_deref(), Some("Hello, world."));
+    task.await.unwrap().unwrap();
+}
+#[tokio::test]
+async fn mode_mismatch_does_not_write_message() {
+    let f = Fixture::new("mode-mismatch");
+    let (_controls, _events, task) = f.start();
+    let error = timeout(Duration::from_secs(10), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert!(error.contains("permission mode mismatch"), "{error}");
+    assert!(!f.root.join("user-received").exists());
+}
+#[tokio::test]
+async fn approval_allow_uses_original_input_once() {
+    let f = Fixture::new("approval");
+    let (controls, mut events, task) = f.start();
+    loop {
+        match next(&mut events).await {
+            ProviderEvent::Approval { reference, .. } => {
+                controls
+                    .send(ProviderControl::Answer {
+                        reference,
+                        option_id: "allow".into(),
+                        permit: ResponsePermit::default(),
+                    })
+                    .unwrap();
+            }
+            ProviderEvent::Terminal {
+                outcome: Outcome::Completed,
+            } => break,
+            _ => {}
+        }
+    }
+    task.await.unwrap().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(f.root.join("workspace/approved.txt")).unwrap(),
+        "approved\n"
+    );
+}
+#[tokio::test]
+async fn initialization_mismatches_do_not_publish_output_or_reference() {
+    for scenario in ["cwd-mismatch", "model-mismatch", "session-mismatch"] {
+        let f = Fixture::new(scenario);
+        let (_controls, mut events, task) = f.start();
+        let error = timeout(Duration::from_secs(10), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert!(error.contains("mismatch"), "{scenario}: {error}");
+        while let Ok(event) = events.try_recv() {
+            assert!(
+                !matches!(
+                    event,
+                    ProviderEvent::ConversationConfirmed { .. }
+                        | ProviderEvent::ItemDelta { .. }
+                        | ProviderEvent::ItemUpdated { .. }
+                ),
+                "{scenario}: {event:?}"
+            );
+        }
+        assert!(f.root.join("user-received").exists());
+    }
+}
+#[tokio::test]
+async fn stop_without_terminal_settles_after_deadline() {
+    let f = Fixture::new("interrupt-no-terminal");
+    let (controls, mut events, task) = f.start();
+    loop {
+        if matches!(next(&mut events).await, ProviderEvent::ItemDelta { .. }) {
+            break;
+        }
+    }
+    controls.send(ProviderControl::Interrupt).unwrap();
+    loop {
+        if let ProviderEvent::Terminal { outcome } = next(&mut events).await {
+            assert!(matches!(outcome, Outcome::Interrupted));
+            break;
+        }
+    }
+    task.await.unwrap().unwrap();
+}
+#[tokio::test]
+async fn setup_is_passive_and_reports_catalog() {
+    let f = Fixture::new("text");
+    let available = f
+        .provider
+        .inspect(f.root.join("workspace"), None)
+        .await
+        .unwrap();
+    assert!(available.tested);
+    assert_eq!(available.models[0].id, "scripted-model");
+    assert_eq!(available.models[0].default_effort, "medium");
+    assert!(!f.root.join("user-received").exists());
+}
+#[tokio::test]
+async fn malformed_and_oversized_frames_fail() {
+    for scenario in ["malformed-output", "oversized-output"] {
+        let f = Fixture::new(scenario);
+        let (_controls, _events, task) = f.start();
+        let error = timeout(Duration::from_secs(10), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        assert!(error.contains("protocol"), "{scenario}: {error}");
+    }
+}
+#[tokio::test]
+async fn rejected_tool_completes_as_failed() {
+    let f = Fixture::new("tool-error");
+    let (_controls, mut events, task) = f.start();
+    let mut failed = false;
+    loop {
+        match next(&mut events).await {
+            ProviderEvent::ItemUpdated {
+                completed: true,
+                work: Some(work),
+                ..
+            } => {
+                if matches!(work.status, sphyrna_contracts::WorkStatus::Failed) {
+                    failed = true;
+                }
+            }
+            ProviderEvent::Approval { .. } => panic!("rejected tool must not request approval"),
+            ProviderEvent::Terminal { .. } => break,
+            _ => {}
+        }
+    }
+    assert!(failed);
+    task.await.unwrap().unwrap();
+}
+#[tokio::test]
+async fn question_answers_map_choices_and_free_text() {
+    for free_text in [false, true] {
+        let f = Fixture::new("question");
+        let (controls, mut events, task) = f.start();
+        loop {
+            match next(&mut events).await {
+                ProviderEvent::Question {
+                    reference,
+                    questions,
+                    ..
+                } => {
+                    assert_eq!(questions.len(), 2);
+                    let answers = vec![
+                        sphyrna_contracts::QuestionAnswer {
+                            question_id: questions[0].id.clone(),
+                            option_ids: if free_text {
+                                vec![]
+                            } else {
+                                vec![questions[0].options[0].id.clone()]
+                            },
+                            text: if free_text {
+                                "Custom".into()
+                            } else {
+                                String::new()
+                            },
+                        },
+                        sphyrna_contracts::QuestionAnswer {
+                            question_id: questions[1].id.clone(),
+                            option_ids: questions[1].options.iter().map(|o| o.id.clone()).collect(),
+                            text: String::new(),
+                        },
+                    ];
+                    controls
+                        .send(ProviderControl::AnswerQuestion {
+                            reference,
+                            answers,
+                            permit: ResponsePermit::default(),
+                        })
+                        .unwrap();
+                }
+                ProviderEvent::Terminal {
+                    outcome: Outcome::Completed,
+                } => break,
+                _ => {}
+            }
+        }
+        task.await.unwrap().unwrap();
+    }
+}
+#[tokio::test]
+async fn withdrawn_request_rejects_late_answer() {
+    let f = Fixture::new("approval-cancel");
+    let (controls, mut events, task) = f.start();
+    let reference = loop {
+        if let ProviderEvent::Approval { reference, .. } = next(&mut events).await {
+            break reference;
+        }
+    };
+    std::fs::write(f.root.join("withdraw"), "").unwrap();
+    loop {
+        if let ProviderEvent::RequestResolved { reference: r } = next(&mut events).await {
+            assert_eq!(r, reference);
+            break;
+        }
+    }
+    controls
+        .send(ProviderControl::Answer {
+            reference,
+            option_id: "allow".into(),
+            permit: ResponsePermit::default(),
+        })
+        .unwrap();
+    std::fs::write(f.root.join("complete"), "").unwrap();
+    loop {
+        if matches!(next(&mut events).await, ProviderEvent::Terminal { .. }) {
+            break;
+        }
+    }
+    task.await.unwrap().unwrap();
+    assert!(!f.root.join("late-answer-received").exists());
+    assert!(!f.root.join("workspace/approved.txt").exists());
+}
+#[tokio::test]
+async fn denial_does_not_apply_tool_input() {
+    let f = Fixture::new("approval");
+    let (controls, mut events, task) = f.start();
+    loop {
+        match next(&mut events).await {
+            ProviderEvent::Approval { reference, .. } => controls
+                .send(ProviderControl::Answer {
+                    reference,
+                    option_id: "deny".into(),
+                    permit: ResponsePermit::default(),
+                })
+                .unwrap(),
+            ProviderEvent::Terminal {
+                outcome: Outcome::Completed,
+            } => break,
+            _ => {}
+        }
+    }
+    task.await.unwrap().unwrap();
+    assert!(!f.root.join("workspace/approved.txt").exists());
+}
+#[tokio::test]
+async fn exit_without_result_fails() {
+    let f = Fixture::new("missing-terminal");
+    let (_controls, _events, task) = f.start();
+    let error = timeout(Duration::from_secs(10), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert!(error.contains("without a result"), "{error}");
+}
+#[tokio::test]
+async fn fragmented_frames_preserve_stream() {
+    let f = Fixture::new("fragmented-output");
+    let (_controls, mut events, task) = f.start();
+    let mut text = String::new();
+    loop {
+        match next(&mut events).await {
+            ProviderEvent::ItemDelta { text: delta, .. } => text.push_str(&delta),
+            ProviderEvent::Terminal {
+                outcome: Outcome::Completed,
+            } => break,
+            _ => {}
+        }
+    }
+    task.await.unwrap().unwrap();
+    assert_eq!(text, "Hello, world.");
+}
+#[tokio::test]
+async fn unsupported_effort_is_rejected_before_user_message() {
+    let f = Fixture::new("text");
+    let (_ct, cr) = mpsc::unbounded_channel();
+    let (et, _er) = mpsc::unbounded_channel();
+    let request = StartRequest {
+        workspace: f.root.join("workspace"),
+        text: "Hello".into(),
+        model_selection: ModelSelection {
+            provider: "claude".into(),
+            model: "scripted-model".into(),
+            effort: Some("unavailable".into()),
+        },
+        conversation_reference: None,
+        acknowledged_versions: vec![],
+        runtime_registry: None,
+    };
+    let error = f.provider.run(request, cr, et).await.unwrap_err();
+    assert!(error.contains("effort is unavailable"));
+    assert!(!f.root.join("user-received").exists());
+}
+#[tokio::test]
+async fn signed_out_setup_explains_the_cause() {
+    let f = Fixture::new("bad-auth");
+    let error = f
+        .provider
+        .inspect(f.root.join("workspace"), None)
+        .await
+        .unwrap_err();
+    assert!(error.contains("not signed in"), "{error}");
+    assert!(!f.root.join("user-received").exists());
+}
+#[tokio::test]
+async fn stop_cleans_up_descendant() {
+    let f = Fixture::new("descendant");
+    let (controls, mut events, task) = f.start();
+    loop {
+        if matches!(next(&mut events).await, ProviderEvent::ItemDelta { .. }) {
+            break;
+        }
+    }
+    let pid = std::fs::read_to_string(f.root.join("descendant-pid")).unwrap();
+    controls.send(ProviderControl::Interrupt).unwrap();
+    std::fs::write(f.root.join("terminal"), "").unwrap();
+    loop {
+        if matches!(
+            next(&mut events).await,
+            ProviderEvent::Terminal {
+                outcome: Outcome::Interrupted
+            }
+        ) {
+            break;
+        }
+    }
+    task.await.unwrap().unwrap();
+    assert!(
+        !std::process::Command::new("/bin/kill")
+            .args(["-0", pid.trim()])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+#[tokio::test]
+async fn stop_revokes_pending_approval() {
+    let f = Fixture::new("approval");
+    let (controls, mut events, task) = f.start();
+    let reference = loop {
+        if let ProviderEvent::Approval { reference, .. } = next(&mut events).await {
+            break reference;
+        }
+    };
+    controls.send(ProviderControl::Interrupt).unwrap();
+    controls
+        .send(ProviderControl::Answer {
+            reference,
+            option_id: "allow".into(),
+            permit: ResponsePermit::default(),
+        })
+        .unwrap();
+    loop {
+        if matches!(
+            next(&mut events).await,
+            ProviderEvent::Terminal {
+                outcome: Outcome::Interrupted
+            }
+        ) {
+            break;
+        }
+    }
+    task.await.unwrap().unwrap();
+    assert!(!f.root.join("workspace/approved.txt").exists());
+}
+#[tokio::test]
+async fn untested_version_requires_exact_acknowledgement() {
+    let f = Fixture::new("text");
+    let executable = f.root.join("claude");
+    let script=std::fs::read_to_string(&executable).unwrap().replacen("#!/bin/sh\n", "#!/bin/sh\nif [ \"${1:-}\" = '--version' ]; then echo '2.1.999 (Claude Code)'; exit 0; fi\n",1);
+    std::fs::write(&executable, script).unwrap();
+    let request = |acknowledged_versions| StartRequest {
+        workspace: f.root.join("workspace"),
+        text: "Hello".into(),
+        model_selection: ModelSelection {
+            provider: "claude".into(),
+            model: "scripted-model".into(),
+            effort: Some("medium".into()),
+        },
+        conversation_reference: None,
+        acknowledged_versions,
+        runtime_registry: None,
+    };
+    for (ack, accepted) in [
+        (vec!["2.1.998 (Claude Code)".into()], false),
+        (vec!["2.1.999 (Claude Code)".into()], true),
+    ] {
+        let (_ct, cr) = mpsc::unbounded_channel();
+        let (et, mut er) = mpsc::unbounded_channel();
+        let result = f.provider.run(request(ack), cr, et).await;
+        if accepted {
+            result.unwrap();
+            assert!(std::iter::from_fn(|| er.try_recv().ok()).any(|e| matches!(
+                e,
+                ProviderEvent::Terminal {
+                    outcome: Outcome::Completed
+                }
+            )));
+        } else {
+            assert!(result.unwrap_err().contains("untested"));
+            assert!(!f.root.join("user-received").exists());
+        }
+    }
+}
+#[tokio::test]
+async fn interleaved_subagent_streams_keep_message_identity() {
+    use std::collections::HashMap;
+    let f = Fixture::new("interleaved-streams");
+    let (_controls, mut events, task) = f.start();
+    let mut deltas: HashMap<String, String> = HashMap::new();
+    let mut completed = HashMap::new();
+    loop {
+        match next(&mut events).await {
+            ProviderEvent::ItemDelta {
+                reference, text, ..
+            } => deltas.entry(reference).or_default().push_str(&text),
+            ProviderEvent::ItemUpdated {
+                reference,
+                text,
+                completed: true,
+                ..
+            } => {
+                completed.insert(reference, text);
+            }
+            ProviderEvent::Terminal {
+                outcome: Outcome::Completed,
+            } => break,
+            _ => {}
+        }
+    }
+    task.await.unwrap().unwrap();
+    assert_eq!(deltas.len(), 2);
+    assert_eq!(deltas, completed);
+    assert_eq!(
+        deltas
+            .get("22222222-2222-4222-8222-222222222222:0")
+            .map(String::as_str),
+        Some("Hello, world.")
+    );
+    assert_eq!(
+        deltas
+            .get("66666666-6666-4666-8666-666666666666:0")
+            .map(String::as_str),
+        Some("Child")
+    );
+}
+#[tokio::test]
+async fn stream_delta_before_message_is_rejected() {
+    let f = Fixture::new("invalid-stream-order");
+    let (_controls, _events, task) = f.start();
+    let error = timeout(Duration::from_secs(10), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert!(error.contains("delta arrived before message"), "{error}");
+}
+#[tokio::test]
+async fn permission_before_assistant_preserves_tool_result() {
+    let f = Fixture::new("early-permission");
+    let (controls, mut events, task) = f.start();
+    let mut result = None;
+    loop {
+        match next(&mut events).await {
+            ProviderEvent::Approval { reference, .. } => controls
+                .send(ProviderControl::Answer {
+                    reference,
+                    option_id: "allow".into(),
+                    permit: ResponsePermit::default(),
+                })
+                .unwrap(),
+            ProviderEvent::ItemUpdated {
+                reference,
+                completed: true,
+                work: Some(work),
+                ..
+            } => result = Some((reference, work.title, work.output)),
+            ProviderEvent::Terminal {
+                outcome: Outcome::Completed,
+            } => break,
+            _ => {}
+        }
+    }
+    task.await.unwrap().unwrap();
+    assert_eq!(
+        result,
+        Some(("tool-1".into(), "Write".into(), "Written".into()))
+    );
+}
+#[tokio::test]
+async fn orphan_tool_result_is_preserved() {
+    let f = Fixture::new("orphan-tool-result");
+    let (_controls, mut events, task) = f.start();
+    let mut result = None;
+    loop {
+        match next(&mut events).await {
+            ProviderEvent::ItemUpdated {
+                reference,
+                completed: true,
+                work: Some(work),
+                ..
+            } => result = Some((reference, work.title, work.output)),
+            ProviderEvent::Terminal {
+                outcome: Outcome::Completed,
+            } => break,
+            _ => {}
+        }
+    }
+    task.await.unwrap().unwrap();
+    assert_eq!(
+        result,
+        Some((
+            "orphan-tool".into(),
+            "Tool result".into(),
+            "orphan output".into()
+        ))
+    );
+}

@@ -6,6 +6,12 @@
 //!
 //! Set `SPHYRNA_CLAUDE_SCENARIO` to `text`, `approval`, `approval-cancel`,
 //! `question`, `interrupt`, `missing-terminal`, `malformed-output`, or `resume`.
+//! Additional scenarios: `initialize-error`, `mode-mismatch`, `cwd-mismatch`,
+//! `model-mismatch`, `session-mismatch`, `oversized-output`, `fragmented-output`,
+//! `tool-error`, `interrupt-no-terminal`, `descendant`, `bad-auth`, and
+//! `catalog-failure`, `interleaved-streams`, `invalid-stream-order`,
+//! `early-permission`, and `orphan-tool-result`. Failure and interruption
+//! frames are synthetic fixtures.
 //! `SPHYRNA_CLAUDE_CONTROL_DIR` names an existing disposable directory. Touch
 //! `withdraw` then `complete` for approval cancellation, or `terminal` after an
 //! interrupt receipt, to release those stages. A late withdrawn answer creates
@@ -17,6 +23,7 @@ use std::{
     fs::OpenOptions,
     io::{self, BufRead, Write},
     path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicU64, Ordering},
         mpsc::{self, RecvTimeoutError},
@@ -44,6 +51,22 @@ enum Scenario {
     MissingTerminal,
     MalformedOutput,
     Resume,
+    InitializeError,
+    ModeMismatch,
+    CwdMismatch,
+    ModelMismatch,
+    SessionMismatch,
+    OversizedOutput,
+    FragmentedOutput,
+    ToolError,
+    InterruptNoTerminal,
+    Descendant,
+    BadAuth,
+    CatalogFailure,
+    InterleavedStreams,
+    InvalidStreamOrder,
+    EarlyPermission,
+    OrphanToolResult,
 }
 
 impl Scenario {
@@ -57,6 +80,22 @@ impl Scenario {
             Ok("missing-terminal") => Ok(Self::MissingTerminal),
             Ok("malformed-output") => Ok(Self::MalformedOutput),
             Ok("resume") => Ok(Self::Resume),
+            Ok("initialize-error") => Ok(Self::InitializeError),
+            Ok("mode-mismatch") => Ok(Self::ModeMismatch),
+            Ok("cwd-mismatch") => Ok(Self::CwdMismatch),
+            Ok("model-mismatch") => Ok(Self::ModelMismatch),
+            Ok("session-mismatch") => Ok(Self::SessionMismatch),
+            Ok("oversized-output") => Ok(Self::OversizedOutput),
+            Ok("fragmented-output") => Ok(Self::FragmentedOutput),
+            Ok("tool-error") => Ok(Self::ToolError),
+            Ok("interrupt-no-terminal") => Ok(Self::InterruptNoTerminal),
+            Ok("descendant") => Ok(Self::Descendant),
+            Ok("bad-auth") => Ok(Self::BadAuth),
+            Ok("catalog-failure") => Ok(Self::CatalogFailure),
+            Ok("interleaved-streams") => Ok(Self::InterleavedStreams),
+            Ok("invalid-stream-order") => Ok(Self::InvalidStreamOrder),
+            Ok("early-permission") => Ok(Self::EarlyPermission),
+            Ok("orphan-tool-result") => Ok(Self::OrphanToolResult),
             _ => Err("set a supported SPHYRNA_CLAUDE_SCENARIO".into()),
         }
     }
@@ -154,7 +193,7 @@ fn options(args: &[String]) -> Result<Options, String> {
 
 fn validate_scenario_options(scenario: Scenario, options: &Options) -> Result<(), String> {
     let required_tool = match scenario {
-        Scenario::Approval | Scenario::ApprovalCancel => "Write",
+        Scenario::Approval | Scenario::ApprovalCancel | Scenario::EarlyPermission => "Write",
         Scenario::Question => "AskUserQuestion",
         _ => return Ok(()),
     };
@@ -286,20 +325,21 @@ struct Peer {
     withdrawn: bool,
     stopping: bool,
     session: String,
+    descendant: Option<Child>,
 }
 
 impl Peer {
     fn init(&self) -> Result<(), String> {
         let tools = match self.scenario {
-            Scenario::Approval | Scenario::ApprovalCancel => vec!["Write"],
+            Scenario::Approval | Scenario::ApprovalCancel | Scenario::ToolError => vec!["Write"],
             Scenario::Question => vec!["AskUserQuestion"],
             _ => Vec::new(),
         };
         send(
-            json!({"type":"system", "subtype":"init", "uuid":INIT,"session_id":self.session,
-            "model":self.options.model, "permissionMode":self.options.permission_mode,
+            json!({"type":"system", "subtype":"init", "uuid":INIT,"session_id":if self.scenario == Scenario::SessionMismatch { "33333333-3333-4333-8333-333333333333" } else { &self.session },
+            "model":if self.scenario == Scenario::ModelMismatch { "unexpected-model" } else if self.options.model == "haiku" { "claude-haiku-5-5" } else { &self.options.model }, "permissionMode":self.options.permission_mode,
             "claude_code_version":"2.1.311","apiKeySource":"none",
-            "cwd":self.workspace, "tools":tools, "mcp_servers":[],
+            "cwd":if self.scenario == Scenario::CwdMismatch { self.directory.as_path() } else { self.workspace.as_path() }, "tools":tools, "mcp_servers":[],
             "slash_commands":[],"output_style":"default","skills":[],"plugins":[],
             "capabilities":["interrupt_receipt_v1"]}),
         )
@@ -320,15 +360,26 @@ impl Peer {
             "Write"
         };
         let input = self.tool_input();
-        send(
-            json!({"type":"assistant", "uuid":MESSAGE, "session_id":self.session,
+        if self.scenario != Scenario::EarlyPermission {
+            send(
+                json!({"type":"assistant", "uuid":MESSAGE, "session_id":self.session,
             "parent_tool_use_id":null, "message":{"id":MESSAGE,"role":"assistant",
             "model":self.options.model,"content":[{"type":"tool_use","id":TOOL,
             "name":name,"input":input}]}}),
-        )?;
+            )?;
+        }
+        if self.scenario == Scenario::ToolError {
+            send(
+                json!({"type":"user", "session_id":self.session, "parent_tool_use_id":null,
+                "message":{"role":"user","content":[{"type":"tool_result", "tool_use_id":TOOL,
+                "content":"scripted tool error", "is_error":true}]}}),
+            )?;
+            return result(&self.session, &self.options.model, "scripted tool error");
+        }
         send(json!({"type":"control_request", "request_id":REQUEST,
             "request":{"subtype":"can_use_tool", "tool_name":name,
-            "tool_use_id":TOOL, "input":input, "permission_suggestions":[]}}))
+            "tool_use_id":TOOL, "input":input, "permission_suggestions":[],
+            "requires_user_interaction":self.scenario == Scenario::Question}}))
     }
 
     fn user_message(&mut self, frame: &Value) -> Result<bool, String> {
@@ -352,21 +403,124 @@ impl Peer {
                 .map_err(|error| format!("save fixture session: {error}"))?;
         }
         self.active = true;
+        fs::write(self.directory.join("user-received"), "received")
+            .map_err(|error| format!("record user message: {error}"))?;
         self.init()?;
         match self.scenario {
-            Scenario::Text | Scenario::Resume => {
+            Scenario::Text | Scenario::Resume | Scenario::BadAuth | Scenario::CatalogFailure => {
                 text_start(&self.session)?;
                 finish_text(&self.session, &self.options.model)?;
                 self.finished = true;
             }
-            Scenario::Approval | Scenario::ApprovalCancel | Scenario::Question => {
-                self.request_tool()?;
+            Scenario::InterleavedStreams => {
+                const CHILD: &str = "66666666-6666-4666-8666-666666666666";
+                text_start(&self.session)?;
+                let child = |event: Value| {
+                    send(
+                        json!({"type":"stream_event", "session_id":self.session, "parent_tool_use_id":"parent-tool", "event":event}),
+                    )
+                };
+                child(
+                    json!({"type":"message_start", "message":{"id":CHILD,"role":"assistant","content":[]}}),
+                )?;
+                child(
+                    json!({"type":"content_block_start", "index":0,"content_block":{"type":"text","text":""}}),
+                )?;
+                child(
+                    json!({"type":"content_block_delta", "index":0,"delta":{"type":"text_delta","text":"Child"}}),
+                )?;
+                stream(
+                    &self.session,
+                    json!({"type":"content_block_delta", "index":0,"delta":{"type":"text_delta","text":"world."}}),
+                )?;
+                send(
+                    json!({"type":"assistant","session_id":self.session,"parent_tool_use_id":"parent-tool","message":{"id":CHILD,"role":"assistant","content":[{"type":"text","text":"Child"}]}}),
+                )?;
+                send(
+                    json!({"type":"assistant","session_id":self.session,"parent_tool_use_id":null,"message":{"id":MESSAGE,"role":"assistant","content":[{"type":"text","text":RESPONSE}]}}),
+                )?;
+                child(json!({"type":"content_block_stop","index":0}))?;
+                child(json!({"type":"message_stop"}))?;
+                stream(
+                    &self.session,
+                    json!({"type":"content_block_stop","index":0}),
+                )?;
+                stream(&self.session, json!({"type":"message_stop"}))?;
+                result(&self.session, &self.options.model, RESPONSE)?;
+                self.finished = true;
             }
-            Scenario::Interrupt | Scenario::MissingTerminal => {
+            Scenario::OrphanToolResult => {
+                send(
+                    json!({"type":"user", "session_id":self.session, "parent_tool_use_id":null,
+                    "message":{"role":"user","content":[{"type":"tool_result", "tool_use_id":"orphan-tool", "content":"orphan output"}]}}),
+                )?;
+                result(&self.session, &self.options.model, "orphan output")?;
+                self.finished = true;
+            }
+            Scenario::InvalidStreamOrder => {
+                stream(
+                    &self.session,
+                    json!({"type":"content_block_delta", "index":0,"delta":{"type":"text_delta","text":"unexpected"}}),
+                )?;
+            }
+            Scenario::Approval
+            | Scenario::EarlyPermission
+            | Scenario::ApprovalCancel
+            | Scenario::Question
+            | Scenario::ToolError => {
+                self.request_tool()?;
+                if self.scenario == Scenario::ToolError {
+                    self.finished = true;
+                }
+            }
+            Scenario::Interrupt
+            | Scenario::MissingTerminal
+            | Scenario::InterruptNoTerminal
+            | Scenario::Descendant => {
+                if self.scenario == Scenario::Descendant {
+                    let child = Command::new("/bin/sleep")
+                        .arg("60")
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .spawn()
+                        .map_err(|error| error.to_string())?;
+                    fs::write(
+                        self.directory.join("descendant-pid"),
+                        child.id().to_string(),
+                    )
+                    .map_err(|error| error.to_string())?;
+                    self.descendant = Some(child);
+                }
                 text_start(&self.session)?;
                 if self.scenario == Scenario::MissingTerminal {
                     return Ok(false);
                 }
+            }
+            Scenario::CwdMismatch | Scenario::ModelMismatch | Scenario::SessionMismatch => {
+                text_start(&self.session)?;
+            }
+            Scenario::OversizedOutput => {
+                send(json!({"type":"fixture_oversized", "data":"x".repeat(8 * 1024 * 1024 + 1)}))?;
+            }
+            Scenario::FragmentedOutput => {
+                let frame = format!(
+                    "{}\n",
+                    json!({"type":"system", "subtype":"status", "status":"requesting"})
+                );
+                let mut stdout = io::stdout().lock();
+                for chunk in frame.as_bytes().chunks(3) {
+                    stdout.write_all(chunk).map_err(|error| error.to_string())?;
+                    stdout.flush().map_err(|error| error.to_string())?;
+                    thread::sleep(Duration::from_millis(1));
+                }
+                drop(stdout);
+                text_start(&self.session)?;
+                finish_text(&self.session, &self.options.model)?;
+                self.finished = true;
+            }
+            Scenario::InitializeError | Scenario::ModeMismatch => {
+                return Err("unexpected user after failed initialize".into());
             }
             Scenario::MalformedOutput => {
                 let mut stdout = io::stdout().lock();
@@ -392,7 +546,10 @@ impl Peer {
             || self.finished
             || !matches!(
                 self.scenario,
-                Scenario::Approval | Scenario::ApprovalCancel | Scenario::Question
+                Scenario::Approval
+                    | Scenario::EarlyPermission
+                    | Scenario::ApprovalCancel
+                    | Scenario::Question
             )
         {
             return Err("answer without a pending request".into());
@@ -401,7 +558,11 @@ impl Peer {
             return Err("invalid control response subtype".into());
         }
         let choice = &response["response"];
+        let denied = choice["behavior"] == "deny";
         let content = match choice["behavior"].as_str() {
+            Some("allow") if self.scenario == Scenario::ToolError => {
+                "scripted tool error".to_owned()
+            }
             Some("deny") => "Denied".to_owned(),
             Some("allow") if self.scenario == Scenario::Question => {
                 let updated = &choice["updatedInput"];
@@ -428,7 +589,7 @@ impl Peer {
         send(
             json!({"type":"user", "session_id":self.session, "parent_tool_use_id":null,
             "message":{"role":"user","content":[{"type":"tool_result",
-            "tool_use_id":TOOL,"content":content}]}}),
+            "tool_use_id":TOOL,"content":content,"is_error":denied}]}}),
         )?;
         result(&self.session, &self.options.model, &content)?;
         self.finished = true;
@@ -444,12 +605,29 @@ impl Peer {
                 match frame["request"]["subtype"].as_str() {
                     Some("initialize") if !self.initialized => {
                         self.initialized = true;
+                        if matches!(
+                            self.scenario,
+                            Scenario::InitializeError | Scenario::CatalogFailure
+                        ) {
+                            send(
+                                json!({"type":"control_response", "response":{"subtype":"error", "request_id":id, "error":"scripted initialize failure"}}),
+                            )?;
+                            return Ok(true);
+                        }
+                        let mut models = vec![json!({"value":self.options.model,
+                            "resolvedModel":if self.options.model == "haiku" { "claude-haiku-5-5" } else { &self.options.model },
+                            "displayName":"Scripted model","description":"Test fixture",
+                            "supportsEffort":true,"supportedEffortLevels":["low","medium","high","xhigh","max"]})];
+                        if self.options.model != "haiku" {
+                            models.push(json!({"value":"haiku", "resolvedModel":"claude-haiku-5-5",
+                                "displayName":"Haiku", "description":"Test fixture",
+                                "supportsEffort":true, "supportedEffortLevels":["low","medium","high","xhigh","max"]}));
+                        }
                         control_response(
                             id,
                             json!({"commands":[],"agents":[],
-                            "models":[{"value":self.options.model,
-                                "displayName":"Scripted model","description":"Test fixture",
-                                "supportsEffort":true,"supportedEffortLevels":["low","medium","high"]}],
+                            "models":models,
+                            "current_permission_mode":if self.scenario == Scenario::ModeMismatch { "plan" } else { &self.options.permission_mode },
                             "account":{},"output_style":"default","available_output_styles":[],
                             "claude_code_version":"2.1.311"}),
                         )?;
@@ -482,7 +660,11 @@ impl Peer {
             result(&self.session, &self.options.model, "Request withdrawn")?;
             self.finished = true;
         }
-        if self.stopping && !self.finished && self.directory.join("terminal").exists() {
+        if self.stopping
+            && !self.finished
+            && self.scenario != Scenario::InterruptNoTerminal
+            && self.directory.join("terminal").exists()
+        {
             // This interruption result is a fixture, not an observed native result shape.
             error_result(&self.session, "scripted interruption", Some("interrupted"))?;
             stream(
@@ -500,6 +682,17 @@ fn run() -> Result<(), String> {
     let args: Vec<_> = env::args().skip(1).collect();
     if args == ["--version"] {
         println!("2.1.311 (Claude Code)");
+        return Ok(());
+    }
+    if args == ["auth", "status", "--json"] {
+        let bad = env::var("SPHYRNA_CLAUDE_SCENARIO").as_deref() == Ok("bad-auth");
+        println!(
+            "{}",
+            json!({"loggedIn":!bad,"authMethod":"claude.ai","apiProvider":"firstParty"})
+        );
+        if bad {
+            return Err("scripted authentication failure".into());
+        }
         return Ok(());
     }
     let options = options(&args)?;
@@ -522,6 +715,7 @@ fn run() -> Result<(), String> {
         finished: false,
         withdrawn: false,
         stopping: false,
+        descendant: None,
     };
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
@@ -563,6 +757,10 @@ fn run() -> Result<(), String> {
             Err(RecvTimeoutError::Disconnected) => break,
         }
         peer.release_gates()?;
+    }
+    if let Some(mut child) = peer.descendant {
+        let _ = child.kill();
+        let _ = child.wait();
     }
     Ok(())
 }

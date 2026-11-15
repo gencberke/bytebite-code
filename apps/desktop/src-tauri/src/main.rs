@@ -1,3 +1,6 @@
+use sphyrna_claude::ClaudeProvider;
+#[cfg(not(feature = "acceptance"))]
+use sphyrna_claude::ExecutableSearch as ClaudeExecutableSearch;
 use sphyrna_codex::{CodexProvider, ExecutableSearch};
 use sphyrna_contracts::WorkspaceChangesSnapshot;
 use sphyrna_contracts::{
@@ -6,7 +9,7 @@ use sphyrna_contracts::{
     HistoryReadError, HistoryReadErrorCode, HistoryRequest, HistoryTextChunk, HistoryTextRef,
     HistoryTextWindow, HistoryWindow, SessionControl, SettingsSnapshot, Snapshot, TurnOverview,
 };
-use sphyrna_engine::Engine;
+use sphyrna_engine::{Engine, ProviderRegistry};
 use sphyrna_provider::Provider;
 #[cfg(feature = "acceptance")]
 use sphyrna_provider_test_support::ProcessProvider;
@@ -324,6 +327,11 @@ fn main() {
             fake.scenario = std::env::var("SPHYRNA_SCENARIO").unwrap_or_else(|_| "success".into());
             fake.control_dir = std::env::var_os("SPHYRNA_CONTROL_DIR").map(PathBuf::from);
             provider = Arc::new(fake);
+        } else if std::env::var("SPHYRNA_TEST_DRIVER").as_deref() == Ok("claude") {
+            let executable = std::env::var_os("SPHYRNA_CLAUDE_EXECUTABLE")
+                .map(PathBuf::from)
+                .expect("Claude acceptance requires an explicit scripted executable");
+            provider = Arc::new(ClaudeProvider::new(executable));
         } else {
             let mut codex = if let Some(executable) = std::env::var_os("SPHYRNA_CODEX_EXECUTABLE") {
                 CodexProvider::new(PathBuf::from(executable))
@@ -347,6 +355,30 @@ fn main() {
             .map(PathBuf::from)
             .unwrap_or(workspace)
     };
+    #[cfg(not(feature = "acceptance"))]
+    let providers = {
+        // Legacy Sessions and runtime records keep their original Codex identity.
+        let mut providers =
+            ProviderRegistry::new("default", provider.clone()).expect("default provider");
+        providers
+            .register(
+                "claude",
+                Arc::new(ClaudeProvider::installed(
+                    ClaudeExecutableSearch::environment(),
+                )),
+            )
+            .expect("Claude provider");
+        providers
+    };
+    #[cfg(feature = "acceptance")]
+    let providers = {
+        let primary = if std::env::var("SPHYRNA_TEST_DRIVER").as_deref() == Ok("claude") {
+            "claude"
+        } else {
+            "default"
+        };
+        ProviderRegistry::new(primary, provider.clone()).expect("acceptance provider")
+    };
     // Test scenario selection and gates are deliberately unavailable to ordinary builds.
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -360,7 +392,9 @@ fn main() {
                     "Acceptance build requires an isolated SPHYRNA_DATA_DIR".to_string()
                 });
             let engine = match directory {
-                Ok(directory) => Engine::open(workspace.clone(), provider.clone(), directory),
+                Ok(directory) => {
+                    Engine::open_with_registry(workspace.clone(), providers.clone(), directory)
+                }
                 Err(error) => Engine::unavailable(
                     workspace.clone(),
                     provider.clone(),

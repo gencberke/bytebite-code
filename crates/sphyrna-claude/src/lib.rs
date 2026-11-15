@@ -1,0 +1,828 @@
+mod request;
+mod runtime;
+mod stream;
+use async_trait::async_trait;
+use runtime::Runtime;
+use serde_json::{Value, json};
+use sphyrna_contracts::{
+    ItemKind, ModelInfo, ProviderAvailability, ProviderCapabilities, WorkItem, WorkStatus,
+};
+use sphyrna_provider::{
+    Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
+    protocol::{Outcome, ProviderEvent},
+};
+use sphyrna_runtime::Job;
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{
+    io::AsyncReadExt,
+    sync::mpsc,
+    time::{self, Instant},
+};
+use uuid::Uuid;
+
+#[derive(Clone)]
+pub struct ExecutableSearch {
+    path: Vec<PathBuf>,
+    home: Option<PathBuf>,
+    system: Vec<PathBuf>,
+}
+impl ExecutableSearch {
+    pub fn environment() -> Self {
+        Self::new(
+            std::env::var_os("PATH")
+                .map(|v| std::env::split_paths(&v).collect())
+                .unwrap_or_default(),
+            std::env::var_os("HOME").map(PathBuf::from),
+            vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()],
+        )
+    }
+    pub fn new(path: Vec<PathBuf>, home: Option<PathBuf>, system: Vec<PathBuf>) -> Self {
+        Self { path, home, system }
+    }
+    fn resolve(&self) -> Result<PathBuf, String> {
+        let mut paths = self.path.clone();
+        if let Some(home) = &self.home {
+            paths.extend([home.join(".local/bin"), home.join("bin")]);
+        }
+        paths.extend(self.system.clone());
+        paths
+            .into_iter()
+            .map(|p| p.join("claude"))
+            .find(|p| p.is_file())
+            .ok_or("Claude Code is not available in PATH or supported install locations")?
+            .canonicalize()
+            .map_err(|e| format!("Claude Code install path is unavailable: {e}"))
+    }
+}
+#[derive(Clone, Copy, Default)]
+pub enum Mode {
+    #[default]
+    Manual,
+    AcceptEdits,
+    Plan,
+}
+impl Mode {
+    fn flag(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::AcceptEdits => "acceptEdits",
+            Self::Plan => "plan",
+        }
+    }
+    fn reported(self) -> &'static str {
+        match self {
+            Self::Manual => "default",
+            _ => self.flag(),
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::Manual => "Manual",
+            Self::AcceptEdits => "Accept edits",
+            Self::Plan => "Plan",
+        }
+    }
+}
+#[derive(Clone, Default)]
+struct Selection {
+    generation: u64,
+    path: Option<PathBuf>,
+}
+#[derive(Clone)]
+pub struct ClaudeProvider {
+    selected: Arc<Mutex<Selection>>,
+    search: Option<ExecutableSearch>,
+    prepared: Arc<Mutex<Option<Result<String, String>>>>,
+    mode: Mode,
+}
+impl ClaudeProvider {
+    pub fn installed(search: ExecutableSearch) -> Self {
+        Self {
+            selected: Arc::new(Mutex::new(Selection::default())),
+            search: Some(search),
+            prepared: Arc::new(Mutex::new(None)),
+            mode: Mode::Manual,
+        }
+    }
+    pub fn new(executable: PathBuf) -> Self {
+        Self {
+            selected: Arc::new(Mutex::new(Selection {
+                generation: 0,
+                path: Some(executable),
+            })),
+            search: None,
+            prepared: Arc::new(Mutex::new(None)),
+            mode: Mode::Manual,
+        }
+    }
+    pub fn with_mode(mut self, mode: Mode) -> Self {
+        self.mode = mode;
+        self
+    }
+    fn executable(&self) -> Result<PathBuf, String> {
+        let path = self.selected.lock().unwrap().path.clone();
+        match path {
+            Some(p) if p.is_file() => Ok(p),
+            _ => Err("Claude Code executable unavailable; run setup again".into()),
+        }
+    }
+}
+fn tested(v: &str) -> bool {
+    v == "2.1.311 (Claude Code)"
+}
+async fn probe(
+    executable: &Path,
+    workspace: &Path,
+    args: &[&str],
+    registry: Option<Arc<dyn RuntimeRegistry>>,
+) -> Result<Vec<u8>, String> {
+    let (mut job, input, output) = Job::spawn_probe(executable, workspace, args, registry).await?;
+    drop(input);
+    let result = time::timeout(Duration::from_secs(10), async {
+        let mut data = vec![];
+        output
+            .take(65537)
+            .read_to_end(&mut data)
+            .await
+            .map_err(|e| e.to_string())?;
+        if data.len() > 65536 {
+            return Err("Claude check output exceeds 64 KiB".into());
+        }
+        let status = job.version_status()?;
+        if let Some(error) = status.error {
+            return Err(format!("Claude check failed: {error}"));
+        }
+        if !status.success {
+            if args == ["auth", "status", "--json"]
+                && serde_json::from_slice::<Value>(&data)
+                    .is_ok_and(|value| value["loggedIn"] == false)
+            {
+                return Err("Claude Code is not signed in; sign in using the CLI and retry".into());
+            }
+            return Err("Claude check failed".into());
+        }
+        Ok(data)
+    })
+    .await
+    .map_err(|_| "Claude check timed out".to_string())
+    .and_then(|x| x);
+    job.cleanup()?;
+    result
+}
+async fn version(
+    executable: &Path,
+    workspace: &Path,
+    registry: Option<Arc<dyn RuntimeRegistry>>,
+) -> Result<String, String> {
+    let data = probe(executable, workspace, &["--version"], registry).await?;
+    let v = String::from_utf8(data)
+        .map_err(|_| "Claude version is not UTF-8")?
+        .trim()
+        .to_string();
+    if v.is_empty() {
+        Err("Claude version is empty".into())
+    } else {
+        Ok(v)
+    }
+}
+fn verify_mode(init: &Value, mode: Mode) -> Result<(), String> {
+    if init["current_permission_mode"] != mode.reported() {
+        return Err(format!(
+            "Claude permission mode mismatch: requested {}, reported {}",
+            mode.reported(),
+            init["current_permission_mode"]
+        ));
+    }
+    Ok(())
+}
+fn models(init: &Value) -> Result<Vec<ModelInfo>, String> {
+    let raw = init["models"]
+        .as_array()
+        .filter(|v| !v.is_empty() && v.len() <= 1000)
+        .ok_or("Claude model catalog is invalid")?;
+    raw.iter()
+        .map(|m| {
+            let id = m["value"].as_str().ok_or("Claude model missing value")?;
+            let efforts = m["supportedEffortLevels"]
+                .as_array()
+                .ok_or("Claude model missing efforts")?
+                .iter()
+                .map(|v| {
+                    v.as_str()
+                        .map(String::from)
+                        .ok_or("Claude model effort invalid".to_string())
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            if efforts.is_empty() || efforts.iter().any(|effort| effort.is_empty()) {
+                return Err("Claude model has no usable effort levels".into());
+            }
+            let default_effort = if efforts.iter().any(|v| v == "medium") {
+                "medium".to_string()
+            } else {
+                efforts.first().cloned().unwrap_or_default()
+            };
+            Ok(ModelInfo {
+                id: id.into(),
+                label: m["displayName"]
+                    .as_str()
+                    .ok_or("Claude model missing display name")?
+                    .into(),
+                efforts,
+                default_effort,
+                is_default: id == "default",
+            })
+        })
+        .collect()
+}
+#[async_trait]
+impl Provider for ClaudeProvider {
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        let mut p = self.clone();
+        p.selected = Arc::new(Mutex::new(self.selected.lock().unwrap().clone()));
+        p.prepared = Arc::new(Mutex::new(None));
+        Arc::new(p)
+    }
+    async fn prepare_version_owned(
+        self: Arc<Self>,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<Option<ProviderVersion>, String> {
+        let result = match self.executable() {
+            Ok(path) => {
+                self.selected.lock().unwrap().path = Some(path.clone());
+                version(&path, &workspace, registry).await
+            }
+            Err(e) => Err(e),
+        };
+        *self.prepared.lock().unwrap() = Some(result.clone());
+        result.map(|version| {
+            Some(ProviderVersion {
+                tested: tested(&version),
+                version,
+            })
+        })
+    }
+    fn descriptor(&self) -> ProviderDescriptor {
+        ProviderDescriptor {
+            name: "Claude Code".into(),
+            requires_setup: true,
+            runtime_mode: self.mode.label().into(),
+            capabilities: ProviderCapabilities {
+                continuation: true,
+                interrupt: true,
+                approvals: true,
+                questions: true,
+                ..Default::default()
+            },
+        }
+    }
+    fn reap_runtime(&self, token: &str) -> Result<(), String> {
+        Job::reap(token)
+    }
+    async fn inspect(
+        &self,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<ProviderAvailability, String> {
+        let (generation, path) = {
+            let mut selected = self.selected.lock().unwrap();
+            selected.generation = selected
+                .generation
+                .checked_add(1)
+                .ok_or("Claude setup generation exhausted")?;
+            let path = if let Some(search) = &self.search {
+                selected.path = None;
+                search.resolve()?
+            } else {
+                selected
+                    .path
+                    .clone()
+                    .ok_or("Claude executable unavailable")?
+            };
+            (selected.generation, path)
+        };
+        let v = version(&path, &workspace, registry.clone()).await?;
+        let auth = probe(
+            &path,
+            &workspace,
+            &["auth", "status", "--json"],
+            registry.clone(),
+        )
+        .await?;
+        let auth: Value =
+            serde_json::from_slice(&auth).map_err(|_| "Claude authentication status is invalid")?;
+        if auth["loggedIn"] != true {
+            return Err("Claude Code is not signed in; sign in using the CLI and retry".into());
+        }
+        let mut rt = Runtime::spawn(
+            &path,
+            &workspace,
+            &[
+                "-p",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--safe-mode",
+                "--strict-mcp-config",
+                "--tools",
+                "",
+                "--no-session-persistence",
+                "--permission-mode",
+                "manual",
+            ],
+            registry,
+        )
+        .await?;
+        let result = async {
+            let init = rt.initialize().await?;
+            verify_mode(&init, Mode::Manual)?;
+            Ok(ProviderAvailability {
+                executable: path.to_string_lossy().into(),
+                tested: tested(&v),
+                version: v,
+                models: models(&init)?,
+            })
+        }
+        .await;
+        rt.cleanup()?;
+        if result.is_ok() {
+            let mut selected = self.selected.lock().unwrap();
+            if selected.generation == generation {
+                selected.path = Some(path)
+            }
+        }
+        result
+    }
+    async fn run(
+        &self,
+        request: StartRequest,
+        mut controls: mpsc::UnboundedReceiver<ProviderControl>,
+        events: mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<(), String> {
+        let prepared = self.prepared.lock().unwrap().clone();
+        let path = self.executable()?;
+        let v = match prepared {
+            Some(v) => v?,
+            None => version(&path, &request.workspace, request.runtime_registry.clone()).await?,
+        };
+        let is_tested = tested(&v);
+        events
+            .send(ProviderEvent::VersionDetected {
+                version: v.clone(),
+                tested: is_tested,
+            })
+            .map_err(|_| "Engine unavailable")?;
+        if !is_tested && !request.acknowledged_versions.contains(&v) {
+            return Err(format!(
+                "Claude version {v} is untested. Acknowledge the warning before starting work."
+            ));
+        }
+        let effort = request
+            .model_selection
+            .effort
+            .as_deref()
+            .ok_or("Claude requires an explicit effort")?;
+        let reference = request
+            .conversation_reference
+            .clone()
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        let flag = if request.conversation_reference.is_some() {
+            "--resume"
+        } else {
+            "--session-id"
+        };
+        let args = [
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--permission-prompt-tool",
+            "stdio",
+            "--permission-mode",
+            self.mode.flag(),
+            "--model",
+            &request.model_selection.model,
+            "--effort",
+            effort,
+            flag,
+            &reference,
+        ];
+        let mut rt = Runtime::spawn(
+            &path,
+            &request.workspace,
+            &args,
+            request.runtime_registry.clone(),
+        )
+        .await?;
+        let outcome = run_turn(
+            &mut rt,
+            &request,
+            &reference,
+            self.mode,
+            &v,
+            &mut controls,
+            &events,
+        )
+        .await;
+        rt.close();
+        let _ = time::timeout(Duration::from_millis(700), async {
+            while rt.read().await.is_ok() {}
+        })
+        .await;
+        rt.cleanup()
+            .map_err(|e| format!("Claude cleanup failed: {e}"))?;
+        match outcome {
+            Ok(Some(outcome)) => {
+                events
+                    .send(ProviderEvent::Terminal { outcome })
+                    .map_err(|_| "Engine unavailable".to_string())?;
+                Ok(())
+            }
+            Ok(None) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+}
+fn verify_init(
+    frame: &Value,
+    request: &StartRequest,
+    reference: &str,
+    resolved: &str,
+    mode: Mode,
+) -> Result<(), String> {
+    let cwd = frame["cwd"]
+        .as_str()
+        .ok_or("Claude init missing workspace")?;
+    let expected = std::fs::canonicalize(&request.workspace)
+        .map_err(|e| format!("Claude workspace unavailable: {e}"))?;
+    let reported = std::fs::canonicalize(cwd)
+        .map_err(|e| format!("Claude reported invalid workspace {cwd}: {e}"))?;
+    if expected != reported {
+        return Err(format!(
+            "Claude workspace mismatch: requested {}, reported {}",
+            expected.display(),
+            reported.display()
+        ));
+    }
+    let model = frame["model"].as_str().unwrap_or("");
+    if model != request.model_selection.model && model != resolved {
+        return Err(format!(
+            "Claude model mismatch: requested {} or {resolved}, reported {model}",
+            request.model_selection.model
+        ));
+    }
+    let session = frame["session_id"].as_str().unwrap_or("");
+    if session != reference {
+        return Err(format!(
+            "Claude conversation mismatch: requested {reference}, reported {session}"
+        ));
+    }
+    if frame["permissionMode"] != mode.reported() {
+        return Err(format!(
+            "Claude permission mode mismatch: requested {}, reported {}",
+            mode.reported(),
+            frame["permissionMode"]
+        ));
+    }
+    Ok(())
+}
+async fn run_turn(
+    rt: &mut Runtime,
+    request: &StartRequest,
+    reference: &str,
+    mode: Mode,
+    version: &str,
+    controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+    events: &mpsc::UnboundedSender<ProviderEvent>,
+) -> Result<Option<Outcome>, String> {
+    let init = tokio::select! { result=rt.initialize()=>result.map_err(|e|format!("Claude {version}: {e}"))?, control=controls.recv()=>{match control {Some(ProviderControl::Interrupt)=>return Ok(Some(Outcome::Interrupted)),_=>return Ok(None)}}};
+    verify_mode(&init, mode)?;
+    let selected = init["models"]
+        .as_array()
+        .and_then(|models| {
+            models
+                .iter()
+                .find(|m| m["value"] == request.model_selection.model)
+        })
+        .ok_or("Selected Claude model is unavailable")?;
+    let resolved = selected["resolvedModel"]
+        .as_str()
+        .ok_or("Claude model has no resolved id")?
+        .to_string();
+    let effort = request
+        .model_selection
+        .effort
+        .as_deref()
+        .ok_or("Claude requires an explicit effort")?;
+    if !selected["supportedEffortLevels"]
+        .as_array()
+        .is_some_and(|levels| levels.iter().any(|v| v.as_str() == Some(effort)))
+    {
+        return Err("Selected Claude effort is unavailable".into());
+    }
+    rt.write(&json!({"type":"user","message":{"role":"user","content":request.text},"parent_tool_use_id":null})).await?;
+    let mut verified = false;
+    let mut pending = request::Requests::new();
+    let mut submitted: HashMap<String, String> = HashMap::new();
+    let mut seen = HashSet::new();
+    let mut stopping = false;
+    let mut deadline = None;
+    let mut streams = stream::Streams::default();
+    let mut tools: HashMap<String, (String, String)> = HashMap::new();
+    let startup_deadline = Instant::now() + Duration::from_secs(15);
+    enum Incoming {
+        Control(Option<ProviderControl>),
+        Frame(Result<Value, String>),
+        Deadline,
+        StartupDeadline,
+    }
+    loop {
+        let incoming = tokio::select! {
+            biased;
+            control=controls.recv(), if !stopping => Incoming::Control(control),
+            _=async {if let Some(d)=deadline {time::sleep_until(d).await} else {std::future::pending::<()>().await}}, if stopping => Incoming::Deadline,
+            _=time::sleep_until(startup_deadline), if !verified && !stopping => Incoming::StartupDeadline,
+            frame=rt.read()=>Incoming::Frame(frame),
+        };
+        match incoming {
+            Incoming::Control(control) => match control {
+                Some(ProviderControl::Interrupt) => {
+                    pending.clear();
+                    stopping = true;
+                    deadline = Some(Instant::now() + Duration::from_secs(3));
+                    rt.write(&json!({"type":"control_request","request_id":"sphyrna:interrupt","request":{"subtype":"interrupt"}})).await?;
+                }
+                Some(ProviderControl::Shutdown) | None => return Ok(None),
+                Some(ProviderControl::Answer {
+                    reference,
+                    option_id,
+                    permit,
+                }) => {
+                    if permit.is_live()
+                        && let Some(p) = pending.get(&reference)
+                    {
+                        let answer = p.approval(&option_id)?;
+                        if permit.is_live() {
+                            rt.write(&json!({"type":"control_response","response":{"subtype":"success","request_id":reference,"response":answer}})).await?;
+                            let tool_id = p.tool_id().to_owned();
+                            pending.remove(&reference);
+                            submitted.insert(reference.clone(), tool_id);
+                            let _ = events.send(ProviderEvent::ResponseSubmitted { reference });
+                        }
+                    }
+                }
+                Some(ProviderControl::AnswerQuestion {
+                    reference,
+                    answers,
+                    permit,
+                }) => {
+                    if permit.is_live()
+                        && let Some(p) = pending.get(&reference)
+                    {
+                        let answer = p.question(&answers)?;
+                        if permit.is_live() {
+                            rt.write(&json!({"type":"control_response","response":{"subtype":"success","request_id":reference,"response":answer}})).await?;
+                            let tool_id = p.tool_id().to_owned();
+                            pending.remove(&reference);
+                            submitted.insert(reference.clone(), tool_id);
+                            let _ = events.send(ProviderEvent::ResponseSubmitted { reference });
+                        }
+                    }
+                }
+            },
+            Incoming::Deadline => return Ok(Some(Outcome::Interrupted)),
+            Incoming::StartupDeadline => {
+                let _ = rt.write(&json!({"type":"control_request","request_id":"sphyrna:interrupt","request":{"subtype":"interrupt"}})).await;
+                return Err("Claude did not confirm the workspace and model in time".into());
+            }
+            Incoming::Frame(frame) => {
+                let frame = match frame {
+                    Ok(v) => v,
+                    Err(e) => {
+                        if stopping {
+                            return Ok(Some(Outcome::Interrupted));
+                        }
+                        return Err(e);
+                    }
+                };
+                let kind = frame["type"].as_str().unwrap_or("");
+                if kind == "result" {
+                    if stopping {
+                        return Ok(Some(Outcome::Interrupted));
+                    }
+                    if frame["is_error"] == true || frame["subtype"] != "success" {
+                        let message = frame["errors"]
+                            .as_array()
+                            .map(|e| {
+                                e.iter()
+                                    .filter_map(Value::as_str)
+                                    .collect::<Vec<_>>()
+                                    .join("; ")
+                            })
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| frame["result"].as_str().map(String::from))
+                            .unwrap_or_else(|| "Claude Turn failed".into());
+                        return Ok(Some(Outcome::Failed { message }));
+                    }
+                    if !verified {
+                        return Err(
+                            "Claude returned a result before confirming workspace and model".into(),
+                        );
+                    }
+                    return Ok(Some(Outcome::Completed));
+                }
+                if stopping {
+                    continue;
+                }
+                if kind == "system" && frame["subtype"] == "init" {
+                    if let Err(error) = verify_init(&frame, request, reference, &resolved, mode) {
+                        let _ = rt.write(&json!({"type":"control_request","request_id":"sphyrna:interrupt","request":{"subtype":"interrupt"}})).await;
+                        return Err(error);
+                    }
+                    if verified {
+                        return Err("Claude sent duplicate initialization".into());
+                    }
+                    verified = true;
+                    let _ = events.send(ProviderEvent::ModelResolved {
+                        model: resolved.clone(),
+                    });
+                    if request.conversation_reference.is_none() {
+                        let _ = events.send(ProviderEvent::ConversationConfirmed {
+                            reference: reference.into(),
+                        });
+                    }
+                    continue;
+                }
+                if !verified {
+                    if matches!(
+                        kind,
+                        "assistant" | "user" | "stream_event" | "control_request"
+                    ) {
+                        let _=rt.write(&json!({"type":"control_request","request_id":"sphyrna:interrupt","request":{"subtype":"interrupt"}})).await;
+                        return Err(
+                            "Claude output arrived before workspace and model verification".into(),
+                        );
+                    }
+                    continue;
+                }
+                match kind {
+                    "control_request" => {
+                        let id = frame["request_id"]
+                            .as_str()
+                            .ok_or("Claude request missing id")?
+                            .to_owned();
+                        if frame["request"]["subtype"] != "can_use_tool" {
+                            return Err(format!(
+                                "Unsupported blocking Claude request: {}",
+                                frame["request"]["subtype"]
+                            ));
+                        }
+                        if !seen.insert(id.clone()) {
+                            return Err("Duplicate Claude request id".into());
+                        }
+                        let (p, event) = request::normalize(&id, &frame["request"])?;
+                        let native = &frame["request"];
+                        tools.entry(p.tool_id().to_owned()).or_insert_with(|| {
+                            (
+                                native["tool_name"].as_str().unwrap_or("Tool").to_owned(),
+                                native["input"].to_string(),
+                            )
+                        });
+                        pending.insert(id, p);
+                        let _ = events.send(event);
+                    }
+                    "control_cancel_request" => {
+                        let id = frame["request_id"]
+                            .as_str()
+                            .ok_or("Claude cancellation missing id")?;
+                        if pending.remove(id).is_some() || submitted.remove(id).is_some() {
+                            let _ = events.send(ProviderEvent::RequestResolved {
+                                reference: id.into(),
+                            });
+                        }
+                    }
+                    "stream_event" => streams.ingest(&frame, events)?,
+                    "assistant" => {
+                        let id = frame["message"]["id"]
+                            .as_str()
+                            .ok_or("Claude assistant missing message id")?;
+                        let content = frame["message"]["content"]
+                            .as_array()
+                            .ok_or("Claude assistant missing content")?;
+                        for (index, block) in content.iter().enumerate() {
+                            let reference = format!("{id}:{index}");
+                            match block["type"].as_str() {
+                                Some("text") => {
+                                    let text = block["text"].as_str().unwrap_or("");
+                                    let _ = events.send(ProviderEvent::ItemUpdated {
+                                        completed: true,
+                                        reference,
+                                        item_kind: ItemKind::AssistantMessage,
+                                        text: text.into(),
+                                        work: None,
+                                    });
+                                }
+                                Some("thinking") => {
+                                    let text = block["thinking"].as_str().unwrap_or("");
+                                    if !text.is_empty() {
+                                        let _ = events.send(ProviderEvent::ItemUpdated {
+                                            completed: true,
+                                            reference,
+                                            item_kind: ItemKind::Reasoning,
+                                            text: text.into(),
+                                            work: None,
+                                        });
+                                    }
+                                }
+                                Some("tool_use") => {
+                                    let tool_id = block["id"]
+                                        .as_str()
+                                        .ok_or("Claude tool missing id")?
+                                        .to_owned();
+                                    let name = block["name"]
+                                        .as_str()
+                                        .ok_or("Claude tool missing name")?
+                                        .to_owned();
+                                    let text = block["input"].to_string();
+                                    tools.insert(tool_id.clone(), (name.clone(), text.clone()));
+                                    let _ = events.send(ProviderEvent::ItemUpdated {
+                                        completed: false,
+                                        reference: tool_id,
+                                        item_kind: ItemKind::Tool,
+                                        text: text.clone(),
+                                        work: Some(WorkItem {
+                                            title: name,
+                                            status: WorkStatus::Running,
+                                            output: String::new(),
+                                            output_dropped_bytes: 0,
+                                            changes: vec![],
+                                        }),
+                                    });
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    "user" => {
+                        if let Some(blocks) = frame["message"]["content"].as_array() {
+                            for block in blocks {
+                                if block["type"] == "tool_result" {
+                                    let id = block["tool_use_id"]
+                                        .as_str()
+                                        .ok_or("Claude tool result missing id")?;
+                                    let resolved_requests: Vec<_> = submitted
+                                        .iter()
+                                        .filter(|(_, tool_id)| tool_id.as_str() == id)
+                                        .map(|(request_id, _)| request_id.clone())
+                                        .collect();
+                                    for request_id in resolved_requests {
+                                        submitted.remove(&request_id);
+                                        let _ = events.send(ProviderEvent::RequestResolved {
+                                            reference: request_id,
+                                        });
+                                    }
+                                    {
+                                        let fallback = ("Tool result".to_string(), String::new());
+                                        let (name, text) = tools.get(id).unwrap_or(&fallback);
+                                        let output = match &block["content"] {
+                                            Value::String(s) => s.clone(),
+                                            v => v.to_string(),
+                                        };
+                                        let _ = events.send(ProviderEvent::ItemUpdated {
+                                            completed: true,
+                                            reference: id.into(),
+                                            item_kind: ItemKind::Tool,
+                                            text: text.clone(),
+                                            work: Some(WorkItem {
+                                                title: name.clone(),
+                                                status: if block["is_error"] == true {
+                                                    WorkStatus::Failed
+                                                } else {
+                                                    WorkStatus::Succeeded
+                                                },
+                                                output,
+                                                output_dropped_bytes: 0,
+                                                changes: vec![],
+                                            }),
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}

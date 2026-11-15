@@ -133,7 +133,7 @@ standing fact.
 | Check import boundaries in lint | `eslint.config.mjs` rejects the UI import boundaries (components, mock and real source); the engine's dependency rule above is documented and not yet checked by a tool | [GEN-56](https://linear.app/gencberke/issue/GEN-56) | Any time; cheapest first |
 | Settings and providers own their state | One 851-line controller copies every domain into one state with one listener list; the session screen re-renders on any change. History already has its own stores. | [GEN-57](https://linear.app/gencberke/issue/GEN-57) | Provider management, General settings |
 | Composer owns draft, send and attachments | Drafts, sending and attachments sit in the shared controller | [GEN-58](https://linear.app/gencberke/issue/GEN-58) | Attachments |
-| Provider interface without test providers | `sphyrna-provider` holds the interface; scripted/fake providers live in `sphyrna-provider-test-support`; no Claude adapter crate | [GEN-59](https://linear.app/gencberke/issue/GEN-59) | Claude Code |
+| Provider interface without test providers | `sphyrna-provider` holds only the interface; test peers live in `sphyrna-provider-test-support`; Codex and Claude use `sphyrna-runtime` for owned processes | [GEN-59](https://linear.app/gencberke/issue/GEN-59) | Claude Code |
 | Queue rules decide from explicit inputs (pilot) | Engine `lib.rs` is 2,347 lines; 14 rule files import everything from it and can reach the whole state | [GEN-60](https://linear.app/gencberke/issue/GEN-60) | Steer and queue editing |
 | Run one engine test; map changes to checks | Only native tests select a case; engine tests run all or nothing | [GEN-61](https://linear.app/gencberke/issue/GEN-61) | Any time |
 | Measure before optimizing | No baseline for startup, streaming or control delay | [GEN-62](https://linear.app/gencberke/issue/GEN-62) | After M1 unless a problem is named |
@@ -205,7 +205,9 @@ retain their surviving guarantees; the paging extension changes the read boundar
 
 Runtime registry callbacks commit the exact launchd label before registration,
 then the validated coalition and boot-session UUID before the private launcher
-executes Codex. Both setup inspection and Turn runtimes use this boundary.
+executes a provider. `sphyrna-runtime` supplies this boundary to both Codex and
+Claude; setup probes, inspection and Turn runtimes use it. The shared
+`sphyrna-runtime-launcher` preserves the existing recovery-token format.
 Cleanup removes a record only after confirmed coalition/job cleanup; failure
 keeps it and blocks new work. Launch reaping runs outside the engine lock, so
 history is readable immediately. Setup and sends wait until reaping succeeds.
@@ -290,10 +292,14 @@ Start with the fewest that keep the boundaries enforceable. Split further only w
 | `sphyrna-provider-test-support` | Scripted/fake provider and protocol fixtures for tests and acceptance builds. | contracts, provider |
 | `sphyrna-engine`    | Session state, entity transactions, provider effects, recovery, SQLite and Session-authorized workspace reads; checkpoint settlement is later work. | contracts, provider, checkpoint |
 | `sphyrna-checkpoint` | Standalone Git capture foundation and a separate bounded read-only current-workspace query. | contracts |
-| adapter crates      | One per driver, added with each real provider.                                                 | contracts, provider      |
+| `sphyrna-runtime` | macOS launchd jobs, private transport, coalition cleanup and probe exit status. | provider |
+| adapter crates | `sphyrna-codex` and `sphyrna-claude`: provider protocol and policy translation. | contracts, provider, runtime |
 | `apps/desktop/src-tauri` | The binary: wires adapters into the engine and exposes it to the web view.                | everything above         |
 
-Production dependencies preserve these boundaries: the engine never depends on an adapter crate or Tauri, and adapters never depend on the engine. A driver's headless integration tests may link the engine as a dev dependency; it is absent from the production dependency graph. The Codex driver is `sphyrna-codex`; its protocol/ownership bounds are in that crate's README.
+Production dependencies preserve these boundaries: the engine never depends on an adapter crate or Tauri, and adapters never depend on the engine. A driver's headless integration tests may link the engine as a dev dependency; it is absent from the production dependency graph. Adapter protocol details are in each crate's README. The production host preserves
+`default` as Codex and registers Claude separately as `claude`; new-session UI
+selection is not connected by this engine slice. Existing Sessions and recovery
+records never change owner when the primary provider changes.
 
 ## UI and engine seam
 
@@ -328,7 +334,11 @@ T3 Code has three separate mechanisms. Switching providers inside a session is d
 
 ## Open questions
 
-Checkpoint detection and initial baselines for folders that become Git repositories, worktree management, and the Claude provider protocol remain open. See Linear for the current work and decision boundaries ([GEN-14](https://linear.app/gencberke/issue/GEN-14) for Claude; [tracking](workflows/tracking.md)).
+Checkpoint detection and initial baselines for folders that become Git repositories
+and worktree management remain open. Claude protocol decisions are agreed (D-44);
+the engine adapter is tracked under [GEN-87](https://linear.app/gencberke/issue/GEN-87),
+while connected UI and installed-provider acceptance remain
+[GEN-15](https://linear.app/gencberke/issue/GEN-15).
 
 ## Paged history (planned)
 

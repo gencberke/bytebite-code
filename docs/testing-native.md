@@ -231,7 +231,7 @@ catalog frames larger than 128 KiB; C2-file expands real update hunks and retain
 add/delete bodies; C6 quits double-forked/reparented work with an unrelated live
 sentinel and a gated delayed disk effect. Headless tests force the unsent-selection
 closure race and terminal/Stop/Quit reparenting while the adapter cannot observe
-the intermediate forks. The Codex launcher is built alongside the peers/host.
+the intermediate forks. The shared `sphyrna-runtime-launcher` is built alongside the peers/host.
 Live fixture setup selects the owner's requested model/effort through the actual
 menu and rejects unavailable catalog values before submitting model work.
 

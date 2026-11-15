@@ -436,3 +436,176 @@ async fn missing_terminal_and_malformed_frames_remain_visible_to_the_client() {
     incomplete.raw_write("{} ").await;
     assert!(!incomplete.finish().await.success());
 }
+
+#[tokio::test]
+async fn startup_checks_report_selected_mode_catalog_and_auth() {
+    let fixture = Fixture::new();
+    let mut peer = Peer::spawn(
+        &fixture,
+        "text",
+        &[
+            "--permission-mode",
+            "acceptEdits",
+            "--model",
+            "haiku",
+            "--effort",
+            "high",
+            "--session-id",
+            "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        ],
+    );
+    peer.write(
+        json!({"type":"control_request", "request_id":"init", "request":{"subtype":"initialize"}}),
+    )
+    .await;
+    let reply = peer.line().await;
+    assert_eq!(
+        reply["response"]["response"]["current_permission_mode"],
+        "acceptEdits"
+    );
+    assert_eq!(
+        reply["response"]["response"]["models"][0]["resolvedModel"],
+        "claude-haiku-5-5"
+    );
+    assert!(
+        reply["response"]["response"]["models"][0]["supportedEffortLevels"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("high"))
+    );
+    peer.user().await;
+    let init = peer.line().await;
+    assert_eq!(init["session_id"], "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    assert_eq!(init["model"], "claude-haiku-5-5");
+    peer.through_result().await;
+    assert!(peer.finish().await.success());
+    for (scenario, expected) in [("text", true), ("bad-auth", false)] {
+        let output = Command::new(env!("CARGO_BIN_EXE_sphyrna-scripted-claude"))
+            .args(["auth", "status", "--json"])
+            .env("SPHYRNA_CLAUDE_SCENARIO", scenario)
+            .current_dir(&fixture.workspace)
+            .output()
+            .await
+            .unwrap();
+        assert_eq!(output.status.success(), expected);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&output.stdout).unwrap()["loggedIn"],
+            expected
+        );
+    }
+}
+
+#[tokio::test]
+async fn startup_failure_fixtures_do_not_consume_a_user_message() {
+    for scenario in ["initialize-error", "catalog-failure", "mode-mismatch"] {
+        let fixture = Fixture::new();
+        let mut peer = Peer::spawn(&fixture, scenario, &[]);
+        peer.write(json!({"type":"control_request", "request_id":"init", "request":{"subtype":"initialize"}})).await;
+        let reply = peer.line().await;
+        if scenario == "mode-mismatch" {
+            assert_eq!(
+                reply["response"]["response"]["current_permission_mode"],
+                "plan"
+            );
+        } else {
+            assert_eq!(reply["response"]["subtype"], "error");
+        }
+        assert!(!fixture.control.join("user-received").exists());
+        assert!(peer.finish().await.success());
+    }
+}
+
+#[tokio::test]
+async fn mismatches_and_fragmented_or_oversized_frames_are_observable() {
+    for scenario in ["cwd-mismatch", "model-mismatch", "session-mismatch"] {
+        let fixture = Fixture::new();
+        let mut peer = Peer::spawn(&fixture, scenario, &[]);
+        let init = peer.start().await;
+        match scenario {
+            "cwd-mismatch" => assert_ne!(init["cwd"], fixture.workspace.to_string_lossy().as_ref()),
+            "model-mismatch" => assert_eq!(init["model"], "unexpected-model"),
+            _ => assert_ne!(init["session_id"], "11111111-1111-4111-8111-111111111111"),
+        }
+        assert!(fixture.control.join("user-received").exists());
+        assert!(peer.finish().await.success());
+    }
+    let fixture = Fixture::new();
+    let mut peer = Peer::spawn(&fixture, "fragmented-output", &[]);
+    peer.start().await;
+    assert_eq!(peer.line().await["status"], "requesting");
+    assert_eq!(
+        peer.through_result().await.last().unwrap()["result"],
+        "Hello, world."
+    );
+    assert!(peer.finish().await.success());
+    let mut peer = Peer::spawn(&fixture, "oversized-output", &[]);
+    peer.start().await;
+    assert_eq!(
+        peer.line().await["data"].as_str().unwrap().len(),
+        8 * 1024 * 1024 + 1
+    );
+    assert!(peer.finish().await.success());
+}
+
+#[tokio::test]
+async fn tool_error_and_interrupt_without_terminal_are_controllable() {
+    let fixture = Fixture::new();
+    let mut peer = Peer::spawn(&fixture, "tool-error", &[]);
+    peer.start().await;
+    let tool = peer.line().await;
+    assert_eq!(tool["message"]["content"][0]["type"], "tool_use");
+    let frames = peer.through_result().await;
+    assert_eq!(frames[0]["type"], "user");
+    assert_eq!(
+        frames[0]["message"]["content"][0]["tool_use_id"],
+        tool["message"]["content"][0]["id"]
+    );
+    assert_eq!(frames[0]["message"]["content"][0]["is_error"], true);
+    assert!(!fixture.workspace.join("approved.txt").exists());
+    assert!(peer.finish().await.success());
+    let mut peer = Peer::spawn(&fixture, "interrupt-no-terminal", &[]);
+    peer.start().await;
+    for _ in 0..3 {
+        peer.line().await;
+    }
+    peer.write(
+        json!({"type":"control_request", "request_id":"stop", "request":{"subtype":"interrupt"}}),
+    )
+    .await;
+    assert_eq!(peer.line().await["response"]["request_id"], "stop");
+    fixture.gate("terminal");
+    assert!(
+        timeout(Duration::from_millis(100), peer.raw_line())
+            .await
+            .is_err()
+    );
+    assert!(peer.finish().await.success());
+}
+
+#[tokio::test]
+async fn descendant_is_recorded_and_reaped_on_normal_peer_exit() {
+    let fixture = Fixture::new();
+    let mut peer = Peer::spawn(&fixture, "descendant", &[]);
+    peer.start().await;
+    fixture.wait_for("descendant-pid").await;
+    let pid = fs::read_to_string(fixture.control.join("descendant-pid")).unwrap();
+    assert!(
+        Command::new("/bin/kill")
+            .args(["-0", &pid])
+            .stderr(Stdio::null())
+            .status()
+            .await
+            .unwrap()
+            .success()
+    );
+    assert!(peer.finish().await.success());
+    assert!(
+        !Command::new("/bin/kill")
+            .args(["-0", &pid])
+            .stderr(Stdio::null())
+            .status()
+            .await
+            .unwrap()
+            .success()
+    );
+}

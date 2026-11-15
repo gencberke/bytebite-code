@@ -1,5 +1,7 @@
 //! macOS runtime ownership: a private launchd job gives fork/exec descendants an
 //! inherited kernel coalition, independent of current parents and process groups.
+pub const FRAME_LIMIT: usize = 8 * 1024 * 1024;
+
 use serde::{Deserialize, Serialize};
 use sphyrna_provider::RuntimeRegistry;
 use std::{
@@ -8,14 +10,14 @@ use std::{
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct Identity {
+pub struct Identity {
     pub pid: u32,
     pub unique_id: u64,
     pub pid_version: u32,
     pub coalition: u64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SignalOutcome {
+pub enum SignalOutcome {
     Sent,
     AlreadyGone,
 }
@@ -31,7 +33,7 @@ struct Bootstrap {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct VersionStatus {
+pub struct VersionStatus {
     pub success: bool,
     pub error: Option<String>,
 }
@@ -59,8 +61,8 @@ mod mac {
         net::{UnixListener, UnixStream},
         time,
     };
-    pub(crate) type Input = UnixStream;
-    pub(crate) type Output = UnixStream;
+    pub type Input = UnixStream;
+    pub type Output = UnixStream;
     #[repr(C)]
     #[derive(Default)]
     struct UniqueInfo {
@@ -190,7 +192,7 @@ mod mac {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| format!("Could not start Codex runtime ownership: {e}"))?;
+            .map_err(|e| format!("Could not start Provider runtime ownership: {e}"))?;
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
             match child.try_wait() {
@@ -198,7 +200,9 @@ mod mac {
                     return if status.success() {
                         Ok(())
                     } else {
-                        Err(format!("Codex runtime ownership command failed: {status}"))
+                        Err(format!(
+                            "Provider runtime ownership command failed: {status}"
+                        ))
                     };
                 }
                 Err(e) => return Err(e.to_string()),
@@ -207,7 +211,7 @@ mod mac {
             if Instant::now() >= deadline {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("Codex runtime ownership command timed out".into());
+                return Err("Provider runtime ownership command timed out".into());
             }
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -260,7 +264,7 @@ mod mac {
                 Ok(Some(status)) if status.code() == Some(113) => return Ok(true),
                 Ok(Some(status)) => {
                     return Err(format!(
-                        "Could not inspect Codex runtime ownership: {status}"
+                        "Could not inspect Provider runtime ownership: {status}"
                     ));
                 }
                 Err(e) => return Err(e.to_string()),
@@ -269,12 +273,12 @@ mod mac {
             if Instant::now() >= deadline {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("Codex runtime ownership inspection timed out".into());
+                return Err("Provider runtime ownership inspection timed out".into());
             }
             std::thread::sleep(Duration::from_millis(5));
         }
     }
-    pub(crate) struct Job {
+    pub struct Job {
         pub root: Identity,
         directory: PathBuf,
         target: String,
@@ -357,6 +361,15 @@ mod mac {
         ) -> Result<(Self, Input, Output), String> {
             Self::spawn_mode(executable, workspace, &["--version"], registry, true).await
         }
+        /// Run a bounded, noninteractive probe and retain its exit status.
+        pub async fn spawn_probe(
+            executable: &Path,
+            workspace: &Path,
+            arguments: &[&str],
+            registry: Option<Arc<dyn RuntimeRegistry>>,
+        ) -> Result<(Self, Input, Output), String> {
+            Self::spawn_mode(executable, workspace, arguments, registry, true).await
+        }
         async fn spawn_mode(
             executable: &Path,
             workspace: &Path,
@@ -365,16 +378,18 @@ mod mac {
             version_probe: bool,
         ) -> Result<(Self, Input, Output), String> {
             let own = identity(std::process::id())
-                .ok_or("Codex runtime ownership is unavailable on this macOS version")?;
+                .ok_or("Provider runtime ownership is unavailable on this macOS version")?;
             let current = std::env::current_exe().map_err(|e| e.to_string())?;
             let parent = current.parent().ok_or("Missing application directory")?;
             let launcher = [
-                parent.join("sphyrna-codex-launcher"),
-                parent.join("../sphyrna-codex-launcher"),
+                parent.join("sphyrna-runtime-launcher"),
+                parent.join("../sphyrna-runtime-launcher"),
             ]
             .into_iter()
             .find(|p| p.is_file())
-            .ok_or("Codex runtime launcher is missing. Build the application runtime and retry.")?
+            .ok_or(
+                "Provider runtime launcher is missing. Build the application runtime and retry.",
+            )?
             .canonicalize()
             .map_err(|e| e.to_string())?;
             let mut template = std::env::temp_dir()
@@ -413,9 +428,9 @@ mod mac {
             // before the launcher is allowed to execute the provider.
             job.record()?;
             let input_listener = UnixListener::bind(job.directory.join("stdin.sock"))
-                .map_err(|e| format!("Could not bind private Codex transport: {e}"))?;
+                .map_err(|e| format!("Could not bind private Provider transport: {e}"))?;
             let output_listener = UnixListener::bind(job.directory.join("stdout.sock"))
-                .map_err(|e| format!("Could not bind private Codex transport: {e}"))?;
+                .map_err(|e| format!("Could not bind private Provider transport: {e}"))?;
             let plist = format!(
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>Label</key><string>{}</string><key>ProgramArguments</key><array><string>{}</string><string>{}</string></array><key>WorkingDirectory</key><string>{}</string><key>RunAtLoad</key><true/><key>StandardErrorPath</key><string>/dev/null</string></dict></plist>",
                 xml(&label),
@@ -443,7 +458,7 @@ mod mac {
                 tokio::try_join!(input_listener.accept(), output_listener.accept())
             })
             .await
-            .map_err(|_| "Codex runtime launcher did not connect".to_string())?
+            .map_err(|_| "Provider runtime launcher did not connect".to_string())?
             .map_err(|e| e.to_string())?;
             let peer = input.peer_cred().map_err(|e| e.to_string())?;
             let output_peer = output.peer_cred().map_err(|e| e.to_string())?;
@@ -451,14 +466,14 @@ mod mac {
                 || output_peer.uid() != peer.uid()
                 || output_peer.pid() != peer.pid()
             {
-                return Err("Codex runtime transport has a different owner".into());
+                return Err("Provider runtime transport has a different owner".into());
             }
             let root = peer
                 .pid()
                 .and_then(|pid| identity(pid as u32))
-                .ok_or("Codex runtime kernel identity is unavailable")?;
+                .ok_or("Provider runtime kernel identity is unavailable")?;
             if root.coalition == 0 || root.coalition == own.coalition {
-                return Err("Codex runtime did not receive isolated kernel ownership".into());
+                return Err("Provider runtime did not receive isolated kernel ownership".into());
             }
             job.root = root;
             job.record()?;
@@ -471,27 +486,27 @@ mod mac {
                 version_probe,
             };
             let bytes = serde_json::to_vec(&bootstrap).map_err(|e| e.to_string())?;
-            if bytes.len() > super::super::runtime::FRAME_LIMIT {
-                return Err("Codex runtime launch data exceeds 8 MiB".into());
+            if bytes.len() > crate::FRAME_LIMIT {
+                return Err("Provider runtime launch data exceeds 8 MiB".into());
             }
             time::timeout(Duration::from_secs(1), async {
                 input.write_u32(bytes.len() as u32).await?;
                 input.write_all(&bytes).await
             })
             .await
-            .map_err(|_| "Codex runtime launch pipe timed out".to_string())?
+            .map_err(|_| "Provider runtime launch pipe timed out".to_string())?
             .map_err(|e| e.to_string())?;
             Ok((job, input, output))
         }
         pub fn members(&self) -> Result<Vec<Identity>, String> {
             members(self.root.coalition)
-                .map_err(|e| format!("Could not inspect owned Codex work: {e}"))
+                .map_err(|e| format!("Could not inspect owned Provider work: {e}"))
         }
         pub fn version_status(&self) -> Result<VersionStatus, String> {
             let bytes = std::fs::read(self.directory.join("version-status.json"))
-                .map_err(|error| format!("Could not read Codex version exit status: {error}"))?;
+                .map_err(|error| format!("Could not read Provider version exit status: {error}"))?;
             serde_json::from_slice(&bytes)
-                .map_err(|error| format!("Invalid Codex version exit status: {error}"))
+                .map_err(|error| format!("Invalid Provider version exit status: {error}"))
         }
         pub fn root_exited(&self) -> bool {
             info::<UniqueInfo>(self.root.pid, 17)
@@ -541,7 +556,7 @@ mod mac {
                     }
                     if Instant::now() >= deadline {
                         error = Some(
-                            "Owned Codex work did not exit before the cleanup deadline".into(),
+                            "Owned Provider work did not exit before the cleanup deadline".into(),
                         );
                         break;
                     }
@@ -592,7 +607,7 @@ mod mac {
         let mut length = [0; 4];
         input.read_exact(&mut length).map_err(|e| e.to_string())?;
         let length = u32::from_be_bytes(length) as usize;
-        if length > super::super::runtime::FRAME_LIMIT {
+        if length > crate::FRAME_LIMIT {
             return Err("Runtime launch data is oversized".into());
         }
         let mut bytes = vec![0; length];
@@ -654,7 +669,7 @@ mod mac {
             .stdin(Stdio::from(input))
             .stdout(Stdio::from(output))
             .exec();
-        Err(format!("Could not execute Codex: {error}"))
+        Err(format!("Could not execute Provider: {error}"))
     }
     #[cfg(test)]
     mod tests {
@@ -689,14 +704,14 @@ mod mac {
 #[cfg(target_os = "macos")]
 pub use mac::launcher;
 #[cfg(target_os = "macos")]
-pub(crate) use mac::{Input, Job, Output};
+pub use mac::{Input, Job, Output};
 
 #[cfg(not(target_os = "macos"))]
 mod unsupported {
     use super::*;
-    pub(crate) type Input = tokio::io::Sink;
-    pub(crate) type Output = tokio::io::Empty;
-    pub(crate) struct Job {
+    pub type Input = tokio::io::Sink;
+    pub type Output = tokio::io::Empty;
+    pub struct Job {
         pub root: Identity,
     }
     impl Job {
@@ -706,26 +721,34 @@ mod unsupported {
             _: &[&str],
             _: Option<Arc<dyn RuntimeRegistry>>,
         ) -> Result<(Self, Input, Output), String> {
-            Err("Codex runtime ownership is currently supported only on macOS".into())
+            Err("Provider runtime ownership is currently supported only on macOS".into())
         }
         pub async fn spawn_version(
             _: &Path,
             _: &Path,
             _: Option<Arc<dyn RuntimeRegistry>>,
         ) -> Result<(Self, Input, Output), String> {
-            Err("Codex runtime ownership is currently supported only on macOS".into())
+            Err("Provider runtime ownership is currently supported only on macOS".into())
+        }
+        pub async fn spawn_probe(
+            _: &Path,
+            _: &Path,
+            _: &[&str],
+            _: Option<Arc<dyn RuntimeRegistry>>,
+        ) -> Result<(Self, Input, Output), String> {
+            Err("Provider runtime ownership is currently supported only on macOS".into())
         }
         pub fn version_status(&self) -> Result<VersionStatus, String> {
-            Err("Codex runtime ownership is currently supported only on macOS".into())
+            Err("Provider runtime ownership is currently supported only on macOS".into())
         }
         pub fn reap(_: &str) -> Result<(), String> {
-            Err("Codex runtime ownership is currently supported only on macOS".into())
+            Err("Provider runtime ownership is currently supported only on macOS".into())
         }
         pub fn reap_with_observer(
             _: &str,
             _: &mut dyn FnMut(&Identity, i32, SignalOutcome),
         ) -> Result<(), String> {
-            Err("Codex runtime ownership is currently supported only on macOS".into())
+            Err("Provider runtime ownership is currently supported only on macOS".into())
         }
         pub fn members(&self) -> Result<Vec<Identity>, String> {
             Ok(vec![])
@@ -738,10 +761,10 @@ mod unsupported {
         }
     }
     pub fn launcher() -> Result<(), String> {
-        Err("Codex runtime ownership is currently supported only on macOS".into())
+        Err("Provider runtime ownership is currently supported only on macOS".into())
     }
 }
 #[cfg(not(target_os = "macos"))]
 pub use unsupported::launcher;
 #[cfg(not(target_os = "macos"))]
-pub(crate) use unsupported::{Input, Job, Output};
+pub use unsupported::{Input, Job, Output};

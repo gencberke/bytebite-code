@@ -4,6 +4,9 @@ use sphyrna_contracts::{ApprovalOption, ItemKind, Question, WorkItem};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ProviderEvent {
+    ModelResolved {
+        model: String,
+    },
     ConversationConfirmed {
         reference: String,
     },

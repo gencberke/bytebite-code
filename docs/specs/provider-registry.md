@@ -22,8 +22,9 @@ does not enable any new commands or change existing admission behavior. An
 adapter that does not declare a capability leaves it unavailable; native protocol
 claims alone do not make an application operation available.
 
-The scripted fake question scenario declares question capability only for its
-simulated flow. Queued continuation resolves the recorded instance and its own
+The Claude adapter declares continuation, interrupt, approvals and questions;
+steering, attachments, rollback and fork remain unavailable. The scripted fake
+question scenario declares question capability only for its simulated flow. Queued continuation resolves the recorded instance and its own
 version acknowledgements; an absent instance pauses the retained queue instead
 of using the primary provider.
 

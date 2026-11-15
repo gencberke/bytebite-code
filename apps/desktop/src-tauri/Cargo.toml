@@ -10,6 +10,7 @@ acceptance = ["dep:tauri-plugin-wdio-webdriver", "dep:sphyrna-provider-test-supp
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+sphyrna-claude = { path = "../../../crates/sphyrna-claude" }
 tauri = { version = "2", features = [] }
 tauri-plugin-wdio-webdriver = { version = "1", optional = true }
 

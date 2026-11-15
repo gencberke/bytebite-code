@@ -402,3 +402,24 @@ with a long command that Claude Code does not block (not a standalone `sleep`):
 the `interrupt` receipt, the frame that ends the interrupted Turn, Stop while an
 approval is pending, and that no child process survives. That run needs its own
 owner approval.
+
+
+## Engine implementation comparison, 2026-11-15
+
+Read-only T3 inspection at the pinned `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`:
+`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts` (tool correlation,
+root/child streams, request callbacks), `Orchestrator.ts`,
+`RuntimeRequestService.ts`, and `apps/server/src/provider/ClaudeProvider.ts`.
+
+Observed in source: tool results use `tool_use_id`; `parent_tool_use_id` identifies
+the child projection rather than the tool itself. T3 emits assistant text from
+completed snapshots, and its SDK callbacks resolve an app request before provider
+delivery. Neither behavior supplies Sphyrna's raw-wire streaming reconciliation
+or submitted-versus-resolved receipt boundary. T3 also joins multiple question
+answers as text and uses a bundled model catalog; Sphyrna retains D-44's array
+answers and exact initialization catalog.
+
+The engine tests therefore exercise Sphyrna's own per-parent stream identity,
+request-envelope correlation and tool-result ordering through an external peer.
+No T3 source was copied or ported. This comparison does not establish live CLI
+compatibility; the live acceptance obligations above remain.

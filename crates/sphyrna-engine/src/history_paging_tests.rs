@@ -11,6 +11,7 @@ fn turn(session: &str, position: u32) -> Turn {
             model: "model".into(),
             effort: None,
         },
+        resolved_model: None,
         runtime_mode: "mode".into(),
         status: TurnStatus::Completed,
         error: None,
@@ -1539,6 +1540,7 @@ fn normalized_turn(store: &HistoryStore, session: &str, id: &str) -> Turn {
                 .as_ref()
                 .map(|text| complete_text(store, session, text)),
         },
+        resolved_model: value.resolved_model,
         runtime_mode: complete_text(store, session, &value.runtime_mode),
         error: value
             .error
@@ -2833,6 +2835,92 @@ fn live_engine_fixture() -> (tempfile::TempDir, Engine, String, String) {
         ));
     }
     (dir, engine, session, turn_id)
+}
+
+#[test]
+fn resolved_model_survives_restart_and_legacy_headers_remain_readable() {
+    let (dir, engine, session, turn_id) = live_engine_fixture();
+    let mut events = engine.subscribe().events;
+    for model in ["  ".to_string(), "x".repeat(257)] {
+        engine.ingest(&session, &turn_id, ProviderEvent::ModelResolved { model });
+    }
+    assert!(
+        engine
+            .read_session_control(&session)
+            .unwrap()
+            .latest_turn
+            .unwrap()
+            .resolved_model
+            .is_none()
+    );
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::ModelResolved {
+            model: "claude-model-2026".into(),
+        },
+    );
+    assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
+        event.update, EngineUpdate::TurnChanged { turn, .. } if turn.resolved_model.as_deref() == Some("claude-model-2026")
+    )));
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::ModelResolved {
+            model: "different-model".into(),
+        },
+    );
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::Terminal {
+            outcome: sphyrna_provider::protocol::Outcome::Completed,
+        },
+    );
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::ModelResolved {
+            model: "late-model".into(),
+        },
+    );
+    {
+        let state = engine.0.state.lock().unwrap();
+        state.store.as_ref().unwrap().connection.execute(
+            "UPDATE paging_turns SET header=json_remove(header, '$.resolvedModel') WHERE id='turn-0'", []
+        ).unwrap();
+    }
+    drop(engine);
+    let reopened = Engine::open(
+        dir.path().into(),
+        Arc::new(sphyrna_provider_test_support::ProcessProvider::new(
+            PathBuf::from("/missing-unused"),
+        )),
+        dir.path().into(),
+    );
+    let page = reopened
+        .read_session_history(&session, HistoryWindow::Latest)
+        .unwrap();
+    let saved = page.entries.iter().find(|turn| turn.id == turn_id).unwrap();
+    assert_eq!(saved.model_id.preview, "model");
+    assert_eq!(saved.resolved_model.as_deref(), Some("claude-model-2026"));
+    let legacy_page = reopened
+        .read_session_history(&session, HistoryWindow::First)
+        .unwrap();
+    let legacy = legacy_page
+        .entries
+        .iter()
+        .find(|turn| turn.id == "turn-0")
+        .unwrap();
+    assert_eq!(legacy.resolved_model, None);
+    let state = reopened.0.state.lock().unwrap();
+    let action = history_canonical::action_turn(
+        &state.store.as_ref().unwrap().connection,
+        &state.sessions[&session].summary,
+    )
+    .unwrap();
+    assert_eq!(action.model_selection.model, "model");
+    assert_eq!(action.resolved_model.as_deref(), Some("claude-model-2026"));
 }
 
 #[test]
