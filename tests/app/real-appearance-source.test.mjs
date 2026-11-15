@@ -8,7 +8,8 @@ const saved = {
   translucentSidebar: true,
   translucentConversation: false,
   transparency: 'high',
-  material: 'liquidGlass'
+  material: 'liquidGlass',
+  motion: 'reduced'
 }
 const receipt = (command, patch = {}) => ({
   commandId: command.commandId,
@@ -29,7 +30,8 @@ const commandId = () => `command-${++id}`
 test('a saved value from another version keeps the fields it can read and defaults the rest', async () => {
   const source = new RealAppearance(
     async (command) => receipt(command),
-    async () => snapshot(4, { ...saved, colorTheme: 'sepia', transparency: 7, material: 'mica', extra: true }),
+    async () =>
+      snapshot(4, { ...saved, colorTheme: 'sepia', transparency: 7, material: 'mica', motion: 'slow', extra: true }),
     commandId
   )
   await source.load()
@@ -37,7 +39,8 @@ test('a saved value from another version keeps the fields it can read and defaul
     ...saved,
     colorTheme: 'neutral',
     transparency: 'medium',
-    material: 'frosted'
+    material: 'frosted',
+    motion: 'system'
   })
   assert.deepEqual(source.read().draft, source.read().committed)
 })

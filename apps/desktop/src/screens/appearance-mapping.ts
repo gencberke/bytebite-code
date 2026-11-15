@@ -9,7 +9,8 @@ export function appearanceSettingsValue(value: AppearancePreferences): Appearanc
     translucentSidebar: value.translucentSidebar,
     translucentConversation: value.translucentConversation,
     transparency: value.transparency,
-    material: value.material
+    material: value.material,
+    motion: value.motion
   }
 }
 
@@ -21,6 +22,7 @@ export function appearanceFromSettings(value: AppearanceSettingsValue): Appearan
     translucentSidebar: value.translucentSidebar,
     translucentConversation: value.translucentConversation,
     transparency: value.transparency,
-    material: value.material
+    material: value.material,
+    motion: value.motion
   }
 }

@@ -7,7 +7,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/class-names'
 import { shortcutLabel } from '@/lib/shortcuts'
-import { SettingsChoice, SettingsGroup, SettingsRow } from './settings-rows'
+import { SettingsChoice, SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
 import type { ChoiceView, ProviderStatusView } from './settings-view'
 
 export type SidebarViewSetting = 'projects' | 'activity'
@@ -82,8 +82,8 @@ export type PaletteSetting = 'neutral' | 'warm' | 'cool'
 export type AppearanceSettingsValue = {
   theme: ThemeSetting
   palette: PaletteSetting
-  /** Shown only where motion is wired (the fixtures); the real app does not offer it yet. */
-  motion?: MotionSetting
+  /** System follows the system's reduced-motion setting (GEN-47). */
+  motion: MotionSetting
   /** Answer 18: the window's native macOS material shows through (GEN-47). */
   translucentSidebar: boolean
   translucentConversation: boolean
@@ -122,11 +122,9 @@ export function AppearanceSettings({ value, onValueChange }: { value: Appearance
         <SettingsRow label="Color theme" description="Tints the neutral surfaces, in light and in dark.">
           <SettingsChoice label="Color theme" value={value.palette} choices={paletteChoices} onValueChange={(palette) => onValueChange({ ...value, palette })} />
         </SettingsRow>
-        {value.motion ? (
-          <SettingsRow label="Motion" description="Reduced turns off animations such as the word fade while a reply streams.">
-            <SettingsChoice label="Motion" value={value.motion} choices={motionChoices} onValueChange={(motion) => onValueChange({ ...value, motion })} />
-          </SettingsRow>
-        ) : null}
+        <SettingsRow label="Motion" description="Reduced turns off animations such as the word fade while a reply streams.">
+          <SettingsChoice label="Motion" value={value.motion} choices={motionChoices} onValueChange={(motion) => onValueChange({ ...value, motion })} />
+        </SettingsRow>
       </SettingsGroup>
       <SettingsGroup title="Transparency">
         <SettingsRow label="Translucent sidebar" description="The desktop shows through the sidebar, blurred.">
@@ -165,6 +163,9 @@ export function AppearanceSettings({ value, onValueChange }: { value: Appearance
             onValueChange={(material) => onValueChange({ ...value, material })}
           />
         </SettingsRow>
+        {!value.translucentSidebar && !value.translucentConversation ? (
+          <SettingsNote>Amount and Material apply once the sidebar or the conversation is translucent.</SettingsNote>
+        ) : null}
       </SettingsGroup>
     </>
   )

@@ -18,7 +18,7 @@
 
 /*
  * Motion follows the system setting unless an ancestor sets data-motion="full" or
- * data-motion="reduced" (the fixture gallery's motion switch; later an app setting).
+ * data-motion="reduced" (the fixture gallery's motion switch, or Settings → Appearance → Motion).
  */
 @custom-variant motion-safe {
   @media (prefers-reduced-motion: no-preference) {

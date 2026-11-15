@@ -22,14 +22,16 @@ export const defaultAppearance: AppearancePreferences = {
   translucentSidebar: false,
   translucentConversation: false,
   transparency: 'medium',
-  material: 'frosted'
+  material: 'frosted',
+  motion: 'system'
 }
 
 const choices = {
   mode: ['system', 'light', 'dark'],
   colorTheme: ['neutral', 'warm', 'cool'],
   transparency: ['low', 'medium', 'high'],
-  material: ['frosted', 'liquidGlass']
+  material: ['frosted', 'liquidGlass'],
+  motion: ['system', 'full', 'reduced']
 } as const
 
 /**
@@ -40,7 +42,7 @@ export function appearanceFromSetting(value: unknown): AppearancePreferences {
   const result = { ...defaultAppearance }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return result
   const stored = value as Record<string, unknown>
-  for (const key of ['mode', 'colorTheme', 'transparency', 'material'] as const) {
+  for (const key of ['mode', 'colorTheme', 'transparency', 'material', 'motion'] as const) {
     const field = stored[key]
     if ((choices[key] as readonly unknown[]).includes(field)) Object.assign(result, { [key]: field })
   }
