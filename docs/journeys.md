@@ -2337,6 +2337,7 @@ claimed by this delivery.
 | CL2 / CL6 | Genuine native Write permission: denial leaves no file; Allow once is correlated by request id and creates exact bytes. |
 | CL3 | Genuine AskUserQuestion renders and returns the exact selected answer to its native request. |
 | CL4 / CL5 | Stop during actual shell/sleep work and while approval is pending. Matching interrupt success receipt and native result observed; known CLI/proxy/command descendants are gone. Pending effect remains absent. |
+| `artifacts/native/2026-11-15T22-58-31.394Z` | Existing Codex C2-command approval flow passes on the same assembled binary in hidden mode. |
 | `artifacts/gen-15/` | 26 adapter process tests, 3 engine/SQLite tests, 18 provider registry/check tests, 6 focused app/proxy tests pass; normal host check, native build, contracts, typecheck, scoped lint, UI rules and new-boundary strict clippy pass. |
 
 Installed acceptance binary SHA-256:
