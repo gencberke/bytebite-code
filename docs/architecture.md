@@ -118,6 +118,28 @@ concurrency rewrite, WAL/readers, an event bus or outbox framework, new OS
 ports, remote infrastructure or a later milestone's features. Structural work
 continues when the next feature needs it; unneeded restructuring does not gate M1.
 
+### Queue decision boundary
+
+GEN-60 extracts enqueue, remove, pause, resume and queued-head preparation into
+`sphyrna-queue`. It receives queue/Turn/catalog values and caller-generated IDs
+and time, returning queue-only changes, a Result receipt outcome and a Kick
+intention. It receives neither a Session state object nor the engine/store/provider.
+The crate depends only on contracts; its own `no_std` + `alloc` code cannot
+import std I/O. Contracts still use std, so this is not a no_std dependency graph.
+
+The engine resolves Session identity, chooses the applicable catalog, hydrates
+latest Turn state and revalidates admission after provider I/O. It maps proposals
+onto the existing receipt/entity transaction and starts effects only after a
+successful commit. Runtime cleanup, version/workspace checks, queue cancellation
+and Stop/answer permits remain in the engine, in the same order. Position-limit
+refusal also preserves its existing publication path.
+
+The pilot's shape is worth repeating when another concrete command family needs
+it. Start with its actual inputs and owned proposals; do not add a shared decision
+framework or extract unrelated rules in advance. The [J04 findings](reference/journey-j04-work-control-findings.md#gen-60-queue-decision-comparison)
+record the T3 comparison; [verification](journeys.md#gen-60-queue-decision-boundary)
+records the checked source and limits.
+
 ### Planned structure changes
 
 The architecture plan of 2026-11-14 found the structure problems below. It was
@@ -134,7 +156,7 @@ standing fact.
 | Settings and providers own their state | One 851-line controller copies every domain into one state with one listener list; the session screen re-renders on any change. History already has its own stores. | [GEN-57](https://linear.app/gencberke/issue/GEN-57) | Provider management, General settings |
 | Composer owns draft, send and attachments | Drafts, sending and attachments sit in the shared controller | [GEN-58](https://linear.app/gencberke/issue/GEN-58) | Attachments |
 | Provider interface without test providers | `sphyrna-provider` holds only the interface; test peers live in `sphyrna-provider-test-support`; Codex and Claude use `sphyrna-runtime` for owned processes | [GEN-59](https://linear.app/gencberke/issue/GEN-59) | Claude Code |
-| Queue rules decide from explicit inputs (pilot) | Engine `lib.rs` is 2,347 lines; 14 rule files import everything from it and can reach the whole state | [GEN-60](https://linear.app/gencberke/issue/GEN-60) | Steer and queue editing |
+| Queue rules decide from explicit inputs (pilot) | Queue commands and queued-head preparation produce owned proposals in `sphyrna-queue`; the engine retains admission, commit and execution | [GEN-60](https://linear.app/gencberke/issue/GEN-60) | Steer and queue editing |
 | Run one engine test; map changes to checks | Only native tests select a case; engine tests run all or nothing | [GEN-61](https://linear.app/gencberke/issue/GEN-61) | Any time |
 | Measure before optimizing | No baseline for startup, streaming or control delay | [GEN-62](https://linear.app/gencberke/issue/GEN-62) | After M1 unless a problem is named |
 
@@ -290,7 +312,8 @@ Start with the fewest that keep the boundaries enforceable. Split further only w
 | `sphyrna-contracts` | Ids, entities, commands, events, snapshots. Serializable. Source for generated TypeScript types. | nothing of ours          |
 | `sphyrna-provider`  | The adapter trait, capabilities and adapter event vocabulary. | contracts |
 | `sphyrna-provider-test-support` | Scripted/fake provider and protocol fixtures for tests and acceptance builds. | contracts, provider |
-| `sphyrna-engine`    | Session state, entity transactions, provider effects, recovery, SQLite and Session-authorized workspace reads; checkpoint settlement is later work. | contracts, provider, checkpoint |
+| `sphyrna-engine`    | Session state, entity transactions, provider effects, recovery, SQLite and Session-authorized workspace reads; checkpoint settlement is later work. | contracts, queue, provider, checkpoint |
+| `sphyrna-queue` | Input-only queue command and queued-head proposals; no engine, SQL or provider access. | contracts |
 | `sphyrna-checkpoint` | Standalone Git capture foundation and a separate bounded read-only current-workspace query. | contracts |
 | `sphyrna-runtime` | macOS launchd jobs, private transport, coalition cleanup and probe exit status. | provider |
 | adapter crates | `sphyrna-codex` and `sphyrna-claude`: provider protocol and policy translation. | contracts, provider, runtime |

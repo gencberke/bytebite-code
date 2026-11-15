@@ -57,3 +57,43 @@ that document differ, the concrete implementation is recorded separately.
 
 - **Inferred recommendation:** retain queue until explicit resume after Stop/failure/restart; advance automatically only on normal completion, as D-39 says. Exact interplay with automatic continuation needs the conversation-control spec.
 - **Inferred recommendation:** distinguish a selected option for future Turns from effective active-work settings, and show rejected/uncertain updates. Exact provider mode mappings remain unverified and provisional.
+
+
+## GEN-60 queue decision comparison
+
+2026-11-16, read-only source inspection at verified T3 Code HEAD
+`bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`; no reference app or tests were run.
+Paths below are relative to `apps/server/src/orchestration-v2/`.
+
+**Read:** T3 has a plan/commit/effect seam, not a generally pure decision core.
+`Orchestrator.ts:13410–13440` prepares decisions through Effect services; message
+handling reads projections (`:5719`), time (`:6262`), adapter capabilities
+(`:6270–6288`) and checkpoint preparation (`:6316–6329`). Plan creation/commit
+are separated at `:13913` and `:14033–14048`. `EventSink.ts:665–733` atomically
+stores receipt, events, projection and outbox entries, then publishes after
+commit. The pinned source already implements `EffectOutbox.ts`, although its
+orchestration README still describes an outbox as later work.
+
+**Read:** smaller input-only rules exist: `CommandPolicy.ts:92–179` resolves
+message intent from a supplied projection, and `GuestShareDecider.ts:103–111`
+accepts state, command and time and returns a Result. They demonstrate a useful
+responsibility boundary without requiring the main Orchestrator to be pure.
+
+**Read:** the queue is durable server state (`Orchestrator.ts:6352–6375`),
+ordered by position/ordinal except for delegated completion priority
+(`QueuedRunOrder.ts:12–31`). Stop holds queued work (`:11268–11289`), recovery
+retains that hold (`ProviderRuntimeRecoveryService.ts:420–441`), and cancellation
+requires an entry still be queued (`Orchestrator.ts:10143–10158`). T3's outbox
+serializes provider effects per thread (`EffectOutbox.ts:313–350`). Answers are
+persisted as resolved before response delivery (`Orchestrator.ts:9509–9517`,
+`:9717–9731`; `RuntimeRequestService.ts:78–123`).
+
+**Inference applied to GEN-60:** use explicit values, owned proposals and a
+Result admission outcome; retain engine observation, revalidation, commit and
+execution. Preserve Sphyrna's FIFO, every-failure pause, explicit Resume,
+provider-task cleanup fence and submitted-answer uncertainty. T3's automatic
+hold release on fresh user send (`Orchestrator.ts:6217–6240`), failure exceptions
+(`:1806–1848`) and durable outbox are not adopted. The Rust implementation is
+independently written. The architecture boundary and its separately observed
+checks live in [architecture](../architecture.md#queue-decision-boundary) and
+[the journey record](../journeys.md#gen-60-queue-decision-boundary).

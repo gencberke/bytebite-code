@@ -47,6 +47,7 @@ These snapshots keep the last repo-tracked state; the
 
 | Record | Current successor / retained evidence |
 | --- | --- |
+| [Queue decision pilot](queue-decisions-2026-11-16.md) | [Architecture boundary](../architecture.md#queue-decision-boundary), [GEN-60 checks](../journeys.md#gen-60-queue-decision-boundary); worktree implementation verified, main integration recorded in Linear. |
 | [Walking skeleton delivery](walking-skeleton-brief.md) | [Session lifecycle](../specs/session-lifecycle.md); A1–A6, review corrections and native runner origin. |
 | [First Codex delivery](first-codex-brief.md) | [Codex](../specs/codex.md); C/L, R1–R4, discovery overlap and platform evidence. |
 | [Durable history delivery](durable-history-brief.md) | [Durable history](../specs/durable-history.md); H1–H6 and H-R1 terminal Item correction. |

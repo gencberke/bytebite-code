@@ -7,6 +7,7 @@ edition.workspace = true
 diagnostics = []
 
 [dependencies]
+sphyrna-queue = { path = "../sphyrna-queue" }
 sphyrna-checkpoint = { path = "../sphyrna-checkpoint" }
 sphyrna-contracts = { path = "../sphyrna-contracts" }
 sphyrna-provider = { path = "../sphyrna-provider" }

@@ -2313,3 +2313,124 @@ accepted with the listed verification limits. This supersedes the pending-owner
 wording in this dated delivery record. It does not claim additional physical
 input, screen-reader or motion evidence, approve unrelated GEN-30 designs, or
 close GEN-13's combined implementation review.
+
+
+## GEN-60 queue decision boundary
+
+2026-11-16, GPT-6 in Codex, thread
+`01a1e154-0f86-7801-b27b-21e58963c747`. Structural pilot in the separate
+`../sphyrna-v2-gen-60-queue` worktree, branch `codex/gen-60-queue-decisions`,
+base `a4c9c43bff0a7427f33d50c0316bb78f67c97cda` plus uncommitted GEN-60
+changes. This is worktree evidence, not acceptance of a later main build.
+No schema, wire or presentation change and no live-model calls.
+
+The [architecture boundary](architecture.md#queue-decision-boundary) owns the
+resulting structure. The [J04 comparison](reference/journey-j04-work-control-findings.md#gen-60-queue-decision-comparison)
+records pinned T3 source reads separately from these executed checks.
+
+**Source identity and reproducibility:**
+`artifacts/gen60/engine/source.json` records SHA-256 hashes for Cargo metadata,
+the new crate, engine call sites and queue tests. The engine checker script,
+selected Cargo commands, binary hashes, outputs and stage cleanup are retained
+in `artifacts/gen60/engine-checks.mjs` and `artifacts/gen60/engine/`.
+It uses the ordinary process staging/fixture preservation code, selects the
+five affected engine integration targets and queue shutdown unit test, and
+runs them serially while Claude acceptance proceeds independently.
+
+**Observed engine checks:** 40 pass: queue/questions (16), follow-up admission
+(5), provider registry (7), process lifecycle (7), runtime shutdown (4), and the
+queue-kick shutdown boundary (1). The added real-SQLite acceptance check aborts
+an enqueue receipt insert, observes no saved or published queue success, then
+restarts and retries the same command once; another restart replays its saved
+receipt without another provider start. This is behavior-preservation coverage,
+not a claim that the original implementation had that bug.
+
+**Observed compiler boundary:** `python3 artifacts/gen60/boundary-checks.py`
+attempted direct rusqlite, provider, engine and std-I/O imports in the decision
+crate. All four were rejected, all probes were removed and the normal crate
+check passed. Logs/results are under `artifacts/gen60/boundary-*`.
+The crate's own code uses `no_std` + `alloc`; contracts still use std.
+
+**Observed quality:** affected strict Clippy (`cargo clippy -p sphyrna-queue
+-p sphyrna-engine --all-targets --features diagnostics --no-deps -- -D warnings`),
+engine compile, workspace Rust format and generated-contract freshness pass.
+These are focused checks, not a workspace Clippy or aggregate/native-suite pass.
+
+**Native queue:** `NODE_OPTIONS=--import=$PWD/artifacts/gen60/native-port.mjs
+pnpm test:native --ui-parity --case queue` passed, with real UI/IPC/engine/store
+and the external scripted Codex peer. Evidence:
+`artifacts/native/2026-11-15T22-43-20.916Z/`. Binary SHA-256:
+`937af86370cd34548a13a2f235a6c73b06907262a4bdc52a5de642866244a4cd`.
+The preload only selects embedded WebDriver port 4459; it changes no domain data.
+The flow covers enqueue, middle deletion, captured settings, navigation/drafts,
+and FIFO completion while Settings is open.
+
+**Retained recovery failures and corrections:**
+
+- `artifacts/native/2026-11-15T22-44-59.953Z/`: the diagnostic SQLite reader
+  failed with `database is locked` immediately after enqueueing during active
+  work. A separate real-DB lock probe reproduced the failure in 0.6 ms; adding
+  a bounded 5-second SQLite busy timeout to the read-only test inspector let
+  the same probe read after the 150-ms writer released its lock. Red/green
+  results and the probe are under `artifacts/gen60/inspector-*`. No engine
+  concurrency or assertions were changed. Inspector syntax, lint and format pass.
+- `artifacts/native/2026-11-15T22-46-35.893Z/`: the two-frame WebDriver async
+  wait in history hydration timed out after restart. The same wait also failed
+  with unmodified engine code at `a4c9c43`, with its restarted document hidden:
+  `artifacts/native/2026-11-15T22-52-31.071Z/`. Baseline engine hashes and binary
+  identity are in `artifacts/gen60/baseline-source.json`; the original GEN-60
+  source and binary were restored afterward. Shared runner visibility setup is
+  separate open work, [GEN-89](https://linear.app/gencberke/issue/GEN-89).
+- `artifacts/native/2026-11-15T22-48-59.945Z/`: the final Turn completed in the
+  store, but the restored reading window retained two older Turns and offered
+  Jump to latest. The test's mounted-Turn count assumed the reader had already
+  returned to latest. The corrected recovery case waits for completion, uses
+  the real Jump to latest control when offered, and keeps its visible three-Turn,
+  exact-start-count, queue-empty and original-conversation assertions.
+- `artifacts/native/2026-11-15T22-54-53.592Z/`: fixture-only preparation failed
+  before domain assertions because the JXA zero-argument unhide selector was
+  called as a function; the preload was corrected. This is neither a product
+  failure nor acceptance evidence.
+
+**Native recovery passed:**
+`NODE_OPTIONS=--import=$PWD/artifacts/gen60/native-port-focused.mjs pnpm
+test:native --built --ui-parity --case queue-recovery`, evidence
+`artifacts/native/2026-11-15T22-55-51.465Z/`, using the same product binary SHA
+as the queue pass above. The fixture-only preload selects port 4459, unhides/
+activates only the recorded owned fixture-host PID, verifies visible state, and
+records before/after visibility and focus. No domain state/events are injected.
+Stop, forbidden Resume during Stopping, paused persistence, passive restart,
+explicit Resume/failure/second Resume, original conversation identity and exact
+provider-start counts all pass. Owned-process cleanup is verified.
+
+Completion-owner self-check covers proposal scope, catalog applicability,
+hydration and revalidation, writer/receipt/publication order, position-limit
+refusal and cleanup/Stop/answer fences. `artifacts/gen60/final-source.json`
+records the final source hashes and native binary; checked engine inputs match
+those of the 40-check run. Docs and whitespace checks pass. No independent
+implementation/design review, physical-input acceptance or installed-provider
+queue fidelity is claimed. Main integration/commit is not part of this worktree
+evidence; the current handoff lives in
+[GEN-60](https://linear.app/gencberke/issue/GEN-60).
+
+
+### Independent strict review — 2026-11-16
+
+GPT-6.1 Sol, Codex strict-reviewer subagent `/root/gen60_strict_review`, parent
+thread `01a1e154-0f86-7801-b27b-21e58963c747`, reviewed the unchanged 16-file
+GEN-60 handoff at base `a4c9c43`, dirty patch SHA-256
+`57edf2212eb31aaac331c6900190f97e02cb60ce0b6fa3fa4b90ec20c90b53b2`.
+Its verdict is **no blocking findings; accept this snapshot**, with no open
+finding IDs. All four issue acceptance items are supported. This supplements
+this entry's earlier no-independent-review statement; it establishes no design
+review, owner acceptance or later-main acceptance.
+
+The reviewer verified all source and native binary hashes, traced decision and
+coordinator boundaries, and inspected the 40-check logs, four compiler probes,
+native traces/stores and retained failures/baseline attempts. Hash comparisons
+and whitespace checks were executed; suites were not rerun. Native helper
+changes preserve the visible assertions. Report:
+[GEN-60 strict review](../artifacts/gen60-review/strict-review.md). The
+[archived review record](archive/queue-decisions-2026-11-16.md#independent-strict-review--2026-11-16)
+names the exact reviewer and scope. Only review metadata follows the inspected
+snapshot. Main integration and GEN-89 retain the limits recorded above.

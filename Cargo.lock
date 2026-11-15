@@ -3390,6 +3390,7 @@ dependencies = [
  "sphyrna-contracts",
  "sphyrna-provider",
  "sphyrna-provider-test-support",
+ "sphyrna-queue",
  "tempfile",
  "tokio",
  "uuid",
@@ -3415,6 +3416,13 @@ dependencies = [
  "sphyrna-contracts",
  "sphyrna-provider",
  "tokio",
+]
+
+[[package]]
+name = "sphyrna-queue"
+version = "0.0.0"
+dependencies = [
+ "sphyrna-contracts",
 ]
 
 [[package]]

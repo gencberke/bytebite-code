@@ -566,6 +566,10 @@ their exact surface, not all F1–F6.
 
 ## Durable queue controls
 
+Read-only disposable-store diagnostics wait up to five seconds for an active
+SQLite writer before reporting a lock error; they do not change the app's
+transactions or retry a product command.
+
 Run `pnpm test:native --ui-parity --case queue` for enqueue/delete, captured
 model/runtime settings, FIFO continuation and drafting while Settings is open.
 Run `pnpm test:native --ui-parity --case queue-recovery` for Stop, paused queue

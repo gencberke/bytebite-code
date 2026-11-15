@@ -1492,13 +1492,17 @@ impl Engine {
                     model_selection,
                     ..
                 } => {
-                    effect = self.queue_message(
+                    effect = self.decide_queue_command(
                         &state,
                         &mut receipt,
                         &mut changes,
                         session_id,
-                        text,
-                        model_selection,
+                        sphyrna_queue::Command::Enqueue {
+                            entry_id: id(),
+                            text,
+                            selection: model_selection,
+                            timestamp: now(),
+                        },
                     );
                 }
                 Command::RemoveQueuedMessage {
@@ -1506,19 +1510,34 @@ impl Engine {
                     message_id,
                     ..
                 } => {
-                    effect = self.remove_queued_message(
+                    effect = self.decide_queue_command(
                         &state,
                         &mut receipt,
                         &mut changes,
                         session_id,
-                        message_id,
+                        sphyrna_queue::Command::Remove {
+                            entry_id: message_id,
+                            timestamp: now(),
+                        },
                     );
                 }
                 Command::PauseQueue { session_id, .. } => {
-                    self.pause_queue(&state, &mut receipt, &mut changes, session_id);
+                    effect = self.decide_queue_command(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        session_id,
+                        sphyrna_queue::Command::Pause,
+                    );
                 }
                 Command::ResumeQueue { session_id, .. } => {
-                    effect = self.resume_queue(&state, &mut receipt, &mut changes, session_id);
+                    effect = self.decide_queue_command(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        session_id,
+                        sphyrna_queue::Command::Resume,
+                    );
                 }
                 Command::StartSession { text, .. } => {
                     let workspace = state

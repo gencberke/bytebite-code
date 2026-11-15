@@ -450,6 +450,106 @@ fn answers() -> Vec<QuestionAnswer> {
 }
 
 #[tokio::test]
+async fn failed_enqueue_rolls_back_before_publication_and_can_retry_once_after_restart() {
+    let h = Harness::new("queue");
+    let session = h.start("first").session_id.unwrap();
+    h.wait(|| {
+        h.session(&session)
+            .provider_conversation_reference
+            .is_some()
+    })
+    .await;
+    h.release("continue-first");
+    h.wait(|| h.session(&session).turns[0].status == TurnStatus::Completed)
+        .await;
+    h.wait(|| h.journal().iter().any(|entry| entry["stage"] == "finished"))
+        .await;
+    let command = Command::QueueMessage {
+        command_id: "retry-enqueue".into(),
+        session_id: session.clone(),
+        text: "second".into(),
+        model_selection: ModelSelection {
+            provider: "Scripted fake provider".into(),
+            model: "model-a".into(),
+            effort: None,
+        },
+    };
+    let db = rusqlite::Connection::open(h.root.path().join("store/history.sqlite3")).unwrap();
+    db.execute_batch("CREATE TRIGGER reject_enqueue BEFORE INSERT ON receipts WHEN NEW.command_id='retry-enqueue' BEGIN SELECT RAISE(ABORT,'injected queue receipt failure'); END;").unwrap();
+    let mut subscription = h.engine.subscribe();
+    let refused = h.engine.dispatch(command.clone());
+    assert!(!refused.accepted);
+    assert!(refused.error.unwrap().contains("write failed"));
+    assert!(h.session(&session).queue.entries.is_empty());
+    while let Ok(event) = subscription.events.try_recv() {
+        assert!(!matches!(
+            event.update,
+            sphyrna_contracts::EngineUpdate::SessionChanged { .. }
+        ));
+    }
+    let payload: String = db
+        .query_row(
+            "SELECT payload FROM sessions WHERE id=?1",
+            [&session],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let saved: sphyrna_contracts::SessionSummary = serde_json::from_str(&payload).unwrap();
+    assert!(saved.queue.entries.is_empty());
+    let receipts: u32 = db
+        .query_row(
+            "SELECT count(*) FROM receipts WHERE command_id='retry-enqueue'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(receipts, 0);
+    assert_eq!(
+        h.journal()
+            .iter()
+            .filter(|entry| entry["stage"] == "input")
+            .count(),
+        1
+    );
+    h.engine.shutdown().await;
+    drop(subscription);
+    drop(h.engine);
+    db.execute_batch("DROP TRIGGER reject_enqueue").unwrap();
+    drop(db);
+
+    let root = h.root.path();
+    let restored = Engine::open(root.into(), h.provider.clone(), root.join("store"));
+    let accepted = restored.dispatch(command.clone());
+    assert!(accepted.accepted);
+    assert_eq!(restored.dispatch(command.clone()), accepted);
+    std::fs::write(root.join("continue-second"), "release").unwrap();
+    timeout(Duration::from_secs(5), async {
+        loop {
+            let detail = restored.detail(&session).unwrap().session;
+            if detail.turns.len() == 2 && detail.turns[1].status == TurnStatus::Completed {
+                break;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    restored.shutdown().await;
+    drop(restored);
+
+    let replay = Engine::open(root.into(), h.provider.clone(), root.join("store"));
+    assert_eq!(replay.dispatch(command), accepted);
+    assert_eq!(replay.detail(&session).unwrap().session.turns.len(), 2);
+    let journal = std::fs::read_to_string(root.join("peer.jsonl")).unwrap();
+    let inputs = journal
+        .lines()
+        .filter(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["stage"] == "input")
+        .count();
+    assert_eq!(inputs, 2);
+    replay.shutdown().await;
+}
+
+#[tokio::test]
 async fn question_answers_are_validated_correlated_and_resolved_once() {
     let h = Harness::new("question");
     let session = h.start("first").session_id.unwrap();

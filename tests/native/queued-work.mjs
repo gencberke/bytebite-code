@@ -152,6 +152,10 @@ export async function queuedRecovery(app) {
   await app.selectSession(id)
   assert.deepEqual(await app.records(), retryStartup, 'restart never resumes paused work itself')
   await app.browser.$('button=Resume').click()
+  await until(() => stored(app, id).turns[2]?.status === 'completed', 'resumed queued Turn completes')
+  // Restart can restore an older reading anchor; explicitly visit the new Turn.
+  const jump = app.browser.$('button=Jump to latest')
+  if (await jump.isExisting()) await jump.click()
   await lastTurn(app, 3, 'completed')
   assert.equal((await starts(app)).length, 3)
   assert.equal(stored(app, id).queue.entries.length, 0)

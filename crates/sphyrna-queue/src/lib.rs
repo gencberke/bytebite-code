@@ -1,0 +1,144 @@
+//! Queue proposals from explicit values. The engine owns observation, commit and execution.
+#![no_std]
+
+extern crate alloc;
+
+use alloc::string::String;
+use sphyrna_contracts::{MessageQueue, ModelInfo, ModelSelection, QueuedMessage, TurnStatus};
+
+pub struct Input<'a> {
+    pub queue: &'a MessageQueue,
+    pub provider: &'a str,
+    pub models: Option<&'a [ModelInfo]>,
+    pub latest_status: Option<TurnStatus>,
+    pub runtime_mode: Option<&'a str>,
+}
+
+pub enum Command {
+    Enqueue {
+        entry_id: String,
+        text: String,
+        selection: ModelSelection,
+        timestamp: f64,
+    },
+    Remove {
+        entry_id: String,
+        timestamp: f64,
+    },
+    Pause,
+    Resume,
+}
+
+pub enum Effect {
+    Kick,
+}
+
+/// An accepted receipt outcome and its queue-only changes; Err is a refused receipt outcome.
+pub struct Proposal {
+    pub queue: MessageQueue,
+    pub last_activity_at_ms: Option<f64>,
+    pub effect: Option<Effect>,
+}
+
+pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static str> {
+    let mut queue = input.queue.clone();
+    let mut last_activity_at_ms = None;
+    let effect = match command {
+        Command::Enqueue {
+            entry_id,
+            text,
+            selection,
+            timestamp,
+        } => {
+            if text.trim().is_empty() {
+                return Err("Enter a message");
+            }
+            if selection.provider != input.provider || selection.model.trim().is_empty() {
+                return Err("Choose a model for the Session's provider");
+            }
+            if let Some(models) = input.models
+                && !models.iter().any(|model| {
+                    model.id == selection.model
+                        && selection
+                            .effort
+                            .as_ref()
+                            .is_none_or(|effort| model.efforts.contains(effort))
+                })
+            {
+                return Err("Choose a supported model and reasoning effort");
+            }
+            queue.entries.push(QueuedMessage {
+                id: entry_id,
+                text,
+                model_selection: selection,
+                runtime_mode: input.runtime_mode.expect("Session has a Turn").into(),
+            });
+            last_activity_at_ms = Some(timestamp);
+            Some(Effect::Kick)
+        }
+        Command::Remove {
+            entry_id,
+            timestamp,
+        } => {
+            let Some(index) = queue.entries.iter().position(|entry| entry.id == entry_id) else {
+                return Err("Queued message not found or already dispatched");
+            };
+            queue.entries.remove(index);
+            last_activity_at_ms = Some(timestamp);
+            Some(Effect::Kick)
+        }
+        Command::Pause => {
+            queue.paused = true;
+            queue.pause_reason = Some("Paused by the user".into());
+            None
+        }
+        Command::Resume => {
+            if input.latest_status == Some(TurnStatus::Stopping) {
+                return Err("Wait for Stop to settle before resuming the queue");
+            }
+            queue.paused = false;
+            queue.pause_reason = None;
+            Some(Effect::Kick)
+        }
+    };
+    Ok(Proposal {
+        queue,
+        last_activity_at_ms,
+        effect,
+    })
+}
+
+pub enum Dispatch {
+    Pause(MessageQueue),
+    Start {
+        queue: MessageQueue,
+        message: QueuedMessage,
+        turn_position: u32,
+        item_position: u32,
+    },
+}
+
+/// Called only after the coordinator revalidates the same head and observes readiness.
+pub fn prepare_dispatch(queue: &MessageQueue, next_turn: u64, next_item: u64) -> Dispatch {
+    let mut queue = queue.clone();
+    let (Ok(turn_position), Ok(item_position)) =
+        (u32::try_from(next_turn), u32::try_from(next_item))
+    else {
+        return Dispatch::Pause(paused(&queue, "History position limit reached".into()));
+    };
+    let message = queue.entries.remove(0);
+    Dispatch::Start {
+        queue,
+        message,
+        turn_position,
+        item_position,
+    }
+}
+
+/// Preserve every accepted entry when admission cannot safely start it.
+pub fn paused(queue: &MessageQueue, reason: String) -> MessageQueue {
+    let mut queue = queue.clone();
+    queue.paused = true;
+    queue.pause_reason = Some(reason);
+    queue
+}

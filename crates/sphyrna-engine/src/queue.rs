@@ -9,138 +9,55 @@ impl Drop for QueueKickCompletion {
 }
 
 impl Engine {
-    pub(super) fn queue_message(
+    pub(super) fn decide_queue_command(
         &self,
         state: &State,
         receipt: &mut CommandReceipt,
         changes: &mut Vec<EntityUpdate>,
         session_id: String,
-        text: String,
-        selection: ModelSelection,
+        command: sphyrna_queue::Command,
     ) -> Option<Effect> {
         let Some(session) = state.sessions.get(&session_id) else {
             receipt.error = Some("Session not found".into());
             return None;
         };
-        if text.trim().is_empty() {
-            receipt.error = Some("Enter a message".into());
-            return None;
-        }
-        if selection.provider != session.detail.provider || selection.model.trim().is_empty() {
-            receipt.error = Some("Choose a model for the Session's provider".into());
-            return None;
-        }
-        if session.detail.provider_instance == self.0.providers.primary_id()
-            && let Some(setup) = &state.setup
-            && setup.provider == selection.provider
-            && let Some(availability) = &setup.availability
-            && !availability.models.iter().any(|model| {
-                model.id == selection.model
-                    && selection
-                        .effort
-                        .as_ref()
-                        .is_none_or(|effort| model.efforts.contains(effort))
+        let latest = session.detail.turns.last();
+        let models = state
+            .setup
+            .as_ref()
+            .filter(|setup| {
+                session.detail.provider_instance == self.0.providers.primary_id()
+                    && setup.provider == session.detail.provider
             })
-        {
-            receipt.error = Some("Choose a supported model and reasoning effort".into());
-            return None;
+            .and_then(|setup| setup.availability.as_ref())
+            .map(|availability| availability.models.as_slice());
+        let proposal = match sphyrna_queue::decide(
+            sphyrna_queue::Input {
+                queue: &session.summary.queue,
+                provider: &session.detail.provider,
+                models,
+                latest_status: latest.map(|turn| turn.status),
+                runtime_mode: latest.map(|turn| turn.runtime_mode.as_str()),
+            },
+            command,
+        ) {
+            Ok(proposal) => proposal,
+            Err(error) => {
+                receipt.error = Some(error.into());
+                return None;
+            }
+        };
+        let mut summary = session.summary.clone();
+        summary.queue = proposal.queue;
+        if let Some(timestamp) = proposal.last_activity_at_ms {
+            summary.last_activity_at_ms = timestamp;
         }
-        let mut summary = session.summary.clone();
-        summary.queue.entries.push(QueuedMessage {
-            id: id(),
-            text,
-            model_selection: selection,
-            runtime_mode: session
-                .detail
-                .turns
-                .last()
-                .expect("Session has a Turn")
-                .runtime_mode
-                .clone(),
-        });
-        summary.last_activity_at_ms = now();
         changes.push(EntityUpdate::SessionChanged { session: summary });
         receipt.accepted = true;
         receipt.session_id = Some(session_id.clone());
-        Some(Effect::KickQueue { session_id })
-    }
-
-    pub(super) fn remove_queued_message(
-        &self,
-        state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
-        session_id: String,
-        message_id: String,
-    ) -> Option<Effect> {
-        let Some(session) = state.sessions.get(&session_id) else {
-            receipt.error = Some("Session not found".into());
-            return None;
-        };
-        let mut summary = session.summary.clone();
-        let Some(index) = summary
-            .queue
-            .entries
-            .iter()
-            .position(|entry| entry.id == message_id)
-        else {
-            receipt.error = Some("Queued message not found or already dispatched".into());
-            return None;
-        };
-        summary.queue.entries.remove(index);
-        summary.last_activity_at_ms = now();
-        changes.push(EntityUpdate::SessionChanged { session: summary });
-        receipt.accepted = true;
-        receipt.session_id = Some(session_id.clone());
-        Some(Effect::KickQueue { session_id })
-    }
-
-    pub(super) fn pause_queue(
-        &self,
-        state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
-        session_id: String,
-    ) {
-        let Some(session) = state.sessions.get(&session_id) else {
-            receipt.error = Some("Session not found".into());
-            return;
-        };
-        let mut summary = session.summary.clone();
-        summary.queue.paused = true;
-        summary.queue.pause_reason = Some("Paused by the user".into());
-        changes.push(EntityUpdate::SessionChanged { session: summary });
-        receipt.accepted = true;
-        receipt.session_id = Some(session_id);
-    }
-
-    pub(super) fn resume_queue(
-        &self,
-        state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
-        session_id: String,
-    ) -> Option<Effect> {
-        let Some(session) = state.sessions.get(&session_id) else {
-            receipt.error = Some("Session not found".into());
-            return None;
-        };
-        if session
-            .detail
-            .turns
-            .last()
-            .is_some_and(|turn| turn.status == TurnStatus::Stopping)
-        {
-            receipt.error = Some("Wait for Stop to settle before resuming the queue".into());
-            return None;
-        }
-        let mut summary = session.summary.clone();
-        summary.queue.paused = false;
-        summary.queue.pause_reason = None;
-        changes.push(EntityUpdate::SessionChanged { session: summary });
-        receipt.accepted = true;
-        receipt.session_id = Some(session_id.clone());
-        Some(Effect::KickQueue { session_id })
+        proposal.effect.map(|effect| match effect {
+            sphyrna_queue::Effect::Kick => Effect::KickQueue { session_id },
+        })
     }
 
     pub(super) fn schedule_queue(&self, state: &mut State, session_id: String) {
@@ -194,9 +111,10 @@ impl Engine {
             let workspace = PathBuf::from(&session.detail.workspace);
             let Some(owner) = inner.providers.get(&provider_instance) else {
                 let mut summary = session.summary.clone();
-                summary.queue.paused = true;
-                summary.queue.pause_reason =
-                    Some("The original provider instance is unavailable".into());
+                summary.queue = sphyrna_queue::paused(
+                    &summary.queue,
+                    "The original provider instance is unavailable".into(),
+                );
                 Self(inner.clone()).transition(
                     &mut state,
                     vec![EntityUpdate::SessionChanged { session: summary }],
@@ -216,8 +134,7 @@ impl Engine {
             };
             if let Some(reason) = unavailable {
                 let mut summary = session.summary.clone();
-                summary.queue.paused = true;
-                summary.queue.pause_reason = Some(reason);
+                summary.queue = sphyrna_queue::paused(&summary.queue, reason);
                 Self(inner.clone()).transition(
                     &mut state,
                     vec![EntityUpdate::SessionChanged { session: summary }],
@@ -348,8 +265,7 @@ impl Engine {
         };
         if let Some(reason) = refusal {
             let mut summary = session.summary.clone();
-            summary.queue.paused = true;
-            summary.queue.pause_reason = Some(reason);
+            summary.queue = sphyrna_queue::paused(&summary.queue, reason);
             let mut changes = vec![EntityUpdate::SessionChanged { session: summary }];
             if let Ok(Some(version)) = &result
                 && let Some(update) = provider_checks::note_version(
@@ -384,23 +300,31 @@ impl Engine {
             self.transition(&mut state, changes, None, true);
             return;
         }
-        let mut summary = session.summary.clone();
-        let entry = summary.queue.entries.remove(0);
-        let (Ok(turn_position), Ok(item_position)) = (
-            u32::try_from(session.next_turn),
-            u32::try_from(session.next_item),
-        ) else {
-            let mut summary = session.summary.clone();
-            summary.queue.paused = true;
-            summary.queue.pause_reason = Some("History position limit reached".into());
-            self.transition(
-                &mut state,
-                vec![EntityUpdate::SessionChanged { session: summary }],
-                None,
-                true,
-            );
-            return;
+        let (queue, entry, turn_position, item_position) = match sphyrna_queue::prepare_dispatch(
+            &session.summary.queue,
+            session.next_turn,
+            session.next_item,
+        ) {
+            sphyrna_queue::Dispatch::Pause(queue) => {
+                let mut summary = session.summary.clone();
+                summary.queue = queue;
+                self.transition(
+                    &mut state,
+                    vec![EntityUpdate::SessionChanged { session: summary }],
+                    None,
+                    true,
+                );
+                return;
+            }
+            sphyrna_queue::Dispatch::Start {
+                queue,
+                message,
+                turn_position,
+                item_position,
+            } => (queue, message, turn_position, item_position),
         };
+        let mut summary = session.summary.clone();
+        summary.queue = queue;
         let reference = session
             .detail
             .provider_conversation_reference

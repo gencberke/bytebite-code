@@ -126,6 +126,8 @@ function canonicalReader(db) {
 export function inspectHistoryStore(path) {
   const db = new DatabaseSync(path, { readOnly: true })
   try {
+    // The real app may be committing while diagnostics read its disposable store.
+    db.exec('PRAGMA busy_timeout=5000')
     const schema = db.prepare('PRAGMA user_version').get().user_version
     const canonical = schema >= 8 ? canonicalReader(db) : null
     const sessions = db
