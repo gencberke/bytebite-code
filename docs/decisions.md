@@ -724,3 +724,23 @@ uncommitted changes; detailed Git and branch management can follow later.
 The first assigned implementation is the provider-card Pierre trial and composer
 cleanup, not a completed current-workspace Changes source. Library selection,
 native/visual evidence and the next connection boundary are in the recovery plan.
+
+## D-46: Color themes and transparency move into M1
+
+Status: accepted
+
+Owner, 2026-11-15: bring the themes plan forward; the themes should be usable in M1.
+Transparency is included, and the system's Liquid Glass material is acceptable for it.
+
+- The Neutral, Warm and Cool token themes, each in light and dark
+  ([surfaces](design/surfaces.md)), are chosen in Settings and applied by the real
+  app in M1. This moves that part of X20's appearance settings from M3; tracked as
+  [GEN-47](https://linear.app/gencberke/issue/GEN-47).
+- The work starts after the UI system pass
+  ([GEN-63](https://linear.app/gencberke/issue/GEN-63)), which the themes build on.
+- Window transparency for the sidebar and the conversation comes with them. It may
+  use the system's Liquid Glass material where the platform offers it; the presets
+  and the contrast check in [surfaces](design/surfaces.md) still apply.
+- The themes stay token themes: no palette values outside the token system and no
+  accent choice yet. The motion setting, which shares GEN-47, was not named by the
+  owner and keeps its M3 place until the owner decides.
