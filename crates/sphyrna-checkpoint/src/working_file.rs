@@ -34,7 +34,12 @@ pub(crate) fn validate(path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn read(root: &File, path: &Path, limit: usize) -> Result<Option<Vec<u8>>> {
+pub(crate) struct WorkingFile {
+    pub bytes: Vec<u8>,
+    pub mode: u32,
+}
+
+pub(crate) fn read(root: &File, path: &Path, limit: usize) -> Result<Option<WorkingFile>> {
     validate(path)?;
     let mut parent = root.try_clone().map_err(fail)?;
     let parts: Vec<_> = path.components().collect();
@@ -154,17 +159,26 @@ pub(crate) fn read(root: &File, path: &Path, limit: usize) -> Result<Option<Vec<
             before.st_size,
             before.st_mtime,
             before.st_ctime,
+            before.st_mode,
         ) != (
             after.st_dev,
             after.st_ino,
             after.st_size,
             after.st_mtime,
             after.st_ctime,
+            after.st_mode,
         )
     {
         return Err(CheckpointError::WorkspaceChanged(
             "Workspace entry changed while reading".into(),
         ));
     }
-    Ok((data.len() <= limit).then_some(data))
+    let mode = if before.st_mode & libc::S_IFMT == libc::S_IFLNK {
+        0o120000
+    } else if before.st_mode & 0o111 != 0 {
+        0o100755
+    } else {
+        0o100644
+    };
+    Ok((data.len() <= limit).then_some(WorkingFile { bytes: data, mode }))
 }

@@ -62,7 +62,7 @@ export function ChangedFileSection({ file, expanded, onExpandedChange, wrap, onL
           ) : null}
           <span className="min-w-0 flex-1 truncate text-muted-foreground">{directory}</span>
           {file.layerLabel ? <span className="shrink-0 text-muted-foreground">{file.layerLabel}</span> : null}
-          <ChangeCounts additions={file.additions} deletions={file.deletions} />
+          {!file.availability ? <ChangeCounts additions={file.additions} deletions={file.deletions} /> : null}
         </button>
         {file.patch ? <CopyButton text={file.patch} label="Copy diff" className="mr-1 shrink-0" /> : null}
       </div>

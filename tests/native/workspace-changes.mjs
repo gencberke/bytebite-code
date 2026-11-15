@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import { until } from './codex-app.mjs'
 
 // Git mutations below only prepare this scenario's disposable external workspace.
@@ -123,13 +124,26 @@ export async function workspaceChanges(app) {
     async () => (await rows(app, 'new.txt', 'untracked')).includes('A new workspace file.'),
     'new file Pierre patch'
   )
-  await copy(app, 'new.txt', 'untracked', '--- /dev/null\n+++ "b/new.txt"\n@@ -0,0 +1,1 @@\n+A new workspace file.\n')
+  await copy(
+    app,
+    'new.txt',
+    'untracked',
+    'diff --git "a/new.txt" "b/new.txt"\nnew file mode 100644\n--- /dev/null\n+++ "b/new.txt"\n@@ -0,0 +1,1 @@\n+A new workspace file.\n'
+  )
   const binary = await expand(app, 'binary.bin', 'untracked')
   assert.match(await binary.getText(), /Binary file changed/)
   assert.equal(await binary.$('button[aria-label="Copy diff"]').isExisting(), false)
   const large = await expand(app, 'large.txt', 'untracked')
   assert.match(await large.getText(), /exceeds the preview limit/)
   assert.equal(await large.$('button[aria-label="Copy diff"]').isExisting(), false)
+  for (const path of ['binary.bin', 'large.txt']) {
+    const accessibleText = await section(app, path, 'untracked').$('button[aria-expanded]').getProperty('textContent')
+    assert.doesNotMatch(
+      accessibleText,
+      /0 added, 0 removed/,
+      'unknown counts are absent from accessible disclosure text'
+    )
+  }
   await app.appearance('workspace-current-limits')
   assert.deepEqual(await identity(app), before, 'preview preserved index, HEAD and refs')
   assert.equal(await readFile(join(app.workspace, 'same.txt'), 'utf8'), 'original\n')
@@ -263,6 +277,34 @@ export async function workspaceChanges(app) {
   }
   await panel(app).$('button=Retry').click()
   await loaded(app, 0)
+  await writeFile(join(app.workspace, 'run.sh'), '#!/bin/sh\necho exact\n')
+  await chmod(join(app.workspace, 'run.sh'), 0o755)
+  await symlink('run.sh', join(app.workspace, 'shortcut'))
+  await refresh(app, 2)
+  const applied = await mkdtemp(join(tmpdir(), 'sphyrna-patch-copy-'))
+  const previousClipboard = execFileSync('/usr/bin/pbpaste')
+  try {
+    execFileSync('git', ['-C', applied, 'init', '-q'])
+    for (const path of ['run.sh', 'shortcut']) {
+      await expand(app, path, 'untracked')
+      const button = section(app, path, 'untracked').$('button[aria-label="Copy diff"]')
+      await button.click()
+      await until(async () => (await button.getAttribute('aria-label')) === 'Copied', 'mode-preserving patch copied')
+      const patch = execFileSync('/usr/bin/pbpaste')
+      execFileSync('git', ['-C', applied, 'apply', '-'], { input: patch })
+    }
+    assert.notEqual((await lstat(join(applied, 'run.sh'))).mode & 0o111, 0)
+    assert.equal(await readFile(join(applied, 'run.sh'), 'utf8'), '#!/bin/sh\necho exact\n')
+    assert.ok((await lstat(join(applied, 'shortcut'))).isSymbolicLink())
+    assert.equal(await readlink(join(applied, 'shortcut')), 'run.sh')
+    await app.appearance('workspace-mode-preserving-copy')
+    app.result.assertions.push(
+      'Actual OS clipboard patches preserve executable permission and symlink type when applied in a disposable repository; unavailable counts are not announced as zero'
+    )
+  } finally {
+    execFileSync('/usr/bin/pbcopy', { input: previousClipboard })
+    await rm(applied, { recursive: true, force: true })
+  }
   app.result.assertions.push(
     'No Git, configured filter, actual Git failure, missing folder, Retry and clean are distinct visible states'
   )

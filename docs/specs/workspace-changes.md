@@ -51,9 +51,13 @@ resync/epoch replacement and disposal fence stale responses.
 
 The real Changes panel has no Turn scope, checkpoint notice, Initialize Git or
 Revert action. Preserve file disclosure/counts and line wrapping, with real
-Pierre bodies and exact copy of complete raw patches. Duplicate layer entries
+Pierre bodies and exact copy of complete raw patches. New-file patches
+include Git file-mode headers, preserving executable permission and symlink
+type when applied. Duplicate layer entries
 must have independent identities and the file count counts unique paths.
 Omit the aggregate line count when some entries have unknown/limited counts.
+Unavailable file counts are also omitted from the disclosure's accessible text;
+unknown counts must not be announced as zero.
 Loading, clean, no Git, unavailable, error/retry and partial/binary/large/conflict
 states use the existing composites/tokens; new states remain pending fixtures.
 

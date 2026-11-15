@@ -259,3 +259,47 @@ fn file_and_patch_budgets_are_explicit_and_never_return_partial_bodies() {
             .all(|value| value.len() <= 256 * 1024)
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn copied_untracked_patches_preserve_executable_and_symlink_modes() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let temp = repo();
+    let root = temp.path();
+    fs::write(root.join("run.sh"), "#!/bin/sh\necho exact\n").unwrap();
+    fs::set_permissions(root.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    symlink("run.sh", root.join("shortcut")).unwrap();
+    let changes = files(root);
+    let destination = repo();
+    for file in &changes {
+        let patch = tempfile::NamedTempFile::new().unwrap();
+        fs::write(patch.path(), file.patch.as_ref().unwrap()).unwrap();
+        git(
+            destination.path(),
+            &["apply", patch.path().to_str().unwrap()],
+        );
+    }
+    let applied = destination.path();
+    assert_ne!(
+        fs::metadata(applied.join("run.sh"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o111,
+        0
+    );
+    assert_eq!(
+        fs::read(applied.join("run.sh")).unwrap(),
+        fs::read(root.join("run.sh")).unwrap()
+    );
+    assert!(
+        fs::symlink_metadata(applied.join("shortcut"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        fs::read_link(applied.join("shortcut")).unwrap(),
+        Path::new("run.sh")
+    );
+}

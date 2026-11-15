@@ -300,7 +300,8 @@ mod current {
         }
         Ok(())
     }
-    fn untracked(entry: &mut Entry, bytes: Vec<u8>) -> Result<()> {
+    fn untracked(entry: &mut Entry, file: working_file::WorkingFile) -> Result<()> {
+        let bytes = file.bytes;
         let Ok(body) = std::str::from_utf8(&bytes) else {
             mark(
                 &mut entry.file,
@@ -334,7 +335,8 @@ mod current {
             .replace('\r', "\\r")
             .replace('\n', "\\n");
         let mut patch = format!(
-            "--- /dev/null\n+++ \"b/{name}\"\n@@ -0,0 +1,{} @@\n",
+            "diff --git \"a/{name}\" \"b/{name}\"\nnew file mode {:o}\n--- /dev/null\n+++ \"b/{name}\"\n@@ -0,0 +1,{} @@\n",
+            file.mode,
             lines.len()
         );
         for line in lines {

@@ -31,19 +31,17 @@ async function send(controller, text) {
 }
 async function finalize(world, controller) {
   world.clock.advance(1800)
-  const session = controller.read().detail.session
-  const approval = session.requests.find(
-    (request) => request.turnId === session.turns.at(-1).id && request.status === 'pending'
-  )
+  const turnId = controller.read().control.latestTurn.id
+  const approval = controller
+    .read()
+    .control.pendingRequests.find((request) => request.turnId === turnId && !request.question)
   if (approval) {
     await controller.answer(approval.id, approval.options[0].id)
     world.clock.advance(1000)
   }
   const question = controller
     .read()
-    .conversation.questions.find(
-      (request) => request.turnId === session.turns.at(-1).id && request.status === 'pending'
-    )
+    .conversation.questions.find((request) => request.turnId === turnId && request.status === 'pending')
   await controller.cancelQuestion(question.id)
   world.clock.advance(500)
 }
@@ -54,7 +52,7 @@ test('provider finalization holds the capture open, then settles changes before 
     await controller.select([...world.sessions.keys()][0])
     const id = controller.read().selected
     await send(controller, 'Update the project')
-    const turnId = controller.read().detail.session.turns.at(-1).id
+    const turnId = controller.read().control.latestTurn.id
     await finalize(world, controller)
     assert.equal(controller.read().conversation.progress[turnId].phase, 'finalizing')
     assert.equal(controller.read().changes.sessions[id].turns.at(-1).status, 'capturing')
@@ -62,7 +60,10 @@ test('provider finalization holds the capture open, then settles changes before 
     await controller.send('queue')
     world.clock.advance(1200)
     assert.equal(controller.read().changes.sessions[id].turns.find((turn) => turn.turnId === turnId).status, 'ready')
-    assert.equal(controller.read().detail.session.turns.find((turn) => turn.id === turnId).status, 'completed')
+    // Read the latest history page as the view does; the queued Turn may already be newer.
+    const timeline = controller.read().timeline
+    await timeline.turns.request({ kind: 'latest' })
+    assert.equal(timeline.turns.entry(turnId).status, 'completed')
     world.clock.advance(100)
     assert.equal(controller.read().changes.sessions[id].turns.at(-1).status, 'capturing')
   } finally {
@@ -106,9 +107,10 @@ test('capture failure preserves the completed conversation and retry, while Plan
     await send(controller, 'Finish even if the checkpoint fails')
     await finalize(world, controller)
     world.clock.advance(1200)
-    assert.equal(controller.read().detail.session.turns.at(-1).status, 'completed')
+    assert.equal(controller.read().control.latestTurn.status, 'completed')
     assert.equal(controller.read().changes.sessions[id].data.kind, 'error')
-    assert.ok(controller.read().detail.session.items.some((item) => item.kind === 'assistantMessage' && item.completed))
+    const reply = controller.read().control.latestTurn.finalAssistantMessage
+    assert.ok(reply?.kind === 'assistantMessage' && reply.completed)
     world.changes.retry(id)
     world.changes.setProfile(id, 'binary')
     world.clock.advance(500)
@@ -118,7 +120,7 @@ test('capture failure preserves the completed conversation and retry, while Plan
     await send(controller, 'Plan only')
     await finalize(world, controller)
     world.clock.advance(1200)
-    const latest = controller.read().detail.session.turns.at(-1)
+    const latest = controller.read().control.latestTurn
     world.changes.selectScope(id, latest.id)
     assert.deepEqual(controller.read().changes.sessions[id].data, { kind: 'ready', files: [] })
   } finally {
