@@ -14,6 +14,8 @@ file, not every document in a category.
 | Journey definitions and dated evidence | [Journey record](journeys.md) |
 | Old codes (A4, R5, U-17, PC-05…) | [Old identifier map](backlog.md#old-identifiers) |
 | Agreed behavior / technical boundaries | Domain [specs](specs/README.md) / [architecture](architecture.md) |
+| Open code structure changes | [Planned structure changes](architecture.md#planned-structure-changes), tracked under GEN-55 |
+| How design, engine and the real app meet | [Separate tracks](workflows/journey.md#design-and-engine-on-separate-tracks) |
 | Visual rules and engine requirements | [Style guide](design/STYLEGUIDE.md), [surfaces](design/surfaces.md), [engine needs](design/engine-needs.md) |
 | Observed visual parity and owner acceptance | [UI checkpoint](design/ui-implementation-checkpoint.md) |
 | Work, handoffs and owner decisions | [Working agreement](working-agreement.md), task [workflows](workflows/README.md) |
@@ -44,6 +46,9 @@ Run from the repository root. Test selection and commands live in testing.
 | `pnpm --dir apps/desktop test:ui-patterns` | Run the selected UI SDK pattern checks. |
 | `pnpm contracts` / `pnpm contracts:check` | Generate Rust-derived UI types / reject stale output. |
 
+Project settings for agents: `.claude/settings.json` (Claude Code) and
+`.codex/config.toml` with `.codex/hooks.json` (Codex) pre-approve the Linear
+tools and register the tracking reminder; see [tracking](workflows/tracking.md#access).
 Harness adapters such as the [Claude design-review agent](../.claude/agents/design-reviewer.md)
 point to shared workflows. Obsidian contains optional personal thoughts/links;
 no shared technical rule or acceptance state belongs only there or in a private chat.

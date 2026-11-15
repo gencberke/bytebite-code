@@ -1,11 +1,23 @@
 # UI implementation checkpoint
 
-D-42 update, 2026-11-14: new integration uses fixture/native-app comparisons
-under the [recovery plan](../archive/architecture-recovery-2026-11-15.md). Prior mock/real
-comparisons below retain their source identities and limits; mock acceptance
-is no longer a development gate. Fixture/owner acceptance remains explicit.
+This page records, per surface and state, how the real app compares with its
+design: the approved fixture revision, the captures, and the owner's decision.
+The [parity workflow](../workflows/ui-parity.md) defines the evidence;
+[separate tracks](../workflows/journey.md#design-and-engine-on-separate-tracks)
+says when a feature may close. Open work is in Linear.
 
-The owner rejected the connected sidebar, Session card, composer and conversation flow on 2026-11-13. No parity pass has been accepted and no difference has been approved. The [workflow](../workflows/ui-parity.md) defines the evidence and owner review required; [backlog](../backlog.md) tracks open work. The full earlier evidence is in [the archived checkpoint](../archive/ui-alignment-2026-11-13.md).
+**Where the design contract stands (2026-11-15):** no fixture revision is
+approved as the baseline yet, and no parity pass has been accepted. The owner
+rejected the connected sidebar, Session card, composer and conversation flow on
+2026-11-13 and asked for a surface-by-surface design walk-through before
+approving a revision. That walk-through is [GEN-30](https://linear.app/gencberke/issue/GEN-30). Until a revision is
+pinned, comparisons run against a provisional working revision and every result
+below stays "Not accepted". No difference has been approved.
+
+New integration compares fixture and native app (decision D-42). Prior mock/real
+comparisons below keep their source identities and limits; mock acceptance is
+not a development gate. The full earlier evidence is in
+[the archived checkpoint](../archive/ui-alignment-2026-11-13.md).
 
 The four stages are distinct: **source change** records code inspection; **runtime behavior verification** observes the changed build running; **visual comparison** compares matching fixture/app captures independently; **owner acceptance** records the owner's decision. An earlier build's evidence cannot establish a later dirty-tree change. A matching visual comparison alone is not owner acceptance.
 
@@ -54,7 +66,7 @@ copy jobs/limits and new approval/resync appearances are withdrawn. No paging
 source, native behavior, implementation review or parity is claimed; preserve
 all existing unrelated open decisions above.
 
-In real mode only supported capabilities enter parity; unsupported controls are absent. Mock capabilities are legacy reference only and never stand in for real verification. Codex launch/continuation, Project and Session organization, work timeline and approvals are connected; broader settings, search/Activity, archive/fork, queue/steer, attachments and complete diff/revert remain fixture-only or unimplemented. Consult the [backlog](../backlog.md) and [engine needs](engine-needs.md) for their status and dependencies.
+In real mode only supported capabilities enter parity; unsupported controls are absent. Mock capabilities are legacy reference only and never stand in for real verification. Codex launch/continuation, Project and Session organization, work timeline and approvals are connected; broader settings, search/Activity, archive/fork, queue/steer, attachments and complete diff/revert remain fixture-only or unimplemented. Their issues are in Linear ([roadmap](../roadmap.md#remaining-m1-work)); [engine needs](engine-needs.md) lists what each design requires from the engine.
 
 ## R1 shared-source calibration
 

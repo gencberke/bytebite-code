@@ -35,6 +35,17 @@ code review ([GEN-13](https://linear.app/gencberke/issue/GEN-13)) and the failin
 the Claude Code investigation ([GEN-14](https://linear.app/gencberke/issue/GEN-14)) and the question card Enter bug
 ([GEN-21](https://linear.app/gencberke/issue/GEN-21)).
 
+Two things shape every remaining feature:
+
+- **Design contract:** no fixture revision is approved as the baseline yet, so
+  no surface can be closed as matching its design. The owner's design
+  walk-through ([GEN-30](https://linear.app/gencberke/issue/GEN-30)) pins it. Design and engine may advance separately;
+  a feature closes only when the real app matches the approved design
+  ([separate tracks](workflows/journey.md#design-and-engine-on-separate-tracks)).
+- **Code structure:** the structure changes from the architecture plan are open
+  under [GEN-55](https://linear.app/gencberke/issue/GEN-55). Each one is the first step of the feature it blocks
+  ([architecture](architecture.md#planned-structure-changes)).
+
 ## Before you work
 
 - **One checkout, one branch:** `/Users/gencberke/Documents/github/sphyrna-v2`

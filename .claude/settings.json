@@ -1,0 +1,40 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__plugin_design_linear__get_issue",
+      "mcp__plugin_design_linear__list_issues",
+      "mcp__plugin_design_linear__list_comments",
+      "mcp__plugin_design_linear__list_issue_statuses",
+      "mcp__plugin_design_linear__list_issue_labels",
+      "mcp__plugin_design_linear__list_milestones",
+      "mcp__plugin_design_linear__get_project",
+      "mcp__plugin_design_linear__save_issue",
+      "mcp__plugin_design_linear__save_comment"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/tracking-reminder.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/tracking-reminder.mjs\"",
+            "timeout": 10,
+            "statusMessage": "Checking tracking"
+          }
+        ]
+      }
+    ]
+  }
+}

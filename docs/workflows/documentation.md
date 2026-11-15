@@ -38,9 +38,26 @@ conversations/reviews do not automatically create notes or update status.
    focused lint/format and meaningful positive/negative cases. Product changes
    also need the checks selected by [testing](../testing.md); docs alone need no
    native/provider run.
-6. Update the issue (result, or In Review for the owner), touch status only if
-   where things stand changed, release temporary ownership and report the user
+6. Update the issue (result with its `Docs:` line and trail, or In Review for
+   the owner), touch status only if where things stand changed, release temporary ownership and report the user
    outcome, checks and gaps. This authorized upkeep needs no separate permission.
+
+## Which document to update
+
+| The change | Update |
+| --- | --- |
+| Behavior the user can see or rely on | The domain [spec](../specs/README.md); the [glossary](../glossary.md) for a new term |
+| A boundary, dependency or structure | [Architecture](../architecture.md), including its planned structure changes table |
+| A visible surface | [Surfaces](../design/surfaces.md) for the decision, the [checkpoint](../design/ui-implementation-checkpoint.md) for the comparison, [engine needs](../design/engine-needs.md) for what the design still lacks |
+| A product or design choice by the owner | [Decisions](../decisions.md), dated |
+| A command, check or runner | [Testing](../testing.md) or the [native guide](../testing-native.md); the command table in the [map](../README.md) |
+| What a feature was observed to do | The [journey record](../journeys.md), with build identity |
+| Scope or delivery order | [Roadmap](../roadmap.md) |
+| Where the project stands for a newcomer | [Status](../status.md), only when that picture changed |
+| Anything about a task: state, owner, next step | The Linear issue, never a repo document |
+
+A change that touches none of these needs no document; say so in the issue's
+`Docs:` line rather than leaving it out.
 
 ## Continuation check
 

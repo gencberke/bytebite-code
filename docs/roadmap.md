@@ -66,7 +66,9 @@ use"). Neither phase adds M2 features.
 
 Each row is one user-visible result and its issue. State, order and blockers are
 in Linear, not repeated here. A feature starts from agreed behavior and the
-owner's request, and its UI is integrated with it rather than left to the end.
+owner's request. Design and engine may advance separately, but the feature
+closes only when the real app matches the approved design
+([separate tracks](workflows/journey.md#design-and-engine-on-separate-tracks)).
 
 | Result | Issue | Depends on |
 | --- | --- | --- |
@@ -82,16 +84,19 @@ owner's request, and its UI is integrated with it rather than left to the end.
 | Pending designs are approved; keyboard and hover are tried by hand; window chrome matches | [GEN-30](https://linear.app/gencberke/issue/GEN-30), [GEN-31](https://linear.app/gencberke/issue/GEN-31), [GEN-32](https://linear.app/gencberke/issue/GEN-32), [GEN-33](https://linear.app/gencberke/issue/GEN-33) | Owner review |
 | M1 acceptance on Codex and Claude Code | [GEN-29](https://linear.app/gencberke/issue/GEN-29) | Everything above |
 
-Before a feature expands, establish its boundary:
+Before a feature expands, establish its boundary. Each is a structure change
+with its own issue under [GEN-55](https://linear.app/gencberke/issue/GEN-55); [architecture](architecture.md#planned-structure-changes)
+describes them:
 
 - **Providers and Claude Code:** the existing provider trait and registry,
-  instance-owned configuration and host composition; separate test or process
-  transport from the production interface where required.
+  instance-owned configuration and host composition; the test and scripted
+  providers leave the production interface ([GEN-59](https://linear.app/gencberke/issue/GEN-59)).
 - **Settings, composer and attachments:** feature-owned drafts, actions and
-  subscriptions; one coordinated path from preparation through admission to
-  association.
+  subscriptions ([GEN-57](https://linear.app/gencberke/issue/GEN-57)); one coordinated path from preparation through
+  admission to association ([GEN-58](https://linear.app/gencberke/issue/GEN-58)).
 - **Controls and questions:** current controls independent of history; narrow
-  queue and question decisions with explicit accepted and uncertain outcomes.
+  queue and question decisions with explicit accepted and uncertain outcomes
+  ([GEN-60](https://linear.app/gencberke/issue/GEN-60)).
 - **M1 acceptance:** the deferred scope (D-41), pending designs and choices, and
   the installed-provider gates.
 
@@ -123,12 +128,11 @@ import, provider updates and appearance polish keep their M3 assignments.
 
 ## Entry gates for remaining work
 
-- **Paging:** D-38's correction narrows the intended UI to ordinary upward
-  loading: latest 2–3 Turns, a small top-edge indicator, then an older Turn
-  prepended without a jump. The first broad draft was rejected. Review the
-  [replacement](design/paging-states.md) and reconcile the draft
-  [spec](specs/paged-history.md)/[contract](specs/paged-history-contract.md)
-  before dispatching the [plan](plans/paged-history-brief.md). No retention,
+- **Paging:** built and technically verified in the real app: the latest Turns
+  load first, a small top-edge indicator shows, and older Turns are prepended
+  without moving the reader (D-38). The [design](design/paging-states.md) and
+  the draft [spec](specs/paged-history.md)/[contract](specs/paged-history-contract.md)
+  stay pending until the owner accepts the result ([GEN-11](https://linear.app/gencberke/issue/GEN-11)). No retention,
   body-navigation or clipboard redesign is implied.
 - **Claude and packaging:** Claude remains required for M1; start its real
   integration after the foundation cleanup and when the provider boundary is ready. Old

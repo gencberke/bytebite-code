@@ -11,7 +11,9 @@ the visual reference (decision D-42). The foundation was rebuilt and consolidate
 into one checkout in November 2026; the
 [archived recovery plan](archive/architecture-recovery-2026-11-15.md) keeps that
 record. Responsibilities are narrowed feature by feature during the rest of M1;
-no broad refactor is claimed.
+the open changes are listed under
+[planned structure changes](#planned-structure-changes). No broad refactor is
+claimed.
 
 The source has `SessionController`, `SessionControlState` and
 `SessionHistoryState` under `src/app`, a `SessionSource` under `src/app-source`,
@@ -115,6 +117,33 @@ transition ordering stay where they are. Do not combine a feature with a
 concurrency rewrite, WAL/readers, an event bus or outbox framework, new OS
 ports, remote infrastructure or a later milestone's features. Structural work
 continues when the next feature needs it; unneeded restructuring does not gate M1.
+
+### Planned structure changes
+
+The architecture plan of 2026-11-14 found the structure problems below. It was
+first scheduled after M1, then replaced by decision D-42: rebuild the
+foundation, then narrow each boundary as the first step of the feature that
+needs it. The foundation is done; these changes are open and tracked under
+[GEN-55](https://linear.app/gencberke/issue/GEN-55). State and order are in Linear. The "today" column was
+checked in source on 2026-11-15 and is an observation of that source, not a
+standing fact.
+
+| Change | Today | Issue | Do it before |
+| --- | --- | --- | --- |
+| Check import boundaries in lint | No rule exists; no violation found | [GEN-56](https://linear.app/gencberke/issue/GEN-56) | Any time; cheapest first |
+| Settings and providers own their state | One 851-line controller copies every domain into one state with one listener list; the session screen re-renders on any change. History already has its own stores. | [GEN-57](https://linear.app/gencberke/issue/GEN-57) | Provider management, General settings |
+| Composer owns draft, send and attachments | Drafts, sending and attachments sit in the shared controller | [GEN-58](https://linear.app/gencberke/issue/GEN-58) | Attachments |
+| Provider interface without test providers | `sphyrna-provider` holds the interface and the scripted/fake providers; no Claude adapter crate | [GEN-59](https://linear.app/gencberke/issue/GEN-59) | Claude Code |
+| Queue rules decide from explicit inputs (pilot) | Engine `lib.rs` is 2,347 lines; 14 rule files import everything from it and can reach the whole state | [GEN-60](https://linear.app/gencberke/issue/GEN-60) | Steer and queue editing |
+| Run one engine test; map changes to checks | Only native tests select a case; engine tests run all or nothing | [GEN-61](https://linear.app/gencberke/issue/GEN-61) | Any time |
+| Measure before optimizing | No baseline for startup, streaming or control delay | [GEN-62](https://linear.app/gencberke/issue/GEN-62) | After M1 unless a problem is named |
+
+The original proposal keeps the full reasoning, risks and measurement workloads
+as a [historical record](archive/architecture-transition-proposal-2026-11-14.md);
+it is not an instruction. Its excluded items stay excluded: no new state
+library, general event bus, repository-trait framework, runtime reuse or
+database worker. Connecting checkpoint capture to Turns belongs to exact Revert
+([GEN-42](https://linear.app/gencberke/issue/GEN-42)), not to this list.
 
 ## Current durable-history boundary
 

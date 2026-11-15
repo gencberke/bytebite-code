@@ -1,0 +1,28 @@
+{
+  "description": "Sphyrna project hooks: remind the agent to keep the Linear issue and docs current.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel)/scripts/tracking-reminder.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel)/scripts/tracking-reminder.mjs\"",
+            "timeout": 10,
+            "statusMessage": "Checking tracking"
+          }
+        ]
+      }
+    ]
+  }
+}

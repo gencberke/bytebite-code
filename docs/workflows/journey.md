@@ -27,6 +27,38 @@ Migrate useful cases when the corresponding real flow exists and retire the mock
 only after its obligations are preserved. Historical mock acceptance is not a
 mandatory gate for real integration.
 
+## Design and engine on separate tracks
+
+Design and engine work may advance at different times and in different
+sessions. A feature is finished only where they meet: the real app showing the
+approved design with real data.
+
+| Track | Produces | Complete when |
+| --- | --- | --- |
+| Design | Composite and fixture states, viewed in the gallery or Cosmos ([UI composite](ui-composite.md)) | The owner approves the states and the approved revision is pinned in the [checkpoint](../design/ui-implementation-checkpoint.md) |
+| Engine | Agreed spec, generated contracts, engine behavior ([engine slice](engine-slice.md)) | Real-store and process checks pass for the affected behavior |
+| Connection | The screen maps real data onto the approved composite | The affected native flow passes, fixture and app match in the same states ([UI parity](ui-parity.md)) and the owner accepts the pairs |
+
+- The approved fixture is the contract. The screen maps and composes; it adds no
+  markup, layout or copy of its own. Whichever track runs second adapts to the
+  first through the agreed view shape, not by bending the design in the screen.
+- Design first: write what the design needs from the engine in
+  [engine needs](../design/engine-needs.md). Until the engine supplies it, the
+  real app leaves the element out; it never fakes it or shows a disabled
+  placeholder.
+- Engine first: the real app shows only what an approved or pending composite
+  covers. A missing state is built as a pending composite and listed for the
+  owner; it is not improvised inside the screen.
+- When real data does not fit the approved design, show the owner both pictures
+  and a recommendation. Do not edit the fixture to hide the difference and do
+  not quietly diverge in the app.
+- A later change on either track reopens parity for the states it touches, not
+  for the whole surface.
+
+In Linear the feature issue is the user-visible result and stays open until the
+connection is accepted. Design or engine work done ahead of it is a sub-issue;
+closing a sub-issue never closes the feature ([tracking](tracking.md#issues-with-visible-ui)).
+
 ## Research protocol
 
 Research precedes the choices and implementation it informs, so the app does not

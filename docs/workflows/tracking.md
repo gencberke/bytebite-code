@@ -49,8 +49,9 @@ milestone is unscheduled.
 ## Working an issue
 
 1. **Start.** Read the issue and the documents it links; [AGENTS](../../AGENTS.md)
-   still decides what else to read. Move it to In Progress and add the current
-   summary at the top of the description:
+   still decides what else to read. Move it to In Progress, add a "Taken"
+   line to its [trail](#who-did-what) and add the current summary at the top of
+   the description:
 
    ```markdown
    ## Current
@@ -68,8 +69,11 @@ milestone is unscheduled.
    stopped, why and the exact next step. Do not post an update per tool call or
    an artificial daily report.
 3. **Finish.** Replace the summary with a `## Result`: what the user can now do,
-   what was actually tried, and what remains. Put commands, source identity and
-   pictures in their repo home and link them. Commits name the issue; branch
+   what was actually tried, and what remains. End it with a `Docs:` line naming
+   the repo documents updated with the change, or "none needed" with the
+   reason; [documentation maintenance](documentation.md) says which document
+   owns which fact. Add a "Finished" line to the trail. Put commands, source
+   identity and pictures in their repo home and link them. Commits name the issue; branch
    rules are in the [working agreement](../working-agreement.md#git). If the owner must accept or decide,
    move the issue to In Review, assign the owner and say exactly what to look at.
    Otherwise move it to Done.
@@ -77,16 +81,92 @@ milestone is unscheduled.
    is something beyond this issue's "Done when" list; a required part of the
    feature cannot be moved out to close it. Closing an issue must not hide an
    obligation in a closed description or in repo evidence.
-5. **New work.** Search for an existing issue first. Then file one with a plain
-   title, the outcome, a "Done when" list and links. Do not widen the issue you
-   are working on.
+5. **New work.** Search for an existing issue first. Then file one from the
+   [template](#issue-shape) with a plain title, the outcome, a "Done when" list,
+   links and a "Reported" trail line. Do not widen the issue you are working on.
 
 ## Issue shape
 
 Title: the outcome in plain words. Description, in this order and under one
-screen: Outcome, Current state if useful, Done when, Links. Write short sentences
-for a person. Put agent-only detail in a collapsible "Agent notes" section at
-the end.
+screen: Outcome, Current state if useful, Done when, Links, Trail. Write short
+sentences for a person. Put agent-only detail in a collapsible "Agent notes"
+section at the end. Template for a new issue:
+
+```markdown
+## Outcome
+
+What the user can do when this is finished, in one or two sentences.
+
+## Current state
+
+What exists today and what is missing. Omit if obvious.
+
+## Done when
+
+- An observable result, checked in the real app where it applies.
+- Agreed spec or owner decision, if one is needed first.
+
+## Links
+
+- Spec, design, plan or evidence in the repo.
+
+## Trail
+
+- 2026-11-15 · Reported · GPT-6.1 Sol, Codex · thread 01a1dbdc-e4ff-7730-85bf-cb971c29f69d
+```
+
+Set the area label, the kind label, `owner-decision` or `needs-spec` where they
+apply, the milestone if the work is scheduled, and blocking relations. File
+unscheduled work in Backlog.
+
+## Who did what
+
+Every agent writes to Linear through the owner's account, so Linear's own
+"created by" and history cannot tell which agent acted. The trail at the end of
+the description records it. Add one line per event, oldest first, and never
+rewrite an earlier line:
+
+```markdown
+## Trail
+
+- 2026-11-15 · Reported · GPT-6.1 Sol, Codex · thread 01a1dbdc-e4ff-7730-85bf-cb971c29f69d
+- 2026-11-16 · Taken · Claude Opus 5.5, Claude Code · session 86c9dc04-546b-435c-a821-6c5fb5853536
+- 2026-11-16 · Finished · Claude Opus 5.5, Claude Code · session 86c9dc04-546b-435c-a821-6c5fb5853536
+- 2026-11-17 · Accepted · owner
+```
+
+- **Event:** Reported, Taken, Paused, Reviewed, Finished; Accepted, Rejected or
+  Decided for the owner. A handoff is a Paused line from one session and a
+  Taken line from the next.
+- **Who:** the model name and version the session actually runs as, then the
+  harness (Codex, Claude Code). Do not guess another session's model. The owner
+  is written as "owner".
+- **Conversation id:** the session or thread id when the harness exposes it, so
+  the owner can reopen that conversation. Claude Code: `$CLAUDE_CODE_SESSION_ID`.
+  Codex: `$CODEX_THREAD_ID` (the id in a `codex://threads/<id>` link). If the
+  value is empty, write "id unavailable"; never invent one.
+- A subagent's work is recorded under the session that started it.
+
+Issues GEN-8 to GEN-62 were filed on 2026-11-15 in one session during the move
+to Linear; the project description on the board records that instead of a line
+on each issue.
+
+## Issues with visible UI
+
+An issue labeled `ui` that changes what the user sees is Done only when the
+real app matches the approved design in the affected states, or the owner
+approved each listed difference. This holds whether or not its "Done when" list
+repeats it. The result links the fixture/app pairs.
+
+Design and engine may run as separate tracks
+([journey workflow](journey.md#design-and-engine-on-separate-tracks)). Then the
+feature issue stays the user-visible result, and work done ahead is a
+sub-issue titled by what it delivers ("Design: attachment states", "Engine:
+attachment intake"). A finished sub-issue does not move the feature to Done. A
+design waiting for approval is In Review, assigned to the owner.
+
+Structure changes (no visible or behavior change) are sub-issues of
+[GEN-55](https://linear.app/gencberke/issue/GEN-55) and block the feature that needs them.
 
 ## Authority
 
@@ -104,6 +184,22 @@ once access returns.
 ## Access
 
 Codex uses the `linear` MCP server; Claude Code uses `plugin:design:linear`.
+The work above needs four tools: read an issue (`get_issue`), search before
+filing (`list_issues`), create or update (`save_issue`) and read the discussion
+(`list_comments`). The project settings pre-approve these, plus commenting and
+the status, label, milestone and project lookups, for both harnesses:
+`.claude/settings.json` for Claude Code and `.codex/config.toml` for Codex
+(loaded when the project is trusted). Deleting anything in Linear still asks.
+If a tool is refused, say so and continue with what is allowed; do not skip
+the issue update silently.
+
+A project hook (`scripts/tracking-reminder.mjs`, registered in
+`.claude/settings.json` and `.codex/hooks.json`) runs when a session starts
+and when the agent is about to stop. If files or commits changed since its
+last check, it asks the agent once to bring the issue and the owning documents
+up to date, or to say in one line why nothing applies. It is a reminder, not a
+gate: it cannot see Linear, and it stays quiet when nothing changed. Codex runs
+it only after the owner reviews and trusts the hook.
 Fresh local sessions of both were verified for issue read and update on
 2026-11-15. The [setup record](../archive/linear-transition-2026-11-15.md)
 keeps the details and limits.

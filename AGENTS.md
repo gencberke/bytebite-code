@@ -24,8 +24,9 @@ recorded acceptance of an older build does not verify today's tree.
   a solo task), coordinate concurrent writers, and preserve others' changes.
   Never stash, reset or switch another session's checkout.
 - **Completion:** a shared feature closes with affected real-app behavior on the
-  assembled implementation and applicable design parity. Separate slice passes
-  are partial evidence. Keep source-fixed, behavior-verified, visually-matched
+  assembled implementation and applicable design parity. Design and engine may
+  advance separately; neither track alone closes the feature. Separate slice
+  passes are partial evidence. Keep source-fixed, behavior-verified, visually-matched
   and owner-accepted states distinct; do not bless a bug by rewriting its spec.
 - **Design:** approved composites are the visual contract. Preserve their approved
   version; do not change a fixture merely to claim parity. Screens map and compose,
@@ -41,7 +42,8 @@ recorded acceptance of an older build does not verify today's tree.
 - **Tracking:** tasks, their state and owner decisions live in Linear, not in
   repo docs. Name work by issue number and a plain description (`GEN-21`, the
   question card Enter bug); never coin stage or package codes. Keep the issue's
-  current summary true, including when you stop. An issue is not permission.
+  current summary true, including when you stop, and sign its trail with your
+  model, harness and conversation id. An issue is not permission.
 - **Tests:** prioritize real behavior and integration evidence. Select checks by
   change impact; full suites are not automatic. Avoid source-text assertions and
   tests that mirror implementation; regression tests must fail without the fix.
@@ -67,7 +69,8 @@ recorded acceptance of an older build does not verify today's tree.
 | Trigger | Required reading for that task |
 | --- | --- |
 | Start, pause, hand off or finish a task; file new work | [Tracking](docs/workflows/tracking.md) and the Linear issue. |
-| Build or integrate a journey | [Journey workflow](docs/workflows/journey.md), [journey record](docs/journeys.md), the issue's linked plan and affected dossier. |
+| Build or integrate a journey; advance design or engine separately | [Journey workflow](docs/workflows/journey.md), [journey record](docs/journeys.md), the issue's linked plan and affected dossier. |
+| Change engine, host or app structure | [Planned structure changes](docs/architecture.md#planned-structure-changes) and the invariants above them. |
 | Change product scope, behavior or terms | Relevant [product](docs/product.md), [glossary](docs/glossary.md), [roadmap](docs/roadmap.md), inventory and decisions via the [map](docs/README.md); affected domain spec. |
 | Implement engine behavior | [Engine workflow](docs/workflows/engine-slice.md), affected [spec](docs/specs/README.md), relevant [architecture](docs/architecture.md) boundaries. |
 | Change anything visible | Relevant [style guide](docs/design/STYLEGUIDE.md), [surface](docs/design/surfaces.md), [checkpoint](docs/design/ui-implementation-checkpoint.md), and [parity workflow](docs/workflows/ui-parity.md). New/changed composites also use [UI composite](docs/workflows/ui-composite.md). |

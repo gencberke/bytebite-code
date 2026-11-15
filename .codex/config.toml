@@ -1,0 +1,30 @@
+# Project-scoped Codex settings for Sphyrna; loaded only when the project is trusted.
+# The `linear` MCP server itself is defined in the user config. These entries
+# let the tracking workflow (docs/workflows/tracking.md) run without a prompt.
+
+[mcp_servers.linear.tools.get_issue]
+approval_mode = "approve"
+
+[mcp_servers.linear.tools.list_issues]
+approval_mode = "approve"
+
+[mcp_servers.linear.tools.list_comments]
+approval_mode = "approve"
+
+[mcp_servers.linear.tools.list_issue_statuses]
+approval_mode = "approve"
+
+[mcp_servers.linear.tools.list_issue_labels]
+approval_mode = "approve"
+
+[mcp_servers.linear.tools.list_milestones]
+approval_mode = "approve"
+
+[mcp_servers.linear.tools.get_project]
+approval_mode = "approve"
+
+[mcp_servers.linear.tools.save_issue]
+approval_mode = "approve"
+
+[mcp_servers.linear.tools.save_comment]
+approval_mode = "approve"
