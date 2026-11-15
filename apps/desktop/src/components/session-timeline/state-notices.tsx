@@ -53,7 +53,7 @@ export function UntestedVersionNotice({
         }}
         actions={
           acknowledged ? undefined : (
-            <Button variant="secondary" size="xs" onClick={onAcknowledge}>
+            <Button variant="secondary" size="sm" onClick={onAcknowledge}>
               Use this version for this app run
             </Button>
           )

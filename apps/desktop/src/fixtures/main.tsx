@@ -8,7 +8,7 @@ import { FixtureGallery } from './fixture-gallery'
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <TooltipProvider>
-    <FixtureGallery />
+      <FixtureGallery />
     </TooltipProvider>
   </StrictMode>
 )

@@ -1,5 +1,6 @@
-import { FileText, ImageIcon, LoaderCircle, CircleAlert } from 'lucide-react'
+import { FileText, ImageIcon, CircleAlert } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Spinner } from '@/components/ui/spinner'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import type { AttachmentDetailView, EditorAttemptView } from './attachment-view'
 import { CopyButton } from '@/components/session-timeline/copy-button'
@@ -24,7 +25,7 @@ export function AttachmentFeedback({
     >
       {pending.length ? (
         <span className="flex items-center gap-2">
-          <LoaderCircle className="size-3.5 motion-safe:animate-spin" />
+          <Spinner className="size-3.5" />
           Preparing {pending.length === 1 ? pending[0]!.name : `${pending.length} attachments`}…
         </span>
       ) : null}
@@ -55,12 +56,13 @@ export function SavedAttachments({ items, onInspect }: { items: AttachmentDetail
       {items.map((item) => {
         const Icon = item.kind === 'image' ? ImageIcon : FileText
         return (
+          // ui-check-ignore raw-button: a two-line attachment card on the user's surface; no control height fits it
           <button
             key={item.id}
             type="button"
             aria-label={`Inspect ${item.name}`}
             onClick={() => onInspect(item.id)}
-            className="flex max-w-full items-center gap-2 rounded-lg border border-chat-user-border bg-chat-user-surface px-3 py-2 text-left text-chat-foreground-strong outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex max-w-full items-center gap-2 rounded-lg border border-chat-user-border bg-chat-user-surface px-3 py-2 text-left text-chat-foreground-strong transition-control focus-ring hover:border-ring"
           >
             {item.previewUrl ? (
               <img src={item.previewUrl} alt="" className="size-10 rounded-sm border object-cover" />
@@ -103,14 +105,14 @@ export function AttachmentPreview({
         </DialogHeader>
         {view.status === 'preparing' ? (
           <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-            <LoaderCircle className="size-4 motion-safe:animate-spin" />
+            <Spinner />
             Preparing attachment…
           </p>
         ) : view.status === 'error' ? (
           <div role="alert" className="space-y-3">
             <p className="text-sm text-destructive">{view.error}</p>
             {onRetry ? (
-              <Button variant="outline" size="sm" onClick={onRetry}>
+              <Button variant="outline" onClick={onRetry}>
                 Retry preparation
               </Button>
             ) : null}
@@ -126,7 +128,7 @@ export function AttachmentPreview({
             ) : view.text ? (
               <pre
                 aria-label="Prepared attachment text"
-                className="max-h-96 overflow-auto rounded-lg border bg-chat-code-surface p-4 font-mono text-chat-code whitespace-pre-wrap text-chat-code-foreground"
+                className="surface-inset max-h-96 overflow-auto p-3 font-mono text-chat-code whitespace-pre-wrap text-chat-code-foreground"
               >
                 {view.text}
               </pre>
@@ -150,7 +152,7 @@ export function EditorAttemptNotice({ view, onRetry }: { view: EditorAttemptView
       className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-xs text-muted-foreground"
     >
       {view.status === 'pending' ? (
-        <LoaderCircle className="size-3.5 motion-safe:animate-spin" />
+        <Spinner className="size-3.5" />
       ) : view.status === 'error' ? (
         <CircleAlert className="size-3.5 text-destructive" />
       ) : (

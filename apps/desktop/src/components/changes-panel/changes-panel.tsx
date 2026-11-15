@@ -4,7 +4,6 @@ import {
   ChevronsUpDown,
   CircleAlert,
   GitBranchPlus,
-  Loader2,
   RotateCcw,
   RefreshCw,
   TextWrap,
@@ -20,7 +19,8 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { IconButton } from '@/components/ui/icon-button'
+import { Spinner } from '@/components/ui/spinner'
 import { ChangedFileSection } from './changed-file-section'
 import type { ChangeScopeView, ChangesState } from './changes-view'
 import { RevertDialog } from './revert-dialog'
@@ -81,15 +81,13 @@ export function ChangesPanel({
 
   return (
     <div data-slot="changes-panel" className="flex min-h-0 flex-1 flex-col">
-      <header data-tauri-drag-region className="flex h-9 shrink-0 items-center gap-1 pr-1.5 pl-3">
-        <span className="text-2xs font-semibold tracking-wider text-sidebar-secondary-foreground uppercase">
-          Changes
-        </span>
+      <header data-tauri-drag-region className="flex h-bar shrink-0 items-center gap-1 pr-1.5 pl-3">
+        <span className="text-label text-sidebar-secondary-foreground">Changes</span>
         {workspace ? <span className="ml-1 text-xs text-sidebar-secondary-foreground">Uncommitted</span> : null}
         {workspace || state.kind === 'no-git' || !scope || !onScopeChange ? null : (
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="xs" className="ml-1 max-w-48">
+              <Button variant="ghost" size="sm" className="ml-1 max-w-48">
                 <span className="truncate">{scope.label}</span>
                 <ChevronDown />
               </Button>
@@ -110,11 +108,11 @@ export function ChangesPanel({
         )}
         <div data-tauri-drag-region className="flex-1 self-stretch" />
         {onRefresh ? (
-          <PanelIconButton label="Refresh changes" disabled={refreshing} onClick={onRefresh}>
-            <RefreshCw className={refreshing ? 'motion-safe:animate-spin' : ''} />
+          <PanelIconButton size="sm" label="Refresh changes" disabled={refreshing} onClick={onRefresh}>
+            {refreshing ? <Spinner /> : <RefreshCw />}
           </PanelIconButton>
         ) : null}
-        <PanelIconButton label="Close changes" onClick={onClose}>
+        <PanelIconButton size="sm" label="Close changes" onClick={onClose}>
           <X />
         </PanelIconButton>
       </header>
@@ -127,7 +125,7 @@ export function ChangesPanel({
       ) : null}
 
       {state.kind === 'ready' && (files.length > 0 || (scope?.revertible && onInspectRevert)) ? (
-        <div className="flex h-8 shrink-0 items-center gap-2 border-y border-sidebar-border pr-1.5 pl-3 text-xs text-sidebar-secondary-foreground">
+        <div className="flex h-control-md shrink-0 items-center gap-2 border-y border-sidebar-border pr-1.5 pl-3 text-xs text-sidebar-secondary-foreground">
           <span className="tabular-nums">{fileCount === 1 ? '1 file' : `${fileCount} files`}</span>
           {completeCounts ? <ChangeCounts additions={additions} deletions={deletions} /> : null}
           <div className="flex-1" />
@@ -164,7 +162,7 @@ export function ChangesPanel({
       <div className="min-h-0 flex-1 overflow-y-auto bg-editor-surface text-foreground">
         {state.kind === 'loading' ? (
           <PanelMessage>
-            <Loader2 className="size-4 animate-spin" />
+            <Spinner />
             Loading changes
           </PanelMessage>
         ) : state.kind === 'error' || state.kind === 'unavailable' ? (
@@ -172,7 +170,7 @@ export function ChangesPanel({
             <CircleAlert className="size-4 text-destructive" />
             <span>{state.message}</span>
             {onRetry ? (
-              <Button variant="ghost" size="xs" onClick={onRetry}>
+              <Button variant="ghost" size="sm" onClick={onRetry}>
                 Retry
               </Button>
             ) : null}
@@ -188,7 +186,7 @@ export function ChangesPanel({
               </p>
             )}
             {onInitializeGit ? (
-              <Button variant="outline" size="xs" onClick={onInitializeGit}>
+              <Button variant="outline" size="sm" onClick={onInitializeGit}>
                 <GitBranchPlus />
                 Initialize Git
               </Button>
@@ -238,37 +236,32 @@ function PanelMessage({ children }: { children: ReactNode }) {
   )
 }
 
+/** The panel's header takes the titlebar's 28 px controls; the bar under it the 24 px step. */
 function PanelIconButton({
   label,
+  size = 'xs',
   pressed,
   onClick,
   children,
   disabled
 }: {
   label: string
+  size?: 'xs' | 'sm'
   pressed?: boolean
   onClick: () => void
   children: ReactNode
   disabled?: boolean
 }) {
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label={label}
-          aria-pressed={pressed}
-          disabled={disabled}
-          onClick={onClick}
-          className="text-sidebar-secondary-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground"
-        >
-          {children}
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent side="bottom" sideOffset={4}>
-        {label}
-      </TooltipContent>
-    </Tooltip>
+    <IconButton
+      size={size}
+      label={label}
+      aria-pressed={pressed}
+      disabled={disabled}
+      onClick={onClick}
+      className="text-sidebar-secondary-foreground"
+    >
+      {children}
+    </IconButton>
   )
 }

@@ -19,7 +19,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger
 } from '@/components/ui/context-menu'
-import { Button } from '@/components/ui/button'
+import { IconButton } from '@/components/ui/icon-button'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -95,9 +95,14 @@ export function SessionMenuButton({
   return (
     <DropdownMenu modal={false} defaultOpen={defaultOpen}>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-xs" aria-label={`Session actions: ${title}`}>
+        <IconButton
+          size="xs"
+          label={`Session actions: ${title}`}
+          tooltip="Session actions"
+          className="text-sidebar-secondary-foreground"
+        >
           <Ellipsis />
-        </Button>
+        </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-52">
         <SessionDropdownMenuItems view={view} actions={actions} />
@@ -123,7 +128,7 @@ export function SessionContextMenu({ title, view, actions, children }: SessionCo
         <div className="contents">{children}</div>
       </ContextMenuTrigger>
       <ContextMenuContent className="min-w-52">
-        <p className="truncate px-2 py-1.5 text-xs text-muted-foreground">{title}</p>
+        <p className="menu-label truncate">{title}</p>
         <ContextMenuSeparator />
         {entries(view, actions).map((entry) => (
           <MenuEntry key={entry.label} entry={entry} separator={<ContextMenuSeparator />}>

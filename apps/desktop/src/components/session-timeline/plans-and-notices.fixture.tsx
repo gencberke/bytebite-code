@@ -72,7 +72,7 @@ export const notices = defineFixture({
       <TonedNotice
         notice={providerError}
         actions={
-          <Button variant="secondary" size="xs">
+          <Button variant="outline" size="sm">
             Retry
           </Button>
         }

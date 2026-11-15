@@ -1,7 +1,8 @@
 import { Moon, Sun } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { cn } from '@/lib/class-names'
+import { IconButton } from '@/components/ui/icon-button'
+import { RowButton } from '@/components/ui/row-button'
 import type { FixtureModule } from './fixture-registry'
 import { fixtureFiles } from './fixture-registry'
 
@@ -106,7 +107,10 @@ export function FixtureGallery() {
   if (location.bare && load.status === 'ready' && location.stateId) {
     const fixture = load.module[location.stateId]
     return (
-      <main data-fixture-state={fixture ? 'ready' : 'error'} className="h-dvh overflow-hidden bg-background text-foreground">
+      <main
+        data-fixture-state={fixture ? 'ready' : 'error'}
+        className="h-dvh overflow-hidden bg-background text-foreground"
+      >
         <div data-fixture-root className="inline-block" style={fixture?.width ? { width: fixture.width } : undefined}>
           {fixture?.render()}
         </div>
@@ -117,12 +121,12 @@ export function FixtureGallery() {
   return (
     <div className="flex h-dvh">
       <nav className="flex w-72 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
-        <div className="flex h-9 items-center justify-between border-b border-sidebar-border px-3">
-          <span className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">Fixtures</span>
+        <div className="flex h-bar shrink-0 items-center justify-between border-b border-sidebar-border pr-1.5 pl-3">
+          <span className="text-label text-sidebar-secondary-foreground">Fixtures</span>
           <div className="flex items-center gap-1">
             <Button
               variant="ghost"
-              size="xs"
+              size="sm"
               onClick={() => setLocation((current) => ({ ...current, motion: nextMotion[current.motion] }))}
               aria-label="Switch motion"
               className="text-muted-foreground"
@@ -131,38 +135,33 @@ export function FixtureGallery() {
             </Button>
             <Button
               variant="ghost"
-              size="xs"
+              size="sm"
               onClick={() => setLocation((current) => ({ ...current, palette: nextPalette[current.palette] }))}
               aria-label="Switch color theme"
               className="text-muted-foreground"
             >
               {location.palette}
             </Button>
-            <Button
-              variant="ghost"
-              size="icon-xs"
+            <IconButton
               onClick={toggleTheme}
-              aria-label={location.theme === 'dark' ? 'Switch to light' : 'Switch to dark'}
+              label={location.theme === 'dark' ? 'Switch to light' : 'Switch to dark'}
+              className="text-muted-foreground"
             >
               {location.theme === 'dark' ? <Sun /> : <Moon />}
-            </Button>
+            </IconButton>
           </div>
         </div>
         <ul className="flex-1 overflow-y-auto p-1.5">
           {fixtureFiles.map((file) => (
             <li key={file.id}>
-              <button
-                type="button"
-                data-current={file.id === selected?.id}
+              <RowButton
+                variant="sidebar"
+                current={file.id === selected?.id}
                 onClick={() => select(file.id)}
-                className={cn(
-                  'w-full rounded-md px-2 py-1 text-left font-mono text-xs break-all',
-                  'hover:bg-sidebar-accent data-[current=true]:bg-sidebar-accent',
-                  'focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none'
-                )}
+                className="px-2 py-1 font-mono text-xs break-all"
               >
                 {file.id}
-              </button>
+              </RowButton>
             </li>
           ))}
         </ul>
@@ -197,7 +196,7 @@ function FixtureFileView({
         .filter(([name]) => !stateId || name === stateId)
         .map(([name, fixture]) => (
           <section key={name} className="flex flex-col gap-2">
-            <h2 className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">{name}</h2>
+            <h2 className="text-label text-muted-foreground">{name}</h2>
             <div
               className="inline-block self-start rounded-xl border bg-background p-4 text-foreground"
               style={fixture.width ? { width: fixture.width } : undefined}

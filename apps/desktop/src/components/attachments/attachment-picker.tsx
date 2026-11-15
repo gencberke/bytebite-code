@@ -43,7 +43,7 @@ export function AttachmentPicker({
             return (
               <label
                 key={choice.id}
-                className="flex cursor-pointer items-center gap-3 border-b px-3 py-3 last:border-b-0 hover:bg-accent"
+                className="flex cursor-pointer items-center gap-3 border-b px-3 py-2.5 transition-colors last:border-b-0 hover:bg-accent"
               >
                 <Checkbox
                   aria-label={`Select ${choice.name}`}
@@ -64,7 +64,7 @@ export function AttachmentPicker({
           })}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
           <Button disabled={!selected.length} onClick={() => onSelect(selected)}>

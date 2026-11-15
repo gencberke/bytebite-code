@@ -41,6 +41,8 @@ Run from the repository root. Test selection and commands live in testing.
 | `pnpm test:native --mock` | Replay retained legacy mock cases in isolated native WebKit; not a new-feature delivery gate. |
 | `pnpm dev` | Run the ordinary native app with installed Codex. |
 | `pnpm --dir apps/desktop fixtures` | Open the design fixture gallery. |
+| `pnpm check:ui` | Reject class names that break the mechanical rules of the [style guide](design/STYLEGUIDE.md#verifying-ui-work). |
+| `node scripts/ui-capture.mjs --out <folder>` | Capture every fixture state and mock stage, light and dark, for before/after pictures of a UI change. |
 | `pnpm --dir apps/desktop cosmos` | Open opt-in interactive component previews; see [UI tooling](workflows/ui-tooling.md). |
 | `pnpm --dir apps/desktop check:cosmos` | Typecheck previews and run selected SDK pattern checks. |
 | `pnpm --dir apps/desktop test:ui-patterns` | Run the selected UI SDK pattern checks. |

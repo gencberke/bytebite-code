@@ -1,7 +1,7 @@
 import { PencilRuler } from 'lucide-react'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
 import { Button } from '@/components/ui/button'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { Tooltip, TooltipContent, TooltipHint, TooltipTrigger } from '@/components/ui/tooltip'
 import type { ShortcutId } from '@/lib/shortcuts'
 
 type InteractionModeToggleProps = {
@@ -20,20 +20,19 @@ export function InteractionModeToggle({ planning, onPlanningChange, shortcut }: 
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button
-          variant={planning ? 'secondary' : 'ghost'}
-          size="xs"
-          aria-pressed={planning}
-          onClick={() => onPlanningChange(!planning)}
-          className={planning ? 'text-secondary-foreground' : undefined}
-        >
+        {/* Pressed is the ghost button's own state: the wash stays while plan mode is on. */}
+        <Button variant="ghost" size="xs" aria-pressed={planning} onClick={() => onPlanningChange(!planning)}>
           <PencilRuler />
           Plan
         </Button>
       </TooltipTrigger>
-      <TooltipContent side="top" sideOffset={4}>
+      <TooltipContent side="top">
         {label}
-        {shortcut ? <ShortcutHint id={shortcut} className="ml-2" /> : null}
+        {shortcut ? (
+          <TooltipHint>
+            <ShortcutHint id={shortcut} />
+          </TooltipHint>
+        ) : null}
       </TooltipContent>
     </Tooltip>
   )

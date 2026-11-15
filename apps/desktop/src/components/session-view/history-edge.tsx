@@ -1,5 +1,5 @@
-import { LoaderCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Spinner } from '@/components/ui/spinner'
 
 export type HistoryEdgeView = {
   firstVisiblePosition: number
@@ -15,12 +15,12 @@ export function HistoryEdge({ view }: { view: HistoryEdgeView }) {
   return (
     <div
       data-slot="history-edge"
-      className="flex min-h-7 items-center gap-2 text-xs text-chat-foreground-faint"
+      className="flex min-h-control-sm items-center gap-2 text-xs text-chat-foreground-faint"
       role="status"
     >
       {view.loading ? (
         <>
-          <LoaderCircle className="size-3.5 motion-safe:animate-spin" />
+          <Spinner className="size-3.5" />
           Loading older messages…
         </>
       ) : null}

@@ -21,7 +21,7 @@ export function RemoveProjectDialog({ open, onOpenChange, name, onConfirm }: Rem
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent showCloseButton={false} className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-base">Remove “{name}”?</DialogTitle>
+          <DialogTitle>Remove “{name}”?</DialogTitle>
           <DialogDescription>
             The project is removed from the sidebar. Its sessions stay, listed under their folder. No workspace files
             are removed.

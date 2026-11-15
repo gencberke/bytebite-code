@@ -71,7 +71,7 @@ export function ProjectPicker({
       >
         <Command loop>
           <CommandInput placeholder="Search projects" />
-          <CommandList className="max-h-72 p-1">
+          <CommandList>
             <CommandEmpty>No project matches.</CommandEmpty>
             <CommandGroup heading="Projects">
               {projects.map((project) => (
@@ -82,7 +82,7 @@ export function ProjectPicker({
                 >
                   <ProjectTile project={project} />
                   <span className="min-w-0 flex-1 truncate">{project.name}</span>
-                  <Check className={cn('ml-auto', project.id !== selectedId && 'invisible')} />
+                  <Check className={cn('ml-auto text-current', project.id !== selectedId && 'invisible')} />
                 </CommandItem>
               ))}
             </CommandGroup>
@@ -102,7 +102,11 @@ export function ProjectPicker({
             ) : null}
             <CommandSeparator className="my-1" />
             <CommandGroup>
-              <CommandItem value="without a project folder" onSelect={() => choose(onChooseFolder)}>
+              <CommandItem
+                value="without a project folder"
+                onSelect={() => choose(onChooseFolder)}
+                className="items-start py-1.5"
+              >
                 <FolderOpen />
                 <span className="flex min-w-0 flex-col">
                   <span>{managed ? 'Without a project' : 'Without a project…'}</span>

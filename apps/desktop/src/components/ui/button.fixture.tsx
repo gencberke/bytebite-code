@@ -1,6 +1,7 @@
-import { ArrowUp, Loader2, Plus, Square } from 'lucide-react'
+import { ArrowUp, Plus, Square } from 'lucide-react'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { Button } from './button'
+import { Spinner } from './spinner'
 
 const variants = ['default', 'secondary', 'outline', 'ghost', 'link', 'destructive'] as const
 
@@ -44,7 +45,7 @@ export const disabledAndBusy = defineFixture({
     <div className="flex items-center gap-2">
       <Button disabled>Disabled</Button>
       <Button disabled>
-        <Loader2 className="size-4 animate-spin" />
+        <Spinner />
         Updating
       </Button>
     </div>

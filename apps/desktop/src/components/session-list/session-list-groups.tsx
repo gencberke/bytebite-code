@@ -1,6 +1,5 @@
 import { ArrowDown, ArrowUp, Ellipsis, Pencil, Pin, PinOff, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useId, useRef, type ReactNode } from 'react'
-import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -8,6 +7,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
+import { IconButton } from '@/components/ui/icon-button'
+import { RowButton } from '@/components/ui/row-button'
 import { SessionTitleEditor } from './session-title-editor'
 import { ProjectTile } from './project-tile'
 import type { ProjectView } from './session-list-view'
@@ -21,7 +22,7 @@ import type { ProjectView } from './session-list-view'
 export function SessionSection({ label, count, children }: { label: string; count?: number; children: ReactNode }) {
   return (
     <section aria-label={label} data-slot="session-section" className="flex flex-col gap-0.5 not-first:mt-4">
-      <header className="flex h-7 items-center gap-2 px-2 text-2xs font-semibold tracking-wider text-sidebar-secondary-foreground uppercase">
+      <header className="flex h-control-sm items-center gap-2 px-2 text-label text-sidebar-secondary-foreground">
         <span className="min-w-0 flex-1 truncate">{label}</span>
         {count !== undefined && <span className="tabular-nums">{count}</span>}
       </header>
@@ -80,7 +81,7 @@ export function ProjectGroup({
       data-project-id={project.id}
       className="flex flex-col gap-0.5 not-first:mt-3"
     >
-      <div className="group/project flex h-8 items-center gap-1 rounded-md pr-1 text-sidebar-foreground can-hover:hover:bg-sidebar-row-hover has-[[data-state=open]]:bg-sidebar-row-hover">
+      <div className="group/project flex h-control-md items-center gap-1 rounded-md pr-1 text-sidebar-foreground transition-colors can-hover:hover:bg-sidebar-row-hover has-[[data-state=open]]:bg-sidebar-row-hover">
         {renaming && onRenameCommit && onRenameCancel ? (
           <span className="flex min-w-0 flex-1 items-center gap-1 pl-2">
             <ProjectTile project={project} />
@@ -92,41 +93,43 @@ export function ProjectGroup({
             />
           </span>
         ) : (
-          <button
+          <RowButton
             ref={bar}
-            type="button"
+            // The bar around it carries the hover.
+            variant="quiet"
             aria-expanded={onToggle ? expanded : undefined}
             aria-controls={onToggle && expanded ? rowsId : undefined}
             disabled={!onToggle}
             onClick={onToggle}
-            className="flex h-full min-w-0 flex-1 items-center gap-1 rounded-md pl-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
+            // ui-check-ignore disabled-opacity: a project that cannot fold is a label, not an unavailable action
+            className="h-full flex-1 gap-1 pl-2 disabled:opacity-100"
           >
             <ProjectTile project={project} />
             <span className="min-w-0 flex-1 truncate text-row">{project.name}</span>
-          </button>
+          </RowButton>
         )}
         {onNewSession ? (
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label={`New session in ${project.name}`}
+          <IconButton
+            size="xs"
+            label={`New session in ${project.name}`}
+            tooltip="New session"
             onClick={onNewSession}
             className="text-sidebar-secondary-foreground can-hover:opacity-0 can-hover:group-hover/project:opacity-100 can-hover:group-focus-within/project:opacity-100 can-hover:group-has-[[data-state=open]]/project:opacity-100"
           >
             <Plus />
-          </Button>
+          </IconButton>
         ) : null}
         {actions ? (
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label={`Project actions: ${project.name}`}
-                className="can-hover:opacity-0 can-hover:group-hover/project:opacity-100 can-hover:group-focus-within/project:opacity-100 data-[state=open]:opacity-100"
+              <IconButton
+                size="xs"
+                label={`Project actions: ${project.name}`}
+                tooltip="Project actions"
+                className="text-sidebar-secondary-foreground can-hover:opacity-0 can-hover:group-hover/project:opacity-100 can-hover:group-focus-within/project:opacity-100 data-[state=open]:opacity-100"
               >
                 <Ellipsis />
-              </Button>
+              </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-52">
               <DropdownMenuItem onSelect={actions.onRename}>

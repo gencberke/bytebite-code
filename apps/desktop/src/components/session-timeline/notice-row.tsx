@@ -7,7 +7,7 @@ import type { NoticeTone, TonedNoticeView } from './timeline-view'
 /** A one-line, faint notice between Items, such as a model switch (answer 4). */
 export function PlainNotice({ icon, children }: { icon?: ReactNode; children: ReactNode }) {
   return (
-    <p data-slot="plain-notice" className="flex min-h-6.5 items-center gap-2 px-1 text-sm text-chat-foreground-faint">
+    <p data-slot="plain-notice" className="flex min-h-control-sm items-center gap-2 px-1 text-sm text-chat-foreground-faint">
       {icon ? <span className="flex size-4 shrink-0 items-center justify-center [&_svg]:size-3.5">{icon}</span> : null}
       <span className="min-w-0 flex-1">{children}</span>
     </p>
@@ -29,7 +29,7 @@ export function TonedNotice({ notice, actions }: { notice: TonedNoticeView; acti
   const Icon = style.icon
 
   return (
-    <section data-slot="toned-notice" role={style.role} className={cn('flex gap-3 rounded-md border p-3 text-sm text-chat-foreground', style.box)}>
+    <section data-slot="toned-notice" role={style.role} className={cn('flex gap-3 rounded-lg border p-3 text-sm text-chat-foreground', style.box)}>
       <Icon aria-hidden="true" className={cn('mt-0.5 size-4 shrink-0', style.iconClass)} />
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <div className="flex flex-col gap-0.5">
@@ -43,7 +43,7 @@ export function TonedNotice({ notice, actions }: { notice: TonedNoticeView; acti
               Details
             </DisclosureRow>
             {detailsOpen ? (
-              <pre className="mx-1 max-h-40 overflow-auto rounded-md border border-chat-code-border bg-chat-code-surface p-2 font-mono text-chat-code whitespace-pre-wrap text-chat-code-foreground">
+              <pre className="surface-inset mx-1 max-h-40 overflow-auto px-3 py-2 font-mono text-chat-code whitespace-pre-wrap text-chat-code-foreground">
                 {notice.details}
               </pre>
             ) : null}

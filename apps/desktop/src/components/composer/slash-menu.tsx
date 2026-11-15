@@ -41,7 +41,7 @@ export function SlashMenu({ id, items, loadingSkills, activeIndex, onActiveIndex
       role="listbox"
       aria-label="Commands and skills"
       data-slot="slash-menu"
-      className="absolute inset-x-0 bottom-full mb-2 max-h-72 overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-floating"
+      className="surface-floating absolute inset-x-0 bottom-full mb-2 max-h-72 overflow-y-auto p-1"
     >
       {items.length === 0 && !loadingSkills ? (
         <p className="px-2 py-1.5 text-xs text-muted-foreground">No command or skill matches.</p>
@@ -67,7 +67,7 @@ export function SlashMenu({ id, items, loadingSkills, activeIndex, onActiveIndex
 export const optionId = (menuId: string, index: number) => `${menuId}-option-${index}`
 
 function GroupHeading({ children }: { children: string }) {
-  return <p className="px-2 pt-1.5 pb-1 text-2xs font-medium text-muted-foreground">{children}</p>
+  return <p className="menu-label">{children}</p>
 }
 
 function SlashOption({
@@ -89,14 +89,12 @@ function SlashOption({
       id={id}
       role="option"
       aria-selected={active}
+      data-selected={active}
       // Keep focus in the textarea.
       onMouseDown={(event) => event.preventDefault()}
       onMouseMove={active ? undefined : onHover}
       onClick={onChoose}
-      className={cn(
-        'flex cursor-default items-start gap-2 rounded-sm px-2 py-1.5',
-        active && 'bg-accent text-accent-foreground'
-      )}
+      className={cn('menu-item items-start', item.description && 'py-1.5')}
     >
       <Icon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
       <span className="min-w-0 flex-1">

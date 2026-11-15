@@ -43,9 +43,9 @@ D-16. Ids refer to [t3code-inventory.md](reference/t3code-inventory.md); for a P
 
 | Milestone | Goal | Rows |
 | --- | --- | --- |
-| M1: daily use | One session with Codex or Claude Code, from first message through file work and restart; Session-to-Project move and exact Revert are deferred (D-41). | Engine and sessions: O1–O10, O11, O18, O21, O24. Providers: P1–P4, P7, P8, P15, X19. Storage: S1–S4. Changes: C2 current uncommitted workspace diff and the required read-only G1 subset (D-43), without per-Turn/checkpoint-comparison UI. App: CL2, CL11, X13, X15, X21, X20 (display detail level), R3 (project view). |
+| M1: daily use | One session with Codex or Claude Code, from first message through file work and restart; Session-to-Project move and exact Revert are deferred (D-41). | Engine and sessions: O1–O10, O11, O18, O21, O24. Providers: P1–P4, P7, P8, P15, X19. Storage: S1–S4. Changes: C2 current uncommitted workspace diff and the required read-only G1 subset (D-43), without per-Turn/checkpoint-comparison UI. App: CL2, CL11, X13, X15, X21, X20 (display detail level; color themes and transparency, D-46), R3 (project view). |
 | M2: orchestration | Several sessions working together, and the features that keep several sessions manageable. | O12–O17, O20, X1, R1, G2, P18, O22, CL7, X20 (window-close setting), R3 (activity view), R4, R6, X16, R7, R8. |
-| M3: visibility and polish | Capabilities that stand on their own and can be added in any order. | O19, O22 (file mentions, D-45), O23, P6, P16, C2 (line comments), CL9, X8, X12, X17, X20 (appearance), R5. |
+| M3: visibility and polish | Capabilities that stand on their own and can be added in any order. | O19, O22 (file mentions, D-45), O23, P6, P16, C2 (line comments), CL9, X8, X12, X17, X20 (motion setting), R5. |
 
 The owner-approved [mock coverage](archive/mock-first-m1-run.md#m1-journey-coverage)
 preserves the completed ten-journey mock and its design gaps. D-41 defers
@@ -69,7 +69,7 @@ and Session-to-Project move retain D-41's unscheduled status.
 | M2: notifications, resource use/Keep awake, archiving and app slash commands | [GEN-41](https://linear.app/gencberke/issue/GEN-41), [GEN-44](https://linear.app/gencberke/issue/GEN-44), [GEN-45](https://linear.app/gencberke/issue/GEN-45), [GEN-46](https://linear.app/gencberke/issue/GEN-46) |
 | M3: external Session import, provider updates, communication logs and onboarding | [GEN-79](https://linear.app/gencberke/issue/GEN-79), [GEN-80](https://linear.app/gencberke/issue/GEN-80), [GEN-81](https://linear.app/gencberke/issue/GEN-81), [GEN-82](https://linear.app/gencberke/issue/GEN-82) |
 | M3: window capture, usage dashboard, Project file tree and Session-created files | [GEN-83](https://linear.app/gencberke/issue/GEN-83), [GEN-84](https://linear.app/gencberke/issue/GEN-84), [GEN-85](https://linear.app/gencberke/issue/GEN-85), [GEN-86](https://linear.app/gencberke/issue/GEN-86) |
-| M3: appearance, file mentions, search/find and diff line comments | [GEN-47](https://linear.app/gencberke/issue/GEN-47), [GEN-48](https://linear.app/gencberke/issue/GEN-48), [GEN-49](https://linear.app/gencberke/issue/GEN-49), [GEN-50](https://linear.app/gencberke/issue/GEN-50) |
+| M3: the motion setting (GEN-47; its themes and transparency moved to M1, D-46), file mentions, search/find and diff line comments | [GEN-47](https://linear.app/gencberke/issue/GEN-47), [GEN-48](https://linear.app/gencberke/issue/GEN-48), [GEN-49](https://linear.app/gencberke/issue/GEN-49), [GEN-50](https://linear.app/gencberke/issue/GEN-50) |
 
 The proposed architecture sizing point is after accepted M1 and before M2
 orchestration: [GEN-66](https://linear.app/gencberke/issue/GEN-66) reconciles the
@@ -95,6 +95,7 @@ closes only when the real app matches the approved design
 | Result | Issue | Depends on |
 | --- | --- | --- |
 | Claude Code works as a provider: first message, follow-up, approval, Stop, restart and resume | [GEN-14](https://linear.app/gencberke/issue/GEN-14) (investigation), [GEN-15](https://linear.app/gencberke/issue/GEN-15) | Investigation and agreed spec first |
+| The color theme (Neutral, Warm or Cool, in light and dark) and window transparency are chosen in Settings and applied by the app (D-46) | [GEN-47](https://linear.app/gencberke/issue/GEN-47) | The UI system pass ([GEN-63](https://linear.app/gencberke/issue/GEN-63)) and the design walk-through ([GEN-30](https://linear.app/gencberke/issue/GEN-30)); settings storage |
 | Provider instances and accounts are managed in Settings; providers are checked automatically | [GEN-16](https://linear.app/gencberke/issue/GEN-16), [GEN-17](https://linear.app/gencberke/issue/GEN-17) | Settings storage; instance boundary |
 | A Session can start without choosing a folder | [GEN-18](https://linear.app/gencberke/issue/GEN-18) | Spec |
 | Steer running work; change mode, model and options; edit the queue | [GEN-19](https://linear.app/gencberke/issue/GEN-19) | Both adapters; spec |
@@ -146,7 +147,9 @@ M1's “one session” goal is a complete daily workflow, not a one-record datab
 limit. It requires **both Codex and Claude Code** (P7/P8, D-9), plus ordinary
 Project/Session management; it does not pull M2's fork, delegation, concurrent
 orchestration, worktrees or window-close setting forward. Search, outside-session
-import, provider updates and appearance polish keep their M3 assignments.
+import and provider updates keep their M3 assignments. The Neutral, Warm and Cool
+color themes and window transparency moved into M1 (D-46); the motion setting stays
+with M3 until the owner says otherwise.
 
 ## Entry gates for remaining work
 

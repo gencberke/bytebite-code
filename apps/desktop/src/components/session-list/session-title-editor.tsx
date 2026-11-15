@@ -53,7 +53,7 @@ export function SessionTitleEditor({
       onKeyDown={onKeyDown}
       onBlur={commit}
       onClick={(event) => event.stopPropagation()}
-      className={cn('h-6 min-w-0 flex-1 rounded-sm px-1.5 text-row', className)}
+      className={cn('h-control-xs min-w-0 flex-1 rounded-sm px-1.5 text-row', className)}
     />
   )
 }

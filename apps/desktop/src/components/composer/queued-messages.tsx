@@ -1,5 +1,6 @@
 import { CornerDownRight, ListEnd, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { IconButton } from '@/components/ui/icon-button'
 import type { QueuedMessageView } from './composer-view'
 
 type QueuedMessagesProps = {
@@ -17,7 +18,7 @@ export function QueuedMessages({ messages, canSteer, onSteer, onDelete }: Queued
     <section
       data-slot="queued-messages"
       aria-label="Queued messages"
-      className="rounded-md border bg-card text-xs text-card-foreground"
+      className="rounded-lg border bg-card text-xs text-card-foreground"
     >
       <header className="px-3 pt-2 pb-1 text-muted-foreground">Queued · {messages.length}</header>
       <ul className="max-h-40 divide-y overflow-y-auto">
@@ -35,14 +36,9 @@ export function QueuedMessages({ messages, canSteer, onSteer, onDelete }: Queued
                 Steer
               </Button>
             ) : null}
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label="Delete queued message"
-              onClick={() => onDelete(message.id)}
-            >
+            <IconButton size="xs" side="top" label="Delete queued message" onClick={() => onDelete(message.id)}>
               <Trash2 />
-            </Button>
+            </IconButton>
           </li>
         ))}
       </ul>

@@ -1,6 +1,8 @@
 import { Check, MessageCircleQuestion, Pencil } from 'lucide-react'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { RowButton } from '@/components/ui/row-button'
 import { cn } from '@/lib/class-names'
 import { RequestCardFrame } from './request-card-frame'
 import type { QuestionAnswer, QuestionView } from './request-view'
@@ -128,20 +130,19 @@ export function QuestionCard({
           {questions.map((item, index) => {
             const done = answers[index] ? isAnswered(answers[index]) : false
             return (
-              <button
+              <Button
                 key={item.id}
-                type="button"
+                variant="ghost"
+                size="2xs"
                 aria-current={index === step ? 'step' : undefined}
+                data-current={index === step ? 'true' : undefined}
                 onClick={() => setStep(index)}
-                className={cn(
-                  'flex items-center gap-1 rounded-md px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground',
-                  'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                  index === step && 'bg-accent text-foreground'
-                )}
+                // A transparent edge grows the hit area to the control-xs step; the chip keeps its look.
+                className="relative px-2 font-normal text-muted-foreground before:absolute before:inset-x-0 before:top-1/2 before:h-control-xs before:-translate-y-1/2 hover:text-foreground"
               >
-                {done && <Check aria-hidden="true" className="size-3" />}
+                {done && <Check aria-hidden="true" />}
                 {item.header ?? `Question ${index + 1}`}
-              </button>
+              </Button>
             )
           })}
           <span className="ml-auto text-xs text-muted-foreground tabular-nums">
@@ -160,23 +161,20 @@ export function QuestionCard({
               const selected = answer.optionIds.includes(option.id)
               return (
                 <div key={option.id}>
-                  <button
-                    type="button"
+                  <RowButton
                     role={question.multiSelect ? 'checkbox' : 'radio'}
                     aria-checked={selected}
+                    current={selected}
                     disabled={submitting}
                     onClick={() => pick(option.id)}
-                    className={cn(
-                      'flex w-full items-start gap-3 px-4 py-2.5 text-left hover:bg-accent',
-                      'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
-                      selected && 'bg-accent'
-                    )}
+                    className="items-start gap-3 rounded-none px-4 py-2.5"
                   >
                     <span
                       aria-hidden="true"
                       className={cn(
-                        'flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-xs text-muted-foreground tabular-nums',
-                        selected && 'bg-primary text-primary-foreground'
+                        // The digit that picks the option, drawn as its key.
+                        'flex size-control-xs shrink-0 items-center justify-center rounded-sm border bg-muted text-xs font-medium text-muted-foreground tabular-nums transition-control',
+                        selected && 'border-transparent bg-primary text-primary-foreground'
                       )}
                     >
                       {selected ? <Check className="size-3.5" /> : index + 1}
@@ -187,22 +185,28 @@ export function QuestionCard({
                         <span className="text-xs text-muted-foreground">{option.description}</span>
                       )}
                     </span>
-                  </button>
+                  </RowButton>
                 </div>
               )
             })}
           </div>
         )}
-        <div className="flex items-center gap-3 px-4 py-2">
+        <div className="group/answer flex items-center gap-3 px-4 py-1.5">
           {question.allowFreeText ? (
             <>
               <span
                 aria-hidden="true"
-                className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
+                className={cn(
+                  // The typed answer is one more option: its mark fills once it is the answer.
+                  // ui-check-ignore focus-recipe: the mark shows the focus of the plain field beside it
+                  'flex size-control-xs shrink-0 items-center justify-center rounded-sm border bg-muted text-muted-foreground transition-control group-focus-within/answer:border-ring group-focus-within/answer:text-foreground',
+                  answer.text.trim() && 'border-transparent bg-primary text-primary-foreground group-focus-within/answer:text-primary-foreground'
+                )}
               >
                 <Pencil className="size-3.5" />
               </span>
-              <input
+              <Input
+                variant="plain"
                 value={answer.text}
                 disabled={submitting}
                 onChange={(event) =>
@@ -220,13 +224,13 @@ export function QuestionCard({
                 }}
                 placeholder="Type your answer"
                 aria-label="Your answer"
-                className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+                className="min-w-0 flex-1"
               />
             </>
           ) : (
             <span className="flex-1" />
           )}
-          <Button size="xs" variant={answered ? 'default' : 'ghost'} disabled={!canMove || submitting} onClick={move}>
+          <Button variant={answered ? 'default' : 'ghost'} disabled={!canMove || submitting} onClick={move}>
             {actionLabel}
           </Button>
         </div>

@@ -10,8 +10,9 @@ type SessionSurfaceProps = {
 }
 
 /**
- * The selectable shape shared by session rows and cards: transparent at rest,
- * a light wash on hover, and a lifted card with a border while current.
+ * The selectable shape shared by session rows and cards (main.css, `sidebar-row`):
+ * transparent at rest, a light wash on hover, and a lifted card with a border while current.
+ * It is a `div` because it holds its own controls: the row's menu and the child toggle.
  */
 export function SessionSurface({ label, current, onSelect, className, children }: SessionSurfaceProps) {
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -30,13 +31,7 @@ export function SessionSurface({ label, current, onSelect, className, children }
       data-current={current ? 'true' : undefined}
       onClick={onSelect}
       onKeyDown={onKeyDown}
-      className={cn(
-        'flex min-w-0 flex-col rounded-lg border border-transparent text-sidebar-foreground',
-        'can-hover:hover:bg-sidebar-row-hover',
-        'data-[current=true]:border-sidebar-row-current-border data-[current=true]:bg-sidebar-row-current data-[current=true]:shadow-xs',
-        'focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none focus-visible:ring-inset',
-        className
-      )}
+      className={cn('sidebar-row flex min-w-0 cursor-pointer flex-col', className)}
     >
       {children}
     </div>

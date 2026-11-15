@@ -91,6 +91,9 @@ unknown coverage never silently selects zero checks.
 
 Run from the repository root. `pnpm docs:check` plus whitespace checks covers
 ordinary documentation changes; changed checker tooling needs its focused checks.
+`pnpm check:ui` checks class names against the [style guide](design/STYLEGUIDE.md#verifying-ui-work)
+and belongs to any change of appearance; it reads text and proves nothing about how a
+surface looks or behaves.
 `pnpm test:native` runs deterministic native scenarios; `pnpm test:engine` runs
 real-process and store integration; `pnpm check` aggregates quality, engine and
 native checks without live models. Use `pnpm test:codex:native` for scripted Codex

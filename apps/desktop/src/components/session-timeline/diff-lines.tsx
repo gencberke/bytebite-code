@@ -33,7 +33,7 @@ export function DiffLines({ hunks, wrap = true, className }: { hunks: DiffHunkVi
       data-slot="diff-lines"
       style={gutter}
       className={cn(
-        'overflow-auto rounded-lg border border-chat-code-border bg-chat-code-surface py-1 font-mono text-chat-code text-chat-code-foreground',
+        'surface-inset overflow-auto py-1 font-mono text-chat-code text-chat-code-foreground',
         className
       )}
     >

@@ -51,6 +51,19 @@
   /* Sidebar items and dense rows (13px). */
   --text-row: 0.8125rem;
   --text-row--line-height: calc(1.25 / 0.8125);
+
+  /*
+   * Control heights (STYLEGUIDE, Controls). Every button, field, toggle and one-line row takes
+   * one of these, so neighbours always line up: `h-control-sm`, `size-control-xs`.
+   */
+  --spacing-control-2xs: 1.25rem;
+  --spacing-control-xs: 1.5rem;
+  --spacing-control-sm: 1.75rem;
+  --spacing-control-md: 2rem;
+  --spacing-control-lg: 2.25rem;
+  /* The titlebar and every panel header; the status bar. */
+  --spacing-bar: 2.25rem;
+  --spacing-bar-sm: 1.75rem;
 }
 
 @theme inline {
@@ -90,10 +103,12 @@
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
+  --color-secondary-hover: var(--secondary-hover);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
+  --color-accent-pressed: var(--accent-pressed);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
@@ -137,7 +152,19 @@
   --color-callout-note: var(--callout-note);
   --color-callout-important: var(--callout-important);
   --color-theme-accent: var(--text-link, var(--callout-note));
-  --shadow-floating: 0 10px 24px rgb(0 0 0 / 0.18);
+  --color-selection: var(--selection);
+  --color-scrim: var(--scrim);
+  /*
+   * Motion (STYLEGUIDE, Motion). Every `transition-*` utility takes the fast step and the
+   * standard curve unless it names another.
+   */
+  --default-transition-duration: var(--motion-fast);
+  --default-transition-timing-function: var(--motion-ease);
+  --ease-out: var(--motion-ease-out);
+  --ease-settle: var(--motion-ease-settle);
+  /* The three elevation levels: a hairline, `shadow-xs` with a border, `shadow-floating`. */
+  --shadow-xs: var(--elevation-raised);
+  --shadow-floating: var(--elevation-floating);
   /* Small marks such as project tiles, where rounded-sm reads as a circle. */
   --radius-xs: calc(var(--radius) * 0.4);
   --radius-sm: calc(var(--radius) * 0.6);
@@ -156,6 +183,15 @@
     'SF Mono', SFMono-Regular, ui-monospace, 'Cascadia Code', Menlo, Consolas, 'Liberation Mono',
     monospace;
   --radius: 0.625rem;
+  /* Motion steps: state feedback, floating surfaces arriving, panels and dialogs. */
+  --motion-fast: 120ms;
+  --motion-base: 160ms;
+  --motion-slow: 240ms;
+  --motion-ease: cubic-bezier(0.2, 0, 0, 1);
+  /* Entering: quick start, long settle. */
+  --motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  /* A small overshoot, for things that settle into place: a switch thumb. */
+  --motion-ease-settle: cubic-bezier(0.34, 1.4, 0.64, 1);
   --background: #fff;
   --editor-surface: #ffffff;
   --foreground: #0a0a0a;
@@ -173,7 +209,6 @@
   --chat-composer-mix: 0%;
   --chat-composer-base: var(--chat-canvas);
   --chat-composer-border-mix: 11%;
-  --chat-selection-mix: 30%;
   --chat-content-max-width: 46rem;
   --card: #fff;
   --card-foreground: #0a0a0a;
@@ -184,14 +219,29 @@
   --primary: #171717;
   --primary-foreground: #fafafa;
   --secondary: #f5f5f5;
+  --secondary-hover: color-mix(in srgb, var(--foreground) 9%, var(--background));
   --secondary-foreground: #171717;
   --muted: #f5f5f5;
   --muted-foreground: #696969;
-  --accent: #f5f5f5;
-  --accent-foreground: #171717;
+  /*
+   * State washes are translucent, so one value reads the same on the canvas, a card, a menu
+   * and the sidebar: hover and the current row, then the pressed step (STYLEGUIDE, States).
+   */
+  --accent: color-mix(in srgb, var(--foreground) 7%, transparent);
+  --accent-pressed: color-mix(in srgb, var(--foreground) 11%, transparent);
+  --accent-foreground: var(--foreground);
   --border: #e5e5e5;
   --input: #e5e5e5;
-  --ring: #a1a1a1;
+  /* The focus indicator: strong enough to meet 3:1 on every surface, and still neutral. */
+  --ring: color-mix(in srgb, var(--foreground) 60%, var(--background));
+  --selection: color-mix(in srgb, var(--callout-note) 24%, transparent);
+  /* What dims the app behind a dialog. */
+  --scrim: rgb(0 0 0 / 0.36);
+  --elevation-raised: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  /* A card that comes forward while it is in use (the composer holding the draft). */
+  --elevation-lifted: 0 1px 2px 0 rgb(0 0 0 / 0.04), 0 10px 28px -10px rgb(0 0 0 / 0.16);
+  --elevation-floating:
+    0 0 0 1px rgb(0 0 0 / 0.02), 0 2px 6px -1px rgb(0 0 0 / 0.06), 0 14px 36px -6px rgb(0 0 0 / 0.16);
   --ai-action-accent: var(--color-violet-500);
   --agent-question: var(--color-orange-600);
   --agent-working: var(--color-yellow-500);
@@ -204,7 +254,7 @@
   --sidebar-accent: #eaeaea;
   --sidebar-accent-foreground: #171717;
   --sidebar-border: #e5e5e5;
-  --sidebar-ring: #a1a1a1;
+  --sidebar-ring: var(--ring);
   /* Meta lines in the sidebar: between the foreground and muted-foreground. */
   --sidebar-secondary-foreground: color-mix(in srgb, var(--sidebar-foreground) 80%, var(--sidebar));
   --sidebar-row-hover: color-mix(in srgb, var(--sidebar-foreground) 4%, transparent);
@@ -241,7 +291,6 @@
   --chat-composer-mix: 4%;
   --chat-composer-base: transparent;
   --chat-composer-border-mix: 9%;
-  --chat-selection-mix: 40%;
   --chat-content-max-width: 46rem;
   --card: #171717;
   --card-foreground: #f0f0f0;
@@ -252,14 +301,22 @@
   --primary: #e5e5e5;
   --primary-foreground: #171717;
   --secondary: #262626;
+  --secondary-hover: color-mix(in srgb, var(--foreground) 17%, var(--background));
   --secondary-foreground: #f0f0f0;
   --muted: #262626;
   --muted-foreground: #acacac;
-  --accent: #404040;
-  --accent-foreground: #f0f0f0;
+  --accent: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --accent-pressed: color-mix(in srgb, var(--foreground) 15%, transparent);
+  --accent-foreground: var(--foreground);
   --border: rgb(255 255 255 / 0.07);
   --input: rgb(255 255 255 / 0.15);
-  --ring: #737373;
+  --ring: color-mix(in srgb, var(--foreground) 62%, var(--background));
+  --selection: color-mix(in srgb, var(--callout-note) 34%, transparent);
+  --scrim: rgb(0 0 0 / 0.56);
+  --elevation-raised: 0 1px 2px 0 rgb(0 0 0 / 0.35);
+  --elevation-lifted: 0 1px 2px 0 rgb(0 0 0 / 0.4), 0 12px 32px -10px rgb(0 0 0 / 0.7);
+  --elevation-floating:
+    0 0 0 1px rgb(0 0 0 / 0.4), 0 4px 10px -2px rgb(0 0 0 / 0.35), 0 12px 32px -12px rgb(0 0 0 / 0.45);
   --ai-action-accent: var(--color-violet-400);
   --agent-question: var(--color-orange-500);
   --agent-question-text: var(--color-orange-300);
@@ -270,7 +327,7 @@
   --sidebar-accent: #353535;
   --sidebar-accent-foreground: #f0f0f0;
   --sidebar-border: rgb(255 255 255 / 0.07);
-  --sidebar-ring: #737373;
+  --sidebar-ring: var(--ring);
   --sidebar-secondary-foreground: color-mix(in srgb, var(--sidebar-foreground) 80%, var(--sidebar));
   --sidebar-row-hover: color-mix(in srgb, var(--sidebar-foreground) 5%, transparent);
   --sidebar-row-current: color-mix(in srgb, var(--sidebar-foreground) 10%, transparent);
@@ -382,17 +439,13 @@
   --secondary-foreground: var(--color-stone-950);
   --muted: var(--color-stone-100);
   --muted-foreground: var(--color-stone-500);
-  --accent: var(--color-stone-100);
-  --accent-foreground: var(--color-stone-950);
   --border: var(--color-stone-200);
   --input: var(--color-stone-200);
-  --ring: var(--color-stone-400);
   --sidebar: var(--color-stone-100);
   --sidebar-foreground: var(--color-stone-950);
   --sidebar-accent: var(--color-stone-200);
   --sidebar-accent-foreground: var(--color-stone-950);
   --sidebar-border: var(--color-stone-200);
-  --sidebar-ring: var(--color-stone-400);
 }
 
 :root.dark[data-palette='warm'] {
@@ -407,14 +460,10 @@
   --secondary-foreground: var(--color-stone-100);
   --muted: var(--color-stone-800);
   --muted-foreground: var(--color-stone-400);
-  --accent: var(--color-stone-700);
-  --accent-foreground: var(--color-stone-100);
-  --ring: var(--color-stone-500);
   --sidebar: var(--color-stone-800);
   --sidebar-foreground: var(--color-stone-100);
   --sidebar-accent: var(--color-stone-700);
   --sidebar-accent-foreground: var(--color-stone-100);
-  --sidebar-ring: var(--color-stone-500);
 }
 
 :root[data-palette='cool']:not(.dark) {
@@ -429,17 +478,13 @@
   --secondary-foreground: var(--color-slate-950);
   --muted: var(--color-slate-100);
   --muted-foreground: var(--color-slate-500);
-  --accent: var(--color-slate-100);
-  --accent-foreground: var(--color-slate-950);
   --border: var(--color-slate-200);
   --input: var(--color-slate-200);
-  --ring: var(--color-slate-400);
   --sidebar: var(--color-slate-100);
   --sidebar-foreground: var(--color-slate-950);
   --sidebar-accent: var(--color-slate-200);
   --sidebar-accent-foreground: var(--color-slate-950);
   --sidebar-border: var(--color-slate-200);
-  --sidebar-ring: var(--color-slate-400);
 }
 
 :root.dark[data-palette='cool'] {
@@ -454,14 +499,10 @@
   --secondary-foreground: var(--color-slate-100);
   --muted: var(--color-slate-800);
   --muted-foreground: var(--color-slate-400);
-  --accent: var(--color-slate-700);
-  --accent-foreground: var(--color-slate-100);
-  --ring: var(--color-slate-500);
   --sidebar: var(--color-slate-800);
   --sidebar-foreground: var(--color-slate-100);
   --sidebar-accent: var(--color-slate-700);
   --sidebar-accent-foreground: var(--color-slate-100);
-  --sidebar-ring: var(--color-slate-500);
 }
 
 :root,
@@ -541,14 +582,331 @@
     var(--text-link, var(--callout-note)) 70%,
     var(--chat-source-foreground)
   );
-  --chat-selection-surface: var(
-    --chat-selection,
-    color-mix(
-      in srgb,
-      var(--text-link, var(--callout-note)) var(--chat-selection-mix),
-      var(--chat-canvas)
-    )
-  );
+}
+
+/*
+ * Recipes: the states and surfaces every component shares, defined once (STYLEGUIDE,
+ * "States", "Motion" and "Surfaces"). Use one of these before assembling the same classes
+ * by hand; `pnpm check:ui` rejects the hand-assembled versions.
+ */
+
+/* Keyboard focus: one indicator everywhere, drawn outside the control. */
+@utility focus-ring {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  &:focus-visible {
+    outline-color: var(--ring);
+  }
+}
+
+/* The same indicator inside the edge, for rows that fill a container which would clip it. */
+@utility focus-ring-inset {
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  &:focus-visible {
+    outline-color: var(--ring);
+  }
+}
+
+/* Text fields show focus as their own edge plus a soft halo. */
+@utility focus-field {
+  outline: none;
+  &:focus-visible {
+    border-color: var(--ring);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 22%, transparent);
+  }
+}
+
+/*
+ * A card that is itself the field (the composer). It holds focus most of the time, so its
+ * indicator is quiet: while the draft has focus the edge firms up and the card comes forward,
+ * without the field's halo.
+ */
+@utility focus-field-within {
+  &:has(textarea:focus-visible, input:focus-visible) {
+    border-color: color-mix(in srgb, var(--ring) 70%, transparent);
+    box-shadow: var(--elevation-lifted);
+  }
+}
+
+/*
+ * The line that says a turn is at work ("Working for 12s"): a soft light crosses its text, so
+ * the wait reads as alive without another spinner. One per turn, never beside a spinner. The
+ * text keeps its own color and contrast; with reduced motion it stands still.
+ */
+@utility text-shimmer {
+  @variant motion-safe {
+    background-image: linear-gradient(
+      100deg,
+      currentColor 38%,
+      color-mix(in srgb, var(--foreground) 100%, transparent) 50%,
+      currentColor 62%
+    );
+    background-size: 240% 100%;
+    background-clip: text;
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: text-shimmer 2.2s linear infinite;
+  }
+}
+
+@keyframes text-shimmer {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -120% 0;
+  }
+}
+
+/* Hover, focus, pressed and disabled feedback of any interactive element. */
+@utility transition-control {
+  transition-property: color, background-color, border-color, outline-color, box-shadow, opacity, scale;
+  transition-duration: var(--motion-fast);
+  transition-timing-function: var(--motion-ease);
+}
+
+/* The one title of an empty surface: the launch view, the landing. Nothing else is this large. */
+@utility text-title {
+  font-size: 1.25rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+}
+
+/* Category labels: sidebar sections, panel titles, table heads. */
+@utility text-label {
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+/* Menus, popovers and pickers: one shape and one elevation. */
+@utility surface-floating {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background-color: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--elevation-floating);
+  outline: none;
+}
+
+/*
+ * How a floating surface arrives and leaves. Radix sets data-state and data-side; the
+ * surface grows from the side it is anchored to.
+ */
+@utility floating-motion {
+  transform-origin: var(--radix-popper-transform-origin, center);
+  &[data-side='bottom'] {
+    --floating-from: 0 -4px;
+  }
+  &[data-side='top'] {
+    --floating-from: 0 4px;
+  }
+  &[data-side='left'] {
+    --floating-from: 4px 0;
+  }
+  &[data-side='right'] {
+    --floating-from: -4px 0;
+  }
+  &[data-state='open'],
+  &[data-state='delayed-open'],
+  &[data-state='instant-open'] {
+    animation: floating-in var(--motion-base) var(--motion-ease-out);
+  }
+  &[data-state='closed'] {
+    animation: floating-out var(--motion-fast) ease-in forwards;
+  }
+  @variant motion-reduce {
+    &[data-state] {
+      animation: none;
+    }
+  }
+}
+
+@keyframes floating-in {
+  from {
+    opacity: 0;
+    scale: 0.97;
+    translate: var(--floating-from, 0 0);
+  }
+}
+
+@keyframes floating-out {
+  to {
+    opacity: 0;
+    scale: 0.98;
+  }
+}
+
+/* A dialog is centered with translate, so it only fades and grows; its backdrop only fades. */
+@utility dialog-motion {
+  &[data-state='open'] {
+    animation: dialog-in var(--motion-slow) var(--motion-ease-out);
+  }
+  &[data-state='closed'] {
+    animation: floating-out var(--motion-fast) ease-in forwards;
+  }
+  @variant motion-reduce {
+    &[data-state] {
+      animation: none;
+    }
+  }
+}
+
+@utility backdrop-motion {
+  &[data-state='open'] {
+    animation: backdrop-in var(--motion-slow) var(--motion-ease);
+  }
+  &[data-state='closed'] {
+    animation: backdrop-out var(--motion-fast) ease-in forwards;
+  }
+  @variant motion-reduce {
+    &[data-state] {
+      animation: none;
+    }
+  }
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes backdrop-out {
+  to {
+    opacity: 0;
+  }
+}
+
+/* One row shape for every menu, picker and command list. */
+@utility menu-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 1.75rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: calc(var(--radius) * 0.6);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  cursor: default;
+  user-select: none;
+  outline: none;
+  &[data-highlighted],
+  &[data-selected='true'],
+  &[data-state='open'],
+  &:focus-visible {
+    background-color: var(--accent);
+    color: var(--accent-foreground);
+  }
+  &[data-disabled]:not([data-disabled='false']) {
+    pointer-events: none;
+    opacity: 0.5;
+  }
+  & svg {
+    flex-shrink: 0;
+    pointer-events: none;
+  }
+  & svg:not([class*='size-']) {
+    width: 1rem;
+    height: 1rem;
+  }
+  /* Leading icons are quiet. The mark of the chosen row says `text-current`, to match its label. */
+  & svg:not([class*='text-']) {
+    color: var(--muted-foreground);
+  }
+  &[data-variant='destructive'] {
+    color: var(--destructive);
+  }
+  &[data-variant='destructive'] svg:not([class*='text-']) {
+    color: currentColor;
+  }
+  &[data-variant='destructive']:is([data-highlighted], [data-selected='true'], :focus-visible) {
+    background-color: color-mix(in srgb, var(--destructive) 12%, transparent);
+    color: var(--destructive);
+  }
+}
+
+/* The quiet heading above a group of menu items. */
+@utility menu-label {
+  padding: 0.375rem 0.5rem 0.25rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+/* cmdk draws its group headings itself: they take the menu label. */
+[cmdk-group-heading] {
+  padding: 0.375rem 0.5rem 0.25rem;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+/*
+ * A selectable row on the sidebar surface: quiet until hovered, lifted while current.
+ * The element sets data-current="true" on the persistent current row.
+ */
+@utility sidebar-row {
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius) * 0.8);
+  color: var(--sidebar-foreground);
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  transition-property: background-color, border-color, outline-color, box-shadow;
+  transition-duration: var(--motion-fast);
+  transition-timing-function: var(--motion-ease);
+  @variant can-hover {
+    &:hover {
+      background-color: var(--sidebar-row-hover);
+    }
+  }
+  &:focus-visible {
+    outline-color: var(--ring);
+  }
+  &[data-current='true'] {
+    border-color: var(--sidebar-row-current-border);
+    background-color: var(--sidebar-row-current);
+    box-shadow: var(--elevation-raised);
+  }
+}
+
+/* A block set into the conversation: code, command output, a diff, a plan, a list of files. */
+@utility surface-inset {
+  border: 1px solid var(--chat-code-border);
+  border-radius: var(--radius);
+  background-color: var(--chat-code-surface);
+}
+
+/* A scroll area that keeps its width whether or not its scrollbar shows. */
+@utility scrollbar-stable {
+  scrollbar-gutter: stable;
+}
+
+/* A scroll area that restores its own position, so the browser must not anchor it as well. */
+@utility scroll-anchor-manual {
+  overflow-anchor: none;
+}
+
+/* A card lifted off its canvas: the composer, a pending request, a settings group. */
+@utility surface-card {
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * 1.4);
+  background-color: var(--card);
+  color: var(--card-foreground);
+  box-shadow: var(--elevation-raised);
 }
 
 @layer base {
@@ -575,6 +933,10 @@
     letter-spacing: 0.01em;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  ::selection {
+    background-color: var(--selection);
   }
 
   ul {

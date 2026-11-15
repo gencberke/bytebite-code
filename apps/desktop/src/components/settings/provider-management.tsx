@@ -1,8 +1,12 @@
 import { useState } from 'react'
-import { CircleAlert, CircleCheck, LoaderCircle, Plus, RefreshCw } from 'lucide-react'
+import { CircleAlert, CircleCheck, Plus, RefreshCw } from 'lucide-react'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { Button } from '@/components/ui/button'
+import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { NativeSelect } from '@/components/ui/native-select'
+import { Spinner } from '@/components/ui/spinner'
+import { cn } from '@/lib/class-names'
 import {
   Dialog,
   DialogContent,
@@ -45,7 +49,7 @@ export function ProviderManagement({ instances, onSave, onRemove, onCheck, onAck
         description="Availability is checked automatically. Install and sign in through the provider."
         action={
           onSave ? (
-            <Button variant="outline" size="xs" onClick={() => setEditing('new')}>
+            <Button variant="outline" size="sm" onClick={() => setEditing('new')}>
               <Plus />
               Add instance
             </Button>
@@ -58,28 +62,32 @@ export function ProviderManagement({ instances, onSave, onRemove, onCheck, onAck
               key={instance.id}
               data-provider-instance={instance.id}
               data-provider-status={instance.status}
-              className="flex flex-col gap-3 px-4 py-3"
+              // The mark has its own column, so everything about the instance starts at one edge.
+              className="flex gap-2.5 px-4 py-3"
             >
-              <div className="flex flex-wrap items-center gap-2.5">
-                <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted">
-                  <ProviderMark provider={instance.mark} />
-                </span>
+              <span className="flex size-control-sm shrink-0 items-center justify-center rounded-md bg-muted">
+                <ProviderMark provider={instance.mark} />
+              </span>
+              <div className="flex min-w-0 flex-1 flex-col gap-2">
+              <div className="flex min-h-control-sm flex-wrap items-center gap-2.5">
                 <span className="min-w-0 flex-1 text-sm font-medium">
                   {instance.provider} · {instance.name}
                 </span>
                 <span className="flex items-center gap-1.5 text-xs">
                   {instance.status === 'checking' ? (
-                    <LoaderCircle className="size-3.5 motion-safe:animate-spin" />
+                    <Spinner className="size-3.5" />
                   ) : instance.status === 'ready' ? (
                     <CircleCheck className="size-3.5 text-status-success" />
                   ) : (
                     <CircleAlert className="size-3.5 text-status-warning" />
                   )}
                   {labels[instance.status]}
-                  {instance.version ? <span className="text-muted-foreground">{instance.version}</span> : null}
+                  {instance.version ? (
+                    <span className="text-muted-foreground tabular-nums">{instance.version}</span>
+                  ) : null}
                 </span>
               </div>
-              <div className="space-y-1 pl-9.5 text-xs text-muted-foreground">
+              <div className="space-y-1 text-xs text-muted-foreground">
                 <p className="break-all font-mono">
                   {instance.command}
                   {instance.configDirectory ? ` · ${instance.configDirectory}` : ''}
@@ -93,16 +101,23 @@ export function ProviderManagement({ instances, onSave, onRemove, onCheck, onAck
                 ) : null}
                 <p>{instance.capabilities}</p>
               </div>
-              <div className="flex flex-wrap items-center gap-1 pl-9.5">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 {instance.status === 'untested' && instance.version ? (
                   instance.acknowledged ? (
-                    <span className="mr-2 text-xs text-muted-foreground">Version acknowledged for this app run</span>
+                    <span className="text-xs text-muted-foreground">Version acknowledged for this app run</span>
                   ) : (
                     <Button variant="secondary" size="xs" onClick={() => onAcknowledge(instance.id, instance.version!)}>
                       Use this version
                     </Button>
                   )
                 ) : null}
+                {/* Quiet actions hang into the gutter by their own padding, so their text meets the edge. */}
+                <div
+                  className={cn(
+                    'flex flex-wrap items-center gap-1',
+                    !(instance.status === 'untested' && instance.version) && '-ml-1.5'
+                  )}
+                >
                 <Button
                   variant="ghost"
                   size="xs"
@@ -129,6 +144,8 @@ export function ProviderManagement({ instances, onSave, onRemove, onCheck, onAck
                     Remove
                   </Button>
                 ) : null}
+                </div>
+              </div>
               </div>
             </div>
           ))
@@ -236,22 +253,19 @@ export function ProviderInstanceEditor({
               A named provider command and configuration. Credentials stay with the provider.
             </DialogDescription>
           </DialogHeader>
-          <label className="flex flex-col gap-1.5 text-xs">
-            Name
+          <Field label="Name">
             <Input
               aria-label="Instance name"
               autoFocus
               value={input.name}
               onChange={(event) => setInput({ ...input, name: event.target.value })}
             />
-          </label>
-          <label className="flex flex-col gap-1.5 text-xs">
-            Provider
-            <select
+          </Field>
+          <Field label="Provider">
+            <NativeSelect
               aria-label="Instance provider"
               disabled={identityLocked}
               value={input.provider}
-              className="h-9 rounded-md border bg-background px-3 text-sm disabled:opacity-50"
               onChange={(event) => {
                 const provider = event.target.value as ProviderEntryInput['provider']
                 setInput({ ...input, provider, command: provider === 'Codex' ? 'codex' : 'claude' })
@@ -259,19 +273,17 @@ export function ProviderInstanceEditor({
             >
               <option>Codex</option>
               <option>Claude</option>
-            </select>
-          </label>
-          <label className="flex flex-col gap-1.5 text-xs">
-            Command
+            </NativeSelect>
+          </Field>
+          <Field label="Command">
             <Input
               aria-label="Provider command"
               disabled={identityLocked}
               value={input.command}
               onChange={(event) => setInput({ ...input, command: event.target.value })}
             />
-          </label>
-          <label className="flex flex-col gap-1.5 text-xs">
-            Configuration directory
+          </Field>
+          <Field label="Configuration directory">
             <Input
               aria-label="Configuration directory"
               disabled={identityLocked}
@@ -279,7 +291,7 @@ export function ProviderInstanceEditor({
               placeholder="Provider default"
               onChange={(event) => setInput({ ...input, configDirectory: event.target.value })}
             />
-          </label>
+          </Field>
           {identityLocked ? (
             <p className="text-xs text-muted-foreground">
               Sessions use this instance. Create a new instance to change its provider, command or configuration.

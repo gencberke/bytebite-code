@@ -20,9 +20,9 @@ export function NewSessionLaunch({ location, controls, composer, gitKnown = true
   return (
     <div data-slot="new-session" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 text-chat-foreground">
       <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-1 flex-col justify-center gap-3 py-10">
-        <div className="flex flex-col gap-1 px-1">
-          <h1 className="text-sm font-medium text-chat-foreground-strong">New session</h1>
-          <p className="text-xs text-chat-foreground-faint">The first message starts the session.</p>
+        <div className="flex flex-col gap-1 px-1 pb-2">
+          <h1 className="text-title text-chat-foreground-strong">New session</h1>
+          <p className="text-sm text-chat-foreground-faint">The first message starts the session.</p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">{controls}</div>
         {notice}

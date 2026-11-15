@@ -1,9 +1,11 @@
-import { ChevronRight, Loader2 } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import { ChangeCounts } from '@/components/session-timeline/change-counts'
 import { FileChangeDiff } from '@/components/session-timeline/file-change-diff'
 import { CopyButton } from '@/components/session-timeline/copy-button'
 import { DiffLines } from '@/components/session-timeline/diff-lines'
 import { Button } from '@/components/ui/button'
+import { RowButton } from '@/components/ui/row-button'
+import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import type { ChangedFileView } from './changes-view'
 
@@ -41,11 +43,10 @@ export function ChangedFileSection({ file, expanded, onExpandedChange, wrap, onL
       className="border-b border-border"
     >
       <div className="sticky top-0 z-10 flex items-center bg-editor-surface">
-        <button
-          type="button"
+        <RowButton
           aria-expanded={expanded}
           onClick={() => onExpandedChange(!expanded)}
-          className="flex h-8 min-w-0 flex-1 items-center gap-2 px-3 text-left text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          className="h-control-md flex-1 rounded-none px-3 text-xs"
         >
           <ChevronRight
             className={cn(
@@ -63,7 +64,7 @@ export function ChangedFileSection({ file, expanded, onExpandedChange, wrap, onL
           <span className="min-w-0 flex-1 truncate text-muted-foreground">{directory}</span>
           {file.layerLabel ? <span className="shrink-0 text-muted-foreground">{file.layerLabel}</span> : null}
           {!file.availability ? <ChangeCounts additions={file.additions} deletions={file.deletions} /> : null}
-        </button>
+        </RowButton>
         {file.patch ? <CopyButton text={file.patch} label="Copy diff" className="mr-1 shrink-0" /> : null}
       </div>
       {expanded ? (
@@ -71,7 +72,7 @@ export function ChangedFileSection({ file, expanded, onExpandedChange, wrap, onL
           <p className="px-3 py-3 text-xs text-muted-foreground">Binary file changed. A line diff is not available.</p>
         ) : file.availability === 'loading' ? (
           <p role="status" className="flex items-center gap-2 px-3 py-3 text-xs text-muted-foreground">
-            <Loader2 className="size-3.5 motion-safe:animate-spin" />
+            <Spinner className="size-3.5" />
             Loading file diff…
           </p>
         ) : file.availability === 'large' ||

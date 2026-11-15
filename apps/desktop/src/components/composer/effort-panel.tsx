@@ -3,6 +3,7 @@ import { ChevronRight, RotateCcw, Zap } from 'lucide-react'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import type { ProviderView } from '@/components/session-list/session-list-view'
 import { Button } from '@/components/ui/button'
+import { IconButton } from '@/components/ui/icon-button'
 import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -58,34 +59,27 @@ export function EffortPanel({
         {model.fastMode && fast ? <FastToggle fast={fast} onFastChange={onFastChange} /> : <span />}
         <div className="flex min-w-0 flex-col items-center">
           <span className="text-sm font-semibold text-foreground">{current?.label ?? model.label}</span>
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="2xs"
             onClick={onShowModels}
-            className="flex max-w-full items-center gap-1 rounded-md px-1 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            className="max-w-full px-1 font-normal text-muted-foreground hover:text-foreground"
           >
             <ProviderMark provider={provider} />
             <span className="truncate">{model.label}</span>
-            <ChevronRight className="size-3 shrink-0" />
-          </button>
+            <ChevronRight />
+          </Button>
         </div>
         {effort && fallback ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="size-7 text-muted-foreground"
-                aria-label={`Reset to ${fallback.label}`}
-                disabled={effort.valueId === effort.defaultId || effort.disabledReason !== undefined}
-                onClick={() => onEffortChange(effort.defaultId)}
-              >
-                <RotateCcw />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="top" sideOffset={4}>
-              Reset to {fallback.label}
-            </TooltipContent>
-          </Tooltip>
+          <IconButton
+            side="top"
+            label={`Reset to ${fallback.label}`}
+            className="text-muted-foreground"
+            disabled={effort.valueId === effort.defaultId || effort.disabledReason !== undefined}
+            onClick={() => onEffortChange(effort.defaultId)}
+          >
+            <RotateCcw />
+          </IconButton>
         ) : (
           <span />
         )}
@@ -129,13 +123,13 @@ function FastToggle({ fast, onFastChange }: { fast: FastModeView; onFastChange: 
             aria-pressed={fast.enabled}
             disabled={disabled}
             onClick={() => onFastChange(!fast.enabled)}
-            className={cn('size-7', fast.enabled ? 'text-foreground' : 'text-muted-foreground')}
+            className="text-muted-foreground"
           >
             <Zap className={cn(fast.enabled && 'fill-current')} />
           </Button>
         </span>
       </TooltipTrigger>
-      <TooltipContent side="top" sideOffset={4}>
+      <TooltipContent side="top">
         {fast.disabledReason ?? (fast.enabled ? 'Fast mode is on' : 'Fast mode is off')}
       </TooltipContent>
     </Tooltip>
@@ -155,7 +149,6 @@ function OptionRow({ option, onChange }: { option: SessionOptionView; onChange: 
         {option.kind === 'select' ? (
           <ToggleGroup
             type="single"
-            variant="outline"
             size="sm"
             value={option.valueId}
             disabled={disabled}
@@ -165,7 +158,7 @@ function OptionRow({ option, onChange }: { option: SessionOptionView; onChange: 
             }}
           >
             {option.values.map((value) => (
-              <ToggleGroupItem key={value.id} value={value.id} className="h-6 px-2 text-xs">
+              <ToggleGroupItem key={value.id} value={value.id}>
                 {value.label}
               </ToggleGroupItem>
             ))}

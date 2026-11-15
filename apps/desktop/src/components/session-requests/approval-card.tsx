@@ -1,6 +1,8 @@
-import { ChevronRight, Loader2, ShieldQuestion } from 'lucide-react'
+import { ChevronRight, ShieldQuestion } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { RowButton } from '@/components/ui/row-button'
+import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { RequestCardFrame } from './request-card-frame'
 import type { ApprovalRequestView } from './request-view'
@@ -35,10 +37,10 @@ export function ApprovalCard({
       onCancel={onCancel}
       busy={busy}
     >
-      <div className="flex max-h-72 flex-col gap-2 overflow-y-auto px-4 pt-2 text-sm text-muted-foreground">
+      <div className="flex max-h-72 flex-col gap-2 overflow-y-auto px-4 pt-2.5 text-sm text-muted-foreground">
         {request.subject &&
           (request.subjectIsCommand ? (
-            <pre className="rounded-md border border-chat-code-border bg-chat-code-surface px-2.5 py-1.5 font-mono text-chat-code whitespace-pre-wrap text-chat-code-foreground">
+            <pre className="surface-inset px-3 py-2 font-mono text-chat-code whitespace-pre-wrap text-chat-code-foreground">
               {request.subject}
             </pre>
           ) : (
@@ -58,11 +60,10 @@ export function ApprovalCard({
         )}
         {(request.details || described.length > 0) && (
           <div className="flex flex-col">
-            <button
-              type="button"
+            <RowButton
               aria-expanded={detailsOpen}
               onClick={() => setDetailsOpen((value) => !value)}
-              className="-mx-1 flex items-center justify-between rounded-md px-1 py-1 text-left hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              className="-mx-1.5 min-h-control-sm w-auto justify-between px-1.5 hover:text-foreground"
             >
               Details
               <ChevronRight
@@ -72,7 +73,7 @@ export function ApprovalCard({
                   detailsOpen && 'rotate-90'
                 )}
               />
-            </button>
+            </RowButton>
             {detailsOpen && described.length > 0 && (
               <dl className="flex flex-col gap-1 pt-1">
                 {described.map((option) => (
@@ -84,12 +85,12 @@ export function ApprovalCard({
               </dl>
             )}
             {detailsOpen && request.details && (
-              <pre className="pt-1 font-mono text-chat-code whitespace-pre-wrap break-all">{request.details}</pre>
+              <pre className="pt-1 font-mono text-chat-code break-all whitespace-pre-wrap">{request.details}</pre>
             )}
           </div>
         )}
       </div>
-      <div className="flex flex-wrap gap-2 px-4 pt-3 pb-3">
+      <div className="flex flex-wrap gap-2 px-4 pt-3 pb-3.5">
         {request.options.map((option, index) => {
           const sending = option.id === submittingOptionId
           return (
@@ -97,12 +98,11 @@ export function ApprovalCard({
               key={option.id}
               aria-label={option.label}
               aria-description={option.detail}
-              size="sm"
               variant={index === 0 ? 'default' : 'outline'}
               disabled={busy}
               onClick={() => onChoose?.(option.id)}
             >
-              {sending && <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />}
+              {sending && <Spinner />}
               {option.label}
             </Button>
           )

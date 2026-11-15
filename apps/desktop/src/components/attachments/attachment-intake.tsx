@@ -56,9 +56,9 @@ export function AttachmentIntake({
       {dragging || preview ? (
         <div
           data-slot="attachment-drop-overlay"
-          className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-ring bg-background/95 text-sm text-foreground"
+          className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-xl border border-dashed border-ring bg-background/95 text-sm font-medium text-foreground"
         >
-          <FilePlus className="size-5" />
+          <FilePlus className="size-4" />
           Drop files to attach
         </div>
       ) : null}

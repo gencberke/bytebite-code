@@ -11,7 +11,7 @@ type EffortSliderProps = {
 
 /**
  * A stepped slider: one dot per level, the levels up to the current one filled.
- * The thumb is `size-8`; Radix keeps it inside the track, so the dots sit inset by half of it.
+ * The thumb is a 32 px control; Radix keeps it inside the track, so the dots sit inset by half of it.
  */
 export function EffortSlider({ levels, valueId, onValueChange, disabled }: EffortSliderProps) {
   const index = Math.max(
@@ -32,12 +32,13 @@ export function EffortSlider({ levels, valueId, onValueChange, disabled }: Effor
         const level = next === undefined ? undefined : levels[next]
         if (level) onValueChange(level.id)
       }}
-      className="h-8"
-      trackClassName="data-[orientation=horizontal]:h-8 bg-secondary"
+      className="h-control-md"
+      trackClassName="data-[orientation=horizontal]:h-control-md bg-secondary"
       thumbProps={{
         'aria-label': 'Effort',
         'aria-valuetext': current?.label,
-        className: 'size-8 border-0 bg-primary ring-4 ring-popover hover:ring-4 focus-visible:ring-ring/50'
+        // The popover-colored ring cuts the thumb out of the track; the focus outline lands on it.
+        className: 'size-control-md border-0 bg-primary ring-4 ring-popover'
       }}
       trackChildren={
         <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-4 left-4">

@@ -1,5 +1,6 @@
 import { ChevronRight } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { RowButton } from '@/components/ui/row-button'
 import { cn } from '@/lib/class-names'
 
 type DisclosureRowProps = {
@@ -14,14 +15,13 @@ type DisclosureRowProps = {
 /** A one-line, full-width transcript row that opens and closes the content below it. */
 export function DisclosureRow({ expanded, onToggle, icon, children, trailing, className }: DisclosureRowProps) {
   return (
-    <button
-      type="button"
+    <RowButton
+      // A line of the conversation: its text and chevron answer the pointer, with no wash.
+      variant="quiet"
       aria-expanded={expanded}
       onClick={onToggle}
       className={cn(
-        'group/disclosure flex min-h-6.5 w-full min-w-0 items-center gap-2 rounded-md px-1 text-left text-sm',
-        'text-chat-foreground-faint hover:bg-accent/20 hover:text-chat-foreground',
-        'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
+        'group/disclosure min-h-control-sm px-1 text-sm text-chat-foreground-faint hover:text-chat-foreground',
         className
       )}
     >
@@ -31,11 +31,11 @@ export function DisclosureRow({ expanded, onToggle, icon, children, trailing, cl
       <ChevronRight
         aria-hidden="true"
         className={cn(
-          'size-3.5 shrink-0 transition-transform motion-reduce:transition-none',
+          'size-3.5 shrink-0 transition motion-reduce:transition-none',
           expanded && 'rotate-90',
           !expanded && 'can-hover:opacity-0 can-hover:group-hover/disclosure:opacity-100 can-hover:group-focus-visible/disclosure:opacity-100'
         )}
       />
-    </button>
+    </RowButton>
   )
 }

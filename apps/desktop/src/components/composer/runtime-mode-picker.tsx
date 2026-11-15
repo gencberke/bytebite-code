@@ -55,7 +55,7 @@ export function RuntimeModePicker({ modes, modeId, onModeChange, defaultOpen }: 
           {modes.map((mode) => {
             const Icon = modeIcon[mode.icon]
             return (
-              <DropdownMenuRadioItem key={mode.id} value={mode.id} className="items-start">
+              <DropdownMenuRadioItem key={mode.id} value={mode.id} className="items-start py-1.5">
                 <Icon className={cn('mt-0.5', mode.warning && 'text-status-warning')} />
                 <span className="flex min-w-0 flex-col gap-0.5">
                   <span className={cn(mode.warning && 'text-status-warning')}>{mode.label}</span>

@@ -1,8 +1,7 @@
 import { Settings } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { Button } from '@/components/ui/button'
+import { IconButton } from '@/components/ui/icon-button'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 type StatusBarProps = {
   onOpenSettings?: () => void
@@ -12,25 +11,24 @@ type StatusBarProps = {
   trailing?: ReactNode
 }
 
-/** A thin bar along the bottom of the window. */
+/** A thin bar along the bottom of the window. Its controls take the 20 px step. */
 export function StatusBar({ onOpenSettings, children, trailing }: StatusBarProps) {
   return (
     <footer
       data-slot="status-bar"
-      className="flex h-7 shrink-0 items-center gap-1 border-t border-sidebar-border bg-sidebar px-1.5 text-2xs text-sidebar-secondary-foreground"
+      className="flex h-bar-sm shrink-0 items-center gap-1 border-t border-sidebar-border bg-sidebar px-1.5 text-2xs text-sidebar-secondary-foreground"
     >
       {onOpenSettings ? (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon-xs" aria-label="Settings" onClick={onOpenSettings}>
-              <Settings />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="top" sideOffset={4}>
-            Settings
-            <ShortcutHint id="open-settings" className="ml-2" />
-          </TooltipContent>
-        </Tooltip>
+        <IconButton
+          size="2xs"
+          side="top"
+          label="Settings"
+          hint={<ShortcutHint id="open-settings" />}
+          onClick={onOpenSettings}
+          className="hover:text-sidebar-foreground"
+        >
+          <Settings />
+        </IconButton>
       ) : null}
       {children}
       <div className="ml-auto flex items-center gap-1">{trailing}</div>

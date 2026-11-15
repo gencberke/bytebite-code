@@ -22,10 +22,7 @@ export function ProviderSetup({
   onEffortChange: (value: string) => void
 }) {
   return (
-    <section
-      data-slot="provider-setup"
-      className="flex flex-col gap-3 rounded-xl border bg-card p-4 text-sm text-card-foreground"
-    >
+    <section data-slot="provider-setup" className="surface-card flex flex-col gap-3 p-4 text-sm">
       <div className="flex flex-col gap-1">
         <h1 className="font-medium">New {view.provider} session</h1>
         <p className="text-xs text-muted-foreground">{view.mode}. Files changed on disk remain after Stop or Quit.</p>
@@ -40,18 +37,18 @@ export function ProviderSetup({
         />
       </label>
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="sm" onClick={onBrowse}>
+        <Button variant="outline" onClick={onBrowse}>
           <FolderOpen />
           Choose folder
         </Button>
-        <Button variant="secondary" size="sm" onClick={onRefresh} disabled={view.checking}>
+        <Button variant="secondary" onClick={onRefresh} disabled={view.checking}>
           {view.checking ? 'Checking Codex…' : 'Check Codex'}
         </Button>
         {view.models.length > 0 ? (
           <>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" aria-label="Model">
+                <Button variant="outline" aria-label="Model">
                   {view.models.find((model) => model.id === view.model)?.label ?? 'Select model'}
                 </Button>
               </DropdownMenuTrigger>
@@ -65,7 +62,7 @@ export function ProviderSetup({
             </DropdownMenu>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" aria-label="Reasoning effort">
+                <Button variant="outline" aria-label="Reasoning effort">
                   Effort: {view.effort}
                 </Button>
               </DropdownMenuTrigger>

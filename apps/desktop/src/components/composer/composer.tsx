@@ -1,7 +1,7 @@
 import { Plus, SquarePen } from 'lucide-react'
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { IconButton } from '@/components/ui/icon-button'
 import { cn } from '@/lib/class-names'
 import { hasModKey } from '@/lib/platform-keys'
 import { AttachmentChips } from './attachment-chips'
@@ -171,7 +171,8 @@ export function Composer({
     <div
       data-slot="composer"
       className={cn(
-        'relative flex flex-col rounded-xl border border-chat-composer-border bg-chat-composer-surface p-1.5 shadow-xs',
+        // The card is the field: its edge firms up while the draft inside it has focus.
+        'relative flex flex-col rounded-xl border border-chat-composer-border bg-chat-composer-surface p-1.5 shadow-xs transition-control focus-field-within',
         className
       )}
     >
@@ -206,25 +207,19 @@ export function Composer({
           onDraftChange(event.target.value)
         }}
         onKeyDown={handleKeyDown}
-        className="max-h-42 min-h-12 w-full resize-none bg-transparent px-2 py-1 text-sm text-chat-foreground-strong outline-none placeholder:text-chat-foreground-faint"
+        // ui-check-ignore bare-outline-none: the composer card shows the focus (focus-field-within)
+        className="max-h-42 min-h-12 w-full resize-none bg-transparent px-2 py-1.5 text-sm text-chat-foreground-strong outline-none placeholder:text-chat-foreground-faint"
       />
       <div className="flex flex-wrap items-center justify-between gap-2 text-chat-foreground-faint">
         <div className="flex min-w-0 flex-wrap items-center gap-0.5">
           {onAttach ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button variant="ghost" size="icon-sm" aria-label="Attach file" onClick={onAttach}>
-                  <Plus />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="top" sideOffset={4}>
-                Attach file
-              </TooltipContent>
-            </Tooltip>
+            <IconButton size="xs" side="top" label="Attach file" onClick={onAttach}>
+              <Plus />
+            </IconButton>
           ) : null}
           {leadingControls}
           {readOnly && onStartNewSession ? (
-            <Button variant="ghost" size="sm" onClick={onStartNewSession}>
+            <Button variant="outline" size="xs" onClick={onStartNewSession}>
               <SquarePen />
               New session
             </Button>

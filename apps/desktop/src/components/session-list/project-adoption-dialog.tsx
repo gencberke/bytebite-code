@@ -1,7 +1,11 @@
 import { useState } from 'react'
-import { ArrowRight, Check, FolderInput, LoaderCircle } from 'lucide-react'
+import { ArrowDown, Check, FolderInput } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import { NativeSelect } from '@/components/ui/native-select'
+import { Spinner } from '@/components/ui/spinner'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import {
   Dialog,
   DialogContent,
@@ -41,7 +45,7 @@ export function ProjectAdoptionDialog({
     >
       <DialogContent
         showCloseButton={false}
-        className="max-h-[85dvh] overflow-y-auto sm:max-w-lg"
+        className="max-h-[calc(100dvh-4rem)] overflow-y-auto sm:max-w-lg"
         onEscapeKeyDown={(event) => {
           if (moving) event.preventDefault()
         }}
@@ -50,8 +54,8 @@ export function ProjectAdoptionDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-base">
-            <FolderInput className="size-4" />
+          <DialogTitle className="flex items-center gap-2">
+            <FolderInput className="size-4 shrink-0 text-muted-foreground" />
             {moved ? 'Session moved' : 'Move session to a project'}
           </DialogTitle>
           <DialogDescription>
@@ -62,22 +66,20 @@ export function ProjectAdoptionDialog({
         </DialogHeader>
         <div className="space-y-3 text-sm" data-slot="project-adoption" data-phase={preview?.phase ?? 'choose'}>
           <p className="truncate font-medium">{view.title}</p>
-          <div className="space-y-1 rounded-md border bg-muted/30 p-3 text-xs">
+          <div className="space-y-1 rounded-lg border bg-muted/30 p-3 text-xs">
             <p className="break-all font-mono">{view.source}</p>
             {preview ? (
               <>
-                <ArrowRight className="size-3.5 text-muted-foreground" />
+                <ArrowDown className="size-3.5 text-muted-foreground" />
                 <p className="break-all font-mono">{preview.destination}</p>
               </>
             ) : null}
           </div>
           {!preview ? (
             <>
-              <label className="flex flex-col gap-1.5 text-xs">
-                Destination project
-                <select
+              <Field label="Destination project">
+                <NativeSelect
                   aria-label="Destination project"
-                  className="h-9 rounded-md border bg-background px-3 text-sm"
                   value={destination}
                   onChange={(event) => setDestination(event.target.value)}
                 >
@@ -87,18 +89,17 @@ export function ProjectAdoptionDialog({
                     </option>
                   ))}
                   <option value="new">New project…</option>
-                </select>
-              </label>
+                </NativeSelect>
+              </Field>
               {destination === 'new' ? (
-                <label className="flex flex-col gap-1.5 text-xs">
-                  Project name
+                <Field label="Project name">
                   <Input
                     aria-label="New project name"
                     value={name}
                     onChange={(event) => setName(event.target.value)}
                     placeholder="Project name"
                   />
-                </label>
+                </Field>
               ) : null}
               <p className="text-xs text-muted-foreground">
                 The session keeps its history and provider. A move is available only when that conversation can continue
@@ -108,36 +109,28 @@ export function ProjectAdoptionDialog({
           ) : (
             <>
               {preview.files.length ? (
-                <div className="divide-y rounded-md border">
+                <div className="divide-y rounded-lg border">
                   {preview.files.map((file) => (
                     <div key={file.path} className="space-y-2 p-3">
                       <div className="flex justify-between gap-2 text-xs">
                         <span className="break-all font-mono">{file.path}</span>
-                        <span className={file.conflict ? 'text-chat-warning' : 'text-muted-foreground'}>
+                        <span className={file.conflict ? 'shrink-0 text-chat-warning' : 'shrink-0 text-muted-foreground'}>
                           {file.conflict ? 'Conflict' : 'Add file'}
                         </span>
                       </div>
                       {file.conflict ? (
-                        <div className="flex flex-wrap gap-2" role="group" aria-label={`Resolve ${file.path}`}>
-                          <Button
-                            size="xs"
-                            variant={file.choice === 'keep-destination' ? 'secondary' : 'outline'}
-                            aria-pressed={file.choice === 'keep-destination'}
-                            disabled={moving || moved}
-                            onClick={() => onResolve(file.path, 'keep-destination')}
-                          >
-                            Keep project file
-                          </Button>
-                          <Button
-                            size="xs"
-                            variant={file.choice === 'use-session' ? 'secondary' : 'outline'}
-                            aria-pressed={file.choice === 'use-session'}
-                            disabled={moving || moved}
-                            onClick={() => onResolve(file.path, 'use-session')}
-                          >
-                            Use session file
-                          </Button>
-                        </div>
+                        <ToggleGroup
+                          type="single"
+                          aria-label={`Resolve ${file.path}`}
+                          value={file.choice ?? ''}
+                          disabled={moving || moved}
+                          onValueChange={(choice) => {
+                            if (choice === 'keep-destination' || choice === 'use-session') onResolve(file.path, choice)
+                          }}
+                        >
+                          <ToggleGroupItem value="keep-destination">Keep project file</ToggleGroupItem>
+                          <ToggleGroupItem value="use-session">Use session file</ToggleGroupItem>
+                        </ToggleGroup>
                       ) : null}
                     </div>
                   ))}
@@ -153,7 +146,7 @@ export function ProjectAdoptionDialog({
               ) : null}
               {moving ? (
                 <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <LoaderCircle className="size-3.5 motion-safe:animate-spin" />
+                  <Spinner className="size-3.5" />
                   Moving files and updating the session…
                 </p>
               ) : null}

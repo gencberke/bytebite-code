@@ -142,7 +142,7 @@ export function FileChangeDiff({
       className={
         surface === 'editor'
           ? 'py-1 font-mono text-chat-code text-foreground'
-          : 'rounded-lg border border-chat-code-border bg-chat-code-surface py-1 font-mono text-chat-code text-chat-code-foreground'
+          : 'surface-inset py-1 font-mono text-chat-code text-chat-code-foreground'
       }
     >
       <Virtualizer className="max-h-72 overflow-auto" config={{ overscrollSize: 300 }}>

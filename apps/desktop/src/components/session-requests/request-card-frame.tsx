@@ -1,6 +1,6 @@
 import { X } from 'lucide-react'
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
-import { Button } from '@/components/ui/button'
+import { IconButton } from '@/components/ui/icon-button'
 import { cn } from '@/lib/class-names'
 
 type RequestCardFrameProps = {
@@ -60,27 +60,29 @@ export function RequestCardFrame({
       onKeyDown={handleKeyDown}
       data-slot="request-card"
       className={cn(
-        'flex flex-col rounded-lg border border-input bg-card text-card-foreground shadow-xs outline-none',
-        'focus-visible:ring-2 focus-visible:ring-ring',
+        // The one surface that waits on the user: its edge and icon carry the agent-question
+        // color. Focused as a whole, it keeps that edge, firmer, inside the field halo.
+        // ui-check-ignore focus-recipe: the edge stays the request's own color under focus-field
+        'surface-card focus-field flex flex-col border-agent-question/50 focus-visible:border-agent-question',
         className
       )}
     >
-      <header className="flex items-start gap-2 px-4 pt-3">
+      <header className="flex items-start gap-2 px-4 pt-3.5">
         {icon && (
-          <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center text-muted-foreground">{icon}</span>
+          <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center text-agent-question">{icon}</span>
         )}
         <h3 className="line-clamp-2 min-w-0 flex-1 text-sm font-semibold">{title}</h3>
         {onCancel && (
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Cancel request"
+          <IconButton
+            size="xs"
+            side="top"
+            label="Cancel request"
             onClick={onCancel}
             disabled={busy}
             className="-mt-0.5 -mr-1.5 text-muted-foreground"
           >
             <X />
-          </Button>
+          </IconButton>
         )}
       </header>
       {children}

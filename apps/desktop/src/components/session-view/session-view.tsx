@@ -242,7 +242,7 @@ export function SessionView({ timeline, dock, composer, history }: SessionViewPr
             )
               history?.onLoadNewer?.()
           }}
-          className={`min-h-0 flex-1 overflow-y-auto px-3 pt-10 pb-10 [scrollbar-gutter:stable]${history ? ' [overflow-anchor:none]' : ''}`}
+          className={`scrollbar-stable min-h-0 flex-1 overflow-y-auto px-3 pt-10 pb-10${history ? ' scroll-anchor-manual' : ''}`}
         >
           <div ref={content} className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-5">
             {history ? <HistoryEdge view={{ ...history, onLoad: loadOlder }} /> : null}

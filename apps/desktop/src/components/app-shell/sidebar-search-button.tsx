@@ -1,17 +1,19 @@
 import { Search } from 'lucide-react'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
+import { RowButton } from '@/components/ui/row-button'
 
 /** The search pill at the top of the sidebar. It opens session search as a palette. */
 export function SidebarSearchButton({ onOpen }: { onOpen: () => void }) {
   return (
-    <button
-      type="button"
+    <RowButton
+      variant="sidebar"
       onClick={onOpen}
-      className="flex h-8 w-full items-center gap-2 rounded-md border border-sidebar-border bg-sidebar-row-hover px-2 text-row text-sidebar-secondary-foreground outline-none hover:bg-sidebar-row-current focus-visible:ring-[3px] focus-visible:ring-ring/50"
+      // It reads as a field: a quiet fill and an edge at rest, one step stronger on hover.
+      className="h-control-md border-sidebar-border bg-sidebar-row-hover px-2 text-row text-sidebar-secondary-foreground can-hover:hover:bg-sidebar-row-current"
     >
-      <Search className="size-4" />
-      <span className="flex-1 text-left">Search sessions</span>
-      <ShortcutHint id="search-sessions" className="text-2xs" />
-    </button>
+      <Search className="size-4 shrink-0" />
+      <span className="flex-1 truncate">Search sessions</span>
+      <ShortcutHint id="search-sessions" className="text-2xs text-muted-foreground" />
+    </RowButton>
   )
 }

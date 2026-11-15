@@ -24,7 +24,7 @@ const components: Components = {
     const reference = parseFileHref(href)
     if (reference) return <FileLink reference={reference}>{children}</FileLink>
     return (
-      <a className={linkClass} href={href} target="_blank" rel="noreferrer" {...props}>
+      <a className={cn(linkClass, 'rounded-xs transition-control focus-ring')} href={href} target="_blank" rel="noreferrer" {...props}>
         {children}
       </a>
     )
@@ -33,7 +33,7 @@ const components: Components = {
     <blockquote className="my-2 border-l-2 pl-3 text-chat-foreground-faint" {...props} />
   ),
   table: ({ node: _node, ...props }) => (
-    <div className="my-3 overflow-x-auto rounded-md border">
+    <div className="my-3 overflow-x-auto rounded-lg border">
       <table className="w-full border-collapse text-sm" {...props} />
     </div>
   ),
@@ -53,7 +53,7 @@ const components: Components = {
     const reference = useContext(InsideFileLink) ? undefined : parsePathWithLine(text)
     const code = (
       <code
-        className="rounded-sm border border-chat-inline-code-border bg-chat-inline-code-surface px-1.25 py-px font-mono text-chat-code text-chat-code-foreground"
+        className="rounded-sm border border-chat-inline-code-border bg-chat-inline-code-surface px-1 py-px font-mono text-chat-code text-chat-code-foreground"
         {...props}
       >
         {children}
@@ -65,20 +65,21 @@ const components: Components = {
 
 const InsideFileLink = createContext(false)
 
-const linkClass = 'break-words text-chat-link underline decoration-chat-link/40 underline-offset-4'
+const linkClass = 'break-words text-chat-link underline decoration-chat-link/40 underline-offset-4 hover:decoration-chat-link'
 
 /** A file reference in a reply (X21): opens the file at its line in the user's editor (CL11). */
 function FileLink({ reference, children }: { reference: FileReference; children: ReactNode }) {
   const openFile = useContext(OpenFileContext)
   const title = `Open ${fileReferenceLabel(reference)} in your editor`
   return (
+    // ui-check-ignore raw-button: a link inside a sentence; it wraps with the text, which no control shape does
     <button
       type="button"
       title={title}
       aria-label={openFile ? title : undefined}
       disabled={!openFile}
       onClick={() => openFile?.(reference)}
-      className={cn(linkClass, 'cursor-pointer text-left disabled:cursor-default')}
+      className={cn(linkClass, 'cursor-pointer rounded-xs text-left transition-control focus-ring disabled:cursor-default')}
     >
       <InsideFileLink.Provider value>{children}</InsideFileLink.Provider>
     </button>

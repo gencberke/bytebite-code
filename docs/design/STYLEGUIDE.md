@@ -33,6 +33,8 @@ A lower layer never imports a higher one. A visual decision that a composite nee
 - Never hardcode a hex value in component code. A new token goes in `main.css` in both `:root` and `.dark`, is exposed in `@theme inline`, then used.
 - Need a tint? `color-mix(in srgb, var(--token) N%, var(--background))` against an existing token, so light and dark stay in step.
 - Every change must hold in light and dark.
+- Shapes and states that several components share are recipes: `@utility` classes at the end of `main.css`, listed under [Controls](#controls), [States](#states), [Motion](#motion) and [Surfaces](#surfaces). Use the recipe; do not assemble its classes again.
+- `pnpm check:ui` enforces the mechanical part of this guide ([Verifying UI work](#verifying-ui-work)).
 
 ## Color roles
 
@@ -47,7 +49,7 @@ Tokens pair a surface with a foreground that meets contrast on it; use them toge
 | `primary`                             | The single affirmative action in a flow                           | Decoration, hover, secondary actions     |
 | `secondary`                           | Lower-emphasis sibling of the primary action                      |                                          |
 | `muted`                               | De-emphasized text, captions, placeholders, disabled chrome       | Body copy                                |
-| `accent`                              | Hover/active background for ghost buttons and list rows           | Solid filled buttons (use `secondary`)   |
+| `accent`, `accent-pressed`            | The hover/current wash of ghost buttons and rows, and its pressed step | Solid filled buttons (use `secondary`)   |
 | `destructive`                         | Delete, discard, irreversible actions, error states               | Cancel                                   |
 | `border`                              | All hairlines                                                     |                                          |
 | `ring`                                | Focus-visible outlines and selection halos                        | Persistent decoration                    |
@@ -57,7 +59,7 @@ Tokens pair a surface with a foreground that meets contrast on it; use them toge
 | `status-success`, `status-warning`    | Result and needs-attention states                                 | Decoration                               |
 | `git-decoration-*`, `diff-*`          | Git status and diff lines                                         | Any other state                          |
 
-List rows: idle transparent, hover `bg-accent`, the persistent current row is `bg-accent` plus `data-current="true"`. Never invent a "selected" color.
+List rows: idle transparent, hover `bg-accent`, the persistent current row is `bg-accent` plus `data-current="true"`. Never invent a "selected" color. `RowButton` carries these states ([Controls](#controls)).
 
 The sidebar is the exception. It is a lifted surface (`bg-sidebar`), and its rows use the `sidebar-row-*` tokens:
 
@@ -84,7 +86,7 @@ The session view is the product's main surface and has its own token family (`ch
 - `text-foreground` and `text-muted-foreground` are for text on a lifted surface inside the chat (cards, menus, composer docks).
 - Surfaces: `chat-user-surface` for user messages, `chat-code-surface` for code blocks, `chat-inline-code-surface` for inline code, `chat-composer-surface` for the composer.
 - State on the canvas: `text-chat-warning`, `text-chat-diff-added`, `text-chat-diff-removed`, `text-chat-unread`. Never raw palette colors (`text-yellow-500`).
-- Transcript row hover is `hover:bg-accent/20`; controls use `hover:bg-accent`.
+- A line of the transcript (a disclosure row, a Turn bar) answers the pointer with its text and chevron only, so the conversation stays calm (`RowButton variant="quiet"`). Controls, and rows inside a card or panel, wash with `hover:bg-accent`.
 - Prose column is capped at `--chat-content-max-width`.
 
 Chat type scale, and no other sizes inside the session view:
@@ -103,12 +105,71 @@ Chat type scale, and no other sizes inside the session view:
 - Body letter-spacing is set globally on `body`; do not override per component.
 - Outside the chat: 14px body and default buttons, 13px sidebar items and dense rows (`text-row`), 12px sub-text and paths, 11px uppercase meta.
 - Use `text-2xs` / `text-3xs`, never `text-[11px]` / `text-[10px]`.
-- Category labels: 11px, `font-semibold`, `uppercase`, `tracking-wider`.
+- Category labels (sidebar sections, panel titles) use `text-label`: 11px, semibold, uppercase, tracked. Nothing else sets letter-spacing.
+- Three weights: normal, medium, semibold. The scale ends at `text-base` (a dialog title), except the one title of an empty surface (the launch view, the landing), which is `text-title`: 20px semibold.
 
 ## Radius and elevation
 
-- Radii derive from `--radius`. Buttons and inputs `rounded-md`, cards `rounded-xl`, badges `rounded-full`, small marks such as project tiles `rounded-xs`. Do not introduce a new radius.
-- Three elevation levels, no fourth: (1) `border` hairline, the default; (2) `shadow-xs` plus a border for outline buttons and embedded cards; (3) `shadow-floating` for popovers and menus.
+- Radii derive from `--radius`. Buttons and inputs `rounded-md`; 20 and 24 px controls `rounded-sm`; menus, inset blocks and boxes inside a card or dialog `rounded-lg`; cards and dialogs `rounded-xl`; badges and the send button `rounded-full`; small marks such as project tiles `rounded-xs`. Do not introduce a new radius.
+- Three elevation levels: (1) `border` hairline, the default; (2) `shadow-xs` plus a border for outline buttons, fields and cards; (3) `shadow-floating` for popovers, menus and dialogs. One card may come forward while it is in use, between (2) and (3): the composer holding the draft (`--elevation-lifted`, through `focus-field-within`). A dialog dims and softly blurs the app behind it (`bg-scrim backdrop-blur-xs`). Nothing else adds a shadow.
+- Two layers: `z-10` inside a surface, `z-50` for floating surfaces.
+
+## Controls
+
+Every button, field, toggle and one-line row takes one of five heights (`--spacing-control-*`). The step follows the control's role, so neighbours line up without anyone choosing a number:
+
+| Step | Height | Role | `Button` size |
+| --- | --- | --- | --- |
+| `control-lg` | 36px | The one prominent action of a surface; the search field of a command list | `lg` |
+| `control-md` | 32px | Standalone actions and forms: dialog footers, request decisions, fields, the send button. Sidebar rows. | `default` |
+| `control-sm` | 28px | Toolbars and headers: titlebar, panel headers, launch pickers, notice and settings-row actions. Menu items and transcript lines. | `sm` |
+| `control-xs` | 24px | Inside a dense row, or a block's own header or footer: the composer's toolbar, a code block's header | `xs` |
+| `control-2xs` | 20px | Inline with a line of text; the status bar | `2xs` |
+
+- Write `h-control-sm`, `min-h-control-sm` or `size-control-xs`, never a raw `h-7`. Controls in one row share a step.
+- Bars: the titlebar and every panel header are `h-bar` (36px); the status bar is `h-bar-sm` (28px).
+- An icon-only control is an `IconButton`. Its `label` is required: it is the accessible name and the tooltip. `hint` adds a `ShortcutHint` after it.
+- A full-width row that acts is a `RowButton`: `wash` in lists, panels and cards, `quiet` for a line of the transcript, `sidebar` on the sidebar, `menu` in a popover that reads as a menu. The caller sets height and padding; hover, pressed, current, focus and disabled come from the primitive.
+- Forms: `Field` puts one label size and one gap above a control. `Input` for text, `NativeSelect` (the platform's select with the field's look) for a short list of plain values, `Switch` for on/off, `ToggleGroup` for one of a few named values.
+- Each button size sets its own text and icon size; do not size an icon inside a button. `Spinner` follows the button it sits in.
+- The fixture `components/ui/controls` shows the scale, the states, fields, rows and surfaces on one page; a new control is right when it could sit in one of its rows unnoticed.
+- A command list (`Command`) owns the inset of its rows, grouped or not. The palette's own search field (`CommandInput size="lg"`) is 48px, the one control above the scale. Its search icon, group headings and the rows' leading marks share one left edge.
+
+## States
+
+One answer per state, on every surface:
+
+| State | Rule |
+| --- | --- |
+| Hover | `bg-accent` on ghost and outline buttons and on rows; a filled button darkens its own fill |
+| Pressed | `bg-accent-pressed`; buttons also settle by `active:scale-97` where motion is allowed |
+| Current, on, open | `bg-accent` through `data-current="true"`, `aria-pressed` or `data-state="on"`. A trigger stays washed while the menu or popover it opened is showing. |
+| Keyboard focus | `focus-ring` outside the control; `focus-ring-inset` for a row that fills a container which would clip it; `focus-field` for a text field (its edge plus a halo); `focus-field-within` for the composer, a card that is itself the field and holds focus most of the time, so its edge firms up and it comes forward (`--elevation-lifted`) |
+| Disabled | `opacity-50` and no pointer events. A control that cannot act says why, in a tooltip or beside it. |
+| Loading | `Spinner` in place of the control's icon; `WorkingRing` only marks an agent at work |
+
+The washes are translucent, so one value reads the same on the canvas, a card, a menu and the sidebar, and takes no opacity modifier. A control that floats over content needs an opaque fill (`secondary`). Never assemble a ring by hand (`focus-visible:ring-*`), and never remove an outline without one of the recipes in its place.
+
+## Motion
+
+- Three durations: `--motion-fast` (120ms) for state feedback, `--motion-base` (160ms) for floating surfaces arriving, `--motion-slow` (240ms) for dialogs and panels. Three curves: `--motion-ease`, `ease-out` for entering, `ease-settle` for a small overshoot (a switch thumb).
+- State changes use `transition-control`. One named property (`transition-colors`, `transition-opacity`) is fine; `transition-all` is not.
+- Menus, popovers and tooltips arrive with `floating-motion`, from the side they are anchored to. Dialogs use `dialog-motion` over `backdrop-motion`.
+- A turn at work says so once: `text-shimmer` passes a soft light over its "Working for 12s" line. One shimmer per turn, never on a line that has a spinner, never for decoration.
+- Reduced motion is honored per element: the recipes do it themselves, anything else uses `motion-safe:` or `motion-reduce:`.
+
+## Surfaces
+
+| Recipe | Use for |
+| --- | --- |
+| `surface-floating` | Menus, popovers, pickers and the slash menu |
+| `surface-card` | A card lifted off its canvas: the composer, a pending request, a settings group |
+| `surface-inset` | A block set into the conversation: code, a command and its output, a diff, a plan. `BlockHeader` is its title row. |
+| `menu-item`, `menu-label` | Every row and group heading of a menu, picker or command list |
+| `sidebar-row` | A selectable row on the sidebar surface |
+| `text-label` | Category labels |
+
+A menu row with a second line (a description under its label) takes `py-1.5`; its leading icon is quiet and sits on the first line. The chosen row of a menu or picker carries a trailing check (`text-current`), as strong as its label. A box inside a dialog or a card (a path, a file list, a log) is `rounded-lg border`. Floating surfaces sit 6px from their trigger, the primitives' default; do not pass another offset.
 
 ## Components
 
@@ -116,8 +177,9 @@ Chat type scale, and no other sizes inside the session view:
 - Use a primitive from `components/ui/` before anything custom. Never reimplement headless behavior; extend the wrapper. Keep `data-slot` on roots, merge with `cn()` passing the caller's `className` last, use CVA for variants.
 - Buttons: `default` is the single affirmative action; `secondary` sits next to it; `outline` for toolbar and standalone; `ghost` for icon buttons and row triggers; `link` inline in prose; `destructive` never for Cancel.
 - Picking a primitive: `Tooltip` (icon label), `HoverCard` (rich preview), `DropdownMenu` (click menu), `ContextMenu` (right-click), `Popover` (click-revealed form or picker), `Dialog` (blocking decision only), `Sheet` (edge panel), `Select` (known list), `Command` in `Popover` (search), `sonner` (transient confirmation), inline text plus `Badge` (persistent status). Do not style one to act like another.
-- Icons: `lucide-react` only, `size-4`, default stroke, color inherited. Loading is `<Loader2 className="size-4 animate-spin" />`.
-- Tooltips only name unlabeled controls; never carry critical messages.
+- Icons: `lucide-react` only, `size-4`, default stroke, color inherited. Loading is `Spinner` from `components/ui/spinner`, never a hand-spun icon.
+- Tooltips only name unlabeled controls; never carry critical messages. A tooltip opens on hover and on keyboard focus, not when the app itself moves focus to the control.
+- Keys are drawn with `Kbd`; a shortcut next to a tooltip's label goes in `TooltipHint`.
 - Approval requests from an agent (run a command, edit a file) are trust decisions: one shared approval component, never restyled per provider.
 
 ## UX rules
@@ -139,6 +201,8 @@ Each composite ships with a fixture (`<name>.fixture.tsx`) that renders it with 
 - **Writing a fixture.** Put `<name>.fixture.tsx` next to the component. Each named export, wrapped in `defineFixture` from `@/fixtures/define-fixture`, is one state. Name exports after the state they show. The gallery lists them alphabetically, not in source order.
 - **Opening the gallery.** Run `pnpm fixtures` in `apps/desktop`. The URL carries the selection (`/fixtures.html?file=components/ui/button&theme=dark`), so a state can be reopened or captured directly.
 - **Checking motion.** The gallery's Motion switch cycles through `system`, `full` and `reduced` (`&motion=full` in the URL). Check an animated composite at both `full` and `reduced`, whatever the machine's own setting. Use the `motion-safe:` and `motion-reduce:` variants, which honor this override, and `motionReduced()` from `@/lib/motion-preference` in code.
+- **Checking the system.** `pnpm check:ui` reads every class name under `apps/desktop/src` and rejects what this guide forbids: raw colors and arbitrary values, off-scale spacing, raw control heights, hand-built focus rings, bare elements where a primitive exists, hand-spun spinners, extra radii, shadows, weights and layers. It is part of `pnpm check`. A line that must break a rule says why, on the line or the one above it: `// ui-check-ignore raw-button: the thumbnail itself is the control`. The check reads text; it cannot judge a design.
+- **Comparing pictures.** `node scripts/ui-capture.mjs --out artifacts/ui-capture/before` captures every fixture state and the mock app's stages in light and dark; run it again after the change (`--only <part of a fixture path>` narrows it) and compare the two folders. These are Chrome pictures of a design against itself. They are not parity evidence for the connected app ([UI parity](../workflows/ui-parity.md)).
 
 ## When this guide is silent
 

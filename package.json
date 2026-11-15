@@ -14,6 +14,7 @@
     "contracts": "node scripts/rust-command.mjs run -p sphyrna-contracts --bin generate-contracts",
     "contracts:check": "node scripts/rust-command.mjs run -p sphyrna-contracts --bin generate-contracts -- --check",
     "lint": "eslint apps/desktop/src scripts tests eslint.config.mjs",
+    "check:ui": "node scripts/ui-system-check.mjs",
     "format:check": "node scripts/format.mjs",
     "format": "node scripts/format.mjs --write",
     "test:codex:native": "node scripts/native-acceptance.mjs --codex",
