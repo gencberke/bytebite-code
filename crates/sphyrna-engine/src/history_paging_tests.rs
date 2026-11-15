@@ -1,0 +1,5000 @@
+use super::*;
+use rusqlite::{Connection, params};
+
+fn turn(session: &str, position: u32) -> Turn {
+    Turn {
+        id: format!("turn-{position}"),
+        session_id: session.into(),
+        position,
+        model_selection: ModelSelection {
+            provider: "provider".into(),
+            model: "model".into(),
+            effort: None,
+        },
+        runtime_mode: "mode".into(),
+        status: TurnStatus::Completed,
+        error: None,
+        started_at_ms: f64::from(position),
+        settled_at_ms: Some(f64::from(position) + 1.0),
+    }
+}
+fn item(session: &str, turn_id: &str, position: u32, kind: ItemKind, text: String) -> Item {
+    Item {
+        id: format!("item-{position}"),
+        session_id: session.into(),
+        turn_id: turn_id.into(),
+        position,
+        completed: true,
+        kind,
+        text,
+        created_at_ms: f64::from(position),
+        provider_reference: None,
+        work: None,
+    }
+}
+fn populated(store: &mut HistoryStore) -> (String, Item, String) {
+    let session_id = "session-1".to_string();
+    let turns: Vec<_> = (0..5).map(|n| turn(&session_id, n)).collect();
+    let mut items: Vec<Item> = turns
+        .iter()
+        .enumerate()
+        .map(|(n, t)| {
+            item(
+                &session_id,
+                &t.id,
+                n as u32,
+                ItemKind::UserMessage,
+                format!("user {n}"),
+            )
+        })
+        .collect();
+    let large = "🙂a\n\t".repeat(40000);
+    let answer = item(
+        &session_id,
+        "turn-4",
+        5,
+        ItemKind::AssistantMessage,
+        large.clone(),
+    );
+    items.push(answer.clone());
+    for n in 6..126 {
+        items.push(item(
+            &session_id,
+            "turn-4",
+            n,
+            if n % 10 == 0 {
+                ItemKind::Notice
+            } else {
+                ItemKind::Tool
+            },
+            format!("work {n}"),
+        ));
+    }
+    let session = Session {
+        id: session_id.clone(),
+        title: "Test".into(),
+        workspace: "/test".into(),
+        provider: "provider".into(),
+        provider_instance: "default".into(),
+        provider_conversation_reference: Some("native".into()),
+        created_at_ms: 0.0,
+        last_activity_at_ms: 1.0,
+        queue: MessageQueue::default(),
+        project_id: None,
+        pinned: false,
+        unread: false,
+        turns: turns.clone(),
+        items: items.clone(),
+        requests: vec![],
+    };
+    let mut updates = vec![EntityUpdate::SessionChanged {
+        session: session.summary(),
+    }];
+    updates.extend(turns.into_iter().map(|turn| EntityUpdate::TurnChanged {
+        session_id: session_id.clone(),
+        turn,
+    }));
+    updates.extend(items.into_iter().map(|item| EntityUpdate::ItemChanged {
+        session_id: session_id.clone(),
+        item,
+    }));
+    store.commit(1, &updates, None).unwrap();
+    (session_id, answer, large)
+}
+
+#[test]
+fn indexed_pages_and_unicode_chunks_reach_history_without_writes() {
+    let mut store = HistoryStore::memory().unwrap();
+    let (session, answer, large) = populated(&mut store);
+    let changes_before = store.connection.total_changes();
+    let latest = store
+        .read_turns(&session, 1, HistoryWindow::Latest)
+        .unwrap();
+    assert_eq!(
+        latest
+            .entries
+            .iter()
+            .map(|t| t.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["turn-2", "turn-3", "turn-4"]
+    );
+    assert!(latest.has_older && !latest.has_newer);
+    assert_eq!(
+        latest.entries[2]
+            .final_assistant_message
+            .as_ref()
+            .unwrap()
+            .id,
+        answer.id
+    );
+    assert_eq!(latest.entries[2].item_count, 122);
+    assert_eq!(latest.entries[2].notice_count, 12);
+    let older = store
+        .read_turns(
+            &session,
+            1,
+            HistoryWindow::Before {
+                cursor: latest.before_cursor.clone().unwrap(),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        older
+            .entries
+            .iter()
+            .map(|t| t.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["turn-1"]
+    );
+    let newer = store
+        .read_turns(
+            &session,
+            1,
+            HistoryWindow::After {
+                cursor: older.after_cursor.unwrap(),
+            },
+        )
+        .unwrap();
+    assert_eq!(newer.entries[0].id, "turn-2");
+    let page = store
+        .read_items(
+            &session,
+            "turn-4",
+            1,
+            HistoryItemCollection::All,
+            HistoryWindow::First,
+        )
+        .unwrap();
+    assert_eq!(page.entries.len(), 100);
+    assert!(page.has_newer);
+    let second = store
+        .read_items(
+            &session,
+            "turn-4",
+            1,
+            HistoryItemCollection::All,
+            HistoryWindow::After {
+                cursor: page.after_cursor.clone().unwrap(),
+            },
+        )
+        .unwrap();
+    assert_eq!(second.entries.len(), 22);
+    let notices = store
+        .read_items(
+            &session,
+            "turn-4",
+            1,
+            HistoryItemCollection::Notices,
+            HistoryWindow::First,
+        )
+        .unwrap();
+    assert_eq!(notices.entries.len(), 12);
+    assert!(
+        notices
+            .entries
+            .iter()
+            .all(|item| item.kind == ItemKind::Notice)
+    );
+    assert_eq!(
+        store
+            .read_turns(
+                &session,
+                1,
+                HistoryWindow::Before {
+                    cursor: page.before_cursor.unwrap()
+                }
+            )
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::InvalidCursor
+    );
+    let text_ref = latest.entries[2]
+        .final_assistant_message
+        .as_ref()
+        .unwrap()
+        .text
+        .text_ref
+        .clone();
+    let mut window = HistoryTextWindow::Head;
+    let mut reconstructed = String::new();
+    loop {
+        let chunk = store
+            .read_text(&session, 1, text_ref.clone(), window)
+            .unwrap();
+        assert!(chunk.text.len() <= 64 * 1024);
+        assert!(serde_json::to_vec(&chunk).unwrap().len() <= 512 * 1024);
+        assert_eq!(
+            chunk.start_byte.parse::<usize>().unwrap(),
+            reconstructed.len()
+        );
+        reconstructed.push_str(&chunk.text);
+        if !chunk.has_later {
+            break;
+        }
+        window = HistoryTextWindow::After {
+            cursor: chunk.after_cursor.unwrap(),
+        };
+    }
+    assert_eq!(reconstructed, large);
+    let inside = store
+        .read_text(
+            &session,
+            1,
+            text_ref.clone(),
+            HistoryTextWindow::Around {
+                byte_offset: "1".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(inside.start_byte, "4");
+    assert_eq!(
+        store.connection.total_changes(),
+        changes_before,
+        "history reads must not write"
+    );
+    let plan:String=store.connection.query_row("EXPLAIN QUERY PLAN SELECT position,header FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND position<?3 ORDER BY position DESC LIMIT 100",params![session,"turn-4",120],|r| r.get(3)).unwrap();
+    assert!(plan.contains("paging_items_turn"), "{plan}");
+    let mut changed = answer;
+    changed.text = "replacement".into();
+    store
+        .commit(
+            2,
+            &[EntityUpdate::ItemChanged {
+                session_id: session.clone(),
+                item: changed,
+            }],
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .read_text(&session, 2, text_ref, HistoryTextWindow::Head)
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::StaleContent
+    );
+}
+
+#[test]
+fn submitted_question_receipts_are_bounded_and_keep_exact_answers() {
+    let mut store = HistoryStore::memory().unwrap();
+    let (session, _, _) = populated(&mut store);
+    let request = ApprovalRequest {
+        id: "request".into(),
+        turn_id: "turn-4".into(),
+        provider_reference: "reference".into(),
+        item_id: None,
+        title: "Title".into(),
+        subject: String::new(),
+        is_command: false,
+        reason: String::new(),
+        scope: String::new(),
+        details: String::new(),
+        options: vec![],
+        status: RequestStatus::Expired,
+        selected_option: None,
+        response_submitted: true,
+        uncertain: true,
+        question: Some(QuestionRequest {
+            questions: vec![Question {
+                id: "provider-question".into(),
+                header: Some("Header".into()),
+                prompt: "Prompt".into(),
+                options: vec![QuestionOption {
+                    id: "option".into(),
+                    label: "Selected 🙂".into(),
+                    description: None,
+                }],
+                multi_select: true,
+                allow_free_text: true,
+                optional: false,
+            }],
+            answers: Some(vec![QuestionAnswer {
+                question_id: "provider-question".into(),
+                option_ids: vec!["option".into()],
+                text: "free\ntext".into(),
+            }]),
+        }),
+    };
+    store
+        .commit(
+            2,
+            &[EntityUpdate::RequestChanged {
+                session_id: session.clone(),
+                request: request.clone(),
+            }],
+            None,
+        )
+        .unwrap();
+    let requests = store
+        .read_requests(&session, "turn-4", 2, HistoryWindow::First)
+        .unwrap();
+    assert_eq!(requests.entries.len(), 1);
+    assert!(
+        requests.entries[0].is_question
+            && requests.entries[0].has_answers
+            && requests.entries[0].uncertain
+    );
+    assert_eq!(requests.entries[0].question_count, 1);
+    let questions = store
+        .read_questions(&session, &request.id, 2, HistoryWindow::First)
+        .unwrap();
+    assert_eq!(
+        questions.entries[0].header.as_ref().unwrap().preview,
+        "Header"
+    );
+    assert_eq!(questions.entries[0].prompt.preview, "Prompt");
+    assert_eq!(
+        questions.entries[0].free_text.as_ref().unwrap().preview,
+        "free\ntext"
+    );
+    assert!(!questions.entries[0].skipped);
+    let selections = store
+        .read_selections(&session, &questions.entries[0].id, 2, HistoryWindow::First)
+        .unwrap();
+    assert_eq!(selections.entries[0].label.preview, "Selected 🙂");
+    let original: String = store
+        .connection
+        .query_row(
+            "SELECT payload FROM requests WHERE id=?1",
+            [&request.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<ApprovalRequest>(&original).unwrap(),
+        request
+    );
+    let mut unanswered = request;
+    unanswered.id = "unanswered".into();
+    unanswered.provider_reference = "other".into();
+    unanswered.question.as_mut().unwrap().answers = None;
+    unanswered.response_submitted = false;
+    unanswered.uncertain = false;
+    store
+        .commit(
+            3,
+            &[EntityUpdate::RequestChanged {
+                session_id: session.clone(),
+                request: unanswered,
+            }],
+            None,
+        )
+        .unwrap();
+    let requests = store
+        .read_requests(&session, "turn-4", 3, HistoryWindow::First)
+        .unwrap();
+    assert!(!requests.entries[1].has_answers);
+}
+
+#[test]
+fn unfinished_bodies_never_reach_the_new_chunk_tables() {
+    let mut store = HistoryStore::memory().unwrap();
+    let (session, _, _) = populated(&mut store);
+    let mut unfinished = item(
+        &session,
+        "turn-4",
+        126,
+        ItemKind::CommandExecution,
+        "unsaved-message-secret".into(),
+    );
+    unfinished.completed = false;
+    unfinished.work = Some(WorkItem {
+        title: "Running".into(),
+        status: WorkStatus::Running,
+        output: "unsaved-output-secret".into(),
+        output_dropped_bytes: 4,
+        changes: vec![FileChange {
+            path: "file".into(),
+            change: "edit".into(),
+            diff: "unsaved-diff-secret".into(),
+        }],
+    });
+    store
+        .commit(
+            2,
+            &[EntityUpdate::ItemChanged {
+                session_id: session.clone(),
+                item: unfinished.clone(),
+            }],
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        super::history_canonical::item(&store.connection, &unfinished.id).unwrap(),
+        super::history_store::saved_item(&unfinished)
+    );
+    let parts: i64 = store
+        .connection
+        .query_row(
+            "SELECT count(*) FROM paging_text_parts WHERE instr(content,'unsaved-')>0",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(parts, 0);
+    let page = store
+        .read_items(
+            &session,
+            "turn-4",
+            2,
+            HistoryItemCollection::All,
+            HistoryWindow::Latest,
+        )
+        .unwrap();
+    let saved = page.entries.last().unwrap();
+    assert_eq!(saved.id, unfinished.id);
+    assert_eq!(saved.text.preview, "");
+    assert_eq!(saved.work.as_ref().unwrap().output.preview, "");
+    assert_eq!(saved.work.as_ref().unwrap().output_dropped_bytes, 0);
+    assert_eq!(
+        store
+            .read_files(&session, &unfinished.id, 2, HistoryWindow::First)
+            .unwrap()
+            .entries[0]
+            .diff
+            .preview,
+        ""
+    );
+}
+
+#[test]
+fn changed_file_list_invalidates_old_cursors_and_removed_text() {
+    let mut store = HistoryStore::memory().unwrap();
+    let (session, _, _) = populated(&mut store);
+    let mut changed = item(&session, "turn-4", 126, ItemKind::FileChange, String::new());
+    changed.work = Some(WorkItem {
+        title: "Files".into(),
+        status: WorkStatus::Succeeded,
+        output: String::new(),
+        output_dropped_bytes: 0,
+        changes: vec![
+            FileChange {
+                path: "a".into(),
+                change: "edit".into(),
+                diff: "first".into(),
+            },
+            FileChange {
+                path: "b".into(),
+                change: "add".into(),
+                diff: "second".into(),
+            },
+        ],
+    });
+    store
+        .commit(
+            2,
+            &[EntityUpdate::ItemChanged {
+                session_id: session.clone(),
+                item: changed.clone(),
+            }],
+            None,
+        )
+        .unwrap();
+    let before = store
+        .read_files(&session, &changed.id, 2, HistoryWindow::First)
+        .unwrap();
+    let cursor = before.after_cursor.unwrap();
+    let removed = before.entries[1].diff.text_ref.clone();
+    changed.work.as_mut().unwrap().changes.pop();
+    store
+        .commit(
+            3,
+            &[EntityUpdate::ItemChanged {
+                session_id: session.clone(),
+                item: changed.clone(),
+            }],
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .read_files(&session, &changed.id, 3, HistoryWindow::Before { cursor })
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::StaleContent
+    );
+    assert_eq!(
+        store
+            .read_text(&session, 3, removed, HistoryTextWindow::Head)
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::StaleContent
+    );
+    assert_eq!(
+        store
+            .read_files(&session, &changed.id, 3, HistoryWindow::First)
+            .unwrap()
+            .entries
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn escaping_heavy_entries_page_within_the_encoded_response_budget() {
+    let mut store = HistoryStore::memory().unwrap();
+    let (session, _, _) = populated(&mut store);
+    let updates: Vec<_> = (126..226)
+        .map(|n| EntityUpdate::ItemChanged {
+            session_id: session.clone(),
+            item: item(&session, "turn-4", n, ItemKind::Tool, "\u{1}".repeat(1024)),
+        })
+        .collect();
+    store.commit(2, &updates, None).unwrap();
+    let mut window = HistoryWindow::First;
+    let mut ids = std::collections::HashSet::new();
+    loop {
+        let page = store
+            .read_items(&session, "turn-4", 2, HistoryItemCollection::All, window)
+            .unwrap();
+        assert!(!page.entries.is_empty());
+        assert!(page.entries.len() <= 100);
+        assert!(serde_json::to_vec(&page).unwrap().len() <= 256 * 1024);
+        for entry in &page.entries {
+            assert!(ids.insert(entry.id.clone()));
+        }
+        if !page.has_newer {
+            break;
+        }
+        window = HistoryWindow::After {
+            cursor: page.after_cursor.unwrap(),
+        };
+    }
+    assert_eq!(ids.len(), 222);
+}
+
+#[test]
+fn fixed_size_keyset_reads_stay_bounded_as_saved_history_grows() {
+    for extra in [100_u32, 2100] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = HistoryStore::open(dir.path()).unwrap();
+        let (session, _, _) = populated(&mut store);
+        let updates: Vec<_> = (126..126 + extra)
+            .map(|n| EntityUpdate::ItemChanged {
+                session_id: session.clone(),
+                item: item(&session, "turn-4", n, ItemKind::Tool, "data".repeat(512)),
+            })
+            .collect();
+        store.commit(2, &updates, None).unwrap();
+        drop(store);
+        let size = std::fs::metadata(dir.path().join("history.sqlite3"))
+            .unwrap()
+            .len();
+        let store = HistoryStore::open(dir.path()).unwrap();
+        super::history_read::take_read_work();
+        let started = std::time::Instant::now();
+        let changes_before = store.connection.total_changes();
+        let page = store
+            .read_items(
+                &session,
+                "turn-4",
+                2,
+                HistoryItemCollection::All,
+                HistoryWindow::Latest,
+            )
+            .unwrap();
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        let work = super::history_read::take_read_work();
+        assert_eq!(work.page_rows, 100);
+        assert!(work.header_bytes <= 100 * 256 * 1024);
+        let bytes = serde_json::to_vec(&page).unwrap().len();
+        println!(
+            "PH9 {}",
+            serde_json::json!({"savedItems":126+extra,"fileBytes":size,"pageItems":page.entries.len(),"decodedRows":work.page_rows,"decodedHeaderBytes":work.header_bytes,"encodedBytes":bytes,"reopenedReadMs":elapsed})
+        );
+        assert_eq!(page.entries.len(), 100);
+        assert!(bytes <= 256 * 1024);
+        assert_eq!(store.connection.total_changes(), changes_before);
+    }
+}
+
+#[test]
+fn a_cold_corrupt_part_is_a_storage_error_and_cursors_expire_after_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = HistoryStore::open(dir.path()).unwrap();
+    let (session, _, _) = populated(&mut store);
+    let page = store
+        .read_turns(&session, 1, HistoryWindow::Latest)
+        .unwrap();
+    let cursor = page.before_cursor.unwrap();
+    let text_ref = page
+        .entries
+        .last()
+        .unwrap()
+        .final_assistant_message
+        .as_ref()
+        .unwrap()
+        .text
+        .text_ref
+        .clone();
+    store
+        .connection
+        .execute(
+            "UPDATE paging_text_parts SET content=?2 WHERE text_id=?1 AND position=0",
+            params![text_ref.id, "x".repeat(128 * 1024)],
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .read_text(&session, 1, text_ref, HistoryTextWindow::Head)
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::StorageUnavailable
+    );
+    store
+        .connection
+        .execute(
+            "UPDATE paging_items SET header=?1 WHERE id='item-5'",
+            ["x".repeat(512 * 1024)],
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .read_items(
+                &session,
+                "turn-4",
+                1,
+                HistoryItemCollection::All,
+                HistoryWindow::First
+            )
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::StorageUnavailable
+    );
+    drop(store);
+    let reopened = HistoryStore::open(dir.path()).unwrap();
+    assert_eq!(
+        reopened
+            .read_turns(&session, 1, HistoryWindow::Before { cursor })
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::ExpiredCursor
+    );
+}
+
+#[test]
+fn receipt_lookup_and_deletion_keep_the_deletion_receipt() {
+    let mut store = HistoryStore::memory().unwrap();
+    let (session, _, _) = populated(&mut store);
+    let first = CommandReceipt {
+        command_id: "prior".into(),
+        accepted: true,
+        session_id: Some(session.clone()),
+        turn_id: None,
+        error: None,
+        project_id: None,
+    };
+    store.commit(2, &[], Some(&first)).unwrap();
+    assert_eq!(store.receipt("prior").unwrap(), Some(first));
+    assert_eq!(store.receipt("missing").unwrap(), None);
+    let deleted = CommandReceipt {
+        command_id: "delete".into(),
+        accepted: true,
+        session_id: Some(session.clone()),
+        turn_id: None,
+        error: None,
+        project_id: None,
+    };
+    store
+        .commit(
+            3,
+            &[EntityUpdate::SessionRemoved {
+                session_id: session,
+            }],
+            Some(&deleted),
+        )
+        .unwrap();
+    assert_eq!(store.receipt("prior").unwrap(), None);
+    assert_eq!(store.receipt("delete").unwrap(), Some(deleted));
+    store
+        .connection
+        .execute(
+            "UPDATE receipts SET payload='invalid' WHERE command_id='delete'",
+            [],
+        )
+        .unwrap();
+    assert!(
+        store.receipt("delete").is_err(),
+        "corrupt receipt is not a miss"
+    );
+}
+
+#[test]
+fn current_v6_fixture_migrates_atomically_and_preserves_original_records() {
+    const V3: &str = include_str!("../../../tests/fixtures/projects-and-sessions/mixed-v3.sql");
+    for fail in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.sqlite3");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        db.execute_batch(V3).unwrap();
+        // These are the accepted v3->v4->v5->v6 migration statements, in order.
+        db.execute_batch("CREATE TABLE projects (id TEXT PRIMARY KEY, root TEXT NOT NULL UNIQUE, position INTEGER NOT NULL, payload TEXT NOT NULL); PRAGMA user_version=4;").unwrap();
+        db.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL); PRAGMA user_version=5;").unwrap();
+        db.execute_batch("ALTER TABLE owned_runtimes ADD COLUMN provider_instance TEXT NOT NULL DEFAULT 'default'; PRAGMA user_version=6;").unwrap();
+        db.execute(
+            "INSERT INTO settings VALUES ('preference','{\"enabled\":true}')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO owned_runtimes VALUES ('owned','token','provider-b')",
+            [],
+        )
+        .unwrap();
+        let session = "cc1bf4c3-717d-41c8-b310-7192bc413076";
+        let turn_id = "732bdafd-005f-4ed3-ac16-c5abbb6e215b";
+        let mut unfinished = item(
+            session,
+            turn_id,
+            3,
+            ItemKind::CommandExecution,
+            String::new(),
+        );
+        unfinished.completed = false;
+        unfinished.work = Some(WorkItem {
+            title: "Running".into(),
+            status: WorkStatus::Running,
+            output: String::new(),
+            output_dropped_bytes: 0,
+            changes: vec![FileChange {
+                path: "pending".into(),
+                change: "edit".into(),
+                diff: String::new(),
+            }],
+        });
+        db.execute(
+            "INSERT INTO items VALUES (?1,?2,?3,?4,?5)",
+            params![
+                unfinished.id,
+                session,
+                turn_id,
+                unfinished.position,
+                serde_json::to_string(&unfinished).unwrap()
+            ],
+        )
+        .unwrap();
+        let pending = ApprovalRequest {
+            id: "submitted-question".into(),
+            turn_id: turn_id.into(),
+            provider_reference: "pending-ref".into(),
+            item_id: None,
+            title: "Question".into(),
+            subject: String::new(),
+            is_command: false,
+            reason: String::new(),
+            scope: String::new(),
+            details: String::new(),
+            options: vec![],
+            status: RequestStatus::Pending,
+            selected_option: None,
+            response_submitted: true,
+            uncertain: false,
+            question: Some(QuestionRequest {
+                questions: vec![Question {
+                    id: "native-question".into(),
+                    header: None,
+                    prompt: "Choose".into(),
+                    options: vec![QuestionOption {
+                        id: "native-choice".into(),
+                        label: "Yes".into(),
+                        description: None,
+                    }],
+                    multi_select: false,
+                    allow_free_text: false,
+                    optional: false,
+                }],
+                answers: Some(vec![QuestionAnswer {
+                    question_id: "native-question".into(),
+                    option_ids: vec!["native-choice".into()],
+                    text: String::new(),
+                }]),
+            }),
+        };
+        db.execute(
+            "INSERT INTO requests VALUES (?1,?2,?3,?4)",
+            params![
+                pending.id,
+                session,
+                turn_id,
+                serde_json::to_string(&pending).unwrap()
+            ],
+        )
+        .unwrap();
+        let payloads: Vec<(String, String)> = db
+            .prepare("SELECT id,payload FROM items ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let receipts: Vec<(String, String)> = db
+            .prepare("SELECT command_id,payload FROM receipts ORDER BY command_id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        if fail {
+            db.execute_batch("CREATE TABLE paging_items(fault TEXT)")
+                .unwrap();
+        }
+        drop(db);
+        let bytes = std::fs::read(&path).unwrap();
+        if fail {
+            assert!(HistoryStore::open(dir.path()).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        } else {
+            let store = HistoryStore::open(dir.path()).unwrap();
+            let version: u32 = store
+                .connection
+                .pragma_query_value(None, "user_version", |r| r.get(0))
+                .unwrap();
+            assert_eq!(version, 8);
+            for (id, payload) in payloads {
+                let original: Item = serde_json::from_str(&payload).unwrap();
+                assert_eq!(
+                    super::history_canonical::item(&store.connection, &id).unwrap(),
+                    original
+                );
+            }
+            for (id, payload) in receipts {
+                assert_eq!(
+                    store.receipt(&id).unwrap().unwrap(),
+                    serde_json::from_str::<CommandReceipt>(&payload).unwrap()
+                );
+            }
+            assert_eq!(
+                store.settings().unwrap()[0].value,
+                serde_json::json!({"enabled":true})
+            );
+            assert_eq!(
+                store.owned_runtimes().unwrap(),
+                vec![("owned".into(), "token".into(), "provider-b".into())]
+            );
+            let page = store
+                .read_turns(session, 35, HistoryWindow::Latest)
+                .unwrap();
+            assert_eq!(page.entries.len(), 1);
+            assert_eq!(page.entries[0].item_count, 4);
+            assert!(page.entries[0].has_unfinished_content);
+            assert_eq!(page.entries[0].request_count, 2);
+            let requests = store
+                .read_requests(session, turn_id, 35, HistoryWindow::First)
+                .unwrap();
+            assert_eq!(
+                requests
+                    .entries
+                    .iter()
+                    .map(|request| request.position)
+                    .collect::<Vec<_>>(),
+                vec![0, 1]
+            );
+            assert_eq!(requests.entries[1].id, pending.id);
+            assert!(requests.entries[1].has_answers && requests.entries[1].response_submitted);
+        }
+    }
+}
+
+fn review_question(
+    id: &str,
+    status: RequestStatus,
+    answers: Option<Vec<QuestionAnswer>>,
+) -> ApprovalRequest {
+    ApprovalRequest {
+        id: id.into(),
+        turn_id: "turn-4".into(),
+        provider_reference: format!("ref-{id}"),
+        item_id: None,
+        title: format!("Title {id}"),
+        subject: String::new(),
+        is_command: false,
+        reason: String::new(),
+        scope: String::new(),
+        details: String::new(),
+        options: vec![],
+        status,
+        selected_option: None,
+        response_submitted: answers.is_some(),
+        uncertain: false,
+        question: Some(QuestionRequest {
+            questions: vec![
+                Question {
+                    id: "q0".into(),
+                    header: Some("First".into()),
+                    prompt: "Choose".into(),
+                    options: vec![
+                        QuestionOption {
+                            id: "a".into(),
+                            label: "Alpha".into(),
+                            description: None,
+                        },
+                        QuestionOption {
+                            id: "b".into(),
+                            label: "Beta".into(),
+                            description: None,
+                        },
+                    ],
+                    multi_select: true,
+                    allow_free_text: true,
+                    optional: true,
+                },
+                Question {
+                    id: "q1".into(),
+                    header: Some("Second".into()),
+                    prompt: "Continue".into(),
+                    options: vec![QuestionOption {
+                        id: "c".into(),
+                        label: "Gamma".into(),
+                        description: None,
+                    }],
+                    multi_select: false,
+                    allow_free_text: false,
+                    optional: true,
+                },
+            ],
+            answers,
+        }),
+    }
+}
+
+fn review_fixture() -> HistoryStore {
+    let mut store = HistoryStore::memory().unwrap();
+    let (session, _, _) = populated(&mut store);
+    let mut file = item(&session, "turn-4", 126, ItemKind::FileChange, String::new());
+    file.work = Some(WorkItem {
+        title: "Files".into(),
+        status: WorkStatus::Succeeded,
+        output: String::new(),
+        output_dropped_bytes: 0,
+        changes: vec![
+            FileChange {
+                path: "first".into(),
+                change: "edit".into(),
+                diff: "first diff".into(),
+            },
+            FileChange {
+                path: "second".into(),
+                change: "add".into(),
+                diff: "second diff".into(),
+            },
+        ],
+    });
+    let answers = Some(vec![QuestionAnswer {
+        question_id: "q0".into(),
+        option_ids: vec!["a".into(), "b".into()],
+        text: "free".into(),
+    }]);
+    let first = review_question("r-a", RequestStatus::Resolved, answers.clone());
+    let second = review_question("r-b", RequestStatus::Resolved, answers);
+    store
+        .commit(
+            2,
+            &[
+                EntityUpdate::ItemChanged {
+                    session_id: session.clone(),
+                    item: file,
+                },
+                EntityUpdate::RequestChanged {
+                    session_id: session.clone(),
+                    request: first,
+                },
+                EntityUpdate::RequestChanged {
+                    session_id: session,
+                    request: second,
+                },
+            ],
+            None,
+        )
+        .unwrap();
+    store
+}
+
+#[test]
+fn r5_j06_r1_valid_json_with_wrong_identity_or_owner_is_storage_failure() {
+    let mut failures = Vec::new();
+    for case in [
+        "item",
+        "item-session",
+        "item-kind",
+        "turn",
+        "turn-status",
+        "user-reference",
+        "final-reference",
+        "descriptor",
+        "descriptor-preview",
+        "work-omitted",
+        "request",
+        "request-item",
+        "file",
+        "question",
+        "selection",
+    ] {
+        let store = review_fixture();
+        let session = "session-1";
+        let result = match case {
+            "item" => {
+                store.connection.execute("UPDATE paging_items SET header=(SELECT header FROM paging_items WHERE id='item-2') WHERE id='item-5'",[]).unwrap();
+                store
+                    .read_items(
+                        session,
+                        "turn-4",
+                        2,
+                        HistoryItemCollection::All,
+                        HistoryWindow::First,
+                    )
+                    .map(|_| ())
+            }
+            "item-session" => {
+                store.connection.execute("UPDATE paging_items SET header=json_set(header,'$.sessionId','other-session') WHERE id='item-5'",[]).unwrap();
+                store
+                    .read_items(
+                        session,
+                        "turn-4",
+                        2,
+                        HistoryItemCollection::All,
+                        HistoryWindow::First,
+                    )
+                    .map(|_| ())
+            }
+            "item-kind" => {
+                store.connection.execute("UPDATE paging_items SET header=json_set(header,'$.kind','notice') WHERE id='item-5'",[]).unwrap();
+                store
+                    .read_items(
+                        session,
+                        "turn-4",
+                        2,
+                        HistoryItemCollection::All,
+                        HistoryWindow::First,
+                    )
+                    .map(|_| ())
+            }
+            "turn" => {
+                store.connection.execute("UPDATE paging_turns SET header=(SELECT header FROM paging_turns WHERE id='turn-3') WHERE id='turn-4'",[]).unwrap();
+                store
+                    .read_turns(session, 2, HistoryWindow::Latest)
+                    .map(|_| ())
+            }
+            "turn-status" => {
+                store.connection.execute("UPDATE paging_turns SET header=json_set(header,'$.status','working') WHERE id='turn-4'",[]).unwrap();
+                store
+                    .read_turns(session, 2, HistoryWindow::Latest)
+                    .map(|_| ())
+            }
+            "user-reference" => {
+                store
+                    .connection
+                    .execute(
+                        "UPDATE paging_turns SET user_item_id='item-3' WHERE id='turn-4'",
+                        [],
+                    )
+                    .unwrap();
+                store
+                    .read_turns(session, 2, HistoryWindow::Latest)
+                    .map(|_| ())
+            }
+            "final-reference" => {
+                store
+                    .connection
+                    .execute(
+                        "UPDATE paging_turns SET final_item_id='item-6' WHERE id='turn-4'",
+                        [],
+                    )
+                    .unwrap();
+                store
+                    .read_turns(session, 2, HistoryWindow::Latest)
+                    .map(|_| ())
+            }
+            "descriptor" => {
+                store.connection.execute("UPDATE paging_items SET header=json_set(header,'$.text',json((SELECT json_extract(header,'$.text') FROM paging_items WHERE id='item-6'))) WHERE id='item-5'",[]).unwrap();
+                store
+                    .read_items(
+                        session,
+                        "turn-4",
+                        2,
+                        HistoryItemCollection::All,
+                        HistoryWindow::First,
+                    )
+                    .map(|_| ())
+            }
+            "descriptor-preview" => {
+                store.connection.execute("UPDATE paging_items SET header=json_set(header,'$.text.preview','not the text') WHERE id='item-5'",[]).unwrap();
+                store
+                    .read_items(
+                        session,
+                        "turn-4",
+                        2,
+                        HistoryItemCollection::All,
+                        HistoryWindow::First,
+                    )
+                    .map(|_| ())
+            }
+            "work-omitted" => {
+                store.connection.execute("UPDATE paging_items SET header=json_set(header,'$.work',NULL) WHERE id='item-126'",[]).unwrap();
+                store
+                    .read_items(
+                        session,
+                        "turn-4",
+                        2,
+                        HistoryItemCollection::All,
+                        HistoryWindow::Latest,
+                    )
+                    .map(|_| ())
+            }
+            "request" => {
+                store.connection.execute("UPDATE paging_requests SET header=(SELECT header FROM paging_requests WHERE id='r-b') WHERE id='r-a'",[]).unwrap();
+                store
+                    .read_requests(session, "turn-4", 2, HistoryWindow::First)
+                    .map(|_| ())
+            }
+            "request-item" => {
+                store.connection.execute("UPDATE paging_requests SET header=json_set(header,'$.itemId','item-2') WHERE id='r-a'",[]).unwrap();
+                store
+                    .read_requests(session, "turn-4", 2, HistoryWindow::First)
+                    .map(|_| ())
+            }
+            "file" => {
+                store.connection.execute("UPDATE paging_files SET header=(SELECT header FROM paging_files WHERE item_id='item-126' AND position=1) WHERE item_id='item-126' AND position=0",[]).unwrap();
+                store
+                    .read_files(session, "item-126", 2, HistoryWindow::First)
+                    .map(|_| ())
+            }
+            "question" => {
+                store.connection.execute("UPDATE paging_questions SET header=(SELECT header FROM paging_questions WHERE request_id='r-a' AND position=1) WHERE request_id='r-a' AND position=0",[]).unwrap();
+                store
+                    .read_questions(session, "r-a", 2, HistoryWindow::First)
+                    .map(|_| ())
+            }
+            "selection" => {
+                let question: String = store
+                    .connection
+                    .query_row(
+                        "SELECT id FROM paging_questions WHERE request_id='r-a' AND position=0",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                store.connection.execute("UPDATE paging_selections SET header=(SELECT header FROM paging_selections WHERE question_id=?1 AND position=1) WHERE question_id=?1 AND position=0",[&question]).unwrap();
+                store
+                    .read_selections(session, &question, 2, HistoryWindow::First)
+                    .map(|_| ())
+            }
+            _ => unreachable!(),
+        };
+        if !matches!(
+            result,
+            Err(HistoryReadError {
+                code: HistoryReadErrorCode::StorageUnavailable,
+                ..
+            })
+        ) {
+            failures.push(case);
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "valid but foreign headers or references were accepted: {failures:?}"
+    );
+}
+
+#[test]
+fn r5_j06_r2_question_receipt_rows_follow_actual_answers_or_resolution() {
+    let mut store = HistoryStore::memory().unwrap();
+    let (session, _, _) = populated(&mut store);
+    let answer = QuestionAnswer {
+        question_id: "q0".into(),
+        option_ids: vec!["a".into()],
+        text: String::new(),
+    };
+    let cases = [
+        ("pending-none", RequestStatus::Pending, None, 0, false),
+        ("cancelled-none", RequestStatus::Cancelled, None, 0, false),
+        (
+            "expired-empty",
+            RequestStatus::Expired,
+            Some(vec![]),
+            0,
+            false,
+        ),
+        (
+            "resolved-empty",
+            RequestStatus::Resolved,
+            Some(vec![]),
+            2,
+            false,
+        ),
+        (
+            "expired-answer",
+            RequestStatus::Expired,
+            Some(vec![answer.clone()]),
+            2,
+            true,
+        ),
+        (
+            "pending-answer",
+            RequestStatus::Pending,
+            Some(vec![answer]),
+            2,
+            true,
+        ),
+    ];
+    let updates: Vec<_> = cases
+        .iter()
+        .map(|(id, status, answers, _, _)| EntityUpdate::RequestChanged {
+            session_id: session.clone(),
+            request: review_question(id, *status, answers.clone()),
+        })
+        .collect();
+    store.commit(2, &updates, None).unwrap();
+    let requests = store
+        .read_requests(&session, "turn-4", 2, HistoryWindow::First)
+        .unwrap();
+    let mut failures = Vec::new();
+    for (id, _, _, expected, has_answers) in cases {
+        let request = requests
+            .entries
+            .iter()
+            .find(|request| request.id == id)
+            .unwrap();
+        let questions = store
+            .read_questions(&session, id, 2, HistoryWindow::First)
+            .unwrap();
+        if request.question_count != 2
+            || request.has_answers != has_answers
+            || questions.entries.len() != expected
+        {
+            failures.push(format!(
+                "{id}: count={}, hasAnswers={}, rows={}",
+                request.question_count,
+                request.has_answers,
+                questions.entries.len()
+            ));
+        }
+        if id == "resolved-empty" && !questions.entries.iter().all(|question| question.skipped) {
+            failures.push("resolved-empty did not retain skipped questions".into());
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "incorrect receipt projection: {failures:?}"
+    );
+}
+
+#[test]
+fn genuine_runtime_v6_fixtures_preserve_records_and_question_receipts() {
+    const SUBMITTED: &str = include_str!("../../../tests/fixtures/paged-history/submitted-v6.sql");
+    const SETTLED: &str = include_str!("../../../tests/fixtures/paged-history/settled-v6.sql");
+    fn rows(db: &Connection, sql: &str) -> Vec<Vec<rusqlite::types::Value>> {
+        let mut statement = db.prepare(sql).unwrap();
+        let columns = statement.column_count();
+        let mut result = Vec::new();
+        let mut rows = statement.query([]).unwrap();
+        while let Some(row) = rows.next().unwrap() {
+            result.push((0..columns).map(|index| row.get(index).unwrap()).collect());
+        }
+        result
+    }
+    const QUERIES: &[&str] = &[
+        "SELECT id,sequence FROM metadata ORDER BY id",
+        "SELECT id,payload FROM sessions ORDER BY id",
+        "SELECT id,session_id,position,payload FROM turns ORDER BY id",
+        "SELECT id,session_id,turn_id,position,payload FROM items ORDER BY id",
+        "SELECT id,session_id,turn_id,payload FROM requests ORDER BY rowid",
+        "SELECT command_id,payload FROM receipts ORDER BY command_id",
+        "SELECT id,token,provider_instance FROM owned_runtimes ORDER BY id",
+        "SELECT id,root,position,payload FROM projects ORDER BY id",
+        "SELECT key,value FROM settings ORDER BY key",
+    ];
+    for (fixture, submitted) in [(SUBMITTED, true), (SETTLED, false)] {
+        for fail in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("history.sqlite3");
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+            db.execute_batch(fixture).unwrap();
+            let version: u32 = db
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .unwrap();
+            assert_eq!(version, 6);
+            let original: Vec<_> = QUERIES.iter().map(|sql| rows(&db, sql)).collect();
+            let summary: SessionSummary = serde_json::from_str(
+                &db.query_row::<String, _, _>("SELECT payload FROM sessions LIMIT 1", [], |row| {
+                    row.get(0)
+                })
+                .unwrap(),
+            )
+            .unwrap();
+            let turn: Turn = serde_json::from_str(
+                &db.query_row::<String, _, _>("SELECT payload FROM turns LIMIT 1", [], |row| {
+                    row.get(0)
+                })
+                .unwrap(),
+            )
+            .unwrap();
+            let request: ApprovalRequest = serde_json::from_str(
+                &db.query_row::<String, _, _>("SELECT payload FROM requests LIMIT 1", [], |row| {
+                    row.get(0)
+                })
+                .unwrap(),
+            )
+            .unwrap();
+            let unfinished:i64=db.query_row("SELECT count(*) FROM items WHERE json_extract(payload,'$.completed')=0 AND json_extract(payload,'$.text')=''",[],|row|row.get(0)).unwrap();
+            assert!(summary.provider_conversation_reference.is_some());
+            assert_eq!(
+                request
+                    .question
+                    .as_ref()
+                    .unwrap()
+                    .answers
+                    .as_ref()
+                    .unwrap()
+                    .len(),
+                2
+            );
+            if submitted {
+                assert!(turn.status.is_active());
+                assert_eq!(unfinished, 2);
+                assert_eq!(request.status, RequestStatus::Pending);
+                assert!(request.response_submitted);
+                assert_eq!(original[5].len(), 7);
+                assert_eq!(original[6].len(), 1);
+            } else {
+                assert_eq!(turn.status, TurnStatus::Completed);
+                assert_eq!(request.status, RequestStatus::Expired);
+                assert!(request.uncertain);
+            }
+            if fail {
+                db.execute_batch("CREATE TABLE paging_items (fault TEXT)")
+                    .unwrap();
+            }
+            drop(db);
+            let original_bytes = std::fs::read(&path).unwrap();
+            if fail {
+                assert!(HistoryStore::open(dir.path()).is_err());
+                assert_eq!(std::fs::read(&path).unwrap(), original_bytes);
+                continue;
+            }
+            // Open only the store: the historical runtime token is never executed.
+            let store = HistoryStore::open(dir.path()).unwrap();
+            for (index, (sql, before)) in QUERIES.iter().zip(original.iter()).enumerate() {
+                if index == 2 {
+                    let expected: Vec<Turn> = before
+                        .iter()
+                        .map(|row| match &row[3] {
+                            rusqlite::types::Value::Text(payload) => {
+                                serde_json::from_str(payload).unwrap()
+                            }
+                            _ => panic!("invalid Turn fixture"),
+                        })
+                        .collect();
+                    let actual: Vec<Turn> = store
+                        .connection
+                        .prepare("SELECT id FROM paging_turns ORDER BY id")
+                        .unwrap()
+                        .query_map([], |row| row.get::<_, String>(0))
+                        .unwrap()
+                        .map(|id| {
+                            super::history_canonical::turn(&store.connection, &id.unwrap()).unwrap()
+                        })
+                        .collect();
+                    assert_eq!(actual, expected, "Turn records changed");
+                } else if index == 3 {
+                    let expected: Vec<Item> = before
+                        .iter()
+                        .map(|row| match &row[4] {
+                            rusqlite::types::Value::Text(payload) => {
+                                serde_json::from_str(payload).unwrap()
+                            }
+                            _ => panic!("invalid Item fixture"),
+                        })
+                        .collect();
+                    let actual: Vec<Item> = store
+                        .connection
+                        .prepare("SELECT id FROM paging_items ORDER BY id")
+                        .unwrap()
+                        .query_map([], |row| row.get::<_, String>(0))
+                        .unwrap()
+                        .map(|id| {
+                            super::history_canonical::item(&store.connection, &id.unwrap()).unwrap()
+                        })
+                        .collect();
+                    assert_eq!(actual, expected, "Item records changed");
+                } else {
+                    assert_eq!(&rows(&store.connection, sql), before, "changed rows: {sql}");
+                }
+            }
+            let actual_version: u32 = store
+                .connection
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .unwrap();
+            assert_eq!(actual_version, 8);
+            let stored_summary: SessionSummary = serde_json::from_str(
+                &store
+                    .connection
+                    .query_row::<String, _, _>("SELECT payload FROM sessions LIMIT 1", [], |row| {
+                        row.get(0)
+                    })
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(stored_summary, summary);
+            for row in &original[5] {
+                let (rusqlite::types::Value::Text(id), rusqlite::types::Value::Text(payload)) =
+                    (&row[0], &row[1])
+                else {
+                    panic!("invalid receipt fixture")
+                };
+                assert_eq!(
+                    store.receipt(id).unwrap().unwrap(),
+                    serde_json::from_str::<CommandReceipt>(payload).unwrap()
+                );
+            }
+            let sequence: u32 = store
+                .connection
+                .query_row("SELECT sequence FROM metadata", [], |row| row.get(0))
+                .unwrap();
+            let turns = store
+                .read_turns(&summary.id, sequence, HistoryWindow::Latest)
+                .unwrap();
+            assert_eq!(turns.entries.len(), 1);
+            assert_eq!(turns.entries[0].id, turn.id);
+            assert_eq!(turns.entries[0].has_unfinished_content, unfinished > 0);
+            let requests = store
+                .read_requests(&summary.id, &turn.id, sequence, HistoryWindow::First)
+                .unwrap();
+            assert_eq!(requests.entries.len(), 1);
+            assert_eq!(requests.entries[0].id, request.id);
+            assert_eq!(requests.entries[0].status, request.status);
+            assert_eq!(requests.entries[0].uncertain, request.uncertain);
+            assert_eq!(requests.entries[0].question_count, 2);
+            assert!(requests.entries[0].has_answers);
+            let questions = store
+                .read_questions(&summary.id, &request.id, sequence, HistoryWindow::First)
+                .unwrap();
+            assert_eq!(questions.entries.len(), 2);
+            assert_eq!(questions.entries[0].prompt.preview, "Which color?");
+            assert_eq!(
+                questions.entries[1].free_text.as_ref().unwrap().preview,
+                "violet-lantern"
+            );
+            let selections = store
+                .read_selections(
+                    &summary.id,
+                    &questions.entries[0].id,
+                    sequence,
+                    HistoryWindow::First,
+                )
+                .unwrap();
+            assert_eq!(selections.entries[0].label.preview, "Amber");
+        }
+    }
+}
+
+// Test-only reconstruction independently traverses the bounded public projections.
+// Production reads must never use it to hydrate an entire Item or Session.
+fn complete_text(store: &HistoryStore, session: &str, value: &HistoryTextValue) -> String {
+    let mut output = String::new();
+    let mut window = HistoryTextWindow::Head;
+    loop {
+        let chunk = store
+            .read_text(session, 0, value.text_ref.clone(), window)
+            .unwrap();
+        assert_eq!(chunk.start_byte.parse::<usize>().unwrap(), output.len());
+        output.push_str(&chunk.text);
+        if !chunk.has_later {
+            break;
+        }
+        window = HistoryTextWindow::After {
+            cursor: chunk.after_cursor.unwrap(),
+        };
+    }
+    assert_eq!(output.len().to_string(), value.byte_length);
+    output
+}
+
+fn normalized_turn(store: &HistoryStore, session: &str, id: &str) -> Turn {
+    let page = store
+        .read_turns(
+            session,
+            0,
+            HistoryWindow::Around {
+                anchor_id: id.into(),
+            },
+        )
+        .unwrap();
+    let value = page.entries.into_iter().find(|turn| turn.id == id).unwrap();
+    Turn {
+        id: value.id,
+        session_id: value.session_id,
+        position: value.position,
+        status: value.status,
+        started_at_ms: value.started_at_ms,
+        settled_at_ms: value.settled_at_ms,
+        model_selection: ModelSelection {
+            provider: complete_text(store, session, &value.model_provider),
+            model: complete_text(store, session, &value.model_id),
+            effort: value
+                .model_effort
+                .as_ref()
+                .map(|text| complete_text(store, session, text)),
+        },
+        runtime_mode: complete_text(store, session, &value.runtime_mode),
+        error: value
+            .error
+            .as_ref()
+            .map(|text| complete_text(store, session, text)),
+    }
+}
+
+fn normalized_item(store: &HistoryStore, session: &str, turn: &str, id: &str) -> Item {
+    let page = store
+        .read_items(
+            session,
+            turn,
+            0,
+            HistoryItemCollection::All,
+            HistoryWindow::Around {
+                anchor_id: id.into(),
+            },
+        )
+        .unwrap();
+    let value = page.entries.into_iter().find(|item| item.id == id).unwrap();
+    let provider_reference:Option<String>=store.connection.query_row("SELECT provider_reference FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND id=?3",params![session,turn,id],|row|row.get(0)).unwrap();
+    let work = value.work.as_ref().map(|work| {
+        let mut changes = Vec::new();
+        let mut window = HistoryWindow::First;
+        loop {
+            let files = store.read_files(session, id, 0, window).unwrap();
+            for file in files.entries {
+                changes.push(FileChange {
+                    path: complete_text(store, session, &file.path),
+                    change: complete_text(store, session, &file.change),
+                    diff: complete_text(store, session, &file.diff),
+                });
+            }
+            if !files.has_newer {
+                break;
+            }
+            window = HistoryWindow::After {
+                cursor: files.after_cursor.unwrap(),
+            };
+        }
+        assert_eq!(changes.len(), work.change_count as usize);
+        WorkItem {
+            title: complete_text(store, session, &work.title),
+            status: work.status,
+            output: complete_text(store, session, &work.output),
+            output_dropped_bytes: work.output_dropped_bytes,
+            changes,
+        }
+    });
+    Item {
+        id: value.id,
+        session_id: value.session_id,
+        turn_id: value.turn_id,
+        position: value.position,
+        completed: value.completed,
+        kind: value.kind,
+        created_at_ms: value.created_at_ms,
+        text: complete_text(store, session, &value.text),
+        provider_reference,
+        work,
+    }
+}
+
+#[test]
+fn normalized_records_roundtrip_every_field_and_completed_replacements() {
+    let mut store = HistoryStore::memory().unwrap();
+    let (session, _, _) = populated(&mut store);
+    let mut turn = turn(&session, 0);
+    turn.model_selection = ModelSelection {
+        provider: "codex 🦈".into(),
+        model: String::new(),
+        effort: Some(String::new()),
+    };
+    turn.runtime_mode = "mode é🙂\n".repeat(11000);
+    turn.error = Some(String::new());
+    turn.status = TurnStatus::Failed;
+    turn.started_at_ms = 123.25;
+    turn.settled_at_ms = Some(234.5);
+    let mut record = item(
+        &session,
+        "turn-4",
+        126,
+        ItemKind::FileChange,
+        "text 🐋\n".repeat(11000),
+    );
+    record.created_at_ms = 987.125;
+    record.provider_reference = Some(String::new());
+    record.work = Some(WorkItem {
+        title: String::new(),
+        status: WorkStatus::Failed,
+        output: "out\0é".repeat(14000),
+        output_dropped_bytes: u32::MAX,
+        changes: vec![
+            FileChange {
+                path: "α/🐟.rs".into(),
+                change: "edit".into(),
+                diff: "+é🙂\n".repeat(11000),
+            },
+            FileChange {
+                path: String::new(),
+                change: "delete".into(),
+                diff: String::new(),
+            },
+            FileChange {
+                path: "last".into(),
+                change: String::new(),
+                diff: "end".into(),
+            },
+        ],
+    });
+    let without_answers = review_question("none", RequestStatus::Cancelled, None);
+    let empty_answers = review_question("empty", RequestStatus::Resolved, Some(vec![]));
+    let filled_answers = review_question(
+        "filled",
+        RequestStatus::Expired,
+        Some(vec![QuestionAnswer {
+            question_id: "q0".into(),
+            option_ids: vec!["b".into()],
+            text: "🦈".into(),
+        }]),
+    );
+    let requests = vec![without_answers, empty_answers, filled_answers];
+    let mut updates = vec![
+        EntityUpdate::TurnChanged {
+            session_id: session.clone(),
+            turn: turn.clone(),
+        },
+        EntityUpdate::ItemChanged {
+            session_id: session.clone(),
+            item: record.clone(),
+        },
+    ];
+    updates.extend(
+        requests
+            .iter()
+            .cloned()
+            .map(|request| EntityUpdate::RequestChanged {
+                session_id: session.clone(),
+                request,
+            }),
+    );
+    store.commit(2, &updates, None).unwrap();
+    assert_eq!(normalized_turn(&store, &session, &turn.id), turn);
+    assert_eq!(
+        normalized_item(&store, &session, &record.turn_id, &record.id),
+        record
+    );
+    for request in &requests {
+        let raw: String = store
+            .connection
+            .query_row(
+                "SELECT payload FROM requests WHERE id=?1",
+                [&request.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<ApprovalRequest>(&raw).unwrap(),
+            *request
+        );
+    }
+    // The old model allows a completed Item to be replaced by another completed value.
+    record.text = "replacement 🌊".into();
+    record.provider_reference = Some("native-ref".into());
+    let work = record.work.as_mut().unwrap();
+    work.title = "renamed".into();
+    work.status = WorkStatus::Succeeded;
+    work.output = String::new();
+    work.output_dropped_bytes = 0;
+    work.changes.reverse();
+    store
+        .commit(
+            3,
+            &[EntityUpdate::ItemChanged {
+                session_id: session.clone(),
+                item: record.clone(),
+            }],
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        normalized_item(&store, &session, &record.turn_id, &record.id),
+        record
+    );
+    turn.model_selection.effort = None;
+    turn.error = None;
+    store
+        .commit(
+            4,
+            &[EntityUpdate::TurnChanged {
+                session_id: session.clone(),
+                turn: turn.clone(),
+            }],
+            None,
+        )
+        .unwrap();
+    assert_eq!(normalized_turn(&store, &session, &turn.id), turn);
+}
+
+#[test]
+fn genuine_runtime_v6_turns_and_items_reconstruct_exactly_from_normalized_data() {
+    for fixture in [
+        include_str!("../../../tests/fixtures/paged-history/submitted-v6.sql"),
+        include_str!("../../../tests/fixtures/paged-history/settled-v6.sql"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.sqlite3");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        db.execute_batch(fixture).unwrap();
+        let turns: Vec<Turn> = db
+            .prepare("SELECT payload FROM turns ORDER BY position")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .map(|row| serde_json::from_str(&row.unwrap()).unwrap())
+            .collect();
+        let items: Vec<Item> = db
+            .prepare("SELECT payload FROM items ORDER BY position")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .map(|row| serde_json::from_str(&row.unwrap()).unwrap())
+            .collect();
+        let requests: Vec<ApprovalRequest> = db
+            .prepare("SELECT payload FROM requests ORDER BY rowid")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .map(|row| serde_json::from_str(&row.unwrap()).unwrap())
+            .collect();
+        drop(db);
+        // This store-only path never launches the runtime token captured in the fixture.
+        let store = HistoryStore::open(dir.path()).unwrap();
+        for turn in &turns {
+            assert_eq!(normalized_turn(&store, &turn.session_id, &turn.id), *turn);
+        }
+        for item in &items {
+            assert_eq!(
+                normalized_item(&store, &item.session_id, &item.turn_id, &item.id),
+                *item
+            );
+        }
+        for request in &requests {
+            let raw: String = store
+                .connection
+                .query_row(
+                    "SELECT payload FROM requests WHERE id=?1",
+                    [&request.id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(
+                serde_json::from_str::<ApprovalRequest>(&raw).unwrap(),
+                *request
+            );
+        }
+    }
+}
+
+#[test]
+fn v8_canonical_migration_preserves_genuine_v6_records_and_request_foreign_key() {
+    for fixture in [
+        include_str!("../../../tests/fixtures/paged-history/submitted-v6.sql"),
+        include_str!("../../../tests/fixtures/paged-history/settled-v6.sql"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.sqlite3");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        db.execute_batch(fixture).unwrap();
+        let version: u32 = db
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 6);
+        let turns: Vec<Turn> = db
+            .prepare("SELECT payload FROM turns ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(|row| serde_json::from_str(&row.unwrap()).unwrap())
+            .collect();
+        let items: Vec<Item> = db
+            .prepare("SELECT payload FROM items ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(|row| serde_json::from_str(&row.unwrap()).unwrap())
+            .collect();
+        let requests: Vec<(String, String)> = db
+            .prepare("SELECT id,payload FROM requests ORDER BY rowid")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let receipts: Vec<(String, String)> = db
+            .prepare("SELECT command_id,payload FROM receipts ORDER BY command_id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let runtimes: Vec<(String, String, String)> = db
+            .prepare("SELECT id,token,provider_instance FROM owned_runtimes ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        drop(db);
+        let store = HistoryStore::open(dir.path()).unwrap();
+        let version: u32 = store
+            .connection
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 8);
+        for table in ["turns", "items"] {
+            let exists: bool = store
+                .connection
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+                    [table],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert!(!exists, "legacy {table} still stores duplicate bodies");
+        }
+        for turn in &turns {
+            assert_eq!(normalized_turn(&store, &turn.session_id, &turn.id), *turn);
+        }
+        for item in &items {
+            assert_eq!(
+                normalized_item(&store, &item.session_id, &item.turn_id, &item.id),
+                *item
+            );
+        }
+        let actual_requests: Vec<(String, String)> = store
+            .connection
+            .prepare("SELECT id,payload FROM requests ORDER BY rowid")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(actual_requests, requests);
+        for (id, payload) in receipts {
+            assert_eq!(
+                store.receipt(&id).unwrap().unwrap(),
+                serde_json::from_str::<CommandReceipt>(&payload).unwrap()
+            );
+        }
+        assert_eq!(store.owned_runtimes().unwrap(), runtimes);
+        let parent:String=store.connection.query_row("SELECT \"table\" FROM pragma_foreign_key_list('requests') WHERE \"from\"='turn_id'",[],|r|r.get(0)).unwrap();
+        assert_eq!(parent, "paging_turns");
+        let foreign_key_errors: i64 = store
+            .connection
+            .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(foreign_key_errors, 0);
+    }
+}
+
+#[test]
+fn v8_failure_rolls_back_both_v6_and_v7_sources() {
+    for start_version in [6_u32, 7] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.sqlite3");
+        let mut db = Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        db.execute_batch(include_str!(
+            "../../../tests/fixtures/paged-history/submitted-v6.sql"
+        ))
+        .unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        if start_version == 7 {
+            let tx = db.transaction().unwrap();
+            super::history_index::migrate(&tx).unwrap();
+            tx.commit().unwrap();
+        }
+        let actual: u32 = db
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(actual, start_version);
+        db.execute_batch("CREATE TABLE requests_v8(fault TEXT)")
+            .unwrap();
+        drop(db);
+        let before = std::fs::read(&path).unwrap();
+        assert!(
+            HistoryStore::open(dir.path()).is_err(),
+            "v{start_version} must reject a failure after v7 indexing"
+        );
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "v{start_version} must roll back all changes"
+        );
+    }
+}
+
+#[test]
+fn v8_refuses_corrupt_v7_projection_without_removing_the_original() {
+    for corruption in ["header", "part", "request", "answer"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.sqlite3");
+        let mut db = Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        db.execute_batch(include_str!(
+            "../../../tests/fixtures/paged-history/submitted-v6.sql"
+        ))
+        .unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        let tx = db.transaction().unwrap();
+        super::history_index::migrate(&tx).unwrap();
+        tx.commit().unwrap();
+        match corruption {
+            "header" => {
+                db.execute("UPDATE paging_items SET header=json_set(header,'$.text.preview','forged') WHERE position=0",[]).unwrap();
+            }
+            "part" => {
+                db.execute("UPDATE paging_text_parts SET content='forged' WHERE text_id=(SELECT json_extract(header,'$.text.textRef.id') FROM paging_items WHERE position=0) AND position=0",[]).unwrap();
+            }
+            "request" => {
+                db.execute("UPDATE paging_requests SET header=json_set(header,'$.hasAnswers',json('false'))",[]).unwrap();
+            }
+            "answer" => {
+                db.execute("UPDATE paging_questions SET header=json_set(header,'$.skipped',json('true')) WHERE position=0",[]).unwrap();
+            }
+            _ => unreachable!(),
+        }
+        drop(db);
+        let before = std::fs::read(&path).unwrap();
+        assert!(
+            HistoryStore::open(dir.path()).is_err(),
+            "v8 must reject {corruption} corruption"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+}
+
+#[test]
+fn unchanged_values_keep_revisions_and_do_not_rewrite_text_or_files() {
+    let mut store = HistoryStore::memory().unwrap();
+    let (session, _, _) = populated(&mut store);
+    let mut record = item(
+        &session,
+        "turn-4",
+        126,
+        ItemKind::FileChange,
+        format!("{}{}", "x".repeat(512), "a".repeat(1024)),
+    );
+    record.work = Some(WorkItem {
+        title: "same title".into(),
+        status: WorkStatus::Running,
+        output: "same output".into(),
+        output_dropped_bytes: 4,
+        changes: vec![
+            FileChange {
+                path: "path1".into(),
+                change: "edit".into(),
+                diff: "same diff".into(),
+            },
+            FileChange {
+                path: "path2".into(),
+                change: "add".into(),
+                diff: String::new(),
+            },
+        ],
+    });
+    store
+        .commit(
+            2,
+            &[EntityUpdate::ItemChanged {
+                session_id: session.clone(),
+                item: record.clone(),
+            }],
+            None,
+        )
+        .unwrap();
+    let before = store
+        .read_items(
+            &session,
+            "turn-4",
+            2,
+            HistoryItemCollection::All,
+            HistoryWindow::Around {
+                anchor_id: record.id.clone(),
+            },
+        )
+        .unwrap()
+        .entries
+        .remove(0);
+    let files = store
+        .read_files(&session, &record.id, 2, HistoryWindow::First)
+        .unwrap();
+    let prior_cursor = files.after_cursor.clone().unwrap();
+    store.connection.execute_batch("CREATE TABLE unchanged_audit(table_name TEXT); CREATE TRIGGER unchanged_text_update AFTER UPDATE ON paging_texts BEGIN INSERT INTO unchanged_audit VALUES('text'); END; CREATE TRIGGER unchanged_parts_insert AFTER INSERT ON paging_text_parts BEGIN INSERT INTO unchanged_audit VALUES('part'); END; CREATE TRIGGER unchanged_parts_delete AFTER DELETE ON paging_text_parts BEGIN INSERT INTO unchanged_audit VALUES('part'); END; CREATE TRIGGER unchanged_files_update AFTER UPDATE ON paging_files BEGIN INSERT INTO unchanged_audit VALUES('file'); END;").unwrap();
+    record.created_at_ms += 1.0;
+    record.work.as_mut().unwrap().status = WorkStatus::Succeeded;
+    store
+        .commit(
+            3,
+            &[EntityUpdate::ItemChanged {
+                session_id: session.clone(),
+                item: record.clone(),
+            }],
+            None,
+        )
+        .unwrap();
+    let writes: i64 = store
+        .connection
+        .query_row("SELECT count(*) FROM unchanged_audit", [], |r| r.get(0))
+        .unwrap();
+    let after = store
+        .read_items(
+            &session,
+            "turn-4",
+            3,
+            HistoryItemCollection::All,
+            HistoryWindow::Around {
+                anchor_id: record.id.clone(),
+            },
+        )
+        .unwrap()
+        .entries
+        .remove(0);
+    let after_files = store
+        .read_files(&session, &record.id, 3, HistoryWindow::First)
+        .unwrap();
+    assert_eq!(
+        writes, 0,
+        "metadata-only Item updates must not rewrite unchanged text or file descriptors"
+    );
+    assert_eq!(before.text.text_ref, after.text.text_ref);
+    assert_eq!(
+        before.work.unwrap().output.text_ref,
+        after.work.unwrap().output.text_ref
+    );
+    assert_eq!(files.collection_revision, after_files.collection_revision);
+    assert!(
+        store
+            .read_files(
+                &session,
+                &record.id,
+                3,
+                HistoryWindow::Before {
+                    cursor: prior_cursor
+                }
+            )
+            .is_ok()
+    );
+    record.text = format!("{}{}", "x".repeat(512), "b".repeat(1024));
+    store
+        .commit(
+            4,
+            &[EntityUpdate::ItemChanged {
+                session_id: session.clone(),
+                item: record,
+            }],
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .read_text(&session, 4, before.text.text_ref, HistoryTextWindow::Head)
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::StaleContent
+    );
+}
+
+#[test]
+fn v8_reports_physical_pages_and_freelist_without_vacuum() {
+    fn stats(db: &Connection, path: &std::path::Path) -> serde_json::Value {
+        let page_size: i64 = db
+            .pragma_query_value(None, "page_size", |r| r.get(0))
+            .unwrap();
+        let page_count: i64 = db
+            .pragma_query_value(None, "page_count", |r| r.get(0))
+            .unwrap();
+        let freelist_count: i64 = db
+            .pragma_query_value(None, "freelist_count", |r| r.get(0))
+            .unwrap();
+        let file_bytes = std::fs::metadata(path).unwrap().len();
+        assert_eq!(file_bytes, (page_size * page_count) as u64);
+        assert!((0..=page_count).contains(&freelist_count));
+        serde_json::json!({"pageSize":page_size,"pageCount":page_count,"freelistCount":freelist_count,"fileBytes":file_bytes})
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history.sqlite3");
+    let mut db = Connection::open(&path).unwrap();
+    db.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+    db.execute_batch(include_str!(
+        "../../../tests/fixtures/paged-history/submitted-v6.sql"
+    ))
+    .unwrap();
+    let raw: String = db
+        .query_row("SELECT payload FROM items WHERE position=0", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let mut original: Item = serde_json::from_str(&raw).unwrap();
+    original.text = "🦈\nabc".repeat(1000000);
+    db.execute(
+        "UPDATE items SET payload=?1 WHERE id=?2",
+        params![serde_json::to_string(&original).unwrap(), original.id],
+    )
+    .unwrap();
+    db.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+    let tx = db.transaction().unwrap();
+    super::history_index::migrate(&tx).unwrap();
+    tx.commit().unwrap();
+    let before = stats(&db, &path);
+    let legacy_body_bytes: i64 = db
+        .query_row(
+            "SELECT sum(length(CAST(payload AS BLOB))) FROM items",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    drop(db);
+    let store = HistoryStore::open(dir.path()).unwrap();
+    let after = stats(&store.connection, &path);
+    assert_eq!(
+        normalized_item(
+            &store,
+            &original.session_id,
+            &original.turn_id,
+            &original.id
+        ),
+        original
+    );
+    let legacy_exists: bool = store
+        .connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='items')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(!legacy_exists);
+    println!(
+        "V8_STORAGE {}",
+        serde_json::json!({"bodyBytes":original.text.len(),"removedLegacyPayloadBytes":legacy_body_bytes,"before":before,"after":after,"vacuum":false})
+    );
+}
+
+#[test]
+fn cold_receipt_corruption_is_detected_on_lookup_not_startup() {
+    let dir = tempfile::tempdir().unwrap();
+    let store_dir = dir.path().join("store");
+    drop(HistoryStore::open(&store_dir).unwrap());
+    let db = Connection::open(store_dir.join("history.sqlite3")).unwrap();
+    db.execute(
+        "INSERT INTO receipts(command_id,payload,session_id) VALUES ('poison','not-json',NULL)",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    let provider = Arc::new(sphyrna_provider::ProcessProvider::new(PathBuf::from(
+        "/missing-unused",
+    )));
+    let engine = Engine::open(dir.path().into(), provider, store_dir.clone());
+    assert!(
+        engine.snapshot().storage.as_ref().unwrap().error.is_none(),
+        "unopened corrupt receipts must not be decoded at launch"
+    );
+    let accepted = engine.dispatch(Command::SaveSetting {
+        command_id: "first".into(),
+        setting: Setting {
+            key: "key".into(),
+            value: serde_json::json!(1),
+        },
+    });
+    assert!(accepted.accepted);
+    let corrupted = engine.dispatch(Command::ClearSetting {
+        command_id: "poison".into(),
+        key: "key".into(),
+    });
+    assert!(!corrupted.accepted);
+    assert!(
+        engine.snapshot().storage.as_ref().unwrap().error.is_some(),
+        "a failed receipt lookup must trip storage failure"
+    );
+    let refused = engine.dispatch(Command::ClearSetting {
+        command_id: "new".into(),
+        key: "key".into(),
+    });
+    assert!(!refused.accepted);
+    assert_eq!(
+        engine.read_settings().unwrap().settings[0].value,
+        serde_json::json!(1)
+    );
+}
+
+#[test]
+fn deletion_receipt_is_exact_after_restart_without_receipt_preload() {
+    let dir = tempfile::tempdir().unwrap();
+    let store_dir = dir.path().join("store");
+    let mut store = HistoryStore::open(&store_dir).unwrap();
+    let (session, _, _) = populated(&mut store);
+    drop(store);
+    let provider = Arc::new(sphyrna_provider::ProcessProvider::new(PathBuf::from(
+        "/missing-unused",
+    )));
+    let engine = Engine::open(dir.path().into(), provider.clone(), store_dir.clone());
+    let first = engine.dispatch(Command::DeleteSession {
+        command_id: "delete-again".into(),
+        session_id: session.clone(),
+    });
+    assert!(first.accepted);
+    drop(engine);
+    let reopened = Engine::open(dir.path().into(), provider, store_dir);
+    let repeated = reopened.dispatch(Command::DeleteSession {
+        command_id: "delete-again".into(),
+        session_id: session,
+    });
+    assert_eq!(repeated, first);
+}
+
+#[test]
+fn cold_engine_start_does_not_decode_completed_item_bodies() {
+    let dir = tempfile::tempdir().unwrap();
+    let store_dir = dir.path().join("store");
+    let mut store = HistoryStore::open(&store_dir).unwrap();
+    let (session, answer, _) = populated(&mut store);
+    let text_id: String = store
+        .connection
+        .query_row(
+            "SELECT id FROM paging_texts WHERE owner_id=?1 AND field='text'",
+            [&answer.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    store
+        .connection
+        .execute(
+            "UPDATE paging_text_parts SET content='broken' WHERE text_id=?1 AND position=0",
+            [&text_id],
+        )
+        .unwrap();
+    drop(store);
+    let provider = Arc::new(sphyrna_provider::ProcessProvider::new(PathBuf::from(
+        "/missing-unused",
+    )));
+    let engine = Engine::open(dir.path().into(), provider, store_dir);
+    let snapshot = engine.subscribe().snapshot;
+    assert!(
+        snapshot.storage.as_ref().unwrap().error.is_none(),
+        "cold completed bodies must not be decoded at launch"
+    );
+    assert_eq!(snapshot.sessions.len(), 1);
+    assert_eq!(snapshot.sessions[0].id, session);
+}
+
+#[test]
+fn indexed_startup_recovery_expires_submitted_questions_without_reading_cold_bodies() {
+    for fail in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.sqlite3");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        db.execute_batch(include_str!(
+            "../../../tests/fixtures/paged-history/submitted-v6.sql"
+        ))
+        .unwrap();
+        drop(db);
+        // Store-only migration and recovery never execute the captured runtime token.
+        let mut store = HistoryStore::open(dir.path()).unwrap();
+        let tokens = store.owned_runtimes().unwrap();
+        let mut summaries = store.summaries().unwrap();
+        let summary = summaries[0].clone();
+        let raw: String = store
+            .connection
+            .query_row("SELECT payload FROM requests LIMIT 1", [], |row| row.get(0))
+            .unwrap();
+        let original: ApprovalRequest = serde_json::from_str(&raw).unwrap();
+        let sequence: u32 = store
+            .connection
+            .query_row("SELECT sequence FROM metadata", [], |row| row.get(0))
+            .unwrap();
+        store.connection.execute("UPDATE paging_text_parts SET content='corrupt cold body' WHERE text_id=(SELECT id FROM paging_texts WHERE owner_id=(SELECT user_item_id FROM paging_turns LIMIT 1) AND field='text') AND position=0",[]).unwrap();
+        if fail {
+            store.connection.execute_batch("CREATE TRIGGER reject_recovery BEFORE UPDATE ON paging_items WHEN OLD.completed=0 BEGIN SELECT RAISE(ABORT,'injected recovery failure'); END;").unwrap();
+        }
+        let before = std::fs::read(&path).unwrap();
+        let outcome =
+            super::history_recovery::startup(&mut store, &mut summaries, "recovered", 123.0);
+        if fail {
+            assert!(outcome.is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            let raw: String = store
+                .connection
+                .query_row("SELECT payload FROM requests LIMIT 1", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(
+                serde_json::from_str::<ApprovalRequest>(&raw).unwrap(),
+                original
+            );
+            assert_eq!(store.summaries().unwrap()[0], summary);
+        } else {
+            assert_eq!(outcome.unwrap(), sequence + 4);
+            let raw: String = store
+                .connection
+                .query_row("SELECT payload FROM requests LIMIT 1", [], |row| row.get(0))
+                .unwrap();
+            let expired: ApprovalRequest = serde_json::from_str(&raw).unwrap();
+            assert_eq!(expired.status, RequestStatus::Expired);
+            assert!(expired.uncertain);
+            assert_eq!(expired.question, original.question);
+            assert_eq!(expired.provider_reference, original.provider_reference);
+            assert_eq!(summaries[0].latest_turn_status, TurnStatus::Interrupted);
+            assert!(summaries[0].queue.paused && summaries[0].unread);
+            let work_status:String=store.connection.query_row("SELECT json_extract(header,'$.work.status') FROM paging_items WHERE completed=0 AND json_type(header,'$.work')='object'",[],|row|row.get(0)).unwrap();
+            assert_eq!(work_status, "unconfirmed");
+            assert_eq!(store.owned_runtimes().unwrap(), tokens);
+        }
+    }
+}
+
+#[test]
+fn indexed_recovery_pauses_settled_queues_and_preserves_empty_answer_uncertainty() {
+    let mut store = HistoryStore::memory().unwrap();
+    let (session, _, _) = populated(&mut store);
+    let mut summary = store.summaries().unwrap().remove(0);
+    summary.queue.entries.push(QueuedMessage {
+        id: "queued".into(),
+        text: "next".into(),
+        model_selection: summary.latest_model_selection.clone(),
+        runtime_mode: "mode".into(),
+    });
+    store
+        .commit(
+            2,
+            &[EntityUpdate::SessionChanged { session: summary }],
+            None,
+        )
+        .unwrap();
+    let mut summaries = store.summaries().unwrap();
+    super::history_recovery::startup(&mut store, &mut summaries, "recovered", 123.0).unwrap();
+    assert!(summaries[0].queue.paused && summaries[0].unread);
+    assert_eq!(summaries[0].latest_turn_status, TurnStatus::Completed);
+    assert_eq!(summaries[0].queue.entries[0].text, "next");
+    let mut active = turn(&session, 4);
+    active.status = TurnStatus::Working;
+    active.settled_at_ms = None;
+    let request = review_question("empty-pending", RequestStatus::Pending, Some(vec![]));
+    let mut summary = summaries.remove(0);
+    summary.latest_turn_status = TurnStatus::Working;
+    summary.pending_requests = 1;
+    summary.pending_questions = 1;
+    store
+        .commit(
+            3,
+            &[
+                EntityUpdate::TurnChanged {
+                    session_id: session.clone(),
+                    turn: active,
+                },
+                EntityUpdate::RequestChanged {
+                    session_id: session.clone(),
+                    request,
+                },
+                EntityUpdate::SessionChanged { session: summary },
+            ],
+            None,
+        )
+        .unwrap();
+    let mut summaries = store.summaries().unwrap();
+    super::history_recovery::startup(&mut store, &mut summaries, "recovered", 124.0).unwrap();
+    let raw: String = store
+        .connection
+        .query_row(
+            "SELECT payload FROM requests WHERE id='empty-pending'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let expired: ApprovalRequest = serde_json::from_str(&raw).unwrap();
+    assert_eq!(expired.status, RequestStatus::Expired);
+    assert!(
+        expired.uncertain,
+        "Some(empty) is still an attempted answer whose outcome is unknown"
+    );
+    assert_eq!(expired.question.unwrap().answers, Some(vec![]));
+    let page = store
+        .read_requests(&session, "turn-4", 4, HistoryWindow::First)
+        .unwrap();
+    assert!(!page.entries[0].has_answers);
+    assert!(
+        store
+            .read_questions(&session, "empty-pending", 4, HistoryWindow::First)
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+}
+
+#[test]
+fn indexed_recovery_does_not_publish_summary_on_late_storage_failure() {
+    let mut store = HistoryStore::memory().unwrap();
+    populated(&mut store);
+    let mut summary = store.summaries().unwrap().remove(0);
+    summary.queue.entries.push(QueuedMessage {
+        id: "queued".into(),
+        text: "next".into(),
+        model_selection: summary.latest_model_selection.clone(),
+        runtime_mode: "mode".into(),
+    });
+    store
+        .commit(
+            2,
+            &[EntityUpdate::SessionChanged { session: summary }],
+            None,
+        )
+        .unwrap();
+    let mut summaries = store.summaries().unwrap();
+    let before = summaries.clone();
+    store.connection.execute_batch("CREATE TRIGGER reject_recovery_sequence BEFORE UPDATE ON metadata BEGIN SELECT RAISE(ABORT,'late recovery failure'); END;").unwrap();
+    assert!(
+        super::history_recovery::startup(&mut store, &mut summaries, "recovered", 123.0).is_err()
+    );
+    assert_eq!(
+        summaries, before,
+        "a failed durable recovery must not expose its summary changes"
+    );
+    assert_eq!(store.summaries().unwrap(), before);
+    let sequence: u32 = store
+        .connection
+        .query_row("SELECT sequence FROM metadata", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(sequence, 2);
+}
+
+#[test]
+fn r5_j06_r3_existing_v8_recovery_refuses_corrupt_active_headers_atomically() {
+    let mut accepted = Vec::new();
+    for case in [
+        "turn-position",
+        "turn-status",
+        "turn-text-owner",
+        "item-kind",
+        "item-work-omitted",
+        "item-text-owner",
+        "item-output-owner",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.sqlite3");
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+        db.execute_batch(include_str!(
+            "../../../tests/fixtures/paged-history/submitted-v6.sql"
+        ))
+        .unwrap();
+        drop(db);
+        let mut store = HistoryStore::open(dir.path()).unwrap();
+        let version: u32 = store
+            .connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 8);
+        let command: String = store
+            .connection
+            .query_row(
+                "SELECT id FROM paging_items WHERE kind='\"commandExecution\"' AND completed=0",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let assistant: String = store
+            .connection
+            .query_row(
+                "SELECT id FROM paging_items WHERE kind='\"assistantMessage\"' AND completed=0",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        match case {
+            "turn-position" => {
+                store
+                    .connection
+                    .execute(
+                        "UPDATE paging_turns SET header=json_set(header,'$.position',99)",
+                        [],
+                    )
+                    .unwrap();
+            }
+            "turn-status" => {
+                store
+                    .connection
+                    .execute(
+                        "UPDATE paging_turns SET header=json_set(header,'$.status','stopping')",
+                        [],
+                    )
+                    .unwrap();
+            }
+            "turn-text-owner" => {
+                store.connection.execute("UPDATE paging_turns SET header=json_set(header,'$.modelProvider.textRef',json((SELECT json_extract(header,'$.text.textRef') FROM paging_items WHERE id=?1)))",[&assistant]).unwrap();
+            }
+            "item-kind" => {
+                store.connection.execute("UPDATE paging_items SET header=json_set(header,'$.kind','notice') WHERE id=?1",[&command]).unwrap();
+            }
+            "item-work-omitted" => {
+                store
+                    .connection
+                    .execute(
+                        "UPDATE paging_items SET header=json_set(header,'$.work',NULL) WHERE id=?1",
+                        [&command],
+                    )
+                    .unwrap();
+            }
+            "item-text-owner" => {
+                store.connection.execute("UPDATE paging_items SET header=json_set(header,'$.text',json((SELECT json_extract(header,'$.text') FROM paging_items WHERE id=?1))) WHERE id=?2",params![assistant,command]).unwrap();
+            }
+            "item-output-owner" => {
+                store.connection.execute("UPDATE paging_items SET header=json_set(header,'$.work.output',json((SELECT json_extract(header,'$.text') FROM paging_items WHERE id=?1))) WHERE id=?2",params![assistant,command]).unwrap();
+            }
+            _ => unreachable!(),
+        }
+        let mut summaries = store.summaries().unwrap();
+        let original_summaries = summaries.clone();
+        let original_bytes = std::fs::read(&path).unwrap();
+        match super::history_recovery::startup(&mut store, &mut summaries, "recovered", 123.0) {
+            Err(_) => {
+                assert_eq!(
+                    std::fs::read(&path).unwrap(),
+                    original_bytes,
+                    "{case}: failed recovery must roll back"
+                );
+                assert_eq!(
+                    summaries, original_summaries,
+                    "{case}: failed recovery must not mutate summaries"
+                );
+            }
+            Ok(_) => accepted.push(case),
+        }
+    }
+    assert!(
+        accepted.is_empty(),
+        "recovery accepted corrupted headers: {accepted:?}"
+    );
+}
+
+#[test]
+fn recovery_rejects_active_turn_older_than_the_latest_terminal_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history.sqlite3");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+    db.execute_batch(include_str!(
+        "../../../tests/fixtures/paged-history/submitted-v6.sql"
+    ))
+    .unwrap();
+    drop(db);
+    let mut store = HistoryStore::open(dir.path()).unwrap();
+    let mut summary = store.summaries().unwrap().remove(0);
+    let mut latest = turn(&summary.id, 1);
+    latest.id = "newer-terminal".into();
+    let mut user = item(
+        &summary.id,
+        &latest.id,
+        3,
+        ItemKind::UserMessage,
+        "later".into(),
+    );
+    user.id = "newer-user".into();
+    summary.latest_turn_status = TurnStatus::Completed;
+    summary.latest_model_selection = latest.model_selection.clone();
+    store
+        .commit(
+            500,
+            &[
+                EntityUpdate::TurnChanged {
+                    session_id: summary.id.clone(),
+                    turn: latest,
+                },
+                EntityUpdate::ItemChanged {
+                    session_id: summary.id.clone(),
+                    item: user,
+                },
+                EntityUpdate::SessionChanged { session: summary },
+            ],
+            None,
+        )
+        .unwrap();
+    let mut summaries = store.summaries().unwrap();
+    let original = summaries.clone();
+    let before = std::fs::read(&path).unwrap();
+    assert!(
+        super::history_recovery::startup(&mut store, &mut summaries, "recovered", 123.0).is_err(),
+        "an older active Turn violates the single-current-Turn invariant"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert_eq!(summaries, original);
+    assert_eq!(summaries[0].latest_turn_status, TurnStatus::Completed);
+}
+
+#[test]
+fn r5_j06_r4_pending_request_projection_mismatch_rolls_back_recovery() {
+    let mut accepted = Vec::new();
+    for case in [
+        "valid-large-unicode",
+        "title",
+        "subject",
+        "selected-option-label",
+        "question-header",
+        "question-prompt",
+        "free-text-after-first-chunk",
+        "question-selected-label",
+        "skipped-answer",
+        "projected-text-after-first-chunk",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.sqlite3");
+        let mut store = HistoryStore::open(dir.path()).unwrap();
+        let (session, _, _) = populated(&mut store);
+        let mut active = turn(&session, 4);
+        active.status = TurnStatus::Working;
+        active.settled_at_ms = None;
+        let mut summary = store.summaries().unwrap().remove(0);
+        summary.latest_turn_status = TurnStatus::Working;
+        summary.pending_requests = 1;
+        summary.pending_questions = 1;
+        let mut request = review_question(
+            "r4-pending",
+            RequestStatus::Pending,
+            Some(vec![QuestionAnswer {
+                question_id: "q0".into(),
+                option_ids: vec!["a".into()],
+                text: format!("{}🦀{}", "x".repeat(65_535), "y".repeat(4_500)),
+            }]),
+        );
+        request.subject = "Subject".into();
+        request.selected_option = Some("approve".into());
+        request.options.push(ApprovalOption {
+            id: "approve".into(),
+            label: "Approved".into(),
+            detail: String::new(),
+        });
+        store
+            .commit(
+                2,
+                &[
+                    EntityUpdate::TurnChanged {
+                        session_id: session.clone(),
+                        turn: active,
+                    },
+                    EntityUpdate::RequestChanged {
+                        session_id: session,
+                        request: request.clone(),
+                    },
+                    EntityUpdate::SessionChanged { session: summary },
+                ],
+                None,
+            )
+            .unwrap();
+        if case == "projected-text-after-first-chunk" {
+            store.connection.execute("UPDATE paging_text_parts SET content=substr(content,1,length(content)-1)||'z' WHERE text_id=(SELECT id FROM paging_texts WHERE owner_id=(SELECT id FROM paging_questions WHERE request_id='r4-pending' AND position=0) AND field='freeText') AND position=1", []).unwrap();
+        } else if case != "valid-large-unicode" {
+            match case {
+                "title" => request.title = "Tampered".into(),
+                "subject" => request.subject = "Tampered".into(),
+                "selected-option-label" => request.options[0].label = "Tampered".into(),
+                "question-header" => {
+                    request.question.as_mut().unwrap().questions[0].header = Some("Tampered".into())
+                }
+                "question-prompt" => {
+                    request.question.as_mut().unwrap().questions[0].prompt = "Tampered".into()
+                }
+                "free-text-after-first-chunk" => {
+                    let text =
+                        &mut request.question.as_mut().unwrap().answers.as_mut().unwrap()[0].text;
+                    text.replace_range(text.len() - 1.., "z");
+                }
+                "question-selected-label" => {
+                    request.question.as_mut().unwrap().questions[0].options[0].label =
+                        "Tampered".into()
+                }
+                "skipped-answer" => {
+                    let answer =
+                        &mut request.question.as_mut().unwrap().answers.as_mut().unwrap()[0];
+                    answer.option_ids.clear();
+                    answer.text.clear();
+                }
+                _ => unreachable!(),
+            }
+            store
+                .connection
+                .execute(
+                    "UPDATE requests SET payload=?1 WHERE id='r4-pending'",
+                    [serde_json::to_string(&request).unwrap()],
+                )
+                .unwrap();
+        }
+        let mut summaries = store.summaries().unwrap();
+        let before_summaries = summaries.clone();
+        let before_bytes = std::fs::read(&path).unwrap();
+        match super::history_recovery::startup(&mut store, &mut summaries, "recovered", 123.0) {
+            Ok(_) if case == "valid-large-unicode" => {
+                let raw: String = store
+                    .connection
+                    .query_row(
+                        "SELECT payload FROM requests WHERE id='r4-pending'",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .unwrap();
+                let expired: ApprovalRequest = serde_json::from_str(&raw).unwrap();
+                assert_eq!(expired.status, RequestStatus::Expired);
+                assert!(expired.uncertain);
+                assert_eq!(expired.question, request.question);
+                super::history_canonical::verify_request(
+                    &store.connection,
+                    "session-1",
+                    0,
+                    &expired,
+                )
+                .unwrap();
+                let questions = store
+                    .read_questions("session-1", "r4-pending", 2, HistoryWindow::First)
+                    .unwrap();
+                assert_eq!(questions.entries.len(), 2);
+                assert!(!questions.entries[0].skipped && questions.entries[1].skipped);
+            }
+            Err(_) => {
+                assert_ne!(case, "valid-large-unicode", "valid Request rejected");
+                assert_eq!(
+                    std::fs::read(&path).unwrap(),
+                    before_bytes,
+                    "{case}: database changed"
+                );
+                assert_eq!(summaries, before_summaries, "{case}: summaries changed");
+            }
+            Ok(_) => accepted.push(case),
+        }
+    }
+    assert!(
+        accepted.is_empty(),
+        "recovery accepted mismatched Request projections: {accepted:?}"
+    );
+}
+
+// No provider is started: these tests drive normalized engine input under the real store.
+fn live_engine_fixture() -> (tempfile::TempDir, Engine, String, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = HistoryStore::open(dir.path()).unwrap();
+    let (session, _, _) = populated(&mut store);
+    drop(store);
+    let engine = Engine::open(
+        dir.path().into(),
+        Arc::new(sphyrna_provider::ProcessProvider::new(PathBuf::from(
+            "/missing-unused",
+        ))),
+        dir.path().into(),
+    );
+    let turn_id = "turn-live".to_string();
+    {
+        let mut state = engine.0.state.lock().unwrap();
+        let current = &state.sessions[&session];
+        let mut next = turn(&session, u32::try_from(current.next_turn).unwrap());
+        next.id = turn_id.clone();
+        next.status = TurnStatus::Working;
+        next.settled_at_ms = None;
+        let mut message = item(
+            &session,
+            &turn_id,
+            u32::try_from(current.next_item).unwrap(),
+            ItemKind::UserMessage,
+            "next".into(),
+        );
+        message.id = "live-user".into();
+        let mut summary = current.summary.clone();
+        summary.latest_turn_status = TurnStatus::Working;
+        assert!(engine.transition(
+            &mut state,
+            vec![
+                EntityUpdate::TurnChanged {
+                    session_id: session.clone(),
+                    turn: next
+                },
+                EntityUpdate::ItemChanged {
+                    session_id: session.clone(),
+                    item: message
+                },
+                EntityUpdate::SessionChanged { session: summary },
+            ],
+            None,
+            true
+        ));
+    }
+    (dir, engine, session, turn_id)
+}
+
+#[test]
+fn b2_corrupt_turn_projection_rolls_back_stop_receipt_and_effect() {
+    for corrupt in [true, false] {
+        let (_dir, engine, session, turn_id) = live_engine_fixture();
+        let (controls, mut received) = mpsc::unbounded_channel();
+        {
+            let mut state = engine.0.state.lock().unwrap();
+            state.runtimes.insert(
+                session.clone(),
+                Runtime {
+                    controls,
+                    task: None,
+                    turn_id: turn_id.clone(),
+                    setup_generation: 0,
+                    check_generation: 0,
+                    provider_instance: "default".into(),
+                },
+            );
+            if corrupt {
+                // The Turn overview references this Item. Corruption is deliberately
+                // cold until Stop has written the candidate Turn and needs its event.
+                state.store.as_ref().unwrap().connection.execute(
+                    "UPDATE paging_items SET header=json_set(header,'$.text.preview','forged') WHERE id='live-user'",
+                    [],
+                ).unwrap();
+            }
+        }
+        let mut events = engine.subscribe().events;
+        let command = Command::Interrupt {
+            command_id: "projection-stop".into(),
+            session_id: session.clone(),
+            turn_id: turn_id.clone(),
+        };
+        let receipt = engine.dispatch(command.clone());
+        let state = engine.0.state.lock().unwrap();
+        let store = state.store.as_ref().unwrap();
+        let stored_receipt = store.receipt("projection-stop").unwrap();
+        let status: String = store
+            .connection
+            .query_row(
+                "SELECT status FROM paging_turns WHERE id=?1",
+                [&turn_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        if corrupt {
+            assert!(!receipt.accepted);
+            assert!(
+                stored_receipt.is_none(),
+                "a rejected command was durably accepted"
+            );
+            assert_eq!(status, "\"working\"");
+            assert_eq!(
+                state.sessions[&session].summary.latest_turn_status,
+                TurnStatus::Working
+            );
+            assert!(
+                matches!(events.try_recv().unwrap().update, EngineUpdate::StorageChanged { storage } if storage.error.as_deref().is_some_and(|error| error.contains("History read failed")))
+            );
+            assert!(events.try_recv().is_err());
+            assert!(matches!(
+                received.try_recv().unwrap(),
+                ProviderControl::Shutdown
+            ));
+            assert!(received.try_recv().is_err());
+        } else {
+            assert!(receipt.accepted);
+            assert_eq!(stored_receipt, Some(receipt.clone()));
+            assert_eq!(status, "\"stopping\"");
+            assert!(
+                matches!(events.try_recv().unwrap().update, EngineUpdate::TurnChanged { turn, .. } if turn.status == TurnStatus::Stopping)
+            );
+            assert!(matches!(
+                events.try_recv().unwrap().update,
+                EngineUpdate::SessionChanged { .. }
+            ));
+            assert!(events.try_recv().is_err());
+            assert!(matches!(
+                received.try_recv().unwrap(),
+                ProviderControl::Interrupt
+            ));
+            assert!(received.try_recv().is_err());
+        }
+        drop(state);
+        if !corrupt {
+            assert_eq!(engine.dispatch(command), receipt);
+            assert!(received.try_recv().is_err());
+        }
+    }
+}
+
+#[test]
+fn b2_corrupt_later_request_projection_publishes_no_partial_stop() {
+    let (_dir, engine, session, turn_id) = live_engine_fixture();
+    let questions = review_question("template", RequestStatus::Pending, None)
+        .question
+        .unwrap()
+        .questions;
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::Question {
+            reference: "stop-question".into(),
+            title: "Question".into(),
+            questions,
+        },
+    );
+    let (controls, mut received) = mpsc::unbounded_channel();
+    {
+        let mut state = engine.0.state.lock().unwrap();
+        assert_eq!(state.sessions[&session].detail.requests.len(), 1);
+        state.runtimes.insert(
+            session.clone(),
+            Runtime {
+                controls,
+                task: None,
+                turn_id: turn_id.clone(),
+                setup_generation: 0,
+                check_generation: 0,
+                provider_instance: "default".into(),
+            },
+        );
+        // Stop projects its Turn first and the cancelled Request second.
+        // Corrupt only the candidate Request header during that write.
+        state.store.as_ref().unwrap().connection.execute_batch(
+            "CREATE TRIGGER corrupt_cancelled_request AFTER UPDATE OF header ON paging_requests \
+             BEGIN UPDATE paging_requests SET header=json_set(NEW.header,'$.title.preview','forged') WHERE id=NEW.id; END;",
+        ).unwrap();
+    }
+    let mut events = engine.subscribe().events;
+    let receipt = engine.dispatch(Command::Interrupt {
+        command_id: "late-projection-stop".into(),
+        session_id: session.clone(),
+        turn_id: turn_id.clone(),
+    });
+    assert!(!receipt.accepted);
+    let state = engine.0.state.lock().unwrap();
+    let store = state.store.as_ref().unwrap();
+    assert!(store.receipt("late-projection-stop").unwrap().is_none());
+    let status: String = store
+        .connection
+        .query_row(
+            "SELECT status FROM paging_turns WHERE id=?1",
+            [&turn_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(status, "\"working\"");
+    let request_status: String = store
+        .connection
+        .query_row(
+            "SELECT status FROM paging_requests WHERE provider_reference='stop-question'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(request_status, "\"pending\"");
+    assert_eq!(
+        state.sessions[&session].summary.latest_turn_status,
+        TurnStatus::Working
+    );
+    assert_eq!(state.sessions[&session].detail.requests.len(), 1);
+    assert!(
+        matches!(events.try_recv().unwrap().update, EngineUpdate::StorageChanged { storage } if storage.error.as_deref().is_some_and(|error| error.contains("History read failed")))
+    );
+    assert!(events.try_recv().is_err());
+    assert!(matches!(
+        received.try_recv().unwrap(),
+        ProviderControl::Shutdown
+    ));
+    assert!(received.try_recv().is_err());
+}
+
+#[test]
+fn b2_measure_retained_partials_across_failed_turns_and_restart() {
+    const ATTEMPTS: usize = 8;
+    const PARTIAL_BYTES: usize = 32 * 1024;
+    let (dir, engine, session, mut turn_id) = live_engine_fixture();
+    let first_turn = turn_id.clone();
+    let retained = |engine: &Engine| {
+        let state = engine.0.state.lock().unwrap();
+        let items = &state.sessions[&session].detail.items;
+        (
+            items.len(),
+            items.iter().map(|item| item.text.len()).sum::<usize>(),
+        )
+    };
+    let mut terminal_samples = Vec::new();
+    for attempt in 0..ATTEMPTS {
+        engine.ingest(
+            &session,
+            &turn_id,
+            ProviderEvent::Text {
+                text: "p".repeat(PARTIAL_BYTES),
+            },
+        );
+        let outcome = if attempt % 2 == 0 {
+            sphyrna_provider::protocol::Outcome::Failed {
+                message: "measured failure".into(),
+            }
+        } else {
+            sphyrna_provider::protocol::Outcome::Interrupted
+        };
+        engine.ingest(&session, &turn_id, ProviderEvent::Terminal { outcome });
+        terminal_samples.push(retained(&engine));
+
+        let mut state = engine.0.state.lock().unwrap();
+        let current = &state.sessions[&session];
+        let mut next = turn(&session, u32::try_from(current.next_turn).unwrap());
+        next.id = format!("measure-turn-{attempt}");
+        next.status = TurnStatus::Working;
+        next.settled_at_ms = None;
+        turn_id = next.id.clone();
+        let mut message = item(
+            &session,
+            &turn_id,
+            u32::try_from(current.next_item).unwrap(),
+            ItemKind::UserMessage,
+            "next".into(),
+        );
+        message.id = format!("measure-user-{attempt}");
+        let mut summary = current.summary.clone();
+        summary.latest_turn_status = TurnStatus::Working;
+        assert!(engine.transition(
+            &mut state,
+            vec![
+                EntityUpdate::TurnChanged {
+                    session_id: session.clone(),
+                    turn: next
+                },
+                EntityUpdate::ItemChanged {
+                    session_id: session.clone(),
+                    item: message
+                },
+                EntityUpdate::SessionChanged { session: summary },
+            ],
+            None,
+            true,
+        ));
+        drop(state);
+        assert_eq!(retained(&engine), *terminal_samples.last().unwrap());
+    }
+    assert_eq!(
+        terminal_samples.last().copied(),
+        Some((ATTEMPTS, ATTEMPTS * PARTIAL_BYTES))
+    );
+    let page = engine
+        .read_turn_items(
+            &session,
+            &first_turn,
+            HistoryItemCollection::All,
+            HistoryWindow::First,
+        )
+        .unwrap();
+    let first = page
+        .entries
+        .iter()
+        .find(|item| item.kind == ItemKind::AssistantMessage)
+        .unwrap();
+    assert_eq!(
+        engine
+            .read_history_text(
+                &session,
+                first.text.text_ref.clone(),
+                HistoryTextWindow::Head
+            )
+            .unwrap()
+            .text
+            .len(),
+        PARTIAL_BYTES
+    );
+    let after_next = retained(&engine);
+    drop(engine);
+
+    let reopened = Engine::open(
+        dir.path().into(),
+        Arc::new(sphyrna_provider::ProcessProvider::new(PathBuf::from(
+            "/missing-unused",
+        ))),
+        dir.path().into(),
+    );
+    let after_restart = retained(&reopened);
+    assert_eq!(after_restart, (0, 0));
+    let page = reopened
+        .read_turn_items(
+            &session,
+            &first_turn,
+            HistoryItemCollection::All,
+            HistoryWindow::First,
+        )
+        .unwrap();
+    let first = page
+        .entries
+        .iter()
+        .find(|item| item.kind == ItemKind::AssistantMessage)
+        .unwrap();
+    assert!(!first.completed);
+    assert_eq!(first.text.byte_length, "0");
+    println!(
+        "retained_partials {}",
+        serde_json::json!({
+            "terminalSamples": terminal_samples,
+            "afterNextTurn": after_next,
+            "afterRestart": after_restart,
+            "bytesPerPartial": PARTIAL_BYTES,
+            "rss": "unmeasured",
+        })
+    );
+}
+
+#[test]
+fn b2_live_output_overlay_splits_fragments_and_preserves_fences() {
+    let (_dir, engine, session, turn_id) = live_engine_fixture();
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::OutputDelta {
+            reference: "live-command".into(),
+            text: "A🙂B".into(),
+            trim_start_bytes: 0,
+        },
+    );
+    let before_page = engine
+        .read_turn_items(
+            &session,
+            &turn_id,
+            HistoryItemCollection::All,
+            HistoryWindow::Latest,
+        )
+        .unwrap();
+    let before = before_page
+        .entries
+        .iter()
+        .find(|item| item.kind == ItemKind::CommandExecution)
+        .unwrap();
+    let item_id = before.id.clone();
+    let old_ref = before.work.as_ref().unwrap().output.text_ref.clone();
+    let mut events = engine.subscribe().events;
+    let before_writes = engine
+        .0
+        .state
+        .lock()
+        .unwrap()
+        .store
+        .as_ref()
+        .unwrap()
+        .connection
+        .total_changes();
+    let fragment = format!("{}🦀{}", "x".repeat(65_535), "y".repeat(70_000));
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::OutputDelta {
+            reference: "live-command".into(),
+            text: fragment.clone(),
+            trim_start_bytes: 5,
+        },
+    );
+    let after_writes = engine
+        .0
+        .state
+        .lock()
+        .unwrap()
+        .store
+        .as_ref()
+        .unwrap()
+        .connection
+        .total_changes();
+    assert_eq!(
+        after_writes, before_writes,
+        "fragments must not write SQLite"
+    );
+    let mut fragments = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let EngineUpdate::ContentAppended {
+            previous_revision,
+            value,
+            fragment,
+            trim_start_bytes,
+            output_dropped_bytes,
+            ..
+        } = event.update
+        {
+            fragments.push((
+                event.sequence,
+                previous_revision,
+                value,
+                fragment,
+                trim_start_bytes,
+                output_dropped_bytes,
+            ));
+        } else {
+            panic!("unexpected non-fragment event for an existing live Item");
+        }
+    }
+    assert_eq!(fragments.len(), 3);
+    assert_eq!(
+        fragments
+            .iter()
+            .map(|part| part.3.as_str())
+            .collect::<String>(),
+        fragment
+    );
+    assert!(fragments.iter().all(|part| part.3.len() <= 64 * 1024));
+    assert_eq!(
+        fragments.iter().map(|part| part.4).collect::<Vec<_>>(),
+        vec![0, 0, 5]
+    );
+    assert_eq!(fragments.last().unwrap().5, Some(5));
+    assert_eq!(fragments[0].1, old_ref.revision);
+    for pair in fragments.windows(2) {
+        assert_eq!(pair[0].2.text_ref.revision, pair[1].1);
+    }
+    let page = engine
+        .read_turn_items(
+            &session,
+            &turn_id,
+            HistoryItemCollection::All,
+            HistoryWindow::Latest,
+        )
+        .unwrap();
+    let output = page
+        .entries
+        .iter()
+        .find(|item| item.id == item_id)
+        .unwrap()
+        .work
+        .as_ref()
+        .unwrap();
+    assert_eq!(page.sequence, fragments.last().unwrap().0);
+    assert_eq!(output.output, fragments.last().unwrap().2);
+    assert_eq!(output.output_dropped_bytes, 5);
+    assert_eq!(
+        engine
+            .read_history_text(&session, old_ref, HistoryTextWindow::Head)
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::StaleContent
+    );
+    let mut chunk = engine
+        .read_history_text(
+            &session,
+            output.output.text_ref.clone(),
+            HistoryTextWindow::Head,
+        )
+        .unwrap();
+    let mut reconstructed = chunk.text.clone();
+    while chunk.has_later {
+        chunk = engine
+            .read_history_text(
+                &session,
+                output.output.text_ref.clone(),
+                HistoryTextWindow::After {
+                    cursor: chunk.after_cursor.unwrap(),
+                },
+            )
+            .unwrap();
+        reconstructed.push_str(&chunk.text);
+    }
+    let expected = format!("B{fragment}");
+    assert_eq!(reconstructed, expected);
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::ItemUpdated {
+            completed: true,
+            reference: "live-command".into(),
+            item_kind: ItemKind::CommandExecution,
+            text: String::new(),
+            work: Some(WorkItem {
+                title: "Command".into(),
+                status: WorkStatus::Succeeded,
+                output: expected.clone(),
+                output_dropped_bytes: 5,
+                changes: vec![],
+            }),
+        },
+    );
+    assert!(
+        !engine.0.state.lock().unwrap().sessions[&session]
+            .items
+            .contains_key(&item_id),
+        "completed work must leave live memory"
+    );
+    let settled = engine
+        .read_turn_items(
+            &session,
+            &turn_id,
+            HistoryItemCollection::All,
+            HistoryWindow::Latest,
+        )
+        .unwrap();
+    let work = settled
+        .entries
+        .iter()
+        .find(|item| item.id == item_id)
+        .unwrap()
+        .work
+        .as_ref()
+        .unwrap();
+    assert_eq!(work.output.byte_length, expected.len().to_string());
+    assert_eq!(
+        engine
+            .read_history_text(
+                &session,
+                output.output.text_ref.clone(),
+                HistoryTextWindow::Head
+            )
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::StaleContent
+    );
+}
+
+#[test]
+fn b2_cold_positions_continue_after_restart_without_hydrating_items() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = std::fs::canonicalize(dir.path()).unwrap();
+    let mut store = HistoryStore::open(dir.path()).unwrap();
+    let (session, _, _) = populated(&mut store);
+    let mut summary = store.summaries().unwrap().remove(0);
+    summary.workspace = workspace.to_string_lossy().into();
+    store
+        .commit(
+            2,
+            &[EntityUpdate::SessionChanged { session: summary }],
+            None,
+        )
+        .unwrap();
+    drop(store);
+    let provider = Arc::new(sphyrna_provider::ProcessProvider::new(PathBuf::from(
+        "/missing-unused",
+    )));
+    for expected in [(5, 126), (6, 127)] {
+        let engine = Engine::open(workspace.clone(), provider.clone(), dir.path().into());
+        let mut state = engine.0.state.lock().unwrap();
+        let session_state = &state.sessions[&session];
+        assert!(
+            session_state.detail.turns.is_empty()
+                && session_state.detail.items.is_empty()
+                && session_state.detail.requests.is_empty()
+        );
+        assert_eq!(
+            (session_state.next_turn, session_state.next_item),
+            (u64::from(expected.0), u64::from(expected.1))
+        );
+        let latest = history_canonical::action_turn(
+            &state.store.as_ref().unwrap().connection,
+            &session_state.summary,
+        )
+        .unwrap();
+        state.sessions.get_mut(&session).unwrap().turn(latest);
+        let mut receipt = CommandReceipt {
+            command_id: "probe".into(),
+            accepted: false,
+            project_id: None,
+            session_id: None,
+            turn_id: None,
+            error: None,
+        };
+        let mut changes = Vec::new();
+        let effect = engine.send_message(
+            &state,
+            &mut receipt,
+            &mut changes,
+            session.clone(),
+            "next".into(),
+        );
+        assert!(effect.is_some() && receipt.accepted, "{receipt:?}");
+        let found_turn = changes
+            .iter()
+            .find_map(|change| match change {
+                EntityUpdate::TurnChanged { turn, .. } => Some(turn.position),
+                _ => None,
+            })
+            .unwrap();
+        let found_item = changes
+            .iter()
+            .find_map(|change| match change {
+                EntityUpdate::ItemChanged { item, .. } => Some(item.position),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!((found_turn, found_item), expected);
+        assert!(engine.transition(&mut state, changes, None, true));
+        assert!(
+            state.sessions[&session].detail.items.is_empty(),
+            "completed Items are not retained"
+        );
+        drop(state);
+        drop(engine);
+    }
+}
+
+#[test]
+fn b2_control_keeps_live_questions_and_cleanup_separate_from_history_pages() {
+    let (_dir, engine, session, turn_id) = live_engine_fixture();
+    let old_page = engine
+        .read_session_history(&session, HistoryWindow::First)
+        .unwrap();
+    assert_ne!(old_page.entries.last().unwrap().id, turn_id);
+    let questions = review_question("template", RequestStatus::Pending, None)
+        .question
+        .unwrap()
+        .questions;
+    let mut events = engine.subscribe().events;
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::Question {
+            reference: "question-ref".into(),
+            title: "Question".into(),
+            questions,
+        },
+    );
+    let control = engine.read_session_control(&session).unwrap();
+    assert_eq!(control.latest_turn.as_ref().unwrap().id, turn_id);
+    assert_eq!(control.pending_requests.len(), 1);
+    let request_id = control.pending_requests[0].id.clone();
+    assert!(
+        engine
+            .read_request_questions(&session, &request_id, HistoryWindow::First)
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    let mut request = control.pending_requests[0].clone();
+    request.question.as_mut().unwrap().answers = Some(vec![QuestionAnswer {
+        question_id: "q0".into(),
+        option_ids: vec!["a".into()],
+        text: "answer".into(),
+    }]);
+    request.response_submitted = true;
+    {
+        let mut state = engine.0.state.lock().unwrap();
+        assert!(engine.transition(
+            &mut state,
+            vec![EntityUpdate::RequestChanged {
+                session_id: session.clone(),
+                request
+            }],
+            None,
+            true
+        ));
+    }
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::RequestResolved {
+            reference: "question-ref".into(),
+        },
+    );
+    let latest = engine.read_session_control(&session).unwrap();
+    assert!(latest.pending_requests.is_empty());
+    assert_eq!(latest.latest_turn.as_ref().unwrap().request_count, 1);
+    let history = engine
+        .read_turn_requests(&session, &turn_id, HistoryWindow::First)
+        .unwrap();
+    assert!(history.entries[0].has_answers && history.entries[0].status == RequestStatus::Resolved);
+    let answers = engine
+        .read_request_questions(&session, &request_id, HistoryWindow::First)
+        .unwrap();
+    assert_eq!(answers.entries.len(), 2);
+    assert!(!answers.entries[0].skipped && answers.entries[1].skipped);
+    let mut removed = false;
+    while let Ok(event) = events.try_recv() {
+        removed |= matches!(
+            event.update,
+            EngineUpdate::RequestChanged { request: None, .. }
+        );
+    }
+    assert!(removed);
+    {
+        let mut state = engine.0.state.lock().unwrap();
+        state.finishing_sessions.insert(session.clone());
+    }
+    assert!(
+        engine
+            .read_session_control(&session)
+            .unwrap()
+            .runtime_present
+    );
+    {
+        let mut state = engine.0.state.lock().unwrap();
+        state.finishing_sessions.remove(&session);
+    }
+    assert!(
+        !engine
+            .read_session_control(&session)
+            .unwrap()
+            .runtime_present
+    );
+    assert_ne!(
+        old_page.entries.last().unwrap().id,
+        latest.latest_turn.unwrap().id
+    );
+}
+
+#[test]
+fn b2_live_file_diffs_are_revision_fenced_without_durable_fragments() {
+    let (_dir, engine, session, turn_id) = live_engine_fixture();
+    let make_work = |diff: String| WorkItem {
+        title: "Edit".into(),
+        status: WorkStatus::Running,
+        output: String::new(),
+        output_dropped_bytes: 0,
+        changes: vec![FileChange {
+            path: "src/main.rs".into(),
+            change: "edit".into(),
+            diff,
+        }],
+    };
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::ItemUpdated {
+            completed: false,
+            reference: "file-ref".into(),
+            item_kind: ItemKind::FileChange,
+            text: String::new(),
+            work: Some(make_work("old 🦀 diff".into())),
+        },
+    );
+    let items = engine
+        .read_turn_items(
+            &session,
+            &turn_id,
+            HistoryItemCollection::All,
+            HistoryWindow::Latest,
+        )
+        .unwrap();
+    let item = items
+        .entries
+        .iter()
+        .find(|item| item.kind == ItemKind::FileChange)
+        .unwrap();
+    let first = engine
+        .read_item_changes(&session, &item.id, HistoryWindow::First)
+        .unwrap();
+    let old = first.entries[0].diff.text_ref.clone();
+    assert_eq!(
+        engine
+            .read_history_text(&session, old.clone(), HistoryTextWindow::Head)
+            .unwrap()
+            .text,
+        "old 🦀 diff"
+    );
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::ItemUpdated {
+            completed: false,
+            reference: "file-ref".into(),
+            item_kind: ItemKind::FileChange,
+            text: String::new(),
+            work: Some(make_work("new 🐙 diff".into())),
+        },
+    );
+    assert_eq!(
+        engine
+            .read_history_text(&session, old, HistoryTextWindow::Head)
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::StaleContent
+    );
+    let second = engine
+        .read_item_changes(&session, &item.id, HistoryWindow::First)
+        .unwrap();
+    assert_eq!(
+        engine
+            .read_history_text(
+                &session,
+                second.entries[0].diff.text_ref.clone(),
+                HistoryTextWindow::Head
+            )
+            .unwrap()
+            .text,
+        "new 🐙 diff"
+    );
+    let state = engine.0.state.lock().unwrap();
+    let stored: i64 = state
+        .store
+        .as_ref()
+        .unwrap()
+        .connection
+        .query_row(
+            "SELECT byte_length FROM paging_texts WHERE id=?1",
+            [&second.entries[0].diff.text_ref.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored, 0, "unfinished diffs must not be durable");
+}
+
+#[test]
+fn b2_live_page_budget_counts_escaped_overlay_previews() {
+    let (_dir, engine, session, turn_id) = live_engine_fixture();
+    for position in 0..100 {
+        engine.ingest(
+            &session,
+            &turn_id,
+            ProviderEvent::ItemUpdated {
+                completed: false,
+                reference: format!("large-preview-{position}"),
+                item_kind: ItemKind::Tool,
+                text: "\u{1}".repeat(512),
+                work: None,
+            },
+        );
+    }
+    let mut page = engine
+        .read_turn_items(
+            &session,
+            &turn_id,
+            HistoryItemCollection::All,
+            HistoryWindow::First,
+        )
+        .unwrap();
+    let mut ids = Vec::new();
+    loop {
+        assert!(serde_json::to_vec(&page).unwrap().len() <= 256 * 1024);
+        ids.extend(page.entries.iter().map(|item| item.id.clone()));
+        if !page.has_newer {
+            break;
+        }
+        page = engine
+            .read_turn_items(
+                &session,
+                &turn_id,
+                HistoryItemCollection::All,
+                HistoryWindow::After {
+                    cursor: page.after_cursor.unwrap(),
+                },
+            )
+            .unwrap();
+    }
+    assert_eq!(ids.len(), 101);
+    let unique: std::collections::HashSet<_> = ids.iter().collect();
+    assert_eq!(unique.len(), ids.len());
+}
+
+#[test]
+fn transient_history_read_lock_retries_without_poisoning_storage() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = HistoryStore::open(dir.path()).unwrap();
+    let (session, answer, _) = populated(&mut store);
+    drop(store);
+    let engine = Engine::open(
+        dir.path().into(),
+        Arc::new(sphyrna_provider::ProcessProvider::new(PathBuf::from(
+            "/missing-unused",
+        ))),
+        dir.path().into(),
+    );
+    let page = engine
+        .read_session_history(&session, HistoryWindow::Latest)
+        .unwrap();
+    let text_ref = page
+        .entries
+        .last()
+        .unwrap()
+        .final_assistant_message
+        .as_ref()
+        .unwrap()
+        .text
+        .text_ref
+        .clone();
+    let db = Connection::open(dir.path().join("history.sqlite3")).unwrap();
+    db.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    for _ in 0..2 {
+        let errors = [
+            engine
+                .read_session_history(&session, HistoryWindow::Latest)
+                .unwrap_err(),
+            engine
+                .read_history_text(&session, text_ref.clone(), HistoryTextWindow::Head)
+                .unwrap_err(),
+            engine.read_session_control(&session).unwrap_err(),
+        ];
+        for error in errors {
+            assert_eq!(error.code, HistoryReadErrorCode::ReadUnavailable);
+            assert_eq!(error.session_id, session);
+        }
+        assert!(engine.subscribe().snapshot.storage.unwrap().error.is_none());
+    }
+    db.execute_batch("ROLLBACK").unwrap();
+    let recovered = engine
+        .read_session_history(&session, HistoryWindow::Latest)
+        .unwrap();
+    assert_eq!(recovered, page);
+    let chunk = engine
+        .read_history_text(&session, text_ref, HistoryTextWindow::Head)
+        .unwrap();
+    assert!(answer.text.starts_with(&chunk.text));
+    assert!(engine.read_session_control(&session).is_ok());
+    assert!(engine.subscribe().snapshot.storage.unwrap().error.is_none());
+}
+
+#[test]
+fn b2_cold_corruption_fails_on_text_access_without_breaking_startup_or_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = HistoryStore::open(dir.path()).unwrap();
+    let (session, answer, _) = populated(&mut store);
+    store.connection.execute("UPDATE paging_text_parts SET content='broken' WHERE text_id=(SELECT id FROM paging_texts WHERE owner_id=?1 AND field='text') AND position=0",[&answer.id]).unwrap();
+    drop(store);
+    let engine = Engine::open(
+        dir.path().into(),
+        Arc::new(sphyrna_provider::ProcessProvider::new(PathBuf::from(
+            "/missing-unused",
+        ))),
+        dir.path().into(),
+    );
+    assert!(engine.subscribe().snapshot.storage.unwrap().error.is_none());
+    let page = engine
+        .read_session_history(&session, HistoryWindow::Latest)
+        .unwrap();
+    let final_item = page
+        .entries
+        .last()
+        .unwrap()
+        .final_assistant_message
+        .as_ref()
+        .unwrap();
+    assert_eq!(final_item.id, answer.id);
+    let error = engine
+        .read_history_text(
+            &session,
+            final_item.text.text_ref.clone(),
+            HistoryTextWindow::Head,
+        )
+        .unwrap_err();
+    assert_eq!(error.code, HistoryReadErrorCode::StorageUnavailable);
+    assert!(engine.subscribe().snapshot.storage.unwrap().error.is_some());
+}
+
+#[test]
+fn b2_terminal_overview_uses_last_completed_assistant_not_last_item() {
+    let (_dir, engine, session, turn_id) = live_engine_fixture();
+    for (reference, completed, text) in [
+        ("first", true, "first reply"),
+        ("last", true, "last reply"),
+        ("unfinished", false, "pending reply"),
+    ] {
+        engine.ingest(
+            &session,
+            &turn_id,
+            ProviderEvent::ItemUpdated {
+                completed,
+                reference: reference.into(),
+                item_kind: ItemKind::AssistantMessage,
+                text: text.into(),
+                work: None,
+            },
+        );
+    }
+    let active = engine
+        .read_session_control(&session)
+        .unwrap()
+        .latest_turn
+        .unwrap();
+    assert!(active.final_assistant_message.is_none());
+    assert!(active.has_unfinished_content);
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::Terminal {
+            outcome: sphyrna_provider::protocol::Outcome::Completed,
+        },
+    );
+    let terminal = engine
+        .read_session_control(&session)
+        .unwrap()
+        .latest_turn
+        .unwrap();
+    let reply = terminal.final_assistant_message.unwrap();
+    assert_eq!(reply.text.preview, "last reply");
+    assert_eq!(terminal.item_count, 4);
+    assert!(terminal.has_unfinished_content);
+    let state = engine.0.state.lock().unwrap();
+    assert_eq!(
+        state.sessions[&session].detail.items.len(),
+        1,
+        "only unfinished content remains resident"
+    );
+}
+
+#[test]
+fn b2_exhausted_sequence_fails_closed_without_panic_or_writes() {
+    let (_dir, engine, session, _) = live_engine_fixture();
+    let mut state = engine.0.state.lock().unwrap();
+    let original = state.sessions[&session].summary.clone();
+    let mut renamed = original.clone();
+    renamed.title = "must not save".into();
+    let before = state.store.as_ref().unwrap().connection.total_changes();
+    state.sequence = u32::MAX;
+    assert!(!engine.transition(
+        &mut state,
+        vec![EntityUpdate::SessionChanged { session: renamed }],
+        None,
+        true
+    ));
+    assert_eq!(
+        state.store.as_ref().unwrap().connection.total_changes(),
+        before
+    );
+    assert_eq!(state.sessions[&session].summary, original);
+    assert!(state.storage.as_ref().unwrap().error.is_some());
+}
+
+#[test]
+fn b2_corrupt_position_counters_fail_before_startup_recovery_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history.sqlite3");
+    let mut store = HistoryStore::open(dir.path()).unwrap();
+    let (session, _, _) = populated(&mut store);
+    let mut latest = turn(&session, 4);
+    latest.status = TurnStatus::Working;
+    latest.settled_at_ms = None;
+    let mut summary = store.summaries().unwrap().remove(0);
+    summary.latest_turn_status = TurnStatus::Working;
+    store
+        .commit(
+            2,
+            &[
+                EntityUpdate::TurnChanged {
+                    session_id: session.clone(),
+                    turn: latest,
+                },
+                EntityUpdate::SessionChanged { session: summary },
+            ],
+            None,
+        )
+        .unwrap();
+    store
+        .connection
+        .execute(
+            "UPDATE paging_positions SET next_item=next_item+1 WHERE session_id=?1",
+            [&session],
+        )
+        .unwrap();
+    drop(store);
+    let before = std::fs::read(&path).unwrap();
+    let engine = Engine::open(
+        dir.path().into(),
+        Arc::new(sphyrna_provider::ProcessProvider::new(PathBuf::from(
+            "/missing-unused",
+        ))),
+        dir.path().into(),
+    );
+    assert!(engine.subscribe().snapshot.storage.unwrap().error.is_some());
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn b2_unfinished_message_flag_excludes_unfinished_tools() {
+    let (_dir, engine, session, turn_id) = live_engine_fixture();
+    let mut events = engine.subscribe().events;
+    let initial = engine
+        .read_session_control(&session)
+        .unwrap()
+        .latest_turn
+        .unwrap();
+    assert!(!initial.has_unfinished_content && !initial.has_unfinished_message_content);
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::ItemUpdated {
+            completed: false,
+            reference: "tool".into(),
+            item_kind: ItemKind::Tool,
+            text: "working".into(),
+            work: None,
+        },
+    );
+    let tool = engine
+        .read_session_control(&session)
+        .unwrap()
+        .latest_turn
+        .unwrap();
+    assert!(tool.has_unfinished_content && !tool.has_unfinished_message_content);
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::ItemUpdated {
+            completed: false,
+            reference: "reasoning".into(),
+            item_kind: ItemKind::Reasoning,
+            text: "thinking".into(),
+            work: None,
+        },
+    );
+    let reasoning = engine
+        .read_session_control(&session)
+        .unwrap()
+        .latest_turn
+        .unwrap();
+    assert!(reasoning.has_unfinished_content && reasoning.has_unfinished_message_content);
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::ItemUpdated {
+            completed: true,
+            reference: "reasoning".into(),
+            item_kind: ItemKind::Reasoning,
+            text: "thought".into(),
+            work: None,
+        },
+    );
+    let done_reasoning = engine
+        .read_session_control(&session)
+        .unwrap()
+        .latest_turn
+        .unwrap();
+    assert!(
+        done_reasoning.has_unfinished_content && !done_reasoning.has_unfinished_message_content
+    );
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::ItemUpdated {
+            completed: false,
+            reference: "assistant".into(),
+            item_kind: ItemKind::AssistantMessage,
+            text: "typing".into(),
+            work: None,
+        },
+    );
+    assert!(
+        engine
+            .read_session_control(&session)
+            .unwrap()
+            .latest_turn
+            .unwrap()
+            .has_unfinished_message_content
+    );
+    let mut flags = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let EngineUpdate::TurnChanged { turn, .. } = event.update {
+            flags.push((
+                turn.has_unfinished_content,
+                turn.has_unfinished_message_content,
+            ));
+        }
+    }
+    assert!(flags.contains(&(true, false)) && flags.contains(&(true, true)));
+    let state = engine.0.state.lock().unwrap();
+    let plan:String=state.store.as_ref().unwrap().connection.query_row("EXPLAIN QUERY PLAN SELECT 1 FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind IN ('\"assistantMessage\"','\"reasoning\"') AND completed=0 LIMIT 1",params![session,turn_id],|row|row.get(3)).unwrap();
+    assert!(plan.contains("paging_items_kind"), "{plan}");
+}
+
+#[test]
+fn b2_replacement_preserves_completed_assistant_work_then_releases_it() {
+    let (_dir, engine, session, turn_id) = live_engine_fixture();
+    let work = WorkItem {
+        title: "Large work".into(),
+        status: WorkStatus::Succeeded,
+        output: "🦀o".repeat(20_000),
+        output_dropped_bytes: 3,
+        changes: vec![FileChange {
+            path: "a.rs".into(),
+            change: "edit".into(),
+            diff: "+large\n".repeat(10_000),
+        }],
+    };
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::ItemUpdated {
+            completed: true,
+            reference: String::new(),
+            item_kind: ItemKind::AssistantMessage,
+            text: "old".into(),
+            work: Some(work.clone()),
+        },
+    );
+    let before = engine
+        .read_turn_items(
+            &session,
+            &turn_id,
+            HistoryItemCollection::All,
+            HistoryWindow::Latest,
+        )
+        .unwrap();
+    let item = before
+        .entries
+        .iter()
+        .find(|item| item.kind == ItemKind::AssistantMessage)
+        .unwrap();
+    let item_id = item.id.clone();
+    let output_ref = item.work.as_ref().unwrap().output.text_ref.clone();
+    assert!(
+        engine.0.state.lock().unwrap().sessions[&session]
+            .items
+            .contains_key(&item_id)
+    );
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::TextCompleted {
+            text: "replacement".into(),
+        },
+    );
+    let after = engine
+        .read_turn_items(
+            &session,
+            &turn_id,
+            HistoryItemCollection::All,
+            HistoryWindow::Latest,
+        )
+        .unwrap();
+    let item = after
+        .entries
+        .iter()
+        .find(|item| item.id == item_id)
+        .unwrap();
+    assert_eq!(item.text.preview, "replacement");
+    assert_eq!(item.work.as_ref().unwrap().output.text_ref, output_ref);
+    assert_eq!(
+        engine
+            .detail(&session)
+            .unwrap()
+            .session
+            .items
+            .into_iter()
+            .find(|item| item.id == item_id)
+            .unwrap()
+            .work,
+        Some(work)
+    );
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::Terminal {
+            outcome: sphyrna_provider::protocol::Outcome::Completed,
+        },
+    );
+    assert!(
+        !engine.0.state.lock().unwrap().sessions[&session]
+            .items
+            .contains_key(&item_id)
+    );
+}
+
+#[test]
+fn b2_provider_references_find_evicted_headers_and_do_not_replay_settled_requests() {
+    let (_dir, engine, session, turn_id) = live_engine_fixture();
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::ItemUpdated {
+            completed: true,
+            reference: "command-ref".into(),
+            item_kind: ItemKind::CommandExecution,
+            text: String::new(),
+            work: Some(WorkItem {
+                title: "Command".into(),
+                status: WorkStatus::Succeeded,
+                output: "x".repeat(70_000),
+                output_dropped_bytes: 0,
+                changes: vec![],
+            }),
+        },
+    );
+    let page = engine
+        .read_turn_items(
+            &session,
+            &turn_id,
+            HistoryItemCollection::All,
+            HistoryWindow::Latest,
+        )
+        .unwrap();
+    let command = page
+        .entries
+        .iter()
+        .find(|item| item.kind == ItemKind::CommandExecution)
+        .unwrap();
+    let command_id = command.id.clone();
+    let output_ref = command.work.as_ref().unwrap().output.text_ref.clone();
+    {
+        let state = engine.0.state.lock().unwrap();
+        assert!(!state.sessions[&session].items.contains_key(&command_id));
+        state
+            .store
+            .as_ref()
+            .unwrap()
+            .connection
+            .execute(
+                "UPDATE paging_text_parts SET content='corrupt' WHERE text_id=?1 AND position=1",
+                [&output_ref.id],
+            )
+            .unwrap();
+    }
+    let approval = || ProviderEvent::Approval {
+        reference: "approval-ref".into(),
+        item_reference: "command-ref".into(),
+        title: "Approve".into(),
+        subject: "command".into(),
+        is_command: true,
+        reason: String::new(),
+        scope: String::new(),
+        details: String::new(),
+        options: vec![],
+    };
+    engine.ingest(&session, &turn_id, approval());
+    let control = engine.read_session_control(&session).unwrap();
+    assert_eq!(control.pending_requests.len(), 1);
+    assert_eq!(
+        control.pending_requests[0].item_id.as_deref(),
+        Some(command_id.as_str())
+    );
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::RequestResolved {
+            reference: "approval-ref".into(),
+        },
+    );
+    assert!(
+        engine
+            .read_session_control(&session)
+            .unwrap()
+            .pending_requests
+            .is_empty()
+    );
+    engine.ingest(&session, &turn_id, approval());
+    let history = engine
+        .read_turn_requests(&session, &turn_id, HistoryWindow::First)
+        .unwrap();
+    assert_eq!(
+        history.entries.len(),
+        1,
+        "settled reference must not create another Request"
+    );
+    assert_eq!(history.entries[0].status, RequestStatus::Expired);
+    assert_eq!(
+        engine
+            .read_history_text(&session, output_ref, HistoryTextWindow::Tail)
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::StorageUnavailable
+    );
+}
+
+#[test]
+fn b2_real_store_cold_start_bounded_reads_and_live_lock_measurement() {
+    use std::{sync::Barrier, time::Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = HistoryStore::open(dir.path()).unwrap();
+    let (session, _, _) = populated(&mut store);
+    let template = store.summaries().unwrap().remove(0);
+    let mut changes = Vec::new();
+    for index in 0..2_000_u32 {
+        let mut value = item(
+            &session,
+            "turn-4",
+            126 + index,
+            ItemKind::Tool,
+            format!("historic {index}"),
+        );
+        value.id = format!("historic-{index}");
+        changes.push(EntityUpdate::ItemChanged {
+            session_id: session.clone(),
+            item: value,
+        });
+    }
+    for index in 0..40_u32 {
+        let id = format!("small-{index}");
+        let mut summary = template.clone();
+        summary.id = id.clone();
+        summary.title = id.clone();
+        let mut current = turn(&id, 0);
+        current.id = format!("{id}-turn");
+        let mut user = item(&id, &current.id, 0, ItemKind::UserMessage, "small".into());
+        user.id = format!("{id}-user");
+        changes.extend([
+            EntityUpdate::SessionChanged { session: summary },
+            EntityUpdate::TurnChanged {
+                session_id: id.clone(),
+                turn: current,
+            },
+            EntityUpdate::ItemChanged {
+                session_id: id,
+                item: user,
+            },
+        ]);
+    }
+    changes.push(EntityUpdate::RequestChanged {
+        session_id: session.clone(),
+        request: ApprovalRequest {
+            id: "measurement-receipt".into(),
+            turn_id: "turn-4".into(),
+            provider_reference: "measurement-receipt-provider".into(),
+            item_id: None,
+            title: "Measurement approval".into(),
+            subject: "Historic receipt".into(),
+            is_command: false,
+            reason: String::new(),
+            scope: String::new(),
+            details: String::new(),
+            options: vec![],
+            status: RequestStatus::Resolved,
+            selected_option: None,
+            response_submitted: true,
+            uncertain: false,
+            question: None,
+        },
+    });
+    // The browse snapshot excludes only the oversized measurement body and is
+    // copied after closing the same genuine store used for this fixture.
+    let browse_export = std::env::var_os("SPHYRNA_PH9_EXPORT_BROWSE_STORE");
+    let sequence = if let Some(destination) = browse_export {
+        store.commit(2, &changes, None).unwrap();
+        changes.clear();
+        drop(store);
+        let destination = PathBuf::from(destination);
+        std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        std::fs::copy(dir.path().join("history.sqlite3"), destination).unwrap();
+        store = HistoryStore::open(dir.path()).unwrap();
+        3
+    } else {
+        2
+    };
+    let mut huge = item(
+        &session,
+        "turn-4",
+        2_126,
+        ItemKind::AssistantMessage,
+        "🙂éx".repeat(2_500_000),
+    );
+    huge.id = "measurement-huge".into();
+    let huge_bytes = huge.text.len();
+    assert!(huge_bytes > 16 * 1024 * 1024);
+    changes.push(EntityUpdate::ItemChanged {
+        session_id: session.clone(),
+        item: huge,
+    });
+    store.commit(sequence, &changes, None).unwrap();
+    drop(changes);
+    drop(store);
+    // Export only after the production store has closed and before any live work starts.
+    if let Some(destination) = std::env::var_os("SPHYRNA_PH9_EXPORT_STORE") {
+        let destination = PathBuf::from(destination);
+        std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        std::fs::copy(dir.path().join("history.sqlite3"), destination).unwrap();
+    }
+    let started = Instant::now();
+    let engine = Engine::open(
+        dir.path().into(),
+        Arc::new(sphyrna_provider::ProcessProvider::new(PathBuf::from(
+            "/missing-unused",
+        ))),
+        dir.path().into(),
+    );
+    let startup_ms = started.elapsed().as_secs_f64() * 1_000.0;
+    {
+        let state = engine.0.state.lock().unwrap();
+        assert_eq!(state.sessions.len(), 41);
+        assert!(
+            state
+                .sessions
+                .values()
+                .all(|session| session.detail.turns.is_empty()
+                    && session.detail.items.is_empty()
+                    && session.detail.requests.is_empty())
+        );
+    }
+    let read_changes_before = engine
+        .0
+        .state
+        .lock()
+        .unwrap()
+        .store
+        .as_ref()
+        .unwrap()
+        .connection
+        .total_changes();
+    let start = Instant::now();
+    super::history_read::take_read_work();
+    let page = engine
+        .read_turn_items(
+            &session,
+            "turn-4",
+            HistoryItemCollection::All,
+            HistoryWindow::Latest,
+        )
+        .unwrap();
+    let cold_ms = start.elapsed().as_secs_f64() * 1_000.0;
+    let cold_work = super::history_read::take_read_work();
+    assert_eq!(cold_work.page_rows, 100);
+    assert_eq!(page.entries.len(), 100);
+    let text_ref = page
+        .entries
+        .iter()
+        .find(|entry| entry.id == "measurement-huge")
+        .unwrap()
+        .text
+        .text_ref
+        .clone();
+    let mut window = HistoryTextWindow::Head;
+    let mut total = 0_usize;
+    let mut chunks = 0_usize;
+    let mut max_text_rows = 0_usize;
+    let mut max_text_bytes = 0_usize;
+    let text_started = Instant::now();
+    loop {
+        super::history_read::take_read_work();
+        let chunk = engine
+            .read_history_text(&session, text_ref.clone(), window)
+            .unwrap();
+        let work = super::history_read::take_read_work();
+        max_text_rows = max_text_rows.max(work.text_rows);
+        max_text_bytes = max_text_bytes.max(work.text_bytes);
+        assert!(work.text_rows <= 3 && work.text_bytes <= 3 * 65_536);
+        assert_eq!(chunk.start_byte.parse::<usize>().unwrap(), total);
+        assert!(chunk.text.len() <= 65_536);
+        for (offset, byte) in chunk.text.bytes().enumerate() {
+            assert_eq!(byte, "🙂éx".as_bytes()[(total + offset) % 7]);
+        }
+        total += chunk.text.len();
+        chunks += 1;
+        if !chunk.has_later {
+            break;
+        }
+        window = HistoryTextWindow::After {
+            cursor: chunk.after_cursor.unwrap(),
+        };
+    }
+    let text_ms = text_started.elapsed().as_secs_f64() * 1_000.0;
+    assert_eq!(total, huge_bytes);
+    {
+        let state = engine.0.state.lock().unwrap();
+        let connection = &state.store.as_ref().unwrap().connection;
+        assert_eq!(connection.total_changes(), read_changes_before);
+        let plan: String = connection.query_row("EXPLAIN QUERY PLAN SELECT position,start_byte FROM paging_text_parts WHERE text_id=?1 AND start_byte<=?2 ORDER BY start_byte DESC LIMIT 1", params![text_ref.id, 65536], |row| row.get(3)).unwrap();
+        assert!(plan.contains("INDEX"), "{plan}");
+    }
+    {
+        let state = engine.0.state.lock().unwrap();
+        assert!(
+            state
+                .sessions
+                .values()
+                .all(|session| session.detail.turns.is_empty()
+                    && session.detail.items.is_empty()
+                    && session.detail.requests.is_empty())
+        );
+    }
+    let encoded = serde_json::to_vec(&page).unwrap().len();
+    assert!(encoded <= 256 * 1024);
+    let start = Instant::now();
+    engine
+        .read_turn_items(
+            &session,
+            "turn-4",
+            HistoryItemCollection::All,
+            HistoryWindow::Latest,
+        )
+        .unwrap();
+    let warm_ms = start.elapsed().as_secs_f64() * 1_000.0;
+    {
+        let mut state = engine.0.state.lock().unwrap();
+        let current = &state.sessions[&session];
+        let mut active = turn(&session, u32::try_from(current.next_turn).unwrap());
+        active.id = "measurement-turn".into();
+        active.status = TurnStatus::Working;
+        active.settled_at_ms = None;
+        let mut user = item(
+            &session,
+            &active.id,
+            u32::try_from(current.next_item).unwrap(),
+            ItemKind::UserMessage,
+            "live".into(),
+        );
+        user.id = "measurement-user".into();
+        let mut summary = current.summary.clone();
+        summary.latest_turn_status = TurnStatus::Working;
+        assert!(engine.transition(
+            &mut state,
+            vec![
+                EntityUpdate::TurnChanged {
+                    session_id: session.clone(),
+                    turn: active
+                },
+                EntityUpdate::ItemChanged {
+                    session_id: session.clone(),
+                    item: user
+                },
+                EntityUpdate::SessionChanged { session: summary }
+            ],
+            None,
+            true
+        ));
+    }
+    engine.ingest(
+        &session,
+        "measurement-turn",
+        ProviderEvent::OutputDelta {
+            reference: "measurement-output".into(),
+            text: "start".into(),
+            trim_start_bytes: 0,
+        },
+    );
+    let before = engine
+        .0
+        .state
+        .lock()
+        .unwrap()
+        .store
+        .as_ref()
+        .unwrap()
+        .connection
+        .total_changes();
+    let barrier = Arc::new(Barrier::new(2));
+    let reader_engine = engine.clone();
+    let reader_session = session.clone();
+    let reader_barrier = barrier.clone();
+    let reader = std::thread::spawn(move || {
+        reader_barrier.wait();
+        for _ in 0..30 {
+            let page = reader_engine
+                .read_turn_items(
+                    &reader_session,
+                    "turn-4",
+                    HistoryItemCollection::All,
+                    HistoryWindow::Latest,
+                )
+                .unwrap();
+            assert_eq!(page.entries.len(), 100);
+        }
+    });
+    barrier.wait();
+    let mut max_lock_ms = 0_f64;
+    let mut max_ingest_ms = 0_f64;
+    for _ in 0..100 {
+        let start = Instant::now();
+        let guard = engine.0.state.lock().unwrap();
+        max_lock_ms = max_lock_ms.max(start.elapsed().as_secs_f64() * 1_000.0);
+        drop(guard);
+        let start = Instant::now();
+        engine.ingest(
+            &session,
+            "measurement-turn",
+            ProviderEvent::OutputDelta {
+                reference: "measurement-output".into(),
+                text: "x".into(),
+                trim_start_bytes: 0,
+            },
+        );
+        max_ingest_ms = max_ingest_ms.max(start.elapsed().as_secs_f64() * 1_000.0);
+    }
+    reader.join().unwrap();
+    let after = engine
+        .0
+        .state
+        .lock()
+        .unwrap()
+        .store
+        .as_ref()
+        .unwrap()
+        .connection
+        .total_changes();
+    assert_eq!(
+        before, after,
+        "read and fragment paths must not write SQLite"
+    );
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    assert_eq!(unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) }, 0);
+    println!(
+        "PH9_ENGINE {}",
+        serde_json::json!({"smallSessions":40,"largeSessionItems":2127,"hugeTextBytes":huge_bytes,"textChunks":chunks,"maxTextRowsDecoded":max_text_rows,"maxTextBytesDecoded":max_text_bytes,"fullTextTraversalMs":text_ms,"coldPageRowsDecoded":cold_work.page_rows,"coldPageHeaderBytesDecoded":cold_work.header_bytes,"encodedPageBytes":encoded,"startupMs":startup_ms,"coldPageMs":cold_ms,"warmPageMs":warm_ms,"maxLockWaitMs":max_lock_ms,"maxIngestMsUnderReads":max_ingest_ms,"maxRssNativeUnits":usage.ru_maxrss,"os":std::env::consts::OS})
+    );
+}
+
+#[test]
+fn b2_summary_counts_questions_separately_and_updates_atomically() {
+    let (_dir, engine, session, turn_id) = live_engine_fixture();
+    let mut events = engine.subscribe().events;
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::Approval {
+            reference: "approval".into(),
+            item_reference: "no-item".into(),
+            title: "Approval".into(),
+            subject: String::new(),
+            is_command: false,
+            reason: String::new(),
+            scope: String::new(),
+            details: String::new(),
+            options: vec![],
+        },
+    );
+    let questions = review_question("template", RequestStatus::Pending, None)
+        .question
+        .unwrap()
+        .questions;
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::Question {
+            reference: "question".into(),
+            title: "Question".into(),
+            questions,
+        },
+    );
+    let summary = engine
+        .subscribe()
+        .snapshot
+        .sessions
+        .into_iter()
+        .find(|summary| summary.id == session)
+        .unwrap();
+    assert_eq!(
+        (summary.pending_requests, summary.pending_questions),
+        (2, 1)
+    );
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::RequestResolved {
+            reference: "approval".into(),
+        },
+    );
+    let summary = engine
+        .subscribe()
+        .snapshot
+        .sessions
+        .into_iter()
+        .find(|summary| summary.id == session)
+        .unwrap();
+    assert_eq!(
+        (summary.pending_requests, summary.pending_questions),
+        (1, 1)
+    );
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::RequestResolved {
+            reference: "question".into(),
+        },
+    );
+    let summary = engine
+        .subscribe()
+        .snapshot
+        .sessions
+        .into_iter()
+        .find(|summary| summary.id == session)
+        .unwrap();
+    assert_eq!(
+        (summary.pending_requests, summary.pending_questions),
+        (0, 0)
+    );
+    let mut published = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let EngineUpdate::SessionChanged { session } = event.update {
+            published.push((session.pending_requests, session.pending_questions));
+        }
+    }
+    assert!(
+        published
+            .windows(4)
+            .any(|window| window == [(1, 0), (2, 1), (1, 1), (0, 0)])
+    );
+    let state = engine.0.state.lock().unwrap();
+    let persisted = state
+        .store
+        .as_ref()
+        .unwrap()
+        .summaries()
+        .unwrap()
+        .into_iter()
+        .find(|summary| summary.id == session)
+        .unwrap();
+    assert_eq!(
+        (persisted.pending_requests, persisted.pending_questions),
+        (0, 0)
+    );
+}
+
+#[test]
+fn b2_legacy_question_count_defaults_and_recovery_preserves_uncertainty() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history.sqlite3");
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+    db.execute_batch(include_str!(
+        "../../../tests/fixtures/paged-history/submitted-v6.sql"
+    ))
+    .unwrap();
+    let original: String = db
+        .query_row("SELECT payload FROM sessions LIMIT 1", [], |row| row.get(0))
+        .unwrap();
+    assert!(
+        serde_json::from_str::<serde_json::Value>(&original)
+            .unwrap()
+            .get("pendingQuestions")
+            .is_none()
+    );
+    drop(db);
+    let mut store = HistoryStore::open(dir.path()).unwrap();
+    let migrated: String = store
+        .connection
+        .query_row("SELECT payload FROM sessions LIMIT 1", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(
+        migrated, original,
+        "migration must preserve the original legacy summary payload"
+    );
+    let plan: String = store
+        .connection
+        .query_row(
+            "EXPLAIN QUERY PLAN SELECT count(*) FROM paging_requests WHERE status='\"pending\"'",
+            [],
+            |row| row.get(3),
+        )
+        .unwrap();
+    assert!(plan.contains("paging_requests_pending"), "{plan}");
+    let mut summaries = store.summaries().unwrap();
+    assert_eq!(
+        summaries[0].pending_questions, 0,
+        "legacy absence uses the serde default"
+    );
+    super::history_recovery::startup(&mut store, &mut summaries, "recovered", 123.0).unwrap();
+    assert_eq!(
+        (
+            summaries[0].pending_requests,
+            summaries[0].pending_questions
+        ),
+        (0, 0)
+    );
+    let payload:String=store.connection.query_row("SELECT payload FROM requests WHERE json_extract(payload,'$.question') IS NOT NULL LIMIT 1",[],|row|row.get(0)).unwrap();
+    let request: ApprovalRequest = serde_json::from_str(&payload).unwrap();
+    assert_eq!(request.status, RequestStatus::Expired);
+    assert!(request.uncertain && request.question.unwrap().answers.is_some());
+}
+
+#[test]
+fn b2_question_count_rolls_back_with_request_and_clears_on_stop() {
+    {
+        let (_dir, engine, session, turn_id) = live_engine_fixture();
+        let before = engine
+            .subscribe()
+            .snapshot
+            .sessions
+            .into_iter()
+            .find(|summary| summary.id == session)
+            .unwrap();
+        engine.0.state.lock().unwrap().store.as_ref().unwrap().connection.execute_batch("CREATE TRIGGER reject_question_summary BEFORE UPDATE ON sessions BEGIN SELECT RAISE(ABORT,'injected summary failure'); END;").unwrap();
+        let questions = review_question("template", RequestStatus::Pending, None)
+            .question
+            .unwrap()
+            .questions;
+        engine.ingest(
+            &session,
+            &turn_id,
+            ProviderEvent::Question {
+                reference: "failed-question".into(),
+                title: "Question".into(),
+                questions,
+            },
+        );
+        let state = engine.0.state.lock().unwrap();
+        assert_eq!(state.sessions[&session].summary, before);
+        let count: u32 = state
+            .store
+            .as_ref()
+            .unwrap()
+            .connection
+            .query_row(
+                "SELECT count(*) FROM paging_requests WHERE provider_reference='failed-question'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+        assert!(state.storage.as_ref().unwrap().error.is_some());
+    }
+    {
+        let (_dir, engine, session, turn_id) = live_engine_fixture();
+        let questions = review_question("template", RequestStatus::Pending, None)
+            .question
+            .unwrap()
+            .questions;
+        engine.ingest(
+            &session,
+            &turn_id,
+            ProviderEvent::Question {
+                reference: "stop-question".into(),
+                title: "Question".into(),
+                questions,
+            },
+        );
+        engine.ingest(
+            &session,
+            &turn_id,
+            ProviderEvent::Approval {
+                reference: "stop-approval".into(),
+                item_reference: "missing".into(),
+                title: "Approval".into(),
+                subject: String::new(),
+                is_command: false,
+                reason: String::new(),
+                scope: String::new(),
+                details: String::new(),
+                options: vec![],
+            },
+        );
+        let receipt = engine.dispatch(Command::Interrupt {
+            command_id: "stop".into(),
+            session_id: session.clone(),
+            turn_id: turn_id.clone(),
+        });
+        assert!(receipt.accepted, "{receipt:?}");
+        let control = engine.read_session_control(&session).unwrap();
+        assert_eq!(
+            (
+                control.summary.pending_requests,
+                control.summary.pending_questions
+            ),
+            (0, 0)
+        );
+        assert!(control.pending_requests.is_empty());
+        let requests = engine
+            .read_turn_requests(&session, &turn_id, HistoryWindow::First)
+            .unwrap();
+        assert!(
+            requests
+                .entries
+                .iter()
+                .all(|request| request.status == RequestStatus::Cancelled)
+        );
+    }
+}
+
+#[test]
+fn b2_pending_count_corruption_is_rejected_before_recovery_writes() {
+    for terminal in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.sqlite3");
+        let mut store = HistoryStore::open(dir.path()).unwrap();
+        let (session, _, _) = populated(&mut store);
+        let mut current = turn(&session, 4);
+        if !terminal {
+            current.status = TurnStatus::Working;
+            current.settled_at_ms = None;
+        }
+        let request = review_question("corrupt-count", RequestStatus::Pending, None);
+        let mut summary = store.summaries().unwrap().remove(0);
+        summary.latest_turn_status = current.status;
+        summary.pending_requests = 1;
+        summary.pending_questions = if terminal { 1 } else { 0 };
+        store
+            .commit(
+                2,
+                &[
+                    EntityUpdate::TurnChanged {
+                        session_id: session.clone(),
+                        turn: current,
+                    },
+                    EntityUpdate::RequestChanged {
+                        session_id: session.clone(),
+                        request,
+                    },
+                    EntityUpdate::SessionChanged { session: summary },
+                ],
+                None,
+            )
+            .unwrap();
+        let mut summaries = store.summaries().unwrap();
+        let original = summaries.clone();
+        let before = std::fs::read(&path).unwrap();
+        assert!(
+            super::history_recovery::startup(&mut store, &mut summaries, "recovered", 123.0)
+                .is_err()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(summaries, original);
+    }
+}
+
+#[test]
+fn b2_assistant_text_fragments_are_bounded_and_complete_with_new_revision() {
+    let (_dir, engine, session, turn_id) = live_engine_fixture();
+    let mut events = engine.subscribe().events;
+    let text = format!("{}🦀{}", "x".repeat(65_535), "y".repeat(4_000));
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::Text { text: text.clone() },
+    );
+    let page = engine
+        .read_turn_items(
+            &session,
+            &turn_id,
+            HistoryItemCollection::All,
+            HistoryWindow::Latest,
+        )
+        .unwrap();
+    let item = page
+        .entries
+        .iter()
+        .find(|item| item.kind == ItemKind::AssistantMessage)
+        .unwrap();
+    assert!(!item.completed);
+    let live_ref = item.text.text_ref.clone();
+    let mut fragment_count = 0;
+    let mut actual = String::new();
+    while let Ok(event) = events.try_recv() {
+        if let EngineUpdate::ContentAppended {
+            fragment, field, ..
+        } = event.update
+        {
+            assert_eq!(field, ContentField::Text);
+            assert!(fragment.len() <= 64 * 1024);
+            fragment_count += 1;
+            actual.push_str(&fragment);
+        }
+    }
+    assert_eq!(fragment_count, 2);
+    assert_eq!(actual, text);
+    let mut chunk = engine
+        .read_history_text(&session, live_ref.clone(), HistoryTextWindow::Head)
+        .unwrap();
+    let mut reconstructed = chunk.text.clone();
+    while chunk.has_later {
+        chunk = engine
+            .read_history_text(
+                &session,
+                live_ref.clone(),
+                HistoryTextWindow::After {
+                    cursor: chunk.after_cursor.unwrap(),
+                },
+            )
+            .unwrap();
+        reconstructed.push_str(&chunk.text);
+    }
+    assert_eq!(reconstructed, text);
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::TextCompleted { text: text.clone() },
+    );
+    assert_eq!(
+        engine
+            .read_history_text(&session, live_ref, HistoryTextWindow::Head)
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::StaleContent
+    );
+    let page = engine
+        .read_turn_items(
+            &session,
+            &turn_id,
+            HistoryItemCollection::All,
+            HistoryWindow::Latest,
+        )
+        .unwrap();
+    let completed = page
+        .entries
+        .iter()
+        .find(|item| item.kind == ItemKind::AssistantMessage)
+        .unwrap();
+    assert!(completed.completed);
+    assert_eq!(completed.text.byte_length, text.len().to_string());
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::Terminal {
+            outcome: sphyrna_provider::protocol::Outcome::Completed,
+        },
+    );
+    assert_eq!(
+        engine
+            .read_session_control(&session)
+            .unwrap()
+            .latest_turn
+            .unwrap()
+            .final_assistant_message
+            .unwrap()
+            .id,
+        completed.id
+    );
+}
+
+#[test]
+fn b2_around_inside_final_scalar_makes_progress_for_live_and_durable_text() {
+    let (_dir, engine, session, turn_id) = live_engine_fixture();
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::Text {
+            text: "🦀".into()
+        },
+    );
+    let page = engine
+        .read_turn_items(
+            &session,
+            &turn_id,
+            HistoryItemCollection::All,
+            HistoryWindow::Latest,
+        )
+        .unwrap();
+    let live = page
+        .entries
+        .iter()
+        .find(|item| item.kind == ItemKind::AssistantMessage)
+        .unwrap()
+        .text
+        .text_ref
+        .clone();
+    let live_chunk = engine
+        .read_history_text(
+            &session,
+            live,
+            HistoryTextWindow::Around {
+                byte_offset: "1".into(),
+            },
+        )
+        .unwrap();
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::TextCompleted {
+            text: "🦀".into()
+        },
+    );
+    let page = engine
+        .read_turn_items(
+            &session,
+            &turn_id,
+            HistoryItemCollection::All,
+            HistoryWindow::Latest,
+        )
+        .unwrap();
+    let saved = page
+        .entries
+        .iter()
+        .find(|item| item.kind == ItemKind::AssistantMessage)
+        .unwrap()
+        .text
+        .text_ref
+        .clone();
+    let saved_chunk = engine
+        .read_history_text(
+            &session,
+            saved,
+            HistoryTextWindow::Around {
+                byte_offset: "1".into(),
+            },
+        )
+        .unwrap();
+    for chunk in [live_chunk, saved_chunk] {
+        assert_eq!(
+            (
+                chunk.start_byte.as_str(),
+                chunk.end_byte.as_str(),
+                chunk.text.as_str()
+            ),
+            ("0", "4", "🦀")
+        );
+        assert!(chunk.before_cursor.is_some() && chunk.after_cursor.is_some());
+    }
+}

@@ -53,6 +53,92 @@ fn item(id: &str, kind: &str, workspace: &std::path::Path, status: &str) -> Valu
         }
     }
 }
+fn large_file_change(workspace: &std::path::Path) -> Value {
+    let unicode = "🙂Türkçe_日本語".repeat(500);
+    let new_line = |i| {
+        if i == 4000 {
+            unicode.clone()
+        } else {
+            format!("new {i}")
+        }
+    };
+    let old: String = (1..=5000).map(|i| format!("-old {i}\n")).collect();
+    let next: String = (1..=5000).map(|i| format!("+{}\n", new_line(i))).collect();
+    let patch = format!(
+        "--- a/large.txt\n+++ b/large.txt\n@@ -1,5000 +1,5000 @@\n{old}{next}@@ -9999,2 +9999,2 @@\n line 9999\n-old 10000\n+new 10000\n"
+    );
+    let body: String = (1..=10000)
+        .map(|i| {
+            if i <= 5000 {
+                format!("{}\n", new_line(i))
+            } else if i == 10000 {
+                "new 10000\n".into()
+            } else {
+                format!("line {i}\n")
+            }
+        })
+        .collect();
+    std::fs::write(workspace.join("large.txt"), body).unwrap();
+    json!({"path":workspace.join("large.txt"),"kind":{"type":"update","move_path":null},"diff":patch})
+}
+
+fn paging_file(workspace: &std::path::Path, revision: u32) -> Value {
+    let lines: String = (0..180)
+        .map(|i| format!("-old {i}\n+revision {revision} row {i} 🙂\n"))
+        .collect();
+    let mut changes = vec![json!({
+        "path":workspace.join("paging.txt"),"kind":{"type":"update","move_path":null},
+        "diff":format!("--- a/paging.txt\n+++ b/paging.txt\n@@ -1,180 +1,180 @@\n{lines}")
+    })];
+    let dir = PathBuf::from(std::env::var_os("SPHYRNA_CODEX_CONTROL_DIR").unwrap());
+    if dir.join("many-files").exists() {
+        for i in 0..280 {
+            changes.push(json!({"path":workspace.join(format!("paging-{i:04}.txt")),"kind":{"type":"update","move_path":null},"diff":format!("--- a/paging-{i:04}.txt\n+++ b/paging-{i:04}.txt\n@@ -1 +1 @@\n-old {i}\n+revision {revision} file {i} 🙂\n")}));
+        }
+    }
+    json!({"id":"paging-change","type":"fileChange","status":"completed","changes":changes})
+}
+
+async fn paging_items(workspace: &std::path::Path, thread: &str, turn: &str) {
+    for i in 0..350 {
+        let id = format!("paging-call-{i:04}");
+        let mut call = item(&id, "commandExecution", workspace, "completed");
+        call["command"] = json!(format!("Inspect history part {i:04}"));
+        call["aggregatedOutput"] = json!(format!("CALL {i:04} retained output 🙂\n").repeat(40));
+        notify(
+            "item/completed",
+            json!({"threadId":thread,"turnId":turn,"item":call}),
+        )
+        .await;
+    }
+}
+
+async fn pressure_stream(
+    workspace: &std::path::Path,
+    file: &str,
+    id: &str,
+    thread: &str,
+    turn: &str,
+) {
+    let body = std::fs::read_to_string(workspace.join(file)).expect("pressure source is UTF-8");
+    let mut start = 0;
+    while start < body.len() {
+        let mut end = (start + 64 * 1024).min(body.len());
+        while !body.is_char_boundary(end) {
+            end -= 1;
+        }
+        notify(
+            "item/commandExecution/outputDelta",
+            json!({
+                "threadId":thread,"turnId":turn,"itemId":id,"delta":&body[start..end]
+            }),
+        )
+        .await;
+        start = end;
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let scenario = std::env::var("SPHYRNA_CODEX_SCENARIO").unwrap_or_else(|_| "ordinary".into());
@@ -97,6 +183,10 @@ async fn main() {
     let mut second_question_sent = false;
     let mut second_answered = false;
     let mut second_resolved = false;
+    let mut paging_burst = false;
+    let mut paging_revision = 0;
+    let mut pressure_source_emitted = false;
+    let mut pressure_more_emitted = false;
     let approval_kind = if scenario.contains("file") {
         "fileChange"
     } else if scenario.contains("permission") {
@@ -161,10 +251,38 @@ async fn main() {
                         notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&workspace,"inProgress")})).await;
                         notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":"Codex peer is working."})).await;
                         notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("work","commandExecution",&workspace,"inProgress")})).await;
+                        if scenario == "paged-history" {
+                            if dir.join("pressure-output").exists() {
+                                std::fs::write(dir.join("active-peer.pid"), std::process::id().to_string()).unwrap();
+                                for (id, label) in [("pressure-a", "Pressure A source pressure-a.txt"), ("pressure-b", "Pressure B source pressure-b.txt")] {
+                                    let mut call = item(id, "commandExecution", &workspace, "inProgress");
+                                    call["command"] = json!(label);
+                                    notify("item/started", json!({"threadId":thread,"turnId":turn,"item":call})).await;
+                                }
+                                pressure_stream(&workspace, "pressure-a.txt", "pressure-a", &thread, &turn).await;
+                                pressure_stream(&workspace, "pressure-b.txt", "pressure-b", &thread, &turn).await;
+                                pressure_source_emitted = true;
+                                journal(&dir,"pressure-source-emitted",json!({"aBytes":8*1024*1024,"bBytes":7*1024*1024}));
+                            }
+                            if dir.join("many-items").exists() { paging_items(&workspace, &thread, &turn).await; }
+                            if dir.join("live-diff").exists() {
+                                notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":paging_file(&workspace, 0)})).await;
+                            }
+                        }
                         if scenario == "continuation-output" {
                             notify("item/started",json!({"threadId":thread,"turnId":turn,"item":{"id":"new-kind","type":"futureActivity","summary":"fixture activity"}})).await;
                             for _ in 0..130 { notify("item/commandExecution/outputDelta",json!({"threadId":thread,"turnId":turn,"itemId":"work","delta":"x".repeat(65536)})).await; }
                             notify("item/commandExecution/outputDelta",json!({"threadId":thread,"turnId":turn,"itemId":"work","delta":"TAIL_MARKER_T8"})).await;
+                        }
+                        if scenario == "large-output" {
+                            let body = std::fs::read_to_string(workspace.join("large-command-source.txt")).unwrap();
+                            let mut start = 0;
+                            while start < body.len() {
+                                let mut end = (start + 65536).min(body.len());
+                                while !body.is_char_boundary(end) { end -= 1; }
+                                notify("item/commandExecution/outputDelta",json!({"threadId":thread,"turnId":turn,"itemId":"work","delta":&body[start..end]})).await;
+                                start = end;
+                            }
                         }
                         if scenario == "history-crash" {
                             let mut complete=item("assistant","agentMessage",&workspace,"completed");complete["text"]=json!("Completed before application loss.");
@@ -297,11 +415,37 @@ async fn main() {
                     }
                     continue;
                 }
-                let requires_approval=!scenario.starts_with("detached-") && !matches!(scenario.as_str(),"ordinary"|"setup"|"running"|"closed-input"|"continuation-detached"|"untested-version"|"continuation-output");
+                if scenario=="paged-history" {
+                    if !paging_burst && dir.join("burst").exists() {
+                        for i in 0..600 {
+                            notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":format!(" stream-{i}🙂")})).await;
+                        }
+                        paging_burst=true;
+                        journal(&dir,"burst-emitted",json!({"fragments":600}));
+                    }
+                    if paging_revision==0 && dir.join("diff-next").exists() {
+                        notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":paging_file(&workspace, 1)})).await;
+                        paging_revision=1;
+                        journal(&dir,"diff-replaced",json!({"revision":1}));
+                    }
+                    if paging_revision==1 && dir.join("diff-last").exists() {
+                        notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":paging_file(&workspace, 2)})).await;
+                        paging_revision=2;
+                        journal(&dir,"diff-replaced",json!({"revision":2}));
+                    }
+                    if pressure_source_emitted && !pressure_more_emitted && dir.join("pressure-more").exists() {
+                        pressure_stream(&workspace, "pressure-more.txt", "pressure-b", &thread, &turn).await;
+                        notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":" pressure-more-delivered"})).await;
+                        pressure_more_emitted = true;
+                        journal(&dir,"pressure-more-emitted",json!({"bytes":3*1024*1024/2}));
+                    }
+                    if pressure_source_emitted { continue; }
+                }
+                let requires_approval=(scenario=="paged-history" && dir.join("paging-approval").exists()) || (!scenario.starts_with("detached-") && !matches!(scenario.as_str(),"ordinary"|"setup"|"running"|"closed-input"|"continuation-detached"|"untested-version"|"continuation-output"|"diff-large"|"diff-unavailable"|"large-content"|"large-output"|"paged-history"));
                 if requires_approval && !approval_sent {
                     if approval_kind=="fileChange" {notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("approval-work","fileChange",&workspace,"inProgress")})).await;}
                     let mut params=json!({"threadId":thread,"turnId":turn,"itemId":if approval_kind=="fileChange"{"approval-work"}else{"work"},"startedAtMs":0,"reason":"Access requires a provider-native decision"});
-                    if approval_kind=="commandExecution" {params["command"]=json!(format!("write {}",workspace.join("approved.txt").display()));params["cwd"]=json!(workspace);params["kind"]=json!("command");params["networkApprovalContext"]=json!({"host":"example.invalid","protocol":"https"});}
+                    if approval_kind=="commandExecution" {params["command"]=json!(if scenario=="paged-history" {std::fs::read_to_string(workspace.join("paging-approval-command.txt")).unwrap()} else {format!("write {}",workspace.join("approved.txt").display())});params["cwd"]=json!(workspace);params["kind"]=json!("command");params["networkApprovalContext"]=json!({"host":"example.invalid","protocol":"https"});}
                     else if approval_kind=="fileChange" {params["grantRoot"]=json!(workspace.join(".codex"));}
                     else {params["cwd"]=json!(workspace);params["permissions"]=json!({"fileSystem":{"write":[workspace.join("approved.txt")]}});}
                     if scenario=="correlation" {
@@ -343,15 +487,20 @@ async fn main() {
                 } else {std::fs::write(workspace.join("ordinary.txt"),"ordinary\n").unwrap();}
                 if !requires_approval {
                     let mut change=item("ordinary-change","fileChange",&workspace,"completed");change["changes"][0]["path"]=json!(workspace.join("ordinary.txt"));change["changes"][0]["diff"]=json!("ordinary\n");
+                    if scenario=="diff-large" {change["changes"]=json!([large_file_change(&workspace)]);}
+                    if scenario=="diff-unavailable" {change["changes"]=json!([{"path":workspace.join("ordinary.txt"),"kind":{"type":"update","move_path":null},"diff":"provider body without a valid patch hunk"}]);}
                     notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":change})).await;
                     let mut recovered=item("recoverable-failure","commandExecution",&workspace,"completed");recovered["exitCode"]=json!(1);recovered["command"]=json!("Initial fixture attempt");recovered["aggregatedOutput"]=json!("The provider recovered from this command failure.");
                     notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":recovered})).await;
                 }
                 if requires_approval && approval_kind=="fileChange" {notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("approval-work","fileChange",&workspace,if allowed{"completed"}else{"declined"})})).await;}
                 let mut completed_work=item("work","commandExecution",&workspace,if allowed{"completed"}else{"declined"});
-                if scenario=="continuation-output" {completed_work["aggregatedOutput"]=Value::Null;}
+                if scenario=="continuation-output" || scenario=="large-output" {completed_work["aggregatedOutput"]=Value::Null;}
+                if scenario=="large-content" {completed_work["aggregatedOutput"]=json!(std::fs::read_to_string(workspace.join("large-command-source.txt")).unwrap());}
                 notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":completed_work})).await;
-                notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&workspace,"completed")})).await;
+                let mut reply=item("assistant","agentMessage",&workspace,"completed");
+                if scenario=="large-content" {reply["text"]=json!(std::fs::read_to_string(workspace.join("large-reply-source.md")).unwrap());}
+                notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":reply})).await;
                 notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
                 active=false;journal(&dir,"terminal",json!("completed"));
                 if scenario=="closed-input" {std::process::exit(0);}

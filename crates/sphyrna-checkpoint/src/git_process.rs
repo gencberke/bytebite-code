@@ -12,7 +12,7 @@ pub(crate) enum Location {
     Database,
 }
 
-fn base_command() -> Command {
+pub(crate) fn base_command() -> Command {
     let mut command = Command::new("git");
     // An inherited GIT_DIR, GIT_INDEX_FILE, object directory, namespace, or
     // config override must never redirect operations to an unrelated repository.
@@ -38,7 +38,7 @@ fn base_command() -> Command {
 }
 
 #[cfg(unix)]
-fn at_directory(command: &mut Command, directory: &std::fs::File) {
+pub(crate) fn at_directory(command: &mut Command, directory: &std::fs::File) {
     use std::os::{fd::AsRawFd, unix::process::CommandExt};
     let fd = directory.as_raw_fd();
     // SAFETY: the pinned directory remains alive while this synchronous child

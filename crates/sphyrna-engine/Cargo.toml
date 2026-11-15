@@ -3,7 +3,11 @@ name = "sphyrna-engine"
 version.workspace = true
 edition.workspace = true
 
+[features]
+diagnostics = []
+
 [dependencies]
+sphyrna-checkpoint = { path = "../sphyrna-checkpoint" }
 sphyrna-contracts = { path = "../sphyrna-contracts" }
 sphyrna-provider = { path = "../sphyrna-provider" }
 tokio.workspace = true

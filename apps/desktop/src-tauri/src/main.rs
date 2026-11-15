@@ -1,6 +1,10 @@
 use sphyrna_codex::{CodexProvider, ExecutableSearch};
+use sphyrna_contracts::WorkspaceChangesSnapshot;
 use sphyrna_contracts::{
-    Command, CommandReceipt, ConnectionEvent, SessionDetail, SettingsSnapshot, Snapshot,
+    Command, CommandReceipt, ConnectionEvent, HistoryFileChange, HistoryItem,
+    HistoryItemCollection, HistoryPage, HistoryQuestionAnswer, HistoryQuestionSelection,
+    HistoryReadError, HistoryReadErrorCode, HistoryRequest, HistoryTextChunk, HistoryTextRef,
+    HistoryTextWindow, HistoryWindow, SessionControl, SettingsSnapshot, Snapshot, TurnOverview,
 };
 use sphyrna_engine::Engine;
 #[cfg(feature = "acceptance")]
@@ -19,6 +23,51 @@ use tokio::sync::Mutex;
 #[derive(Default)]
 struct RendererConnection(Mutex<Option<tauri::async_runtime::JoinHandle<()>>>);
 
+// Read-only process attribution for the native acceptance resource sampler.
+// WKWebView has no public renderer PID getter on this SDK; validate the local
+// private method signature and keep all access out of ordinary builds.
+#[cfg(all(feature = "acceptance", target_os = "macos"))]
+fn record_webcontent_process(webview: &tauri::Webview) {
+    use std::ffi::{c_char, c_void};
+    #[link(name = "objc")]
+    unsafe extern "C" {
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        fn object_getClass(object: *mut c_void) -> *mut c_void;
+        fn class_getInstanceMethod(class: *mut c_void, selector: *mut c_void) -> *mut c_void;
+        fn method_getReturnType(method: *mut c_void, output: *mut c_char, length: usize);
+        fn method_getNumberOfArguments(method: *mut c_void) -> u32;
+        fn objc_msgSend();
+    }
+    let _ = webview.with_webview(|platform| {
+        let object = platform.inner();
+        let mut pid = 0;
+        if !object.is_null() {
+            // Only call a present, no-argument signed-int getter on this exact view.
+            unsafe {
+                let selector = sel_registerName(c"_webProcessIdentifier".as_ptr());
+                let method = class_getInstanceMethod(object_getClass(object), selector);
+                if !method.is_null() {
+                    let mut result = [0_i8; 8];
+                    method_getReturnType(method, result.as_mut_ptr(), result.len());
+                    if result[0] == b'i' as i8 && method_getNumberOfArguments(method) == 2 {
+                        let getter: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32 =
+                            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+                        pid = getter(object, selector);
+                    }
+                }
+            }
+        }
+        if let Some(dir) = std::env::var_os("SPHYRNA_CONTROL_DIR") {
+            let host = std::process::id();
+            let valid = pid > 0 && pid as u32 != host;
+            let _ = std::fs::write(
+                PathBuf::from(dir).join("renderer-process.json"),
+                format!("{{\"host\":{host},\"webContent\":{pid},\"valid\":{valid}}}"),
+            );
+        }
+    });
+}
+
 impl Drop for RendererConnection {
     fn drop(&mut self) {
         if let Some(task) = self.0.get_mut().take() {
@@ -36,14 +85,137 @@ async fn dispatch(engine: State<'_, Engine>, command: Command) -> Result<Command
 }
 
 #[tauri::command]
-async fn read_session(
+async fn read_workspace_changes(
     engine: State<'_, Engine>,
     session_id: String,
-) -> Result<SessionDetail, String> {
+) -> Result<WorkspaceChangesSnapshot, String> {
     let engine = engine.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || engine.detail(&session_id))
+    tauri::async_runtime::spawn_blocking(move || engine.read_workspace_changes(&session_id))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|_| "Workspace Changes reader failed".to_owned())?
+}
+
+async fn history_worker<T: Send + 'static>(
+    session_id: String,
+    read: impl FnOnce() -> Result<T, HistoryReadError> + Send + 'static,
+) -> Result<T, HistoryReadError> {
+    tauri::async_runtime::spawn_blocking(read)
+        .await
+        .map_err(|_| HistoryReadError {
+            code: HistoryReadErrorCode::StorageUnavailable,
+            message: "History read worker failed".into(),
+            session_id,
+            entity_id: None,
+        })?
+}
+
+#[tauri::command]
+async fn read_session_control(
+    engine: State<'_, Engine>,
+    session_id: String,
+) -> Result<SessionControl, HistoryReadError> {
+    let engine = engine.inner().clone();
+    let session = session_id.clone();
+    history_worker(session_id, move || engine.read_session_control(&session)).await
+}
+#[tauri::command]
+async fn read_session_history(
+    engine: State<'_, Engine>,
+    session_id: String,
+    window: HistoryWindow,
+) -> Result<HistoryPage<TurnOverview>, HistoryReadError> {
+    let engine = engine.inner().clone();
+    let session = session_id.clone();
+    history_worker(session_id, move || {
+        engine.read_session_history(&session, window)
+    })
+    .await
+}
+#[tauri::command]
+async fn read_turn_items(
+    engine: State<'_, Engine>,
+    session_id: String,
+    turn_id: String,
+    collection: HistoryItemCollection,
+    window: HistoryWindow,
+) -> Result<HistoryPage<HistoryItem>, HistoryReadError> {
+    let engine = engine.inner().clone();
+    let session = session_id.clone();
+    history_worker(session_id, move || {
+        engine.read_turn_items(&session, &turn_id, collection, window)
+    })
+    .await
+}
+#[tauri::command]
+async fn read_turn_requests(
+    engine: State<'_, Engine>,
+    session_id: String,
+    turn_id: String,
+    window: HistoryWindow,
+) -> Result<HistoryPage<HistoryRequest>, HistoryReadError> {
+    let engine = engine.inner().clone();
+    let session = session_id.clone();
+    history_worker(session_id, move || {
+        engine.read_turn_requests(&session, &turn_id, window)
+    })
+    .await
+}
+#[tauri::command]
+async fn read_request_questions(
+    engine: State<'_, Engine>,
+    session_id: String,
+    request_id: String,
+    window: HistoryWindow,
+) -> Result<HistoryPage<HistoryQuestionAnswer>, HistoryReadError> {
+    let engine = engine.inner().clone();
+    let session = session_id.clone();
+    history_worker(session_id, move || {
+        engine.read_request_questions(&session, &request_id, window)
+    })
+    .await
+}
+#[tauri::command]
+async fn read_question_selections(
+    engine: State<'_, Engine>,
+    session_id: String,
+    request_id: String,
+    question_id: String,
+    window: HistoryWindow,
+) -> Result<HistoryPage<HistoryQuestionSelection>, HistoryReadError> {
+    let engine = engine.inner().clone();
+    let session = session_id.clone();
+    history_worker(session_id, move || {
+        engine.read_question_selections(&session, &request_id, &question_id, window)
+    })
+    .await
+}
+#[tauri::command]
+async fn read_item_changes(
+    engine: State<'_, Engine>,
+    session_id: String,
+    item_id: String,
+    window: HistoryWindow,
+) -> Result<HistoryPage<HistoryFileChange>, HistoryReadError> {
+    let engine = engine.inner().clone();
+    let session = session_id.clone();
+    history_worker(session_id, move || {
+        engine.read_item_changes(&session, &item_id, window)
+    })
+    .await
+}
+#[tauri::command]
+async fn read_history_text(
+    engine: State<'_, Engine>,
+    session_id: String,
+    text_ref: HistoryTextRef,
+    window: HistoryTextWindow,
+) -> Result<HistoryTextChunk, HistoryReadError> {
+    let engine = engine.inner().clone();
+    let session = session_id.clone();
+    history_worker(session_id, move || {
+        engine.read_history_text(&session, text_ref, window)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -68,6 +240,19 @@ async fn connect(
         .map_err(|e| e.to_string())?;
     let task = tauri::async_runtime::spawn(async move {
         loop {
+            // Acceptance delays the real receiver; overflowing the actual engine
+            // broadcast exercises the same Lagged path as a stalled renderer.
+            #[cfg(feature = "acceptance")]
+            if let Some(dir) = std::env::var_os("SPHYRNA_CONTROL_DIR") {
+                let dir = PathBuf::from(dir);
+                let pause = dir.join("pause-renderer-events");
+                if pause.exists() {
+                    let _ = std::fs::write(dir.join("renderer-paused"), "paused\n");
+                    while pause.exists() {
+                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    }
+                }
+            }
             match subscription.events.recv().await {
                 Ok(event) => {
                     if on_event
@@ -77,7 +262,23 @@ async fn connect(
                         break;
                     }
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
+                    #[cfg(feature = "acceptance")]
+                    if let Some(dir) = std::env::var_os("SPHYRNA_CONTROL_DIR") {
+                        use std::io::Write;
+                        if let Ok(mut file) = std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(PathBuf::from(dir).join("renderer-resync.jsonl"))
+                        {
+                            let _ = writeln!(
+                                file,
+                                "{{\"kind\":\"resyncRequired\",\"dropped\":{dropped}}}"
+                            );
+                        }
+                    }
+                    #[cfg(not(feature = "acceptance"))]
+                    let _ = dropped;
                     let _ = on_event.send(ConnectionEvent::ResyncRequired);
                     break;
                 }
@@ -193,13 +394,27 @@ fn main() {
         .manage(RendererConnection::default())
         .invoke_handler(tauri::generate_handler![
             dispatch,
-            read_session,
+            read_workspace_changes,
+            read_session_control,
+            read_session_history,
+            read_turn_items,
+            read_turn_requests,
+            read_request_questions,
+            read_question_selections,
+            read_item_changes,
+            read_history_text,
             read_settings,
             connect,
             quit_app
         ]);
     #[cfg(feature = "acceptance")]
     let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
+    #[cfg(all(feature = "acceptance", target_os = "macos"))]
+    let builder = builder.on_page_load(|view, payload| {
+        if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+            record_webcontent_process(view);
+        }
+    });
     let app = builder
         .build(tauri::generate_context!())
         .expect("build Sphyrna");

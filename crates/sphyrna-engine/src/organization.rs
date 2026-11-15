@@ -203,11 +203,7 @@ impl Engine {
             ));
             return;
         }
-        if session
-            .detail
-            .turns
-            .last()
-            .is_some_and(|turn| turn.status.is_active())
+        if session.summary.latest_turn_status.is_active()
             || state.runtimes.contains_key(&session_id)
             || state.finishing_sessions.contains(&session_id)
         {

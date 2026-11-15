@@ -362,7 +362,21 @@ async fn sqlite_failure_rolls_back_message_receipt_event_and_start_intent() {
     assert!(receipt.error.unwrap().contains("write failed"));
     assert!(h.engine.snapshot().sessions.is_empty());
     assert!(h.engine.snapshot().storage.unwrap().error.is_some());
-    for table in ["sessions", "turns", "items", "requests", "receipts"] {
+    for table in [
+        "sessions",
+        "paging_positions",
+        "paging_turns",
+        "paging_items",
+        "requests",
+        "paging_requests",
+        "paging_files",
+        "paging_questions",
+        "paging_selections",
+        "paging_texts",
+        "paging_text_tombstones",
+        "paging_text_parts",
+        "receipts",
+    ] {
         let count: u32 = db
             .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
             .unwrap();
@@ -414,17 +428,17 @@ async fn sqlite_completed_item_failure_withholds_saved_success_and_recovers_last
     assert!(h.submit("provider-write-fault").accepted);
     h.partial().await;
     let db = rusqlite::Connection::open(h.folder.path().join("store/history.sqlite3")).unwrap();
-    db.execute_batch("CREATE TRIGGER reject_completion BEFORE UPDATE ON items WHEN json_extract(NEW.payload, '$.completed')=1 BEGIN SELECT RAISE(ABORT, 'completed Item transaction failure'); END;").unwrap();
+    db.execute_batch("CREATE TRIGGER reject_completion BEFORE UPDATE ON paging_items WHEN NEW.completed=1 BEGIN SELECT RAISE(ABORT, 'completed Item transaction failure'); END;").unwrap();
     let mut subscription = h.engine.subscribe();
     h.release("continue");
     timeout(Duration::from_secs(5), async {
         loop {
             let event = subscription.events.recv().await.unwrap();
             assert!(
-                !matches!(&event.update, sphyrna_contracts::EntityUpdate::ItemChanged { item, .. } if item.completed),
+                !matches!(&event.update, sphyrna_contracts::EngineUpdate::ItemChanged { item, .. } if item.completed),
                 "unsaved completion was published"
             );
-            if matches!(event.update, sphyrna_contracts::EntityUpdate::StorageChanged { storage } if storage.error.is_some()) {
+            if matches!(event.update, sphyrna_contracts::EngineUpdate::StorageChanged { storage } if storage.error.is_some()) {
                 break;
             }
         }
@@ -433,7 +447,7 @@ async fn sqlite_completed_item_failure_withholds_saved_success_and_recovers_last
     .unwrap();
     let payload: String = db
         .query_row(
-            "SELECT payload FROM items WHERE json_extract(payload,'$.kind')='assistantMessage'",
+            r#"SELECT header FROM paging_items WHERE kind='"assistantMessage"'"#,
             [],
             |r| r.get(0),
         )
@@ -444,7 +458,8 @@ async fn sqlite_completed_item_failure_withholds_saved_success_and_recovers_last
         h.engine.snapshot().sessions[0].turns[0].status,
         TurnStatus::Working
     );
-    assert_eq!(saved["text"], "");
+    assert_eq!(saved["text"]["preview"], "");
+    assert_eq!(saved["text"]["byteLength"], "0");
     h.engine.shutdown().await;
     db.execute_batch("DROP TRIGGER reject_completion").unwrap();
     drop(db);

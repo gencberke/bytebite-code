@@ -55,9 +55,9 @@ export type Session = { queue: MessageQueue, projectId: string | null, pinned: b
 
 export type Project = { id: string, name: string, root: string, pinned: boolean, position: number, };
 
-export type Snapshot = { providerChecks: Array<ProviderCheck>, projects: Array<Project>, runtimeRecoveryError: string | null, storage: StorageState | null, sequence: number, sessions: Array<SessionSummary>, setup: SetupState | null, };
+export type Snapshot = { epoch: string, providerChecks: Array<ProviderCheck>, projects: Array<Project>, runtimeRecoveryError: string | null, storage: StorageState | null, sequence: number, sessions: Array<SessionSummary>, setup: SetupState | null, };
 
-export type EngineEvent = { sequence: number, update: EntityUpdate, };
+export type EngineEvent = { sequence: number, update: EngineUpdate, };
 
 export type ConnectionEvent = { "kind": "update", "event": EngineEvent } | { "kind": "resyncRequired" };
 
@@ -65,10 +65,58 @@ export type Command = { "kind": "recheckProvider", commandId: string, providerIn
 
 export type CommandReceipt = { projectId: string | null, commandId: string, accepted: boolean, sessionId: string | null, turnId: string | null, error: string | null, };
 
-export type SessionSummary = { queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, id: string, title: string, workspace: string, provider: string, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, continuationUnavailableReason: string | null, latestTurnStatus: TurnStatus, latestModelSelection: ModelSelection, pendingRequests: number, };
+export type SessionSummary = { queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, id: string, title: string, workspace: string, provider: string, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, continuationUnavailableReason: string | null, latestTurnStatus: TurnStatus, latestModelSelection: ModelSelection, pendingRequests: number, pendingQuestions: number, };
 
 export type SessionDetail = { sequence: number, session: Session, };
 
 export type EntityUpdate = { "kind": "providerCheckChanged", check: ProviderCheck, } | { "kind": "settingChanged", setting: Setting, } | { "kind": "settingRemoved", key: string, } | { "kind": "projectChanged", project: Project, } | { "kind": "projectRemoved", projectId: string, } | { "kind": "sessionRemoved", sessionId: string, } | { "kind": "sessionChanged", session: SessionSummary, } | { "kind": "turnChanged", sessionId: string, turn: Turn, } | { "kind": "itemChanged", sessionId: string, item: Item, } | { "kind": "requestChanged", sessionId: string, request: ApprovalRequest, } | { "kind": "contentAppended", sessionId: string, itemId: string, field: ContentField, fragment: string, trimStartBytes: number, } | { "kind": "draftChanged", setup: SetupState | null, } | { "kind": "storageChanged", storage: StorageState, } | { "kind": "runtimeRecoveryChanged", error: string | null, };
 
+export type EngineUpdate = { "kind": "providerCheckChanged", check: ProviderCheck, } | { "kind": "settingChanged", setting: Setting, } | { "kind": "settingRemoved", key: string, } | { "kind": "projectChanged", project: Project, } | { "kind": "projectRemoved", projectId: string, } | { "kind": "sessionRemoved", sessionId: string, } | { "kind": "sessionChanged", session: SessionSummary, } | { "kind": "turnChanged", sessionId: string, turn: TurnOverview, } | { "kind": "itemChanged", sessionId: string, item: HistoryItem, } | { "kind": "requestChanged", sessionId: string, request: ApprovalRequest | null, history: HistoryRequest, } | { "kind": "contentAppended", sessionId: string, itemId: string, field: ContentField, previousRevision: string, value: HistoryTextValue, fragment: string, trimStartBytes: number, outputDroppedBytes: number | null, } | { "kind": "sessionControlChanged", sessionId: string, runtimePresent: boolean, } | { "kind": "draftChanged", setup: SetupState | null, } | { "kind": "storageChanged", storage: StorageState, } | { "kind": "runtimeRecoveryChanged", error: string | null, };
+
 export type ContentField = "text" | "output";
+
+export type HistoryWindow = { "kind": "first" } | { "kind": "latest" } | { "kind": "before", cursor: string, } | { "kind": "after", cursor: string, } | { "kind": "around", anchorId: string, };
+
+export type HistoryTextWindow = { "kind": "head" } | { "kind": "tail" } | { "kind": "before", cursor: string, } | { "kind": "after", cursor: string, } | { "kind": "around", byteOffset: string, };
+
+export type HistoryItemCollection = "all" | "notices";
+
+export type HistoryPage<T> = { epoch: string, sequence: number, sessionId: string, parentId: string | null, collectionRevision: string | null, entries: Array<T>, beforeCursor: string | null, afterCursor: string | null, hasOlder: boolean, hasNewer: boolean, };
+
+export type HistoryTextRef = { id: string, revision: string, };
+
+export type HistoryTextValue = { preview: string, complete: boolean, byteLength: string, textRef: HistoryTextRef, };
+
+export type HistoryTextChunk = { epoch: string, sequence: number, sessionId: string, textRef: HistoryTextRef, startByte: string, endByte: string, totalBytes: string, text: string, beforeCursor: string | null, afterCursor: string | null, hasEarlier: boolean, hasLater: boolean, };
+
+export type HistoryWorkItem = { title: HistoryTextValue, status: WorkStatus, output: HistoryTextValue, outputDroppedBytes: number, changeCount: number, };
+
+export type HistoryItem = { id: string, sessionId: string, turnId: string, position: number, kind: ItemKind, completed: boolean, createdAtMs: number, text: HistoryTextValue, work: HistoryWorkItem | null, };
+
+export type TurnOverview = { id: string, sessionId: string, position: number, status: TurnStatus, startedAtMs: number, settledAtMs: number | null, modelProvider: HistoryTextValue, modelId: HistoryTextValue, modelEffort: HistoryTextValue | null, runtimeMode: HistoryTextValue, error: HistoryTextValue | null, userMessage: HistoryItem, finalAssistantMessage: HistoryItem | null, itemCount: number, requestCount: number, noticeCount: number, hasUnfinishedContent: boolean, hasUnfinishedMessageContent: boolean, };
+
+export type SessionControl = { epoch: string, sequence: number, sessionId: string, summary: SessionSummary, latestTurn: TurnOverview | null, runtimePresent: boolean, pendingRequests: Array<ApprovalRequest>, };
+
+export type HistoryRequest = { id: string, turnId: string, itemId: string | null, position: number, status: RequestStatus, isQuestion: boolean, hasSelectedOption: boolean, responseSubmitted: boolean, uncertain: boolean, title: HistoryTextValue, subject: HistoryTextValue, selectedOptionLabel: HistoryTextValue | null, questionCount: number, hasAnswers: boolean, };
+
+export type HistoryFileChange = { id: string, position: number, path: HistoryTextValue, change: HistoryTextValue, diff: HistoryTextValue, };
+
+export type HistoryQuestionAnswer = { id: string, position: number, header: HistoryTextValue | null, prompt: HistoryTextValue, freeText: HistoryTextValue | null, skipped: boolean, selectionCount: number, };
+
+export type HistoryQuestionSelection = { id: string, position: number, label: HistoryTextValue, };
+
+export type HistoryReadErrorCode = "sessionNotFound" | "entityNotFound" | "invalidCursor" | "expiredCursor" | "staleContent" | "readUnavailable" | "storageUnavailable";
+
+export type HistoryReadError = { code: HistoryReadErrorCode, message: string, sessionId: string, entityId: string | null, };
+
+export type WorkspaceChangeLayer = "staged" | "unstaged" | "untracked" | "conflict";
+
+export type WorkspaceChangeKind = "added" | "modified" | "deleted";
+
+export type WorkspacePatchAvailability = "ready" | "binary" | "large" | "conflict" | "unsupported" | "metadata";
+
+export type WorkspaceFileChange = { path: string, layer: WorkspaceChangeLayer, change: WorkspaceChangeKind, additions: number, deletions: number, availability: WorkspacePatchAvailability, patch: string | null, message: string | null, };
+
+export type WorkspaceChangesData = { "kind": "ready", files: Array<WorkspaceFileChange>, truncated: boolean, } | { "kind": "noGit" } | { "kind": "unavailable", message: string, };
+
+export type WorkspaceChangesSnapshot = { epoch: string, sessionId: string, workspace: string, data: WorkspaceChangesData, };

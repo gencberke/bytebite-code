@@ -85,7 +85,7 @@ impl Engine {
                     loop {
                         match events.recv().await {
                             Ok(EngineEvent {
-                                update: EntityUpdate::RuntimeRecoveryChanged { error },
+                                update: EngineUpdate::RuntimeRecoveryChanged { error },
                                 ..
                             }) => {
                                 if let Some(inner) = weak.upgrade() {

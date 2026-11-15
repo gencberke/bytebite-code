@@ -1,0 +1,220 @@
+//! Bounded, read-only projections of saved Session history.
+use super::{ApprovalRequest, ItemKind, RequestStatus, SessionSummary, TurnStatus, WorkStatus};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum HistoryWindow {
+    First,
+    Latest,
+    Before { cursor: String },
+    After { cursor: String },
+    Around { anchor_id: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum HistoryTextWindow {
+    Head,
+    Tail,
+    Before { cursor: String },
+    After { cursor: String },
+    Around { byte_offset: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum HistoryItemCollection {
+    All,
+    Notices,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryPage<T> {
+    pub epoch: String,
+    pub sequence: u32,
+    pub session_id: String,
+    pub parent_id: Option<String>,
+    pub collection_revision: Option<String>,
+    pub entries: Vec<T>,
+    pub before_cursor: Option<String>,
+    pub after_cursor: Option<String>,
+    pub has_older: bool,
+    pub has_newer: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryTextRef {
+    pub id: String,
+    pub revision: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryTextValue {
+    pub preview: String,
+    pub complete: bool,
+    // Decimal bytes, not a JavaScript number.
+    pub byte_length: String,
+    pub text_ref: HistoryTextRef,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryTextChunk {
+    pub epoch: String,
+    pub sequence: u32,
+    pub session_id: String,
+    pub text_ref: HistoryTextRef,
+    pub start_byte: String,
+    pub end_byte: String,
+    pub total_bytes: String,
+    pub text: String,
+    pub before_cursor: Option<String>,
+    pub after_cursor: Option<String>,
+    pub has_earlier: bool,
+    pub has_later: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryWorkItem {
+    pub title: HistoryTextValue,
+    pub status: WorkStatus,
+    pub output: HistoryTextValue,
+    pub output_dropped_bytes: u32,
+    pub change_count: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryItem {
+    pub id: String,
+    pub session_id: String,
+    pub turn_id: String,
+    pub position: u32,
+    pub kind: ItemKind,
+    pub completed: bool,
+    pub created_at_ms: f64,
+    pub text: HistoryTextValue,
+    pub work: Option<HistoryWorkItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnOverview {
+    pub id: String,
+    pub session_id: String,
+    pub position: u32,
+    pub status: TurnStatus,
+    pub started_at_ms: f64,
+    pub settled_at_ms: Option<f64>,
+    pub model_provider: HistoryTextValue,
+    pub model_id: HistoryTextValue,
+    pub model_effort: Option<HistoryTextValue>,
+    pub runtime_mode: HistoryTextValue,
+    pub error: Option<HistoryTextValue>,
+    pub user_message: HistoryItem,
+    pub final_assistant_message: Option<HistoryItem>,
+    pub item_count: u32,
+    pub request_count: u32,
+    pub notice_count: u32,
+    pub has_unfinished_content: bool,
+    pub has_unfinished_message_content: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionControl {
+    pub epoch: String,
+    pub sequence: u32,
+    pub session_id: String,
+    pub summary: SessionSummary,
+    pub latest_turn: Option<TurnOverview>,
+    pub runtime_present: bool,
+    pub pending_requests: Vec<ApprovalRequest>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryRequest {
+    pub id: String,
+    pub turn_id: String,
+    pub item_id: Option<String>,
+    pub position: u32,
+    pub status: RequestStatus,
+    pub is_question: bool,
+    pub has_selected_option: bool,
+    pub response_submitted: bool,
+    pub uncertain: bool,
+    pub title: HistoryTextValue,
+    pub subject: HistoryTextValue,
+    pub selected_option_label: Option<HistoryTextValue>,
+    pub question_count: u32,
+    // True only when the saved question answer array has at least one entry.
+    pub has_answers: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryFileChange {
+    pub id: String,
+    pub position: u32,
+    pub path: HistoryTextValue,
+    pub change: HistoryTextValue,
+    pub diff: HistoryTextValue,
+}
+
+/// A question receipt is read independently from its parent Request.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryQuestionAnswer {
+    pub id: String,
+    pub position: u32,
+    pub header: Option<HistoryTextValue>,
+    pub prompt: HistoryTextValue,
+    pub free_text: Option<HistoryTextValue>,
+    pub skipped: bool,
+    pub selection_count: u32,
+}
+
+/// Selected labels are another collection because a question can select arbitrarily many.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryQuestionSelection {
+    pub id: String,
+    pub position: u32,
+    pub label: HistoryTextValue,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum HistoryReadErrorCode {
+    SessionNotFound,
+    EntityNotFound,
+    InvalidCursor,
+    ExpiredCursor,
+    StaleContent,
+    ReadUnavailable,
+    StorageUnavailable,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryReadError {
+    pub code: HistoryReadErrorCode,
+    pub message: String,
+    pub session_id: String,
+    pub entity_id: Option<String>,
+}

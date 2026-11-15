@@ -2,13 +2,19 @@
 mod capture;
 mod git_process;
 #[cfg(unix)]
+mod git_read;
+#[cfg(unix)]
 mod object_store;
 #[cfg(unix)]
 mod path_spelling;
 #[cfg(unix)]
 mod repository_identity;
+mod working_changes;
+#[cfg(unix)]
+mod working_file;
 mod workspace;
 mod workspace_scan;
+pub use working_changes::read_workspace_changes;
 
 #[cfg(unix)]
 use std::sync::Arc;

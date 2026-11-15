@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use sphyrna_contracts::{Command, EntityUpdate, Setting};
+use sphyrna_contracts::{Command, EngineUpdate, Setting};
 use sphyrna_engine::Engine;
 use sphyrna_provider::{Provider, ProviderControl, StartRequest, protocol::ProviderEvent};
 use std::{path::PathBuf, sync::Arc};
@@ -62,7 +62,7 @@ fn settings_are_fenced_ordered_durable_and_distinguish_null_from_absence() {
     assert_eq!(event.sequence, initial.sequence + 1);
     assert_eq!(
         event.update,
-        EntityUpdate::SettingChanged {
+        EngineUpdate::SettingChanged {
             setting: Setting {
                 key: "z".into(),
                 value: Value::Null
@@ -107,7 +107,7 @@ fn settings_are_fenced_ordered_durable_and_distinguish_null_from_absence() {
     assert!(restored.dispatch(clear("clear-null", "z")).accepted);
     assert!(matches!(
         subscription.events.try_recv().unwrap().update,
-        EntityUpdate::SettingRemoved { key } if key == "z"
+        EngineUpdate::SettingRemoved { key } if key == "z"
     ));
     assert_eq!(
         restored.read_settings().unwrap().settings,
@@ -143,7 +143,7 @@ fn failed_setting_writes_rollback_value_and_receipt_before_publication() {
         assert!(!engine.dispatch(command.clone()).accepted);
         assert!(matches!(
             subscription.events.try_recv().unwrap().update,
-            EntityUpdate::StorageChanged { storage } if storage.error.is_some()
+            EngineUpdate::StorageChanged { storage } if storage.error.is_some()
         ));
         assert!(subscription.events.try_recv().is_err());
         assert_eq!(engine.read_settings().unwrap().settings, original);

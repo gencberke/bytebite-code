@@ -5,7 +5,7 @@ use sphyrna_contracts::{
     CommandReceipt, EntityUpdate, Item, Project, Session, SessionSummary, Setting,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, hash_map::RandomState},
     fs::{File, OpenOptions},
     path::{Path, PathBuf},
     time::Duration,
@@ -18,7 +18,7 @@ pub(super) struct SavedHistory {
 }
 
 // This is the only serialization path for Items, including migration.
-fn saved_item(item: &Item) -> Item {
+pub(super) fn saved_item(item: &Item) -> Item {
     let mut item = item.clone();
     if !item.completed {
         item.text.clear();
@@ -34,9 +34,21 @@ fn saved_item(item: &Item) -> Item {
 }
 
 pub(super) struct HistoryStore {
-    connection: Connection,
+    pub(super) connection: Connection,
     _ownership: Option<File>,
     pub path: PathBuf,
+    pub(super) epoch: String,
+    pub(super) cursor_key: RandomState,
+}
+
+pub(super) enum CommitError {
+    Write(String),
+    Projection(String),
+}
+impl From<String> for CommitError {
+    fn from(error: String) -> Self {
+        Self::Write(error)
+    }
 }
 
 const SCHEMA: &str = "
@@ -87,9 +99,9 @@ impl HistoryStore {
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .map_err(|e| e.to_string())?;
-        if version > 6 {
+        if version > 8 {
             return Err(format!(
-                "History schema {version} is newer than supported schema 6"
+                "History schema {version} is newer than supported schema 8"
             ));
         }
         if version == 0 {
@@ -171,6 +183,8 @@ impl HistoryStore {
                 .map_err(|e| e.to_string())?;
             tx.execute_batch(RUNTIME_INSTANCE_SCHEMA)
                 .map_err(|e| e.to_string())?;
+            super::history_index::migrate(&tx)?;
+            super::history_canonical::migrate(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 2 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
@@ -182,6 +196,8 @@ impl HistoryStore {
                 .map_err(|e| e.to_string())?;
             tx.execute_batch(RUNTIME_INSTANCE_SCHEMA)
                 .map_err(|e| e.to_string())?;
+            super::history_index::migrate(&tx)?;
+            super::history_canonical::migrate(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 3 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
@@ -191,6 +207,8 @@ impl HistoryStore {
                 .map_err(|e| e.to_string())?;
             tx.execute_batch(RUNTIME_INSTANCE_SCHEMA)
                 .map_err(|e| e.to_string())?;
+            super::history_index::migrate(&tx)?;
+            super::history_canonical::migrate(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 4 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
@@ -198,11 +216,24 @@ impl HistoryStore {
                 .map_err(|e| e.to_string())?;
             tx.execute_batch(RUNTIME_INSTANCE_SCHEMA)
                 .map_err(|e| e.to_string())?;
+            super::history_index::migrate(&tx)?;
+            super::history_canonical::migrate(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 5 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
             tx.execute_batch(RUNTIME_INSTANCE_SCHEMA)
                 .map_err(|e| e.to_string())?;
+            super::history_index::migrate(&tx)?;
+            super::history_canonical::migrate(&tx)?;
+            tx.commit().map_err(|e| e.to_string())?;
+        } else if version == 6 {
+            let tx = connection.transaction().map_err(|e| e.to_string())?;
+            super::history_index::migrate(&tx)?;
+            super::history_canonical::migrate(&tx)?;
+            tx.commit().map_err(|e| e.to_string())?;
+        } else if version == 7 {
+            let tx = connection.transaction().map_err(|e| e.to_string())?;
+            super::history_canonical::migrate(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
         }
         connection
@@ -215,9 +246,12 @@ impl HistoryStore {
             connection,
             _ownership: ownership,
             path,
+            epoch: uuid::Uuid::new_v4().to_string(),
+            cursor_key: RandomState::new(),
         })
     }
-    pub fn load(&self) -> Result<(SavedHistory, HashMap<String, CommandReceipt>), String> {
+    #[cfg(any(test, feature = "diagnostics"))]
+    pub fn load_history(&self) -> Result<SavedHistory, String> {
         let sequence = self
             .connection
             .query_row("SELECT sequence FROM metadata WHERE id=1", [], |r| r.get(0))
@@ -228,16 +262,22 @@ impl HistoryStore {
             "SELECT payload FROM sessions ORDER BY json_extract(payload,'$.createdAtMs') DESC, rowid DESC",
             None,
         )? {
-            let turns = read_rows(
+            let turns = read_ids(
                 &self.connection,
-                "SELECT payload FROM turns WHERE session_id=?1 ORDER BY position",
-                Some(&summary.id),
-            )?;
-            let items = read_rows(
+                "SELECT id FROM paging_turns WHERE session_id=?1 ORDER BY position",
+                &summary.id,
+            )?
+            .into_iter()
+            .map(|id| super::history_canonical::turn(&self.connection, &id))
+            .collect::<Result<_, _>>()?;
+            let items = read_ids(
                 &self.connection,
-                "SELECT payload FROM items WHERE session_id=?1 ORDER BY position",
-                Some(&summary.id),
-            )?;
+                "SELECT id FROM paging_items WHERE session_id=?1 ORDER BY position",
+                &summary.id,
+            )?
+            .into_iter()
+            .map(|id| super::history_canonical::item(&self.connection, &id))
+            .collect::<Result<_, _>>()?;
             let requests = read_rows(
                 &self.connection,
                 "SELECT payload FROM requests WHERE session_id=?1 ORDER BY rowid",
@@ -262,29 +302,115 @@ impl HistoryStore {
             });
         }
         validate(&sessions)?;
-        let receipts = read_receipts(&self.connection)?;
-        Ok((SavedHistory { sequence, sessions }, receipts))
+        Ok(SavedHistory { sequence, sessions })
     }
+    pub(super) fn summaries(&self) -> Result<Vec<SessionSummary>, String> {
+        let mut statement=self.connection.prepare("SELECT id,payload FROM sessions ORDER BY json_extract(payload,'$.createdAtMs') DESC,rowid DESC").map_err(|e|e.to_string())?;
+        let mut rows = statement.query([]).map_err(|e| e.to_string())?;
+        let mut summaries = Vec::new();
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            let id: String = row.get(0).map_err(|e| e.to_string())?;
+            let payload: String = row.get(1).map_err(|e| e.to_string())?;
+            let summary: SessionSummary = serde_json::from_str(&payload)
+                .map_err(|e| format!("Invalid saved Session: {e}"))?;
+            if id.is_empty()
+                || summary.id != id
+                || summary.pending_questions > summary.pending_requests
+            {
+                return Err("Invalid saved Session identity".into());
+            }
+            summaries.push(summary);
+        }
+        Ok(summaries)
+    }
+    pub(super) fn positions(&self, session: &str) -> Result<(u64, u64), String> {
+        let (turn, item, latest_turn, latest_item): (i64, i64, Option<i64>, Option<i64>) = self
+            .connection
+            .query_row(
+                "SELECT next_turn,next_item,(SELECT position FROM paging_turns WHERE session_id=?1 ORDER BY position DESC LIMIT 1),(SELECT position FROM paging_items WHERE session_id=?1 ORDER BY position DESC LIMIT 1) FROM paging_positions WHERE session_id=?1",
+                [session],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .map_err(|e| e.to_string())?;
+        let limit = i64::from(u32::MAX) + 1;
+        if !(1..=limit).contains(&turn)
+            || !(1..=limit).contains(&item)
+            || latest_turn.and_then(|position| position.checked_add(1)) != Some(turn)
+            || latest_item.and_then(|position| position.checked_add(1)) != Some(item)
+        {
+            return Err("Invalid saved history position counters".into());
+        }
+        Ok((turn as u64, item as u64))
+    }
+    #[cfg(test)]
+    pub fn load(&self) -> Result<(SavedHistory, HashMap<String, CommandReceipt>), String> {
+        Ok((self.load_history()?, read_receipts(&self.connection)?))
+    }
+    #[cfg(test)]
     pub fn commit(
         &mut self,
         sequence: u32,
         updates: &[EntityUpdate],
         receipt: Option<&CommandReceipt>,
     ) -> Result<(), String> {
-        let tx = self.connection.transaction().map_err(|e| e.to_string())?;
-        for update in updates {
-            write_update(&tx, update)?;
+        self.commit_with(sequence, updates.to_vec(), receipt, |_, _| Ok(()))
+            .map_err(|error| match error {
+                CommitError::Write(error) | CommitError::Projection(error) => error,
+            })
+    }
+    pub(super) fn commit_with<T>(
+        &self,
+        sequence: u32,
+        updates: Vec<EntityUpdate>,
+        receipt: Option<&CommandReceipt>,
+        project: impl FnOnce(&Self, Vec<EntityUpdate>) -> Result<T, String>,
+    ) -> Result<T, CommitError> {
+        // The engine lock serializes access to this connection. Keep the candidate
+        // rows visible to the projection reads until every event is prepared.
+        let tx = self
+            .connection
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
+        for update in &updates {
+            write_current_update(&tx, update)?;
+            super::history_index::index_update(&tx, update)?;
         }
         if let Some(receipt) = receipt {
             tx.execute(
-                "INSERT INTO receipts VALUES (?1,?2)",
-                params![receipt.command_id, json(receipt)?],
+                "INSERT INTO receipts(command_id,payload,session_id) VALUES (?1,?2,?3)",
+                params![receipt.command_id, json(receipt)?, receipt.session_id],
             )
             .map_err(|e| e.to_string())?;
         }
         tx.execute("UPDATE metadata SET sequence=?1 WHERE id=1", [sequence])
             .map_err(|e| e.to_string())?;
-        tx.commit().map_err(|e| e.to_string())
+        let projected = project(self, updates).map_err(CommitError::Projection)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(projected)
+    }
+    pub fn receipt(&self, command_id: &str) -> Result<Option<CommandReceipt>, String> {
+        let payload: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT payload FROM receipts WHERE command_id=?1",
+                [command_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let receipt: Option<CommandReceipt> = payload
+            .map(|value| {
+                serde_json::from_str(&value)
+                    .map_err(|e| format!("Invalid saved command receipt: {e}"))
+            })
+            .transpose()?;
+        if receipt
+            .as_ref()
+            .is_some_and(|value| value.command_id != command_id)
+        {
+            return Err("Invalid saved command receipt identity".into());
+        }
+        Ok(receipt)
     }
     pub fn owned_runtimes(&self) -> Result<Vec<(String, String, String)>, String> {
         let mut statement = self
@@ -360,6 +486,33 @@ impl HistoryStore {
 fn json(value: &impl Serialize) -> Result<String, String> {
     serde_json::to_string(value).map_err(|e| e.to_string())
 }
+pub(super) fn write_current_update(
+    tx: &Transaction<'_>,
+    update: &EntityUpdate,
+) -> Result<(), String> {
+    match update {
+        EntityUpdate::TurnChanged { .. } | EntityUpdate::ItemChanged { .. } => Ok(()),
+        EntityUpdate::SessionRemoved { session_id } => {
+            tx.execute("DELETE FROM requests WHERE session_id=?1", [session_id])
+                .map_err(|e| e.to_string())?;
+            tx.execute("DELETE FROM receipts WHERE session_id=?1", [session_id])
+                .map_err(|e| e.to_string())?;
+            tx.execute("DELETE FROM sessions WHERE id=?1", [session_id])
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        }
+        _ => write_update(tx, update),
+    }
+}
+#[cfg(any(test, feature = "diagnostics"))]
+fn read_ids(connection: &Connection, sql: &str, id: &str) -> Result<Vec<String>, String> {
+    let mut statement = connection.prepare(sql).map_err(|e| e.to_string())?;
+    let rows = statement
+        .query_map([id], |row| row.get(0))
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
 fn write_update(tx: &Transaction<'_>, update: &EntityUpdate) -> Result<(), String> {
     let result = match update {
         EntityUpdate::SettingChanged { setting } => tx.execute("INSERT INTO settings VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![setting.key, json(&setting.value)?]),
@@ -370,7 +523,7 @@ fn write_update(tx: &Transaction<'_>, update: &EntityUpdate) -> Result<(), Strin
             tx.execute("DELETE FROM requests WHERE session_id=?1", [session_id]).map_err(|e| e.to_string())?;
             tx.execute("DELETE FROM items WHERE session_id=?1", [session_id]).map_err(|e| e.to_string())?;
             tx.execute("DELETE FROM turns WHERE session_id=?1", [session_id]).map_err(|e| e.to_string())?;
-            tx.execute("DELETE FROM receipts WHERE json_extract(payload,'$.sessionId')=?1", [session_id]).map_err(|e| e.to_string())?;
+            tx.execute("DELETE FROM receipts WHERE session_id=?1", [session_id]).map_err(|e| e.to_string())?;
             tx.execute("DELETE FROM sessions WHERE id=?1", [session_id])
         },
         EntityUpdate::SessionChanged { session } => tx.execute("INSERT INTO sessions VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![session.id, json(session)?]),
@@ -516,12 +669,70 @@ mod tests {
     const MIXED_V3: &str =
         include_str!("../../../tests/fixtures/projects-and-sessions/mixed-v3.sql");
     fn raw_payloads(db: &Connection, table: &str) -> Vec<String> {
-        db.prepare(&format!("SELECT payload FROM {table} ORDER BY payload"))
-            .unwrap()
-            .query_map([], |row| row.get(0))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect()
+        let legacy: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+                [table],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let mut values: Vec<String> = match (table, legacy) {
+            ("turns", false) => db
+                .prepare("SELECT id FROM paging_turns")
+                .unwrap()
+                .query_map([], |row| row.get::<_, String>(0))
+                .unwrap()
+                .map(|id| {
+                    serde_json::to_string(
+                        &super::super::history_canonical::turn(db, &id.unwrap()).unwrap(),
+                    )
+                    .unwrap()
+                })
+                .collect(),
+            ("items", false) => db
+                .prepare("SELECT id FROM paging_items")
+                .unwrap()
+                .query_map([], |row| row.get::<_, String>(0))
+                .unwrap()
+                .map(|id| {
+                    serde_json::to_string(
+                        &super::super::history_canonical::item(db, &id.unwrap()).unwrap(),
+                    )
+                    .unwrap()
+                })
+                .collect(),
+            ("turns", true) => db
+                .prepare("SELECT payload FROM turns")
+                .unwrap()
+                .query_map([], |row| row.get::<_, String>(0))
+                .unwrap()
+                .map(|raw| {
+                    serde_json::to_string(
+                        &serde_json::from_str::<sphyrna_contracts::Turn>(&raw.unwrap()).unwrap(),
+                    )
+                    .unwrap()
+                })
+                .collect(),
+            ("items", true) => db
+                .prepare("SELECT payload FROM items")
+                .unwrap()
+                .query_map([], |row| row.get::<_, String>(0))
+                .unwrap()
+                .map(|raw| {
+                    serde_json::to_string(&serde_json::from_str::<Item>(&raw.unwrap()).unwrap())
+                        .unwrap()
+                })
+                .collect(),
+            _ => db
+                .prepare(&format!("SELECT payload FROM {table}"))
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect(),
+        };
+        values.sort();
+        values
     }
 
     #[test]
@@ -575,7 +786,7 @@ mod tests {
                     .connection
                     .pragma_query_value(None, "user_version", |r| r.get(0))
                     .unwrap();
-                assert_eq!(version, 6);
+                assert_eq!(version, 8);
             }
         }
     }
@@ -643,7 +854,7 @@ mod tests {
                     .connection
                     .pragma_query_value(None, "user_version", |r| r.get(0))
                     .unwrap();
-                assert_eq!(migrated, 6);
+                assert_eq!(migrated, 8);
             }
         }
     }
@@ -727,7 +938,7 @@ mod tests {
                 .connection
                 .pragma_query_value(None, "user_version", |r| r.get(0))
                 .unwrap();
-            assert_eq!(version, 6);
+            assert_eq!(version, 8);
             for table in ["projection", "events", "effects"] {
                 assert!(
                     store
@@ -737,12 +948,60 @@ mod tests {
                 );
             }
             drop(store);
-            // A v2 store has the same entity tables, but no runtime table or
-            // continuation reason. Preserve its data while adding schema v3.
-            let db = Connection::open(&path).unwrap();
-            db.execute_batch("DROP TABLE settings; DROP TABLE projects; DROP TABLE owned_runtimes; PRAGMA user_version=2; UPDATE sessions SET payload=json_remove(payload,'$.continuationUnavailableReason');").unwrap();
+            // Recreate the supported v2 layout from the genuine v1 projection,
+            // then verify its records survive the entire v2-to-v8 path.
+            let v2_dir = tempfile::tempdir().unwrap();
+            let v2_path = v2_dir.path().join("history.sqlite3");
+            let mut db = Connection::open(&v2_path).unwrap();
+            db.execute_batch(fixture).unwrap();
+            let source = read_legacy(&db).unwrap();
+            let tx = db.transaction().unwrap();
+            tx.execute_batch(SCHEMA).unwrap();
+            for session in &source.sessions {
+                write_update(
+                    &tx,
+                    &EntityUpdate::SessionChanged {
+                        session: session.summary(),
+                    },
+                )
+                .unwrap();
+                for turn in &session.turns {
+                    write_update(
+                        &tx,
+                        &EntityUpdate::TurnChanged {
+                            session_id: session.id.clone(),
+                            turn: turn.clone(),
+                        },
+                    )
+                    .unwrap();
+                }
+                for item in &session.items {
+                    write_update(
+                        &tx,
+                        &EntityUpdate::ItemChanged {
+                            session_id: session.id.clone(),
+                            item: item.clone(),
+                        },
+                    )
+                    .unwrap();
+                }
+                for request in &session.requests {
+                    write_update(
+                        &tx,
+                        &EntityUpdate::RequestChanged {
+                            session_id: session.id.clone(),
+                            request: request.clone(),
+                        },
+                    )
+                    .unwrap();
+                }
+            }
+            tx.execute("UPDATE metadata SET sequence=?1", [source.sequence])
+                .unwrap();
+            tx.execute_batch("DROP TABLE effects; DROP TABLE events; DROP TABLE projection; PRAGMA user_version=2; UPDATE sessions SET payload=json_remove(payload,'$.continuationUnavailableReason');").unwrap();
+            tx.commit().unwrap();
             drop(db);
-            let migrated = HistoryStore::open(dir.path()).unwrap();
+            let migrated = HistoryStore::open(v2_dir.path()).unwrap();
             let (v3, v3_receipts) = migrated.load().unwrap();
             assert_eq!(v3.sessions, before.sessions);
             assert_eq!(v3_receipts, receipts);

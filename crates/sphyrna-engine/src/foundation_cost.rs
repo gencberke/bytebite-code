@@ -52,29 +52,54 @@ fn proportional_cost_with_real_store_and_large_history() {
         dir.path().into(),
     );
     assert!(engine.snapshot().storage.unwrap().error.is_none());
-    engine
-        .0
-        .state
-        .lock()
-        .unwrap()
-        .sessions
-        .get_mut(&session_id)
-        .unwrap()
-        .detail
-        .turns[0]
-        .status = TurnStatus::Working;
+    {
+        let mut state = engine.0.state.lock().unwrap();
+        let store = state.store.as_ref().unwrap();
+        let mut active_turn = super::history_canonical::turn(&store.connection, &turn_id).unwrap();
+        let active_item =
+            super::history_canonical::item(&store.connection, "measured-item").unwrap();
+        active_turn.status = TurnStatus::Working;
+        active_turn.settled_at_ms = None;
+        let mut summary = state.sessions[&session_id].summary.clone();
+        summary.latest_turn_status = TurnStatus::Working;
+        assert!(engine.transition(
+            &mut state,
+            vec![
+                EntityUpdate::TurnChanged {
+                    session_id: session_id.clone(),
+                    turn: active_turn
+                },
+                EntityUpdate::ItemChanged {
+                    session_id: session_id.clone(),
+                    item: active_item
+                },
+                EntityUpdate::SessionChanged { session: summary },
+            ],
+            None,
+            true
+        ));
+    }
     let db = Connection::open(&path).unwrap();
     db.execute_batch("CREATE TABLE audit (entity TEXT, operation TEXT, id TEXT, bytes INTEGER);")
         .unwrap();
     for (table, id, value) in [
         ("sessions", "id", "payload"),
-        ("turns", "id", "payload"),
-        ("items", "id", "payload"),
         ("requests", "id", "payload"),
         ("projects", "id", "payload"),
+        ("settings", "key", "value"),
         ("receipts", "command_id", "payload"),
         ("owned_runtimes", "id", "token"),
         ("metadata", "id", "sequence"),
+        ("paging_turns", "id", "header"),
+        ("paging_items", "id", "header"),
+        ("paging_requests", "id", "header"),
+        ("paging_files", "id", "header"),
+        ("paging_questions", "id", "header"),
+        ("paging_selections", "id", "header"),
+        ("paging_positions", "session_id", "next_item"),
+        ("paging_texts", "id", "preview"),
+        ("paging_text_tombstones", "id", "session_id"),
+        ("paging_text_parts", "text_id", "content"),
     ] {
         for (operation, row) in [("INSERT", "NEW"), ("UPDATE", "NEW"), ("DELETE", "OLD")] {
             db.execute_batch(&format!(
@@ -140,24 +165,35 @@ fn proportional_cost_with_real_store_and_large_history() {
         "fragment processing exceeded 1 second: {elapsed_ms}"
     );
     assert!(
-        max_update < 512,
-        "delta update included accumulated content/history"
+        max_update < 2048,
+        "delta update exceeded its bounded preview and fragment"
     );
     let mut writes: Vec<_> = rows
         .iter()
         .map(|r| (r.0.as_str(), r.1.as_str(), r.2.as_str()))
         .collect();
     writes.sort_unstable();
-    assert_eq!(
-        writes,
-        vec![
-            ("items", "UPDATE", "measured-item"),
-            ("metadata", "UPDATE", "1"),
-            ("sessions", "UPDATE", session_id.as_str()),
-        ],
-        "unexpected completion writes"
-    );
-    assert!(written_bytes < 12000);
+    let text_id: String = db
+        .query_row(
+            "SELECT id FROM paging_texts WHERE owner_id='measured-item' AND field='text'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let mut expected = vec![
+        ("metadata", "UPDATE", "1"),
+        ("paging_items", "UPDATE", "measured-item"),
+        ("paging_positions", "UPDATE", session_id.as_str()),
+        ("paging_text_parts", "INSERT", text_id.as_str()),
+        ("paging_texts", "UPDATE", text_id.as_str()),
+        ("paging_turns", "UPDATE", turn_id.as_str()),
+        ("sessions", "UPDATE", session_id.as_str()),
+    ];
+    expected.sort_unstable();
+    assert_eq!(writes, expected, "unexpected completion writes");
+    // Canonical storage writes one 9.6 KiB text part and affected metadata,
+    // with no duplicate legacy body or unrelated historical rewrite.
+    assert!(written_bytes < 14000);
 
     // Once command output hits its bound, further fragments must still avoid
     // SQLite writes and carry only the fragment, even while dropping a prefix.
@@ -185,7 +221,7 @@ fn proportional_cost_with_real_store_and_large_history() {
             },
         );
         let event = subscription.events.try_recv().unwrap();
-        assert!(serde_json::to_vec(&event).unwrap().len() < 512);
+        assert!(serde_json::to_vec(&event).unwrap().len() < 2048);
     }
     let after: i64 = db
         .query_row("SELECT count(*) FROM audit", [], |r| r.get(0))
@@ -206,14 +242,8 @@ fn proportional_cost_with_real_store_and_large_history() {
         .unwrap();
     assert_eq!(work.output, "é".repeat(32));
     assert_eq!(work.output_dropped_bytes, 300 * 32);
-    let saved: String = db
-        .query_row(
-            "SELECT payload FROM items WHERE id=?1",
-            [&detail.session.items.last().unwrap().id],
-            |r| r.get(0),
-        )
-        .unwrap();
-    let saved: Item = serde_json::from_str(&saved).unwrap();
+    let saved =
+        super::history_canonical::item(&db, &detail.session.items.last().unwrap().id).unwrap();
     assert_eq!(saved.work.as_ref().unwrap().output_dropped_bytes, 0);
     assert!(saved.work.as_ref().unwrap().output.is_empty());
 }

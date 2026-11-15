@@ -56,6 +56,7 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
     );
     assert_eq!(
         serde_json::to_value(Snapshot {
+            epoch: "run-1".into(),
             provider_checks: vec![],
             projects: vec![],
             storage: None,
@@ -65,20 +66,20 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
             setup: None
         })
         .unwrap(),
-        json!({"providerChecks":[],"projects":[],"runtimeRecoveryError":null,"storage":null, "sequence": 4294967295_u32, "sessions": [], "setup":null})
+        json!({"epoch":"run-1","providerChecks":[],"projects":[],"runtimeRecoveryError":null,"storage":null, "sequence": 4294967295_u32, "sessions": [], "setup":null})
     );
 }
 
 #[test]
 fn entity_updates_keep_their_discriminators_and_fragment_boundary() {
-    use sphyrna_contracts::EngineEvent;
+    use sphyrna_contracts::EntityUpdate;
     let model = json!({"provider":"Codex","model":"fixture","effort":"medium"});
     let cases = [
         json!({"kind":"providerCheckChanged","check":{"providerInstance":"codex-a","provider":"Codex","capabilities":{"continuation":true,"interrupt":true,"approvals":true,"steering":false,"questions":false,"rollback":false,"fork":false,"attachments":false},"checkRequired":true,"checking":false,"availability":null,"lastSuccessfulCatalog":{"version":"1.0","models":[{"id":"m","label":"Model","efforts":["medium"],"defaultEffort":"medium","isDefault":true}]},"error":"not signed in"}}),
         json!({"kind":"providerCheckChanged","check":{"providerInstance":"codex-b","provider":"Codex","capabilities":{"continuation":false,"interrupt":false,"approvals":false,"steering":false,"questions":false,"rollback":false,"fork":false,"attachments":false},"checkRequired":true,"checking":true,"availability":null,"lastSuccessfulCatalog":null,"error":null}}),
         json!({"kind":"settingChanged","setting":{"key":"key","value":null}}),
         json!({"kind":"settingRemoved","key":"key"}),
-        json!({"kind":"sessionChanged","session":{"id":"s","title":"title","workspace":"/folder","provider":"Codex","providerInstance":"default","providerConversationReference":null,"continuationUnavailableReason":null,"createdAtMs":1.0,"lastActivityAtMs":2.0,"latestTurnStatus":"working","latestModelSelection":model,"pendingRequests":1,"projectId":null,"pinned":false,"unread":false,"queue":{"entries":[],"paused":false,"pauseReason":null}}}),
+        json!({"kind":"sessionChanged","session":{"id":"s","title":"title","workspace":"/folder","provider":"Codex","providerInstance":"default","providerConversationReference":null,"continuationUnavailableReason":null,"createdAtMs":1.0,"lastActivityAtMs":2.0,"latestTurnStatus":"working","latestModelSelection":model,"pendingRequests":1,"pendingQuestions":0,"projectId":null,"pinned":false,"unread":false,"queue":{"entries":[],"paused":false,"pauseReason":null}}}),
         json!({"kind":"projectChanged","project":{"id":"p","name":"P","root":"/folder","pinned":false,"position":0}}),
         json!({"kind":"projectRemoved","projectId":"p"}),
         json!({"kind":"sessionRemoved","sessionId":"s"}),
@@ -93,8 +94,45 @@ fn entity_updates_keep_their_discriminators_and_fragment_boundary() {
         json!({"kind":"storageChanged","storage":{"path":"/history.sqlite3","error":"write failed"}}),
     ];
     for update in cases {
-        let wire = json!({"sequence":42,"update":update});
-        let event: EngineEvent = serde_json::from_value(wire.clone()).unwrap();
-        assert_eq!(serde_json::to_value(event).unwrap(), wire);
+        if update["kind"] == "sessionChanged" {
+            let mut legacy = update.clone();
+            legacy["session"]
+                .as_object_mut()
+                .unwrap()
+                .remove("pendingQuestions");
+            let parsed: EntityUpdate = serde_json::from_value(legacy).unwrap();
+            assert!(
+                matches!(parsed, EntityUpdate::SessionChanged {session} if session.pending_questions == 0)
+            );
+        }
+        let value: EntityUpdate = serde_json::from_value(update.clone()).unwrap();
+        assert_eq!(serde_json::to_value(value).unwrap(), update);
+    }
+}
+
+#[test]
+fn paged_updates_preserve_wire_tags_and_revision_fields() {
+    use sphyrna_contracts::{EngineEvent, EngineUpdate};
+    let text = json!({"preview":"a","complete":true,"byteLength":"1","textRef":{"id":"text-id","revision":"epoch:rev"}});
+    let item = json!({"id":"i","sessionId":"s","turnId":"t","position":0,"kind":"userMessage","completed":true,"createdAtMs":1.0,"text":text,"work":null});
+    let turn = json!({"id":"t","sessionId":"s","position":0,"status":"working","startedAtMs":1.0,"settledAtMs":null,"modelProvider":text,"modelId":text,"modelEffort":null,"runtimeMode":text,"error":null,"userMessage":item,"finalAssistantMessage":null,"itemCount":1,"requestCount":0,"noticeCount":0,"hasUnfinishedContent":false,"hasUnfinishedMessageContent":false});
+    let receipt = json!({"id":"r","turnId":"t","itemId":null,"position":0,"status":"expired","isQuestion":true,"hasSelectedOption":false,"responseSubmitted":true,"uncertain":true,"title":text,"subject":text,"selectedOptionLabel":null,"questionCount":1,"hasAnswers":true});
+    for wire in [
+        json!({"kind":"turnChanged","sessionId":"s","turn":turn}),
+        json!({"kind":"itemChanged","sessionId":"s","item":item}),
+        json!({"kind":"requestChanged","sessionId":"s","request":null,"history":receipt}),
+        json!({"kind":"contentAppended","sessionId":"s","itemId":"i","field":"output","previousRevision":"epoch:old","value":text,"fragment":"a","trimStartBytes":2,"outputDroppedBytes":9}),
+        json!({"kind":"sessionControlChanged","sessionId":"s","runtimePresent":true}),
+    ] {
+        let update: EngineUpdate = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&update).unwrap(), wire);
+        let event = EngineEvent {
+            sequence: 42,
+            update,
+        };
+        assert_eq!(
+            serde_json::to_value(event).unwrap(),
+            json!({"sequence":42,"update":wire})
+        );
     }
 }

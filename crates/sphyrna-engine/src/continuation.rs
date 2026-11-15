@@ -68,10 +68,17 @@ impl Engine {
             return None;
         }
         let previous = session.detail.turns.last().expect("Session has a Turn");
+        let (Ok(turn_position), Ok(item_position)) = (
+            u32::try_from(session.next_turn),
+            u32::try_from(session.next_item),
+        ) else {
+            receipt.error = Some("History position limit reached".into());
+            return None;
+        };
         let timestamp = now();
         let turn_id = id();
         let turn = Turn {
-            position: session.detail.turns.len() as u32,
+            position: turn_position,
             id: turn_id.clone(),
             session_id: session_id.clone(),
             model_selection: previous.model_selection.clone(),
@@ -82,7 +89,7 @@ impl Engine {
             settled_at_ms: None,
         };
         let item = Item {
-            position: session.detail.items.len() as u32,
+            position: item_position,
             completed: true,
             id: id(),
             session_id: session_id.clone(),

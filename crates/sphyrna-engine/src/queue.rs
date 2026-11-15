@@ -386,6 +386,21 @@ impl Engine {
         }
         let mut summary = session.summary.clone();
         let entry = summary.queue.entries.remove(0);
+        let (Ok(turn_position), Ok(item_position)) = (
+            u32::try_from(session.next_turn),
+            u32::try_from(session.next_item),
+        ) else {
+            let mut summary = session.summary.clone();
+            summary.queue.paused = true;
+            summary.queue.pause_reason = Some("History position limit reached".into());
+            self.transition(
+                &mut state,
+                vec![EntityUpdate::SessionChanged { session: summary }],
+                None,
+                true,
+            );
+            return;
+        };
         let reference = session
             .detail
             .provider_conversation_reference
@@ -394,7 +409,7 @@ impl Engine {
         let timestamp = now();
         let turn_id = id();
         let turn = Turn {
-            position: session.detail.turns.len() as u32,
+            position: turn_position,
             id: turn_id.clone(),
             session_id: session_id.clone(),
             model_selection: entry.model_selection.clone(),
@@ -405,7 +420,7 @@ impl Engine {
             settled_at_ms: None,
         };
         let item = Item {
-            position: session.detail.items.len() as u32,
+            position: item_position,
             completed: true,
             id: id(),
             session_id: session_id.clone(),

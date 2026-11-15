@@ -1,4 +1,10 @@
 mod continuation;
+mod history_canonical;
+mod history_index;
+mod history_live;
+mod history_projection;
+mod history_read;
+mod history_recovery;
 mod history_store;
 mod organization;
 mod provider_checks;
@@ -8,8 +14,10 @@ mod question;
 mod queue;
 mod session_state;
 mod setup;
+mod workspace_changes;
 use history_store::HistoryStore;
 pub use provider_registry::ProviderRegistry;
+use rusqlite::{OptionalExtension, params};
 use session_state::SessionState;
 use sphyrna_contracts::*;
 use sphyrna_provider::{
@@ -35,6 +43,7 @@ pub struct Subscription {
 }
 
 /// Explicit diagnostics for integration tests; never used by the live connection.
+#[cfg(any(test, feature = "diagnostics"))]
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct HistorySnapshot {
     pub sequence: u32,
@@ -57,6 +66,7 @@ impl Drop for Runtime {
 }
 struct State {
     store: Option<HistoryStore>,
+    epoch: String,
     sequence: u32,
     sessions: HashMap<String, SessionState>,
     projects: HashMap<String, Project>,
@@ -78,7 +88,6 @@ struct State {
     setup_model: Option<String>,
     setup_effort: Option<String>,
     storage: Option<StorageState>,
-    receipts: HashMap<String, CommandReceipt>,
     runtimes: HashMap<String, Runtime>,
     finishing_runtimes: Vec<JoinHandle<()>>,
     finishing_sessions: HashSet<String>,
@@ -120,6 +129,7 @@ impl State {
     }
     fn snapshot(&self) -> Snapshot {
         Snapshot {
+            epoch: self.epoch.clone(),
             provider_checks: self.provider_checks.values().cloned().collect(),
             projects: self.ordered_projects(),
             runtime_recovery_error: self.runtime_recovery_error.clone(),
@@ -154,8 +164,6 @@ impl State {
             EntityUpdate::SessionRemoved { session_id } => {
                 self.sessions.remove(session_id);
                 self.order.retain(|id| id != session_id);
-                self.receipts
-                    .retain(|_, receipt| receipt.session_id.as_ref() != Some(session_id));
                 if self.selected_session.as_ref() == Some(session_id) {
                     self.selected_session = None;
                 }
@@ -187,6 +195,9 @@ impl State {
                     self.active_workspaces.remove(&session.detail.workspace);
                 }
                 session.turn(turn.clone());
+                if !turn.status.is_active() {
+                    session.discard_completed();
+                }
             }
             EntityUpdate::ItemChanged { session_id, item } => self
                 .sessions
@@ -210,8 +221,12 @@ impl State {
             } => {
                 let s = self.sessions.get_mut(session_id).unwrap();
                 let item = &mut s.detail.items[s.items[item_id]];
+                let revisions = s.live_revisions.get_mut(item_id).unwrap();
                 match field {
-                    ContentField::Text => item.text.push_str(fragment),
+                    ContentField::Text => {
+                        item.text.push_str(fragment);
+                        revisions.text = id();
+                    }
                     ContentField::Output => {
                         if let Some(work) = &mut item.work {
                             work.output.push_str(fragment);
@@ -219,6 +234,7 @@ impl State {
                             work.output.drain(..trim);
                             work.output_dropped_bytes =
                                 work.output_dropped_bytes.saturating_add(*trim_start_bytes);
+                            revisions.output = id();
                         }
                     }
                 }
@@ -429,8 +445,13 @@ impl Engine {
             runtime_mode: descriptor.runtime_mode,
         });
         let (updates, _) = broadcast::channel(SUBSCRIPTION_CAPACITY);
+        let epoch = store
+            .as_ref()
+            .map(|store| store.epoch.clone())
+            .unwrap_or_else(|_| id());
         let mut state = State {
             store: None,
+            epoch,
             sequence: 0,
             sessions: HashMap::new(),
             projects: HashMap::new(),
@@ -455,7 +476,6 @@ impl Engine {
                 path: p.clone(),
                 error: None,
             }),
-            receipts: HashMap::new(),
             runtimes: HashMap::new(),
             finishing_runtimes: vec![],
             finishing_sessions: HashSet::new(),
@@ -467,18 +487,19 @@ impl Engine {
         };
         let mut owned = vec![];
         let loaded = store.and_then(|mut store| {
-            let (saved,receipts) = store.load()?;
-            state.projects = store.projects()?.into_iter().map(|project| (project.id.clone(),project)).collect();
-            state.settings = store.settings()?.into_iter().map(|setting| (setting.key.clone(),setting)).collect();
-            owned = store.owned_runtimes()?;
-            state.sequence = saved.sequence;
-            state.receipts = receipts;
-            for session in saved.sessions { state.order.push(session.id.clone()); state.sessions.insert(session.id.clone(),SessionState::loaded(session)); }
-            let changes = recovery(&state, "Application lost its live connection. This Turn was interrupted; unfinished content was not saved.");
-            if !changes.is_empty() {
-                state.sequence = state.sequence.checked_add(changes.len() as u32).ok_or("History sequence exhausted")?;
-                store.commit(state.sequence, &changes, None)?;
-                for change in &changes { state.apply(change); }
+            let mut summaries = store.summaries()?;
+            let projects = store.projects()?.into_iter().map(|project| (project.id.clone(),project)).collect();
+            let settings = store.settings()?.into_iter().map(|setting| (setting.key.clone(),setting)).collect();
+            let runtimes = store.owned_runtimes()?;
+            let positions = summaries.iter().map(|summary|store.positions(&summary.id)).collect::<Result<Vec<_>,_>>()?;
+            let sequence = history_recovery::startup(&mut store, &mut summaries, "Application lost its live connection. This Turn was interrupted; unfinished content was not saved.", now())?;
+            state.projects=projects;
+            state.settings=settings;
+            state.sequence=sequence;
+            owned=runtimes;
+            for (summary,(next_turn,next_item)) in summaries.into_iter().zip(positions) {
+                state.order.push(summary.id.clone());
+                state.sessions.insert(summary.id.clone(), SessionState::from_summary(summary, next_turn, next_item));
             }
             if let Some(storage) = &mut state.storage { storage.path = store.path.to_string_lossy().into_owned(); }
             Ok(store)
@@ -548,29 +569,77 @@ impl Engine {
         }
         engine
     }
+    #[cfg(any(test, feature = "diagnostics"))]
+    fn diagnostic_sessions(state: &State) -> Result<Vec<Session>, String> {
+        let mut saved = state
+            .store
+            .as_ref()
+            .ok_or("History is unavailable")?
+            .load_history()?
+            .sessions;
+        for session in &mut saved {
+            if let Some(current) = state.sessions.get(&session.id) {
+                session.queue = current.summary.queue.clone();
+                session.project_id = current.summary.project_id.clone();
+                session.pinned = current.summary.pinned;
+                session.unread = current.summary.unread;
+                session.title = current.summary.title.clone();
+                session.last_activity_at_ms = current.summary.last_activity_at_ms;
+                session.provider_conversation_reference =
+                    current.summary.provider_conversation_reference.clone();
+                for item in &current.detail.items {
+                    if let Some(saved) = session.items.iter_mut().find(|saved| saved.id == item.id)
+                    {
+                        *saved = item.clone();
+                    }
+                }
+                for request in &current.detail.requests {
+                    if let Some(saved) = session
+                        .requests
+                        .iter_mut()
+                        .find(|saved| saved.id == request.id)
+                    {
+                        *saved = request.clone();
+                    }
+                }
+            }
+        }
+        Ok(saved)
+    }
+    #[cfg(any(test, feature = "diagnostics"))]
     pub fn snapshot(&self) -> HistorySnapshot {
         let s = self.0.state.lock().unwrap();
+        let (sessions, storage) = match Self::diagnostic_sessions(&s) {
+            Ok(sessions) => (sessions, s.storage.clone()),
+            Err(error) if s.store.is_some() => (
+                vec![],
+                Some(StorageState {
+                    path: s
+                        .storage
+                        .as_ref()
+                        .map(|s| s.path.clone())
+                        .unwrap_or_else(|| ":memory:".into()),
+                    error: Some(format!("History diagnostic read failed: {error}")),
+                }),
+            ),
+            Err(_) => (vec![], s.storage.clone()),
+        };
         HistorySnapshot {
             sequence: s.sequence,
-            sessions: s
-                .order
-                .iter()
-                .map(|id| s.sessions[id].detail.clone())
-                .collect(),
+            sessions,
             setup: s.setup.clone(),
-            storage: s.storage.clone(),
+            storage,
         }
     }
+    #[cfg(any(test, feature = "diagnostics"))]
     pub fn detail(&self, session_id: &str) -> Result<SessionDetail, String> {
         let s = self.0.state.lock().unwrap();
         Ok(SessionDetail {
             sequence: s.sequence,
-            session: s
-                .sessions
-                .get(session_id)
-                .ok_or("Session not found")?
-                .detail
-                .clone(),
+            session: Self::diagnostic_sessions(&s)?
+                .into_iter()
+                .find(|session| session.id == session_id)
+                .ok_or("Session not found")?,
         })
     }
     pub fn read_settings(&self) -> Result<SettingsSnapshot, String> {
@@ -594,13 +663,19 @@ impl Engine {
         state.storage.as_ref().is_some_and(|s| s.error.is_some())
     }
     fn fail_storage(&self, state: &mut State, error: &str) {
+        self.fail_storage_operation(state, "write", error);
+    }
+    fn fail_storage_read(&self, state: &mut State, error: &str) {
+        self.fail_storage_operation(state, "read", error);
+    }
+    fn fail_storage_operation(&self, state: &mut State, operation: &str, error: &str) {
         let storage = StorageState {
             path: state
                 .storage
                 .as_ref()
                 .map(|s| s.path.clone())
                 .unwrap_or_else(|| ":memory:".into()),
-            error: Some(format!("History write failed: {error}")),
+            error: Some(format!("History {operation} failed: {error}")),
         };
         for permits in state.response_permits.values() {
             for permit in permits.values() {
@@ -638,16 +713,238 @@ impl Engine {
             self.publish(state, EntityUpdate::ProviderCheckChanged { check });
         }
     }
+    fn sequence_exhausted(state: &mut State) {
+        state.storage = Some(StorageState {
+            path: state
+                .storage
+                .as_ref()
+                .map(|storage| storage.path.clone())
+                .unwrap_or_else(|| ":memory:".into()),
+            error: Some("History sequence exhausted".into()),
+        });
+        for permits in state.response_permits.values() {
+            for permit in permits.values() {
+                permit.revoke();
+            }
+        }
+        for runtime in state.runtimes.values() {
+            let _ = runtime.controls.send(ProviderControl::Shutdown);
+        }
+        for admission in state.admissions.values() {
+            admission.cancel.send_replace(true);
+        }
+        for id in state
+            .provider_check_jobs
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+        {
+            state.cancel_provider_check(&id);
+        }
+        if let Some(job) = state.startup_check_waiter.take() {
+            job.abort();
+        }
+    }
     fn publish(&self, state: &mut State, update: EntityUpdate) {
-        state.sequence = state
-            .sequence
-            .checked_add(1)
-            .expect("History sequence exhausted");
+        let prior_header = match &update {
+            EntityUpdate::ContentAppended {
+                session_id,
+                item_id,
+                ..
+            } => state
+                .sessions
+                .get(session_id)
+                .and_then(|session| session.live_headers.get(item_id))
+                .cloned(),
+            _ => None,
+        };
+        let Some(sequence) = state.sequence.checked_add(1) else {
+            Self::sequence_exhausted(state);
+            return;
+        };
+        state.sequence = sequence;
         state.apply(&update);
+        let wire = (|| -> Result<EngineUpdate, String> {
+            Ok(match update {
+                EntityUpdate::ProviderCheckChanged { check } => {
+                    EngineUpdate::ProviderCheckChanged { check }
+                }
+                EntityUpdate::SettingChanged { setting } => {
+                    EngineUpdate::SettingChanged { setting }
+                }
+                EntityUpdate::SettingRemoved { key } => EngineUpdate::SettingRemoved { key },
+                EntityUpdate::ProjectChanged { project } => {
+                    EngineUpdate::ProjectChanged { project }
+                }
+                EntityUpdate::ProjectRemoved { project_id } => {
+                    EngineUpdate::ProjectRemoved { project_id }
+                }
+                EntityUpdate::SessionRemoved { session_id } => {
+                    EngineUpdate::SessionRemoved { session_id }
+                }
+                EntityUpdate::SessionChanged { session } => {
+                    EngineUpdate::SessionChanged { session }
+                }
+                EntityUpdate::TurnChanged { session_id, turn } => {
+                    let store = state.store.as_ref().ok_or("History is unavailable")?;
+                    let projected = store
+                        .read_one_turn(&session_id, &turn.id)
+                        .map_err(|e| e.message)?;
+                    EngineUpdate::TurnChanged {
+                        session_id,
+                        turn: Box::new(projected),
+                    }
+                }
+                EntityUpdate::ItemChanged { session_id, item } => {
+                    let store = state.store.as_ref().ok_or("History is unavailable")?;
+                    let projected = store
+                        .stored_item(
+                            &session_id,
+                            &item.turn_id,
+                            &item.id,
+                            item.kind,
+                            item.completed,
+                        )
+                        .map_err(|e| e.message)?;
+                    let projected = history_live::live_item(state, &session_id, projected)
+                        .map_err(|e| e.message)?;
+                    if !item.completed {
+                        state
+                            .sessions
+                            .get_mut(&session_id)
+                            .ok_or("Session is missing")?
+                            .live_headers
+                            .insert(item.id, projected.clone());
+                    }
+                    EngineUpdate::ItemChanged {
+                        session_id,
+                        item: Box::new(projected),
+                    }
+                }
+                EntityUpdate::RequestChanged {
+                    session_id,
+                    request,
+                } => {
+                    let store = state.store.as_ref().ok_or("History is unavailable")?;
+                    let history = store
+                        .read_one_request(&session_id, &request.turn_id, &request.id)
+                        .map_err(|e| e.message)?;
+                    EngineUpdate::RequestChanged {
+                        session_id,
+                        request: (request.status == RequestStatus::Pending)
+                            .then(|| Box::new(request)),
+                        history: Box::new(history),
+                    }
+                }
+                EntityUpdate::ContentAppended {
+                    session_id,
+                    item_id,
+                    field,
+                    fragment,
+                    trim_start_bytes,
+                } => {
+                    let old = prior_header.ok_or("Live Item header is missing")?;
+                    let previous_revision = match field {
+                        ContentField::Text => old.text.text_ref.revision.clone(),
+                        ContentField::Output => old
+                            .work
+                            .as_ref()
+                            .ok_or("Live work header is missing")?
+                            .output
+                            .text_ref
+                            .revision
+                            .clone(),
+                    };
+                    let header =
+                        history_live::live_item(state, &session_id, old).map_err(|e| e.message)?;
+                    let (value, output_dropped_bytes) = match field {
+                        ContentField::Text => (header.text.clone(), None),
+                        ContentField::Output => {
+                            let work = header.work.as_ref().ok_or("Live work header is missing")?;
+                            (work.output.clone(), Some(work.output_dropped_bytes))
+                        }
+                    };
+                    state
+                        .sessions
+                        .get_mut(&session_id)
+                        .ok_or("Session is missing")?
+                        .live_headers
+                        .insert(item_id.clone(), header);
+                    EngineUpdate::ContentAppended {
+                        session_id,
+                        item_id,
+                        field,
+                        previous_revision,
+                        value,
+                        fragment,
+                        trim_start_bytes,
+                        output_dropped_bytes,
+                    }
+                }
+                EntityUpdate::DraftChanged { setup } => EngineUpdate::DraftChanged { setup },
+                EntityUpdate::StorageChanged { storage } => {
+                    EngineUpdate::StorageChanged { storage }
+                }
+                EntityUpdate::RuntimeRecoveryChanged { error } => {
+                    EngineUpdate::RuntimeRecoveryChanged { error }
+                }
+            })
+        })();
+        match wire {
+            Ok(update) => {
+                let _ = self.0.updates.send(EngineEvent {
+                    sequence: state.sequence,
+                    update,
+                });
+            }
+            Err(error) if !Self::storage_failed(state) => self.fail_storage_read(state, &error),
+            Err(_) => {}
+        }
+    }
+    fn publish_control(&self, state: &mut State, session_id: String, runtime_present: bool) {
+        let Some(sequence) = state.sequence.checked_add(1) else {
+            Self::sequence_exhausted(state);
+            return;
+        };
+        state.sequence = sequence;
         let _ = self.0.updates.send(EngineEvent {
             sequence: state.sequence,
-            update,
+            update: EngineUpdate::SessionControlChanged {
+                session_id,
+                runtime_present,
+            },
         });
+    }
+    fn publish_overview(&self, state: &mut State, session_id: String, turn_id: String) -> bool {
+        let result = state
+            .store
+            .as_ref()
+            .ok_or("History is unavailable".to_string())
+            .and_then(|store| {
+                store
+                    .read_one_turn(&session_id, &turn_id)
+                    .map_err(|error| error.message)
+            });
+        let turn = match result {
+            Ok(turn) => turn,
+            Err(error) => {
+                self.fail_storage_read(state, &error);
+                return false;
+            }
+        };
+        let Some(sequence) = state.sequence.checked_add(1) else {
+            Self::sequence_exhausted(state);
+            return false;
+        };
+        state.sequence = sequence;
+        let _ = self.0.updates.send(EngineEvent {
+            sequence: state.sequence,
+            update: EngineUpdate::TurnChanged {
+                session_id,
+                turn: Box::new(turn),
+            },
+        });
+        true
     }
     /// Prepare changed entities, commit the saved subset, then expose live changes.
     /// A failed commit has no memory rollback to perform and emits no unsaved success.
@@ -658,23 +955,161 @@ impl Engine {
         receipt: Option<&CommandReceipt>,
         durable: bool,
     ) -> bool {
-        if durable || receipt.is_some() {
-            let sequence = state
-                .sequence
-                .checked_add(changes.len() as u32)
-                .expect("History sequence exhausted");
-            let result = state
-                .store
-                .as_mut()
-                .ok_or("History is unavailable".to_string())
-                .and_then(|s| s.commit(sequence, &changes, receipt));
+        let explicit: HashSet<_> = changes
+            .iter()
+            .filter_map(|update| match update {
+                EntityUpdate::TurnChanged { session_id, turn } => {
+                    Some((session_id.clone(), turn.id.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        let mut overviews = Vec::new();
+        let mut seen = HashSet::new();
+        if durable {
+            let result = (|| -> Result<(), String> {
+                let store = state.store.as_ref().ok_or("History is unavailable")?;
+                for update in &changes {
+                    let affected = match update {
+                        EntityUpdate::ItemChanged { session_id, item } => {
+                            let previous: Option<(String,bool)> = store.connection.query_row(
+                                "SELECT kind,completed FROM paging_items WHERE session_id=?1 AND id=?2",
+                                params![session_id,item.id], |row|Ok((row.get(0)?,row.get(1)?)),
+                            ).optional().map_err(|error|error.to_string())?;
+                            let kind = serde_json::to_string(&item.kind)
+                                .map_err(|error| error.to_string())?;
+                            let changed = previous.is_none_or(|(old_kind, completed)| {
+                                old_kind != kind || completed != item.completed
+                            }) || item.kind == ItemKind::UserMessage
+                                || (item.kind == ItemKind::AssistantMessage && item.completed);
+                            changed.then(|| (session_id.clone(), item.turn_id.clone()))
+                        }
+                        EntityUpdate::RequestChanged {
+                            session_id,
+                            request,
+                        } => {
+                            let exists: bool = store
+                                .connection
+                                .query_row(
+                                    "SELECT EXISTS(SELECT 1 FROM paging_requests WHERE id=?1)",
+                                    [&request.id],
+                                    |row| row.get(0),
+                                )
+                                .map_err(|error| error.to_string())?;
+                            (!exists).then(|| (session_id.clone(), request.turn_id.clone()))
+                        }
+                        _ => None,
+                    };
+                    if let Some(key) = affected
+                        && !explicit.contains(&key)
+                        && seen.insert(key.clone())
+                    {
+                        overviews.push(key);
+                    }
+                }
+                Ok(())
+            })();
             if let Err(error) = result {
-                self.fail_storage(state, &error);
+                self.fail_storage_read(state, &error);
                 return false;
             }
         }
+        let event_count = u32::try_from(overviews.len())
+            .map_err(|_| "History sequence exhausted")
+            .and_then(|initial| {
+                changes.iter().try_fold(initial, |count, update| {
+                    let pieces = match update {
+                        EntityUpdate::ContentAppended { fragment, .. } => fragment_count(fragment)?,
+                        _ => 1,
+                    };
+                    count
+                        .checked_add(pieces)
+                        .ok_or("History sequence exhausted")
+                })
+            });
+        let sequence = match event_count.and_then(|count| {
+            state
+                .sequence
+                .checked_add(count)
+                .ok_or("History sequence exhausted")
+        }) {
+            Ok(sequence) => sequence,
+            Err(error) => {
+                self.fail_storage(state, error);
+                return false;
+            }
+        };
+        if durable || receipt.is_some() {
+            let result = match state.store.as_ref() {
+                Some(store) => store.commit_with(sequence, changes, receipt, |store, changes| {
+                    history_projection::prepare(state, store, changes, &overviews)
+                }),
+                None => Err(history_store::CommitError::Write(
+                    "History is unavailable".into(),
+                )),
+            };
+            match result {
+                Ok(events) => {
+                    for event in events {
+                        event.publish(self, state);
+                    }
+                    return true;
+                }
+                Err(history_store::CommitError::Write(error)) => {
+                    self.fail_storage(state, &error);
+                    return false;
+                }
+                Err(history_store::CommitError::Projection(error)) => {
+                    self.fail_storage_read(state, &error);
+                    return false;
+                }
+            }
+        }
         for change in changes {
-            self.publish(state, change);
+            match change {
+                EntityUpdate::ContentAppended {
+                    session_id,
+                    item_id,
+                    field,
+                    fragment,
+                    trim_start_bytes,
+                } if fragment.len() > 64 * 1024 => {
+                    let mut start = 0;
+                    while start < fragment.len() {
+                        let mut end = start.saturating_add(64 * 1024).min(fragment.len());
+                        while !fragment.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        self.publish(
+                            state,
+                            EntityUpdate::ContentAppended {
+                                session_id: session_id.clone(),
+                                item_id: item_id.clone(),
+                                field,
+                                fragment: fragment[start..end].into(),
+                                trim_start_bytes: if end == fragment.len() {
+                                    trim_start_bytes
+                                } else {
+                                    0
+                                },
+                            },
+                        );
+                        if Self::storage_failed(state) {
+                            return false;
+                        }
+                        start = end;
+                    }
+                }
+                change => self.publish(state, change),
+            }
+            if Self::storage_failed(state) {
+                return false;
+            }
+        }
+        for (session, turn) in overviews {
+            if !self.publish_overview(state, session, turn) {
+                return false;
+            }
         }
         true
     }
@@ -756,8 +1191,16 @@ impl Engine {
         prepared: Option<PreparedVersion>,
     ) -> CommandReceipt {
         let mut state = self.0.state.lock().unwrap();
-        if let Some(receipt) = state.receipts.get(command.id()) {
-            return receipt.clone();
+        match state
+            .store
+            .as_ref()
+            .map(|store| store.receipt(command.id()))
+        {
+            Some(Ok(Some(receipt))) => return receipt,
+            Some(Err(error)) if !Self::storage_failed(&state) => {
+                self.fail_storage_read(&mut state, &error);
+            }
+            _ => {}
         }
         let mut receipt = CommandReceipt {
             project_id: None,
@@ -786,6 +1229,40 @@ impl Engine {
         if Self::storage_failed(&state) {
             receipt.error = Some("History is unavailable; no command was accepted".into());
             return receipt;
+        }
+        let needs_latest = match &command {
+            Command::SendMessage { session_id, .. }
+            | Command::QueueMessage { session_id, .. }
+            | Command::ResumeQueue { session_id, .. }
+            | Command::Interrupt { session_id, .. } => Some(session_id.as_str()),
+            _ => None,
+        };
+        if let Some(session_id) = needs_latest
+            && let Some(session) = state.sessions.get(session_id)
+            && session.detail.turns.is_empty()
+        {
+            let result = state
+                .store
+                .as_ref()
+                .ok_or("History is unavailable".to_string())
+                .and_then(|store| {
+                    history_canonical::action_turn(&store.connection, &session.summary)
+                })
+                .and_then(|turn| {
+                    if u64::from(turn.position) + 1 != session.next_turn {
+                        Err("Latest Turn position does not match its durable counter".into())
+                    } else {
+                        Ok(turn)
+                    }
+                });
+            match result {
+                Ok(turn) => state.sessions.get_mut(session_id).unwrap().turn(turn),
+                Err(error) => {
+                    self.fail_storage_read(&mut state, &error);
+                    receipt.error = Some("History is unavailable; no command was accepted".into());
+                    return receipt;
+                }
+            }
         }
         let mut changes = vec![];
         let mut effect = None;
@@ -1121,6 +1598,7 @@ impl Engine {
                                 latest_turn_status: TurnStatus::Working,
                                 latest_model_selection: selection.clone(),
                                 pending_requests: 0,
+                                pending_questions: 0,
                             };
                             let turn = Turn {
                                 id: turn_id.clone(),
@@ -1205,6 +1683,7 @@ impl Engine {
                                 let mut summary = session.summary.clone();
                                 summary.latest_turn_status = TurnStatus::Stopping;
                                 summary.pending_requests = 0;
+                                summary.pending_questions = 0;
                                 summary.queue.paused = true;
                                 summary.queue.pause_reason = Some("Stopped by the user".into());
                                 summary.last_activity_at_ms = now();
@@ -1224,7 +1703,26 @@ impl Engine {
                                 changes.push(EntityUpdate::SessionChanged { session: summary });
                             }
                         } else {
-                            receipt.error = Some("Turn not found".into());
+                            let exists = state.store.as_ref().ok_or("History is unavailable".to_string())
+                                .and_then(|store| store.connection.query_row(
+                                    "SELECT EXISTS(SELECT 1 FROM paging_turns WHERE session_id=?1 AND id=?2)",
+                                    params![session_id,turn_id], |row|row.get::<_,bool>(0),
+                                ).map_err(|error|error.to_string()));
+                            match exists {
+                                Ok(true) => {
+                                    receipt.accepted = true;
+                                    receipt.session_id = Some(session_id);
+                                    receipt.turn_id = Some(turn_id);
+                                }
+                                Ok(false) => receipt.error = Some("Turn not found".into()),
+                                Err(error) => {
+                                    self.fail_storage_read(&mut state, &error);
+                                    receipt.error = Some(
+                                        "History is unavailable; no command was accepted".into(),
+                                    );
+                                    return receipt;
+                                }
+                            }
                         }
                     } else {
                         receipt.error = Some("Session not found".into());
@@ -1410,9 +1908,6 @@ impl Engine {
             receipt.error = Some("History write failed; command was not accepted".into());
             return receipt;
         }
-        state
-            .receipts
-            .insert(receipt.command_id.clone(), receipt.clone());
         if let Some(selected) = next_selection {
             state.selected_session = selected;
         }
@@ -1487,7 +1982,7 @@ impl Engine {
                         .await;
                 });
                 state.runtimes.insert(
-                    session_id,
+                    session_id.clone(),
                     Runtime {
                         controls,
                         task: Some(task),
@@ -1497,6 +1992,7 @@ impl Engine {
                         provider_instance,
                     },
                 );
+                self.publish_control(state, session_id, true);
             }
             Effect::AcknowledgeVersion {
                 provider_instance,
@@ -1597,6 +2093,11 @@ impl Engine {
                             let mut state = inner.state.lock().unwrap();
                             state.finishing_sessions.remove(&session_id);
                             if !state.closing {
+                                Self(inner.clone()).publish_control(
+                                    &mut state,
+                                    session_id.clone(),
+                                    false,
+                                );
                                 Self(inner.clone()).schedule_queue(&mut state, session_id);
                             }
                         }
@@ -1730,6 +2231,22 @@ enum Effect {
         permit: ResponsePermit,
     },
 }
+fn fragment_count(fragment: &str) -> Result<u32, &'static str> {
+    if fragment.is_empty() {
+        return Ok(1);
+    }
+    let mut start = 0;
+    let mut count: u32 = 0;
+    while start < fragment.len() {
+        let mut end = start.saturating_add(64 * 1024).min(fragment.len());
+        while !fragment.is_char_boundary(end) {
+            end -= 1;
+        }
+        count = count.checked_add(1).ok_or("History sequence exhausted")?;
+        start = end;
+    }
+    Ok(count)
+}
 fn revoke(state: &mut State, session_id: &str) {
     if let Some(permits) = state.response_permits.remove(session_id) {
         for permit in permits.values() {
@@ -1760,6 +2277,7 @@ fn close_requests(
         }
     }
 }
+
 fn recovery(state: &State, notice: &str) -> Vec<EntityUpdate> {
     let mut changes = vec![];
     for session in state.sessions.values() {
@@ -1809,6 +2327,7 @@ fn recovery(state: &State, notice: &str) -> Vec<EntityUpdate> {
                 summary.unread = true;
             }
             summary.pending_requests = 0;
+            summary.pending_questions = 0;
             summary.last_activity_at_ms = now();
             changes.push(EntityUpdate::SessionChanged { session: summary });
         }
@@ -1820,6 +2339,8 @@ fn recovery(state: &State, notice: &str) -> Vec<EntityUpdate> {
 mod continuation_tests;
 #[cfg(test)]
 mod foundation_cost;
+#[cfg(test)]
+mod history_paging_tests;
 #[cfg(test)]
 mod organization_tests;
 #[cfg(test)]

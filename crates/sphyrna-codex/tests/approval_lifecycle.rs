@@ -421,7 +421,22 @@ async fn sqlite_answer_failure_preserves_pending_selection_and_never_sends_respo
     let request = &pending.sessions[0].requests[0];
     let db = rusqlite::Connection::open(h.dir.path().join("store/history.sqlite3")).unwrap();
     let rows = || {
-        ["sessions", "turns", "items", "requests", "receipts"].map(|table| {
+        [
+            "sessions",
+            "paging_positions",
+            "paging_turns",
+            "paging_items",
+            "requests",
+            "paging_requests",
+            "paging_files",
+            "paging_questions",
+            "paging_selections",
+            "paging_texts",
+            "paging_text_tombstones",
+            "paging_text_parts",
+            "receipts",
+        ]
+        .map(|table| {
             let mut query = db
                 .prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))
                 .unwrap();

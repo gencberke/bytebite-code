@@ -1,0 +1,319 @@
+//! Lock-fenced bounded reads merged with the current unsaved provider work.
+use super::*;
+use rusqlite::params;
+
+pub(super) fn live_value(
+    stored: &HistoryTextValue,
+    text: &str,
+    epoch: &str,
+    revision: &str,
+) -> HistoryTextValue {
+    let mut end = text.len().min(512);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    HistoryTextValue {
+        preview: text[..end].into(),
+        complete: end == text.len(),
+        byte_length: text.len().to_string(),
+        text_ref: HistoryTextRef {
+            id: stored.text_ref.id.clone(),
+            revision: format!("{epoch}:{revision}"),
+        },
+    }
+}
+
+pub(super) fn live_item(
+    state: &State,
+    session_id: &str,
+    header: HistoryItem,
+) -> Result<HistoryItem, HistoryReadError> {
+    let Some(session) = state.sessions.get(session_id) else {
+        return Ok(header);
+    };
+    let Some(index) = session.items.get(&header.id) else {
+        return Ok(header);
+    };
+    let item = &session.detail.items[*index];
+    if item.completed {
+        return Ok(header);
+    }
+    let versions = session
+        .live_revisions
+        .get(&header.id)
+        .ok_or_else(|| HistoryStore::storage_error(session_id, Some(&header.id)))?;
+    project_live_item(item, versions, header, &state.epoch)
+}
+
+pub(super) fn project_live_item(
+    item: &Item,
+    versions: &session_state::LiveRevisions,
+    mut header: HistoryItem,
+    epoch: &str,
+) -> Result<HistoryItem, HistoryReadError> {
+    let invalid = || HistoryStore::storage_error(&item.session_id, Some(&item.id));
+    header.text = live_value(&header.text, &item.text, epoch, &versions.text);
+    match (&mut header.work, &item.work) {
+        (Some(projected), Some(work)) => {
+            projected.output = live_value(&projected.output, &work.output, epoch, &versions.output);
+            projected.output_dropped_bytes = work.output_dropped_bytes;
+        }
+        (None, None) => {}
+        _ => return Err(invalid()),
+    }
+    Ok(header)
+}
+
+impl Engine {
+    fn history_read<T>(
+        &self,
+        session_id: &str,
+        read: impl FnOnce(&State, &HistoryStore) -> Result<T, HistoryReadError>,
+    ) -> Result<T, HistoryReadError> {
+        let mut state = self.0.state.lock().unwrap();
+        let result = match state.store.as_ref() {
+            Some(store) if !Self::storage_failed(&state) => read(&state, store),
+            _ => Err(HistoryStore::storage_error(session_id, None)),
+        };
+        if let Err(error) = &result
+            && error.code == HistoryReadErrorCode::StorageUnavailable
+            && !Self::storage_failed(&state)
+        {
+            self.fail_storage_read(&mut state, &error.message);
+        }
+        result
+    }
+
+    pub fn read_session_control(
+        &self,
+        session_id: &str,
+    ) -> Result<SessionControl, HistoryReadError> {
+        self.history_read(session_id, |state, store| {
+            let session = state.sessions.get(session_id).ok_or_else(|| {
+                HistoryStore::read_error(
+                    session_id,
+                    None,
+                    HistoryReadErrorCode::SessionNotFound,
+                    "Session not found",
+                )
+            })?;
+            let latest_turn = store.latest_turn(session_id)?;
+            if u64::from(latest_turn.position) + 1 != session.next_turn
+                || latest_turn.status != session.summary.latest_turn_status
+            {
+                return Err(HistoryStore::storage_error(
+                    session_id,
+                    Some(&latest_turn.id),
+                ));
+            }
+            Ok(SessionControl {
+                epoch: state.epoch.clone(),
+                sequence: state.sequence,
+                session_id: session_id.into(),
+                summary: session.summary.clone(),
+                latest_turn: Some(latest_turn),
+                runtime_present: state.runtimes.contains_key(session_id)
+                    || state.finishing_sessions.contains(session_id),
+                pending_requests: session.detail.requests.clone(),
+            })
+        })
+    }
+    pub fn read_session_history(
+        &self,
+        session_id: &str,
+        window: HistoryWindow,
+    ) -> Result<HistoryPage<TurnOverview>, HistoryReadError> {
+        self.history_read(session_id, |state, store| {
+            store.read_turns(session_id, state.sequence, window)
+        })
+    }
+    pub fn read_turn_items(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        collection: HistoryItemCollection,
+        window: HistoryWindow,
+    ) -> Result<HistoryPage<HistoryItem>, HistoryReadError> {
+        self.history_read(session_id, |state, store| {
+            store.read_items_with(
+                session_id,
+                turn_id,
+                state.sequence,
+                collection,
+                window,
+                |item| live_item(state, session_id, item),
+            )
+        })
+    }
+    pub fn read_turn_requests(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        window: HistoryWindow,
+    ) -> Result<HistoryPage<HistoryRequest>, HistoryReadError> {
+        self.history_read(session_id, |state, store| {
+            store.read_requests(session_id, turn_id, state.sequence, window)
+        })
+    }
+    pub fn read_request_questions(
+        &self,
+        session_id: &str,
+        request_id: &str,
+        window: HistoryWindow,
+    ) -> Result<HistoryPage<HistoryQuestionAnswer>, HistoryReadError> {
+        self.history_read(session_id, |state, store| {
+            store.read_questions(session_id, request_id, state.sequence, window)
+        })
+    }
+    pub fn read_question_selections(
+        &self,
+        session_id: &str,
+        request_id: &str,
+        question_id: &str,
+        window: HistoryWindow,
+    ) -> Result<HistoryPage<HistoryQuestionSelection>, HistoryReadError> {
+        self.history_read(session_id, |state, store| {
+            store.require_parent(session_id,"paging_requests",request_id)?;
+            let belongs: bool = store.connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM paging_questions WHERE session_id=?1 AND request_id=?2 AND id=?3)",
+                params![session_id,request_id,question_id], |row| row.get(0),
+            ).map_err(|error| HistoryStore::sql_read_error(error, HistoryStore::storage_error(session_id,Some(question_id))))?;
+            if !belongs { return Err(HistoryStore::read_error(session_id,Some(question_id),HistoryReadErrorCode::EntityNotFound,"History question not found")); }
+            store.read_selections(session_id, question_id, state.sequence, window)
+        })
+    }
+    pub fn read_item_changes(
+        &self,
+        session_id: &str,
+        item_id: &str,
+        window: HistoryWindow,
+    ) -> Result<HistoryPage<HistoryFileChange>, HistoryReadError> {
+        self.history_read(session_id, |state, store| {
+            store.read_files_with(session_id, item_id, state.sequence, window, |mut file| {
+                if let Some(session) = state.sessions.get(session_id)
+                    && let Some(index) = session.items.get(item_id)
+                    && !session.detail.items[*index].completed
+                {
+                    let work = session.detail.items[*index]
+                        .work
+                        .as_ref()
+                        .ok_or_else(|| HistoryStore::storage_error(session_id, Some(item_id)))?;
+                    let version = session
+                        .live_revisions
+                        .get(item_id)
+                        .ok_or_else(|| HistoryStore::storage_error(session_id, Some(item_id)))?;
+                    let change = work
+                        .changes
+                        .get(file.position as usize)
+                        .ok_or_else(|| HistoryStore::storage_error(session_id, Some(&file.id)))?;
+                    file.diff = live_value(
+                        &file.diff,
+                        &change.diff,
+                        &state.epoch,
+                        &format!("{}:{}", version.files, file.id),
+                    );
+                }
+                Ok(file)
+            })
+        })
+    }
+    pub fn read_history_text(
+        &self,
+        session_id: &str,
+        text_ref: HistoryTextRef,
+        window: HistoryTextWindow,
+    ) -> Result<HistoryTextChunk, HistoryReadError> {
+        self.history_read(session_id, |state, store| {
+            let owner = store.text_owner(session_id, &text_ref.id)?;
+            if let (Some(session), Some((owner, field))) = (state.sessions.get(session_id), owner) {
+                let target = if field == "text" || field == "output" {
+                    session.items.get(&owner).map(|index| (owner, *index, None))
+                } else if field == "diff" {
+                    store
+                        .file_owner(session_id, &owner)?
+                        .and_then(|(item, position)| {
+                            session
+                                .items
+                                .get(&item)
+                                .map(|index| (item, *index, Some((owner, position))))
+                        })
+                } else {
+                    None
+                };
+                if let Some((item_id, index, file)) = target
+                    && !session.detail.items[index].completed
+                {
+                    let item = &session.detail.items[index];
+                    let canonical_id = match (field.as_str(), &file) {
+                        ("text", None) => {
+                            store
+                                .stored_item(session_id, &item.turn_id, &item.id, item.kind, false)?
+                                .text
+                                .text_ref
+                                .id
+                        }
+                        ("output", None) => {
+                            store
+                                .stored_item(session_id, &item.turn_id, &item.id, item.kind, false)?
+                                .work
+                                .ok_or_else(|| {
+                                    HistoryStore::storage_error(session_id, Some(&item_id))
+                                })?
+                                .output
+                                .text_ref
+                                .id
+                        }
+                        ("diff", Some((file, position))) => {
+                            let projected = store.read_one_file(session_id, &item_id, file)?;
+                            if projected.position != *position {
+                                return Err(HistoryStore::storage_error(session_id, Some(file)));
+                            }
+                            projected.diff.text_ref.id
+                        }
+                        _ => return Err(HistoryStore::storage_error(session_id, Some(&item_id))),
+                    };
+                    if canonical_id != text_ref.id {
+                        return Err(HistoryStore::storage_error(session_id, Some(&item_id)));
+                    }
+                    let versions = session
+                        .live_revisions
+                        .get(&item_id)
+                        .ok_or_else(|| HistoryStore::storage_error(session_id, Some(&item_id)))?;
+                    let (value, revision) = match (field.as_str(), file) {
+                        ("text", None) => (item.text.as_str(), versions.text.clone()),
+                        ("output", None) => (
+                            item.work
+                                .as_ref()
+                                .ok_or_else(|| {
+                                    HistoryStore::storage_error(session_id, Some(&item_id))
+                                })?
+                                .output
+                                .as_str(),
+                            versions.output.clone(),
+                        ),
+                        ("diff", Some((file, position))) => {
+                            let change = item
+                                .work
+                                .as_ref()
+                                .and_then(|work| work.changes.get(position as usize))
+                                .ok_or_else(|| {
+                                    HistoryStore::storage_error(session_id, Some(&file))
+                                })?;
+                            (change.diff.as_str(), format!("{}:{}", versions.files, file))
+                        }
+                        _ => return Err(HistoryStore::storage_error(session_id, Some(&item_id))),
+                    };
+                    return store.read_live_text(
+                        session_id,
+                        state.sequence,
+                        text_ref,
+                        &revision,
+                        value,
+                        window,
+                    );
+                }
+            }
+            store.read_text(session_id, state.sequence, text_ref, window)
+        })
+    }
+}

@@ -55,6 +55,66 @@ impl Engine {
             }
             return;
         }
+        let item_reference = match &event {
+            ProviderEvent::Text { .. } | ProviderEvent::TextCompleted { .. } => Some(None),
+            ProviderEvent::ItemDelta { reference, .. }
+            | ProviderEvent::OutputDelta { reference, .. }
+            | ProviderEvent::ItemUpdated { reference, .. } => Some(Some(reference.as_str())),
+            ProviderEvent::Approval { item_reference, .. } => Some(Some(item_reference.as_str())),
+            _ => None,
+        };
+        let saved_item = if let Some(reference) = item_reference
+            && existing_item(session, turn_id, reference).is_none()
+        {
+            match state
+                .store
+                .as_ref()
+                .ok_or("History is unavailable".to_string())
+                .and_then(|store| {
+                    store
+                        .item_by_reference(session_id, turn_id, reference)
+                        .map_err(|error| error.message)
+                }) {
+                Ok(item) => item,
+                Err(error) => {
+                    self.fail_storage_read(&mut state, &error);
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        let request_reference = match &event {
+            ProviderEvent::Approval { reference, .. }
+            | ProviderEvent::Question { reference, .. } => Some(reference.as_str()),
+            _ => None,
+        };
+        let duplicate_request = if let Some(reference) = request_reference {
+            if session
+                .request_references
+                .contains_key(&(turn_id.into(), reference.into()))
+            {
+                true
+            } else {
+                match state
+                    .store
+                    .as_ref()
+                    .ok_or("History is unavailable".to_string())
+                    .and_then(|store| {
+                        store
+                            .has_request_reference(session_id, turn_id, reference)
+                            .map_err(|error| error.message)
+                    }) {
+                    Ok(exists) => exists,
+                    Err(error) => {
+                        self.fail_storage_read(&mut state, &error);
+                        return;
+                    }
+                }
+            }
+        } else {
+            false
+        };
         let mut changes = vec![];
         let mut durable = true;
         let mut summary = session.summary.clone();
@@ -98,52 +158,78 @@ impl Engine {
                 return;
             }
             ProviderEvent::Text { text } => {
-                durable = append(
+                durable = match append(
                     session,
                     turn_id,
-                    None,
+                    (None, saved_item.as_ref()),
                     ItemKind::AssistantMessage,
                     text,
                     (ContentField::Text, 0),
                     &mut changes,
-                );
+                ) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        self.fail_storage(&mut state, &error);
+                        return;
+                    }
+                };
             }
             ProviderEvent::ItemDelta {
                 reference,
                 item_kind,
                 text,
             } => {
-                durable = append(
+                durable = match append(
                     session,
                     turn_id,
-                    Some(reference),
+                    (Some(reference), saved_item.as_ref()),
                     item_kind,
                     text,
                     (ContentField::Text, 0),
                     &mut changes,
-                );
+                ) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        self.fail_storage(&mut state, &error);
+                        return;
+                    }
+                };
             }
             ProviderEvent::OutputDelta {
                 reference,
                 text,
                 trim_start_bytes,
             } => {
-                durable = append(
+                durable = match append(
                     session,
                     turn_id,
-                    Some(reference),
+                    (Some(reference), saved_item.as_ref()),
                     ItemKind::CommandExecution,
                     text,
                     (ContentField::Output, trim_start_bytes),
                     &mut changes,
-                );
+                ) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        self.fail_storage(&mut state, &error);
+                        return;
+                    }
+                };
             }
             ProviderEvent::TextCompleted { text } => {
-                let mut item = existing_item(session, turn_id, None)
-                    .cloned()
-                    .unwrap_or_else(|| {
-                        new_item(session, turn_id, ItemKind::AssistantMessage, None)
+                let item = referenced_item(session, turn_id, None, saved_item.as_ref(), true)
+                    .and_then(|item| {
+                        item.map(Ok).unwrap_or_else(|| {
+                            new_item(session, turn_id, ItemKind::AssistantMessage, None)
+                        })
                     });
+                let mut item = match item {
+                    Ok(item) => item,
+                    Err(error) => {
+                        self.fail_storage(&mut state, &error);
+                        return;
+                    }
+                };
                 item.text = text;
                 item.completed = true;
                 changes.push(EntityUpdate::ItemChanged {
@@ -158,13 +244,33 @@ impl Engine {
                 text,
                 work,
             } => {
-                let old = existing_item(session, turn_id, Some(&reference));
-                if old.is_some_and(|i| i.completed && !completed) {
+                let old = referenced_item(
+                    session,
+                    turn_id,
+                    Some(&reference),
+                    saved_item.as_ref(),
+                    false,
+                );
+                let old = match old {
+                    Ok(item) => item,
+                    Err(error) => {
+                        self.fail_storage_read(&mut state, &error);
+                        return;
+                    }
+                };
+                if old.as_ref().is_some_and(|i| i.completed && !completed) {
                     return;
                 }
-                let mut item = old
-                    .cloned()
-                    .unwrap_or_else(|| new_item(session, turn_id, item_kind, Some(reference)));
+                let mut item = match old
+                    .map(Ok)
+                    .unwrap_or_else(|| new_item(session, turn_id, item_kind, Some(reference)))
+                {
+                    Ok(item) => item,
+                    Err(error) => {
+                        self.fail_storage(&mut state, &error);
+                        return;
+                    }
+                };
                 item.completed |= completed;
                 item.kind = item_kind;
                 item.text = text;
@@ -185,15 +291,12 @@ impl Engine {
                 details,
                 options,
             } => {
-                if turn.status != TurnStatus::Working
-                    || session
-                        .request_references
-                        .contains_key(&(turn_id.into(), reference.clone()))
-                {
+                if turn.status != TurnStatus::Working || duplicate_request {
                     return;
                 }
-                let item_id =
-                    existing_item(session, turn_id, Some(&item_reference)).map(|i| i.id.clone());
+                let item_id = existing_item(session, turn_id, Some(&item_reference))
+                    .map(|i| i.id.clone())
+                    .or_else(|| saved_item.as_ref().map(|item| item.id.clone()));
                 let request = ApprovalRequest {
                     question: None,
                     id: id(),
@@ -216,7 +319,10 @@ impl Engine {
                     session_id: session_id.into(),
                     request,
                 });
-                summary.pending_requests += 1;
+                if let Err(error) = adjust_pending(&mut summary, false, true) {
+                    self.fail_storage(&mut state, error);
+                    return;
+                }
                 if state.selected_session.as_deref() != Some(session_id) {
                     summary.unread = true;
                 }
@@ -226,11 +332,7 @@ impl Engine {
                 title,
                 questions,
             } => {
-                if turn.status != TurnStatus::Working
-                    || session
-                        .request_references
-                        .contains_key(&(turn_id.into(), reference.clone()))
-                {
+                if turn.status != TurnStatus::Working || duplicate_request {
                     return;
                 }
                 if reference.is_empty() || !question::valid_questions(&questions) {
@@ -274,7 +376,10 @@ impl Engine {
                     session_id: session_id.into(),
                     request,
                 });
-                summary.pending_requests += 1;
+                if let Err(error) = adjust_pending(&mut summary, true, true) {
+                    self.fail_storage(&mut state, error);
+                    return;
+                }
                 if state.selected_session.as_deref() != Some(session_id) {
                     summary.unread = true;
                 }
@@ -304,7 +409,12 @@ impl Engine {
                     } else {
                         RequestStatus::Expired
                     };
-                    summary.pending_requests -= 1;
+                    if let Err(error) =
+                        adjust_pending(&mut summary, request.question.is_some(), false)
+                    {
+                        self.fail_storage(&mut state, error);
+                        return;
+                    }
                     revoke_request = Some(request.id.clone());
                 } else {
                     request.response_submitted = true;
@@ -344,6 +454,7 @@ impl Engine {
                 });
                 close_requests(session, turn_id, RequestStatus::Expired, &mut changes);
                 summary.pending_requests = 0;
+                summary.pending_questions = 0;
             }
         }
         if changes.is_empty() {
@@ -368,6 +479,34 @@ impl Engine {
         }
     }
 }
+fn adjust_pending(
+    summary: &mut SessionSummary,
+    question: bool,
+    add: bool,
+) -> Result<(), &'static str> {
+    let requests = if add {
+        summary.pending_requests.checked_add(1)
+    } else {
+        summary.pending_requests.checked_sub(1)
+    }
+    .ok_or("Pending Request count is invalid")?;
+    let questions = if question {
+        if add {
+            summary.pending_questions.checked_add(1)
+        } else {
+            summary.pending_questions.checked_sub(1)
+        }
+        .ok_or("Pending question count is invalid")?
+    } else {
+        summary.pending_questions
+    };
+    if questions > requests {
+        return Err("Pending question count exceeds pending Requests");
+    }
+    summary.pending_requests = requests;
+    summary.pending_questions = questions;
+    Ok(())
+}
 fn existing_item<'a>(
     session: &'a SessionState,
     turn_id: &str,
@@ -378,27 +517,79 @@ fn existing_item<'a>(
         .get(&(turn_id.into(), reference.unwrap_or_default().into()))
         .map(|i| &session.detail.items[*i])
 }
+fn referenced_item(
+    session: &SessionState,
+    turn_id: &str,
+    reference: Option<&str>,
+    saved: Option<&HistoryItem>,
+    preserve_work: bool,
+) -> Result<Option<Item>, String> {
+    if let Some(item) = existing_item(session, turn_id, reference) {
+        return Ok(Some(item.clone()));
+    }
+    let Some(saved) = saved else { return Ok(None) };
+    if !saved.completed {
+        return Err("An unfinished provider Item is missing from live state".into());
+    }
+    if preserve_work && saved.work.is_some() {
+        return Err("Completed assistant work is missing from provider state".into());
+    }
+    Ok(Some(Item {
+        id: saved.id.clone(),
+        session_id: saved.session_id.clone(),
+        turn_id: saved.turn_id.clone(),
+        position: saved.position,
+        completed: true,
+        kind: saved.kind,
+        text: String::new(),
+        created_at_ms: saved.created_at_ms,
+        provider_reference: reference.map(str::to_string),
+        work: None,
+    }))
+}
 /// Returns whether a new Item's metadata must be stored. Existing deltas do no SQL.
 fn append(
     session: &SessionState,
     turn_id: &str,
-    reference: Option<String>,
+    (reference, saved): (Option<String>, Option<&HistoryItem>),
     kind: ItemKind,
     fragment: String,
     (field, trim_start_bytes): (ContentField, u32),
     changes: &mut Vec<EntityUpdate>,
-) -> bool {
+) -> Result<bool, String> {
     if fragment.is_empty() && trim_start_bytes == 0 {
-        return false;
+        return Ok(false);
     }
     let existing = existing_item(session, turn_id, reference.as_deref());
     if existing.is_some_and(|i| i.completed) {
-        return false;
+        return Ok(false);
+    }
+    if let Some(saved) = saved {
+        return if saved.completed {
+            Ok(false)
+        } else {
+            Err("An unfinished provider Item is missing from live state".into())
+        };
+    }
+    if field == ContentField::Output && trim_start_bytes > 0 {
+        let previous = existing
+            .and_then(|item| item.work.as_ref())
+            .map_or("", |work| work.output.as_str());
+        let trim = trim_start_bytes as usize;
+        let valid = if trim <= previous.len() {
+            previous.is_char_boundary(trim)
+        } else {
+            fragment.is_char_boundary(trim - previous.len())
+                && trim - previous.len() <= fragment.len()
+        };
+        if !valid {
+            return Err("Invalid provider output trim".into());
+        }
     }
     let item_id = if let Some(item) = existing {
         item.id.clone()
     } else {
-        let mut item = new_item(session, turn_id, kind, reference);
+        let mut item = new_item(session, turn_id, kind, reference)?;
         if field == ContentField::Output {
             item.work = Some(WorkItem {
                 title: "Command".into(),
@@ -422,26 +613,24 @@ fn append(
         fragment,
         trim_start_bytes,
     });
-    existing.is_none()
+    Ok(existing.is_none())
 }
 fn new_item(
     session: &SessionState,
     turn_id: &str,
     kind: ItemKind,
     provider_reference: Option<String>,
-) -> Item {
-    Item {
+) -> Result<Item, String> {
+    Ok(Item {
         completed: false,
         id: id(),
         session_id: session.summary.id.clone(),
         turn_id: turn_id.into(),
-        position: session.detail.items.last().map_or(0, |i| {
-            i.position.checked_add(1).expect("Item position exhausted")
-        }),
+        position: u32::try_from(session.next_item).map_err(|_| "History position limit reached")?,
         kind,
         text: String::new(),
         created_at_ms: now(),
         provider_reference,
         work: None,
-    }
+    })
 }
