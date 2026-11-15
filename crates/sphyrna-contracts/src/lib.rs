@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+mod appearance;
 mod history;
 mod workspace_changes;
+pub use appearance::*;
 pub use history::*;
 pub use workspace_changes::*;
 
@@ -741,6 +743,11 @@ pub fn typescript() -> String {
         StorageState::decl(&config),
         Setting::decl(&config),
         SettingsSnapshot::decl(&config),
+        AppearanceMode::decl(&config),
+        ColorTheme::decl(&config),
+        TransparencyLevel::decl(&config),
+        WindowMaterial::decl(&config),
+        AppearancePreferences::decl(&config),
         ProviderCapabilities::decl(&config),
         ModelInfo::decl(&config),
         ProviderAvailability::decl(&config),

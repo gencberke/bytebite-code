@@ -20,6 +20,8 @@ use std::{
 use tauri::{Manager, State, ipc::Channel};
 use tokio::sync::Mutex;
 
+mod window_appearance;
+
 #[derive(Default)]
 struct RendererConnection(Mutex<Option<tauri::async_runtime::JoinHandle<()>>>);
 
@@ -376,6 +378,9 @@ fn main() {
             #[cfg(not(feature = "acceptance"))]
             let automatic_checks = true;
             let checks_engine = engine.clone();
+            if let Some(window) = app.get_webview_window("main") {
+                window_appearance::follow(engine.clone(), window);
+            }
             app.manage(engine);
             if automatic_checks {
                 tauri::async_runtime::spawn(async move {

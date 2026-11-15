@@ -1,0 +1,82 @@
+//! The window's side of the appearance preferences: light or dark for native chrome and the
+//! window material that shows through translucent surfaces. The webview paints the tokens; the
+//! host owns only what the webview cannot draw.
+
+use sphyrna_contracts::{
+    APPEARANCE_SETTING_KEY, AppearanceMode, AppearancePreferences, EngineUpdate, WindowMaterial,
+};
+use sphyrna_engine::Engine;
+use tauri::utils::config::WindowEffectsConfig;
+use tauri::window::{Effect, EffectState};
+use tauri::{Theme, WebviewWindow};
+use tokio::sync::broadcast::error::RecvError;
+
+/// The saved preferences, or the defaults when none are saved or the store is unavailable.
+pub fn saved(engine: &Engine) -> AppearancePreferences {
+    engine
+        .read_settings()
+        .ok()
+        .and_then(|snapshot| {
+            snapshot
+                .settings
+                .into_iter()
+                .find(|setting| setting.key == APPEARANCE_SETTING_KEY)
+        })
+        .map(|setting| AppearancePreferences::from_setting(&setting.value))
+        .unwrap_or_default()
+}
+
+pub fn apply(window: &WebviewWindow, preferences: &AppearancePreferences) {
+    let theme = match preferences.mode {
+        AppearanceMode::System => None,
+        AppearanceMode::Light => Some(Theme::Light),
+        AppearanceMode::Dark => Some(Theme::Dark),
+    };
+    let _ = window.set_theme(theme);
+    let effects = preferences.translucent().then(|| WindowEffectsConfig {
+        // Frosted is the system's sidebar material: text over a busy desktop keeps its contrast
+        // in light and dark. Liquid Glass lets more of the desktop through and reads lighter in
+        // dark mode; macOS before Liquid Glass falls back to the sidebar material (GEN-47).
+        effects: vec![match preferences.material {
+            WindowMaterial::Frosted => Effect::Sidebar,
+            WindowMaterial::LiquidGlass => Effect::LiquidGlassRegular,
+        }],
+        // Keep the material when the window is in the background, so text contrast stays put.
+        state: Some(EffectState::Active),
+        radius: None,
+        color: None,
+        interactive: false,
+    });
+    let _ = window.set_effects(effects);
+}
+
+/// Applies the saved preferences now and again whenever they change.
+pub fn follow(engine: Engine, window: WebviewWindow) {
+    // Subscribe before reading, so a change between the two is not missed.
+    let mut events = engine.subscribe().events;
+    let mut current = saved(&engine);
+    apply(&window, &current);
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let next = match events.recv().await {
+                Ok(event) => match event.update {
+                    EngineUpdate::SettingChanged { setting }
+                        if setting.key == APPEARANCE_SETTING_KEY =>
+                    {
+                        AppearancePreferences::from_setting(&setting.value)
+                    }
+                    EngineUpdate::SettingRemoved { key } if key == APPEARANCE_SETTING_KEY => {
+                        AppearancePreferences::default()
+                    }
+                    _ => continue,
+                },
+                Err(RecvError::Lagged(_)) => saved(&engine),
+                Err(RecvError::Closed) => break,
+            };
+            if next != current {
+                current = next;
+                apply(&window, &current);
+            }
+        }
+    });
+}

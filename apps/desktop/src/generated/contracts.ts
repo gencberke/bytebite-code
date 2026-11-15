@@ -5,6 +5,16 @@ export type Setting = { key: string, value: unknown, };
 
 export type SettingsSnapshot = { sequence: number, settings: Array<Setting>, };
 
+export type AppearanceMode = "system" | "light" | "dark";
+
+export type ColorTheme = "neutral" | "warm" | "cool";
+
+export type TransparencyLevel = "low" | "medium" | "high";
+
+export type WindowMaterial = "frosted" | "liquidGlass";
+
+export type AppearancePreferences = { mode: AppearanceMode, colorTheme: ColorTheme, translucentSidebar: boolean, translucentConversation: boolean, transparency: TransparencyLevel, material: WindowMaterial, };
+
 export type ProviderCapabilities = { continuation: boolean, interrupt: boolean, approvals: boolean, steering: boolean, questions: boolean, rollback: boolean, fork: boolean, attachments: boolean, };
 
 export type ModelInfo = { id: string, label: string, efforts: Array<string>, defaultEffort: string, isDefault: boolean, };

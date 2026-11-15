@@ -1,0 +1,117 @@
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// The settings key that stores [`AppearancePreferences`] in the engine's settings store.
+pub const APPEARANCE_SETTING_KEY: &str = "appearance";
+
+/// Light or dark, or whatever the system uses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum AppearanceMode {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// The token theme that tints the neutral surfaces, in light and in dark.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ColorTheme {
+    #[default]
+    Neutral,
+    Warm,
+    Cool,
+}
+
+/// How much of the desktop shows through a translucent surface.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum TransparencyLevel {
+    Low,
+    #[default]
+    Medium,
+    High,
+}
+
+/// The native material behind translucent surfaces. `Frosted` is the system sidebar material;
+/// `LiquidGlass` lets more of the desktop through and reads lighter in dark mode (GEN-47).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum WindowMaterial {
+    #[default]
+    Frosted,
+    LiquidGlass,
+}
+
+/// The owner's appearance choices. Missing or unknown fields fall back to their defaults, so a
+/// value saved by another version never blocks startup.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppearancePreferences {
+    pub mode: AppearanceMode,
+    pub color_theme: ColorTheme,
+    pub translucent_sidebar: bool,
+    pub translucent_conversation: bool,
+    pub transparency: TransparencyLevel,
+    pub material: WindowMaterial,
+}
+
+impl AppearancePreferences {
+    /// Reads a stored value leniently: a field that does not decode keeps its default.
+    pub fn from_setting(value: &serde_json::Value) -> Self {
+        let mut preferences = Self::default();
+        let Some(object) = value.as_object() else {
+            return preferences;
+        };
+        let field = |name: &str| object.get(name).cloned();
+        if let Some(Ok(mode)) = field("mode").map(serde_json::from_value) {
+            preferences.mode = mode;
+        }
+        if let Some(Ok(theme)) = field("colorTheme").map(serde_json::from_value) {
+            preferences.color_theme = theme;
+        }
+        if let Some(Ok(on)) = field("translucentSidebar").map(serde_json::from_value) {
+            preferences.translucent_sidebar = on;
+        }
+        if let Some(Ok(on)) = field("translucentConversation").map(serde_json::from_value) {
+            preferences.translucent_conversation = on;
+        }
+        if let Some(Ok(level)) = field("transparency").map(serde_json::from_value) {
+            preferences.transparency = level;
+        }
+        if let Some(Ok(material)) = field("material").map(serde_json::from_value) {
+            preferences.material = material;
+        }
+        preferences
+    }
+
+    /// Whether any surface lets the window material show through.
+    pub fn translucent(&self) -> bool {
+        self.translucent_sidebar || self.translucent_conversation
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn unreadable_fields_keep_their_defaults_and_the_rest_is_used() {
+        let stored = json!({"mode": "dark", "colorTheme": "sepia", "translucentSidebar": true, "transparency": 7, "material": "liquidGlass"});
+        assert_eq!(
+            AppearancePreferences::from_setting(&stored),
+            AppearancePreferences {
+                mode: AppearanceMode::Dark,
+                translucent_sidebar: true,
+                material: WindowMaterial::LiquidGlass,
+                ..AppearancePreferences::default()
+            }
+        );
+        assert_eq!(
+            AppearancePreferences::from_setting(&json!("dark")),
+            AppearancePreferences::default()
+        );
+    }
+}
