@@ -6,6 +6,12 @@
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["--dir", "apps/desktop", "exec", "vite", "--port", "5179", "--strictPort"],
       "port": 5179
+    },
+    {
+      "name": "cosmos",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--dir", "apps/desktop", "cosmos", "--port", "5183"],
+      "port": 5183
     }
   ]
 }

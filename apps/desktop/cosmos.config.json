@@ -1,0 +1,7 @@
+{
+  "plugins": ["react-cosmos-plugin-vite"],
+  "fixtureFileSuffix": "cosmos",
+  "globalImports": ["./src/app/fonts.ts", "./src/styles/main.css"],
+  "host": "127.0.0.1",
+  "vite": { "configPath": "./cosmos.vite.config.ts" }
+}
