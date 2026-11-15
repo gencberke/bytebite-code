@@ -25,6 +25,12 @@ These snapshots keep the last repo-tracked state; the
   playground and connection verification.
 - [assistant-ui viewport trial](assistant-ui-trial.md): the rejected scroll
   library trial, copied from its worktree before retirement.
+- [Vercel frontend tools assessment](vercel-frontend-findings-2026-11-14.md):
+  research written on `main` against an older checkout, so some of its source
+  links are stale. What was taken from it: the short UI rules in
+  [AGENTS](../../AGENTS.md), the [focused UI review](../workflows/ui-review.md)
+  guide and the opt-in [UI tooling](../workflows/ui-tooling.md). Its other
+  recommendations were not adopted.
 
 ## Superseded development assignments
 
