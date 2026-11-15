@@ -12,6 +12,7 @@ Implemented identifies a domain with an accepted implementation baseline, not a 
 | ---- | ------ | ------ |
 | [Session lifecycle](session-lifecycle.md) | implemented | Multi-Session commands, live detail, sequencing, settlement and recovery; A/N obligations. |
 | [Codex](codex.md) | implemented | Setup, protocol, approvals, version policy and C/L obligations. |
+| [Claude Code](claude-code.md) | agreed (D-44); implementation [GEN-15](https://linear.app/gencberke/issue/GEN-15) | Native CLI over stream-JSON with stdio approvals, one runtime per Turn, verification order, runtime modes and capability table. |
 | [Durable history](durable-history.md) | implemented | Schema v4, completed content, transactions, migration and H obligations. |
 | [Settings storage](settings-storage.md) | draft, provisional engine foundation | Schema v5 settings table and key-agnostic read/write seam; no individual settings or connected journey. |
 | [Provider registry](provider-registry.md) | draft, provisional engine foundation | Instance-keyed routing, capability data and schema v6 runtime ownership; no instance management UI. |

@@ -1,0 +1,286 @@
+# Claude Code
+
+Status: agreed (owner decisions 2026-11-15, [GEN-14](https://linear.app/gencberke/issue/GEN-14), recorded as D-44); implementation is [GEN-15](https://linear.app/gencberke/issue/GEN-15).
+Source: Anthropic's Claude Code and Agent SDK documentation, the installed CLI 2.1.311 (including four approved live Turns) and the pinned Python Agent SDK, as recorded in [Claude Code protocol findings](../reference/claude-protocol-findings.md). T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`, read for comparison only.
+
+## Purpose
+
+The Claude Code adapter lets a Session use the user's installed Claude Code as
+its provider, with the same guarantees the [Codex](codex.md) adapter gives:
+durable Sessions, explicit follow-ups, restart and resume, approvals, questions,
+Stop and owned processes. It translates Claude Code's native stream into the
+provider-neutral events and controls the engine already uses. It does not
+install, update or sign in to Claude Code and does not edit the user's Claude
+configuration. It uses the sign-in the user already has in the terminal.
+
+Provider instances, their settings UI and the registry are covered by
+[provider registry](provider-registry.md) and
+[passive provider checks](provider-checks.md); this spec covers what a Claude
+Code instance does.
+
+## Interface
+
+The adapter runs the installed native `claude` executable as a child process in
+non-interactive mode with newline-delimited JSON on stdin and stdout:
+
+- stream-JSON input and output with partial messages, so text streams;
+- `--permission-prompt-tool stdio`, so approvals and questions arrive on the
+  same pipe as control requests and are answered there;
+- an explicit `--permission-mode`, `--model` and `--effort` on every launch;
+- `--session-id <app-chosen id>` for a Session's first Turn and
+  `--resume <conversation reference>` for every later Turn;
+- the user's normal Claude Code setup (CLAUDE.md, skills, plugins, hooks, MCP
+  servers) is loaded, as in the terminal; only the permission mode is always
+  overridden.
+
+Each launch first sends an `initialize` control request and verifies the reply
+before the user message is written. One runtime serves one Turn and is ended
+when the Turn settles, as with Codex. Wire parsing, native ids and response
+payloads stay inside the adapter.
+
+The tested version is **2.1.311**. Any other detected version requires the
+per-run acknowledgement of D-33 before a message is accepted. Within a tested
+or acknowledged version, optional behavior is enabled only when the provider
+advertises the matching capability string in `system/init` (for example
+`interrupt_receipt_v1`); an unrecognised capability is ignored.
+
+## Capabilities
+
+| Capability | Value for M1 | Basis |
+| --- | --- | --- |
+| Continuation (follow-up, resume after restart) | yes | `--resume`; same id and context kept, missing conversation fails visibly (observed) |
+| Interrupt (Stop) | yes | `interrupt` control request (read); live receipt and terminal frame still to be observed |
+| Approvals | yes | `can_use_tool` control requests over stdio (observed allow and deny) |
+| Questions | yes | `AskUserQuestion` arrives as a `can_use_tool` request (observed) |
+| Steering a running Turn | no | needs a long-lived runtime; later |
+| Rollback | no | resume-at-message exists in the SDK; exact Revert is gated separately ([GEN-42](https://linear.app/gencberke/issue/GEN-42)) |
+| Fork | no | native fork exists; not an M1 capability |
+| Attachments | no until specified | image input shape not yet investigated |
+
+## Runtime modes
+
+D-7 prefers shared modes; the owner's intent is one shared **Full access** mode
+for every provider. Decided on 2026-11-15 (D-44):
+
+- The first Claude slice (GEN-15) offers Claude Code's own modes: **Manual**
+  (default; every action that needs approval asks), **Accept edits** and
+  **Plan**. The CLI flag value `manual` is reported back as `default`.
+- **Full access** arrives with mode changing
+  ([GEN-19](https://linear.app/gencberke/issue/GEN-19)) for Codex and Claude
+  at once, mapped to Claude `bypassPermissions` and Codex `danger-full-access`.
+  The middle modes stay provider-native, because Codex's sandboxed
+  workspace-write has no proven Claude equivalent.
+- Auto and Don't ask are not offered in M1. Persistent always-allow rules stay
+  off.
+
+Open evidence before Full access is offered for Claude. These are read in the
+[permission modes](https://code.claude.com/docs/en/permission-modes) page or
+still unknown; none is observed:
+
+- How the mode is requested: `--permission-mode bypassPermissions` (read; the
+  docs call `--dangerously-skip-permissions` equivalent). Whether a running
+  session can switch into it without `--allow-dangerously-skip-permissions` at
+  launch (read: it cannot), and what that means for one runtime per Turn.
+- How it is verified: whether `initialize`'s `current_permission_mode` and
+  `system/init`'s `permissionMode` report `bypassPermissions` (unobserved).
+- Whether policy can forbid it: managed settings
+  `permissions.disableBypassPermissionsMode: "disable"` (read); what the CLI
+  reports when the request is refused (unobserved). Root or `sudo` and
+  `--restricted` refuse it (read).
+- What still applies inside it: deny rules (read: yes), hooks (unknown), actions
+  no mode auto-approves such as dangerous `rm` (read: still prompt or deny),
+  plan-mode blocks in `-p` runs (read: kept), and whether non-interactive runs
+  show the first-use warning (read: no dialog).
+
+## Entities
+
+- **Conversation reference:** Claude Code's session id. The adapter generates
+  it before the first launch and passes it with `--session-id`; it becomes the
+  Session's provider conversation reference only after `system/init` reports
+  the same `session_id` (observed). A Session whose first Turn ended before
+  confirmation is not continuable, as for Codex.
+- **Request:** an approval or question. App ids identify it; the adapter keeps
+  the native `request_id` (the control envelope), the `tool_use_id` and the
+  complete original tool input. The two native ids are never conflated.
+- **Turn model selection:** records the model value the user chose (as listed
+  by `initialize`, for example `opus` or `haiku`), the resolved id the provider
+  reports (`resolvedModel` in the catalog, `model` in `system/init`), the
+  effort and the runtime mode.
+
+## Launch and verification
+
+`system/init`, which reports workspace and model, arrives only after the first
+user message is written (observed), about 0.1 s later and before any model
+output. Verification is therefore split:
+
+| Step | When | Required behavior |
+| --- | --- | --- |
+| Executable | Before launch | The executable chosen by the latest successful check; its version is re-read before accepting a message (D-33). |
+| Mode | `initialize` reply, before the message | `current_permission_mode` must equal the selected mode (`default` for Manual). Otherwise fail before writing the message. The user's `defaultMode` (here `auto`) is never inherited. |
+| Workspace | `system/init`, before accepting output | The child's working directory is the Session's workspace. `cwd` must equal it after both are resolved to canonical paths (`/tmp/x` is reported as `/private/tmp/x`). |
+| Model | `system/init`, before accepting output | `model` must equal the requested model or its resolved id. Effort is recorded as requested; the provider does not report the effective value. |
+| Mismatch after the message | — | Send `interrupt`, discard any output, fail the Turn with the mismatch, keep the user's text, and do not store a conversation reference from that run. |
+
+The check path (install, version, sign-in, catalog) always uses safe mode, no
+tools and no session persistence; Turns load the user's normal setup.
+
+## States and transitions
+
+| State | Trigger | Next state | Side effects |
+| --- | --- | --- | --- |
+| Launching | Process started, `initialize` succeeded, mode verified | Ready | Version and mode recorded |
+| Launching | Spawn failure, `initialize` error, mode mismatch, or exit with an error `result` (for example a missing conversation) | Failed | Specific message; no user message written; no replacement conversation |
+| Ready | User message written | Starting | — |
+| Starting | `system/init` matches workspace, model and conversation id | Running | Capabilities recorded; first Turn stores the conversation reference |
+| Starting | `system/init` mismatch | Stopping | `interrupt` written; Turn will fail with the mismatch |
+| Running | Text, thinking, tool use or tool result | Running | Items created or updated with stable identities |
+| Running | `can_use_tool` control request | Waiting | Request created and shown; Stop remains available |
+| Waiting | User answers and the response is written | Running | Response submitted; resolved when the provider continues or withdraws |
+| Waiting | `control_cancel_request` for that request | Running | Request cancelled; a later answer is refused |
+| Running or Waiting | Stop | Stopping | Pending answers revoked; `interrupt` written |
+| Stopping | `result` received, or deadline passed | Cleaning | On deadline: stdin closed, then signal escalation |
+| Running | `result` success | Cleaning | Completed content persisted |
+| Running | `result` error, or process exit without `result` | Cleaning | Turn will settle as failed with the reported reason |
+| Cleaning | stdin closed, remaining frames drained, owned process tree confirmed gone | Settled | Terminal outcome published; runtime record removed |
+| Cleaning | Cleanup fails | Blocked | Record kept; new work blocked until recovery succeeds |
+
+## Events and controls
+
+The adapter emits the existing provider events; no new engine vocabulary is
+required for M1.
+
+| Native input | Provider event |
+| --- | --- |
+| `initialize` reply | `VersionDetected` (version, tested) |
+| `system/init` with matching `session_id` | `ConversationConfirmed` |
+| `stream_event` text delta | `Text`; the complete `assistant` text block gives `TextCompleted` without duplicating streamed text |
+| Thinking, tool use, tool result, subagent messages (`parent_tool_use_id`) | `ItemDelta`, `OutputDelta`, `ItemUpdated`. Thinking may arrive with empty text and only a signature (observed); an empty thinking block creates no visible Item. |
+| A tool result that Claude Code itself rejected (for example `Blocked: standalone sleep …`) | The tool Item completes as failed with that text; no Request is created (observed). |
+| `can_use_tool` for any tool except `AskUserQuestion` | `Approval` |
+| `can_use_tool` for `AskUserQuestion` (`requires_user_interaction: true`) | `Question` |
+| Response written to stdin | `ResponseSubmitted` |
+| Provider continues past or withdraws the request | `RequestResolved` |
+| `result` | `Terminal` (completed, interrupted or failed). Frames after `result` (observed: `system/task_summary`) are drained and ignored. |
+| `system/api_retry`, `permission_denied`, `rate_limit_event`, `status`, `thinking_tokens`, `task_summary`, `post_turn_summary`, `ui_invalidate`, unknown frames | Ignored or shown as notices where useful; an unknown blocking request fails the Turn explicitly. |
+
+| Engine control | Native action |
+| --- | --- |
+| `Answer` (approval option) | `control_response` echoing `request_id`: allow with `updatedInput` = the original input, or deny with a message (observed) |
+| `AnswerQuestion` | `control_response` allow with `updatedInput` = original `questions` plus `answers` keyed by question text (observed) |
+| `Interrupt` | `interrupt` control request; `cancel_queued` only when advertised |
+| `Shutdown` | Close stdin, wait briefly, then end the owned process tree |
+
+**Approval options.** The first slice offers "Allow once" and "Deny" only.
+Observed suggestions are a persistent allow rule (`localSettings`, writes
+`.claude/settings.local.json`), adding the workspace as a session directory,
+and switching the session to Accept edits. None is offered: the first is a
+persistent rule (off by decision), and the others widen access or change the
+verified mode in the middle of a Turn. Respect `defaultToNo` and
+`suppressAlwaysAllowRule` when present: never preselect or shortcut an approve
+option. Show the command, `description` and `blocked_path` when given.
+
+**Questions.** Each native question maps to one Question: id from its position,
+`header`, `prompt` from `question`, options from `label` and `description`,
+`multiSelect` as given, free text allowed (sent as the answer value, never the
+word "Other"), and not optional. A multi-select answer is sent as an array of
+labels.
+
+## Invariants
+
+1. No user message is written before `initialize` succeeded and the reported
+   mode equals the selected one.
+2. No model output is accepted before `system/init` confirmed workspace
+   (canonical paths), model and conversation id; a mismatch interrupts and
+   fails the Turn and stores no conversation reference.
+3. Every launch passes an explicit runtime mode.
+4. A follow-up or resume starts a new process with `--resume` of the stored
+   reference; it never omits the reference and never accepts a different
+   `session_id` from the provider.
+5. A missing or unreadable conversation fails the Turn with the provider's
+   message and keeps the user's text; no new conversation is created.
+6. Each Request answer echoes the native `request_id` of the same Request and is
+   written at most once; an answer after cancellation, Stop or Turn end is
+   refused without a write.
+7. An approval answer never returns a permission suggestion; no rule is written
+   to a settings file.
+8. Stop never answers a pending approval with allow.
+9. Streamed text plus the completed message produce one copy of the text.
+10. A Turn settles only after a `result` or process exit and confirmed cleanup of
+    the owned process tree; a cleanup failure keeps the runtime record.
+11. Checks (install, version, sign-in, catalog) start no Turn, write no
+    transcript, and run with customizations disabled.
+12. Saved history is readable without launching Claude Code.
+
+## Failure modes
+
+| Failure | Required behavior |
+| --- | --- |
+| Executable missing or not runnable | Check reports it with the path searched; send refused. |
+| Not signed in | `auth status` reports `loggedIn: false`, or a run's result reports an authentication error: show the cause; never start a login. |
+| Untested version | D-33 acknowledgement before the message is accepted. |
+| `initialize` error or unknown reply shape | Turn fails before any user message; message names the version. |
+| Workspace or model mismatch in `system/init` | Interrupt, fail the Turn with both values, keep the text. |
+| Malformed or oversized frame | Protocol error; Turn fails; process cleaned up. Frame limit as for Codex. |
+| Process exits without `result` | Turn fails ("ended without a result"); pending Requests expire. |
+| App quits or crashes mid-Turn | On relaunch, the owned runtime is reaped before any send; the Turn is interrupted; the Session stays continuable. Claude Code leaves that Turn unfinished in its transcript. |
+| Conversation missing on resume | Observed: exit 1, `No conversation found with session ID`, an error `result`. Failed Turn, text kept, no replacement. |
+| Workspace deleted mid-Turn | The provider warns and shell commands fail; the adapter shows the warning; the Turn settles from `result`. |
+| Usage | Shown only when reported; resumed-conversation totals are documented as cumulative and are not summed again; cost is labelled as an estimate. |
+
+## Acceptance scenarios
+
+A deterministic external peer, `sphyrna-scripted-claude`, accepts the same
+arguments and speaks the same framing, so the production adapter is exercised
+through a real process. It covers: fragmented and oversized lines; stderr
+separation; `initialize` success, error and mode mismatch; workspace or model
+mismatch in `system/init` after the message; partial plus complete text without
+duplication; empty thinking blocks; tool use and results, including a tool
+rejected by Claude Code itself; approval allow, deny, withdrawal and a stale
+answer; a question with single, multi-select and free-text answers; Stop
+before, during and after a pending Request, with receipt then `result` and with
+no `result`; frames after `result`; exit without `result`; missing conversation
+on resume; and descendant cleanup on terminal, Stop and Quit. Shapes come from
+the findings and the recorded live frames, never invented.
+
+Live acceptance, with its own owner approval, repeats first message, follow-up,
+restart and resume, one approval each way, one question, and process cleanup in
+a disposable workspace with the real CLI. Stop is not yet observed live: it must
+run in a **fresh** conversation with a long command Claude Code does not block
+(not a standalone `sleep`), recording the receipt, the frame that ends the
+interrupted Turn, Stop with a pending approval, and that no child survives.
+
+## Differences from the reference
+
+- T3 Code drives Claude Code through the TypeScript Agent SDK in Node. Sphyrna
+  speaks the same stdio protocol directly from Rust (D-1); a Node SDK sidecar
+  is the fallback, not the plan.
+- T3 keeps a query alive across a thread and supports steering, rollback via a
+  resume point, and fork. Sphyrna uses one runtime per Turn for M1 and offers
+  none of those yet.
+- Session-scoped approval suggestions are not offered in the first slice.
+
+## Owner decisions
+
+Given on 2026-11-15 in the coordinating session; recorded as D-44.
+
+1. **Live observation:** four `haiku` Turns approved and run. Approval allow
+   and deny, a question and resume were observed; Stop was not (see
+   acceptance).
+2. **Customizations:** Turns load the user's normal Claude Code setup; the
+   permission mode is always overridden.
+3. **Runtime modes:** Manual (default), Accept edits and Plan in the first
+   slice; shared Full access with GEN-19 after the open evidence above; no Auto,
+   Don't ask or persistent always-allow rules in M1.
+4. **Sign-in:** Sphyrna uses the existing terminal sign-in (here a claude.ai
+   subscription) for personal use and offers no login of its own. Anthropic's
+   Agent SDK terms restrict third-party products offering claude.ai login;
+   distributing Sphyrna to others waits until the owner has checked them.
+5. **Model list:** exactly as `initialize` reports it, resolved id recorded per
+   Turn, no bundled manifest.
+6. **Version policy:** D-33's exact-version acknowledgement stays for M1.
+
+Open evidence, no owner choice needed: Stop on the live CLI, the undocumented
+`pending_user_dialog_requests` field, whether `auth status` contacts the
+network, whether the macOS ownership launcher contains Claude Code unchanged
+(it is Codex-named today; [GEN-59](https://linear.app/gencberke/issue/GEN-59)
+separates the provider interface first), and the Full access list above.

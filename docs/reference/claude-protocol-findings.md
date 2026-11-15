@@ -1,202 +1,404 @@
 # Claude Code protocol findings
 
-Investigation E6, 2026-11-14. Recommendation is a **provisional** native CLI
-adapter with an external scripted peer, preserving Sphyrna's engine and process
-ownership. The stream/control seam is version-sensitive and not yet proven for
-interactive approvals, questions, Stop or resume. This is evidence and a peer
-proposal, not an implementation or approval of the provider spec.
+Investigation for [GEN-14](https://linear.app/gencberke/issue/GEN-14), first
+recorded 2026-11-14 and revised 2026-11-15. It chooses how the engine drives
+Claude Code and records what that interface can and cannot do. The
+[Claude Code adapter spec](../specs/claude-code.md), agreed by the owner on
+2026-11-15, turns the recommendation into behavior; this file is evidence, not
+an implementation.
 
-**Observed** means run in this investigation; **read** means source inspection;
-**inferred** means a conclusion, recommendation or unknown. The Sphyrna source
-baseline is `0b2c1e79371260b101d9bf5bf71d806b987c17e9`. T3 Code
-`bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41` and Orca
-`668089d638c0b72ddf43384696438f61b3b72193` matched their pins and were clean on
-inspection. T3 paths below are relative to that checkout; no reference code was
-built or edited. One passive `claude --version` lookup was inadvertently run with
-T3 as the working directory; both reference checkouts remained clean afterwards.
-No authentication secret was read, no configuration changed, and no provider was
-installed or signed in.
+**Recommendation:** drive the installed native `claude` executable directly
+from Rust through its documented non-interactive mode with stream-JSON input
+and output, answering approvals and questions over the same pipe
+(`--permission-prompt-tool stdio`). One runtime per Turn, like Codex. The
+TypeScript Agent SDK in a bundled Node sidecar is the fallback if a Claude Code
+release breaks the wire in a way that cannot be absorbed.
 
-## Sources and supported paths
+Every finding carries one of three labels:
 
-- **Read:** [Anthropic's Agent SDK overview](https://code.claude.com/docs/en/agent-sdk/overview)
-  and [programmatic CLI guide](https://code.claude.com/docs/en/headless),
-  retrieved 2026-11-14, describe TypeScript/Python Agent SDKs that run the Claude
-  Code binary and a documented `claude -p` subprocess path for other languages.
-  CLI stdout supports text, JSON and newline-delimited `stream-json`; the SDK
-  offers interactive callbacks. The TypeScript SDK needs a JavaScript runtime;
-  the Python SDK needs Python. **Inferred:** a prebuilt native `claude` binary
-  need not add Node for the host, but executable packaging varies by installation;
-  this investigation did not establish every installer layout.
-- **Read:** Anthropic's [TypeScript SDK reference](https://code.claude.com/docs/en/agent-sdk/typescript),
-  retrieved 2026-11-14, documents SDK message/types, `interrupt()` and a direct
-  control request's `cancel_queued` capability. The CLI guide documents streaming
-  output and input options. **Inferred:** these sources do not establish a complete,
-  stable, versioned standalone specification for every raw approval/control frame.
-  A direct Rust control implementation needs versioned evidence and compatibility
-  tests; passing `--output-format stream-json` alone is not interactive parity.
-- **Read:** Anthropic's Python SDK at commit
-  [`32e96114c1a5fea0fa794ce48ff04f96553d871f`](https://github.com/anthropics/claude-agent-sdk-python/tree/32e96114c1a5fea0fa794ce48ff04f96553d871f),
-  resolved and inspected 2026-11-14, contains concrete control envelopes in
-  [`_internal/query.py`](https://github.com/anthropics/claude-agent-sdk-python/blob/32e96114c1a5fea0fa794ce48ff04f96553d871f/src/claude_agent_sdk/_internal/query.py)
-  and examples in
-  [`tests/test_tool_callbacks.py`](https://github.com/anthropics/claude-agent-sdk-python/blob/32e96114c1a5fea0fa794ce48ff04f96553d871f/tests/test_tool_callbacks.py).
-  This is pinned SDK implementation evidence, not a promise that installed CLI
-  2.1.311 accepts every current SDK frame.
-- **Read:** T3 `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`
-  imports `@anthropic-ai/claude-agent-sdk`, spawns the executable for the SDK,
-  requests partial messages, handles tool callbacks, controls, resume, fork and
-  native results. `apps/server/src/provider/ClaudeProvider.ts` probes SDK
-  initialization and `ClaudeModelCatalog.ts` merges provider-reported models
-  with its manifest. **Inferred:** T3 is evidence for SDK behavior, not proof of
-  a fully supported direct-control wire contract in Rust.
-- **Read:** [Engine reuse findings](engine-reuse-findings.md) surveys Harness
-  Bridge at its documented snapshot, `claude-codes` at
-  `e4223edcf8daf8ca28ba0b8d85473425ee72618a`, and AionCore at
-  `503a87199eb978790ca77675b39c84b241535bf3`. The first supplies a native protocol
-  state-machine reference and passive auth command, the second candidate wire
-  types, and the third parser/request examples. It records tested limits,
-  versions, licenses and why none is a complete Sphyrna interactive provider.
-  Any actual code adaptation must settle licensing and update third-party notices.
-- **Read:** The same reuse findings describe ACP via the official ACP Rust SDK
-  and separate Claude ACP adapter, with a second adapter/runtime release boundary
-  and Node or bundled-runtime requirements. **Inferred:** ACP is an alternative,
-  not evidence that approvals, resume, options or Claude parity work here.
-- **Read:** The Agent SDK overview states that, absent prior approval, third-party
-  developers may not offer claude.ai login or rate limits for their products.
-  **Inferred:** the applicability to this personal app controlling an existing
-  local CLI/account has not been determined; do not infer a legal conclusion from
-  T3's account setup or treat this finding as a new local investigation gate.
+- **Read:** stated in a document or source file named next to it.
+- **Observed:** run locally in this investigation, with the command recorded.
+- **Assumed:** a conclusion or expectation not yet backed by a run.
 
-## Installed version and bounded observation
+## Baselines
 
-- **Observed:** `/opt/homebrew/bin/claude --version` returned `2.1.311 (Claude
-  Code)`. `claude --help`, `claude auth --help` and `claude auth status --help`
-  described `--input-format stream-json`, `--output-format stream-json`,
-  `--include-partial-messages`, `--model`, `--effort`, `--resume`,
-  `--fork-session`, `--permission-mode`, `--permission-prompts`, `--tools`,
-  `--safe-mode`, `--no-session-persistence` and `auth status --json`. Help is
-  not an observation of the side effects or result of `auth status`.
-- **Read:** Help says `--bare` avoids hooks and configuration discovery but also
-  does not read OAuth/keychain auth; `--safe-mode` disables customizations while
-  retaining normal auth. Noninteractive `-p` skips workspace trust. A general
-  adapter must explicitly choose configuration and verify effective policy; a
-  safe-mode research probe is not a production policy.
-- **Observed:** One authorized inference ran from a fresh temporary directory,
-  using existing authentication and the exact command below. The directory was
-  removed at the end. The arguments request no tools, MCP, permission host or
-  session persistence; no tool/file effects, resume or approvals were tested.
+- Sphyrna source as of 2026-11-15 on `main` (`4fe7cd5` plus uncommitted work
+  from other sessions). Provider boundary read from
+  `crates/sphyrna-provider/src/lib.rs`, `protocol.rs`,
+  `crates/sphyrna-engine/src/provider_registry.rs` and
+  `crates/sphyrna-codex/README.md`.
+- Installed Claude Code: `/opt/homebrew/bin/claude`, a symlink into the
+  Homebrew cask `claude-code@latest` 2.1.311, a native `Mach-O 64-bit
+  executable arm64` (observed with `file -L`). No Node runtime is involved.
+- Official documentation retrieved 2026-11-15:
+  [headless / programmatic CLI](https://code.claude.com/docs/en/headless),
+  [Agent SDK overview](https://code.claude.com/docs/en/agent-sdk/overview),
+  [TypeScript SDK reference](https://code.claude.com/docs/en/agent-sdk/typescript),
+  [sessions](https://code.claude.com/docs/en/agent-sdk/sessions),
+  [user input](https://code.claude.com/docs/en/agent-sdk/user-input),
+  [permissions](https://code.claude.com/docs/en/agent-sdk/permissions),
+  [permission modes](https://code.claude.com/docs/en/permission-modes),
+  [hosting](https://code.claude.com/docs/en/agent-sdk/hosting) and
+  [streaming input](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode).
+- Anthropic's Python Agent SDK at
+  [`32e96114c1a5fea0fa794ce48ff04f96553d871f`](https://github.com/anthropics/claude-agent-sdk-python/tree/32e96114c1a5fea0fa794ce48ff04f96553d871f)
+  as wire-shape evidence, not as a protocol promise.
+- T3 Code at its pin `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, clean.
+  Read only: `apps/server/package.json` and
+  `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`. Nothing was
+  built, run or edited there.
+
+No credential was read or printed. No configuration, installation or sign-in
+was changed. The only user configuration read was the `defaultMode` key of
+`~/.claude/settings.json`.
+
+## Read in documentation
+
+### Supported ways to drive Claude Code
+
+- The Agent SDK overview compares four products. For an application in another
+  language it says to run the CLI as a subprocess with `-p` and JSON output.
+  The TypeScript and Python SDKs are libraries that "run the Claude Code
+  binary".
+- The hosting page: the SDK spawns a `claude` process and talks to it over
+  stdio; one session is one subprocess that owns the shell, working directory
+  and transcript files.
+- The headless page documents `-p` with `--output-format text|json|stream-json`,
+  `--include-partial-messages`, `--verbose`, `--resume`, `--continue`,
+  `--permission-mode`, `--permission-prompts host|none`, `--allowedTools` and
+  `--bare`. `--bare` is "recommended for scripted and SDK calls", will become
+  the default for `-p`, and never reads OAuth or the keychain, so it requires an
+  API key.
+- The TypeScript reference documents the control protocol in enough detail for
+  a direct client, and addresses one explicitly: "a client that drives the CLI's
+  control protocol directly" may set `cancel_queued` on `interrupt`, and
+  callers who "parse the wire protocol yourself" must treat a missing
+  `pending_permission_requests` field as an older CLI. It documents the
+  `control_request` envelope (`type`, `request_id`, `request`), the
+  `control_response` echo of `request_id`, the `initialize` response
+  (`commands`, `agents`, `models`, `account`, `claude_code_version`, fast-mode
+  state), `pending_permission_requests` redelivery, and the open
+  `capabilities` list in `system/init` for feature detection
+  (`interrupt_receipt_v1`, `interrupt_cancel_queued_v1`, …).
+- There is no standalone, versioned wire specification. The SDK source remains
+  the most precise description of each frame.
+- Claude ACP (a separate adapter that speaks the Agent Client Protocol) and the
+  older engine-reuse candidates are surveyed in
+  [engine reuse findings](engine-reuse-findings.md); neither is an Anthropic
+  interface for this purpose.
+
+### Turn, follow-up and resume
+
+- A run's last stream line is a `result` message with text, cost, usage and
+  session metadata; failures inside the run are reported as the result on
+  stdout, invalid flags on stderr (headless).
+- `system/init` reports model, tools, MCP servers, plugins and `capabilities`,
+  and is first unless startup hook or plugin events precede it (headless).
+- `--resume <session-id>` continues a specific conversation, found by ID in
+  any project directory on this machine since v2.1.223. Transcripts live in
+  `~/.claude/projects/<encoded-cwd>/<id>.jsonl` (or under `CLAUDE_CONFIG_DIR`).
+  `--no-session-persistence` makes a run unresumable (headless, sessions).
+- `--session-id <uuid>` lets the caller choose the conversation ID (CLI help).
+- After SIGTERM, a resumed session leaves the interrupted Turn as it is; the
+  next prompt drives the conversation unless
+  `CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1` (headless).
+- With continued conversations, cost and usage figures are the conversation's
+  whole total, not the last run's (headless).
+
+### Approvals
+
+- In v2.1.302 and later, `-p` runs with no mode start in Manual mode, which the
+  SDK and settings call `default`. Calls that need approval are denied unless a
+  hook, a `--permission-prompt-tool` or an SDK `canUseTool` host approves them
+  (headless, permission modes).
+- The Python SDK converts a `can_use_tool` callback into the CLI flag
+  `--permission-prompt-tool stdio`, "so the CLI sends permission requests over
+  the control protocol" (`types.py`, `_configure_can_use_tool`).
+- A request is a `control_request` with `request.subtype: can_use_tool`,
+  `tool_name`, `input`, `permission_suggestions`, `tool_use_id` and optional
+  `blocked_path`, `decision_reason`. The answer is a `control_response`
+  carrying `behavior: allow` with `updatedInput` (and optional
+  `updatedPermissions`) or `behavior: deny` with a `message`. A
+  `control_cancel_request` withdraws an outstanding request (SDK `query.py`,
+  its tests, and the TypeScript `CanUseTool` reference).
+- Permission prompts never time out. Request ID and tool-use ID are different
+  identifiers (TypeScript reference).
+- The TypeScript reference also exposes `defaultToNo` (open on the decline
+  option, no one-key approve) and `suppressAlwaysAllowRule` (offer no
+  persistent always-allow) on a request.
+- Suggested permission updates can name a destination: `session`, `cliArg`,
+  `userSettings`, `projectSettings` or `localSettings`. A `localSettings`
+  suggestion returned in `updatedPermissions` writes
+  `.claude/settings.local.json` and persists across sessions.
+- Modes: `default` (Manual), `acceptEdits`, `plan`, `auto` (classifier),
+  `dontAsk` and `bypassPermissions`. Allow, deny and ask rules and hooks are
+  evaluated before the host is asked (permission modes, permissions).
+- `--permission-prompts none` denies anything that would prompt and removes
+  `AskUserQuestion`; denials appear as `permission_denied` system messages and
+  in the result's `permission_denials`, which is the authoritative record.
+
+### Provider questions
+
+- Claude asks by calling the `AskUserQuestion` tool, which reaches the host as
+  an ordinary `can_use_tool` request with that tool name (user input).
+- Input: 1–4 questions, each with `question`, `header` (up to 12 characters),
+  2–4 `options` of `label` and `description`, and `multiSelect`.
+- Answer: allow with `updatedInput` holding the original `questions` and an
+  `answers` object keyed by question text, valued by the chosen label, an array
+  or `", "`-joined labels for multi-select, or the user's own text for an
+  "Other" choice. An optional `response` replaces all answers with one free
+  reply.
+- `AskUserQuestion` is unavailable inside subagents, and must be listed if the
+  caller restricts `--tools`.
+
+### Stop
+
+- `interrupt` is a control request. On CLIs advertising
+  `interrupt_receipt_v1` (v2.1.205+), its response lists queued user messages
+  in `still_queued`; with `interrupt_cancel_queued_v1` (v2.1.219+) a direct
+  client may cancel them. On a clean interrupt the receipt arrives before the
+  interrupted Turn's `result` (TypeScript reference).
+- SIGTERM exits with 143, terminates running Bash process trees, records a
+  running command as killed, and leaves the Turn without a result. An
+  unanswered permission prompt stays unanswered; closing stdin first cancels it.
+  SIGINT or `interrupt` ends the Turn instead (headless).
+
+### Models, options and checks
+
+- `initialize` returns `models`, each with `value`, `resolvedModel`,
+  `displayName`, `supportsEffort`, `supportedEffortLevels`, and auto- and
+  fast-mode support (TypeScript reference, `ModelInfo`).
+- `setModel`, `setPermissionMode` and `applyFlagSettings` (including
+  `effortLevel`) work mid-session in streaming input mode.
+- `claude auth status` prints JSON by default (CLI help).
+
+### Account terms
+
+- The Agent SDK overview: "Unless previously approved, Anthropic does not allow
+  third party developers to offer claude.ai login or rate limits for their
+  products, including agents built on the Claude Agent SDK." Branding
+  guidance forbids presenting a product as "Claude Code".
+
+### T3 Code
+
+- T3 depends on `@anthropic-ai/claude-agent-sdk` `^0.3.321`
+  (`apps/server/package.json`) and passes `pathToClaudeCodeExecutable`,
+  `permissionMode`, `resume`, `resumeSessionAt`, `includePartialMessages` and a
+  `canUseTool` callback, and calls `interrupt()` (`ClaudeAdapterV2.ts`). It is
+  evidence of SDK-level behavior, not of a raw-wire contract.
+
+## Observed locally
+
+All runs on macOS arm64 27.2 with Claude Code 2.1.311 and the existing
+sign-in.
+
+- `claude --version` → `2.1.311 (Claude Code)`. `claude --help`,
+  `claude auth --help` and `claude auth status --help` list every flag cited
+  here, including `--input-format stream-json`, `--permission-mode`
+  (`acceptEdits`, `auto`, `bypassPermissions`, `manual`, `dontAsk`, `plan`),
+  `--permission-prompts`, `--session-id`, `--resume`, `--fork-session`,
+  `--safe-mode`, `--restricted`, `--setting-sources`, `--strict-mcp-config`,
+  `--tools` and `--replay-user-messages`. Help does not list
+  `--permission-prompt-tool` as an option; it is named only inside the
+  `--permission-prompts` description.
+- `claude auth status --json` (from an empty temporary folder) exited 0 in
+  0.18 s with no stderr and created no files. Fields: `loggedIn` (true),
+  `authMethod` (`claude.ai`), `apiProvider` (`firstParty`),
+  `analyticsDisabled`, `projectsDirectory`, `configDirectory`, `email`,
+  `orgId`, `orgName`, `subscriptionType`. Only field names and the three
+  values above were retained.
+- **Initialize without a Turn.** From an empty temporary folder:
+
+  ```text
+  claude -p --input-format stream-json --output-format stream-json --verbose --safe-mode --strict-mcp-config --tools '' --no-session-persistence --permission-mode manual
+  ```
+
+  stdin received exactly one line,
+  `{"type":"control_request","request_id":"probe-1","request":{"subtype":"initialize"}}`,
+  and was closed after the reply. Results:
+  - One `system/ui_invalidate` frame, then a `control_response` after 0.27 s
+    with `response.subtype: success`, `request_id: probe-1`, and
+    `pending_permission_requests: []` and `pending_user_dialog_requests: []`
+    on the wrapper.
+  - Payload keys: `account` (`apiProvider`, `email`, `organization`,
+    `subscriptionType`), `agents` (5), `commands` (55), `models`,
+    `capabilities` (`ui_surface_v1`, `mcp_call_result_not_for_model_v1`),
+    `claude_code_version` (`2.1.311`), `current_permission_mode` (`default`),
+    `session_state` (`idle`), `fast_mode_state` (`off`), `output_style`, `pid`
+    and remote-control flags.
+  - Models: `default` → `claude-opus-5-5` ("Default (recommended)"), `opus` →
+    `claude-opus-5-5`, `claude-fable-5-1[1m]` → `claude-fable-5-1`, `sonnet` →
+    `claude-sonnet-5-5`, `haiku` → `claude-haiku-5-5`; each with effort levels
+    `low, medium, high, xhigh, max` and auto-mode support.
+  - No `system/init` was emitted before a user message. Exit 0 after 1.06 s,
+    no stderr, no files in the folder, no leftover process.
+- **Missing conversation.** The same command with `--resume
+  3f1c2b9e-0d4a-4e6b-9a51-7c2d8e0f1a23` (a random UUID) in place of
+  `--no-session-persistence`: exit 1 after 0.8 s, stderr `No conversation
+  found with session ID: <id>`, one `result` frame with subtype
+  `error_during_execution` and `is_error`, and no `control_response`. No
+  project directory or transcript was created.
+- **User default mode.** `~/.claude/settings.json` sets
+  `permissions.defaultMode` to `auto`. This explains why the unflagged
+  2026-11-14 run below reported `permissionMode: auto`, and why the adapter
+  must always pass its mode and verify it.
+- **One live Turn, 2026-11-14 (owner-authorized at the time).** From a fresh
+  temporary folder:
 
   ```text
   claude -p 'Reply with exactly the word OK.' --model claude-haiku-5-5 --effort medium --output-format stream-json --verbose --include-partial-messages --safe-mode --strict-mcp-config --tools '' --permission-prompts none --no-session-persistence
   ```
 
-- **Observed:** Exit 0 in 2.42 s, no stderr, 11 newline-delimited JSON frames:
-  `system/init`, `system/status`, `stream_event/message_start`,
-  `stream_event/content_block_start`, `stream_event/content_block_delta`
-  (`text_delta`), `assistant`, `stream_event/content_block_stop`,
-  `stream_event/message_delta`, `stream_event/message_stop`, `rate_limit_event`,
-  and `result/success`. Init and assistant model were `claude-haiku-5-5`;
-  init reported zero tools and MCP servers. Result had `is_error: false`,
-  `stop_reason: end_turn`, text `OK`, `usage` and a `modelUsage` entry for that
-  model. The reported init `permissionMode` was `auto`; no permission flag was
-  supplied. Effective effort was not exposed in the retained, redacted fields;
-  only requested `medium` is known. No account identifiers, tokens, session IDs
-  or raw message payloads were retained.
-- **Observed:** the child exited and no member of its original process group
-  remained immediately afterward. **Inferred:** this narrow check does not prove
-  removal of reparented or new-session descendants, nor Sphyrna's macOS
-  coalition cleanup. The one result proves neither authentication-check semantics
-  nor compatibility beyond the command and installed version recorded above.
+  Exit 0 in 2.42 s, no stderr, 11 frames: `system/init`, `system/status`,
+  `stream_event` (`message_start`, `content_block_start`,
+  `content_block_delta` with `text_delta`), `assistant`, `stream_event`
+  (`content_block_stop`, `message_delta`, `message_stop`),
+  `rate_limit_event`, `result/success`. Init and assistant reported the
+  requested model; init reported no tools or MCP servers and
+  `permissionMode: auto`. The result had `is_error: false`,
+  `stop_reason: end_turn`, text `OK`, `usage` and `modelUsage`. Effective
+  effort was not visible. The child's process group was empty afterwards.
 
-## Read control-wire shapes
+### Four approved live Turns, 2026-11-15
 
-- **Read:** In the pinned Python SDK `src/claude_agent_sdk/_internal/query.py`,
-  streaming mode sends a newline-terminated `control_request` with an outer
-  `request_id` and nested `request.subtype`, including `initialize` and
-  `interrupt`. It correlates `control_response.response.request_id`; a success
-  has `response.subtype: success` and a nested `response` payload, while an
-  error has `response.subtype: error` and an error. The SDK's
-  `src/claude_agent_sdk/_internal/transport/subprocess_cli.py` sends
-  `--input-format stream-json` and keeps stdin/stdout piped.
-- **Read:** That SDK's test requests and handler represent a native tool prompt
-  as `control_request` with `request.subtype: can_use_tool`, `tool_name`,
-  `input`, `permission_suggestions` and optionally `tool_use_id`. The host's
-  success payload carries `behavior: allow` plus `updatedInput` (the SDK uses
-  original input if none was supplied), or `behavior: deny` plus `message`;
-  optional `updatedPermissions` can change rules. A
-  `control_cancel_request` identifies the withdrawn `request_id`; the SDK
-  cancels the handler and sends no late answer. `request_id` and `tool_use_id`
-  are different identifiers and must not be conflated.
-- **Inferred:** These shapes are suitable starting fixtures for the proposed
-  external peer, not observations of approval or interrupt traffic from CLI
-  2.1.311. Verify callback activation, exact framing, terminal/receipt ordering
-  and cancellation with controlled installed-version evidence before calling
-  the adapter compatible.
+The owner approved up to four `haiku` Turns in a disposable folder with the
+existing sign-in and no settings changes (relayed by the coordinating session,
+Claude Fable 5.2). All four ran in one conversation in `/tmp/gen14-live`, each
+in a fresh process:
 
-## Operation comparison and semantics
+```text
+claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --safe-mode --strict-mcp-config --tools Bash,AskUserQuestion --permission-mode manual --permission-prompt-tool stdio --model haiku --effort low --max-budget-usd 1 (--session-id <uuid> | --resume <uuid>)
+```
 
-| Boundary operation | Codex in Sphyrna | Claude evidence / limit |
+Each run wrote `initialize`, waited for its success reply, wrote one user
+message `{"type":"user","message":{"role":"user","content":"…"},"parent_tool_use_id":null}`,
+answered control requests, and closed stdin after `result`. Safe mode was used
+so the user's own hooks did not run during the probe; it does not change the
+frames below. The folder, logs and the probe transcript under
+`~/.claude/projects/-private-tmp-gen14-live/` were deleted afterwards.
+
+- **Startup.** `system/init` arrives only after the first user message, about
+  0.1 s later. On the first run its `session_id` equalled the `--session-id`
+  value; on every resumed run it equalled the resumed id. `cwd` was reported as
+  `/private/tmp/gen14-live`, the canonical path of `/tmp/gen14-live`.
+  `permissionMode` was `default`, `model` `claude-haiku-5-5`, `tools`
+  `AskUserQuestion` and `Bash`. Its `capabilities` list is longer than the one
+  in the `initialize` reply: `interrupt_receipt_v1`,
+  `interrupt_cancel_queued_v1`, `interrupt_send_now_v1`,
+  `interrupt_requeue_taken_v1`, `msg_lifecycle_v1`, `request_marker_lists_v1`,
+  `lifecycle_wakeup_source_v1`, `sdk_mcp_tools_list_changed`,
+  `sdk_mcp_manifests`, `mcp_read_resource_v1`, `mcp_tool_ui_meta_v1`,
+  `ui_surface_v1`, `mcp_call_result_not_for_model_v1`.
+- **Approval, Turn 1** (`touch first.txt`, then `touch second.txt`). Each
+  command arrived first as an `assistant` `tool_use` block, then as a
+  `control_request` with `request_id` (a UUID, different from `tool_use_id`)
+  and `request`: `subtype: can_use_tool`, `tool_name: Bash`, `display_name`,
+  `input` (`command`, `description`), `description`, `blocked_path` (the
+  absolute file path), `tool_use_id`, and `permission_suggestions`: an
+  `addRules` allow rule for the exact command with destination
+  `localSettings`, `addDirectories` for the workspace with destination
+  `session`, and `setMode` `acceptEdits` with destination `session`.
+  - Deny: `{"type":"control_response","response":{"subtype":"success","request_id":"<id>","response":{"behavior":"deny","message":"Denied by the Sphyrna probe"}}}`
+    produced a `user` `tool_result` with `is_error: true` and our message;
+    the file was not created; the result's `permission_denials` listed the
+    call.
+  - Allow: the same envelope with `{"behavior":"allow","updatedInput":<original input>}`
+    ran the command (`tool_result` "(Bash completed with no output)"); only
+    `second.txt` existed afterwards.
+- **Question and resume, Turn 2** (`--resume`). The model called
+  `AskUserQuestion`; the `control_request` had `tool_name: AskUserQuestion`,
+  the `questions` input (`question`, `header`, `options` of `label` and
+  `description`, `multiSelect`), `tool_use_id`, `requires_user_interaction:
+  true` and no suggestions. Answering allow with `updatedInput` =
+  `{"questions":[…original…],"answers":{"Which color?":"Blue"}}` gave the
+  tool result `Your questions have been answered: "Which color?"="Blue"…`. The
+  reply named the chosen color and both files from Turn 1, so context survived
+  the new process.
+- **Streaming.** Text, thinking and tool input stream as `stream_event`
+  deltas (`text_delta`, `thinking_delta`, `signature_delta`,
+  `input_json_delta`), followed by the complete `assistant` message per block.
+  Thinking blocks arrived with **empty `thinking` text** and only a signature,
+  so reasoning text was not available to display in this configuration.
+- **Other frames.** `system/ui_invalidate` (before init), `system/status`
+  (`requesting`), `system/thinking_tokens` (estimates), `system/task_summary`,
+  `system/post_turn_summary` (`status_category`, `needs_action`) and
+  `rate_limit_event`. A `system/task_summary` also arrived **after** `result`
+  and before exit.
+- **Result.** `result/success` with `is_error`, `stop_reason: end_turn`,
+  `terminal_reason: completed`, `result` text, `session_id`, `num_turns`,
+  `permission_denials`, `usage`, `modelUsage` (`claude-haiku-5-5`) and
+  `total_cost_usd` (0.0016 to 0.0026 per run). These four numbers alone do not
+  show whether the cost is per run or cumulative.
+- **Exit.** Every run exited 0 about 0.6 s after stdin closed, no stderr, no
+  leftover child processes. Runs took 4.2 to 6.9 s.
+- **Built-in guard, Turn 3** (`sleep 30`, intended for Stop). Claude Code
+  rejected the command itself before any approval request: an immediate
+  `tool_result` with `is_error: true` and `<tool_use_error>Blocked: standalone
+  sleep 30 …`. No `can_use_tool` arrived, so Stop was not exercised.
+- **Turn 4** (a Python 30-second wait, meant for Stop). The model declined to
+  run it, calling it a workaround of the earlier block, and made no tool call.
+
+The approved budget was then used up. **Still not observed:** an interrupt
+receipt and the frame that ends an interrupted Turn, Stop while an approval is
+pending, process cleanup after Stop, a `control_cancel_request`, hook and MCP
+startup in a normal (non-safe) launch, and descendant cleanup beyond these
+short commands.
+
+## Assumed
+
+- The `interrupt` control request, its receipt and the end of an interrupted
+  Turn behave as the TypeScript reference describes (receipt first, then a
+  `result`); the exact `subtype`, `stop_reason` and `terminal_reason` of that
+  result are unknown.
+- `control_cancel_request` withdraws a pending approval as the SDK source shows.
+- `auth status` reads local state only and contacts no service. Its 0.18 s
+  runtime suggests so; network traffic was not captured.
+- `--safe-mode` and `--strict-mcp-config` keep checks free of hooks and MCP
+  servers. Help says so; the observed folder had neither to start.
+- The existing macOS launcher and coalition ownership contain `claude` and its
+  tool descendants when it is launched the same way as Codex. The mechanism is
+  executable-agnostic in design, but the launcher is Codex-named and untested
+  with Claude.
+- Model aliases (`opus`, `sonnet`, `default`) move to newer models over time;
+  storing the resolved id on the Turn records what actually ran.
+- Thinking text may be present for other models or settings; the adapter must
+  handle both empty and non-empty thinking blocks.
+
+## Alternatives
+
+| Interface | What it needs | Approvals, questions, Stop | Fit and cost |
+| --- | --- | --- | --- |
+| **Native CLI, stream-JSON both ways, `--permission-prompt-tool stdio`** (recommended) | Only the installed native `claude` | All over one pipe; same frames the SDKs use | Matches the Codex adapter shape and D-1. Cost: parse a wire with no standalone spec; pin a tested version, feature-detect `capabilities`, keep a scripted peer. |
+| TypeScript Agent SDK in a Node sidecar | Bundled Node runtime plus SDK package; a small JSON protocol between Rust and the sidecar | Fully documented callbacks | Most officially supported. Cost: second runtime to package and update, an extra process layer inside the ownership boundary, two protocols to keep in step. Best fallback. |
+| Python Agent SDK sidecar | Python runtime plus SDK | As above | Same cost as Node with a less common packaged runtime. |
+| One-shot `claude -p` per message, text input, `--resume` | Only the CLI | Approvals only through an MCP prompt tool that Sphyrna would host; no questions; Stop only by signal | Simplest, but loses questions and clean Stop. Not enough for M1. |
+| Claude ACP adapter | Third-party Node adapter plus ACP Rust SDK | Through ACP | Not an Anthropic interface; adds a dependency that lags Claude Code releases. |
+| Interactive terminal (PTY) | Only the CLI | Screen scraping | Unsupported and fragile. Rejected. |
+
+The recommendation is not a claim of SDK-level stability. It is reversible: the
+fallback sidecar would sit behind the same provider boundary, and the scripted
+peer and acceptance scenarios would stay valid.
+
+## Capability summary for the recommended interface
+
+| Need | Can | Cannot or unverified |
 | --- | --- | --- |
-| Start, workspace, model | **Read:** `crates/sphyrna-codex/README.md`: app-server stdio, policy verified, one runtime per Turn. | **Read:** SDK `cwd` and `model`, and CLI working directory/`--model`; **observed:** requested model was reported by init and assistant in the one probe. Effective enforcement of workspace and requested effort remain unverified. |
-| Text, work and terminal | **Read:** Codex emits item/delta and Turn terminal events; completed content is persisted by Sphyrna. | **Observed:** text delta, complete assistant and success result in the sequence above. **Read:** [streaming output](https://code.claude.com/docs/en/agent-sdk/streaming-output) and T3 adapter map tool use/results too; result subtype and `is_error` must both be interpreted. De-duplicate partial and complete messages. Tool events were not observed here. |
-| Approval / question | **Read:** Codex adapter retains native request IDs and response variants; answer selection, pipe submission, native resolution and operation outcome are separate. | **Read:** [user-input](https://code.claude.com/docs/en/agent-sdk/user-input) gives `canUseTool` allow with `updatedInput` or deny with message. `AskUserQuestion` is a distinct tool: return original questions plus answers keyed by question text, with labels, multiple selections or free text. T3 keys pending requests to native tool-use ID and cancels when callback signal withdraws. **Inferred:** direct wire envelopes, exact answer lifetime and delivery confirmation remain unobserved. |
-| Permission policy | **Read:** existing Codex mode is workspace-write/on-request with user approval and explicit verified policy. D-7 requires equivalent provider enforcement before sharing labels. | **Read:** [permission modes](https://code.claude.com/docs/en/permission-modes) distinguish manual/SDK `default`, `acceptEdits`, `plan`, `auto`, `dontAsk` and `bypassPermissions`; allow/deny/ask rules and hooks change evaluation. `acceptEdits` automatically covers edits and common filesystem commands, `dontAsk` denies prompts, and `auto` uses a classifier. T3 maps its own policy in `ClaudeAdapterV2.ts` around `permissionModeForClaudeRuntimePolicy`. **Inferred:** none proves equivalence to Codex's sandbox and network boundaries; the probe's `auto` result makes implicit defaults especially unsuitable. |
-| Approval scope | **Read:** Codex options have provider-specific scope and session approval is conservatively labelled for the Turn under one-runtime-per-Turn. | **Read:** [SDK types](https://code.claude.com/docs/en/agent-sdk/typescript) list `session`, `cliArg`, `userSettings`, `projectSettings`, `localSettings` destinations; [user-input](https://code.claude.com/docs/en/agent-sdk/user-input) says a local-settings suggestion writes a file. **Inferred:** avoid silently persisting permissions; exact accepted options and lifetime need spec and native verification. |
-| Stop | **Read:** Codex interrupt is a request; terminal evidence and owned-process cleanup finish the Turn. | **Read:** SDK `interrupt()` has a receipt on supported CLIs; a direct `interrupt` may request `cancel_queued` if advertised, and receipt is not terminal. `-p` SIGTERM leaves the Turn unfinished, while documented SIGINT/SDK interrupt ends it ([headless](https://code.claude.com/docs/en/headless), [SDK reference](https://code.claude.com/docs/en/agent-sdk/typescript)). T3 interrupts its active query and closes it. **Inferred:** exact raw wire frames, races and effective descendant cleanup require tests. |
-| Resume / missing | **Read:** Codex stores confirmed conversation reference, resumes explicitly with same instance/workspace/policy and never creates a fresh replacement if missing. | **Read:** [sessions](https://code.claude.com/docs/en/agent-sdk/sessions) and CLI `--resume` use a session ID; no-session-persistence cannot resume. T3 refuses an empty transcript and delegates unreadable/missing transcript behavior to the CLI. **Inferred:** actual missing-ID behavior, identity confirmation and policy verification need installed-version tests; never infer successful native resume from a supplied ID. |
-| Rewind / fork / steer | **Read:** Codex schema exposes revert/fork/steer; this app does not yet offer them as real capabilities. | **Read:** SDK reference offers `resumeSessionAt` with `resumeDropsTurn` guard and `forkSession(upToMessageId)`. T3 stores a resume head for rollback and sends priority-now input for active steering, refusing a steer that races the terminal. **Inferred:** their exact direct CLI availability/behavior, retained conversation and workspace coherence are unverified. `rewindFiles()` is not conversation rollback and misses most Bash and subagent effects ([file checkpointing](https://code.claude.com/docs/en/agent-sdk/file-checkpointing)). C3 remains gated. |
-| Check / catalog | **Read:** Codex setup does passive version/initialize/account/model reads without starting a Turn, documented in its README. | **Observed:** help exposes `auth status --json`; status itself was not run. **Read:** T3 `ClaudeProvider.ts` initializes an SDK query for account/models without a prompt, but a provider session can load hooks/MCP; this is not automatically P4-safe. SDK `supportedModels()` returns model info including supported effort when available, while T3 also uses a refreshable manifest. **Inferred:** prove passive status and model-discovery side effects separately; return unknown on failed checks and do not substitute a stale list for current access. |
-| Usage | **Read:** Codex reports token usage where available. | **Observed:** Claude success had `usage` and `modelUsage`. **Read:** [usage guide](https://code.claude.com/docs/en/agent-sdk/cost-tracking) says result `usage` excludes subagent activity and `modelUsage` includes it; both success and error results can be incomplete, cost is estimated, and streamed multi-Turn accounting is cumulative. **Inferred:** display unavailable when not reported and do not sum repeated cumulative values. |
-| Ownership | **Read:** `crates/sphyrna-codex/src/runtime_job.rs` and README use a per-store launchd job/coalition, durable ownership record and identity-checked cleanup before terminal. | **Inferred:** the same kernel ownership mechanism may contain a Claude process and its fork/exec descendants if launched through it, but module names/launcher packaging and escaped-process behavior need refactoring and real-process tests. This investigation did not establish unchanged reuse. |
+| First message | Start in the workspace with chosen model, effort and mode; stream text, thinking, tool use and results; end on `result`. App chooses the conversation ID with `--session-id` and `system/init` confirms it (observed). | Thinking text arrived empty (observed for `haiku`); `system/init` comes only after the first user message. |
+| Follow-up | Fresh runtime per Turn with `--resume <id>`; same id and full context kept (observed). | Steering a running Turn (later capability; would need a long-lived runtime). |
+| Resume after restart | Same as follow-up; transcript is on local disk. Missing ID fails visibly (observed). | A Turn that was running at shutdown stays unfinished in Claude's transcript; deleted or moved transcripts cannot be recovered. |
+| Approvals | Per-call allow or deny over the pipe (observed); suggestions for a session mode change, a session directory or a persistent rule; withdrawal by cancel request (read). | No proven equivalent of Codex's sandbox or network policy (D-7); the persistent rule suggestion writes `.claude/settings.local.json`; Claude Code's own guards can reject a command before any approval (observed). |
+| Provider questions | `AskUserQuestion` as structured questions with options, multi-select and free text; answered over the pipe (observed, single select). | Not inside subagents; at most 4 questions × 4 options; answers keyed by question text. |
+| Stop | `interrupt` control request with receipt; process cleanup afterwards (read). | Not observed live: receipt, the frame that ends an interrupted Turn, and cleanup after Stop. |
+| Models and options | Passive `initialize` lists models, resolved IDs and effort levels in about 0.3 s (observed). | List reflects the account and CLI version at check time only. |
+| Install and sign-in | `--version`, `auth status --json`, and `initialize` account fields (observed). | Sign-in validity against the service is not proven until a Turn runs. |
+| Usage | `usage`, `modelUsage`, estimated `total_cost_usd` on `result` (observed). | Documented as cumulative for resumed conversations; cost is an estimate. |
 
-## Recommended adapter and scripted-peer proposal
+## Live checks still needed
 
-- **Inferred:** Keep the engine, storage, provider trait and current ownership
-  guarantees. Start with version-scoped CLI streaming in a dedicated provider
-  adapter; isolate wire parsing and request IDs from the engine, retain complete
-  native context for answers, and preserve the app's existing no-replay and
-  cleanup-before-terminal invariants. Compare direct control against a small
-  SDK bridge and ACP if the missing wire semantics would require rebuilding a
-  large unstable SDK (D-1). Do not claim that the path is ready for release yet.
-- **Read:** `crates/sphyrna-provider/src/lib.rs` offers start, inspect, interrupt,
-  answer and reaping; its present `ProviderEvent` has no structured question,
-  capability registry, checkpoint or rollback action. **Inferred:** the peer
-  must exercise the real adapter through the process boundary; any missing
-  contract extension belongs to the single engine/contract owner.
-- **Inferred:** A deterministic external `sphyrna-scripted-claude` should accept
-  the same version-appropriate launch args and stdin/stdout framing as the chosen
-  adapter. Scripts should cover: fragmented JSON lines and stderr separation;
-  init/model/cwd mismatch; partial and complete text without duplication; tool
-  call and result; approval/question with correlated IDs, allow/deny and
-  withdrawal; Stop before/during prompt, acknowledgement then terminal and late
-  output; process exit without terminal; resumable ID, missing/mismatched ID and
-  no replacement conversation; stale or malformed messages; bounded output and
-  descendant cleanup. Exercise failed writes and response/Stop races so a local
-  click cannot be mistaken for provider delivery.
-- **Inferred:** Populate exact control envelopes only from installed-version
-  captures or pinned wire types, and document which are not official protocol
-  guarantees. A peer passing its own invented messages cannot establish live
-  compatibility. Separately prove that checks never start MCP/hooks/login, and
-  conduct approved, disposable live gates with actual tool effects, permission
-  enforcement, approvals, Stop, resume and process cleanup.
-
-## Open decisions and residuals
-
-- **Inferred:** Recommend a provisional native path, with SDK bridge or ACP as
-  fallback if version maintenance or missing controls violate D-1. Reversal
-  swaps the adapter behind the same engine boundary; the process/contract tests
-  should remain valid. Wire format stability and dependency/license cost remain
-  to be assessed before implementation.
-- **Inferred:** Recommend expose Claude-native permission modes if no fully
-  equivalent cross-provider policy can be proved; alternative shared labels are
-  acceptable only once sandbox, network, rule, hook and approval behavior match.
-  Verify the effective mode rather than relying on a name or default.
-- **Inferred:** Choose a P4-safe instance/auth/catalog design after separately
-  measuring `auth status` and provider model discovery side effects. Alternative
-  a clearly stale manifest keeps offline context but cannot guarantee new models
-  or account access. No credentials or global settings need to be changed here.
-- **Inferred:** Claude rollback via a resume head and native fork are candidates,
-  not accepted exact Revert. Keep the C3 cost/provider/recovery gate and assess
-  partial failure before offering it. All owner-facing choices remain reversible
-  through a provider capability/spec change.
+Stop was not observed in the four approved Turns. Before the Claude adapter is
+accepted ([GEN-15](https://linear.app/gencberke/issue/GEN-15)), a live run must
+show, in a **fresh** conversation (a resumed one remembers earlier blocks) and
+with a long command that Claude Code does not block (not a standalone `sleep`):
+the `interrupt` receipt, the frame that ends the interrupted Turn, Stop while an
+approval is pending, and that no child process survives. That run needs its own
+owner approval.
