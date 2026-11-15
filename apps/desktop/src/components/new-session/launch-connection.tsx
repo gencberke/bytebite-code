@@ -39,7 +39,7 @@ export function LaunchConnection({
         Connection details
       </DisclosureRow>
       {expanded ? (
-        <div className="flex flex-col gap-2 rounded-md border bg-card p-3 text-xs text-card-foreground">
+        <div className="flex flex-col gap-2 rounded-lg border bg-card p-3 text-xs text-card-foreground">
           <label className="flex flex-col gap-1">
             Workspace
             <Input

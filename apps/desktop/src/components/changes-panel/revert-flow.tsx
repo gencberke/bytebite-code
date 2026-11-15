@@ -1,5 +1,6 @@
-import { Check, CircleAlert, Loader2, RotateCcw } from 'lucide-react'
+import { Check, CircleAlert, RotateCcw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Spinner } from '@/components/ui/spinner'
 import {
   Dialog,
   DialogContent,
@@ -52,9 +53,9 @@ export function RevertFlow({
         data-revert-phase={view.phase}
       >
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-base">
+          <DialogTitle className="flex items-center gap-2">
             {busy ? (
-              <Loader2 className="size-4 animate-spin" />
+              <Spinner />
             ) : view.phase === 'success' ? (
               <Check className="size-4 text-status-success" />
             ) : view.phase === 'unavailable' ? (
@@ -82,7 +83,7 @@ export function RevertFlow({
               {view.affectedPaths.length ? (
                 <ul
                   aria-label="Affected files"
-                  className="max-h-40 overflow-y-auto rounded-md border bg-editor-surface px-3 py-2 font-mono text-xs"
+                  className="max-h-40 overflow-y-auto rounded-lg border bg-editor-surface px-3 py-2 font-mono text-xs"
                 >
                   {view.affectedPaths.map((path) => (
                     <li key={path} className="break-all py-1">
@@ -94,7 +95,7 @@ export function RevertFlow({
                 <p className="text-muted-foreground">No workspace file changes.</p>
               )}
             </div>
-            <div className="space-y-1 rounded-md border px-3 py-2 text-xs">
+            <div className="space-y-1 rounded-lg border px-3 py-2 text-xs">
               <p className="font-medium">Mock backup destination</p>
               <p className="break-all font-mono text-muted-foreground">{view.backupDestination}</p>
               <p className="text-muted-foreground">Preview only. No backup is written; retention is not defined.</p>

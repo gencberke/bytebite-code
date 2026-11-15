@@ -1,10 +1,22 @@
 import { clsx, type ClassValue } from 'clsx'
 import { extendTailwindMerge } from 'tailwind-merge'
 
-// The custom type steps in styles/main.css. Without them, tailwind-merge reads `text-row`
-// as a color and drops it when a real color class follows.
-const twMerge = extendTailwindMerge({
-  extend: { theme: { text: ['2xs', '3xs', 'row', 'chat-code'] } }
+// The custom steps and recipes in styles/main.css. Without them, tailwind-merge reads
+// `text-row` as a color and drops it when a real color class follows, and cannot tell that
+// `h-control-sm` and `h-6`, or `focus-ring` and `focus-ring-inset`, replace each other.
+const twMerge = extendTailwindMerge<'focus-indicator'>({
+  extend: {
+    theme: {
+      text: ['2xs', '3xs', 'row', 'chat-code', 'label'],
+      spacing: ['control-2xs', 'control-xs', 'control-sm', 'control-md', 'control-lg', 'bar', 'bar-sm'],
+      shadow: ['floating'],
+      ease: ['settle']
+    },
+    classGroups: {
+      transition: [{ transition: ['control'] }],
+      'focus-indicator': ['focus-ring', 'focus-ring-inset', 'focus-field']
+    }
+  }
 })
 
 /** Joins class names and resolves conflicting Tailwind utilities, last one wins. */

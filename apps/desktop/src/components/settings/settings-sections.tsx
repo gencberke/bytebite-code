@@ -3,6 +3,7 @@ import type { DetailLevel, TimelineDetail } from '@/components/session-timeline/
 import type { TransparencyLevel } from '@/components/app-shell/app-shell'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { Button } from '@/components/ui/button'
+import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/class-names'
 import { shortcutLabel } from '@/lib/shortcuts'
@@ -208,8 +209,8 @@ export function ProviderSettings({ instances, checking, onRefresh }: { instances
       title="Providers"
       description="Sphyrna uses the providers installed and signed in on this computer."
       action={
-        <Button variant="ghost" size="xs" onClick={onRefresh} disabled={checking}>
-          <RefreshCw className={cn(checking && 'animate-spin')} />
+        <Button variant="ghost" size="sm" onClick={onRefresh} disabled={checking}>
+          {checking ? <Spinner /> : <RefreshCw />}
           {checking ? 'Checking…' : 'Check again'}
         </Button>
       }
@@ -222,16 +223,16 @@ export function ProviderSettings({ instances, checking, onRefresh }: { instances
             key={instance.id}
             label={
               <span className="flex items-center gap-2.5">
-                <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted">
+                <span className="flex size-control-sm shrink-0 items-center justify-center rounded-md bg-muted">
                   <ProviderMark provider={instance.provider} />
                 </span>
                 <span className="flex min-w-0 flex-col">
                   <span className="truncate">{instance.name ? `${instance.provider.name} · ${instance.name}` : instance.provider.name}</span>
                   <span className="truncate font-mono text-2xs text-muted-foreground">{instance.command}</span>
+                  {instance.hint ? <span className="mt-0.5 text-xs text-muted-foreground">{instance.hint}</span> : null}
                 </span>
               </span>
             }
-            description={instance.hint ? <span className="pl-9.5">{instance.hint}</span> : undefined}
           >
             <span className={cn('flex shrink-0 items-center gap-1.5 text-xs', instance.status === 'not-found' ? 'text-muted-foreground' : 'text-foreground')}>
               <StatusIcon className={cn('size-3.5', status.className)} />

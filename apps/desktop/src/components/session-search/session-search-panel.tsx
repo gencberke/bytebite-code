@@ -1,7 +1,17 @@
 import { MessageSquare, User } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { ProjectTile } from '@/components/session-list/project-tile'
 import { SessionStateIcon } from '@/components/session-list/session-state-icon'
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandStatus
+} from '@/components/ui/command'
+import { Kbd } from '@/components/ui/kbd'
 import { HighlightedText } from './highlighted-text'
 import type { MessageResultView, SessionResultView, SessionSearchResultsView } from './session-search-view'
 
@@ -13,25 +23,22 @@ type SessionSearchPanelProps = {
   onOpen: (sessionId: string, messageId?: string) => void
 }
 
-const groupClass = '[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-2xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground'
-
 /**
  * The body of the session search palette (orca-screens.md, answer 16). The engine searches;
- * the panel only shows what it is given, so cmdk's own filtering is off.
+ * the panel only shows what it is given, so cmdk's own filtering is off. The search icon, the
+ * group headings and every row's leading mark share one left edge.
  */
 export function SessionSearchPanel({ query, onQueryChange, results, onOpen }: SessionSearchPanelProps) {
   return (
     <Command shouldFilter={false} loop className="bg-transparent">
-      <CommandInput value={query} onValueChange={onQueryChange} placeholder="Search sessions and messages" className="h-12" wrapperClassName="h-12 px-4" />
-      <CommandList className="max-h-96 px-2 py-2">
-        {results.kind === 'searching' ? (
-          <p className="px-2 py-6 text-center text-xs text-muted-foreground">Searching…</p>
-        ) : null}
+      <CommandInput size="lg" value={query} onValueChange={onQueryChange} placeholder="Search sessions and messages" />
+      <CommandList className="max-h-96 p-2">
+        {results.kind === 'searching' ? <CommandStatus>Searching…</CommandStatus> : null}
         {results.kind === 'recent' ? (
           results.sessions.length === 0 ? (
-            <p className="px-2 py-6 text-center text-xs text-muted-foreground">No sessions yet.</p>
+            <CommandStatus>No sessions yet.</CommandStatus>
           ) : (
-            <CommandGroup heading="Recent" className={groupClass}>
+            <CommandGroup heading="Recent">
               {results.sessions.map((session) => (
                 <SessionResultRow key={session.sessionId} session={session} onOpen={onOpen} />
               ))}
@@ -40,16 +47,16 @@ export function SessionSearchPanel({ query, onQueryChange, results, onOpen }: Se
         ) : null}
         {results.kind === 'results' ? (
           <>
-            <CommandEmpty className="py-6 text-center text-xs text-muted-foreground">No session or message matches “{query}”.</CommandEmpty>
+            <CommandEmpty>No session or message matches “{query}”.</CommandEmpty>
             {results.sessions.length > 0 ? (
-              <CommandGroup heading="Sessions" className={groupClass}>
+              <CommandGroup heading="Sessions">
                 {results.sessions.map((session) => (
                   <SessionResultRow key={session.sessionId} session={session} onOpen={onOpen} />
                 ))}
               </CommandGroup>
             ) : null}
             {results.messages.length > 0 ? (
-              <CommandGroup heading="Messages" className={groupClass}>
+              <CommandGroup heading="Messages">
                 {results.messages.map((message) => (
                   <MessageResultRow key={message.messageId} message={message} onOpen={onOpen} />
                 ))}
@@ -58,18 +65,31 @@ export function SessionSearchPanel({ query, onQueryChange, results, onOpen }: Se
           </>
         ) : null}
       </CommandList>
-      <div className="flex items-center justify-end gap-3 border-t px-4 py-2 text-2xs text-muted-foreground">
-        <span>↑↓ to move</span>
-        <span>↵ to open</span>
-        <span>Esc to close</span>
+      <div className="flex min-h-control-lg items-center justify-end gap-4 border-t px-4 text-xs text-muted-foreground">
+        <KeyHint keys={['↑', '↓']}>to move</KeyHint>
+        <KeyHint keys={['↵']}>to open</KeyHint>
+        <KeyHint keys={['Esc']}>to close</KeyHint>
       </div>
     </Command>
   )
 }
 
+function KeyHint({ keys, children }: { keys: string[]; children: ReactNode }) {
+  return (
+    <span className="flex items-center gap-1.5">
+      <span className="flex items-center gap-0.5">
+        {keys.map((key) => (
+          <Kbd key={key}>{key}</Kbd>
+        ))}
+      </span>
+      {children}
+    </span>
+  )
+}
+
 function SessionResultRow({ session, onOpen }: { session: SessionResultView; onOpen: SessionSearchPanelProps['onOpen'] }) {
   return (
-    <CommandItem value={`session:${session.sessionId}`} onSelect={() => onOpen(session.sessionId)} className="h-9 gap-2.5 text-row">
+    <CommandItem value={`session:${session.sessionId}`} onSelect={() => onOpen(session.sessionId)} className="min-h-control-lg gap-2.5">
       <ProjectTile project={session.project} />
       <span className="min-w-0 flex-1 truncate text-foreground">
         <HighlightedText text={session.title} matches={session.titleMatches} />

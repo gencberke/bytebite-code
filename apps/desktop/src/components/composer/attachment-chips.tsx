@@ -1,4 +1,6 @@
-import { FileText, ImageIcon, ImageOff, Loader2, X } from 'lucide-react'
+import { FileText, ImageIcon, ImageOff, X } from 'lucide-react'
+import { IconButton } from '@/components/ui/icon-button'
+import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import type { AttachmentView } from './composer-view'
 
@@ -16,11 +18,12 @@ export function AttachmentChips({ attachments, onRemove, onInspect }: Attachment
       {attachments.map((attachment, index) => (
         <li key={attachment.id} className="relative">
           {onInspect ? (
+            // ui-check-ignore raw-button: the thumbnail itself is the control; no control height fits a tile
             <button
               type="button"
               aria-label={`Inspect ${attachment.name}`}
               onClick={() => onInspect(attachment.id)}
-              className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="group/attachment block rounded-md transition-control focus-ring"
             >
               <AttachmentChip attachment={attachment} number={index + 1} />
             </button>
@@ -28,14 +31,19 @@ export function AttachmentChips({ attachments, onRemove, onInspect }: Attachment
             <AttachmentChip attachment={attachment} number={index + 1} />
           )}
           {onRemove ? (
-            <button
-              type="button"
-              aria-label={`Remove ${attachment.name}`}
+            <IconButton
+              // Opaque fills: it overlaps the thumbnail's corner. The mark stays small; a
+              // transparent edge grows its hit area to the control-xs step, above the next tile.
+              variant="secondary"
+              size="2xs"
+              side="top"
+              label={`Remove ${attachment.name}`}
+              tooltip="Remove"
               onClick={() => onRemove(attachment.id)}
-              className="absolute -top-1.5 -right-1.5 flex size-4 items-center justify-center rounded-full border bg-background text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              className="absolute -top-2 -right-2 z-10 rounded-full border text-muted-foreground before:absolute before:top-1/2 before:left-1/2 before:size-control-xs before:-translate-1/2 hover:text-foreground"
             >
-              <X className="size-2.5" />
-            </button>
+              <X className="size-3" />
+            </IconButton>
           ) : null}
         </li>
       ))}
@@ -51,7 +59,8 @@ function AttachmentChip({ attachment, number }: { attachment: AttachmentView; nu
     <div
       title={unavailable ? `${attachment.name} is no longer available` : attachment.name}
       className={cn(
-        'relative flex size-14 flex-col items-center justify-center gap-1 overflow-hidden rounded-md border bg-chat-canvas text-muted-foreground',
+        // Inside the Inspect button, the edge answers the pointer.
+        'relative flex size-14 flex-col items-center justify-center gap-1 overflow-hidden rounded-md border bg-chat-canvas text-muted-foreground transition-control group-hover/attachment:border-ring',
         unavailable && 'border-dashed'
       )}
     >
@@ -72,7 +81,7 @@ function AttachmentChip({ attachment, number }: { attachment: AttachmentView; nu
       ) : null}
       {attachment.status === 'pending' ? (
         <span className="absolute inset-0 flex items-center justify-center bg-background/60">
-          <Loader2 aria-label="Uploading" className="size-4 animate-spin" />
+          <Spinner role="img" aria-hidden={false} aria-label="Uploading" />
         </span>
       ) : null}
     </div>

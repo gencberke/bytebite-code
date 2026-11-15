@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-react'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
-import { cn } from '@/lib/class-names'
+import { RowButton } from '@/components/ui/row-button'
 import type { ShortcutId } from '@/lib/shortcuts'
 
 type SidebarNavButtonProps = {
@@ -19,23 +19,21 @@ type SidebarNavButtonProps = {
  */
 export function SidebarNavButton({ icon: Icon, label, current, shortcut, onSelect }: SidebarNavButtonProps) {
   return (
-    <button
-      type="button"
-      onClick={onSelect}
+    <RowButton
+      variant="sidebar"
+      current={current}
       aria-current={current ? 'page' : undefined}
-      data-current={current ? 'true' : undefined}
-      className={cn(
-        'group/nav flex h-8 w-full items-center gap-2 rounded-lg border border-transparent px-2 text-row text-sidebar-foreground outline-none',
-        'can-hover:hover:bg-sidebar-row-hover',
-        'data-[current=true]:border-sidebar-row-current-border data-[current=true]:bg-sidebar-row-current data-[current=true]:shadow-xs',
-        'focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-inset'
-      )}
+      onClick={onSelect}
+      className="group/nav h-control-md px-2 text-row"
     >
-      <Icon className="size-4 text-sidebar-secondary-foreground" />
-      <span className="flex-1 truncate text-left">{label}</span>
+      <Icon className="size-4 shrink-0 text-sidebar-secondary-foreground" />
+      <span className="flex-1 truncate">{label}</span>
       {shortcut ? (
-        <ShortcutHint id={shortcut} className="text-2xs text-sidebar-secondary-foreground can-hover:opacity-0 can-hover:group-hover/nav:opacity-60 group-focus-visible/nav:opacity-60" />
+        <ShortcutHint
+          id={shortcut}
+          className="text-2xs text-sidebar-secondary-foreground transition-opacity can-hover:opacity-0 can-hover:group-hover/nav:opacity-100 group-focus-visible/nav:opacity-100"
+        />
       ) : null}
-    </button>
+    </RowButton>
   )
 }

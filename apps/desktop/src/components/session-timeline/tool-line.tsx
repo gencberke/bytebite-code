@@ -1,4 +1,5 @@
-import { Eye, FilePen, Folder, Globe, Loader2, Plug, Search, SquareTerminal, Wrench } from 'lucide-react'
+import { Eye, FilePen, Folder, Globe, Plug, Search, SquareTerminal, Wrench } from 'lucide-react'
+import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { CopyButton } from './copy-button'
 import { DisclosureRow } from './disclosure-row'
@@ -20,10 +21,7 @@ export const toolKindIcon: Record<ToolCallKind, typeof Wrench> = {
 function ToolCallResult({ call }: { call: ToolCallView }) {
   if (call.status === 'running') {
     return (
-      <Loader2
-        aria-label="Running"
-        className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none text-chat-foreground-faint"
-      />
+      <Spinner role="img" aria-hidden={false} aria-label="Running" className="size-3.5 text-chat-foreground-faint" />
     )
   }
   const failedExit = call.exitCode !== undefined && call.exitCode !== 0
@@ -79,7 +77,7 @@ export function ToolLine({
           {label}
         </DisclosureRow>
       ) : (
-        <div className="flex min-h-6.5 min-w-0 items-center gap-2 px-1 text-sm text-chat-foreground-faint">
+        <div className="flex min-h-control-sm min-w-0 items-center gap-2 px-1 text-sm text-chat-foreground-faint">
           <span className="flex size-4 shrink-0 items-center justify-center">{icon}</span>
           <span className="flex min-w-0 flex-1 items-center gap-2">{label}</span>
           <ToolCallResult call={call} />
@@ -119,7 +117,7 @@ export function ToolDetailContent({
   return (
     <>
       {command && (
-        <pre className="overflow-x-auto rounded-lg border border-chat-code-border bg-chat-code-surface p-2 font-mono text-chat-code whitespace-pre-wrap text-chat-code-foreground">
+        <pre className="surface-inset overflow-x-auto px-3 py-2 font-mono text-chat-code whitespace-pre-wrap text-chat-code-foreground">
           {command}
         </pre>
       )}
@@ -128,7 +126,7 @@ export function ToolDetailContent({
           <CopyButton text={displayed} label="Copy output" disabled={copyDisabled} className="absolute top-0 right-0" />
           <pre
             className={cn(
-              'max-h-64 overflow-auto pr-9 pl-2 font-mono text-chat-code whitespace-pre-wrap',
+              'max-h-64 overflow-auto pr-9 pl-3 font-mono text-chat-code whitespace-pre-wrap',
               failed ? 'text-destructive' : 'text-chat-foreground-faint'
             )}
           >

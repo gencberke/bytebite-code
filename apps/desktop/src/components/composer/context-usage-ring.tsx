@@ -1,4 +1,4 @@
-import { Button } from '@/components/ui/button'
+import { IconButton } from '@/components/ui/icon-button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/class-names'
 import type { ContextUsageView } from './composer-view'
@@ -22,14 +22,10 @@ export function ContextUsageRing({ usage, defaultOpen }: ContextUsageRingProps) 
   return (
     <Popover defaultOpen={defaultOpen}>
       <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className={cn('size-7', critical && 'text-destructive')}
-          aria-label={`Context ${percent}% used`}
-        >
+        <IconButton size="xs" side="top" label={`Context ${percent}% used`} className={cn(critical && 'text-destructive')}>
           <svg viewBox="0 0 16 16" className="size-4 -rotate-90" aria-hidden="true">
-            <circle cx="8" cy="8" r={RADIUS} fill="none" strokeWidth="2" className="stroke-current opacity-25" />
+            {/* The track is the ring's own color at a quarter strength, in SVG rather than as an opacity step. */}
+            <circle cx="8" cy="8" r={RADIUS} fill="none" strokeWidth="2" strokeOpacity={0.25} className="stroke-current" />
             <circle
               cx="8"
               cy="8"
@@ -42,7 +38,7 @@ export function ContextUsageRing({ usage, defaultOpen }: ContextUsageRingProps) 
               className="stroke-current"
             />
           </svg>
-        </Button>
+        </IconButton>
       </PopoverTrigger>
       <PopoverContent
         side="top"

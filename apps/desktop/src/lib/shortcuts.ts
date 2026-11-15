@@ -45,6 +45,14 @@ export function shortcutLabel(id: ShortcutId): string {
   return [mod && 'Ctrl', shift && 'Shift', name].filter(Boolean).join('+')
 }
 
+/** The same binding key by key, for keycaps: ["⇧", "⌘", "P"] on macOS, ["Ctrl", "Shift", "P"] elsewhere. */
+export function shortcutKeys(id: ShortcutId): string[] {
+  const { key, glyph, mod, shift } = shortcuts[id].chord
+  if (isMacPlatform) return [shift && '⇧', mod && '⌘', glyph].filter((part): part is string => Boolean(part))
+  const name = key === 'ArrowUp' ? 'Up' : key === 'ArrowDown' ? 'Down' : glyph
+  return [mod && 'Ctrl', shift && 'Shift', name].filter((part): part is string => Boolean(part))
+}
+
 type KeyEventLike = { key: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }
 
 export function matchesShortcut(event: KeyEventLike, id: ShortcutId): boolean {

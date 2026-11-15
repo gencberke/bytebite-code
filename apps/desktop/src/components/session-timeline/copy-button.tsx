@@ -1,9 +1,12 @@
 import { Check, Copy } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Button } from '@/components/ui/button'
+import { IconButton } from '@/components/ui/icon-button'
 import { cn } from '@/lib/class-names'
 
-/** Icon button that copies text and confirms with a check for a moment. */
+/**
+ * Icon button that copies text. It confirms where the reader is already looking: the icon
+ * turns into a check and the tooltip says "Copied" for a moment.
+ */
 export function CopyButton({
   text,
   label,
@@ -16,6 +19,7 @@ export function CopyButton({
   disabled?: boolean
 }) {
   const [copied, setCopied] = useState(false)
+  const [hinted, setHinted] = useState(false)
 
   useEffect(() => {
     if (!copied) return
@@ -24,15 +28,18 @@ export function CopyButton({
   }, [copied])
 
   return (
-    <Button
-      variant="ghost"
-      size="icon-xs"
-      aria-label={copied ? 'Copied' : label}
+    <IconButton
+      size="xs"
+      side="top"
+      label={copied ? 'Copied' : label}
+      // Clicking closes a tooltip; the confirmation keeps it open until it has been read.
+      tooltipOpen={copied || hinted}
+      onTooltipOpenChange={setHinted}
       disabled={disabled}
       onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}
       className={cn('text-chat-foreground-faint hover:text-chat-foreground', className)}
     >
-      {copied ? <Check /> : <Copy />}
-    </Button>
+      {copied ? <Check className="text-status-success" /> : <Copy />}
+    </IconButton>
   )
 }

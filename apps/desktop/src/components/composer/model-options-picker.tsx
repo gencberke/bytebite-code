@@ -130,7 +130,7 @@ export function ModelOptionsPicker({
         ) : (
           <Command loop>
             <CommandInput autoFocus={defaultOpen === undefined} placeholder="Search models" />
-            <CommandList className="max-h-72 p-1">
+            <CommandList>
               <CommandEmpty>No model matches.</CommandEmpty>
               <CommandGroup heading={providerName}>
                 {models.map((candidate) => (
@@ -139,6 +139,7 @@ export function ModelOptionsPicker({
                     value={`${candidate.label} ${candidate.id}`}
                     disabled={changingModel}
                     onSelect={() => void chooseModel(candidate)}
+                    className={cn(candidate.description && 'py-1.5')}
                   >
                     <ProviderMark provider={provider} className="self-start pt-0.5" />
                     <span className="flex min-w-0 flex-1 flex-col">
@@ -147,7 +148,7 @@ export function ModelOptionsPicker({
                         <span className="truncate text-xs text-muted-foreground">{candidate.description}</span>
                       ) : null}
                     </span>
-                    <Check className={cn('ml-auto', candidate.id !== modelId && 'invisible')} />
+                    <Check className={cn('ml-auto text-current', candidate.id !== modelId && 'invisible')} />
                   </CommandItem>
                 ))}
               </CommandGroup>

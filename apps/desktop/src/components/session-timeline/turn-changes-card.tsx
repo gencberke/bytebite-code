@@ -1,6 +1,8 @@
 import { ChevronRight, GitBranchPlus, SquareArrowOutUpRight } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { IconButton } from '@/components/ui/icon-button'
+import { RowButton } from '@/components/ui/row-button'
 import { cn } from '@/lib/class-names'
 import { ChangeCounts } from './change-counts'
 import { DiffLines } from './diff-lines'
@@ -17,16 +19,7 @@ function FileRow({ file, open, onToggle }: { file: FileChangeView; open: boolean
   const { name, dir } = splitPath(file.path)
   return (
     <div className="flex flex-col">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={onToggle}
-        className={cn(
-          'flex h-7 min-w-0 items-center gap-2 rounded-md px-1.5 text-left hover:bg-accent',
-          'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-          open && 'bg-accent/60'
-        )}
-      >
+      <RowButton aria-expanded={open} onClick={onToggle} className="h-control-sm px-1.5">
         <ChevronRight
           aria-hidden="true"
           className={cn('size-3.5 shrink-0 text-chat-foreground-faint transition-transform motion-reduce:transition-none', open && 'rotate-90')}
@@ -34,7 +27,7 @@ function FileRow({ file, open, onToggle }: { file: FileChangeView; open: boolean
         <span className="shrink-0 font-mono font-medium text-chat-foreground">{name}</span>
         <span className="min-w-0 flex-1 truncate text-right font-mono text-chat-foreground-faint">{dir}</span>
         <ChangeCounts additions={file.additions} deletions={file.deletions} />
-      </button>
+      </RowButton>
       {open && <DiffLines hunks={file.hunks} className="mt-1 mb-2 ml-6 max-h-72" />}
     </div>
   )
@@ -68,9 +61,9 @@ export function TurnChangesCard({ files, partial, onOpenDiff }: TurnChangesCardP
         <ChangeCounts additions={additions} deletions={deletions} />
         {partial && <span className="text-chat-warning">Partial diff</span>}
         {onOpenDiff && (
-          <Button variant="ghost" size="icon-xs" aria-label="Open in diff view" onClick={onOpenDiff} className="ml-auto text-chat-foreground-faint">
+          <IconButton size="xs" side="top" label="Open in diff view" onClick={onOpenDiff} className="ml-auto text-chat-foreground-faint">
             <SquareArrowOutUpRight />
-          </Button>
+          </IconButton>
         )}
       </header>
       {shown.map((file) => (

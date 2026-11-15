@@ -1,8 +1,8 @@
-import { Bell, MessagesSquare, Palette, Plug, SlidersHorizontal, X, type LucideIcon } from 'lucide-react'
+import { Bell, ChevronRight, MessagesSquare, Palette, Plug, SlidersHorizontal, X, type LucideIcon } from 'lucide-react'
 import { useEffect, type ReactNode } from 'react'
 import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
 import { WindowControlsInset } from '@/components/app-shell/window-controls-inset'
-import { Button } from '@/components/ui/button'
+import { IconButton } from '@/components/ui/icon-button'
 import { cn } from '@/lib/class-names'
 import type { SettingsPageId } from './settings-view'
 
@@ -29,7 +29,8 @@ type SettingsPageProps = {
 
 /**
  * Settings as a full page in place of the sidebar and session (orca-screens.md, App shell):
- * a page list on the left, the page on the right. Esc or the X goes back.
+ * a page list on the left, the page on the right. Esc or the X goes back. Both headers are
+ * the window's titlebar, so they take its height and the page's name sits on its line.
  */
 export function SettingsPage({
   pageId,
@@ -65,7 +66,7 @@ export function SettingsPage({
             responsive && 'max-md:w-full max-md:border-r-0 max-md:border-b'
           )}
         >
-          <header data-tauri-drag-region className="flex h-9 shrink-0 items-center px-1.5">
+          <header data-tauri-drag-region className="flex h-bar shrink-0 items-center px-1.5">
             <WindowControlsInset />
           </header>
           <nav
@@ -88,23 +89,22 @@ export function SettingsPage({
           </nav>
         </aside>
         <div className="flex min-w-0 flex-1 flex-col">
-          <header data-tauri-drag-region className="flex h-12 shrink-0 items-center gap-2 border-b pr-3 pl-8 text-sm">
+          <header
+            data-tauri-drag-region
+            className={cn('flex h-bar shrink-0 items-center gap-1.5 border-b pr-1.5 pl-8 text-row', responsive && 'max-md:pl-4')}
+          >
             <span className="text-muted-foreground">Settings</span>
-            <span aria-hidden="true" className="text-muted-foreground">
-              ›
-            </span>
+            <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
             <h1 className="font-medium">{page?.label}</h1>
             <div data-tauri-drag-region className="flex-1 self-stretch" />
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Close settings"
+            <IconButton
+              label="Close settings"
               autoFocus={focusOnMount}
               onClick={onClose}
               className="text-muted-foreground"
             >
               <X />
-            </Button>
+            </IconButton>
           </header>
           <main className="min-h-0 flex-1 overflow-y-auto">
             <div

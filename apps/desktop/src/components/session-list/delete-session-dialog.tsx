@@ -21,7 +21,7 @@ export function DeleteSessionDialog({ open, onOpenChange, title, onConfirm }: De
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent showCloseButton={false} className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-base">Delete “{title}”?</DialogTitle>
+          <DialogTitle>Delete “{title}”?</DialogTitle>
           <DialogDescription>
             The session and its history will be permanently removed from Sphyrna. Workspace files and the provider
             conversation will remain.

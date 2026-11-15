@@ -1,4 +1,5 @@
 import { CircleCheck, CircleDashed, CircleX, MessageCircleQuestion, ShieldAlert } from 'lucide-react'
+import { WorkingRing } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { sessionStateLabel, type SessionState } from './session-list-view'
 
@@ -7,9 +8,7 @@ const iconClass = 'size-3.5'
 function StateGlyph({ state }: { state: Exclude<SessionState, 'idle'> }) {
   switch (state) {
     case 'working':
-      return (
-        <span className="block size-3 animate-spin rounded-full border-2 border-agent-working border-t-transparent motion-reduce:animate-none" />
-      )
+      return <WorkingRing />
     case 'needs-approval':
       return <ShieldAlert className={cn(iconClass, 'text-agent-question')} />
     case 'needs-answer':

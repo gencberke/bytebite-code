@@ -1,6 +1,6 @@
-import { LoaderCircle } from 'lucide-react'
 import type { ReactNode, Ref } from 'react'
 import { Button } from '@/components/ui/button'
+import { Spinner } from '@/components/ui/spinner'
 import type { HistoryContentView } from './history-content-view'
 import { useHistoryLayout } from '@/components/session-view/history-layout'
 
@@ -22,7 +22,7 @@ export function HistoryContent({
       <div
         data-slot="history-content"
         role="status"
-        className="flex min-h-7 items-center gap-2 text-xs text-chat-foreground-faint"
+        className="flex min-h-control-sm items-center gap-2 text-xs text-chat-foreground-faint"
       >
         {view.error ? (
           <>
@@ -34,7 +34,7 @@ export function HistoryContent({
           </>
         ) : (
           <>
-            <LoaderCircle aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
+            <Spinner className="size-3.5" />
             Loading content…
           </>
         )}

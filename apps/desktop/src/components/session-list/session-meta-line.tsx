@@ -1,5 +1,6 @@
 import { CornerDownRight, GitBranch, GitFork } from 'lucide-react'
 import type { KeyboardEvent, MouseEvent } from 'react'
+import { Button } from '@/components/ui/button'
 import { ProviderMark } from './provider-mark'
 import type { SessionRowView } from './session-list-view'
 
@@ -30,17 +31,20 @@ export function SessionMetaLine({ session, childrenExpanded, onToggleChildren }:
         </span>
       )}
       {childCount > 0 && (
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="2xs"
           aria-expanded={childrenExpanded ?? false}
           onClick={toggle}
           onKeyDown={(event) => event.stopPropagation()}
-          className="flex shrink-0 items-center gap-0.5 rounded-sm px-1 tabular-nums hover:bg-sidebar-row-hover hover:text-sidebar-foreground aria-expanded:bg-sidebar-row-current aria-expanded:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
+          // Taller than the line it sits in, without making the line taller. A transparent edge
+          // grows the hit area to the control-xs step; the pill keeps its look.
+          className="relative -my-0.5 gap-0.5 px-1 font-normal tabular-nums before:absolute before:inset-x-0 before:top-1/2 before:h-control-xs before:-translate-y-1/2 hover:text-sidebar-foreground aria-expanded:bg-accent aria-expanded:text-sidebar-foreground"
         >
-          <CornerDownRight aria-hidden="true" className="size-3" />
+          <CornerDownRight aria-hidden="true" />
           {childCount}
           <span className="sr-only">{childCount === 1 ? 'child session' : 'child sessions'}</span>
-        </button>
+        </Button>
       )}
       <span className="ml-auto flex shrink-0 items-center gap-1.5">
         <span className="whitespace-nowrap">{model}</span>

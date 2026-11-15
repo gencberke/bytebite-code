@@ -8,6 +8,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
+import { cn } from '@/lib/class-names'
 import type { ProviderInstanceView } from './new-session-view'
 
 type ProviderInstancePickerProps = {
@@ -42,15 +43,24 @@ export function ProviderInstancePicker({ instances, instanceId, onInstanceChange
         onFocusOutside={defaultOpen ? (event) => event.preventDefault() : undefined}
       >
         <DropdownMenuRadioGroup value={instanceId} onValueChange={onInstanceChange}>
-          {instances.map((instance) => (
-            <DropdownMenuRadioItem key={instance.id} value={instance.id} disabled={instance.unavailableReason !== undefined} className="items-start">
-              <ProviderMark provider={instance.provider} className="mt-0.5" />
-              <span className="flex min-w-0 flex-col gap-0.5">
-                <span className="truncate">{instanceLabel(instance)}</span>
-                {instance.unavailableReason ? <span className="text-xs text-muted-foreground">{instance.unavailableReason}</span> : null}
-              </span>
-            </DropdownMenuRadioItem>
-          ))}
+          {instances.map((instance) => {
+            const unavailable = instance.unavailableReason !== undefined
+            return (
+              <DropdownMenuRadioItem
+                key={instance.id}
+                value={instance.id}
+                disabled={unavailable}
+                // ui-check-ignore disabled-opacity: the mark and label dim below; the reason why must stay readable
+                className="items-start data-[disabled]:not-data-[disabled=false]:opacity-100"
+              >
+                <ProviderMark provider={instance.provider} className={cn('mt-0.5', unavailable && 'opacity-50')} />
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span className={cn('truncate', unavailable && 'opacity-50')}>{instanceLabel(instance)}</span>
+                  {unavailable ? <span className="text-xs text-muted-foreground">{instance.unavailableReason}</span> : null}
+                </span>
+              </DropdownMenuRadioItem>
+            )
+          })}
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>

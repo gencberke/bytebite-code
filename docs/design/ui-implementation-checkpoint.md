@@ -14,6 +14,8 @@ approving a revision. That walk-through is [GEN-30](https://linear.app/gencberke
 pinned, comparisons run against a provisional working revision and every result
 below stays "Not accepted". No difference has been approved.
 
+**UI system pass (2026-11-15, [GEN-63](https://linear.app/gencberke/issue/GEN-63), branch `gen-63-ui-system` on `4fe7cd5`):** every composite moved onto one control scale, one set of state, focus, motion and surface recipes, and shared primitives ([style guide](STYLEGUIDE.md#controls)). The fixtures' data and states are unchanged; their rendering is not, so each comparison below predates this pass and needs a rerun before it counts. Evidence is `node scripts/ui-capture.mjs` before and after (396 fixture states and mock stages, light and dark, headless Chrome), reviewed as side-by-side sheets; the captures are git-ignored. No native WebKit run and no parity pass was made. Owner acceptance: not given.
+
 New integration compares fixture and native app (decision D-42). Prior mock/real
 comparisons below keep their source identities and limits; mock acceptance is
 not a development gate. The full earlier evidence is in

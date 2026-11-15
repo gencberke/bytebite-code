@@ -85,7 +85,7 @@ export function WorkspacePicker({ git, choice, onChoiceChange, defaultOpen }: Wo
         {git.worktrees.length > 0 ? (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuLabel className="text-2xs font-semibold tracking-wider text-muted-foreground uppercase">Existing worktrees</DropdownMenuLabel>
+            <DropdownMenuLabel>Existing worktrees</DropdownMenuLabel>
             {git.worktrees.map((candidate) => (
               <WorkspaceItem
                 key={candidate.id}
@@ -120,7 +120,7 @@ function WorkspaceItem({
   onSelect: () => void
 }) {
   return (
-    <DropdownMenuItem role="menuitemradio" aria-checked={selected} onSelect={onSelect} className="relative items-start pl-8">
+    <DropdownMenuItem role="menuitemradio" aria-checked={selected} onSelect={onSelect} className="relative items-start py-1.5 pl-8">
       <SelectedMark selected={selected} />
       <Icon className="mt-0.5" />
       <span className="flex min-w-0 flex-col gap-0.5">
@@ -151,15 +151,15 @@ function BaseBranchList({ git, selected, onSelect }: { git: GitCheckoutView; sel
         if (event.key !== 'Escape' && event.key !== 'ArrowLeft') event.stopPropagation()
       }}
     >
-      <CommandInput autoFocus placeholder="Search branches" className="h-9 text-xs" />
-      <CommandList className="max-h-64 p-1">
-        <CommandEmpty className="py-4 text-center text-xs text-muted-foreground">No branch matches.</CommandEmpty>
+      <CommandInput autoFocus placeholder="Search branches" />
+      <CommandList className="max-h-64">
+        <CommandEmpty>No branch matches.</CommandEmpty>
         {branches.map((branch) => (
-          <CommandItem key={branch} value={branch} onSelect={() => onSelect(branch)} className="gap-2 text-xs">
-            <GitBranch className="size-3.5" />
-            <span className="min-w-0 flex-1 truncate font-mono">{branch}</span>
-            {branch === git.branch ? <span className="text-2xs text-muted-foreground">current</span> : null}
-            <Check className={cn('size-3.5', selected === branch ? 'opacity-100' : 'opacity-0')} />
+          <CommandItem key={branch} value={branch} onSelect={() => onSelect(branch)}>
+            <GitBranch />
+            <span className="min-w-0 flex-1 truncate font-mono text-xs">{branch}</span>
+            {branch === git.branch ? <span className="text-xs text-muted-foreground">current</span> : null}
+            <Check className={cn('text-current', selected !== branch && 'invisible')} />
           </CommandItem>
         ))}
       </CommandList>

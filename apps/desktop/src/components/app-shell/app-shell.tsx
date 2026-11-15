@@ -1,8 +1,7 @@
 import { PanelLeft } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
-import { Button } from '@/components/ui/button'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { IconButton } from '@/components/ui/icon-button'
 import { cn } from '@/lib/class-names'
 import { PanelResizeHandle } from './panel-resize-handle'
 import { WindowControlsInset } from './window-controls-inset'
@@ -80,7 +79,7 @@ export function AppShell({
             style={{ width: sidebarWidth }}
             className={cn('relative flex shrink-0 flex-col border-r border-sidebar-border text-sidebar-foreground', translucentSidebar ? 'bg-sidebar/(--translucent-sidebar)' : 'bg-sidebar')}
           >
-            <header data-tauri-drag-region className="flex h-9 shrink-0 items-center px-1.5">
+            <header data-tauri-drag-region className="flex h-bar shrink-0 items-center px-1.5">
               <WindowControlsInset />
               {toggle}
             </header>
@@ -90,7 +89,7 @@ export function AppShell({
         )}
 
         <div className={cn('flex min-w-0 flex-1 flex-col', translucentConversation ? 'bg-chat-pane/(--translucent-conversation)' : 'bg-chat-pane')}>
-          <header data-tauri-drag-region className="flex h-9 shrink-0 items-center gap-1 px-1.5">
+          <header data-tauri-drag-region className="flex h-bar shrink-0 items-center gap-1 px-1.5">
             {sidebarCollapsed ? (
               <>
                 <WindowControlsInset />
@@ -118,16 +117,14 @@ export function AppShell({
 function SidebarToggle({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
   const label = collapsed ? 'Show sidebar' : 'Hide sidebar'
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label={label} aria-expanded={!collapsed} onClick={onToggle} className="size-7 text-muted-foreground">
-          <PanelLeft />
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent side="bottom" sideOffset={4}>
-        {label}
-        <ShortcutHint id="toggle-sidebar" className="ml-2" />
-      </TooltipContent>
-    </Tooltip>
+    <IconButton
+      label={label}
+      hint={<ShortcutHint id="toggle-sidebar" />}
+      aria-expanded={!collapsed}
+      onClick={onToggle}
+      className="text-muted-foreground"
+    >
+      <PanelLeft />
+    </IconButton>
   )
 }

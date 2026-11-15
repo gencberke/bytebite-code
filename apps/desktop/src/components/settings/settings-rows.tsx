@@ -6,7 +6,7 @@ import type { ChoiceView } from './settings-view'
 /** A titled group of settings rows in one card. */
 export function SettingsGroup({ title, description, action, children }: { title: string; description?: string; action?: ReactNode; children: ReactNode }) {
   return (
-    <section aria-label={title} className="flex flex-col gap-2">
+    <section aria-label={title} className="flex flex-col gap-2.5">
       <header className="flex items-end gap-3 px-1">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <h2 className="text-sm font-semibold text-foreground">{title}</h2>
@@ -14,15 +14,18 @@ export function SettingsGroup({ title, description, action, children }: { title:
         </div>
         {action}
       </header>
-      <div className="flex flex-col divide-y rounded-xl border bg-card">{children}</div>
+      <div className="surface-card flex flex-col divide-y">{children}</div>
     </section>
   )
 }
 
-/** One setting: label and description on the left, its control on the right. */
+/**
+ * One setting: label and description on the left, its control on the right. A row is 52 px
+ * at least, so a row with a switch and a row with a segmented choice stand the same height.
+ */
 export function SettingsRow({ label, description, disabled, children }: { label: ReactNode; description?: ReactNode; disabled?: boolean; children?: ReactNode }) {
   return (
-    <div className={cn('flex min-h-11 items-center gap-6 px-4 py-3', disabled && 'opacity-50')}>
+    <div className={cn('flex min-h-13 items-center gap-6 px-4 py-3', disabled && 'opacity-50')}>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="text-sm text-foreground">{label}</div>
         {description ? <div className="text-xs text-muted-foreground">{description}</div> : null}
@@ -30,6 +33,11 @@ export function SettingsRow({ label, description, disabled, children }: { label:
       {children}
     </div>
   )
+}
+
+/** A note under a group's rows: what happens when the setting cannot apply. */
+export function SettingsNote({ children }: { children: ReactNode }) {
+  return <p className="px-4 py-3 text-xs text-muted-foreground">{children}</p>
 }
 
 /** A segmented choice for a setting with a few named values. */
@@ -49,8 +57,6 @@ export function SettingsChoice<T extends string>({
   return (
     <ToggleGroup
       type="single"
-      variant="outline"
-      size="sm"
       aria-label={label}
       value={value}
       disabled={disabled}
@@ -60,7 +66,7 @@ export function SettingsChoice<T extends string>({
       }}
     >
       {choices.map((choice) => (
-        <ToggleGroupItem key={choice.value} value={choice.value} className="h-7 px-2.5 text-xs">
+        <ToggleGroupItem key={choice.value} value={choice.value}>
           {choice.label}
         </ToggleGroupItem>
       ))}

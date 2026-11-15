@@ -1,5 +1,6 @@
-import { CircleAlert, CornerDownRight, LoaderCircle, Play, Square } from 'lucide-react'
+import { CircleAlert, CornerDownRight, Play, Square } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Spinner } from '@/components/ui/spinner'
 import { QueuedMessages } from './queued-messages'
 import type { WorkControlView } from './work-control-view'
 
@@ -22,7 +23,7 @@ export function WorkControlDock({
       <QueuedMessages messages={view.messages} canSteer={view.canSteer} onDelete={onDelete} onSteer={onSteer} />
       {(view.paused ?? !!view.pausedReason) && view.messages.length ? (
         <div
-          className="flex items-center justify-between gap-3 rounded-md border bg-card px-3 py-2 text-card-foreground"
+          className="flex items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2 text-card-foreground"
           role="status"
         >
           <div className="min-w-0">
@@ -30,7 +31,7 @@ export function WorkControlDock({
             <p className="mt-0.5 text-muted-foreground">{view.pausedReason ?? 'Resume queued work when ready.'}</p>
             {view.active ? <p className="mt-0.5 text-muted-foreground">Resume after current work ends.</p> : null}
           </div>
-          <Button size="xs" variant="outline" onClick={onResume} disabled={view.active}>
+          <Button size="sm" variant="outline" onClick={onResume} disabled={view.active}>
             <Play />
             Resume
           </Button>
@@ -39,11 +40,11 @@ export function WorkControlDock({
       {view.steer ? (
         <div
           data-steer-status={view.steer.status}
-          className="flex items-start gap-1.5 rounded-md border border-chat-border px-3 py-2"
+          className="flex items-start gap-1.5 rounded-lg border px-3 py-2"
           role="status"
         >
           {view.steer.status === 'submitting' ? (
-            <LoaderCircle className="mt-0.5 size-3.5 shrink-0 motion-safe:animate-spin" />
+            <Spinner className="mt-0.5 size-3.5" />
           ) : view.steer.status === 'applied' ? (
             <CornerDownRight className="mt-0.5 size-3.5 shrink-0" />
           ) : (
@@ -66,7 +67,7 @@ export function WorkControlDock({
       ) : null}
       {view.stopVisible ? (
         <div className="flex justify-end px-1">
-          <Button size="xs" variant="outline" onClick={onStop}>
+          <Button size="sm" variant="outline" onClick={onStop}>
             <Square className="size-3 fill-current" />
             Stop
           </Button>

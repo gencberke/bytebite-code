@@ -41,7 +41,7 @@ export function ToolRun({
           onToggle={() => setExpanded(!expanded)}
           icon={<Icon aria-hidden="true" className="size-3.5" />}
           trailing={
-            run.live && latest ? <span className="max-w-[40%] truncate text-xs">{latest.target}</span> : undefined
+            run.live && latest ? <span className="max-w-2/5 truncate text-xs">{latest.target}</span> : undefined
           }
         >
           <span className={cn('truncate', run.live && 'text-chat-foreground motion-safe:animate-pulse')}>

@@ -18,7 +18,7 @@ export function RevertDialog({ open, onOpenChange, turnLabel, onConfirm }: Rever
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent showCloseButton={false} className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-base">Revert to before {turnLabel.toLowerCase()}?</DialogTitle>
+          <DialogTitle>Revert to before {turnLabel.toLowerCase()}?</DialogTitle>
           <DialogDescription>
             The workspace files and the conversation go back to the checkpoint taken before {turnLabel.toLowerCase()}. Changes made since then are discarded.
           </DialogDescription>
