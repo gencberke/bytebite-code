@@ -536,6 +536,12 @@ and stale delayed reads that native input cannot deterministically schedule.
 The [journey record](journeys.md#a3-current-uncommitted-workspace-changes) records actual
 runs, comparison and remaining limits; no broader paging/live/M1 pass is implied.
 
+The workspace case applies the actual copied executable/symlink patches in a
+second disposable repository and checks mode, type and bytes. It also checks
+that unavailable counts do not say zero in accessible disclosure text. The
+focused rendered-content regression is
+`pnpm --dir apps/desktop exec tsx --tsconfig tsconfig.app.json --test tests/changed-file-counts.test.tsx`.
+
 ## Physical fixture acceptance still required
 
 F1–F6 remain physical-input obligations, not merely synthetic component checks.
@@ -602,7 +608,9 @@ origin; it does not establish the new schema's migration or bounded paging.
 
 ## Cold history read failure and Retry
 
-Run `pnpm test:native --ui-parity --case history-read-retry`. An idle saved Session
+Run `pnpm test:native --ui-parity --case history-read-retry`. It first fails the
+initial Turn-window read with a real SQLite lock, then recovers through visible
+Retry in the same Session. An idle saved Session
 has four completed Turns; reselecting loads only the latest three. The runner
 delays the actual cold body request before forwarding it, holds a real external
 SQLite `BEGIN EXCLUSIVE` beyond the existing busy timeout, then forwards the
@@ -622,6 +630,10 @@ failed attempts, eight-frame offsets, pictures and limits. Preserve the existing
 cold-corruption global-refusal engine check. This selected read-only contention
 case does not establish live append/resync failure races or physical wheel/motion
 acceptance. `--built` requires the recorded matching product binary.
+
+The `history-nested-resync` native case also holds the actual nested anchor
+request before forwarding it, fails it under a real SQLite lock and checks the
+same open output node, inner position and outer anchor through failure and Retry.
 
 ## Paged history PH1–PH9
 

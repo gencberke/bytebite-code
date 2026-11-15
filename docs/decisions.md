@@ -724,3 +724,64 @@ uncommitted changes; detailed Git and branch management can follow later.
 The first assigned implementation is the provider-card Pierre trial and composer
 cleanup, not a completed current-workspace Changes source. Library selection,
 native/visual evidence and the next connection boundary are in the recovery plan.
+
+## GEN-11 and GEN-12 visual feedback — 2026-11-15
+
+The owner said the displayed images "look okay for now" and requested fixes for
+four technical review findings. The shown set was GEN-12's current Changes and
+working composer (2026-11-15 native captures), loading/error fixture examples
+(2026-11-15), and the provider diff card (2026-11-14 native record). This is
+provisional feedback on that shown set, not approval of every pending history
+state, a full GEN-30 baseline or final acceptance of the corrected behavior.
+The [journey record](journeys.md#gen-11-and-gen-12-review-corrections) pins the
+review corrections and evidence; no visual redesign was requested.
+
+
+Owner acceptance, later on 2026-11-15: after the four fixes and their reported
+checks, the owner explicitly requested GEN-11 and GEN-12 be marked Done. This
+accepts the delivered behavior and scoped appearance, including the corrected
+Retry placement, with the documented verification limits. It supersedes the
+provisional feedback above for these two results; GEN-30's shared baseline and
+unrelated designs remain separate.
+
+## D-44: Claude Code integration, modes and sign-in
+
+Status: accepted
+
+Owner decisions of 2026-11-15 on [GEN-14](https://linear.app/gencberke/issue/GEN-14),
+given in the coordinating session; behavior in the
+[Claude Code spec](specs/claude-code.md), evidence in the
+[protocol findings](reference/claude-protocol-findings.md).
+
+- The engine drives the installed native `claude` executable directly over
+  stream-JSON, with approvals and questions on the same pipe and one runtime
+  per Turn. A TypeScript Agent SDK sidecar is the fallback if a release breaks
+  that wire (D-1).
+- Turns load the user's normal Claude Code setup (CLAUDE.md, skills, plugins,
+  hooks, MCP servers); the permission mode is always set explicitly and
+  verified. Checks run with customizations disabled.
+- Refines D-7: the first Claude slice offers Claude's own Manual (default),
+  Accept edits and Plan modes. A shared Full access mode, mapped to Claude
+  `bypassPermissions` and Codex `danger-full-access`, arrives with mode
+  changing ([GEN-19](https://linear.app/gencberke/issue/GEN-19)) for both
+  providers once its open evidence is verified; it is dropped only if it adds
+  real complexity. Middle modes stay provider-native. Auto, Don't ask and
+  persistent always-allow rules are not offered in M1.
+- Sphyrna uses the user's existing Claude Code sign-in for personal use and
+  offers no login. Distributing Sphyrna to others waits until the owner has
+  checked Anthropic's terms on claude.ai sign-in in third-party products.
+- The model list is what Claude Code reports, with the resolved model id
+  recorded on each Turn; no bundled manifest.
+- D-33's exact-version acknowledgement applies to Claude Code in M1.
+
+## D-45: Project file tree and composer file mentions are both M3
+
+Status: accepted
+
+Owner decision of 2026-11-15: retain both browsing a Project file tree
+([GEN-85](https://linear.app/gencberke/issue/GEN-85)) and inserting file mentions
+from the composer ([GEN-48](https://linear.app/gencberke/issue/GEN-48)) in M3.
+This replaces the earlier X17 decision that placed mentions later. Detailed
+reference/attachment semantics, provider input and keyboard/design behavior
+still need a spec. Standalone workspace file search and richer inline-reference
+machinery are not brought forward by this decision.

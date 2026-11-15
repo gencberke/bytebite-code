@@ -32,6 +32,7 @@ reference identifiers, written next to a plain explanation.
 | --- | --- |
 | Backlog | Known, not scheduled. Not approved to start. |
 | Todo | Next up. Starts when the owner asks for it. |
+| | When the owner asks for a Backlog or Todo issue, move it straight to In Progress. |
 | In Progress | Being worked on now. Has a current summary. |
 | In Review | Finished technically; waiting for the owner to accept or decide. Assigned to the owner. |
 | Done | Its "Done when" list is met and any required owner acceptance was given. |
@@ -72,7 +73,8 @@ milestone is unscheduled.
    what was actually tried, and what remains. End it with a `Docs:` line naming
    the repo documents updated with the change, or "none needed" with the
    reason; [documentation maintenance](documentation.md) says which document
-   owns which fact. Add a "Finished" line to the trail. Put commands, source
+   owns which fact. Remove or correct any "Current state" text the work made
+   untrue. Add a "Finished" line to the trail. Put commands, source
    identity and pictures in their repo home and link them. Commits name the issue; branch
    rules are in the [working agreement](../working-agreement.md#git). If the owner must accept or decide,
    move the issue to In Review, assign the owner and say exactly what to look at.
@@ -145,11 +147,13 @@ rewrite an earlier line:
   the owner can reopen that conversation. Claude Code: `$CLAUDE_CODE_SESSION_ID`.
   Codex: `$CODEX_THREAD_ID` (the id in a `codex://threads/<id>` link). If the
   value is empty, write "id unavailable"; never invent one.
-- A subagent's work is recorded under the session that started it.
+- A subagent's work is recorded under the session that started it, marked
+  "(subagent)" after the harness. Write the subagent's own model.
 
 Issues GEN-8 to GEN-62 were filed on 2026-11-15 in one session during the move
-to Linear; the project description on the board records that instead of a line
-on each issue.
+to Linear, and the project description on the board records that. When you
+first add a trail to one of them, start it with this line:
+`2026-11-15 · Reported · Claude Fable 5.2, Claude Code · session 86c9dc04-546b-435c-a821-6c5fb5853536`.
 
 ## Issues with visible UI
 

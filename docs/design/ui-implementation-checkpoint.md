@@ -14,6 +14,11 @@ approving a revision. That walk-through is [GEN-30](https://linear.app/gencberke
 pinned, comparisons run against a provisional working revision and every result
 below stays "Not accepted". No difference has been approved.
 
+On 2026-11-15 the owner chose to deliver that walk-through as an acceptance
+sub-issue of [GEN-63](https://linear.app/gencberke/issue/GEN-63), together with the
+consistent UI system. The shared baseline remains unapproved until that joint
+delivery is accepted; linking the issues grants no visual approval.
+
 New integration compares fixture and native app (decision D-42). Prior mock/real
 comparisons below keep their source identities and limits; mock acceptance is
 not a development gate. The full earlier evidence is in
@@ -288,3 +293,39 @@ later-file content is visible but the page-level Loading label is outside this
 reading slice. Runtime tests separately verify pending Copy is disabled, exact
 literal clipboard data and anchor continuity. This is scoped independent
 appearance comparison, not full owner-approved parity or M1 acceptance.
+
+## GEN-11 and GEN-12 review corrections — 2026-11-15
+
+The owner found the shown GEN-12 images acceptable for now; the exact scope and
+limits are recorded in [decisions](../decisions.md#gen-11-and-gen-12-visual-feedback--2026-11-15).
+This does not approve the unrelated paging/loading drafts or every surface.
+
+The new initial/resync Retry reuses `HistoryContent` in the Session dock above
+the composer. It remains visible while the validated reading view is frozen;
+no screen-owned markup, new copy, tokens or component style was introduced.
+New-file patch metadata does not change its line rendering. Unavailable counts
+are omitted from file disclosures, including their screen-reader text.
+
+Fresh native initial failure/recovery (light/dark and full/reduced appearance):
+[failed light](../../artifacts/native/2026-11-15T13-59-35.241Z/ui-parity/history-read-retry/initial-history-failed-light-reduced.png),
+[recovered light](../../artifacts/native/2026-11-15T13-59-35.241Z/ui-parity/history-read-retry/initial-history-recovered-light-reduced.png).
+Fresh nested read failure and preserved reader:
+[failed light](../../artifacts/native/2026-11-15T14-01-21.483Z/ui-parity/history-nested-resync/nested-resync-failed-light-reduced.png),
+[ready light](../../artifacts/native/2026-11-15T14-01-21.483Z/ui-parity/history-nested-resync/nested-reading-after-resync-light-reduced.png).
+The [journey record](../journeys.md#gen-11-and-gen-12-review-corrections) records
+source identity, independent comparison and remaining acceptance limits.
+
+Independent `corrections_visual_comparison` opened fourteen specified light/dark
+PNGs: existing HistoryContent Retry fixtures, initial failure/recovery, nested
+failure/recovery, workspace limits and mode-preserving copy. No introduced
+clipping, overlap, readability, color or spacing discrepancy was observed.
+Retry is clear of Jump to latest and disappears on recovery. Text/frame widths
+are listed data/frame differences. New initial/resync narrow-width and
+focused/hovered Retry captures, physical input and actual motion timing remain
+unverified; this comparison does not approve a fixture baseline.
+
+
+Owner acceptance, 2026-11-15: the owner accepted the delivered GEN-11/GEN-12
+behavior and scoped appearance after the fixes and requested closure. This
+includes the corrected Retry placement with the listed evidence limits; it
+does not approve unrelated fixtures or establish GEN-30's shared baseline.

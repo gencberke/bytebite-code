@@ -2128,3 +2128,170 @@ frame or screen-reader announcements. Existing physical-input obligations stay
 open. Technical completion, independent appearance comparison and owner acceptance
 remain distinct. A5 is unstarted; Stage B/M1 and combined implementation review
 are separate. No worktree removal, commit, push, PR or live model call occurred.
+
+## GEN-21 question card Enter on a focused option
+
+2026-11-15, [GEN-21](https://linear.app/gencberke/issue/GEN-21). Claude Opus 5.5,
+Claude Code session `a5ea41c7-c133-45f9-8722-6d3dcb04a2c6`. Uncommitted working
+tree on `main` at `4fe7cd5`; no live model, user store or workspace involved.
+
+### Cause and change
+
+The card-level key handler in `question-card.tsx` treated Enter anywhere in the
+card as "move on": it cancelled the key and submitted or advanced with the stored
+answer. On a focused option that cancelled the button's own Enter activation, so
+the option was never chosen and the earlier choice was sent instead. Space
+activates a button on key release and was not cancelled, which is why it worked.
+The same interception also turned Enter on a step tab into "move on".
+
+Enter on any button inside the card now reaches that button; Enter on the card
+itself still moves on, digits and Esc are unchanged. The options sit in a
+`radiogroup` (a `group` of checkboxes for multiple choice) named by the question.
+The list/row markup changed from `ul`/`li` to `div` so the group does not contain
+the free-text row; classes and tokens are unchanged.
+
+### Observed checks
+
+- `pnpm --dir apps/desktop exec tsx --tsconfig tsconfig.app.json --test tests/question-card-keyboard.test.tsx`:
+  the new simulated-DOM regression (Blue chosen, Enter on Red, Space on Green,
+  Enter on Submit) failed before the fix with `[['blue']]` submitted and passes
+  after. jsdom has no keyboard activation, so the test adds the browser default
+  (click when the key event is not cancelled); it is not native proof.
+- Native, physical-key check: acceptance build `7c846b27…a91a` against the
+  scripted Codex peer (`question-number`). A local probe prepared Blue with a
+  click, then OS-level key events posted to the app process moved focus with Tab
+  and pressed keys. Enter on Amber chose Amber (not Blue) and advanced without a
+  reply; on Shape, Enter on Circle and Space on Square each chose the focused
+  option with no reply; Enter on Submit sent exactly one native reply
+  `{color: Amber, shape: Circle}`. The probe only read DOM state and the peer
+  trace; it injected no focus or DOM events.
+- `node scripts/native-acceptance.mjs --built --ui-parity --case questions`
+  passes on the same binary (existing click-driven question flow).
+- The card region of the native `question-required` captures (light, dark,
+  reduced motion) is pixel-identical to the 2026-11-14 10:02 run on the previous
+  card source. Focused ESLint/Prettier, desktop typecheck and the existing
+  `test:ui-patterns` pass.
+
+Evidence (local, ignored): `artifacts/gen-21/` holds the red/green test output,
+the probe script, its per-key `native/state.jsonl` and screenshots, and
+`artifacts/native/2026-11-15T13-45-17.298Z/` holds the `questions` run.
+
+### Limits
+
+The physical-key check is a scripted local probe, not a repeatable acceptance
+case; the native WebDriver driver still cannot exercise button keyboard
+activation. Screen-reader announcement of the group was not inspected. The radio
+group keeps one Tab stop per option and has no arrow-key movement; arrow keys that
+choose an option would trigger the single-choice auto-advance, so that convention
+is left for an owner decision. No approved design baseline exists yet
+([GEN-30](https://linear.app/gencberke/issue/GEN-30)); the unchanged pixels show no
+visual change, not design parity. No independent design review was run. The
+shared checkout also held other sessions' uncommitted work; the bundle was built
+at 16:40:29 local time, before the GEN-52 source edits timestamped 16:42 or later,
+but earlier intermediate edits by them cannot be excluded from that build.
+
+## GEN-21 and GEN-52 follow-up review and acceptance
+
+2026-11-15, GPT-6.1 Sol, Codex thread
+`01a1e052-5531-7791-8a27-2aca83dab67c`. The owner authorized closure after
+review and integration into the main source. Both corrections are present in
+the uncommitted `main` checkout at `4fe7cd5`; no commit was requested or made.
+
+Source inspection of the Enter handler, question-draft ownership, silent control
+adoption and teardown publication found no blocking issue in these fixes.
+`pnpm test:app` passes **282/282** on the combined current tree, including the
+later history corrections; the focused `question-card-keyboard.test.tsx` command
+above passes **1/1**. The reviewed source/test manifest has SHA-256
+`9fffdd7a0d7f4f5a58ee7a392952460339f791935e074bdf80bd2878e711168b`;
+[the manifest](../artifacts/reviews/2026-11-15-gen-21-gen-52/source.sha256) and
+[app-test log](../artifacts/reviews/2026-11-15-gen-21-gen-52/app-tests.log) are local
+ignored evidence. Product source was not changed during this review.
+
+The earlier physical-key probe and combined native question cases remain the
+native evidence; this follow-up did not repeat native runs, build, lint or
+screen-reader checks. This is a bounded review of the two corrections, not
+GEN-13's whole history/Changes review. Owner acceptance covers the bug fixes and
+GEN-21's unchanged appearance; it does not approve a shared fixture baseline.
+That baseline and the question card's arrow-key convention remain in the joint
+[GEN-63](https://linear.app/gencberke/issue/GEN-63) /
+[GEN-30](https://linear.app/gencberke/issue/GEN-30) delivery. The unrelated full
+native failure stays on [GEN-65](https://linear.app/gencberke/issue/GEN-65).
+
+## GEN-11 and GEN-12 review corrections
+
+2026-11-15. Owner requested four technical fixes after the read-only review.
+Codex root is completion owner (thread
+`01a1df69-e34b-7080-8476-af25edb52a14`); existing GEN-52/controller and
+GEN-21/question changes in the shared `main` checkout are preserved. No commit,
+Git publication or live model call is included.
+
+### What changed
+
+- A failed initial history window now offers the existing local Retry above the
+  composer; current controls still load independently. Retry stays in the same
+  Session and clears its read state on success or navigation.
+- A replacement history view is published only after its Turn and nested anchor
+  reads succeed. A failed nested read retains the validated display, expanded
+  output node, inner position and outer reading anchor until explicit Retry.
+- Untracked patches include Git file-mode headers from the pinned no-follow
+  file read. Copied executable files keep their execute permission and symlinks
+  remain links when applied; target file contents are never followed.
+- Unavailable file counts no longer contribute a false zero to the disclosure's
+  accessible text. Known counts and the visible panel layout stay intact.
+
+### Verification
+
+All four regression checks failed before their fixes. The history/controller
+checks reproduced the initial read failure and failed automatic nested resync;
+the real-Git check applied the actual patches and caught lost execute permission;
+the rendered disclosure check caught the binary file's false zero announcement.
+The assembled native runs use binary
+`a7a5aa217e4fbe7e1cfe744ae976cfa87ff10fe8488f88191fe696e8b4979a57`:
+
+| Check | Observed result |
+| --- | --- |
+| Focused controller/control/question/history files | 35 tests pass, including both new history regressions and preserved current-question projection. |
+| `sphyrna-checkpoint --test working_changes` | Seven real-Git tests pass, including copied executable/symlink patch application. |
+| Rendered unavailable-count disclosure | Passes known counts and binary/large/conflict/unsupported/loading/metadata states. |
+| `--built --ui-parity --case history-read-retry` | [Passed](../artifacts/native/2026-11-15T13-59-35.241Z/ui-parity/history-read-retry/result.json): real SQLite initial read failure, visible Retry, same-Session recovery; existing cold body/page retry and exact clipboard. |
+| `--built --ui-parity --case history-nested-resync` | [Passed](../artifacts/native/2026-11-15T14-01-21.483Z/ui-parity/history-nested-resync/result.json): actual receiver lag and nested read lock; same output node, inner scroll and eight-frame outer anchor through failure and Retry. |
+| `--built --ui-parity --case workspace-changes` | [Passed](../artifacts/native/2026-11-15T14-00-34.425Z/ui-parity/workspace-changes/result.json): actual OS clipboard patches apply with correct bytes, execute permission and link type; unavailable counts omit the false zero; adjacent refresh/switch/restart/failure checks. |
+
+The first nested native attempt reached the failure but stopped at an invalid
+WebDriver parent-element lookup; the selector was corrected and the original
+behavior assertions passed on the unchanged product binary. The failed attempt
+remains under `artifacts/native/2026-11-15T13-59-59.274Z/`. All runs retain
+owned-process cleanup and restore prior clipboard plain text. Build/typecheck,
+selected format, Rust format and ESLint pass. Focused Rust Clippy is blocked
+by the pre-existing `collapsible_if` at `crates/sphyrna-checkpoint/src/git_read.rs:166`;
+that file is byte-identical to HEAD and was not changed here. No full aggregate or live-provider
+pass is claimed. Source hashes, exact checks and fixture comparison are retained
+under `artifacts/review/2026-11-15-gen-11-12/fixes/`.
+
+The owner's provisional visual feedback applies only to the previously shown
+GEN-12 set ([decision](decisions.md#gen-11-and-gen-12-visual-feedback--2026-11-15)).
+Corrected native behavior and the new dock placement have not received final
+owner acceptance. Physical input, actual screen-reader speech and motion timing
+remain unverified; appearance captures and DOM accessibility text are separate
+from those observations.
+
+The independent `corrections_visual_comparison` inspected fourteen actual
+light/dark images and found no introduced clipping, overlap or component-style
+discrepancy. The existing HistoryContent retry samples were captured on the same
+binary in [fresh fixtures](../artifacts/native/2026-11-15T14-02-53.693Z/ui-parity/history-fixtures/result.json).
+This is appearance consistency against provisional fixtures, not baseline approval.
+New initial/resync narrow and focus/hover captures remain unverified; the
+existing body/page Retry native checks retain their own narrow-width evidence.
+The implementation review remains required for the combined cutover
+([brief](plans/paged-history-brief.md#recovery-input-and-implementation-review)).
+
+
+### Owner acceptance — 2026-11-15
+
+After the four corrections and the reported checks, the owner explicitly
+accepted GEN-11 and GEN-12 and requested both be marked Done. The delivered
+behavior and scoped appearance, including Retry above the composer, are
+accepted with the listed verification limits. This supersedes the pending-owner
+wording in this dated delivery record. It does not claim additional physical
+input, screen-reader or motion evidence, approve unrelated GEN-30 designs, or
+close GEN-13's combined implementation review.

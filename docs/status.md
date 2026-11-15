@@ -29,17 +29,20 @@ their issues.
 ## Now and next
 
 See the [board](https://linear.app/gencberke/project/sphyrna-e25be85fa014).
-The "Foundation cleanup" milestone holds what closes this phase: the owner's
-acceptance of the history and Changes results ([GEN-11](https://linear.app/gencberke/issue/GEN-11), [GEN-12](https://linear.app/gencberke/issue/GEN-12)), an independent
-code review ([GEN-13](https://linear.app/gencberke/issue/GEN-13)) and the failing app tests ([GEN-52](https://linear.app/gencberke/issue/GEN-52)). The first M1 items are
-the Claude Code investigation ([GEN-14](https://linear.app/gencberke/issue/GEN-14)) and the question card Enter bug
-([GEN-21](https://linear.app/gencberke/issue/GEN-21)).
+The "Foundation cleanup" milestone lists the phase's remaining obligations,
+including the independent code review
+([GEN-13](https://linear.app/gencberke/issue/GEN-13)). The Claude Code path is
+[GEN-15](https://linear.app/gencberke/issue/GEN-15), preceded by the provider
+interface boundary in [GEN-59](https://linear.app/gencberke/issue/GEN-59).
 
 Two things shape every remaining feature:
 
-- **Design contract:** no fixture revision is approved as the baseline yet, so
-  no surface can be closed as matching its design. The owner's design
-  walk-through ([GEN-30](https://linear.app/gencberke/issue/GEN-30)) pins it. Design and engine may advance separately;
+- **Design contract:** a shared fixture baseline has not been pinned yet. Scoped
+  owner acceptance of the history/Changes results is recorded in the journey
+  record; it does not approve unrelated surfaces. The owner's design
+  walk-through ([GEN-30](https://linear.app/gencberke/issue/GEN-30)), delivered
+  together with the [GEN-63](https://linear.app/gencberke/issue/GEN-63) UI system,
+  pins it. Design and engine may advance separately;
   a feature closes only when the real app matches the approved design
   ([separate tracks](workflows/journey.md#design-and-engine-on-separate-tracks)).
 - **Code structure:** the structure changes from the architecture plan are open
@@ -49,10 +52,12 @@ Two things shape every remaining feature:
 ## Before you work
 
 - **One checkout, one branch:** `/Users/gencberke/Documents/github/sphyrna-v2`
-  on `main`, which holds all current work and is pushed to `origin`. Branch and
-  commit rules are in the [working agreement](working-agreement.md#git). Do not
+  on `main`, which is the shared daily checkout and includes uncommitted work.
+  Branch and commit rules are in the [working agreement](working-agreement.md#git). Do not
   stash, reset or switch another session's work.
-- **No other worktrees.** The 27 old ones were retired on 2026-11-15; their
+- **Worktrees:** the separate GEN-63 UI proposal uses its issue-linked worktree;
+  do not treat it as merged into main. The 27 older ones were retired on
+  2026-11-15; their
   branches, the preservation archive and the
   [disposition record](archive/architecture-recovery-2026-11-15.md#one-checkout-and-worktree-disposition)
   remain. Create a worktree only for substantial parallel work.
@@ -61,13 +66,16 @@ Two things shape every remaining feature:
 - **Native tests** script only the external provider; UI, Tauri, engine, adapter
   and SQLite stay real. No live-model run is authorized by default.
 - **Known check state (2026-11-15):** desktop typecheck/build, the Cosmos
-  check, lint and the docs check pass. `pnpm test:app` has 15 failing tests out
-  of 280, in files that predate the history changes ([GEN-52](https://linear.app/gencberke/issue/GEN-52)); triage them
-  before trusting that suite. `pnpm format:check` reports two files
+  check, lint and the docs check pass. `pnpm test:app` passes 282 of 282
+  on the current combined tree after the [GEN-52](https://linear.app/gencberke/issue/GEN-52)
+  test updates and controller fixes; the GEN-21 keyboard regression also passes.
+  The [follow-up record](journeys.md#gen-21-and-gen-52-follow-up-review-and-acceptance)
+  pins this check scope. `pnpm format:check` reports two files
   (`tests/app/history-window.test.mjs`,
-  `apps/desktop/src/fixtures/fixture-gallery.tsx`). No native run was repeated
-  after the tracking and tooling changes; they changed no product behavior and
-  the production build output is byte-identical.
+  `apps/desktop/src/fixtures/fixture-gallery.tsx`). The later GEN-11/GEN-12 corrections pass 35 focused app tests and three
+  affected native flows on one assembled build; the [journey record](journeys.md#gen-11-and-gen-12-review-corrections)
+  pins that source and its check limits. The current app-suite result above
+  includes those corrections; no full native run was repeated.
 
 Detailed evidence is in the [journey record](journeys.md). The last long-form
 handoff before this page was shortened is

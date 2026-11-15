@@ -130,7 +130,7 @@ standing fact.
 
 | Change | Today | Issue | Do it before |
 | --- | --- | --- | --- |
-| Check import boundaries in lint | No rule exists; no violation found | [GEN-56](https://linear.app/gencberke/issue/GEN-56) | Any time; cheapest first |
+| Check import boundaries in lint | `eslint.config.mjs` rejects the UI import boundaries (components, mock and real source); the engine's dependency rule above is documented and not yet checked by a tool | [GEN-56](https://linear.app/gencberke/issue/GEN-56) | Any time; cheapest first |
 | Settings and providers own their state | One 851-line controller copies every domain into one state with one listener list; the session screen re-renders on any change. History already has its own stores. | [GEN-57](https://linear.app/gencberke/issue/GEN-57) | Provider management, General settings |
 | Composer owns draft, send and attachments | Drafts, sending and attachments sit in the shared controller | [GEN-58](https://linear.app/gencberke/issue/GEN-58) | Attachments |
 | Provider interface without test providers | `sphyrna-provider` holds the interface and the scripted/fake providers; no Claude adapter crate | [GEN-59](https://linear.app/gencberke/issue/GEN-59) | Claude Code |
@@ -144,6 +144,15 @@ it is not an instruction. Its excluded items stay excluded: no new state
 library, general event bus, repository-trait framework, runtime reuse or
 database worker. Connecting checkpoint capture to Turns belongs to exact Revert
 ([GEN-42](https://linear.app/gencberke/issue/GEN-42)), not to this list.
+
+The proposed M1-to-M2 readiness review is
+[GEN-66](https://linear.app/gencberke/issue/GEN-66): inspect the accepted M1
+source, remove already-solved proposals, and size only the remaining ownership
+changes that M2 orchestration needs. It covers child and independent Sessions,
+background continuation, workspace ownership and window-close lifetime. It does
+not move the prerequisite changes above out of M1 or reactivate the historical
+rewrite. A substantial revision needs a concrete scope agreed with the owner;
+performance changes use GEN-62's measurements.
 
 ## Current durable-history boundary
 

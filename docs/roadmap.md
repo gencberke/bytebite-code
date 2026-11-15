@@ -45,7 +45,7 @@ D-16. Ids refer to [t3code-inventory.md](reference/t3code-inventory.md); for a P
 | --- | --- | --- |
 | M1: daily use | One session with Codex or Claude Code, from first message through file work and restart; Session-to-Project move and exact Revert are deferred (D-41). | Engine and sessions: O1–O10, O11, O18, O21, O24. Providers: P1–P4, P7, P8, P15, X19. Storage: S1–S4. Changes: C2 current uncommitted workspace diff and the required read-only G1 subset (D-43), without per-Turn/checkpoint-comparison UI. App: CL2, CL11, X13, X15, X21, X20 (display detail level), R3 (project view). |
 | M2: orchestration | Several sessions working together, and the features that keep several sessions manageable. | O12–O17, O20, X1, R1, G2, P18, O22, CL7, X20 (window-close setting), R3 (activity view), R4, R6, X16, R7, R8. |
-| M3: visibility and polish | Capabilities that stand on their own and can be added in any order. | O19, O23, P6, P16, C2 (line comments), CL9, X8, X12, X17, X20 (appearance), R5. |
+| M3: visibility and polish | Capabilities that stand on their own and can be added in any order. | O19, O22 (file mentions, D-45), O23, P6, P16, C2 (line comments), CL9, X8, X12, X17, X20 (appearance), R5. |
 
 The owner-approved [mock coverage](archive/mock-first-m1-run.md#m1-journey-coverage)
 preserves the completed ten-journey mock and its design gaps. D-41 defers
@@ -54,6 +54,28 @@ launch remains required. D-39 retains the separate global title model, attachmen
 targets and queue policy. X16 moves from M3 to M2; Keep awake (R7) and Sphyrna
 slash commands (R8) are also M2. C1/C2 remain M1 independently of the deferred C3. These
 are future requirements, not changes already delivered by the packages below.
+
+### Later milestone work in Linear
+
+These issues record the retained scope, not implementation readiness. Behavior,
+provider support and design are agreed before each feature starts. Exact Revert
+and Session-to-Project move retain D-41's unscheduled status.
+
+| Result | Issues |
+| --- | --- |
+| M2: fork/result transfer, provider subagents, delegated children and independent Session messaging | [GEN-67](https://linear.app/gencberke/issue/GEN-67), [GEN-68](https://linear.app/gencberke/issue/GEN-68), [GEN-69](https://linear.app/gencberke/issue/GEN-69), [GEN-70](https://linear.app/gencberke/issue/GEN-70) |
+| M2: background work, usage-limit continuation, idle compaction and Git worktrees | [GEN-71](https://linear.app/gencberke/issue/GEN-71), [GEN-72](https://linear.app/gencberke/issue/GEN-72), [GEN-73](https://linear.app/gencberke/issue/GEN-73), [GEN-74](https://linear.app/gencberke/issue/GEN-74) |
+| M2: provider Skills, window-close behavior, Activity view and durable drafts | [GEN-75](https://linear.app/gencberke/issue/GEN-75), [GEN-76](https://linear.app/gencberke/issue/GEN-76), [GEN-77](https://linear.app/gencberke/issue/GEN-77), [GEN-78](https://linear.app/gencberke/issue/GEN-78) |
+| M2: notifications, resource use/Keep awake, archiving and app slash commands | [GEN-41](https://linear.app/gencberke/issue/GEN-41), [GEN-44](https://linear.app/gencberke/issue/GEN-44), [GEN-45](https://linear.app/gencberke/issue/GEN-45), [GEN-46](https://linear.app/gencberke/issue/GEN-46) |
+| M3: external Session import, provider updates, communication logs and onboarding | [GEN-79](https://linear.app/gencberke/issue/GEN-79), [GEN-80](https://linear.app/gencberke/issue/GEN-80), [GEN-81](https://linear.app/gencberke/issue/GEN-81), [GEN-82](https://linear.app/gencberke/issue/GEN-82) |
+| M3: window capture, usage dashboard, Project file tree and Session-created files | [GEN-83](https://linear.app/gencberke/issue/GEN-83), [GEN-84](https://linear.app/gencberke/issue/GEN-84), [GEN-85](https://linear.app/gencberke/issue/GEN-85), [GEN-86](https://linear.app/gencberke/issue/GEN-86) |
+| M3: appearance, file mentions, search/find and diff line comments | [GEN-47](https://linear.app/gencberke/issue/GEN-47), [GEN-48](https://linear.app/gencberke/issue/GEN-48), [GEN-49](https://linear.app/gencberke/issue/GEN-49), [GEN-50](https://linear.app/gencberke/issue/GEN-50) |
+
+The proposed architecture sizing point is after accepted M1 and before M2
+orchestration: [GEN-66](https://linear.app/gencberke/issue/GEN-66) reconciles the
+delivered source with the remaining structure work and proposes bounded slices.
+M1's feature prerequisites remain in M1. This is not a blanket rewrite or an
+assumption that every proposal will still be needed.
 
 ## M1 delivery order
 
