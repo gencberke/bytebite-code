@@ -90,9 +90,9 @@ test('unavailable or removed bound instance blocks continuation while history re
   let snapshot
   const connection = createMockSessionSource(world).connect({
     snapshot: (value) => (snapshot = value),
-    detail: () => {},
-    error: () => {},
-    removed: () => {}
+    event: () => {},
+    resync: () => {},
+    error: () => {}
   })
   try {
     await world.providers.select('claude-default', world.id())
@@ -250,7 +250,7 @@ test('app restart clears version acknowledgements, rechecks, and leaves history 
     assert.equal((await submit(world, 'acknowledgeVersion', { providerInstance: 'default', version })).accepted, true)
     const id = await start(world)
     const source = createMockSessionSource(world)
-    const connection = source.connect({ snapshot: () => {}, detail: () => {}, error: () => {}, removed: () => {} })
+    const connection = source.connect({ snapshot: () => {}, event: () => {}, resync: () => {}, error: () => {} })
     connection.close()
     assert.equal(provider(world, 'default').acknowledgedVersion, version)
     world.simulateRestart()

@@ -178,7 +178,10 @@ Completed Items earlier in an interrupted Turn remain readable in later pages.
   cursor as the first page.
 - **Transient read/transport failure:** keep the valid visible window and anchor,
   expose a retryable read state, and retry the same scope. SQLite busy/locked
-  reads return `readUnavailable` without latching global storage failure.
+  reads return `readUnavailable` without latching global storage failure. Initial-window and
+  nested-anchor resync failures expose Retry without leaving the Session. Keep
+  the validated display until the replacement Turn and nested anchor pages are
+  ready; a failed replacement must not retire them.
   A database corruption
   or persistent store error follows the storage policy, not endless retries.
 - **Body changed during a read:** discard the stale result, refresh its descriptor

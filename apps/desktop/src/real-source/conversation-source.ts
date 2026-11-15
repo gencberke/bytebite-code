@@ -70,8 +70,9 @@ export function createRealConversationSource(submit: (command: Command) => Promi
     }
   }
 
+  /** The observer's resync publishes the cleared projection with the cleared control. */
   function resync() {
-    control(undefined)
+    control(undefined, false)
   }
 
   function refused(commandId: string, sessionId: string | null, error: string): CommandReceipt {

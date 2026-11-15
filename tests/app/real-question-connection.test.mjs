@@ -29,6 +29,7 @@ const { createRealSessionSource } = await import('../../apps/desktop/src/real-so
 const { SessionController } = await import('../../apps/desktop/src/app/session-controller.ts')
 hooks.deregister()
 
+const epoch = 'epoch-1'
 const questions = [
   {
     id: 'question',
@@ -60,20 +61,58 @@ const questionRequest = (id, patch = {}) => ({
   question: { questions, answers: null },
   ...patch
 })
-const summary = (id, pendingRequests = 0) => ({
+const text = (preview, id) => ({
+  preview,
+  complete: true,
+  byteLength: String(preview.length),
+  textRef: { id, revision: 'r1' }
+})
+// The bounded historical receipt that accompanies every Request transition.
+const historyRequest = (id, patch = {}) => ({
+  id,
+  turnId: `turn-${id}`,
+  itemId: null,
+  position: 1,
+  status: 'pending',
+  isQuestion: true,
+  hasSelectedOption: false,
+  responseSubmitted: false,
+  uncertain: false,
+  title: text('Question', `${id}-title`),
+  subject: text('', `${id}-subject`),
+  selectedOptionLabel: null,
+  questionCount: 1,
+  hasAnswers: false,
+  ...patch
+})
+const requestChanged = (sessionId, id, request, history = {}) => ({
+  kind: 'requestChanged',
+  sessionId,
+  request,
+  history: historyRequest(id, { status: request?.status ?? 'expired', ...history })
+})
+const summary = (id, pendingQuestions = 0) => ({
   id,
   title: id,
   provider: 'Codex',
   providerInstance: 'default',
-  pendingRequests,
+  pendingRequests: pendingQuestions,
+  pendingQuestions,
+  continuationUnavailableReason: null,
   latestModelSelection: { provider: 'Codex', model: 'model', effort: null },
   queue: { entries: [], paused: false, pauseReason: null }
 })
-const sessionDetail = (id, sequence, requests) => ({
+const sessionControl = (id, sequence, pendingRequests) => ({
+  epoch,
   sequence,
-  session: { id, provider: 'Codex', providerInstance: 'default', turns: [], items: [], requests }
+  sessionId: id,
+  summary: summary(id, pendingRequests.length),
+  latestTurn: null,
+  runtimePresent: false,
+  pendingRequests
 })
 const snapshot = (sequence, sessions) => ({
+  epoch,
   sequence,
   sessions,
   projects: [],
@@ -81,6 +120,18 @@ const snapshot = (sequence, sessions) => ({
   storage: null,
   runtimeRecoveryError: null,
   setup: null
+})
+const emptyTurns = (sessionId, sequence) => ({
+  epoch,
+  sequence,
+  sessionId,
+  parentId: null,
+  collectionRevision: null,
+  entries: [],
+  beforeCursor: null,
+  afterCursor: null,
+  hasOlder: false,
+  hasNewer: false
 })
 const receipt = (command, accepted = true, error = null) => ({
   commandId: command.commandId,
@@ -92,22 +143,25 @@ const receipt = (command, accepted = true, error = null) => ({
 })
 const platform = { chooseWorkspace: async () => null, quit: async () => {} }
 const tick = () => setImmediate()
+const question = (f, id) => f.controller.read().conversation.questions.find((entry) => entry.id === id)
 
-function fixture(initial, details) {
+function fixture(initial, controls) {
   const commands = []
+  // Every bounded history read, in order; the sidebar must not cause any.
   const reads = []
   const transport = {
     snapshot: initial,
-    details,
+    controls,
     read: undefined,
     answer: undefined,
     channel: undefined,
     async invoke(name, args) {
       if (name === 'connect') return this.snapshot
-      if (name === 'read_session') {
+      if (name === 'read_session_control') {
         reads.push(args.sessionId)
-        return this.read ? this.read(args.sessionId) : structuredClone(this.details[args.sessionId])
+        return this.read ? this.read(args.sessionId) : structuredClone(this.controls[args.sessionId])
       }
+      if (name === 'read_session_history') return emptyTurns(args.sessionId, this.snapshot.sequence)
       if (name === 'dispatch') {
         commands.push(args.command)
         if (args.command.kind === 'answerQuestion' && this.answer) return this.answer(args.command)
@@ -143,28 +197,36 @@ test('off-screen updates and Session deletion preserve the right drafts and targ
   const q1 = questionRequest('q1')
   const q2 = questionRequest('q2')
   const f = fixture(snapshot(10, [summary('s1', 1), summary('s2', 1), summary('s3')]), {
-    s1: sessionDetail('s1', 10, [q1]),
-    s2: sessionDetail('s2', 10, [q2]),
-    s3: sessionDetail('s3', 10, [])
+    s1: sessionControl('s1', 10, [q1]),
+    s2: sessionControl('s2', 10, [q2]),
+    s3: sessionControl('s3', 10, [])
   })
   try {
     await tick()
-    assert.deepEqual(f.reads.toSorted(), ['s1', 's2'], 'do not eagerly read completed Session history')
-    assert.equal(f.controller.read().conversation.questions.length, 2)
+    assert.deepEqual(f.reads, [], 'pending counts come from summaries, without background Session reads')
+    assert.equal(f.controller.read().conversation.questions.length, 0)
     await f.controller.select('s1')
     await tick()
+    assert.deepEqual(f.reads, ['s1'])
+    assert.equal(question(f, 'q1').sessionId, 's1')
     f.controller.setQuestionDraft('q1', savedDraft)
     await f.controller.select('s2')
     await tick()
-    f.transport.emit(11, { kind: 'requestChanged', sessionId: 's1', request: q1 })
     assert.deepEqual(
-      f.controller.questionDraft(f.controller.read().conversation.questions.find((q) => q.id === 'q1')),
-      savedDraft
+      f.controller.read().conversation.questions.map((entry) => entry.id),
+      ['q2'],
+      'only the selected Session owns live questions'
     )
+    f.transport.emit(11, requestChanged('s1', 'q1', q1))
+    assert.deepEqual(f.controller.read().questionDrafts.q1, savedDraft, 'an off-screen update keeps its draft')
+    assert.equal(question(f, 'q1'), undefined)
     assert.equal(f.controller.read().selected, 's2')
 
+    await f.controller.select('s1')
+    await tick()
+    assert.deepEqual(f.controller.questionDraft(question(f, 'q1')), savedDraft)
     f.transport.answer = (command) => receipt(command, false, 'Provider refused answer')
-    await f.controller.answerQuestion(f.controller.read().conversation.questions.find((q) => q.id === 'q1'))
+    await f.controller.answerQuestion(question(f, 'q1'))
     assert.match(f.controller.read().error, /provider refused/i)
     assert.deepEqual(f.controller.read().questionDrafts.q1, savedDraft)
     assert.equal(f.commands.at(-1).sessionId, 's1')
@@ -174,62 +236,49 @@ test('off-screen updates and Session deletion preserve the right drafts and targ
     f.transport.answer = async () => {
       throw new Error('Receipt lost')
     }
-    await f.controller.answerQuestion(f.controller.read().conversation.questions.find((q) => q.id === 'q1'))
+    await f.controller.answerQuestion(question(f, 'q1'))
     assert.match(f.controller.read().error, /receipt lost/i)
     assert.deepEqual(f.controller.read().questionDrafts.q1, savedDraft)
     const before = f.commands.length
-    await f.controller.answerQuestion(f.controller.read().conversation.questions.find((q) => q.id === 'q1'))
+    await f.controller.answerQuestion(question(f, 'q1'))
     await f.controller.cancelQuestion('q1')
     assert.equal(f.commands.length, before, 'neither a competing answer nor unsupported cancellation is dispatched')
 
-    f.transport.emit(12, {
-      kind: 'requestChanged',
-      sessionId: 's1',
-      request: questionRequest('q1', {
-        status: 'expired',
-        uncertain: true,
-        question: { questions, answers: savedDraft.answers }
-      })
-    })
-    const expired = f.controller.read().conversation.questions.find((q) => q.id === 'q1')
-    assert.equal(expired.status, 'expired')
-    assert.equal(expired.uncertain, true)
-    assert.deepEqual(f.controller.read().questionDrafts.q1, savedDraft)
+    // Expiry removes the Request from the actionable set; history keeps its receipt.
+    f.transport.emit(12, requestChanged('s1', 'q1', null, { status: 'expired', uncertain: true, hasAnswers: true }))
+    assert.equal(question(f, 'q1'), undefined)
+    assert.equal(f.controller.read().control.pendingRequests.length, 0)
+    assert.deepEqual(f.controller.read().questionDrafts.q1, savedDraft, 'an uncertain outcome keeps its draft')
+    await f.controller.answerQuestion({ ...q1, sessionId: 's1', answers: [], submitting: false, canCancel: false })
+    assert.equal(f.commands.length, before, 'an expired question is never answered again')
+
     f.transport.emit(13, { kind: 'sessionRemoved', sessionId: 's1' })
-    assert.equal(
-      f.controller.read().conversation.questions.some((q) => q.id === 'q1'),
-      false
-    )
-    assert.equal(f.controller.read().questionDrafts.q1, undefined)
+    assert.equal(f.controller.read().selected, undefined)
+    assert.equal(f.controller.read().questionDrafts.q1, undefined, 'deleting the Session discards its draft')
 
     const count = f.commands.length
     f.close()
-    await f.controller.answerQuestion(expired)
+    await f.controller.answerQuestion(question(f, 'q2') ?? { ...q2, sessionId: 's2', answers: [] })
     assert.equal((await f.source.conversation.answer('q2', answers, 'closed')).accepted, false)
-    f.transport.emit(14, { kind: 'requestChanged', sessionId: 's2', request: q2 })
+    f.transport.emit(14, requestChanged('s2', 'q2', q2))
     assert.equal(f.commands.length, count)
   } finally {
     f.close()
   }
 })
 
-test('selected detail restores saved answer and does not resurrect a request expired at startup', async () => {
-  const expired = questionRequest('q1', {
-    status: 'expired',
-    uncertain: true,
-    question: { questions, answers }
-  })
-  const f = fixture(snapshot(20, [summary('s1')]), { s1: sessionDetail('s1', 20, [expired]) })
+test('a Request expired at startup is not resurrected as an actionable question', async () => {
+  // Control state carries only pending Requests; the expired answer is a historical receipt.
+  const f = fixture(snapshot(20, [summary('s1')]), { s1: sessionControl('s1', 20, []) })
   try {
     await tick()
     assert.deepEqual(f.reads, [])
     await f.controller.select('s1')
     await tick()
-    const restored = f.controller.read().conversation.questions[0]
-    assert.equal(restored.status, 'expired')
-    assert.equal(restored.uncertain, true)
-    assert.deepEqual(f.controller.questionDraft(restored).answers, answers)
-    assert.equal((await f.source.conversation.answer(restored.id, answers, 'late')).accepted, false)
+    assert.deepEqual(f.reads, ['s1'])
+    assert.ok(f.controller.read().control)
+    assert.deepEqual(f.controller.read().conversation.questions, [])
+    assert.equal((await f.source.conversation.answer('q1', answers, 'late')).accepted, false)
     assert.equal(
       f.commands.some((command) => command.kind === 'answerQuestion'),
       false
@@ -242,8 +291,10 @@ test('selected detail restores saved answer and does not resurrect a request exp
 test('a reloaded submitting answer restores question order and omitted optional fields', async () => {
   const savedQuestions = [{ ...questions[0], id: 'optional', optional: true }, questions[0]]
   const admitted = questionRequest('q1', { question: { questions: savedQuestions, answers } })
-  const f = fixture(snapshot(25, [summary('s1', 1)]), { s1: sessionDetail('s1', 25, [admitted]) })
+  const f = fixture(snapshot(25, [summary('s1', 1)]), { s1: sessionControl('s1', 25, [admitted]) })
   try {
+    await tick()
+    await f.controller.select('s1')
     await tick()
     const restored = f.controller.read().conversation.questions[0]
     assert.equal(restored.submitting, true)
@@ -267,18 +318,20 @@ test('a reloaded submitting answer restores question order and omitted optional 
   }
 })
 
-test('resync refreshes tracked pending Sessions and fences stale reads and late deletion', async () => {
+test('resync refreshes the selected pending Request and fences stale reads and late deletion', async () => {
   const q1 = questionRequest('q1')
   const f = fixture(snapshot(30, [summary('s1', 1), summary('s2')]), {
-    s1: sessionDetail('s1', 30, [q1]),
-    s2: sessionDetail('s2', 30, [])
+    s1: sessionControl('s1', 30, [q1]),
+    s2: sessionControl('s2', 30, [])
   })
   try {
+    await tick()
+    await f.controller.select('s1')
     await tick()
     f.controller.setQuestionDraft('q1', savedDraft)
     let release
     f.transport.read = (id) =>
-      id === 's1' ? new Promise((resolve) => (release = resolve)) : structuredClone(f.transport.details[id])
+      id === 's1' ? new Promise((resolve) => (release = resolve)) : structuredClone(f.transport.controls[id])
     f.transport.resync(snapshot(40, [summary('s1'), summary('s2')]))
     await tick()
     assert.equal(
@@ -286,31 +339,36 @@ test('resync refreshes tracked pending Sessions and fences stale reads and late 
       2,
       'tracked pending Request must be reconciled after a gap'
     )
-    assert.equal(f.reads.includes('s2'), false)
+    assert.equal(f.reads.includes('s2'), false, 'an unselected Session is not read after a gap')
+    assert.equal(f.controller.read().control, undefined)
     const whileSyncing = await f.source.conversation.answer('q1', answers, 'while-syncing')
     assert.equal(whileSyncing.accepted, false)
-    assert.match(whileSyncing.error, /synchronizing/i)
     assert.equal(
       f.commands.some((command) => command.kind === 'answerQuestion'),
       false
     )
-    f.transport.emit(41, {
-      kind: 'requestChanged',
-      sessionId: 's1',
-      request: questionRequest('q1', { status: 'expired', uncertain: true, question: { questions, answers } })
-    })
-    release(sessionDetail('s1', 40, [q1]))
+    // The Request settles while the post-gap control read is in flight; the older read cannot revive it.
+    f.transport.emit(41, requestChanged('s1', 'q1', null, { status: 'expired', uncertain: true, hasAnswers: true }))
+    release(sessionControl('s1', 40, [q1]))
     await tick()
-    assert.equal(f.controller.read().conversation.questions[0].status, 'expired')
+    assert.ok(f.controller.read().control)
+    assert.deepEqual(f.controller.read().control.pendingRequests, [])
+    assert.deepEqual(f.controller.read().conversation.questions, [])
     assert.deepEqual(f.controller.read().questionDrafts.q1, savedDraft)
 
     // Another pending Request is read while a removal overtakes its response.
-    f.transport.emit(42, { kind: 'requestChanged', sessionId: 's1', request: questionRequest('q2') })
+    f.transport.emit(42, requestChanged('s1', 'q2', questionRequest('q2')))
+    assert.deepEqual(
+      f.controller.read().conversation.questions.map((entry) => entry.id),
+      ['q2']
+    )
     f.transport.resync(snapshot(50, [summary('s1', 1), summary('s2')]))
     await tick()
     f.transport.emit(51, { kind: 'sessionRemoved', sessionId: 's1' })
-    release(sessionDetail('s1', 50, [q1, questionRequest('q2')]))
+    release(sessionControl('s1', 50, [q1, questionRequest('q2')]))
     await tick()
+    assert.equal(f.controller.read().selected, undefined)
+    assert.equal(f.controller.read().control, undefined)
     assert.equal(f.controller.read().conversation.questions.length, 0)
     assert.equal(f.controller.read().questionDrafts.q1, undefined)
   } finally {
@@ -318,22 +376,32 @@ test('resync refreshes tracked pending Sessions and fences stale reads and late 
   }
 })
 
-test('events buffered during startup take precedence over older detail reads', async () => {
+test('events buffered during startup and during a control read take precedence over older reads', async () => {
   const q1 = questionRequest('q1')
-  const f = fixture(snapshot(60, [summary('s1', 1)]), { s1: sessionDetail('s1', 60, [q1]) })
+  const f = fixture(snapshot(60, [summary('s1')]), { s1: sessionControl('s1', 60, [q1]) })
   try {
-    // The connect invocation is already in flight, so its snapshot and the first
-    // detail can both be older than the update delivered by the same channel.
-    f.transport.emit(61, {
-      kind: 'requestChanged',
-      sessionId: 's1',
-      request: questionRequest('q1', { question: { questions, answers } })
-    })
+    // The connect invocation is already in flight, so its snapshot can be older
+    // than the update delivered by the same channel.
+    f.transport.emit(61, { kind: 'sessionChanged', session: summary('s1', 1) })
     await tick()
-    const question = f.controller.read().conversation.questions[0]
-    assert.equal(question.submitting, true)
-    assert.deepEqual(question.answers, answers)
+    assert.equal(f.controller.read().snapshot.sequence, 61)
+    assert.equal(f.controller.read().snapshot.sessions[0].pendingQuestions, 1)
+
+    let release
+    f.transport.read = () => new Promise((resolve) => (release = resolve))
+    await f.controller.select('s1')
+    await tick()
+    f.transport.emit(62, requestChanged('s1', 'q1', questionRequest('q1', { question: { questions, answers } })))
+    release(sessionControl('s1', 60, [q1]))
+    await tick()
+    const restored = f.controller.read().conversation.questions[0]
+    assert.equal(restored.submitting, true)
+    assert.deepEqual(restored.answers, answers)
     assert.equal((await f.source.conversation.answer('q1', answers, 'again')).accepted, false)
+    assert.equal(
+      f.commands.some((command) => command.kind === 'answerQuestion'),
+      false
+    )
   } finally {
     f.close()
   }
@@ -341,7 +409,7 @@ test('events buffered during startup take precedence over older detail reads', a
 
 test('a selected read from before resync cannot clear the synchronization fence', async () => {
   const q1 = questionRequest('q1')
-  const f = fixture(snapshot(70, [summary('s1', 1)]), { s1: sessionDetail('s1', 70, [q1]) })
+  const f = fixture(snapshot(70, [summary('s1', 1)]), { s1: sessionControl('s1', 70, [q1]) })
   try {
     await tick()
     const releases = []
@@ -349,24 +417,30 @@ test('a selected read from before resync cannot clear the synchronization fence'
     await f.controller.select('s1')
     await tick()
     assert.equal(releases.length, 1)
-    f.transport.resync(snapshot(80, [summary('s1', 1)]))
+    f.transport.resync(snapshot(80, [summary('s1')]))
     await tick()
     assert.equal(releases.length, 2)
-    releases[0](sessionDetail('s1', 70, [q1]))
+    releases[0](sessionControl('s1', 70, [q1]))
     await tick()
-    assert.match((await f.source.conversation.answer('q1', answers, 'stale')).error, /synchronizing/i)
-    releases[1](sessionDetail('s1', 80, [questionRequest('q1', { status: 'expired' })]))
+    assert.equal(f.controller.read().control, undefined, 'a pre-gap read is not adopted')
+    assert.deepEqual(f.controller.read().conversation.questions, [])
+    assert.equal((await f.source.conversation.answer('q1', answers, 'stale')).accepted, false)
+    releases[1](sessionControl('s1', 80, []))
     await tick()
-    assert.equal(f.controller.read().conversation.questions[0].status, 'expired')
-    assert.equal(f.controller.read().detail.session.requests[0].status, 'expired')
+    assert.equal(f.controller.read().control.sequence, 80)
+    assert.deepEqual(f.controller.read().conversation.questions, [])
+    assert.equal(
+      f.commands.some((command) => command.kind === 'answerQuestion'),
+      false
+    )
   } finally {
     f.close()
   }
 })
 
-test('selected Request updates publish the matching detail and question projection together', async () => {
+test('selected Request updates publish the matching control and question projection together', async () => {
   const q1 = questionRequest('q1')
-  const f = fixture(snapshot(90, [summary('s1', 1)]), { s1: sessionDetail('s1', 90, [q1]) })
+  const f = fixture(snapshot(90, [summary('s1', 1)]), { s1: sessionControl('s1', 90, [q1]) })
   try {
     await tick()
     await f.controller.select('s1')
@@ -374,17 +448,18 @@ test('selected Request updates publish the matching detail and question projecti
     const observed = []
     f.controller.subscribe(() => {
       const state = f.controller.read()
-      const projected = state.conversation.questions.find((question) => question.id === 'q1')
-      const request = state.detail?.session.requests.find((item) => item.id === 'q1')
-      if (projected && request) observed.push([projected.status, request.status])
+      const projected = state.conversation.questions.find((entry) => entry.id === 'q1')
+      const request = state.control?.pendingRequests.find((item) => item.id === 'q1')
+      observed.push([projected?.submitting, request ? request.question.answers !== null : undefined])
     })
-    f.transport.emit(91, {
-      kind: 'requestChanged',
-      sessionId: 's1',
-      request: questionRequest('q1', { status: 'resolved', question: { questions, answers } })
-    })
-    assert.ok(observed.some(([status]) => status === 'resolved'))
-    assert.ok(observed.every(([projected, detail]) => projected === detail))
+    f.transport.emit(91, requestChanged('s1', 'q1', questionRequest('q1', { question: { questions, answers } })))
+    f.transport.emit(92, requestChanged('s1', 'q1', null, { status: 'resolved', hasAnswers: true }))
+    assert.ok(observed.some(([submitting]) => submitting === true))
+    assert.deepEqual(observed.at(-1), [undefined, undefined])
+    assert.ok(
+      observed.every(([projected, control]) => projected === control),
+      `every notification shows one Request state: ${JSON.stringify(observed)}`
+    )
   } finally {
     f.close()
   }
@@ -392,27 +467,28 @@ test('selected Request updates publish the matching detail and question projecti
 
 test('closing fences a pending command receipt and later Request events', async () => {
   const q1 = questionRequest('q1')
-  const f = fixture(snapshot(100, [summary('s1', 1)]), { s1: sessionDetail('s1', 100, [q1]) })
+  const f = fixture(snapshot(100, [summary('s1', 1)]), { s1: sessionControl('s1', 100, [q1]) })
   try {
+    await tick()
+    await f.controller.select('s1')
     await tick()
     const request = f.controller.read().conversation.questions[0]
     f.controller.setQuestionDraft('q1', savedDraft)
     let release
     f.transport.answer = (command) => new Promise((resolve) => (release = () => resolve(receipt(command, false))))
     const pending = f.controller.answerQuestion(request)
+    await tick()
+    assert.equal(f.commands.at(-1).kind, 'answerQuestion', 'the answer is in flight when closing')
     let notifications = 0
     f.controller.subscribe(() => notifications++)
     f.close()
     release()
     await pending
-    f.transport.emit(101, {
-      kind: 'requestChanged',
-      sessionId: 's1',
-      request: questionRequest('q1', { status: 'resolved' })
-    })
+    f.transport.emit(101, requestChanged('s1', 'q1', null, { status: 'resolved' }))
     assert.equal(notifications, 0)
     assert.equal(f.controller.read().error, undefined)
-    assert.equal(f.source.conversation.read().questions[0].status, 'pending')
+    assert.equal(f.controller.read().conversation.questions[0].status, 'pending', 'the last state stays frozen')
+    assert.deepEqual(f.source.conversation.read().questions, [])
   } finally {
     f.close()
   }

@@ -35,20 +35,34 @@ async function fixture() {
     continuationUnavailableReason: null,
     queue: { entries: [], paused: false, pauseReason: null }
   }))
-  const details = Object.fromEntries(
-    summaries.map((summary) => [
-      summary.id,
-      {
-        session: {
-          id: summary.id,
-          provider: summary.provider,
-          providerInstance: summary.providerInstance,
-          turns: [{ id: `turn-${summary.id}`, status: 'working', modelSelection: selection, runtimeMode: 'opaque' }]
-        }
-      }
-    ])
-  )
+  const epoch = 'epoch-1'
+  // Each selected Session has a working latest Turn in its current control state.
+  const historyReader = {
+    control: async (sessionId) => ({
+      epoch,
+      sequence: 1,
+      sessionId,
+      summary: snapshot.sessions.find((summary) => summary.id === sessionId),
+      latestTurn: { id: `turn-${sessionId}`, sessionId, position: 1, status: 'working' },
+      runtimePresent: true,
+      pendingRequests: []
+    }),
+    turns: async (sessionId) => ({
+      epoch,
+      sequence: 1,
+      sessionId,
+      parentId: null,
+      collectionRevision: null,
+      entries: [],
+      beforeCursor: null,
+      afterCursor: null,
+      hasOlder: false,
+      hasNewer: false
+    })
+  }
   let snapshot = {
+    epoch,
+    sequence: 1,
     projects: [],
     sessions: summaries,
     storage: null,
@@ -68,6 +82,7 @@ async function fixture() {
   }
   let observer
   const source = {
+    historyReader,
     providers,
     workControl,
     commandId: () => `command-${++id}`,
@@ -75,8 +90,7 @@ async function fixture() {
     connect(next) {
       observer = next
       return {
-        items: { item: () => undefined, subscribe: () => () => {} },
-        select: async (selected) => observer.detail(selected ? details[selected] : undefined),
+        select: async () => {},
         close: () => {
           providers.close()
           workControl.close()

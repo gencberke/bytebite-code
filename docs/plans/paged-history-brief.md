@@ -50,6 +50,10 @@ these existing obligations:
   single-message clarification does not remove ordinary output/diff/read bounds.
 
 Implementation review state: **review required for the combined cutover**.
+2026-11-15: still review required after the GEN-11 initial-read Retry and
+nested-anchor failure corrections. The dated self-checks and native results are
+in the [journey record](../journeys.md#gen-11-and-gen-12-review-corrections);
+these do not replace the outstanding combined implementation review.
 Prior independent isolated reviews closed storage/recovery/transition and
 controller/mounted-consumer findings at their recorded boundaries; see
 [B2/controller](../journeys.md#b2-process-closure-and-controller-recovery--2026-11-14)

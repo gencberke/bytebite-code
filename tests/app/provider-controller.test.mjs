@@ -24,6 +24,7 @@ test('a draft provider warning cannot block a saved Session on another ready ins
     await setImmediate()
     const id = controller.read().selected
     assert.ok(id)
+    const first = controller.read().control.latestTurn
     await controller.stop()
     world.clock.advance(500)
     await world.providers.select('claude-default', world.id())
@@ -33,9 +34,12 @@ test('a draft provider warning cannot block a saved Session on another ready ins
     assert.equal(controller.block, undefined)
     controller.setDraft('Continue the original Codex Session')
     await controller.send()
-    assert.equal(controller.read().detail.session.turns.length, 2)
-    assert.equal(controller.read().detail.session.turns.at(-1).modelSelection.provider, 'Codex')
-    assert.equal(controller.read().detail.session.providerInstance, 'default')
+    const { control } = controller.read()
+    assert.equal(control.sessionId, id)
+    assert.notEqual(control.latestTurn.id, first.id)
+    assert.equal(control.latestTurn.position, first.position + 1, 'the message continued the same Session')
+    assert.equal(control.latestTurn.modelProvider.preview, 'Codex')
+    assert.equal(control.summary.providerInstance, 'default')
   } finally {
     controller.close()
     world.close()

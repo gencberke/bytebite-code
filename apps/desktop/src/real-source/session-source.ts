@@ -59,10 +59,11 @@ export function createRealSessionSource(): SessionSource {
         observer.error
       )
       return {
+        // The controller publishes control and its question projection together.
         select: async () => {
-          if (!closed) conversation.control(undefined)
+          if (!closed) conversation.control(undefined, false)
         },
-        control: (value) => conversation.control(value),
+        control: (value) => conversation.control(value, false),
         close: () => {
           if (closed) return
           closed = true

@@ -247,3 +247,102 @@ test('a removed reading anchor falls back to latest surviving history with an ex
     world.close()
   }
 })
+
+test('initial history failure is retryable without leaving the Session', async () => {
+  const world = new MockWorld(130, 'ready', 'm1')
+  const base = createMockSessionSource(world)
+  let fail = true
+  const windows = []
+  const controller = new SessionController(
+    {
+      ...base,
+      historyReader: {
+        ...base.historyReader,
+        async turns(...args) {
+          windows.push(args[1])
+          if (fail) throw { code: 'readUnavailable', message: 'History is temporarily busy' }
+          return base.historyReader.turns(...args)
+        }
+      }
+    },
+    platform
+  )
+  try {
+    await setImmediate()
+    const id = world.snapshot().sessions[0].id
+    await controller.select(id)
+    await setImmediate()
+    assert.ok(controller.read().control, 'controls load independently')
+    assert.equal(controller.read().timeline, undefined)
+    assert.deepEqual(controller.read().historyRead, { pending: false, error: 'History is temporarily busy' })
+    assert.equal(windows.length, 1, 'failure waits for explicit Retry')
+    fail = false
+    controller.reloadHistory()
+    await setImmediate()
+    await setImmediate()
+    assert.equal(controller.read().selected, id)
+    assert.ok(controller.read().timeline.turns.entries().length)
+    assert.equal(controller.read().historyRead, undefined)
+    assert.deepEqual(windows, [{ kind: 'latest' }, { kind: 'latest' }])
+  } finally {
+    controller.close()
+    world.close()
+  }
+})
+
+test('failed nested resync preserves the displayed anchor until Retry succeeds', async () => {
+  const world = new MockWorld(131, 'ready', 'm1')
+  const base = createMockSessionSource(world)
+  let fail = false
+  const windows = []
+  const controller = new SessionController(
+    {
+      ...base,
+      historyReader: {
+        ...base.historyReader,
+        async items(...args) {
+          windows.push(args.at(-1))
+          if (fail) throw { code: 'readUnavailable', message: 'Nested history is temporarily busy' }
+          return base.historyReader.items(...args)
+        }
+      }
+    },
+    platform
+  )
+  try {
+    await setImmediate()
+    controller.setDraft('Create work for a failed nested reading anchor')
+    await controller.send()
+    world.clock.advance(1800)
+    await setImmediate()
+    const previous = controller.read().timeline
+    const anchor = world.sessions
+      .get(controller.read().selected)
+      .items.find((item) => item.work && previous.turns.entry(item.turnId))
+    const page = previous.items(anchor.turnId, 'all')
+    await page.request({ kind: 'around', anchorId: anchor.id })
+    const entries = page.entries()
+    controller.setHistoryAnchor(anchor.turnId, anchor.id)
+    fail = true
+    previous.suspend('History stream needs resynchronization')
+    await setImmediate()
+    await setImmediate()
+    assert.equal(controller.read().timeline, previous, 'a failed replacement must not retire the validated display')
+    assert.deepEqual(page.entries(), entries)
+    assert.deepEqual(controller.read().historyRead, { pending: false, error: 'Nested history is temporarily busy' })
+    fail = false
+    controller.reloadHistory()
+    await setImmediate()
+    await setImmediate()
+    assert.notEqual(controller.read().timeline, previous)
+    assert.ok(controller.read().timeline.items(anchor.turnId, 'all').entry(anchor.id))
+    assert.deepEqual(windows.slice(-2), [
+      { kind: 'around', anchorId: anchor.id },
+      { kind: 'around', anchorId: anchor.id }
+    ])
+    assert.equal(controller.read().historyRead, undefined)
+  } finally {
+    controller.close()
+    world.close()
+  }
+})

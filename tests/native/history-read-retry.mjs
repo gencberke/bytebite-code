@@ -38,7 +38,7 @@ async function reopen(app, id) {
 }
 
 // Delay a real request before forwarding it; do not change IPC arguments/results.
-async function gateRead(app, command) {
+export async function gateRead(app, command) {
   assert.equal(
     await app.browser.execute((command) => {
       const original = window.fetch
@@ -66,12 +66,12 @@ async function gateRead(app, command) {
   )
 }
 
-const releaseRead = (app) =>
+export const releaseRead = (app) =>
   app.browser.execute(() => {
     window.__historyReadRetry.released = true
     window.__historyReadRetry.release()
   })
-const clearRead = (app) =>
+export const clearRead = (app) =>
   app.browser.execute(() => {
     const state = window.__historyReadRetry
     state.release()
@@ -210,6 +210,48 @@ export async function historyReadRetry(app) {
   for (const prompt of [first, ...recent]) await completed(app, prompt)
   const session = (await app.identity()).session
   await app.browser.setWindowSize(1280, 640)
+  await app.newSession()
+  await gateRead(app, 'read_session_history')
+  let db
+  try {
+    await app.browser.$(`[data-session-row-id="${session}"] [role="button"]`).click()
+    await until(
+      async () => (await app.browser.execute(() => window.__historyReadRetry.held)) > 0,
+      'initial history read held'
+    )
+    await until(
+      async () => !(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly')),
+      'current controls ready before history'
+    )
+    db = new DatabaseSync(join(app.dataDir, 'history.sqlite3'))
+    db.exec('BEGIN EXCLUSIVE')
+    await releaseRead(app)
+    const retry = app.browser.$('[data-slot="history-content"] button')
+    await retry.waitForDisplayed({ timeout: 15000 })
+    assert.match(await app.browser.$('[data-slot="history-content"]').getText(), /temporarily busy/)
+    assert.equal(await turnCount(app), 0)
+    assert.equal(await app.browser.$('[data-slot="storage-error"]').isExisting(), false)
+    await app.appearance('initial-history-failed')
+    db.exec('ROLLBACK')
+    db.close()
+    db = undefined
+    await retry.click()
+    await until(async () => (await turnCount(app)) === 3, 'initial Retry loads the latest three Turns')
+    await bodiesReady(app)
+    for (const prompt of recent)
+      assert.ok((await app.browser.$('[data-slot="history-scroll"]').getText()).includes(prompt))
+    assert.equal((await app.identity()).session, session)
+    await app.appearance('initial-history-recovered')
+    app.result.assertions.push(
+      'A real initial history read failure offers visible Retry and recovers in the same Session without navigation'
+    )
+  } finally {
+    if (db) {
+      db.exec('ROLLBACK')
+      db.close()
+    }
+    await clearRead(app)
+  }
   await reopen(app, session)
   await lockRead(app, 'read_history_text', '[data-slot="history-content"]', 4)
   const body = app.browser.$('[data-slot="user-message"] [data-slot="chat-markdown"]')

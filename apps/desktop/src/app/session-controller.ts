@@ -31,6 +31,7 @@ export type SessionControllerState = {
   snapshot?: Snapshot
   control?: SessionControl
   timeline?: SessionHistoryState
+  historyRead?: { pending: boolean; error?: string }
   selected?: string
   draftProjectId: string | null
   workspaceDraft: { value: string; checked: boolean }
@@ -74,6 +75,8 @@ export class SessionController {
   private desiredProjectId: string | null = null
   private inFlightSelection?: { id?: string; removed: boolean }
   private knownProjects = new Set<string>()
+  /** The Session of each question draft, so deletion can discard drafts of unselected Sessions. */
+  private questionDraftSessions = new Map<string, string>()
   private stopConversation?: () => void
   private stopWorkspaces?: () => void
   private stopWorkControl?: () => void
@@ -145,7 +148,7 @@ export class SessionController {
         this.awaitingHistorySnapshot = true
         this.currentHistory?.disconnect()
         this.connection?.control?.(undefined)
-        this.update({ control: undefined })
+        this.update({ control: undefined, ...this.conversationUpdate() })
       },
       error: this.setError
     })
@@ -188,7 +191,13 @@ export class SessionController {
     this.historyAnchor = id
     this.historyItemAnchor = itemId
     this.historyEntryAnchor = entryId
-    if (changed && this.currentHistory && this.state.timeline && this.state.timeline !== this.currentHistory) {
+    if (
+      changed &&
+      !this.state.historyRead?.error &&
+      this.currentHistory &&
+      this.state.timeline &&
+      this.state.timeline !== this.currentHistory
+    ) {
       const pending = this.currentHistory
       queueMicrotask(() => {
         if (!this.closed && this.currentHistory === pending && this.state.timeline !== pending) this.openHistory(true)
@@ -204,7 +213,7 @@ export class SessionController {
     this.historyItemAnchor = undefined
     this.historyEntryAnchor = undefined
     this.connection?.control?.(undefined)
-    this.update({ control: undefined, timeline: undefined })
+    this.update({ control: undefined, timeline: undefined, historyRead: undefined, ...this.conversationUpdate() })
   }
   private openHistory(preserve = false) {
     const { selected, snapshot } = this.state
@@ -216,7 +225,8 @@ export class SessionController {
     const anchor = preserve
       ? { turnId: this.historyAnchor, itemId: this.historyItemAnchor, entryId: this.historyEntryAnchor }
       : undefined
-    let preparingAnchor = !!anchor?.itemId
+    let preparingAnchor = true
+    let anchorRecovery: Promise<boolean> | undefined
     const initialControl = preserve && previous?.scope.epoch === snapshot.epoch ? previous.control.read() : undefined
     this.currentHistory = undefined
     if (preserve) previous?.disconnect()
@@ -272,7 +282,7 @@ export class SessionController {
         this.state.timeline?.close()
         for (const candidate of ready)
           if (candidate.ready) view.ordinaryText.adoptReady(candidate.value, candidate.sequence, candidate.ready)
-        this.update({ timeline: view, control, ...this.conversationUpdate() })
+        this.update({ timeline: view, control, historyRead: undefined, ...this.conversationUpdate() })
       } else this.update({ control, ...this.conversationUpdate() })
     }
     const view = new SessionHistoryState(
@@ -296,22 +306,34 @@ export class SessionController {
           error.entityId === this.historyAnchor
         ) {
           this.historyAnchor = undefined
+          this.historyItemAnchor = undefined
+          this.historyEntryAnchor = undefined
+          if (anchor) {
+            anchor.turnId = undefined
+            anchor.itemId = undefined
+            anchor.entryId = undefined
+          }
           this.setError('The previous reading position is no longer available. Showing the latest history.')
-          void view.turns.request({ kind: 'latest' }).catch((reason) => {
-            if (this.currentHistory === view) this.setError(reason instanceof Error ? reason.message : String(reason))
+          anchorRecovery = view.turns.request({ kind: 'latest' }).catch((reason) => {
+            if (this.currentHistory === view)
+              this.update({
+                historyRead: { pending: false, error: reason instanceof Error ? reason.message : String(reason) }
+              })
+            return false
           })
           return
         }
         // The connection is already replacing an expected stream gap. It is
         // neither a failed user command nor a persistent historical read error.
         if (this.awaitingHistorySnapshot && view.refreshing()) return
-        this.setError(
+        const message =
           error instanceof Error
             ? error.message
             : typeof error === 'object' && error !== null && 'message' in error
               ? String(error.message)
               : String(error)
-        )
+        if (preparingAnchor) this.update({ historyRead: { pending: false, error: message } })
+        else this.setError(message)
         if (view.refreshing() && !this.awaitingHistorySnapshot && this.historyResyncs++ < 2)
           queueMicrotask(() => {
             if (this.currentHistory === view) this.openHistory(true)
@@ -320,37 +342,46 @@ export class SessionController {
       initialControl
     )
     this.currentHistory = view
-    this.update({ control: initialControl })
+    this.update({ control: initialControl, historyRead: { pending: true } })
     void (async () => {
       await view.open(anchor?.turnId ? { kind: 'around', anchorId: anchor.turnId } : { kind: 'latest' })
+      if (anchorRecovery) await anchorRecovery
       if (this.currentHistory !== view) return
+      if (!view.turns.windows().length || view.refreshing() || this.state.historyRead?.error) return
       try {
         if (anchor?.turnId && anchor.itemId) {
           const turn = view.turns.entry(anchor.turnId)
           if (turn && turn.userMessage.id !== anchor.itemId && turn.finalAssistantMessage?.id !== anchor.itemId) {
             const items = view.items(turn.id, 'all')
-            await items.request({ kind: 'around', anchorId: anchor.itemId })
+            if (!(await items.request({ kind: 'around', anchorId: anchor.itemId }))) return
             const item = items.entry(anchor.itemId)
-            if (item?.work?.changeCount)
-              await view
+            if (
+              item?.work?.changeCount &&
+              !(await view
                 .changes(turn.id, item.id)
-                .request(anchor.entryId ? { kind: 'around', anchorId: anchor.entryId } : { kind: 'first' })
+                .request(anchor.entryId ? { kind: 'around', anchorId: anchor.entryId } : { kind: 'first' }))
+            )
+              return
           }
         }
       } catch (error) {
         if (this.currentHistory === view)
-          this.setError(
-            error instanceof Error
-              ? error.message
-              : typeof error === 'object' && error !== null && 'message' in error
-                ? String(error.message)
-                : String(error)
-          )
-      } finally {
-        if (this.currentHistory === view) {
-          preparingAnchor = false
-          changed()
-        }
+          this.update({
+            historyRead: {
+              pending: false,
+              error:
+                error instanceof Error
+                  ? error.message
+                  : typeof error === 'object' && error !== null && 'message' in error
+                    ? String(error.message)
+                    : String(error)
+            }
+          })
+        return
+      }
+      if (this.currentHistory === view && !view.refreshing()) {
+        preparingAnchor = false
+        changed()
       }
     })()
   }
@@ -364,11 +395,14 @@ export class SessionController {
       Object.entries(this.state.questionDrafts).filter(([id]) => {
         const question = conversation?.questions.find((q) => q.id === id)
         if (question) return question.status === 'pending' || question.uncertain
-        // An unloaded Session is not evidence that its Request has ended.
-        const previous = this.state.conversation?.questions.find((q) => q.id === id)
-        return !previous || !snapshot || snapshot.sessions.some((session) => session.id === previous.sessionId)
+        // Only the selected Session's questions are loaded. An unloaded or
+        // settled Request keeps its draft until its Session is deleted.
+        const sessionId = this.questionDraftSessions.get(id)
+        return !sessionId || !snapshot || snapshot.sessions.some((session) => session.id === sessionId)
       })
     )
+    for (const id of this.questionDraftSessions.keys())
+      if (!(id in questionDrafts)) this.questionDraftSessions.delete(id)
     return { conversation, questionDrafts }
   }
   subscribe = (listener: () => void) => {
@@ -396,10 +430,13 @@ export class SessionController {
       })
     }
   }
-  setQuestionDraft = (id: string, draft: QuestionDraft) =>
+  setQuestionDraft = (id: string, draft: QuestionDraft) => {
+    const sessionId = this.state.conversation?.questions.find((question) => question.id === id)?.sessionId
+    if (sessionId && !this.closed) this.questionDraftSessions.set(id, sessionId)
     this.update({
       questionDrafts: { ...this.state.questionDrafts, [id]: draft }
     })
+  }
   answerQuestion = async (request: QuestionRequest) => {
     const source = this.source.conversation
     if (this.closed || !source) return
@@ -829,6 +866,8 @@ export class SessionController {
     }
   }
   close() {
+    // Teardown releases history and sources without publishing to listeners.
+    this.closed = true
     this.clearHistory()
     this.source.revert?.cancel()
     this.stopRevert?.()
@@ -842,7 +881,6 @@ export class SessionController {
     this.stopWorkControl?.()
     this.stopWorkspaces?.()
     this.stopConversation?.()
-    this.closed = true
     this.selectionGeneration++
     this.configureGeneration++
     this.connection.close()

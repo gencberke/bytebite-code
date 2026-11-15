@@ -25,7 +25,7 @@ export interface SessionObserver {
 export interface SessionConnection {
   /** Selection bookkeeping only. History reads and unread commands have separate owners. */
   select(id?: string): Promise<void>
-  /** Adopt the already reconciled control, without another transport read. */
+  /** Adopt the already reconciled control, without another transport read. The caller publishes it. */
   control?(value: SessionControl | undefined): void
   close(): void
 }

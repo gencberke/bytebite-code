@@ -52,6 +52,7 @@ import {
   UntestedVersionNotice
 } from '@/components/session-timeline/state-notices'
 import { TurnActivityLine } from '@/components/session-timeline/turn-activity-line'
+import { HistoryContent } from '@/components/session-timeline/history-content'
 import { SessionActions } from '@/components/session-view/session-actions'
 import { SessionView } from '@/components/session-view/session-view'
 import { StatusBar } from '@/components/status-bar/status-bar'
@@ -727,6 +728,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 }
                 dock={
                   <>
+                    {state.historyRead ? (
+                      <HistoryContent view={state.historyRead} onRetry={controller.reloadHistory} />
+                    ) : null}
                     {state.attachments?.editor.attempt ? (
                       <EditorAttemptNotice
                         view={editorAttempt(state.attachments.editor.attempt)}

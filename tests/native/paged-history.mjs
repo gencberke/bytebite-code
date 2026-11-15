@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { until } from './codex-app.mjs'
 import { copyFileDiff } from './file-diff.mjs'
 import { crash, inspect, passiveStartup } from './durable-history.mjs'
+import { gateRead, releaseRead, clearRead } from './history-read-retry.mjs'
 
 const scroll = '[data-slot="history-scroll"]'
 export { ready, peer, position, stable, transport, release, finishTransport, exactCopy }
@@ -694,6 +695,7 @@ export async function historyNestedResync(app) {
     const inner = await app.browser.execute(() => window.__nestedOutput.scrollTop)
     await app.appearance('nested-reading-before-resync')
     await stable(app, before)
+    await gateRead(app, 'read_turn_items')
     await writeFile(join(app.control, 'pause-renderer-events'), 'pause\n')
     await app.gate('burst')
     await until(async () => {
@@ -712,6 +714,46 @@ export async function historyNestedResync(app) {
         return false
       }
     }, 'actual nested resyncRequired')
+    let db
+    try {
+      await until(
+        async () => (await app.browser.execute(() => window.__historyReadRetry.held)) > 0,
+        'replacement anchor read held'
+      )
+      db = new DatabaseSync(join(app.dataDir, 'history.sqlite3'))
+      db.exec('BEGIN EXCLUSIVE')
+      await releaseRead(app)
+      const retry = app.browser.$('[data-slot="session-view"] > div:last-child [data-slot="history-content"] button')
+      await retry.waitForDisplayed({ timeout: 15000 })
+      assert.match(
+        await app.browser.$('[data-slot="session-view"] > div:last-child [data-slot="history-content"]').getText(),
+        /temporarily busy/
+      )
+      assert.equal(await app.browser.execute(() => window.__SPHYRNA_HISTORY_METRICS__().frozen), true)
+      assert.equal(
+        await app.browser.execute(
+          () => window.__nestedOutput === document.querySelector('[data-slot="history-scroll"] pre.max-h-64')
+        ),
+        true
+      )
+      assert.equal(await app.browser.execute(() => window.__nestedOutput.scrollTop), inner)
+      await stable(app, before)
+      await app.appearance('nested-resync-failed')
+      db.exec('ROLLBACK')
+      db.close()
+      db = undefined
+      await clearRead(app)
+      await retry.click()
+      app.result.assertions.push(
+        'A real nested resync read failure keeps the open output node, inner scroll and reading anchor; visible Retry replaces it only after the anchor is ready'
+      )
+    } finally {
+      if (db) {
+        db.exec('ROLLBACK')
+        db.close()
+      }
+      if (await app.browser.execute(() => !!window.__historyReadRetry)) await clearRead(app)
+    }
     await until(
       async () =>
         (await app.browser.execute(() => window.__pagedAcceptance.reads.some((r) => r.command === 'connect'))) &&
