@@ -1,6 +1,6 @@
 use sphyrna_contracts::{Command, ItemKind, TurnStatus};
 use sphyrna_engine::{Engine, HistorySnapshot as Snapshot};
-use sphyrna_provider::ProcessProvider;
+use sphyrna_provider_test_support::ProcessProvider;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tempfile::TempDir;
 use tokio::time::timeout;

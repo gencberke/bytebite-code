@@ -1,7 +1,5 @@
-mod process;
 pub mod protocol;
 use async_trait::async_trait;
-pub use process::ProcessProvider;
 use sphyrna_contracts::{
     ModelSelection, ProviderAvailability, ProviderCapabilities, QuestionAnswer,
 };
@@ -102,9 +100,9 @@ pub trait Provider: Send + Sync + 'static {
     }
     fn descriptor(&self) -> ProviderDescriptor {
         ProviderDescriptor {
-            name: "Scripted fake provider".into(),
+            name: "Provider".into(),
             requires_setup: false,
-            runtime_mode: "Scripted peer".into(),
+            runtime_mode: "Provider-defined".into(),
             capabilities: ProviderCapabilities::default(),
         }
     }

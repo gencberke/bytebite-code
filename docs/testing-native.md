@@ -211,7 +211,7 @@ bounded at 7s. Explicit Quit is the normal teardown; a failure also attempts Qui
 before emergency service teardown/PID cleanup, and leaked children fail the run.
 Presentation inspection waits for finite animations and paint frames, not sleeps.
 The fake protocol, frame bounds and watchdog defaults are documented in
-[README.md](../crates/sphyrna-provider/README.md).
+[README.md](../crates/sphyrna-provider-test-support/README.md).
 
 The engine tests add controls not available in the UI: duplicate first-message
 and Stop delivery; updates buffered across the snapshot/subscription handoff;

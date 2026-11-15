@@ -133,7 +133,7 @@ standing fact.
 | Check import boundaries in lint | `eslint.config.mjs` rejects the UI import boundaries (components, mock and real source); the engine's dependency rule above is documented and not yet checked by a tool | [GEN-56](https://linear.app/gencberke/issue/GEN-56) | Any time; cheapest first |
 | Settings and providers own their state | One 851-line controller copies every domain into one state with one listener list; the session screen re-renders on any change. History already has its own stores. | [GEN-57](https://linear.app/gencberke/issue/GEN-57) | Provider management, General settings |
 | Composer owns draft, send and attachments | Drafts, sending and attachments sit in the shared controller | [GEN-58](https://linear.app/gencberke/issue/GEN-58) | Attachments |
-| Provider interface without test providers | `sphyrna-provider` holds the interface and the scripted/fake providers; no Claude adapter crate | [GEN-59](https://linear.app/gencberke/issue/GEN-59) | Claude Code |
+| Provider interface without test providers | `sphyrna-provider` holds the interface; scripted/fake providers live in `sphyrna-provider-test-support`; no Claude adapter crate | [GEN-59](https://linear.app/gencberke/issue/GEN-59) | Claude Code |
 | Queue rules decide from explicit inputs (pilot) | Engine `lib.rs` is 2,347 lines; 14 rule files import everything from it and can reach the whole state | [GEN-60](https://linear.app/gencberke/issue/GEN-60) | Steer and queue editing |
 | Run one engine test; map changes to checks | Only native tests select a case; engine tests run all or nothing | [GEN-61](https://linear.app/gencberke/issue/GEN-61) | Any time |
 | Measure before optimizing | No baseline for startup, streaming or control delay | [GEN-62](https://linear.app/gencberke/issue/GEN-62) | After M1 unless a problem is named |
@@ -286,7 +286,8 @@ Start with the fewest that keep the boundaries enforceable. Split further only w
 | Crate               | Holds                                                                                          | May depend on            |
 | ------------------- | ---------------------------------------------------------------------------------------------- | ------------------------ |
 | `sphyrna-contracts` | Ids, entities, commands, events, snapshots. Serializable. Source for generated TypeScript types. | nothing of ours          |
-| `sphyrna-provider`  | The adapter trait, capabilities, the adapter event vocabulary, the fake provider, conformance tests every adapter must pass. | contracts |
+| `sphyrna-provider`  | The adapter trait, capabilities and adapter event vocabulary. | contracts |
+| `sphyrna-provider-test-support` | Scripted/fake provider and protocol fixtures for tests and acceptance builds. | contracts, provider |
 | `sphyrna-engine`    | Session state, entity transactions, provider effects, recovery, SQLite and Session-authorized workspace reads; checkpoint settlement is later work. | contracts, provider, checkpoint |
 | `sphyrna-checkpoint` | Standalone Git capture foundation and a separate bounded read-only current-workspace query. | contracts |
 | adapter crates      | One per driver, added with each real provider.                                                 | contracts, provider      |

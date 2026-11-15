@@ -5,7 +5,7 @@ import { basename, join, resolve } from 'node:path'
 import { stageProcesses, cleanupStage, preserveFixtures } from './process-staging.mjs'
 
 const env = { ...process.env, PATH: `${homedir()}/.cargo/bin:${process.env.PATH}` }
-const build = spawnSync('cargo', ['build', '-p', 'sphyrna-provider', '-p', 'sphyrna-codex', '--bins'], {
+const build = spawnSync('cargo', ['build', '-p', 'sphyrna-provider-test-support', '-p', 'sphyrna-codex', '--bins'], {
   stdio: 'inherit',
   env
 })

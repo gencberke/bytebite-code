@@ -5,7 +5,7 @@ const env = {
   PATH: `${homedir()}/.cargo/bin:${process.env.PATH}`,
   VITE_SPHYRNA_ACCEPTANCE: '1'
 }
-const peer = spawnSync('cargo', ['build', '-p', 'sphyrna-provider', '-p', 'sphyrna-codex', '--bins'], {
+const peer = spawnSync('cargo', ['build', '-p', 'sphyrna-provider-test-support', '-p', 'sphyrna-codex', '--bins'], {
   stdio: 'inherit',
   env
 })

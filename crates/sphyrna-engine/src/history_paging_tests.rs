@@ -2201,9 +2201,9 @@ fn cold_receipt_corruption_is_detected_on_lookup_not_startup() {
     )
     .unwrap();
     drop(db);
-    let provider = Arc::new(sphyrna_provider::ProcessProvider::new(PathBuf::from(
-        "/missing-unused",
-    )));
+    let provider = Arc::new(sphyrna_provider_test_support::ProcessProvider::new(
+        PathBuf::from("/missing-unused"),
+    ));
     let engine = Engine::open(dir.path().into(), provider, store_dir.clone());
     assert!(
         engine.snapshot().storage.as_ref().unwrap().error.is_none(),
@@ -2244,9 +2244,9 @@ fn deletion_receipt_is_exact_after_restart_without_receipt_preload() {
     let mut store = HistoryStore::open(&store_dir).unwrap();
     let (session, _, _) = populated(&mut store);
     drop(store);
-    let provider = Arc::new(sphyrna_provider::ProcessProvider::new(PathBuf::from(
-        "/missing-unused",
-    )));
+    let provider = Arc::new(sphyrna_provider_test_support::ProcessProvider::new(
+        PathBuf::from("/missing-unused"),
+    ));
     let engine = Engine::open(dir.path().into(), provider.clone(), store_dir.clone());
     let first = engine.dispatch(Command::DeleteSession {
         command_id: "delete-again".into(),
@@ -2284,9 +2284,9 @@ fn cold_engine_start_does_not_decode_completed_item_bodies() {
         )
         .unwrap();
     drop(store);
-    let provider = Arc::new(sphyrna_provider::ProcessProvider::new(PathBuf::from(
-        "/missing-unused",
-    )));
+    let provider = Arc::new(sphyrna_provider_test_support::ProcessProvider::new(
+        PathBuf::from("/missing-unused"),
+    ));
     let engine = Engine::open(dir.path().into(), provider, store_dir);
     let snapshot = engine.subscribe().snapshot;
     assert!(
@@ -2792,9 +2792,9 @@ fn live_engine_fixture() -> (tempfile::TempDir, Engine, String, String) {
     drop(store);
     let engine = Engine::open(
         dir.path().into(),
-        Arc::new(sphyrna_provider::ProcessProvider::new(PathBuf::from(
-            "/missing-unused",
-        ))),
+        Arc::new(sphyrna_provider_test_support::ProcessProvider::new(
+            PathBuf::from("/missing-unused"),
+        )),
         dir.path().into(),
     );
     let turn_id = "turn-live".to_string();
@@ -3111,9 +3111,9 @@ fn b2_measure_retained_partials_across_failed_turns_and_restart() {
 
     let reopened = Engine::open(
         dir.path().into(),
-        Arc::new(sphyrna_provider::ProcessProvider::new(PathBuf::from(
-            "/missing-unused",
-        ))),
+        Arc::new(sphyrna_provider_test_support::ProcessProvider::new(
+            PathBuf::from("/missing-unused"),
+        )),
         dir.path().into(),
     );
     let after_restart = retained(&reopened);
@@ -3365,9 +3365,9 @@ fn b2_cold_positions_continue_after_restart_without_hydrating_items() {
         )
         .unwrap();
     drop(store);
-    let provider = Arc::new(sphyrna_provider::ProcessProvider::new(PathBuf::from(
-        "/missing-unused",
-    )));
+    let provider = Arc::new(sphyrna_provider_test_support::ProcessProvider::new(
+        PathBuf::from("/missing-unused"),
+    ));
     for expected in [(5, 126), (6, 127)] {
         let engine = Engine::open(workspace.clone(), provider.clone(), dir.path().into());
         let mut state = engine.0.state.lock().unwrap();
@@ -3684,9 +3684,9 @@ fn transient_history_read_lock_retries_without_poisoning_storage() {
     drop(store);
     let engine = Engine::open(
         dir.path().into(),
-        Arc::new(sphyrna_provider::ProcessProvider::new(PathBuf::from(
-            "/missing-unused",
-        ))),
+        Arc::new(sphyrna_provider_test_support::ProcessProvider::new(
+            PathBuf::from("/missing-unused"),
+        )),
         dir.path().into(),
     );
     let page = engine
@@ -3742,9 +3742,9 @@ fn b2_cold_corruption_fails_on_text_access_without_breaking_startup_or_pages() {
     drop(store);
     let engine = Engine::open(
         dir.path().into(),
-        Arc::new(sphyrna_provider::ProcessProvider::new(PathBuf::from(
-            "/missing-unused",
-        ))),
+        Arc::new(sphyrna_provider_test_support::ProcessProvider::new(
+            PathBuf::from("/missing-unused"),
+        )),
         dir.path().into(),
     );
     assert!(engine.subscribe().snapshot.storage.unwrap().error.is_none());
@@ -3879,9 +3879,9 @@ fn b2_corrupt_position_counters_fail_before_startup_recovery_writes() {
     let before = std::fs::read(&path).unwrap();
     let engine = Engine::open(
         dir.path().into(),
-        Arc::new(sphyrna_provider::ProcessProvider::new(PathBuf::from(
-            "/missing-unused",
-        ))),
+        Arc::new(sphyrna_provider_test_support::ProcessProvider::new(
+            PathBuf::from("/missing-unused"),
+        )),
         dir.path().into(),
     );
     assert!(engine.subscribe().snapshot.storage.unwrap().error.is_some());
@@ -4283,9 +4283,9 @@ fn b2_real_store_cold_start_bounded_reads_and_live_lock_measurement() {
     let started = Instant::now();
     let engine = Engine::open(
         dir.path().into(),
-        Arc::new(sphyrna_provider::ProcessProvider::new(PathBuf::from(
-            "/missing-unused",
-        ))),
+        Arc::new(sphyrna_provider_test_support::ProcessProvider::new(
+            PathBuf::from("/missing-unused"),
+        )),
         dir.path().into(),
     );
     let startup_ms = started.elapsed().as_secs_f64() * 1_000.0;

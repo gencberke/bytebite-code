@@ -5,9 +5,10 @@ use sphyrna_contracts::{
 };
 use sphyrna_engine::Engine;
 use sphyrna_provider::{
-    ProcessProvider, Provider, ProviderControl, ProviderDescriptor, ProviderVersion,
-    RuntimeRegistry, StartRequest, protocol::ProviderEvent,
+    Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
+    protocol::ProviderEvent,
 };
+use sphyrna_provider_test_support::ProcessProvider;
 use std::{
     path::PathBuf,
     sync::{

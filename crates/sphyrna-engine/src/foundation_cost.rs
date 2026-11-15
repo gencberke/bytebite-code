@@ -46,9 +46,9 @@ fn proportional_cost_with_real_store_and_large_history() {
     drop(db);
     let engine = Engine::open(
         dir.path().into(),
-        Arc::new(sphyrna_provider::ProcessProvider::new(PathBuf::from(
-            "/missing/unused",
-        ))),
+        Arc::new(sphyrna_provider_test_support::ProcessProvider::new(
+            PathBuf::from("/missing/unused"),
+        )),
         dir.path().into(),
     );
     assert!(engine.snapshot().storage.unwrap().error.is_none());

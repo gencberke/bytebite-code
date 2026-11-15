@@ -13,6 +13,7 @@ tokio.workspace = true
 libc = "0.2"
 
 [dev-dependencies]
+sphyrna-provider-test-support = { path = "../sphyrna-provider-test-support" }
 sphyrna-engine = { path = "../sphyrna-engine" }
 tempfile = "3"
 

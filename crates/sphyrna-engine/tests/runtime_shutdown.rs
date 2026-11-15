@@ -431,7 +431,7 @@ async fn queue_and_new_work_wait_for_the_finishing_provider_task() {
         session_id: session.clone(),
         text: "queued".into(),
         model_selection: ModelSelection {
-            provider: "Scripted fake provider".into(),
+            provider: "Provider".into(),
             model: "captured".into(),
             effort: None,
         },

@@ -1,22 +1,5 @@
 use serde::{Deserialize, Serialize};
-use sphyrna_contracts::{
-    ApprovalOption, ItemKind, ModelSelection, Question, QuestionAnswer, WorkItem,
-};
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum PeerCommand {
-    Start {
-        text: String,
-        conversation_reference: Option<String>,
-        model_selection: ModelSelection,
-    },
-    Interrupt,
-    AnswerQuestion {
-        reference: String,
-        answers: Vec<QuestionAnswer>,
-    },
-}
+use sphyrna_contracts::{ApprovalOption, ItemKind, Question, WorkItem};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]

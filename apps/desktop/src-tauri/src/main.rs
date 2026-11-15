@@ -7,9 +7,9 @@ use sphyrna_contracts::{
     HistoryTextWindow, HistoryWindow, SessionControl, SettingsSnapshot, Snapshot, TurnOverview,
 };
 use sphyrna_engine::Engine;
-#[cfg(feature = "acceptance")]
-use sphyrna_provider::ProcessProvider;
 use sphyrna_provider::Provider;
+#[cfg(feature = "acceptance")]
+use sphyrna_provider_test_support::ProcessProvider;
 use std::{
     path::PathBuf,
     sync::{

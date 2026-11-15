@@ -1,5 +1,6 @@
 use sphyrna_codex::CodexProvider;
-use sphyrna_provider::{ProcessProvider, Provider};
+use sphyrna_provider::Provider;
+use sphyrna_provider_test_support::ProcessProvider;
 use std::path::PathBuf;
 
 #[test]

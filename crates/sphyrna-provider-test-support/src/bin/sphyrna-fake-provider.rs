@@ -1,5 +1,6 @@
 use sphyrna_contracts::{Question, QuestionOption};
-use sphyrna_provider::protocol::{Outcome, PeerCommand, ProviderEvent};
+use sphyrna_provider::protocol::{Outcome, ProviderEvent};
+use sphyrna_provider_test_support::PeerCommand;
 use std::{fs::OpenOptions, io::Write, path::PathBuf, time::Duration};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines, Stdin};
 

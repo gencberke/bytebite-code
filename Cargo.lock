@@ -3352,6 +3352,7 @@ dependencies = [
  "sphyrna-contracts",
  "sphyrna-engine",
  "sphyrna-provider",
+ "sphyrna-provider-test-support",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -3371,6 +3372,7 @@ dependencies = [
  "sphyrna-checkpoint",
  "sphyrna-contracts",
  "sphyrna-provider",
+ "sphyrna-provider-test-support",
  "tempfile",
  "tokio",
  "uuid",
@@ -3382,8 +3384,19 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "serde",
+ "sphyrna-contracts",
+ "tokio",
+]
+
+[[package]]
+name = "sphyrna-provider-test-support"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "serde",
  "serde_json",
  "sphyrna-contracts",
+ "sphyrna-provider",
  "tokio",
 ]
 
