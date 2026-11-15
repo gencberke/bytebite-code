@@ -6,6 +6,7 @@ import { XIcon } from "lucide-react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 
 import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 
 function Dialog({
   ...props
@@ -51,10 +52,14 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  onOpenAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
 }) {
+  // The dialog moves focus into itself as it opens, and may land on Close. Focus the app
+  // moved names nothing the reader asked about, so Close's tooltip stays shut for it.
+  const movingFocus = React.useRef(false)
   return (
     <DialogPortal data-slot="dialog-portal">
       <DialogOverlay />
@@ -64,20 +69,29 @@ function DialogContent({
           "dialog-motion fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border bg-popover p-5 text-popover-foreground shadow-floating outline-none sm:max-w-lg",
           className
         )}
+        onOpenAutoFocus={(event) => {
+          onOpenAutoFocus?.(event)
+          // Radix focuses the first control synchronously right after this event.
+          movingFocus.current = true
+          setTimeout(() => {
+            movingFocus.current = false
+          })
+        }}
         {...props}
       >
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close asChild>
-            <Button
+            <IconButton
               data-slot="dialog-close"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Close"
+              label="Close"
+              onFocus={(event) => {
+                if (movingFocus.current) event.preventDefault()
+              }}
               className="absolute top-3 right-3 text-muted-foreground"
             >
               <XIcon />
-            </Button>
+            </IconButton>
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Content>

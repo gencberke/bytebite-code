@@ -30,6 +30,7 @@ test('UI SDK switch pattern checks the application settings control', async (t) 
     'DocumentFragment',
     'ShadowRoot',
     'MutationObserver',
+    'NodeFilter',
     'KeyboardEvent',
     'MouseEvent',
     'Event',
@@ -108,6 +109,53 @@ test('UI SDK switch pattern checks the application settings control', async (t) 
           /has no accessible name/
         )
       } finally {
+        await React.act(async () => root.unmount())
+        container.remove()
+      }
+    })
+
+    // Keep this test last and bounded. If the Close tooltip opens on the dialog's own opening
+    // focus, the render never settles: `act` keeps flushing and memory keeps growing. The
+    // timeout turns that into a failure, and the script's `--test-force-exit` and heap limit
+    // stop what is still running.
+    await t.test('keeps the dialog Close tooltip shut for focus the dialog moves, and opens it on keyboard focus', { timeout: 5000 }, async () => {
+      const { Dialog, DialogContent, DialogTitle, DialogDescription } = await import('../src/components/ui/dialog')
+      const { TooltipProvider } = await import('../src/components/ui/tooltip')
+      // jsdom has no focus-visible heuristic: treat every focus as a keyboard focus, which is
+      // what the browser reports for focus moved by script after a keyboard-opened dialog.
+      const matches = window.Element.prototype.matches
+      window.Element.prototype.matches = function (selector: string) {
+        return selector === ':focus-visible' ? true : matches.call(this, selector)
+      }
+      const container = document.createElement('div')
+      document.body.append(container)
+      const root = createRoot(container)
+      const tooltip = () => document.querySelector('[data-slot="tooltip-content"]')
+      try {
+        await React.act(async () =>
+          root.render(
+            <TooltipProvider>
+              <Dialog open>
+                <DialogContent>
+                  <DialogTitle>Details</DialogTitle>
+                  <DialogDescription>Nothing here takes focus.</DialogDescription>
+                </DialogContent>
+              </Dialog>
+            </TooltipProvider>
+          )
+        )
+        await React.act(async () => new Promise((resolve) => setTimeout(resolve, 20)))
+        const close = document.querySelector('[data-slot="dialog-close"]')
+        assert.ok(close instanceof HTMLElement)
+        assert.equal(close.getAttribute('aria-label'), 'Close')
+        assert.equal(document.activeElement, close)
+        assert.equal(tooltip(), null)
+
+        await React.act(async () => close.blur())
+        await React.act(async () => close.focus())
+        assert.equal(tooltip()?.textContent, 'Close')
+      } finally {
+        window.Element.prototype.matches = matches
         await React.act(async () => root.unmount())
         container.remove()
       }

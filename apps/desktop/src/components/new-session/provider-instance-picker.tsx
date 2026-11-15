@@ -50,12 +50,12 @@ export function ProviderInstancePicker({ instances, instanceId, onInstanceChange
                 key={instance.id}
                 value={instance.id}
                 disabled={unavailable}
-                // ui-check-ignore disabled-opacity: the mark and label dim below; the reason why must stay readable
+                // ui-check-ignore disabled-opacity: the mark dims below and the label is muted; the reason why must stay readable
                 className="items-start data-[disabled]:not-data-[disabled=false]:opacity-100"
               >
                 <ProviderMark provider={instance.provider} className={cn('mt-0.5', unavailable && 'opacity-50')} />
                 <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className={cn('truncate', unavailable && 'opacity-50')}>{instanceLabel(instance)}</span>
+                  <span className={cn('truncate', unavailable && 'text-muted-foreground')}>{instanceLabel(instance)}</span>
                   {unavailable ? <span className="text-xs text-muted-foreground">{instance.unavailableReason}</span> : null}
                 </span>
               </DropdownMenuRadioItem>
