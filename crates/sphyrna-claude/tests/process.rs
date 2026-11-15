@@ -630,3 +630,153 @@ async fn orphan_tool_result_is_preserved() {
         ))
     );
 }
+#[tokio::test]
+async fn completed_per_block_snapshots_keep_stream_identity() {
+    use std::collections::HashMap;
+    for (scenario, thinking) in [("blocks-empty", ""), ("blocks-thinking", "Reason")] {
+        let f = Fixture::new(scenario);
+        let (_controls, mut events, task) = f.start();
+        let mut deltas = HashMap::<String, String>::new();
+        let mut completed = HashMap::<String, (sphyrna_contracts::ItemKind, String)>::new();
+        loop {
+            match next(&mut events).await {
+                ProviderEvent::ItemDelta {
+                    reference, text, ..
+                } => deltas.entry(reference).or_default().push_str(&text),
+                ProviderEvent::ItemUpdated {
+                    reference,
+                    item_kind,
+                    text,
+                    completed: true,
+                    ..
+                } => {
+                    completed.insert(reference, (item_kind, text));
+                }
+                ProviderEvent::Terminal {
+                    outcome: Outcome::Completed,
+                } => break,
+                _ => {}
+            }
+        }
+        task.await.unwrap().unwrap();
+        assert_eq!(completed.len(), if thinking.is_empty() { 2 } else { 3 });
+        for (reference, (_, text)) in &completed {
+            assert_eq!(deltas.get(reference), Some(text));
+        }
+        assert_eq!(
+            completed
+                .get("22222222-2222-4222-8222-222222222222:1")
+                .map(|v| v.1.as_str()),
+            Some("First")
+        );
+        assert_eq!(
+            completed
+                .get("22222222-2222-4222-8222-222222222222:2")
+                .map(|v| v.1.as_str()),
+            Some("Second")
+        );
+    }
+}
+#[tokio::test]
+async fn multi_select_with_other_sends_all_literal_values() {
+    for with_choice in [true, false] {
+        let f = Fixture::new("question");
+        let (controls, mut events, task) = f.start();
+        let mut result = None;
+        loop {
+            match next(&mut events).await {
+                ProviderEvent::Question {
+                    reference,
+                    questions,
+                    ..
+                } => {
+                    let answers = vec![
+                        sphyrna_contracts::QuestionAnswer {
+                            question_id: questions[0].id.clone(),
+                            option_ids: vec![questions[0].options[0].id.clone()],
+                            text: String::new(),
+                        },
+                        sphyrna_contracts::QuestionAnswer {
+                            question_id: questions[1].id.clone(),
+                            option_ids: if with_choice {
+                                vec![questions[1].options[0].id.clone()]
+                            } else {
+                                vec![]
+                            },
+                            text: "My own section".into(),
+                        },
+                    ];
+                    controls
+                        .send(ProviderControl::AnswerQuestion {
+                            reference,
+                            answers,
+                            permit: ResponsePermit::default(),
+                        })
+                        .unwrap();
+                }
+                ProviderEvent::ItemUpdated {
+                    completed: true,
+                    work: Some(work),
+                    ..
+                } => result = Some(work.output),
+                ProviderEvent::Terminal {
+                    outcome: Outcome::Completed,
+                } => break,
+                _ => {}
+            }
+        }
+        task.await.unwrap().unwrap();
+        let actual: serde_json::Value = serde_json::from_str(&result.unwrap()).unwrap();
+        assert_eq!(
+            actual["Which sections?"],
+            if with_choice {
+                serde_json::json!(["Header", "My own section"])
+            } else {
+                serde_json::json!(["My own section"])
+            }
+        );
+    }
+}
+
+#[test]
+fn descriptor_matches_the_registered_ui_provider() {
+    let provider = ClaudeProvider::new(std::path::PathBuf::from("/unused/claude"));
+    assert_eq!(provider.descriptor().name, "Claude");
+}
+#[tokio::test]
+async fn snapshot_only_child_blocks_keep_distinct_identity() {
+    use std::collections::HashMap;
+    let f = Fixture::new("snapshot-only-child");
+    let (_controls, mut events, task) = f.start();
+    let mut items = HashMap::new();
+    loop {
+        match next(&mut events).await {
+            ProviderEvent::ItemUpdated {
+                reference,
+                item_kind,
+                text,
+                completed: true,
+                ..
+            } => {
+                items.insert(reference, (item_kind, text));
+            }
+            ProviderEvent::Terminal {
+                outcome: Outcome::Completed,
+            } => break,
+            _ => {}
+        }
+    }
+    task.await.unwrap().unwrap();
+    assert_eq!(items.len(), 3);
+    assert!(
+        items.values().any(
+            |(kind, text)| *kind == sphyrna_contracts::ItemKind::Reasoning && text == "Reason"
+        )
+    );
+    assert!(items.values().any(|(kind, text)| *kind
+        == sphyrna_contracts::ItemKind::AssistantMessage
+        && text == "First"));
+    assert!(items.values().any(|(kind, text)| *kind
+        == sphyrna_contracts::ItemKind::AssistantMessage
+        && text == "Second"));
+}

@@ -26,7 +26,7 @@ impl Engine {
             .setup
             .as_ref()
             .filter(|setup| {
-                session.detail.provider_instance == self.0.providers.primary_id()
+                setup.provider_instance == session.detail.provider_instance
                     && setup.provider == session.detail.provider
             })
             .and_then(|setup| setup.availability.as_ref())
@@ -237,7 +237,10 @@ impl Engine {
             return;
         }
         let workspace = PathBuf::from(&session.detail.workspace);
-        let refusal = if provider_instance == self.0.providers.primary_id()
+        let refusal = if state
+            .setup
+            .as_ref()
+            .is_some_and(|setup| setup.provider_instance == provider_instance)
             && generation != state.setup_generation
         {
             Some("Provider setup changed while checking its version".into())
@@ -277,7 +280,10 @@ impl Engine {
             {
                 changes.push(update);
             }
-            if provider_instance == self.0.providers.primary_id()
+            if state
+                .setup
+                .as_ref()
+                .is_some_and(|setup| setup.provider_instance == provider_instance)
                 && generation == state.setup_generation
                 && let Ok(Some(version)) = &result
                 && let Some(mut setup) = state.setup.clone()
@@ -391,7 +397,10 @@ impl Engine {
         {
             changes.push(update);
         }
-        if provider_instance == self.0.providers.primary_id()
+        if state
+            .setup
+            .as_ref()
+            .is_some_and(|setup| setup.provider_instance == provider_instance)
             && generation == state.setup_generation
             && let Ok(Some(version)) = &result
             && let Some(mut setup) = state.setup.clone()

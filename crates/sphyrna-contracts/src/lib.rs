@@ -409,6 +409,10 @@ pub enum Command {
         command_id: String,
         key: String,
     },
+    SelectProvider {
+        command_id: String,
+        provider_instance: String,
+    },
     Configure {
         command_id: String,
         workspace: String,
@@ -525,6 +529,7 @@ impl Command {
             Self::RecheckProvider { command_id, .. }
             | Self::SaveSetting { command_id, .. }
             | Self::ClearSetting { command_id, .. }
+            | Self::SelectProvider { command_id, .. }
             | Self::Configure { command_id, .. }
             | Self::AddProject { command_id, .. }
             | Self::RenameProject { command_id, .. }
@@ -611,6 +616,7 @@ pub struct ProviderCheck {
     pub provider: String,
     pub capabilities: ProviderCapabilities,
     pub check_required: bool,
+    pub acknowledged_versions: Vec<String>,
     pub checking: bool,
     pub availability: Option<ProviderAvailability>,
     pub last_successful_catalog: Option<ProviderCatalog>,
@@ -620,6 +626,7 @@ pub struct ProviderCheck {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SetupState {
+    pub provider_instance: String,
     pub project_id: Option<String>,
     pub untested_version: Option<String>,
     pub acknowledged_version: Option<String>,

@@ -2434,3 +2434,53 @@ changes preserve the visible assertions. Report:
 [archived review record](archive/queue-decisions-2026-11-16.md#independent-strict-review--2026-11-16)
 names the exact reviewer and scope. Only review metadata follows the inspected
 snapshot. Main integration and GEN-89 retain the limits recorded above.
+
+
+## GEN-15 installed Claude and provider selection
+
+Observed on 2026-11-16, assembled main through `ffc4ea5`, preserving GEN-47
+Appearance. Package boundary `2499ff7` and lifecycle `e20c26e` are separate commits,
+merged by `a4c9c43`. Provider selection is `fbdd2fd`; review corrections are
+`3568552` and `9c96a35`. The owner explicitly authorized these commits, main
+integration and unlimited installed Haiku 5.5 / medium acceptance; no push.
+
+The ordinary picker selects immutable `default` Codex or `claude` Claude. Checks,
+model/effort, acknowledgements and first-Session identity follow that selection.
+Saved Sessions and queued continuation retain their original instance. Claude
+uses Manual mode; the agreed Accept edits/Plan UI connection remains required
+GEN-15 work. Dynamic accounts, attachments, steering, fork and rollback are not
+claimed by this delivery.
+
+| Evidence | Observed result |
+| --- | --- |
+| `artifacts/native/2026-11-15T22-52-59.261Z` | CL1–CL6 pass in real Tauri/WebKit/IPC/engine/SQLite with installed Claude Code `2.1.311 (Claude Code)`, alias `haiku`, verified `claude-haiku-5-5`, effort `medium`. |
+| CL1 | Exact file writes, real Changes panel, Quit/relaunch, history read without a new model message, follow-up on the same native conversation. |
+| CL2 / CL6 | Genuine native Write permission: denial leaves no file; Allow once is correlated by request id and creates exact bytes. |
+| CL3 | Genuine AskUserQuestion renders and returns the exact selected answer to its native request. |
+| CL4 / CL5 | Stop during actual shell/sleep work and while approval is pending. Matching interrupt success receipt and native result observed; known CLI/proxy/command descendants are gone. Pending effect remains absent. |
+| `artifacts/native/2026-11-15T22-58-31.394Z` | Existing Codex C2-command approval flow passes on the same assembled binary in hidden mode. |
+| `artifacts/gen-15/` | 26 adapter process tests, 3 engine/SQLite tests, 18 provider registry/check tests, 6 focused app/proxy tests pass; normal host check, native build, contracts, typecheck, scoped lint, UI rules and new-boundary strict clippy pass. |
+
+Installed acceptance binary SHA-256:
+`2f17739030b19251cb8c648d978ad1166287944bb98d5241554d74a321ef19b0`.
+The final suite uses seven model messages; the development ledger
+`artifacts/gen-15/live-ledger.json` records sixteen, including retries. All use
+the authorized model/effort. Account fields are redacted in retained wire copies;
+forwarded protocol bytes are unchanged. The acceptance proxy's EOF forwarding
+and redaction have a focused process regression test.
+
+Failed attempts remain recorded. Initial native selection exposed the adapter/UI
+name mismatch; another setup attempt clicked a disabled check before readiness.
+A Stop run received its native result and cleaned up but its screenshot helper
+waited on an animation frame in an occluded window. These were corrected and the
+final suite rerun. Earlier engine-only evidence remains in the preceding record;
+its tests do not substitute for this installed run. Workspace-wide lint remains
+GEN-88; full native, full workspace and full M1 acceptance were not rerun.
+
+Independent strict review found stream/snapshot identity, mixed answers, provider
+naming and recorder/evidence issues; all were corrected, with no confirmed finding
+remaining at `ffc4ea5`. The reviewer did not run models. Settled fixture/native
+captures and independent design review are recorded in the
+[UI checkpoint](design/ui-implementation-checkpoint.md#gen-15-provider-selection).
+Hidden-window evidence does not verify physical focus, native material or motion
+timing. Shared baseline and owner visual acceptance remain pending.

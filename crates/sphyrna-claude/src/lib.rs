@@ -269,7 +269,7 @@ impl Provider for ClaudeProvider {
     }
     fn descriptor(&self) -> ProviderDescriptor {
         ProviderDescriptor {
-            name: "Claude Code".into(),
+            name: "Claude".into(),
             requires_setup: true,
             runtime_mode: self.mode.label().into(),
             capabilities: ProviderCapabilities {
@@ -713,14 +713,11 @@ async fn run_turn(
                     }
                     "stream_event" => streams.ingest(&frame, events)?,
                     "assistant" => {
-                        let id = frame["message"]["id"]
-                            .as_str()
-                            .ok_or("Claude assistant missing message id")?;
                         let content = frame["message"]["content"]
                             .as_array()
                             .ok_or("Claude assistant missing content")?;
-                        for (index, block) in content.iter().enumerate() {
-                            let reference = format!("{id}:{index}");
+                        let references = streams.snapshot_references(&frame)?;
+                        for (reference, block) in references.into_iter().zip(content) {
                             match block["type"].as_str() {
                                 Some("text") => {
                                     let text = block["text"].as_str().unwrap_or("");

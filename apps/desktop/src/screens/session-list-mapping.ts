@@ -3,7 +3,7 @@ import type { ProjectColor, ProjectView, SessionRowView } from '@/components/ses
 
 export function sessionRow(
   session: SessionSummary,
-  modelLabel: (model: string) => string,
+  modelLabel: (model: string, providerInstance?: string) => string,
   now: number
 ): Omit<SessionRowView, 'project'> {
   const pending = session.pendingRequests > 0
@@ -24,7 +24,7 @@ export function sessionRow(
     state,
     timeLabel: relativeTime(session.lastActivityAtMs, now),
     childCount: 0,
-    model: modelLabel(session.latestModelSelection.model),
+    model: modelLabel(session.latestModelSelection.model, session.providerInstance),
     provider: {
       name: session.provider,
       mark: session.provider === 'Codex' ? 'codex' : session.provider === 'Claude' ? 'claude' : undefined

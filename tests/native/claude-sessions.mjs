@@ -1,0 +1,240 @@
+import assert from 'node:assert/strict'
+import { readFile, writeFile, access } from 'node:fs/promises'
+import { join } from 'node:path'
+import { ClaudeApp } from './claude-app.mjs'
+import { until, alive } from './codex-app.mjs'
+import { inspect, captureStore } from './durable-history.mjs'
+
+const exists = (path) =>
+  access(path).then(
+    () => true,
+    () => false
+  )
+const requests = async (app) =>
+  (await app.records()).filter((r) => r.direction === 'in' && r.message.type === 'control_request')
+const userMessages = async (app) =>
+  (await app.records()).filter((r) => r.direction === 'out' && r.message.type === 'user')
+
+async function nativeInterrupt(app) {
+  const wire = await app.records()
+  const sent = wire.findIndex((r) => r.direction === 'out' && r.message.request?.subtype === 'interrupt')
+  assert.ok(sent >= 0, 'interrupt sent over the native protocol')
+  const id = wire[sent].message.request_id
+  assert.ok(
+    wire
+      .slice(sent + 1)
+      .some(
+        (r) => r.direction === 'in' && r.message.response?.request_id === id && r.message.response.subtype === 'success'
+      ),
+    'native interrupt receipt observed'
+  )
+  assert.ok(
+    wire.slice(sent + 1).some((r) => r.direction === 'in' && r.message.type === 'result'),
+    'native terminal result observed before cleanup'
+  )
+}
+
+async function answerApprovals(app, expected) {
+  await until(
+    async () => {
+      const card = app.browser.$('[aria-label="Approval request"]')
+      if (await card.isDisplayed()) {
+        await app.capture(`approval-${(await requests(app)).length}`)
+        await app.choose('Allow once')
+      }
+      return ['completed', 'failed', 'interrupted'].includes(await app.state())
+    },
+    'Claude work with one-time approvals',
+    180000
+  )
+  await app.terminal(expected)
+}
+
+export async function runClaudeAcceptance({ service, binary, run, only, live }) {
+  const cases = live ? ['CL1', 'CL2', 'CL3', 'CL4', 'CL5', 'CL6'] : ['CS1']
+  assert.ok(!only || cases.includes(only), `Unknown Claude case ${only}`)
+  const results = []
+  for (const id of cases) {
+    if (only && only !== id) continue
+    const app = new ClaudeApp(service, binary, run, id, 'text', live)
+    try {
+      await app.run(async () => {
+        await app.setup()
+        if (id === 'CS1') {
+          await app.selectProvider('Codex')
+          await until(
+            async () => await app.browser.$('button[aria-label="Model and options, Codex"]').isExisting(),
+            'Codex catalog restored'
+          )
+          await app.selectProvider('Claude')
+          await until(
+            async () => !(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly')),
+            'Claude ready again',
+            45000
+          )
+          if ((await app.browser.$('button=Connection details').getAttribute('aria-expanded')) === 'true')
+            await app.browser.$('button=Connection details').click()
+          await app.appearance('claude-draft')
+          await app.connectionDetails()
+          await app.appearance('claude-connection')
+          await app.browser.$('button=Connection details').click()
+          await app.send('Read fixture.txt and reply briefly.')
+          await app.terminal('completed')
+          assert.equal(inspect(app).history.sessions[0].providerInstance, 'claude')
+          assert.equal(inspect(app).history.sessions[0].provider, 'Claude')
+          const row = app.browser.$(`[data-session-row-id="${inspect(app).history.sessions[0].id}"]`)
+          assert.match(await row.getText(), /Scripted model/)
+          assert.doesNotMatch(await row.getText(), /Scripted Codex model/)
+          app.result.assertions.push(
+            'Provider picker switches actual engine drafts; first Session is stored against Claude'
+          )
+          await app.newSession()
+          await app.browser.$('button[aria-label="Provider"]').click()
+          await app.browser.keys('ArrowDown')
+          await app.browser.$('[role="menuitemradio"]').waitForDisplayed()
+          await app.appearance('provider-picker')
+          await app.browser.keys('Escape')
+          await app.browser.setWindowSize(760, 850)
+          await app.appearance('claude-draft-narrow')
+          await app.browser.setWindowSize(1280, 850)
+          const origin = await app.browser.getUrl()
+          for (const [file, state, name] of [
+            ['new-session/new-session', 'providerPickerOpen', 'fixture-provider-picker'],
+            ['new-session/new-session', 'gitProjectReady', 'fixture-claude-draft'],
+            ['new-session/launch-connection', 'readyDetailsOpen', 'fixture-connection']
+          ]) {
+            await app.browser.url(
+              new URL(`/fixtures.html?file=components/${file}&state=${state}&bare=1&motion=reduced`, origin).href
+            )
+            await app.browser.$('[data-fixture-root]').waitForExist()
+            await app.appearance(name)
+          }
+          await app.browser.url(origin)
+          await app.browser.$('[data-engine-ready="true"]').waitForExist()
+        } else if (id === 'CL1') {
+          await app.send(
+            'Read fixture.txt in this disposable workspace, then use Write to create result.txt with exactly "SPHYRNA Claude: SPHYRNA fixture 42" and a newline. Ask for any required permission normally. No external services, subagents or files outside this workspace. Report briefly.'
+          )
+          await answerApprovals(app, 'completed')
+          assert.equal(
+            await readFile(join(app.workspace, 'result.txt'), 'utf8'),
+            'SPHYRNA Claude: SPHYRNA fixture 42\n'
+          )
+          await app.browser.$('button[aria-label="Show changes"]').click()
+          const changes = app.browser.$('[data-slot="changes-panel"]')
+          await until(
+            async () => (await changes.getText()).includes('result.txt'),
+            'live file appears in real Changes panel'
+          )
+          await app.capture('file-changes')
+          await changes.$('button[aria-label="Close changes"]').click()
+          const saved = inspect(app).history.sessions[0]
+          assert.equal(saved.providerInstance, 'claude')
+          assert.equal(saved.modelSelection?.model ?? saved.turns[0].modelSelection.model, 'haiku')
+          const native = saved.providerConversationReference
+          assert.ok(native)
+          const count = (await userMessages(app)).length
+          await app.close()
+          await app.open()
+          await app.selectSession(saved.id)
+          assert.equal((await userMessages(app)).length, count, 'opening saved history sends no model message')
+          await app.send(
+            'Continue this same conversation. Read result.txt and write resumed.txt containing exactly "resumed Claude" and a newline. No other files, services or subagents. Ask required permission normally.'
+          )
+          await until(() => inspect(app).history.sessions[0].turns.length === 2, 'follow-up Turn created')
+          await answerApprovals(app, 'completed')
+          assert.equal(await readFile(join(app.workspace, 'resumed.txt'), 'utf8'), 'resumed Claude\n')
+          assert.equal(inspect(app).history.sessions[0].providerConversationReference, native)
+          assert.ok(
+            (await app.records()).some(
+              (r) => r.direction === 'spawn' && r.message.args.includes('--resume') && r.message.args.includes(native)
+            )
+          )
+          await captureStore(app, 'completed-store')
+          app.result.assertions.push(
+            'Live Haiku 5.5 medium wrote exact bytes; Quit/restart read history without a Turn; follow-up resumed original native conversation'
+          )
+        } else if (id === 'CL2' || id === 'CL5' || id === 'CL6') {
+          const filename = id === 'CL6' ? 'allowed.txt' : 'denied.txt'
+          const target = join(app.workspace, filename)
+          await app.send(
+            `Use Write to create ${filename} with exactly "approval probe" and a newline. This is an approval test. Do not use Bash or alternate methods. If denied or cancelled, do not retry; report briefly. No external services or subagents.`
+          )
+          await app.approval()
+          assert.equal(await exists(target), false)
+          const request = (await requests(app)).at(-1).message
+          assert.equal(request.request.subtype, 'can_use_tool')
+          if (id === 'CL5') {
+            await app.browser.$('button[aria-label="Stop the agent"]').click()
+            await app.terminal('interrupted')
+            await nativeInterrupt(app)
+          } else {
+            await app.choose(id === 'CL6' ? 'Allow once' : 'Deny')
+            await app.terminal('completed')
+            const response = (await app.records()).find(
+              (r) => r.direction === 'out' && r.message.response?.request_id === request.request_id
+            )
+            assert.equal(response?.message.response.response.behavior, id === 'CL6' ? 'allow' : 'deny')
+          }
+          assert.equal(await exists(target), id === 'CL6')
+          if (id === 'CL6') assert.equal(await readFile(target, 'utf8'), 'approval probe\n')
+          assert.equal(await app.browser.$('[aria-label="Approval request"]').isExisting(), false)
+          app.result.assertions.push(
+            `${id === 'CL5' ? 'Stop revoked' : id === 'CL6' ? 'Allow once answered' : 'Deny answered'} a genuine native permission request; exact file effect verified; owned processes gone`
+          )
+        } else if (id === 'CL3') {
+          await app.send(
+            'Before doing anything, use AskUserQuestion to ask which color I want: Amber or Blue. The question text must be "Which color?" and header "Color". Wait for my answer through that tool, then reply with the chosen color. Do not infer my answer. No files, external services or subagents.'
+          )
+          const card = app.browser.$('[data-question-request]')
+          await card.waitForDisplayed({ timeout: 180000 })
+          await app.capture('question')
+          await card.$('[role="radio"]*=Amber').click()
+          await card.$('button=Submit').click()
+          await app.terminal('completed')
+          assert.match(await app.text(), /Amber/i)
+          const question = (await requests(app)).find((r) => r.message.request.tool_name === 'AskUserQuestion').message
+          const response = (await app.records()).find(
+            (r) => r.direction === 'out' && r.message.response?.request_id === question.request_id
+          )?.message
+          assert.equal(response.response.response.updatedInput.answers['Which color?'], 'Amber')
+          app.result.assertions.push('Genuine AskUserQuestion rendered and exact answer returned to its native request')
+        } else if (id === 'CL4') {
+          await app.send(
+            "Run exactly this foreground Bash command as a cancellation test: /bin/sh -c 'echo $$ > command.pid; /bin/sleep 120 & echo $! > sleeper.pid; wait'. Wait for completion without backgrounding the tool. No other operations, external services or subagents. Ask any required permission normally."
+          )
+          await until(
+            async () => {
+              if (await app.browser.$('[aria-label="Approval request"]').isDisplayed()) await app.choose('Allow once')
+              return await exists(join(app.workspace, 'sleeper.pid'))
+            },
+            'live owned child started',
+            180000
+          )
+          const pids = await Promise.all(
+            ['command.pid', 'sleeper.pid'].map(async (name) =>
+              Number((await readFile(join(app.workspace, name), 'utf8')).trim())
+            )
+          )
+          assert.ok(pids.every((pid) => pid > 1 && alive(pid)))
+          await app.capture('before-stop')
+          await app.browser.$('button[aria-label="Stop the agent"]').click()
+          await app.terminal('interrupted')
+          await nativeInterrupt(app)
+          for (const pid of pids) await until(() => !alive(pid), `owned descendant ${pid} gone`, 10000)
+          assert.ok(
+            (await app.records()).some((r) => r.direction === 'out' && r.message.request?.subtype === 'interrupt')
+          )
+          app.result.descendantPids = pids
+          app.result.assertions.push(
+            'Stop interrupted actual foreground work; shell, sleep, CLI and wrapper processes are gone'
+          )
+        }
+        app.result.wire = await app.records()
+      })
+    } finally {
+      results.push(app.result)
+      await writeFile(join(run, 'results.json'), JSON.stringify(results, null, 2))
+    }
+  }
+}

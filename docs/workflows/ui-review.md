@@ -38,9 +38,14 @@ source-level findings as such.
 
 ## Presentation and content
 
-- Compare affected light/dark and full/reduced-motion states as applicable.
-  Check hierarchy, focus visibility, contrast against the actual surface,
-  clipping and control reachability; native material needs native inspection.
+- Compare affected light/dark, color theme and full/reduced-motion states as
+  applicable. Check hierarchy, focus visibility, contrast against the actual
+  surface, clipping and control reachability; native material needs native
+  inspection.
+- Check that controls take the height step their role calls for and the shared
+  state, focus, motion and surface recipes of the
+  [style guide](../design/STYLEGUIDE.md#controls). `pnpm check:ui` covers only
+  the mechanical part; it cannot judge a design.
 - Exercise representative empty, long and Unicode content, paths, Markdown or
   code when the change touches them. Literal content and copy must reflect the
   retained data; any omitted output must remain honestly disclosed. Do not
@@ -52,7 +57,8 @@ source-level findings as such.
 
 ## Components and performance
 
-Prefer the existing primitive and composite boundaries. Consider explicit
+Prefer the existing `components/ui/` primitives (the `components/ui/controls`
+fixture shows them together) and composite boundaries. Consider explicit
 variants or composition when they remove real conditional complexity; do not
 introduce context providers or refactor a component merely to follow a pattern.
 Keep engine lifecycle and Request state authoritative at the existing boundary.

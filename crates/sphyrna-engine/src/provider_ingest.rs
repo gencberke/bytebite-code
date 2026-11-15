@@ -37,7 +37,10 @@ impl Engine {
             let current = state.runtimes.get(session_id).is_some_and(|runtime| {
                 runtime.turn_id == turn_id
                     && runtime.setup_generation == state.setup_generation
-                    && runtime.provider_instance == self.0.providers.primary_id()
+                    && state
+                        .setup
+                        .as_ref()
+                        .is_some_and(|setup| runtime.provider_instance == setup.provider_instance)
             });
             if current && let Some(mut setup) = state.setup.clone() {
                 if setup
@@ -51,7 +54,7 @@ impl Engine {
                 }
                 setup.untested_version = (!tested).then(|| version.clone());
                 setup.acknowledged_version = state
-                    .version_acknowledged(self.0.providers.primary_id(), version)
+                    .version_acknowledged(&setup.provider_instance, version)
                     .then(|| version.clone());
                 self.publish(
                     &mut state,

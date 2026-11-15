@@ -73,7 +73,7 @@ import { TimelineDetailContext, defaultTimelineDetail } from '@/components/sessi
 import { providerChoice, providerMark } from './provider-mapping'
 import { workControlView, workModes } from './work-control-mapping'
 
-/** The only provider instance today; the launch picker shows it as the choice it is. */
+/** Legacy sources without the provider projection expose the original default. */
 const codexInstance = { id: 'default', provider: { name: 'Codex', mark: 'codex' as const } }
 
 export function SessionScreen({ controller }: { controller: SessionController }) {
@@ -228,8 +228,10 @@ export function SessionScreen({ controller }: { controller: SessionController })
     effortLevels: model.efforts.map((id) => ({ id, label: id.charAt(0).toUpperCase() + id.slice(1) }))
   }))
   const modelLabel = state.providers
-    ? (model: string) =>
-        state.providers!.instances.flatMap((entry) => entry.models).find((entry) => entry.id === model)?.label ?? model
+    ? (model: string, providerInstance = instanceId) =>
+        state
+          .providers!.instances.find((entry) => entry.id === providerInstance)
+          ?.models.find((entry) => entry.id === model)?.label ?? model
     : modelLabeller(setup)
   const notices = (
     <>

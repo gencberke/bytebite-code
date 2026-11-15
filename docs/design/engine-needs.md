@@ -78,7 +78,7 @@ Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
 | Projects and recent folders | For the picker; adding a project and choosing a folder use the system dialog (shell). | |
-| Provider instances | Id, provider, name when there are several, and why one cannot start a session now ("Not signed in"). | Installed Codex availability/auth/model catalog and native folder selection are wired for the first Turn. Project targets are wired in Group 2; general provider instances remain later work. |
+| Provider instances | Id, provider, name when there are several, and why one cannot start a session now ("Not signed in"). | Installed Codex and Claude availability/auth/model catalogs and draft selection are wired; checks and acknowledgements follow the instance, and saved Sessions retain it. Native folder selection and Project targets are wired; account/instance management remains later work. |
 | Git checkout | For the chosen folder: whether it is Git, the checked-out branch, local branches, existing worktrees with name and branch. | Answer 19: a new worktree starts from a chosen branch. |
 | Start | A command carrying the folder or project, instance, workspace choice (checkout, new worktree from a branch, existing worktree) and the first message. | Wired: StartSession creates a Session/first Turn from the reusable draft. The draft retains workspace/selection; confirmed Sessions accept follow-up; Project/folder targets are wired in Group 2; worktree choices remain later. |
 

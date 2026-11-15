@@ -41,7 +41,7 @@ visual review; it does not replace the approved baseline.
 
 - Changes shows current uncommitted workspace changes with compact Staged/Unstaged/New file labels, no Turn scope picker or rollup (D-43). The real read-only query/panel is connected; provider cards are separate receipts. Open/reopen, Refresh and settled work refresh the list; external edits are not continuously watched. Non-Git remains usable with an honest state; Initialize Git and detailed Git/branch actions are later. New workspace-changes fixtures are pending acceptance. Search is a centered ⌘K palette with recent Sessions when empty and Session/message results while typing.
 - A thin status bar's chosen anatomy is settings and CPU/memory with a per-Session breakdown on the left, working Session count and Keep computer awake (On, Agent, Off) on the right. Resource usage (X16) and Keep awake (R7) are M2 under D-39; measurement and native lifecycle remain to be specified. M1 keeps settings access and working count.
-- Appearance has separate translucent sidebar/conversation switches using native macOS material, and Neutral, Warm and Cool token themes; accent choice is later. A new worktree chooses its base branch, defaulting to current. Provider-supported restart continuation is off by default and offers Continue now and Cancel during its countdown.
+- Appearance is connected; its choices are under [Retained detailed choices](#retained-detailed-choices). Accent choice is later. A new worktree chooses its base branch, defaulting to current. Provider-supported restart continuation is off by default and offers Continue now and Cancel during its countdown.
 - Shortcuts: ⌘N new Session, ⌘K search, ⌘B sidebar, ⌘, settings, ⌘⇧D changes, ⇧⌘P plan mode, ⌘↑/⌘↓ previous/next Session, ⌘1/⌘2 sidebar view, Esc stop; Ctrl replaces ⌘ off macOS. Only implemented capabilities are offered.
 - Session tags were dropped. The [inventory](../reference/t3code-inventory.md), specs and the Linear issues ([old identifier map](../backlog.md#old-identifiers)) govern scope and outstanding work; fixtures do not authorize future functionality.
 
@@ -77,6 +77,12 @@ expand the implementation scope above.
   Appearance (System/Light/Dark, color theme, both switches, the amount and the
   material) is saved
   and applied by the real app; Motion is shown only in fixtures until it is scheduled.
+- The UI system pass's bolder moves (GEN-63), approved in their fixtures on
+  2026-11-16: an empty surface (the landing, New session) has one 20px title; the
+  composer comes forward while it holds focus; a working Turn's "Working for …"
+  line carries one soft shimmer; a dialog dims and softly blurs the app behind it;
+  keys are drawn as keycaps (shortcut list, palette footer). The
+  [style guide](STYLEGUIDE.md) owns how they are built.
 - New worktree opens a searchable base-branch submenu, current branch first and
   marked current; the main row picks current, another selection closes the menu.
   Its trigger says New worktree from the selected branch.

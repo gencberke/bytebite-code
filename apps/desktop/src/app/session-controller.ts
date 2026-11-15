@@ -854,7 +854,7 @@ export class SessionController {
       await this.action({
         kind: 'acknowledgeVersion',
         commandId: this.commandId(),
-        providerInstance: 'default',
+        providerInstance: this.state.snapshot?.setup?.providerInstance ?? 'default',
         version
       })
   }

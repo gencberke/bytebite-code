@@ -67,6 +67,9 @@ enum Scenario {
     InvalidStreamOrder,
     EarlyPermission,
     OrphanToolResult,
+    SnapshotOnlyChild,
+    BlocksEmpty,
+    BlocksThinking,
 }
 
 impl Scenario {
@@ -96,6 +99,9 @@ impl Scenario {
             Ok("invalid-stream-order") => Ok(Self::InvalidStreamOrder),
             Ok("early-permission") => Ok(Self::EarlyPermission),
             Ok("orphan-tool-result") => Ok(Self::OrphanToolResult),
+            Ok("snapshot-only-child") => Ok(Self::SnapshotOnlyChild),
+            Ok("blocks-empty") => Ok(Self::BlocksEmpty),
+            Ok("blocks-thinking") => Ok(Self::BlocksThinking),
             _ => Err("set a supported SPHYRNA_CLAUDE_SCENARIO".into()),
         }
     }
@@ -412,6 +418,56 @@ impl Peer {
                 finish_text(&self.session, &self.options.model)?;
                 self.finished = true;
             }
+            Scenario::BlocksEmpty | Scenario::BlocksThinking => {
+                stream(
+                    &self.session,
+                    json!({"type":"message_start", "message":{"id":MESSAGE,"role":"assistant","content":[]}}),
+                )?;
+                for (index, kind, text) in [
+                    (
+                        0,
+                        "thinking",
+                        if self.scenario == Scenario::BlocksEmpty {
+                            ""
+                        } else {
+                            "Reason"
+                        },
+                    ),
+                    (1, "text", "First"),
+                    (2, "text", "Second"),
+                ] {
+                    let field = if kind == "thinking" {
+                        "thinking"
+                    } else {
+                        "text"
+                    };
+                    let delta = if kind == "thinking" {
+                        "thinking_delta"
+                    } else {
+                        "text_delta"
+                    };
+                    stream(
+                        &self.session,
+                        json!({"type":"content_block_start", "index":index,"content_block":{"type":kind}}),
+                    )?;
+                    if !text.is_empty() {
+                        stream(
+                            &self.session,
+                            json!({"type":"content_block_delta","index":index,"delta":{"type":delta,field:text}}),
+                        )?;
+                    }
+                    let snapshot = json!({"type":"assistant","session_id":self.session,"parent_tool_use_id":null,"message":{"id":MESSAGE,"role":"assistant","content":[{"type":kind,field:text}]}});
+                    send(snapshot.clone())?;
+                    send(snapshot)?;
+                    stream(
+                        &self.session,
+                        json!({"type":"content_block_stop","index":index}),
+                    )?;
+                }
+                stream(&self.session, json!({"type":"message_stop"}))?;
+                result(&self.session, &self.options.model, "FirstSecond")?;
+                self.finished = true;
+            }
             Scenario::InterleavedStreams => {
                 const CHILD: &str = "66666666-6666-4666-8666-666666666666";
                 text_start(&self.session)?;
@@ -447,6 +503,24 @@ impl Peer {
                 )?;
                 stream(&self.session, json!({"type":"message_stop"}))?;
                 result(&self.session, &self.options.model, RESPONSE)?;
+                self.finished = true;
+            }
+            Scenario::SnapshotOnlyChild => {
+                for (uuid, kind, text) in [
+                    ("child-frame-1", "thinking", "Reason"),
+                    ("child-frame-2", "text", "First"),
+                    ("child-frame-3", "text", "Second"),
+                ] {
+                    let field = if kind == "thinking" {
+                        "thinking"
+                    } else {
+                        "text"
+                    };
+                    let frame = json!({"type":"assistant","uuid":uuid,"session_id":self.session,"parent_tool_use_id":"parent-tool", "message":{"id":MESSAGE,"role":"assistant","content":[{"type":kind,field:text}]}});
+                    send(frame.clone())?;
+                    send(frame)?;
+                }
+                result(&self.session, &self.options.model, "FirstSecond")?;
                 self.finished = true;
             }
             Scenario::OrphanToolResult => {

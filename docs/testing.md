@@ -17,7 +17,7 @@ automatically requires a full suite; do not weaken acceptance to reduce a run.
 | --- | --- |
 | Legacy mock case | Preserve applicable scenario obligations and evidence; migrate useful cases when their real flow exists. Mock results remain separate from real acceptance. |
 | Documentation | Navigation, whitespace and semantic consistency; check tooling if changed. No app run. |
-| Appearance | Affected fixture/app states, themes and parity comparison; native interaction when layout, focus or hit targets affect behavior. |
+| Appearance | `pnpm check:ui`; affected fixture/app states in light, dark and the color themes, and parity comparison; native interaction when layout, focus or hit targets affect behavior. |
 | UI and engine user flow | The affected flow on the assembled native app and adjacent behavior sharing its path. |
 | Persistence, protocol, cancellation, concurrency or recovery | Real-store/process integration for affected invariants and failures, plus native flows for user-visible effects. |
 | Broad shared infrastructure, migration, uncertain impact or release | Broader regression justified by dependencies; use the aggregate when a smaller selection cannot establish confidence. |

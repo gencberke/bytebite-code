@@ -16,6 +16,49 @@ const check = {
 }
 const snapshot = (patch = {}, setup = {}) => ({ providerChecks: [{ ...check, ...patch }], setup })
 
+test('registered providers select through the engine and only snapshots change the selected draft', async () => {
+  const sent = []
+  const source = new RealProviders(async (command) => {
+    sent.push(command)
+    return { accepted: true }
+  })
+  const data = {
+    providerChecks: [check, { ...check, providerInstance: 'claude', provider: 'Claude' }],
+    setup: { providerInstance: 'default' }
+  }
+  source.update(data)
+  assert.equal(source.read().instances.length, 2)
+  await source.select('claude', 'choose')
+  assert.deepEqual(sent, [{ kind: 'selectProvider', providerInstance: 'claude', commandId: 'choose' }])
+  assert.equal(source.read().selectedId, 'default')
+  source.update({ ...data, setup: { providerInstance: 'claude' } })
+  assert.equal(source.read().selectedId, 'claude')
+  assert.equal(source.defaultSelection('claude').provider, 'Claude')
+  assert.equal((await source.select('missing', 'unknown')).accepted, false)
+  assert.equal(sent.length, 1)
+})
+
+test('version acknowledgements follow each provider even when another draft is selected', () => {
+  const source = new RealProviders(() => {
+    throw new Error('Unexpected dispatch')
+  })
+  source.update({
+    providerChecks: [
+      { ...check, availability: { ...availability, tested: false }, acknowledgedVersions: [] },
+      {
+        ...check,
+        providerInstance: 'claude',
+        provider: 'Claude',
+        availability: { ...availability, tested: false },
+        acknowledgedVersions: [availability.version]
+      }
+    ],
+    setup: { providerInstance: 'default', untestedVersion: availability.version }
+  })
+  assert.match(source.unavailableReason('default'), /Acknowledge/)
+  assert.equal(source.unavailableReason('claude'), undefined)
+})
+
 test('current checked version overrides an invalid workspace draft’s older warning and acknowledgement', () => {
   const source = new RealProviders(() => {
     throw new Error('Unexpected dispatch')

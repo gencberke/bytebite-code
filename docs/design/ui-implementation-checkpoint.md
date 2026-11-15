@@ -14,12 +14,12 @@ approving a revision. That walk-through is [GEN-30](https://linear.app/gencberke
 pinned, comparisons run against a provisional working revision and every result
 below stays "Not accepted". No difference has been approved.
 
-**UI system pass (2026-11-15, [GEN-63](https://linear.app/gencberke/issue/GEN-63), branch `gen-63-ui-system` on `4fe7cd5`):** every composite moved onto one control scale, one set of state, focus, motion and surface recipes, and shared primitives ([style guide](STYLEGUIDE.md#controls)). The fixtures' data and states are unchanged; their rendering is not, so each comparison below predates this pass and needs a rerun before it counts. Evidence is `node scripts/ui-capture.mjs` before and after (396 fixture states and mock stages, light and dark, headless Chrome), reviewed as side-by-side sheets; the captures are git-ignored. No native WebKit run and no parity pass was made. Owner acceptance: not given.
-
 On 2026-11-15 the owner chose to deliver that walk-through as an acceptance
 sub-issue of [GEN-63](https://linear.app/gencberke/issue/GEN-63), together with the
 consistent UI system. The shared baseline remains unapproved until that joint
 delivery is accepted; linking the issues grants no visual approval.
+
+**UI system pass (2026-11-15, [GEN-63](https://linear.app/gencberke/issue/GEN-63), commit `78654d5`, merged into `main` by `f6c1a15`):** every composite moved onto one control scale, one set of state, focus, motion and surface recipes, and shared primitives ([style guide](STYLEGUIDE.md#controls)). The fixtures' data and states are unchanged; their rendering is not, so each comparison below predates this pass and needs a rerun before it counts. Evidence is `node scripts/ui-capture.mjs` before and after (396 fixture states and mock stages, light and dark, headless Chrome), reviewed as side-by-side sheets; the captures are git-ignored. No native WebKit run and no parity pass was made. Owner acceptance of the whole pass: not given. The owner approved its bolder moves in their fixtures on 2026-11-16 ([decision record](../decisions.md#gen-63-bolder-moves--2026-11-16)).
 
 New integration compares fixture and native app (decision D-42). Prior mock/real
 comparisons below keep their source identities and limits; mock acceptance is
@@ -362,3 +362,42 @@ material reaches the top edge; double-click on a header zooms the window. Not ve
 owner acceptance, dragging the window by a header (synthetic mouse input did not move
 it, so the owner needs to try it by hand), the composer, approval and diff surfaces in the real window under every
 theme, and Motion, which stays fixture-only.
+
+
+## GEN-15 provider selection
+
+2026-11-16: connected installed Codex/Claude selection reuses the existing
+ProviderInstancePicker, model/effort picker and LaunchConnection. Source through
+`ffc4ea5`; the fixture reference is provisional at the same revision (the
+separate GEN-63 title approval does not approve this whole surface).
+
+Settled native/fixture pairs are under
+`artifacts/native/2026-11-15T22-55-42.172Z/claude/CS1/`:
+
+- `provider-picker-{light,dark}-reduced.png` ↔
+  `fixture-provider-picker-{light,dark}-reduced.png`.
+- `claude-draft-{light,dark}-reduced.png` ↔
+  `fixture-claude-draft-{light,dark}-reduced.png`.
+- `claude-connection-{light,dark}-reduced.png` ↔
+  `fixture-connection-{light,dark}-reduced.png`.
+- `claude-draft-narrow-{light,dark}-reduced.png` checks the supported narrow
+  native state; no matching narrow fixture was captured.
+
+Independent design review opened all these states. Menu/panel anatomy, order,
+spacing, marks, selection check and light/dark legibility match; narrow controls
+show no clipping. The first hidden captures froze color transitions and appeared
+washed out. The capture helper now finishes finite animations; fresh comparisons
+closed both contrast concerns without a product CSS change.
+
+Listed data/capability differences: two immutable Default instances instead of
+fixture account examples; actual folder, catalog, version, executable and Manual
+mode; the native Connection details disclosure; absent unsupported branch/mode,
+Plan and attachment controls. Accept edits/Plan UI remains an agreed GEN-15
+obligation, not an approved permanent omission.
+
+Behavior is verified by scripted CS1 and installed CL1–CL6 in the
+[journey record](../journeys.md#gen-15-installed-claude-and-provider-selection).
+Hidden native WebKit captures preserve real rendering but do not verify physical
+keyboard/focus behavior, native material or motion timing. No new color rules
+were added, so Warm/Cool were not recaptured. No unlisted visual finding remains
+in the compared states. Shared baseline and owner visual acceptance remain pending.

@@ -22,7 +22,7 @@ type Props = {
   sessionActions: (session: SessionSummary) => SessionMenuActions
   onCommand: (command: Command) => Promise<boolean>
   /** The provider catalog's display name for a model id, when the catalog knows it. */
-  modelLabel: (model: string) => string
+  modelLabel: (model: string, providerInstance?: string) => string
 }
 
 /** Project view; collapse is deliberately local view state. */

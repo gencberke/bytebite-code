@@ -17,11 +17,14 @@ implementing session; the design reviewer must be independent of that implemente
    to make implementation appear compliant. An explicitly authorized unattended
    run may pin a provisional working revision and list it for owner review;
    this is not approval.
-3. Capture fixture and native app in the same state, viewport and theme, light/dark.
+3. Capture fixture and native app in the same state, viewport and theme: light/dark,
+   and Warm/Cool when the change touches color.
    Use scripted external peers, not live model calls. Cover affected narrow-width,
    motion, real-data, hover/focus/disabled states; extend capture support or record
    gaps. Compare anatomy/order, spacing, size/alignment, type, icons, color, copy,
-   surfaces, interaction and motion. Save capture paths in the checkpoint.
+   surfaces, interaction and motion, and whether controls follow the style guide's
+   [controls, states, motion and surfaces](../design/STYLEGUIDE.md#controls). Save
+   capture paths in the checkpoint.
 4. Classify and fix differences within assigned UI ownership:
 
    | Cause | Action |
@@ -31,10 +34,11 @@ implementing session; the design reviewer must be independent of that implemente
    | Engine lacks capability/data | Omit the element, record the engine need and list the difference. |
    | Approved design fails with real data | Show both pictures and a recommendation to the owner. |
 
-5. Run [affected checks](../testing.md) on the assembled app; no automatic full
-   suite. Keep tokens and behavior specs consistent; move selectors without
-   weakening assertions. Update engine needs and the checkpoint's distinct
-   source, runtime, visual-comparison and owner-acceptance stages.
+5. Run [affected checks](../testing.md) on the assembled app, including
+   `pnpm check:ui`; no automatic full suite. Keep tokens and behavior specs
+   consistent; move selectors without weakening assertions. Update engine needs
+   and the checkpoint's distinct source, runtime, visual-comparison and
+   owner-acceptance stages.
 6. Have an independent reviewer inspect fresh pairs, fix confirmed differences,
    and repeat affected comparisons until none remain unlisted. Show the owner
    matched-state pairs with plain outcomes/questions; record dated decisions.
