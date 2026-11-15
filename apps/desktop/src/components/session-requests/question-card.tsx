@@ -29,7 +29,10 @@ function isAnswered(answer: QuestionAnswer): boolean {
   return answer.optionIds.length > 0 || answer.text.trim().length > 0
 }
 
-/** A question (or several) the agent asks. Digits pick options, Enter moves on, Esc cancels. */
+/**
+ * A question (or several) the agent asks. Digits pick options, Enter or Space on a focused
+ * option picks it, Enter on the card moves on, Esc cancels.
+ */
 export function QuestionCard({
   questions,
   submitting,
@@ -104,6 +107,8 @@ export function QuestionCard({
       event.preventDefault()
       pick(option.id)
     } else if (event.key === 'Enter') {
+      // A focused option, step or action button activates itself; only Enter on the card moves on.
+      if (event.target instanceof HTMLButtonElement) return
       event.preventDefault()
       move()
     }
@@ -144,41 +149,51 @@ export function QuestionCard({
           </span>
         </div>
       )}
-      <ul className="mt-3 flex flex-col divide-y border-t">
-        {question.options.map((option, index) => {
-          const selected = answer.optionIds.includes(option.id)
-          return (
-            <li key={option.id}>
-              <button
-                type="button"
-                role={question.multiSelect ? 'checkbox' : 'radio'}
-                aria-checked={selected}
-                disabled={submitting}
-                onClick={() => pick(option.id)}
-                className={cn(
-                  'flex w-full items-start gap-3 px-4 py-2.5 text-left hover:bg-accent',
-                  'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
-                  selected && 'bg-accent'
-                )}
-              >
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    'flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-xs text-muted-foreground tabular-nums',
-                    selected && 'bg-primary text-primary-foreground'
-                  )}
-                >
-                  {selected ? <Check className="size-3.5" /> : index + 1}
-                </span>
-                <span className="flex min-w-0 flex-col">
-                  <span className="text-sm">{option.label}</span>
-                  {option.description && <span className="text-xs text-muted-foreground">{option.description}</span>}
-                </span>
-              </button>
-            </li>
-          )
-        })}
-        <li className="flex items-center gap-3 px-4 py-2">
+      <div className="mt-3 flex flex-col divide-y border-t">
+        {question.options.length > 0 && (
+          <div
+            role={question.multiSelect ? 'group' : 'radiogroup'}
+            aria-label={question.prompt}
+            className="flex flex-col divide-y"
+          >
+            {question.options.map((option, index) => {
+              const selected = answer.optionIds.includes(option.id)
+              return (
+                <div key={option.id}>
+                  <button
+                    type="button"
+                    role={question.multiSelect ? 'checkbox' : 'radio'}
+                    aria-checked={selected}
+                    disabled={submitting}
+                    onClick={() => pick(option.id)}
+                    className={cn(
+                      'flex w-full items-start gap-3 px-4 py-2.5 text-left hover:bg-accent',
+                      'focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
+                      selected && 'bg-accent'
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-xs text-muted-foreground tabular-nums',
+                        selected && 'bg-primary text-primary-foreground'
+                      )}
+                    >
+                      {selected ? <Check className="size-3.5" /> : index + 1}
+                    </span>
+                    <span className="flex min-w-0 flex-col">
+                      <span className="text-sm">{option.label}</span>
+                      {option.description && (
+                        <span className="text-xs text-muted-foreground">{option.description}</span>
+                      )}
+                    </span>
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        )}
+        <div className="flex items-center gap-3 px-4 py-2">
           {question.allowFreeText ? (
             <>
               <span
@@ -214,8 +229,8 @@ export function QuestionCard({
           <Button size="xs" variant={answered ? 'default' : 'ghost'} disabled={!canMove || submitting} onClick={move}>
             {actionLabel}
           </Button>
-        </li>
-      </ul>
+        </div>
+      </div>
     </RequestCardFrame>
   )
 }
