@@ -20,7 +20,9 @@ export async function until(check, description, timeout = 15000) {
 }
 /** Wait for visible lazy history reads; an error is evidence, not a settled capture. */
 export async function waitForHistoryContent(browser) {
-  await browser.executeAsync((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+  // Native windows may be occluded while tests run. Drain the current task;
+  // readiness below is based on visible content, not foreground animation frames.
+  await browser.executeAsync((done) => queueMicrotask(done))
   const state = await until(async () => {
     const pending = []
     const errors = []
@@ -101,6 +103,7 @@ export class CodexApp {
       await mkdir(join(this.discoveryRoot, 'system'), { recursive: true })
       await mkdir(join(this.discoveryRoot, 'home', '.local', 'bin'), { recursive: true })
     }
+    Object.assign(env, this.environment)
     this.browser = await this.service.startWdioSession(
       this.service.createTauriCapabilities(this.binary, {
         driverProvider: 'embedded',
@@ -311,12 +314,25 @@ export class CodexApp {
         )
         await this.browser.executeAsync((done) => {
           document.body.getBoundingClientRect()
-          Promise.all(
-            document
-              .getAnimations()
-              .filter((animation) => animation.effect?.getTiming().iterations !== Infinity)
-              .map((animation) => animation.finished.catch(() => {}))
-          ).then(() => requestAnimationFrame(() => requestAnimationFrame(done)))
+          const animations = document
+            .getAnimations()
+            .filter((animation) => animation.effect?.getTiming().iterations !== Infinity)
+          if (document.hidden) {
+            // Occluded WebKit pauses transitions. Capture their settled state;
+            // this is visual evidence, not proof of physical animation timing.
+            for (const animation of animations) {
+              try {
+                animation.finish()
+              } catch {
+                /* Detached animation. */
+              }
+            }
+            done()
+          } else {
+            Promise.all(animations.map((animation) => animation.finished.catch(() => {}))).then(() =>
+              requestAnimationFrame(() => requestAnimationFrame(done))
+            )
+          }
         })
         await this.capture(`${name}-${theme}-${motion}`)
       }

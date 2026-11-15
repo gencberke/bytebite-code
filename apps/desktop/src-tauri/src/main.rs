@@ -462,14 +462,30 @@ fn main() {
     #[cfg(feature = "acceptance")]
     let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
     #[cfg(all(feature = "acceptance", target_os = "macos"))]
+    let builder = if std::env::var("SPHYRNA_ACCEPTANCE_BACKGROUND").as_deref() == Ok("1") {
+        builder.activate_ignoring_other_apps(false)
+    } else {
+        builder
+    };
+    #[cfg(all(feature = "acceptance", target_os = "macos"))]
     let builder = builder.on_page_load(|view, payload| {
         if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
             record_webcontent_process(view);
         }
     });
-    let app = builder
-        .build(tauri::generate_context!())
-        .expect("build Sphyrna");
+    let context = tauri::generate_context!();
+    #[cfg(feature = "acceptance")]
+    let context = {
+        let mut context = context;
+        if std::env::var("SPHYRNA_ACCEPTANCE_BACKGROUND").as_deref() == Ok("1") {
+            for window in &mut context.config_mut().app.windows {
+                window.visible = false;
+                window.focus = false;
+            }
+        }
+        context
+    };
+    let app = builder.build(context).expect("build Sphyrna");
     let shutting_down = Arc::new(AtomicBool::new(false));
     let reaped = Arc::new(AtomicBool::new(false));
     app.run(move |app, event| {

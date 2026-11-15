@@ -228,8 +228,10 @@ export function SessionScreen({ controller }: { controller: SessionController })
     effortLevels: model.efforts.map((id) => ({ id, label: id.charAt(0).toUpperCase() + id.slice(1) }))
   }))
   const modelLabel = state.providers
-    ? (model: string) =>
-        state.providers!.instances.flatMap((entry) => entry.models).find((entry) => entry.id === model)?.label ?? model
+    ? (model: string, providerInstance = instanceId) =>
+        state
+          .providers!.instances.find((entry) => entry.id === providerInstance)
+          ?.models.find((entry) => entry.id === model)?.label ?? model
     : modelLabeller(setup)
   const notices = (
     <>
