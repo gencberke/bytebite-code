@@ -44,6 +44,17 @@ pub enum WindowMaterial {
     LiquidGlass,
 }
 
+/// Whether the interface animates: as the system says, always, or as little as possible.
+/// `Reduced` keeps state changes but drops movement such as the working shimmer (GEN-47).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum MotionPreference {
+    #[default]
+    System,
+    Full,
+    Reduced,
+}
+
 /// The owner's appearance choices. Missing or unknown fields fall back to their defaults, so a
 /// value saved by another version never blocks startup.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -55,6 +66,7 @@ pub struct AppearancePreferences {
     pub translucent_conversation: bool,
     pub transparency: TransparencyLevel,
     pub material: WindowMaterial,
+    pub motion: MotionPreference,
 }
 
 impl AppearancePreferences {
@@ -83,6 +95,9 @@ impl AppearancePreferences {
         if let Some(Ok(material)) = field("material").map(serde_json::from_value) {
             preferences.material = material;
         }
+        if let Some(Ok(motion)) = field("motion").map(serde_json::from_value) {
+            preferences.motion = motion;
+        }
         preferences
     }
 
@@ -99,15 +114,20 @@ mod tests {
 
     #[test]
     fn unreadable_fields_keep_their_defaults_and_the_rest_is_used() {
-        let stored = json!({"mode": "dark", "colorTheme": "sepia", "translucentSidebar": true, "transparency": 7, "material": "liquidGlass"});
+        let stored = json!({"mode": "dark", "colorTheme": "sepia", "translucentSidebar": true, "transparency": 7, "material": "liquidGlass", "motion": "reduced"});
         assert_eq!(
             AppearancePreferences::from_setting(&stored),
             AppearancePreferences {
                 mode: AppearanceMode::Dark,
                 translucent_sidebar: true,
                 material: WindowMaterial::LiquidGlass,
+                motion: MotionPreference::Reduced,
                 ..AppearancePreferences::default()
             }
+        );
+        assert_eq!(
+            AppearancePreferences::from_setting(&json!({"motion": "slow"})).motion,
+            MotionPreference::System
         );
         assert_eq!(
             AppearancePreferences::from_setting(&json!("dark")),

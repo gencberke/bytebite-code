@@ -757,6 +757,7 @@ pub fn typescript() -> String {
         ColorTheme::decl(&config),
         TransparencyLevel::decl(&config),
         WindowMaterial::decl(&config),
+        MotionPreference::decl(&config),
         AppearancePreferences::decl(&config),
         ProviderCapabilities::decl(&config),
         ModelInfo::decl(&config),
