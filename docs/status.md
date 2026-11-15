@@ -6,9 +6,13 @@ issue states here.
 
 ## Where things stand
 
-The real app runs a complete Codex session: messages, streaming, tools,
+The real app runs Codex sessions and the installed Claude Manual-mode flow:
+provider selection, messages, streaming, tools,
 approvals, Stop, queued messages, saved history, restart and resume, Projects and
-Sessions. The cleanup that precedes the remaining M1 features is technically
+Sessions. Claude Haiku 5.5 / medium passes native allow/deny, questions, Stop and restart/resume
+([evidence](journeys.md#gen-15-installed-claude-and-provider-selection)); visual
+baseline and owner acceptance remain distinct. The cleanup that precedes the
+remaining M1 features is technically
 finished:
 
 - Long history loads page by page without moving the reader. Large messages and
@@ -26,7 +30,8 @@ finished:
 - Task tracking moved to Linear; old codes are translated in the
   [old identifier map](backlog.md#old-identifiers).
 
-M1 is not done. Claude Code, provider instances, the remaining controls,
+M1 is not done. Claude mode controls and visual acceptance, provider-instance
+management, the remaining controls,
 attachments, editor links, settings, titles, logs, packaging and the combined
 acceptance remain; the [roadmap](roadmap.md#remaining-m1-work) lists them with
 their issues.
@@ -61,8 +66,9 @@ Two things shape every remaining feature:
   Branch and commit rules are in the [working agreement](working-agreement.md#git). Do not
   stash, reset or switch another session's work.
 - **Worktrees:** the Claude Code engine work
-  ([GEN-15](https://linear.app/gencberke/issue/GEN-15)) runs in Codex's own
-  `../sphyrna-v2-gen-*` worktrees; they are another session's checkouts. The
+  ([GEN-15](https://linear.app/gencberke/issue/GEN-15)) was integrated into main through `ffc4ea5`; its retained
+  `../sphyrna-v2-gen-*` worktrees are preservation inputs, not the delivery
+  checkout. Do not remove their uncommitted evidence without checking it. The
   GEN-63 UI system and GEN-47 appearance work are merged into `main` and their
   worktrees are gone. The 27 older worktrees were retired on 2026-11-15. On
   2026-11-16 the branches already contained in `main` were deleted, and so were

@@ -75,6 +75,9 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           if ((await app.browser.$('button=Connection details').getAttribute('aria-expanded')) === 'true')
             await app.browser.$('button=Connection details').click()
           await app.appearance('claude-draft')
+          await app.connectionDetails()
+          await app.appearance('claude-connection')
+          await app.browser.$('button=Connection details').click()
           await app.send('Read fixture.txt and reply briefly.')
           await app.terminal('completed')
           assert.equal(inspect(app).history.sessions[0].providerInstance, 'claude')
@@ -97,7 +100,8 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           const origin = await app.browser.getUrl()
           for (const [file, state, name] of [
             ['new-session/new-session', 'providerPickerOpen', 'fixture-provider-picker'],
-            ['new-session/new-session', 'gitProjectReady', 'fixture-claude-draft']
+            ['new-session/new-session', 'gitProjectReady', 'fixture-claude-draft'],
+            ['new-session/launch-connection', 'readyDetailsOpen', 'fixture-connection']
           ]) {
             await app.browser.url(
               new URL(`/fixtures.html?file=components/${file}&state=${state}&bare=1&motion=reduced`, origin).href

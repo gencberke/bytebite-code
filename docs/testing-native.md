@@ -676,3 +676,36 @@ build, PH matrix, failed attempts, measurements, fresh pictures and limits.
 Viewport positioning and synthetic edge events do not prove physical input.
 Fixture approval, static appearance, actual motion timing and owner acceptance
 remain separate from automated runtime checks.
+
+## Claude provider selection and installed acceptance
+
+`pnpm test:native --claude --case CS1` drives the ordinary dual-provider picker
+through Codex → Claude, a checked disposable workspace and a completed Session.
+Only the external Claude and Codex executables are scripted. The app, IPC,
+engine, adapters, runtime owner and SQLite are real.
+
+`pnpm test:native --claude --live --case CL1` opts into the installed Claude CLI
+and existing sign-in. Live calls require explicit owner authorization and are
+never part of default checks. The suite requires the catalog alias `haiku`,
+resolved model `claude-haiku-5-5` and effort `medium`, selected through the UI;
+unavailable values fail rather than selecting another model. Cases:
+
+- CL1: exact file write (answering approvals if requested), Quit/relaunch, passive history read,
+  and follow-up on the same native conversation.
+- CL2: genuine Write permission denial and absent file effect.
+- CL3: genuine AskUserQuestion and exact answer routing.
+- CL4: Stop during foreground command work, including owned shell/sleep cleanup.
+- CL5: Stop while a native permission request is pending, without a file effect.
+- CL6: genuine Write permission allowed once, with exact file bytes afterward.
+
+`--built` reuses a matching native build. The acceptance-only transparent Python
+proxy records protocol frames and process identities for the installed executable;
+it does not script replies, change policy or record the auth-status response.
+The runner retains screenshots, wire evidence, isolated store and exact build hash
+under `artifacts/native/`. Deterministic and installed evidence remain distinct.
+
+Set `SPHYRNA_ACCEPTANCE_BACKGROUND=1` to keep acceptance windows hidden and avoid
+activating over the owner's work. This switch exists only in acceptance builds.
+WebKit, IPC and engine remain real; screenshots settle finite animations in
+hidden windows. Such captures do not verify physical focus, native window
+material or animation timing. The run records `backgroundWindow` explicitly.

@@ -49,7 +49,7 @@ advertises the matching capability string in `system/init` (for example
 | Capability | Value for M1 | Basis |
 | --- | --- | --- |
 | Continuation (follow-up, resume after restart) | yes | `--resume`; same id and context kept, missing conversation fails visibly (observed) |
-| Interrupt (Stop) | yes | `interrupt` control request (read); live receipt and terminal frame still to be observed |
+| Interrupt (Stop) | yes | `interrupt` control request; live success receipt, terminal result and cleanup observed on 2026-11-16 |
 | Approvals | yes | `can_use_tool` control requests over stdio (observed allow and deny) |
 | Questions | yes | `AskUserQuestion` arrives as a `can_use_tool` request (observed) |
 | Steering a running Turn | no | needs a long-lived runtime; later |
@@ -246,10 +246,11 @@ the findings and the recorded live frames, never invented.
 
 Live acceptance, with its own owner approval, repeats first message, follow-up,
 restart and resume, one approval each way, one question, and process cleanup in
-a disposable workspace with the real CLI. Stop is not yet observed live: it must
-run in a **fresh** conversation with a long command Claude Code does not block
-(not a standalone `sleep`), recording the receipt, the frame that ends the
-interrupted Turn, Stop with a pending approval, and that no child survives.
+a disposable workspace with the real CLI. The 2026-11-16 native acceptance
+observed these flows with Haiku 5.5 / medium, including Stop in a fresh
+conversation during a real foreground shell/sleep command and during pending
+approval. Matching interrupt success receipts, terminal `result` frames and
+owned-process cleanup are recorded in the [journey evidence](../journeys.md#gen-15-installed-claude-and-provider-selection).
 
 ## Differences from the reference
 
@@ -281,8 +282,12 @@ Given on 2026-11-15 in the coordinating session; recorded as D-44.
    Turn, no bundled manifest.
 6. **Version policy:** D-33's exact-version acknowledgement stays for M1.
 
-Open evidence, no owner choice needed: Stop on the live CLI, the undocumented
-`pending_user_dialog_requests` field, whether `auth status` contacts the
-network, whether the macOS ownership launcher contains Claude Code unchanged
-(it is Codex-named today; [GEN-59](https://linear.app/gencberke/issue/GEN-59)
-separates the provider interface first), and the Full access list above.
+Open evidence, no owner choice needed: the undocumented
+`pending_user_dialog_requests` field, whether `auth status` contacts the network,
+and the Full access list above. Shared runtime ownership and live Stop are now
+verified within the recorded 2026-11-16 acceptance scope.
+
+The installed UI flow currently selects a provider and model/effort and runs
+Claude in Manual mode. Adapter constructors also implement Accept edits and
+Plan; connecting those agreed first-slice mode controls remains GEN-15 work.
+This does not move them into the separate GEN-19 Full access obligation.

@@ -362,3 +362,42 @@ material reaches the top edge; double-click on a header zooms the window. Not ve
 owner acceptance, dragging the window by a header (synthetic mouse input did not move
 it, so the owner needs to try it by hand), the composer, approval and diff surfaces in the real window under every
 theme, and Motion, which stays fixture-only.
+
+
+## GEN-15 provider selection
+
+2026-11-16: connected installed Codex/Claude selection reuses the existing
+ProviderInstancePicker, model/effort picker and LaunchConnection. Source through
+`ffc4ea5`; the fixture reference is provisional at the same revision (the
+separate GEN-63 title approval does not approve this whole surface).
+
+Settled native/fixture pairs are under
+`artifacts/native/2026-11-15T22-55-42.172Z/claude/CS1/`:
+
+- `provider-picker-{light,dark}-reduced.png` ↔
+  `fixture-provider-picker-{light,dark}-reduced.png`.
+- `claude-draft-{light,dark}-reduced.png` ↔
+  `fixture-claude-draft-{light,dark}-reduced.png`.
+- `claude-connection-{light,dark}-reduced.png` ↔
+  `fixture-connection-{light,dark}-reduced.png`.
+- `claude-draft-narrow-{light,dark}-reduced.png` checks the supported narrow
+  native state; no matching narrow fixture was captured.
+
+Independent design review opened all these states. Menu/panel anatomy, order,
+spacing, marks, selection check and light/dark legibility match; narrow controls
+show no clipping. The first hidden captures froze color transitions and appeared
+washed out. The capture helper now finishes finite animations; fresh comparisons
+closed both contrast concerns without a product CSS change.
+
+Listed data/capability differences: two immutable Default instances instead of
+fixture account examples; actual folder, catalog, version, executable and Manual
+mode; the native Connection details disclosure; absent unsupported branch/mode,
+Plan and attachment controls. Accept edits/Plan UI remains an agreed GEN-15
+obligation, not an approved permanent omission.
+
+Behavior is verified by scripted CS1 and installed CL1–CL6 in the
+[journey record](../journeys.md#gen-15-installed-claude-and-provider-selection).
+Hidden native WebKit captures preserve real rendering but do not verify physical
+keyboard/focus behavior, native material or motion timing. No new color rules
+were added, so Warm/Cool were not recaptured. No unlisted visual finding remains
+in the compared states. Shared baseline and owner visual acceptance remain pending.

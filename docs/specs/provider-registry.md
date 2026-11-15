@@ -1,16 +1,20 @@
 # Provider registry foundation
 
-Status: draft; E2 is implemented provisionally for engine verification. It does
-not add provider-instance management or a connected provider picker. Individual
+Status: implemented for the immutable installed Codex and Claude instances.
+Dynamic provider-instance management remains outside this foundation. Individual
 provider behavior remains governed by the existing provider specifications.
 
 ## Purpose and boundary
 
 An engine run receives a registry keyed by non-blank provider-instance ids. The
-registry has one primary instance for the current new-Session setup and rejects
+registry has one primary instance for initial new-Session setup and rejects
 duplicate ids. Its entries do not change during the run. Existing single-provider
 constructors register the current provider under `default`, preserving the
-existing host path. A new Session records the primary instance; a follow-up uses
+existing host path. The ordinary host registers `default` as Codex and `claude`
+as Claude. `SelectProvider` changes the new-Session draft, preserves its target
+and resets model/effort before a fresh check. Setup carries the selected instance
+explicitly; late checks cannot overwrite another selection. A new Session
+records the selected instance; a follow-up uses
 the instance recorded with that Session and never silently substitutes another.
 If that instance is absent, history remains readable and the send is refused.
 
@@ -31,7 +35,8 @@ of using the primary provider.
 Version acknowledgements belong to the application run and the exact combination
 of instance and version. Acknowledging the same version for one instance does not
 authorize another. A late version report from work owned by another instance does
-not overwrite the primary instance's setup state.
+not overwrite the selected instance's setup state. Per-instance check projections
+include this run's acknowledged versions, including when a different draft is selected.
 
 ## Owned-runtime recovery
 

@@ -27,8 +27,9 @@ calls. Pushes and provider-account management are outside this scope.
 - Requested model aliases remain intact. An optional resolved-model fact on a
   Turn records the verified provider model without changing the requested choice.
 - Host composition preserves `default` as Codex and gives Claude its own stable
-  instance. New-session UI selection and mode selection are integration work;
-  fixed-mode adapter constructors do not claim a connected picker.
+  instance. New-session selection is connected; Claude uses Manual mode.
+  Accept edits and Plan constructors exist; their agreed first-slice UI
+  connection remains GEN-15 work. GEN-19 owns shared Full access.
 
 ## Path ownership
 
@@ -53,42 +54,46 @@ are partial evidence.
    continuation and verified metadata across restart.
 3. Compile, formatting, generated-contract and docs checks cover affected files.
    Native scripted acceptance is selected where the existing host seam allows it.
-4. Installed Claude acceptance, live Stop evidence, visible provider/mode selection,
-   design parity and owner acceptance remain GEN-15 obligations. This engine child
-   cannot close the shared feature by itself.
+4. Installed Claude and provider selection acceptance are recorded below.
+   Visual baseline/owner acceptance remains distinct; this engine child does not
+   close the shared feature by itself.
 
 ## Implementation review
 
-- **State:** review in progress.
-- **Last review:** combined strict review requested on 2026-11-16.
-- **Open findings:** assistant block identity and mixed choice/free-text answers
-  require fixes and regression evidence; the review is still running.
+- **State:** reviewed.
+- **Last review:** independent strict review verified `ffc4ea5` on 2026-11-16.
+- **Open findings:** none in the reviewed engine, selection and acceptance scope.
+  Stream/snapshot identity, mixed answers, canonical provider naming, proxy EOF
+  and redaction, and genuine allow/interrupt evidence gaps were corrected.
+  Independent review is source evidence, separate from the native runs below.
 
 ## Engine integration handoff
 
 The engine implementation is in the issue-linked integration worktree, based on
-`564e81c`; it is being recorded as separate package and lifecycle checkpoints before merging. The design checkout advanced to
+`564e81c`; package extraction is `2499ff7` and lifecycle integration is `e20c26e`, merged
+into main at `a4c9c43`. The design checkout advanced to
 `05cc86c` during this work. Integration must preserve its appearance changes in
 host `main.rs` and Rust contracts, then regenerate TypeScript (do not choose one
 whole generated file over the other). No new appearance is approved here.
 
 The production host registers immutable `default` (Codex) and `claude` (Claude
 Code). Existing continuation and runtime recovery resolve the saved instance.
-New-session setup still selects the registry primary. The real provider source
-and screen still assume default Codex: connect instance selection, checks,
-acknowledgements and the existing provider/mode composites before claiming a
-Claude native UI journey. A mode is fixed by `ClaudeProvider::with_mode`; this
+New-session setup and the existing picker select either installed instance
+through `SelectProvider`; checks, model selection and acknowledgements remain
+instance-specific. Saved Sessions keep their original instance. A mode is fixed by `ClaudeProvider::with_mode`; this
 slice adds no mid-session mode command. The acceptance host can select an isolated
 Claude primary with `SPHYRNA_TEST_DRIVER=claude` and an explicit scripted
-`SPHYRNA_CLAUDE_EXECUTABLE`; that selector does not connect the ordinary picker.
+`SPHYRNA_CLAUDE_EXECUTABLE`; an explicit Claude executable alongside the default Codex enables dual-provider
+native acceptance through the ordinary picker.
 
 `Turn.resolvedModel` and `HistoryTurn.resolvedModel` are optional metadata. Retain
 `modelSelection.model` as the requested alias; do not replace it in UI drafts.
 No history migration is needed for the optional normalized JSON header field.
 No live calls were made in the engine child. Installed-Claude acceptance now
 has explicit owner authorization for Haiku 5.5 / medium, including live Stop
-and descendant-cleanup cases. The feature stays open for native Claude,
-mode/provider UI, visual parity and owner acceptance.
+and descendant-cleanup cases. The feature retains visual baseline and owner acceptance obligations. Accept edits/Plan UI
+connection is still required for the complete first slice; this run verifies
+the installed Manual-mode flow.
 
 ## Observed checks
 
@@ -116,3 +121,31 @@ Evidence: `artifacts/gen-87/` in this worktree, including
 `artifacts/native/2026-11-15T20-54-03.020Z`. The engine runner now stages Claude
 and the shared launcher; the aggregate suite was not rerun because the selected
 checks cover the changed boundaries. The combined strict review is in progress; its findings supersede earlier self-checks.
+
+
+## Assembled main acceptance — 2026-11-16
+
+The requested commits and integration are on main, preserving the Appearance
+work. `3568552` and `9c96a35` fix strict-review findings; `fbdd2fd` connects draft
+provider selection; `ffc4ea5` adds native acceptance and instance-specific model
+labels. Full evidence is in [the journey record](../journeys.md#gen-15-installed-claude-and-provider-selection).
+
+The final installed run `artifacts/native/2026-11-15T22-52-59.261Z` passes CL1–CL6
+on Claude Code 2.1.311, requested `haiku`, verified `claude-haiku-5-5`, medium.
+It verifies actual file bytes and Changes, restart/resume without a history-read
+Turn, native allow/deny/question routing, and Stop during work or pending approval.
+Interrupt success receipts and provider result frames precede cleanup; the shell,
+sleep, CLI and proxy processes are gone. The final suite sends seven model
+messages; the authorized development ledger totals sixteen, including retries.
+
+Twenty-six Claude process tests, three engine/SQLite cases and eighteen selected
+registry/check cases pass on the assembled source. New-boundary strict clippy,
+normal host check, native build, generated contracts, desktop typecheck, scoped
+lint and UI rules pass. GEN-88 remains the earlier workspace-wide lint issue.
+The six focused app/proxy tests pass. No whole-suite or full-M1 pass is claimed.
+
+At the owner's request, acceptance can run with hidden windows and without
+activating over other apps. This is acceptance-only; ordinary startup is unchanged.
+Hidden screenshots finish finite transitions for settled comparison and do not
+verify physical focus, native material or animation timing. The fixture baseline
+remains provisional; owner visual acceptance is still required.
