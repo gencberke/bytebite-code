@@ -35,7 +35,7 @@ coordination chat is optional. Technical and design boundaries still apply.
 
 1. Define the shared user outcome and relevant success/loading/error/cancel states
    from the spec and approved design. A substantial package has one active plan.
-2. Name one completion owner in status or the plan, normally the implementer in a
+2. Name one completion owner in the issue or the plan, normally the implementer in a
    solo task. Assign paths and a shared-contract writer. Explicitly transfer paths
    between concurrent writers before crossing ownership; model swaps alone change
    neither scope nor responsibility. Routine solo work needs no extra agent/plan.
@@ -49,15 +49,16 @@ coordination chat is optional. Technical and design boundaries still apply.
    closeout, not an artificial handoff between roles.
 5. The completion owner assembles the feature and verifies its affected flow under
    [testing](testing.md) and applicable [parity](workflows/ui-parity.md). Separate
-   slice passes or moving missing UI work into backlog cannot close the feature.
+   slice passes or moving missing UI work into a new issue cannot close the feature.
    Record behavior, visual comparison and owner acceptance separately; additional
    scope still needs the owner's instruction.
 
 ## Parallel sessions
 
 Shared files have one writer at a time. Record taking/releasing ownership in
-status or the plan and notify known collaborators. Stale assignments are not
-current ownership; status is coordination, not a filesystem lock.
+the issue's current summary or the plan and notify known collaborators. Stale
+assignments are not current ownership; an issue is coordination, not a
+filesystem lock.
 
 Substantial parallel code work uses separate branches/worktrees. The completion
 owner arranges transfer and integration within current authority. A solo feature

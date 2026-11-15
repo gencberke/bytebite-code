@@ -47,7 +47,7 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Outbox effect   | A recorded side effect in the reference architecture. Sphyrna does not retain process-bound effect intents (D-27). |
 | Command receipt | A durable record of a command's result, so a retried command is not applied twice.                         |
 | Snapshot        | Current state of a session or of the session list, with the sequence number it is valid at.                  |
-| Session control state | Current latest-Turn, runtime and actionable-Request state, independent of the visible historical page. Proposed paged-history contract. |
+| Session control state | Current latest-Turn, runtime and actionable-Request state, independent of the visible historical page. Bounded-history control contract; acceptance state is recorded separately. |
 | History page | A bounded ordered read of Turn overviews or a Turn's Items/Requests, with explicit coverage and older/newer boundaries. |
 | Turn overview | Bounded Turn metadata and authoritative message references/counts used without loading all of its work. |
 | History cursor | An opaque engine-issued boundary for reading a history collection; it is not a provider reference or a loaded-array index. |
@@ -67,7 +67,8 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | ---------- | --------------------------------------------------------------------------------------------- |
 | Checkpoint | A saved workspace state used for diffs and revert, stored as a hidden Git ref.                |
 | Baseline   | The checkpoint taken before the work being compared.                                          |
-| Turn diff  | The workspace changes attributed to one turn.                                                 |
+| Changes    | The workspace's current uncommitted changes (D-43); not a claim that the provider authored them. |
+| Turn diff  | Historical/future comparison of one Turn's workspace boundaries; not the initial Changes UI (D-43). |
 | Revert     | Returning a session and its workspace to an earlier checkpoint. Later turns are rolled back.   |
 | Switch     | Changing model or supported options inside a session.                                                   |
 | Handoff    | A context summary transferred between sessions. Fork results can be transferred back to their source session; transfer details remain to be specified. |
@@ -79,11 +80,11 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Term | Meaning |
 | --- | --- |
 | Journey | A connected product flow with states, transitions and cross-surface consequences; the unit of development and acceptance. |
-| Mock mode | Visibly marked development environment using a simulated world and the shared product UI; never opens real stores or providers. |
+| Mock mode | Legacy visibly marked development entry using a simulated world and the shared product UI; never opens real stores or providers. Product simulation expansion is frozen. |
 | Real mode | Product operation backed by the engine, storage and actual providers; exposes only supported capabilities. |
-| Source | Domain data/action boundary consumed by shared application controllers; implemented separately for mock and real modes. |
+| Source | Domain data/action boundary consumed by application controllers; existing real and mock implementations remain during recovery. |
 | Mock world | One authoritative in-memory set of related simulated entities, owned outside React screens. |
 | Scenario | A reproducible starting world, capability profile and scheduled external behavior. |
 | Capability profile | The operations and availability represented by a scenario or source. |
-| Dossier | A journey's evidence-qualified research, with breadth before its mock and depth before its real package. |
-| Accepted reference | Owner-accepted fixture or mock journey identified by commit, state/scenario, capability profile and captures. |
+| Dossier | A journey's evidence-qualified research, proportional to the choices and implementation ahead. |
+| Accepted reference | Owner-accepted fixture or historical mock journey identified by commit, state/scenario, capability profile where applicable, and captures. |

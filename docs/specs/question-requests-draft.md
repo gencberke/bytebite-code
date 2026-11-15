@@ -42,7 +42,7 @@ real-provider behavior need separate evidence and owner review.
 
 The R5 adapter targets the observed Codex 0.167.0 experimental blocking RPC.
 The shared real source/UI is connected and the assembled scripted-native subset
-is verified on the [board](../journeys.md#r5-j05-blocking-question-subset). Working
+is verified on the [journey record](../journeys.md#r5-j05-blocking-question-subset). Working
 runtime initialization opts into the experimental API; passive inspection stays
 nonexperimental. General `questions` advertisement remains false pending the
 installed-provider/mode gate. That value is conservative availability for the

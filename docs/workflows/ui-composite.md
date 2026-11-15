@@ -8,7 +8,9 @@ if source investigation is needed. Check new capability scope against the invent
 1. Keep `<feature>-view.ts`, `<feature>-samples.ts` and named state exports in
    `*.fixture.tsx` beside the composite. Views describe presentation, not engine
    state; composites do not import contracts/stores. Screens own the mapping.
-2. Follow style-guide layers/tokens. An uncovered value becomes a token in
+2. Consider compatible ready-made libraries before custom generic UI. Record actual
+   compatibility, adaptation and deletion evidence for the choice. Follow
+   style-guide layers/tokens. An uncovered value becomes a token in
    `apps/desktop/src/styles/main.css`, with light/dark definitions.
    For new shadcn primitives, run `pnpm dlx shadcn@latest add <name>` in
    `apps/desktop`, use `@/lib/class-names`, remove the `cn` dependency and replace
@@ -17,17 +19,18 @@ if source investigation is needed. Check new capability scope against the invent
    full/reduced motion for animations. Run `pnpm --dir apps/desktop check` and
    other [impact-selected checks](../testing.md). Search touched files for raw
    hex colors, `text-[`, `rounded-[` and `shadow-[`; use approved tokens instead.
-4. For an authorized mock-first journey, build design gaps as **pending**
+4. For an authorized journey, build design gaps as **pending**
    composites using existing tokens and list them for owner review on the
-   [journey board](../journeys.md). Preserve existing approved fixture versions;
+   feature's Linear issue ([tracking](tracking.md)). Preserve existing approved fixture versions;
    never change a reference to obtain parity.
 5. Show the design to the owner; record decisions in surfaces and pin approval
    revision/export/capture in the checkpoint. Record copied/adapted material in
-   [third-party notices](../../THIRD_PARTY_NOTICES.md) and residuals in backlog.
+   [third-party notices](../../THIRD_PARTY_NOTICES.md) and file residuals as
+   Linear issues ([tracking](tracking.md)).
 
-Pending composites may make a mock journey walkable; this does not close design
-acceptance. The [journey reference chain](ui-parity.md#journey-reference-chain)
-keeps fixture/mock and mock/real comparisons distinct.
+Pending composites do not close design acceptance. The
+[journey reference chain](ui-parity.md#journey-reference-chain) keeps fixture
+comparison and real behavior distinct.
 
 Composite completion requires approved affected fixtures and passing relevant
 checks. Connected features also require their actual native flow and

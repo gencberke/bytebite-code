@@ -1,7 +1,7 @@
 # Mock-first working visual baseline
 
 Working revision: `0b2c1e79371260b101d9bf5bf71d806b987c17e9` (2026-11-14).
-This is PC-01 in the [active plan](../plans/mock-first-app.md#provisional-choices-awaiting-the-owner),
+This is PC-01 in the [active recovery plan](../plans/architecture-recovery.md#pending-owner-choices-and-delivery-gates),
 not an owner-approved fixture revision. The historical checkpoint mentions
 `7665f69` as a possible owner-reviewed set, explicitly unconfirmed. No exact
 revision/export approval is inferred from that statement.
@@ -9,7 +9,7 @@ revision/export approval is inferred from that statement.
 The existing [surface decisions](surfaces.md) remain in force. **Pending revision
 identity** below asks the owner to pin the exported state at this checkpoint;
 it neither revokes earlier surface decisions nor claims a new approval. New
-journey composites get separate pending entries on the [journey board](../journeys.md).
+journey composites are listed for owner review on their Linear issue (the standing queue is [GEN-30](https://linear.app/gencberke/issue/GEN-30)).
 No fixture was edited for this register or to make an app capture match.
 
 The [2026-11-13 parity record](ui-implementation-checkpoint.md) retains its own

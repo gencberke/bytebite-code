@@ -18,7 +18,7 @@ that document differ, the concrete implementation is recorded separately.
 ## Rows and scope
 
 - **Read:** O10, O18 and S1–S4 in [inventory](t3code-inventory.md) and J06 in
-  [the plan](../plans/mock-first-app.md) keep provider-independent durable
+  [the plan](../archive/mock-first-m1-run.md) keep provider-independent durable
   history, bounded older reads and recovery of interrupted Turns/Requests.
   Startup continuation is user-controlled and off by default; deliberate Stop
   is never automatically restarted. Latest 2–3 Turns and top-edge prepend with
@@ -68,7 +68,7 @@ that document differ, the concrete implementation is recorded separately.
   continuation and persisted completed content; automatic continuation is not
   implemented. [Paging findings](t3code-history-paging-findings.md) note the
   current store loads full history and the proposed paged contract is draft.
-  [The plan](../plans/mock-first-app.md) preserves live partial text versus
+  [The plan](../archive/mock-first-m1-run.md) preserves live partial text versus
   completed durable content; a mock reload must not claim all partial text persisted.
 
 ## Proposed source read model and actions
@@ -151,7 +151,7 @@ that document differ, the concrete implementation is recorded separately.
   The large-body presentation seam remains unresolved; no parser replacement,
   body navigator or semantic index is adopted by this observation.
 - **Observed:** The selected mock history run and a red/green application check
-  on the [journey board](../journeys.md#r5-j06-paging-integration-in-progress)
+  on the [journey record](../journeys.md#r5-j06-paging-integration-in-progress)
   reproduce and fix stale older reads across selection. Recovery countdown
   ownership remains separate from page generations. These are mock checks,
   not measurements of the planned real history store.

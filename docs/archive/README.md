@@ -11,6 +11,29 @@ checkout may need a transfer or rerun. The recorded result and build identity
 remain useful provenance; absence is never a fresh pass. A later correction is
 a dated annotation or successor link, not silent rewriting of an observation.
 
+## Tracking before Linear
+
+Task tracking moved to Linear on 2026-11-15 ([tracking](../workflows/tracking.md)).
+These snapshots keep the last repo-tracked state; the
+[old identifier map](../backlog.md#old-identifiers) translates their codes.
+
+- [Open work snapshot](backlog-2026-11-15.md): the former backlog.
+- [Journey board live sections](journey-board-2026-11-15.md): recovery table,
+  engine slice states and the owner's numbered review queue.
+- [Status snapshot](status-2026-11-15.md): the last long-form handoff.
+- [Linear transition record](linear-transition-2026-11-15.md): ownership mapping,
+  playground and connection verification.
+- [assistant-ui viewport trial](assistant-ui-trial.md): the rejected scroll
+  library trial, copied from its worktree before retirement.
+
+## Superseded development assignments
+
+- [Mock-first M1 run](mock-first-m1-run.md): original D-40 assignment, choices,
+  evidence and permissions; superseded by D-42, with no renewed run authority.
+- [Original post-M1 architecture proposal](architecture-transition-proposal-2026-11-14.md):
+  preserves the initial analysis and sequencing. The current
+  [two-stage recovery plan](../plans/architecture-recovery.md) replaces it.
+
 ## Accepted packages and coordination
 
 | Record | Current successor / retained evidence |

@@ -2,15 +2,15 @@
 
 One plan per substantial package; routine changes need none. Plans describe a
 future/current assignment, not a second product spec or a rolling chat transcript.
-Read [status](../status.md) for current ownership and [backlog](../backlog.md) for
-open work. Historical package assignments are in [archive](../archive/README.md).
+Tasks and ownership are in Linear ([tracking](../workflows/tracking.md)); a plan
+holds the technical detail an issue links to. Historical package assignments are in [archive](../archive/README.md).
 
 | Plan | Lifecycle | Entry gate |
 | --- | --- | --- |
-| [Paged history](paged-history-brief.md) | draft | First visual draft rejected; review the simple top-edge loading replacement (D-38), reconcile technical drafts, then assign implementation with one completion owner. |
-| [Mock-first app](mock-first-app.md) | active | Method, structure and original ten-journey mock owner-agreed (D-39, D-40). Assigned by the owner on 2026-11-14 as an unattended run with no deadline: an outcome ladder from the transition to an M1 candidate. Authority and limits are in its run assignment. D-41 defers Session-to-Project move and exact Revert beyond M1; their mock evidence is retained. |
-| [M1 investigations](m1-investigations.md) | queued | Separate request for Claude protocol and/or installable packaging; no current model-call or configuration authority. |
-| [Orca reference captures](orca-screenshot-brief.md) | queued, partially performed | Confirm outstanding reference needs before another capture assignment. |
+| [Architecture recovery and M1 integration](architecture-recovery.md) | active | Technical record of the foundation cleanup. Remaining steps are tracked in Linear: worktree retirement [GEN-8](https://linear.app/gencberke/issue/GEN-8), owner acceptance [GEN-11](https://linear.app/gencberke/issue/GEN-11)/[GEN-12](https://linear.app/gencberke/issue/GEN-12), code review [GEN-13](https://linear.app/gencberke/issue/GEN-13). Archive this plan when [GEN-8](https://linear.app/gencberke/issue/GEN-8) closes. |
+| [Paged history](paged-history-brief.md) | draft | Retained technical scope and acceptance matrix for the built paging; owner acceptance is [GEN-11](https://linear.app/gencberke/issue/GEN-11). No separate old assignment resumes. |
+| [M1 investigations](m1-investigations.md) | queued | Claude protocol ([GEN-14](https://linear.app/gencberke/issue/GEN-14)) and installable packaging ([GEN-28](https://linear.app/gencberke/issue/GEN-28)); no current model-call or configuration authority. |
+| [Orca reference captures](orca-screenshot-brief.md) | queued, partially performed | Confirm outstanding reference needs before another capture assignment ([GEN-51](https://linear.app/gencberke/issue/GEN-51)). |
 
 A new plan begins with `Status: draft`, `queued`, `active` or `blocked`, followed
 by the goal/user outcome, scope/exclusions, path owners, one completion owner,
@@ -27,7 +27,7 @@ Keep this short record in the plan, separate from its lifecycle:
 
 - **State:** `not reviewed`, `findings open`, `no blocking findings`, or `review required`; use `not applicable` with a reason for plans without implementation.
 - **Last review:** reviewer/agent identity, date, reviewed scope and commit or exact dirty-tree snapshot; link the report or summarize the result inline.
-- **Open findings:** backlog IDs/links (including deferred findings), or `none` after review; before review use `not assessed`.
+- **Open findings:** issue numbers (including deferred findings), or `none` after review; before review use `not assessed`.
 
 The completion owner maintains the record from the reviewer's report. Identify
 the reviewer beyond a model name; distinguish self-checks from independent review.

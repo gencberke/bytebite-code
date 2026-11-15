@@ -122,7 +122,7 @@ Bounded source investigation and disposable Git probe, 2026-11-13. Sphyrna's
 existing dirty tree was inspected; T3 Code still matched the agreed
 `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41` pin. No reference checkout was edited,
 built or run, and no provider/model was invoked. The conclusions inform the
-[mock plan](../plans/mock-first-app.md), not an implementation claim.
+[mock plan](../archive/mock-first-m1-run.md), not an implementation claim.
 
 ### Checkpoint cost and exact Revert
 

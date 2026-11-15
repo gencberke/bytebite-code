@@ -7,9 +7,10 @@ old chats, private notes and Obsidian are not prerequisites.
 
 ## Start
 
-Read this file and [status](docs/status.md). Then use only the relevant rows below;
-follow links needed for the task, not every linked document. The [map](docs/README.md)
-is a lookup index. Inspect current source and dirty changes before editing:
+Read this file and [status](docs/status.md). Tasks live in Linear; the issue you
+were given and [tracking](docs/workflows/tracking.md) say how to work it. Then
+use only the relevant rows below; follow links needed for the task, not every
+linked document. The [map](docs/README.md) is a lookup index. Inspect current source and dirty changes before editing:
 recorded acceptance of an older build does not verify today's tree.
 
 ## Core rules
@@ -30,10 +31,17 @@ recorded acceptance of an older build does not verify today's tree.
   version; do not change a fixture merely to claim parity. Screens map and compose,
   with no product markup/layout/copy of their own. Use tokens from
   `apps/desktop/src/styles/main.css`. Visible changes follow the parity workflow
-  before owner testing, including independent design review.
-- **Modes:** develop journeys research-first in separate mock and real modes of
-  the same UI; mock evidence never proves real behavior. Track stages on the
-  [journey board](docs/journeys.md).
+  before owner testing, including independent design review. Reuse existing
+  primitives and simple composition; preserve keyboard access, focus, reduced
+  motion and truthful feedback. Protect reader-controlled scrolling and literal
+  content/copy; measure before performance-driven changes.
+- **Development:** research proportionally, then develop connected journeys in the
+  real app with fixture design previews (D-42). Legacy mock evidence never proves
+  real behavior. Record evidence in the [journey record](docs/journeys.md).
+- **Tracking:** tasks, their state and owner decisions live in Linear, not in
+  repo docs. Name work by issue number and a plain description (`GEN-21`, the
+  question card Enter bug); never coin stage or package codes. Keep the issue's
+  current summary true, including when you stop. An issue is not permission.
 - **Tests:** prioritize real behavior and integration evidence. Select checks by
   change impact; full suites are not automatic. Avoid source-text assertions and
   tests that mirror implementation; regression tests must fail without the fix.
@@ -42,8 +50,8 @@ recorded acceptance of an older build does not verify today's tree.
   adapters do not depend on the engine in production. Generate TypeScript contracts
   from Rust. Use glossary terms; add agreed missing ones with the change. Use
   concept-named files, never `utils`, `helpers`, `common` or `misc` modules.
-- **Memory:** update the owning docs with an authorized change, preserve open work
-  and leave a current handoff. Small tasks need no new plan. The repo holds shared
+- **Memory:** update the owning docs with an authorized change, file open work
+  as issues and leave the handoff in the issue's current summary. Small tasks need no new plan. The repo holds shared
   facts; Obsidian is optional personal context. Historical permissions do not renew.
 - **Reporting:** speak the owner's language; code, commits, UI copy and repo docs
   use English. Explain before/after experience, benefit, observed checks and gaps.
@@ -57,10 +65,12 @@ recorded acceptance of an older build does not verify today's tree.
 
 | Trigger | Required reading for that task |
 | --- | --- |
-| Build or integrate a journey | [Journey workflow](docs/workflows/journey.md), [journey board](docs/journeys.md), active milestone plan and affected dossier. |
+| Start, pause, hand off or finish a task; file new work | [Tracking](docs/workflows/tracking.md) and the Linear issue. |
+| Build or integrate a journey | [Journey workflow](docs/workflows/journey.md), [journey record](docs/journeys.md), the issue's linked plan and affected dossier. |
 | Change product scope, behavior or terms | Relevant [product](docs/product.md), [glossary](docs/glossary.md), [roadmap](docs/roadmap.md), inventory and decisions via the [map](docs/README.md); affected domain spec. |
 | Implement engine behavior | [Engine workflow](docs/workflows/engine-slice.md), affected [spec](docs/specs/README.md), relevant [architecture](docs/architecture.md) boundaries. |
 | Change anything visible | Relevant [style guide](docs/design/STYLEGUIDE.md), [surface](docs/design/surfaces.md), [checkpoint](docs/design/ui-implementation-checkpoint.md), and [parity workflow](docs/workflows/ui-parity.md). New/changed composites also use [UI composite](docs/workflows/ui-composite.md). |
+| Review or fix UI interaction or accessibility | [Focused UI review](docs/workflows/ui-review.md); connected visual parity also uses [UI parity](docs/workflows/ui-parity.md). |
 | Substantial, cross-layer or delegated work; handoff or uncertain owner choice | Relevant [working agreement](docs/working-agreement.md) sections and active plan. Routine solo edits need no extra coordination ceremony. |
 | Choose or run checks | [Testing policy](docs/testing.md); runner details only for the selected checks. |
 | Finish any change; reorganize docs | [Documentation maintenance](docs/workflows/documentation.md). |

@@ -10,7 +10,7 @@ Sources on 2026-11-14: Sphyrna `0b2c1e7`, T3 Code
 ## Rows and scope
 
 **Read:** [inventory](t3code-inventory.md) CL2, X15, X20 detail, X13 and P2/P4,
-and [plan](../plans/mock-first-app.md): detail preferences, global title-model
+and [plan](../archive/mock-first-m1-run.md): detail preferences, global title-model
 and editor preferences, local error-log access, save/error states, keyboard/focus
 and narrow shell. M1 status bar contains settings access and working-Session
 count. Resource reporting, keep-awake, Activity and notifications are M2;
@@ -48,7 +48,7 @@ and close remain reachable; responsive gaps are pending design.
 
 ### Consumers and unavailable values
 
-**Read:** `apps/server/src/serverSettings.ts` contains T3's fallback to a different text-generation provider when its configured selection is unavailable. `apps/web/src/editorPreferences.ts` stores a last editor locally and automatically selects another available editor if the stored one is missing. These are implemented reference policies, not Sphyrna decisions. **Read:** the [M1 plan](../plans/mock-first-app.md#one-global-title-model) instead requires the selected global provider-instance/model for one-shot titles, shortened-message fallback when unavailable, and no automatic provider substitution. **Inferred recommendation:** persist the user's selected editor and title model even while unavailable; show the reason and preserve the selection. A missing editor should yield a useful error rather than silently opening a different program. Provider removal, catalog refresh and later restoration must not erase a saved selection or let an older availability response replace a newer one.
+**Read:** `apps/server/src/serverSettings.ts` contains T3's fallback to a different text-generation provider when its configured selection is unavailable. `apps/web/src/editorPreferences.ts` stores a last editor locally and automatically selects another available editor if the stored one is missing. These are implemented reference policies, not Sphyrna decisions. **Read:** the [M1 plan](../archive/mock-first-m1-run.md#one-global-title-model) instead requires the selected global provider-instance/model for one-shot titles, shortened-message fallback when unavailable, and no automatic provider substitution. **Inferred recommendation:** persist the user's selected editor and title model even while unavailable; show the reason and preserve the selection. A missing editor should yield a useful error rather than silently opening a different program. Provider removal, catalog refresh and later restoration must not erase a saved selection or let an older availability response replace a newer one.
 
 **Inferred:** apply a committed detail preference to the same shared timeline in mock and real mode, including an already-open Session; changing a display preference must not alter stored Items or provider work. Keep an individual row's temporary open/closed choice in interaction state and specify how a changed global preference resets it, consistent with the current `useFold` behavior. A settings write and the resulting provider recheck are separate outcomes: a successful save can coexist with checking, signed-out or unavailable status; a failed check must not roll back a valid saved selection. The J01 provider investigation owns exact readiness and capability behavior.
 
@@ -56,9 +56,9 @@ and close remain reachable; responsive gaps are pending design.
 
 **Read:** T3 `apps/web/src/components/settings/DiagnosticsSettings.tsx` opens the host-provided logs directory and reports a launch failure. Sphyrna `crates/sphyrna-codex/src/runtime.rs` has optional protocol tracing, and `apps/desktop/src-tauri/src/main.rs` exposes its trace path only in acceptance configuration; this is not an implemented product error log. Inventory X15 keeps local error logs and cuts external telemetry. **Inferred recommendation:** provide one bounded, local error-log destination with an explicit open/reveal action and observable unavailable/open failure. Define content, redaction, retention and platform location in the draft spec; do not treat an acceptance trace as an automatically safe product log or imply logs were opened merely because a spawn was admitted.
 
-**Read:** the [M1 plan](../plans/mock-first-app.md#m1-journey-coverage) leaves window-close policy to M2. The current settings and status-bar fixtures include future features, so their presence does not bring them into M1. **Inferred implementation checks:** change all three detail settings, navigate away/back and restart the real app; force a save failure and delayed/overlapping saves; corrupt or present a newer settings version and verify existing data is preserved. Test unavailable/restored editor and title model, provider check failure after a successful save, log open failure, focus return from Settings and narrow-window keyboard access while a Turn continues. Native storage and launcher evidence is separate from mock and fixture behavior.
+**Read:** the [M1 plan](../archive/mock-first-m1-run.md#m1-journey-coverage) leaves window-close policy to M2. The current settings and status-bar fixtures include future features, so their presence does not bring them into M1. **Inferred implementation checks:** change all three detail settings, navigate away/back and restart the real app; force a save failure and delayed/overlapping saves; corrupt or present a newer settings version and verify existing data is preserved. Test unavailable/restored editor and title model, provider check failure after a successful save, log open failure, focus return from Settings and narrow-window keyboard access while a Turn continues. Native storage and launcher evidence is separate from mock and fixture behavior.
 
-**Read:** [D-39 title model](../plans/mock-first-app.md#one-global-title-model)
+**Read:** [D-39 title model](../archive/mock-first-m1-run.md#one-global-title-model)
 requires a separate one-shot title operation, shortened-message fallback if
 unavailable, and protection against overwriting a newer manual rename. Checks run
 automatically on startup/relevant settings changes, with explanation and retry.
@@ -76,7 +76,7 @@ settings is assumed.
 ## Sphyrna today
 
 **Read:** `apps/desktop/src/components/settings/` and `components/status-bar/`
-provide composites/fixtures. [Plan coverage](../plans/mock-first-app.md#journey-board)
+provide composites/fixtures. [Plan coverage](../archive/mock-first-m1-run.md#journey-board)
 records shell only at the source checkpoint; fixture contents do not establish
 saved behavior. E1 storage is separate unintegrated work, not J10 completion.
 

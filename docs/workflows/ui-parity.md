@@ -12,8 +12,6 @@ implementing session; the design reviewer must be independent of that implemente
    controls without separate advance permission; list each omission for owner
    acceptance of the pass. Never fake a capability or leave a disabled placeholder.
    A supported state without an approved fixture needs design and owner approval.
-   Mock mode may simulate current-milestone capabilities, is visibly marked, and
-   keeps unsupported/failure states truthful to its capability profile.
 2. Pin the approved revision, fixture export and reference capture. Missing approval
    identity requires an owner decision; never invent it or edit the fixture just
    to make implementation appear compliant. An explicitly authorized unattended
@@ -35,7 +33,7 @@ implementing session; the design reviewer must be independent of that implemente
 
 5. Run [affected checks](../testing.md) on the assembled app; no automatic full
    suite. Keep tokens and behavior specs consistent; move selectors without
-   weakening assertions. Update engine needs/backlog and the checkpoint's distinct
+   weakening assertions. Update engine needs and the checkpoint's distinct
    source, runtime, visual-comparison and owner-acceptance stages.
 6. Have an independent reviewer inspect fresh pairs, fix confirmed differences,
    and repeat affected comparisons until none remain unlisted. Show the owner
@@ -57,8 +55,10 @@ captures. Open the images; source reading explains causes, not appearance.
 Capture missing states through available fixture/native capture tools or report
 them unavailable. Compare the dimensions above. Separately note unclear states,
 missing feedback, wording/hierarchy and accessibility (contrast, focus order,
-target size). An unsupported control's absence is expected: check its capability
-boundary/listing and outstanding owner acceptance, never ask to restore a fake.
+target size). Use the relevant [focused UI review checks](ui-review.md) for the
+assigned states; they do not turn every review into a full audit. An unsupported
+control's absence is expected: check its capability boundary/listing and
+outstanding owner acceptance, never ask to restore a fake.
 
 Report the most visible issue first: plain consequence, surface/state, fixture/app
 observations, both capture paths, likely cause with file/line and classification.
@@ -67,14 +67,13 @@ baseline cannot pass.
 
 ## Journey reference chain
 
-The approved fixture defines one composite state; an accepted mock journey defines
-how shared composites work together. Both sources render the same composites.
-Capture fixture/mock pairs for composite parity and mock/real pairs for integrated
-journey states, at the same viewport/theme. Identity includes the commit, scenario,
-capability profile and captures. Changed shared UI or transitions require fresh
-review; earlier acceptance is never silently transferred.
+The approved fixture defines a composite state. Compare fixture and real app in
+the same state, viewport and theme; identify the revision and captures. Changed
+shared UI or transitions require fresh review; earlier acceptance is never silently
+transferred. Historical mock journey references and their evidence remain recorded,
+but mock acceptance is not a prerequisite for real integration.
 
 Missing designs may be built as **pending** composites from existing tokens under
-an authorized journey assignment. List each in the journey board's owner review
-queue. Owner acceptance, independent comparison, mock behavior and real behavior
-remain separate; the ongoing mock-first run may proceed while acceptance is pending.
+an authorized journey assignment. List each on the feature's Linear issue and
+move it to In Review for the owner ([tracking](tracking.md)). Owner acceptance, independent comparison and real behavior remain separate;
+an authorized provisional baseline is not owner approval.

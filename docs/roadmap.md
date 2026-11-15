@@ -1,8 +1,10 @@
 # Roadmap
 
-Scope and delivery dependencies. [Status](status.md) owns today's assignments;
-[backlog](backlog.md) owns unresolved work, and [plans](plans/README.md) owns
-bounded delivery instructions. A row is not permission to start it.
+Scope and delivery dependencies. Tasks and their state are in Linear
+([tracking](workflows/tracking.md)); [status](status.md) is the short starting
+point, and [plans](plans/README.md) hold technical instructions for substantial
+work. A row here is not permission to start it. Older codes are translated in the
+[old identifier map](backlog.md#old-identifiers).
 
 The first release includes every Keep capability and the Keep part of Partial
 rows in the [inventory](reference/t3code-inventory.md) (D-13), except the explicit
@@ -20,21 +22,20 @@ establish parity: every visible change follows [UI parity](workflows/ui-parity.m
 
 ## Journey delivery
 
-The [journey board](journeys.md) replaces the former U1–U3 progress tracks.
-Each milestone begins with research breadth; every real package begins with
-research depth. Follow the [journey workflow](workflows/journey.md): breadth,
-walkable mock, owner reference review, mock depth, real connection and real
-verification. Mock behavior, visual comparison and owner acceptance remain
-separate evidence. A pending owner review does not block the authorized
-provisional run. D-41 closes the C3 gate by deferring exact Revert beyond M1.
+Features are built as connected user journeys in the real application, with
+fixture design previews as the visual reference (decision D-42, which replaced
+mandatory mock-first development). Follow the
+[journey workflow](workflows/journey.md): proportional research, required fixture
+design states, a small real connected flow, affected native/visual verification
+and owner acceptance. The [journey record](journeys.md) defines the ten journeys
+and keeps their evidence. Historical mock evidence remains separate. Decision
+D-41 defers exact Revert and moving a Session into a Project beyond M1.
 
-M1 maps J01 to package 3; J02 to packages 2/7; J03–J05 to packages 1/4;
-J06 to package 1 and paging; J07/J10 to package 7; J08 to package 5. J09/package 6
-is deferred beyond M1. Package 8 checks the in-scope assembled result. The
-[active plan](plans/mock-first-app.md) orders breadth before real depth.
-Engine and UI responsibilities may be held by one session or divided across
-models (D-36); the completion owner checks the assembled app. Fixture-only
-controls do not establish real behavior.
+The [recovery plan](plans/architecture-recovery.md) records how the working
+foundation was rebuilt before the remaining M1 features. Engine and UI
+responsibilities may be held by one session or divided across models (D-36); the
+completion owner checks the assembled app. Fixture-only controls do not
+establish real behavior.
 
 ## First release milestones
 
@@ -42,11 +43,11 @@ D-16. Ids refer to [t3code-inventory.md](reference/t3code-inventory.md); for a P
 
 | Milestone | Goal | Rows |
 | --- | --- | --- |
-| M1: daily use | One session with Codex or Claude Code, from first message through file work and restart; Session-to-Project move and exact Revert are deferred (D-41). | Engine and sessions: O1–O10, O11, O18, O21, O24. Providers: P1–P4, P7, P8, P15, X19. Storage: S1–S4. Work history: C1, C2 (turn diff), G1. App: CL2, CL11, X13, X15, X21, X20 (display detail level), R3 (project view). |
+| M1: daily use | One session with Codex or Claude Code, from first message through file work and restart; Session-to-Project move and exact Revert are deferred (D-41). | Engine and sessions: O1–O10, O11, O18, O21, O24. Providers: P1–P4, P7, P8, P15, X19. Storage: S1–S4. Changes: C2 current uncommitted workspace diff and the required read-only G1 subset (D-43), without per-Turn/checkpoint-comparison UI. App: CL2, CL11, X13, X15, X21, X20 (display detail level), R3 (project view). |
 | M2: orchestration | Several sessions working together, and the features that keep several sessions manageable. | O12–O17, O20, X1, R1, G2, P18, O22, CL7, X20 (window-close setting), R3 (activity view), R4, R6, X16, R7, R8. |
 | M3: visibility and polish | Capabilities that stand on their own and can be added in any order. | O19, O23, P6, P16, C2 (line comments), CL9, X8, X12, X17, X20 (appearance), R5. |
 
-The owner-approved [mock coverage](plans/mock-first-app.md#m1-journey-coverage)
+The owner-approved [mock coverage](archive/mock-first-m1-run.md#m1-journey-coverage)
 preserves the completed ten-journey mock and its design gaps. D-41 defers
 Session-to-Project adoption and J09 exact Revert beyond M1; managed projectless
 launch remains required. D-39 retains the separate global title model, attachment
@@ -56,10 +57,38 @@ are future requirements, not changes already delivered by the packages below.
 
 ## M1 delivery order
 
-The original package scopes are retained below to explain coverage and
-dependencies. Completion and current next work are in status, not duplicated here.
-A package starts from agreed behavior and a current assignment. Integrate the
-supported UI with each slice, rather than leaving all UI work until the end.
+Work proceeds in two phases. First, a verified real-app foundation is rebuilt
+and consolidated (Linear milestone "Foundation cleanup"). Then M1 is completed
+feature by feature, each closing as a real native flow (milestone "M1 — Daily
+use"). Neither phase adds M2 features.
+
+### Remaining M1 work
+
+Each row is one user-visible result and its issue. State, order and blockers are
+in Linear, not repeated here. A feature starts from agreed behavior and the
+owner's request, and its UI is integrated with it rather than left to the end.
+
+| Result | Issue | Depends on |
+| --- | --- | --- |
+| Claude Code works as a provider: first message, follow-up, approval, Stop, restart and resume | [GEN-14](https://linear.app/gencberke/issue/GEN-14) (investigation), [GEN-15](https://linear.app/gencberke/issue/GEN-15) | Investigation and agreed spec first |
+| Provider instances and accounts are managed in Settings; providers are checked automatically | [GEN-16](https://linear.app/gencberke/issue/GEN-16), [GEN-17](https://linear.app/gencberke/issue/GEN-17) | Settings storage; instance boundary |
+| A Session can start without choosing a folder | [GEN-18](https://linear.app/gencberke/issue/GEN-18) | Spec |
+| Steer running work; change mode, model and options; edit the queue | [GEN-19](https://linear.app/gencberke/issue/GEN-19) | Both adapters; spec |
+| Any provider question can be answered or cancelled | [GEN-20](https://linear.app/gencberke/issue/GEN-20), [GEN-21](https://linear.app/gencberke/issue/GEN-21) (Enter bug) | Spec |
+| Plans, tasks and token usage show in the conversation | [GEN-22](https://linear.app/gencberke/issue/GEN-22) | Spec |
+| Files and images can be attached; file links open the chosen editor | [GEN-23](https://linear.app/gencberke/issue/GEN-23), [GEN-24](https://linear.app/gencberke/issue/GEN-24) | Spec; settings |
+| General settings save; titles are generated; error logs are kept | [GEN-25](https://linear.app/gencberke/issue/GEN-25), [GEN-26](https://linear.app/gencberke/issue/GEN-26), [GEN-27](https://linear.app/gencberke/issue/GEN-27) | Settings storage |
+| The app is installable | [GEN-28](https://linear.app/gencberke/issue/GEN-28) | Owner choice of code identity |
+| Pending designs are approved; keyboard and hover are tried by hand; window chrome matches | [GEN-30](https://linear.app/gencberke/issue/GEN-30), [GEN-31](https://linear.app/gencberke/issue/GEN-31), [GEN-32](https://linear.app/gencberke/issue/GEN-32), [GEN-33](https://linear.app/gencberke/issue/GEN-33) | Owner review |
+| M1 acceptance on Codex and Claude Code | [GEN-29](https://linear.app/gencberke/issue/GEN-29) | Everything above |
+
+The current Changes panel and the history foundation are built and await the
+owner's acceptance ([GEN-12](https://linear.app/gencberke/issue/GEN-12), [GEN-11](https://linear.app/gencberke/issue/GEN-11)).
+
+### Original package scopes
+
+The original package numbering is kept to explain inventory coverage and
+dependencies. It is a scope reference, not a task list.
 
 | Order | Package scope and inventory coverage | Observable completion boundary |
 | --- | --- | --- |
@@ -68,8 +97,8 @@ supported UI with each slice, rather than leaving all UI work until the end.
 | 2 | **Projects and saved Sessions.** O2, O24 and R3 Project view: create/list/rename/delete, session/project pinning, project order, folder-only Sessions and historical same-root promotion. Extend storage, snapshots and the real sidebar beyond the singleton. D-41 preserves delivered promotion but excludes new move/adoption work from M1. | Create independent Sessions, navigate between them, restart and reopen the correct history/workspace. Delete semantics are agreed before implementation. Concurrent orchestration and Activity view remain M2. |
 | 3 | **Provider instances and Claude Code.** P1–P4, P7/P8 and X19: investigate Claude's supported protocol, implement its adapter, instance/account isolation, installation/sign-in checks, user environment and model/option discovery. Extend existing Codex setup to the same agreed instance boundary. | Both providers pass their relevant running-app first/follow-up/restart/approval/Stop flows with real installed providers. Capability and instance limitations remain visible; unsupported operations are not simulated. |
 | 4 | **Complete conversation controls.** O3, O5–O11 and O18: queue/steer, questions as well as approvals, permission/plan modes, plans/tasks, model/option changes and runtime transitions. Finish capability-specific recovery and stream behavior. | User actions reach the chosen provider with correct ordering; queue/steer/Stop and Request races preserve truthful results. Retain Requests across restart only when still answerable. O10's user-controlled automatic continuation needs a separately agreed setting/behavior within this group; it never replays dead-process effects. |
-| 5 | **Checkpoints and turn diffs.** C1, C2's M1 part, O4 and G1's M1 part: Git baseline/capture, branch display, turn settlement and real workspace-derived diffs. Specify pre-existing changes, capture failures and the non-Git-to-Git boundary (D-8). | A Turn's diff matches actual workspace changes and its checkpoint; capture failure is visible. Non-Git Sessions continue to work with unavailable checkpoint operations clearly shown. Diff line comments and worktree management retain their later milestone assignments. |
-| 6 (deferred) | **Exact Revert, beyond M1 (D-41).** Retain the mock and cost/provider/recovery research in backlog U-16. | No M1 completion gate. A future assignment must establish backup-first restore and coherent workspace/provider/app history, including partial-failure recovery. |
+| 5 | **Current uncommitted Changes (D-43).** C2's initial view and the required read-only G1 subset show current workspace changes, including external edits; no per-Turn diff/checkpoint-comparison UI. Preserve the standalone C1 foundation for later policy. Detailed Git/branch actions remain later work. | A real native Changes view agrees with staged/unstaged/nonignored untracked workspace state; unavailable/binary/large/error is honest, with no index/HEAD/ref mutation. Non-Git Sessions continue. Provider file-change cards alone do not close this package. |
+| 6 (deferred) | **Exact Revert, beyond M1 (D-41).** Retain the mock and cost/provider/recovery research; tracked as [GEN-42](https://linear.app/gencberke/issue/GEN-42). | No M1 completion gate. A future assignment must establish backup-first restore and coherent workspace/provider/app history, including partial-failure recovery. |
 | 7 | **Remaining daily-use flows.** O21, P15, CL11, X13, X15, X21 and X20's display-detail part: file/image attachments and supported document text, reported token/context usage, editor links, generated titles with the agreed global model setting/fallback and manual rename, local error logs and detail settings. | Each feature works through the native UI with durable state where appropriate. File/line links open the selected editor; unsupported attachments/usage and title failures are explicit. Fixture controls are not counted as implementation. |
 | 8 | **M1 acceptance and review.** Close the connected CL2 journey surfaces and retained physical-input verification gaps for M1, then verify the combined milestone. | On both Codex and Claude, a real native flow covers first message → follow-up → restart/resume → file work/diff → further work. Session-to-Project move and exact Revert are excluded by D-41. Focused failure/recovery evidence and real keyboard/hover observations complement it. The completion owner obtains independent inspection of scope, source and evidence before declaring M1 complete; no permanent coordination chat is required. |
 
@@ -88,9 +117,12 @@ import, provider updates and appearance polish keep their M3 assignments.
   [spec](specs/paged-history.md)/[contract](specs/paged-history-contract.md)
   before dispatching the [plan](plans/paged-history-brief.md). No retention,
   body-navigation or clipboard redesign is implied.
-- **Claude and packaging:** the active mock-first run authorizes Claude protocol
-  investigation and implementation under its run assignment. [Findings](reference/claude-protocol-findings.md) distinguish read, observed and synthetic evidence. Packaging needs an owner choice of code identity;
+- **Claude and packaging:** Claude remains required for M1; start its real
+  integration after the foundation cleanup and when the provider boundary is ready. Old
+  mock-first/live allowances do not renew. [Findings](reference/claude-protocol-findings.md) distinguish read, observed and synthetic evidence. Packaging needs an owner choice of code identity;
   its earlier proposed slot after 1b was not executed and is not a current dispatch.
+Groups below use the original package numbers.
+
 - **Group 3:** investigate then agree Claude with continuation from the start;
   default instance first. Multiple instances require the P2/settings boundary.
 - **Group 4:** both adapters and shared mode/question/plan/steer evidence first.

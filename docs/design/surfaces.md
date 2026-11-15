@@ -12,9 +12,19 @@ Activity view is planned, not connected: a setting chooses Projects or Activity 
 
 ## Conversation and Requests
 
+Expanded command output has a quiet Copy output icon for the full retained value,
+including any existing byte-loss notice. It keeps the bounded inner scroll and
+reserves space for the icon. The command-output success/failure/drop fixtures
+are pending owner acceptance; no body-part navigator is added.
+
 The Session title and status live in its sidebar row. The center has a thin, **title-less** action bar with right-aligned changes, fork and more icons; the row menu repeats the actions. Only supported actions appear. A settled Turn bar shows duration and, when supplied, model and token count; a model switch is a one-line notice. The expired Request receipt says “No longer answerable”. The composer stays below a pending Request; planned queue/steer availability follows provider capabilities and the Request takes focus when it appears. See `components/session-timeline/` and `components/session-requests/` fixtures.
 
 ## New Session and composer
+
+D-43 removes the Current work, Next turn and unavailable-steering explanation
+paragraphs above the composer and the duplicate ordinary Working activity line.
+Keep the Turn status and actionable Stop/queue/Resume and guidance
+receipts; the model/options controls already provide the relevant choices.
 
 New Session uses the empty conversation view with launch controls above the composer; sending the first message starts it. The model-maker mark appears in the model pill and each picker model; an instance name is a group heading only when multiple instances of that provider exist. Plan mode has a visible toolbar button and shortcut when supported. Typing `/` at the draft start opens provider Skills and Sphyrna commands; a selected skill becomes a pill. The exact Sphyrna commands remain undecided. See `components/new-session/` and `components/composer/` fixtures.
 
@@ -29,11 +39,11 @@ visual review; it does not replace the approved baseline.
 
 ## Planned surfaces and choices
 
-- Changes without Git explains the situation and offers Initialize Git, subject to its spec. Search is a centered ⌘K palette with recent Sessions when empty and Session/message results while typing.
+- Changes shows current uncommitted workspace changes with compact Staged/Unstaged/New file labels, no Turn scope picker or rollup (D-43). The real read-only query/panel is connected; provider cards are separate receipts. Open/reopen, Refresh and settled work refresh the list; external edits are not continuously watched. Non-Git remains usable with an honest state; Initialize Git and detailed Git/branch actions are later. New workspace-changes fixtures are pending acceptance. Search is a centered ⌘K palette with recent Sessions when empty and Session/message results while typing.
 - A thin status bar's chosen anatomy is settings and CPU/memory with a per-Session breakdown on the left, working Session count and Keep computer awake (On, Agent, Off) on the right. Resource usage (X16) and Keep awake (R7) are M2 under D-39; measurement and native lifecycle remain to be specified. M1 keeps settings access and working count.
 - Appearance has separate translucent sidebar/conversation switches using native macOS material, and Neutral, Warm and Cool token themes; accent choice is later. A new worktree chooses its base branch, defaulting to current. Provider-supported restart continuation is off by default and offers Continue now and Cancel during its countdown.
 - Shortcuts: ⌘N new Session, ⌘K search, ⌘B sidebar, ⌘, settings, ⌘⇧D changes, ⇧⌘P plan mode, ⌘↑/⌘↓ previous/next Session, ⌘1/⌘2 sidebar view, Esc stop; Ctrl replaces ⌘ off macOS. Only implemented capabilities are offered.
-- Session tags were dropped. The [inventory](../reference/t3code-inventory.md), specs and [backlog](../backlog.md) govern scope and outstanding work; fixtures do not authorize future functionality.
+- Session tags were dropped. The [inventory](../reference/t3code-inventory.md), specs and the Linear issues ([old identifier map](../backlog.md#old-identifiers)) govern scope and outstanding work; fixtures do not authorize future functionality.
 
 ## Retained detailed choices
 
@@ -72,7 +82,7 @@ expand the implementation scope above.
 - The resource popover has totals and per-live-Session rows (mark, title, CPU,
   memory); clicking one opens that Session. Working count hides at zero. Keep
   awake's On/Agent/Off menu follows the approved concept; Agent is active only
-  while a Turn runs. Both are assigned to M2 (D-39); implementation/spec gaps remain in backlog U-13.
+  while a Turn runs. Both are assigned to M2 (D-39); implementation/spec gaps are tracked as [GEN-44](https://linear.app/gencberke/issue/GEN-44).
 
 ## Fixture entry points
 

@@ -37,9 +37,9 @@ working local links without modifying the copied upstream documents.
 
 ## M1 journey dossiers
 
-Breadth research precedes each mock journey; depth remains provisional until its
-real package's missing implementation/provider evidence is resolved. The
-[journey board](../journeys.md) owns progress, and the
+Research precedes the choices and real implementation it informs; existing breadth
+and depth findings remain provisional where implementation/provider evidence is
+missing. Progress is tracked in Linear; the [journey record](../journeys.md) keeps evidence, and the
 [journey workflow](../workflows/journey.md) defines evidence labels.
 
 - [J01 — Launch and providers findings](journey-j01-providers-findings.md)

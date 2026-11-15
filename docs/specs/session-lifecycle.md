@@ -8,7 +8,7 @@ A Session is an app-owned durable conversation in a workspace, with ordered Turn
 
 The draft selects a Project or folder and provider setup. A valid first send accepts once, allocates a Session, Turn and user Item, selects the Session, and starts its owned runtime after durable acceptance. The draft retains its target and selection. A busy or missing workspace is refused before creation. Command ids make retries return the same durable receipt without repeating effects. Accepted means accepted, not completed.
 
-Connect supplies summaries, draft and storage state at a sequence and subscribes to subsequent changes. A detail read returns the selected Session's complete Turns, Items and Requests at its own sequence. The client fences updates at that sequence; no update is lost or applied twice. A stream gap causes reconnect and reread. Selection does not stop other runtimes; on launch the new-session view is shown. Reading history starts no provider work. [Paged history](paged-history.md) is a draft and is not the implemented read boundary.
+Connect supplies summaries, draft and storage state at a sequence and subscribes to subsequent changes. The A2 source reads current Session control independently from bounded Turn/Item/Request/text windows, each at its own epoch/sequence. The client fences delayed reads and live updates; no update is lost or applied twice. A stream gap causes reconnect and reread. Selection does not stop other runtimes; on launch the new-session view is shown. Reading history starts no provider work. The [paged-history extension](paged-history.md) remains draft with assembled source and selected first-flow verification, not full paging acceptance.
 
 Entity updates identify their Session and carry one changed entity. Text and command-output deltas carry only the appended fragment; stable Item ids and order survive updates and restart. A final authoritative Item reconciles content without duplicate text. Commands, Stop and answers address the named Session and never affect another Session's runtime. Writes and provider waits do not block the window thread.
 
@@ -29,8 +29,8 @@ Renderer reload restores the same state and continues streaming without relaunch
   Session does not itself require reconnecting the subscription.
 - Fragment size and the cost of applying a provider update follow the changed
   content, not total stored history. Completion writes only affected entities;
-  no earlier Item or unrelated Session is rewritten. Full initial/detail reads
-  are a separate current limitation, addressed by the paging draft.
+  no earlier Item or unrelated Session is rewritten. A2 replaces the former full initial/detail read path; complete paging acceptance
+  remains tracked by the paging draft.
 - Provider I/O must not block the command path needed by Stop. Native and
   headless paths share real contracts, engine and provider behavior; a fake
   frontend store cannot satisfy acceptance. Fake-peer controls gate the external

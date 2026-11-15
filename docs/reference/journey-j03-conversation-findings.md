@@ -9,7 +9,7 @@ that document differ, the concrete implementation is recorded separately.
 
 ## Rows and scope
 
-**Read:** [inventory](t3code-inventory.md) O1, O3, O4, O9, O18, P15 and [journey plan](../plans/mock-first-app.md): first/follow-up messages, streaming text, reasoning, tools/output, task/plan, reported usage, and working through finalizing to completed/failed/interrupted/unconfirmed. A tool failure need not fail its Turn. Plan acceptance and questions are distinct. Provider switching, plan limits and estimated costs are outside this journey's M1 scope.
+**Read:** [inventory](t3code-inventory.md) O1, O3, O4, O9, O18, P15 and [journey plan](../archive/mock-first-m1-run.md): first/follow-up messages, streaming text, reasoning, tools/output, task/plan, reported usage, and working through finalizing to completed/failed/interrupted/unconfirmed. A tool failure need not fail its Turn. Plan acceptance and questions are distinct. Provider switching, plan limits and estimated costs are outside this journey's M1 scope.
 
 ## Breadth — behavior and presentation
 
@@ -45,7 +45,7 @@ that document differ, the concrete implementation is recorded separately.
 
 ## Sphyrna today
 
-**Read:** `apps/desktop/src/screens/session-turn-content.tsx`, `timeline-item.tsx`, and `components/session-timeline/` provide mappings and timeline composites; [plan coverage](../plans/mock-first-app.md#journey-board) lists existing messages, streaming, tools and outcomes, with finalizing and unavailable usage gaps. Fixtures are not proof of a connected journey or visual acceptance.
+**Read:** `apps/desktop/src/screens/session-turn-content.tsx`, `timeline-item.tsx`, and `components/session-timeline/` provide mappings and timeline composites; [plan coverage](../archive/mock-first-m1-run.md#journey-board) lists existing messages, streaming, tools and outcomes, with finalizing and unavailable usage gaps. Fixtures are not proof of a connected journey or visual acceptance.
 
 ## Proposed read model and actions
 

@@ -1,10 +1,21 @@
 # Git capture foundation
 
+D-43 scope update, 2026-11-14: retain this standalone capture foundation; it is
+not the required data source for the first Changes view. That view reads current
+uncommitted workspace state without checkpoint/index/ref writes. Per-Turn
+diff/checkpoint-comparison UI and detailed Git/branch work are later. A separate
+current-workspace query/spec must define staged/unstaged, untracked and failure
+semantics before connection; the mechanics below are preserved, not reassigned.
+
 Status: draft; E4 is a provisional, standalone library. It is not connected to
 Turn settlement, application history, the Changes panel or Revert. It does not
 establish owner acceptance or a complete checkpoint policy. The assigned scope
 is C1/C2 in the [inventory](../reference/t3code-inventory.md) and E4 in the
-[mock-first plan](../plans/mock-first-app.md).
+[mock-first plan](../archive/mock-first-m1-run.md).
+
+D-42 update, 2026-11-14: the [recovery plan](../plans/architecture-recovery.md)
+owns current sequencing. Links to the former mock-first assignment below retain
+historical scope/evidence only, not current execution or acceptance authority.
 
 ## Mechanism
 

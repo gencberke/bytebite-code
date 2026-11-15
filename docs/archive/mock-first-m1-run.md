@@ -1,3 +1,9 @@
+# Mock-first M1 run — historical record
+
+> The owner superseded the development method and assignment on 2026-11-14 (D-42). The current recovery plan is [Architecture recovery](../plans/architecture-recovery.md); current M1 scope and evidence remain in the roadmap and journey board. This body retains its original context, links, permissions and statuses as historical evidence only; it grants no authority to resume, commit or run providers.
+
+---
+
 # Mock-first app
 
 Status: active. The method, technical structure and M1 journey scope are
@@ -590,7 +596,7 @@ historical mock choices, not pending M1 owner decisions. Other choices remain op
 Session-to-Project move and exact Revert remain outside M1. Inspect engine
 checkpoint `a1c1e08` and UI checkpoint `7f04f26` before continuing J06. Do not
 activate the post-M1 architecture work. The next R5 work remains the bounded
-large-output/diff consumer and remaining viewport/anchor evidence. Controller R8–R11 and ordinary-text transport R12 are independently closed. Shared screens compile and have a first browser mock walkthrough. R13–R17 now have independent source and controlled-browser closure. Continue bounded large-output/diff, nested resync anchors and near-budget viewport evidence, then combined engine/native verification. Current app types, targeted lint/build and 55 selected data/controller checks pass; exact clipboard contents and native parity remain unverified. The separate owner-requested architecture planning work does not gate this run. B2 R7 and isolated process verification are complete; keep
+large-output/diff consumer and remaining viewport/anchor evidence. Controller R8–R11 and ordinary-text transport R12 are independently closed. Shared screens compile and have a first browser mock walkthrough. R13–R17 now have independent source and controlled-browser closure. Continue bounded large-output/diff, nested resync anchors and near-budget viewport evidence, then combined engine/native verification. Current app types, targeted lint/build and 55 selected data/controller checks pass; exact clipboard contents and native parity remain unverified. The owner-requested [architecture transition](post-m1-architecture-transition.md) is planning-only and queued after M1 delivery; it does not gate this work. B2 R7 and isolated process verification are complete; keep
 ordinary Markdown and evaluate volatile unsaved retention separately from saved
 history bounds. Stage B1 R3/R4 and UI preparation
 reviews are closed at their recorded boundaries. Both isolated preparations are

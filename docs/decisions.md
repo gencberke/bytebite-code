@@ -544,7 +544,7 @@ implementation review is authorized or completed by this documentation/design ta
 
 Status: accepted; Project adoption and the C3 gate superseded by D-41 on 2026-11-14
 
-Owner, 2026-11-13: the [mock-first plan](plans/mock-first-app.md#m1-journey-coverage)
+Owner, 2026-11-13: the [mock-first plan](archive/mock-first-m1-run.md#m1-journey-coverage)
 records the agreed ten-journey M1 scope and remaining design/spec work. This is
 planning authority, not product implementation or visual acceptance.
 
@@ -583,8 +583,12 @@ checkpoint and diff scope remain unchanged by this gate.
 
 Status: accepted
 
+Superseded in development method and execution assignment by D-42 below.
+The original decision and its recorded evidence remain historical; M1 scope
+and D-41 deferrals are preserved.
+
 Owner, 2026-11-13 (direction) and 2026-11-14 (after an independent review of the
-[mock-first plan](plans/mock-first-app.md), whose recommendations the owner
+[mock-first plan](archive/mock-first-m1-run.md), whose recommendations the owner
 accepted in full). This decides how Sphyrna is developed; it dispatches nothing.
 
 1. Each milestone is developed as connected journeys: research, a running mock
@@ -644,3 +648,79 @@ neither capability is an R5/R6 or M1 delivery requirement.
 
 The [backlog](backlog.md) retains both deferred capabilities. No later milestone,
 implementation assignment, spec approval or visual acceptance is implied.
+
+## D-42: Real-application-first development and two-stage recovery
+
+Status: accepted
+
+Owner, 2026-11-14: after examining the repeated history/integration work, replace
+mandatory mock-first development with the real application built against fixture
+design previews. Update the architecture proposal into two stages and clarify
+library selection and consolidation into one checkout. The owner requested
+concrete recovery progress; the current task covers plan/workflow alignment and
+non-destructive source/evidence preservation, not an unattended product run.
+
+1. Research remains first and proportional. Use existing findings and source,
+   pinned references and official provider/library documentation as needed.
+2. Reuse AppShell, visual composites/tokens and the fixture gallery. Fixtures
+   describe required visual states; small real native flows establish behavior.
+   Compare fixture and app directly with the existing approval/review rules.
+3. Stop expanding MockWorld as a second implementation of new product behavior.
+   Preserve its useful research, source, evidence and regression obligations;
+   migrate useful cases when their real feature changes. Existing mock code
+   retains isolation. Mock breadth/depth and acceptance are no longer gates.
+4. Use the real native app, host, engine, storage and adapter for repeatable
+   development, with only the external provider scripted on disposable data.
+   This does not establish installed-provider compatibility or grant live calls.
+5. Prefer suitable maintained libraries for generic UI work. Evaluate actual
+   compatibility, design hooks, removed custom responsibility, adapter/bundle
+   cost and real behavior. A shortlist is not an adoption or new-feature decision.
+6. Stage A establishes a working, verified foundation and consolidates useful
+   prepared source. Stage B narrows the relevant boundaries while completing M1;
+   it need not wait for R7. Keep data, transitions, runtime/settlement ownership
+   and accepted visual behavior intact; no general rewrite is implied.
+7. Preserve dirty/untracked work and necessary ignored evidence before porting
+   or retiring worktrees. Reconcile paging engine/UI first, then the overlapping
+   chat candidate; classify old drafts instead of merging them wholesale.
+   One daily checkout is the target. No stash/reset of another session's work.
+8. Track real working flows, remaining gaps, blockers and next observable
+   completion on the journey board. Separate source, native behavior, visual
+   comparison and owner acceptance; test counts do not establish delivery.
+
+The [recovery plan](plans/architecture-recovery.md) replaces the old mock-first
+execution assignment and post-M1-only sequencing. D-39 scope and D-41 deferrals
+remain. This decision grants no fixture acceptance, spec approval, dependency
+installation, live-provider use, Git publication or packaging authority. Current
+ownership and execution scope are in status and the named active slice.
+
+## D-43: Current uncommitted Changes and a quieter composer
+
+Status: accepted
+
+Owner, 2026-11-14: evaluate Pierre in the real provider file-change card first;
+show appearance/copy preservation and actual custom-code savings. Do not build
+a per-Turn diff view. The useful Changes view is the workspace's latest
+uncommitted changes; detailed Git and branch management can follow later.
+
+- M1's first Changes view is current workspace state, including changes made
+  outside the provider. Provider file-change Items remain honest work receipts,
+  not a substitute for a Git-derived workspace query or authorship proof.
+- Per-Turn diff/rollup and checkpoint-comparison UI are not required for that
+  view. Preserve the standalone checkpoint foundation and historical previews;
+  do not wire captures into settlement just to implement this view. This narrows
+  the earlier C1/C2/O4/G1 presentation/initial-integration scope, including the
+  statement in D-41 that Turn diffs remain an M1 requirement. Exact Revert and
+  Session-to-Project move remain deferred.
+- The future read-only query must account for staged, unstaged and nonignored
+  untracked state. A staged change canceled in the working tree must not be
+  reported as clean merely because a net HEAD comparison is empty. Query/UI
+  details and Git eligibility/errors need a bounded connected slice; no init,
+  staging, commits, branch actions or checkpoint writes are implied.
+- Remove the Current work, Next turn and unavailable-steering explanation
+  paragraphs above the composer and its duplicate ordinary Working activity line.
+  Keep the Turn status and actionable Stop, queue, Resume and actual
+  guidance receipts. Model/options remain in the existing controls.
+
+The first assigned implementation is the provider-card Pierre trial and composer
+cleanup, not a completed current-workspace Changes source. Library selection,
+native/visual evidence and the next connection boundary are in the recovery plan.

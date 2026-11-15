@@ -4,7 +4,7 @@ Status: provisional research; no provider-format or design acceptance is implied
 
 ## Rows and scope
 
-**Read:** [inventory](t3code-inventory.md) O21, CL11, X21 and [plan](../plans/mock-first-app.md): select/drop/paste, preview, prepare/extract, remove, send and inspect saved attachments; unsupported/unreadable input; file/line links to preferred editor with error. Targets text/code, common images, text-containing PDF and DOCX; scanned-document OCR and spreadsheet/presentation interpretation are deferred. Exact limits and provider mapping remain unverified.
+**Read:** [inventory](t3code-inventory.md) O21, CL11, X21 and [plan](../archive/mock-first-m1-run.md): select/drop/paste, preview, prepare/extract, remove, send and inspect saved attachments; unsupported/unreadable input; file/line links to preferred editor with error. Targets text/code, common images, text-containing PDF and DOCX; scanned-document OCR and spreadsheet/presentation interpretation are deferred. Exact limits and provider mapping remain unverified.
 
 ## Breadth — behavior and presentation
 
@@ -44,7 +44,7 @@ Status: provisional research; no provider-format or design acceptance is implied
 
 ## Sphyrna today
 
-**Read:** `apps/desktop/src/components/composer/attachment-chips.tsx` provides a composite and [plan coverage](../plans/mock-first-app.md#journey-board) identifies intake/preview, editor and preference as gaps. Fixtures are neither working storage nor provider support.
+**Read:** `apps/desktop/src/components/composer/attachment-chips.tsx` provides a composite and [plan coverage](../archive/mock-first-m1-run.md#journey-board) identifies intake/preview, editor and preference as gaps. Fixtures are neither working storage nor provider support.
 
 ## Proposed read model and actions
 

@@ -1,0 +1,78 @@
+# UI development tooling
+
+Use these optional tools for a particular component or interaction. The
+[fixture gallery](../design/ui-implementation-checkpoint.md) remains the visual
+reference; [testing](../testing.md) and [UI parity](ui-parity.md) govern product
+acceptance. Existing fixture states keep their previous approval status.
+
+## Interactive previews
+
+Run `pnpm --dir apps/desktop cosmos` from the repository root. Cosmos discovers
+`apps/desktop/cosmos/**/*.cosmos.tsx` separately from the existing
+`*.fixture.tsx` gallery. It uses the application's fonts, tokens and styles;
+its decorator supplies the tooltip provider and the gallery's theme, palette
+and motion choices. Both local servers bind to loopback and may choose another
+port if one is occupied. Restart Cosmos after adding a new fixture directory if
+the running server does not discover it.
+
+The selected [working baseline](../design/mock-first-baseline.md#fixture-register)
+states use the original gallery fixtures, including the gallery frame and its
+declared width. The small adapter repeats the gallery's frame styles; keep them
+in sync if the gallery frame changes. Explicitly pending additions are left in
+the gallery for their existing review; displaying a working reference in Cosmos
+does not approve it.
+The earlier ApplicationSettings pilot remains available and is pending owner
+review. The separate **application-settings / Interactive** preview renders the
+real Settings components with local state. Change switches and selects, choose a
+save status and error text in Cosmos, and use Retry without a provider or store.
+The editable **Retry clicks** input records callback activity in the control panel.
+SDK checks run separately so developer controls do not become part of the preview.
+
+The fixed Settings reference has a fixed-width frame. A Cosmos viewport change
+alone does not establish native narrow-window behavior. Reuse existing fixture
+states where useful; do not edit an approved reference to make a check pass.
+
+Cosmos groups named states from one fixture module under its file name. Keep
+state names short and specific, and use inputs for values worth changing live;
+keep fixed states for repeatable inspection. Existing fixtures that use timers or
+random values remain live examples, not deterministic screenshot baselines.
+A fixture path and name form its identity, so renaming either changes its link.
+To add an established gallery state, list its existing export in the matching
+Cosmos adapter; do not duplicate its component, sample data or markup. The explicit
+selection keeps future draft exports out until intentionally added. See the upstream [fixture
+modules](https://reactcosmos.org/docs/fixtures/fixture-modules) and [fixture
+inputs](https://reactcosmos.org/docs/fixtures/fixture-inputs) documentation.
+
+## Selected pattern checks
+
+`pnpm --dir apps/desktop check:cosmos` typechecks Cosmos separately and runs the
+selected SDK checks. `pnpm --dir apps/desktop test:ui-patterns` runs only the
+SDK tests. They exercise the actual ApplicationSettings switch and its local
+callback using a simulated DOM, plus a missing-name negative control. Add a
+specific pattern check only when the component and test state fit; there is no
+whole-app or mandatory aggregate gate.
+
+`@ui-sdk/core/testing` checks selected WAI-ARIA patterns, including accessible
+names, roles, state and keyboard behavior. It dispatches events and can activate
+controls: use isolated fixture state, never a real provider, engine, or other
+effectful action. The checker is experimental and pinned to `0.1.0-beta.1`.
+Its radio-group check produced false positives on `aria-hidden` native inputs in
+an SDK-owned RadioGroup during a local probe. Investigate findings against the
+actual control; do not suppress genuine failures to keep a suite green.
+Simulated events and Cosmos do not establish physical keyboard, screen-reader,
+native WebKit or connected app behavior.
+
+## Build boundary
+
+Cosmos, the UI SDK checker and the DOM test environment are development
+dependencies. Cosmos source is outside the app TypeScript project and has its own
+`tsconfig.cosmos.json`; a real component imported by Cosmos is still typechecked
+by both relevant projects. Keep SDK testing imports in Cosmos or test files,
+outside product entry points and `*.fixture.tsx` gallery modules.
+
+The app, mock and gallery import `styles/app.css`, which imports the shared
+`main.css` tokens/styles but excludes `apps/desktop/cosmos` from production
+Tailwind scanning. Cosmos imports `main.css` directly, so its preview-only
+classes, project tokens and theme variants still work. Cosmos also has a
+separate Vite cache and pre-optimized preview dependencies. Do not import Cosmos
+source into a product entry; recheck production output when changing this boundary.

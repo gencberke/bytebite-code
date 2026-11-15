@@ -1,7 +1,7 @@
 # Mock-first pilot calibration
 
 Status: R1 comparison, 2026-11-14; pending owner acceptance. Existing fixtures
-are unchanged. The [journey board](../journeys.md#r1-structure-and-pilot-evidence)
+are unchanged. The [journey record](../journeys.md#r1-structure-and-pilot-evidence)
 owns behavior evidence and build identities. PC-01 remains provisional.
 
 All captures use native WebKit at 1280 × 850 CSS pixels, light/dark, reduced

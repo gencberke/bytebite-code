@@ -1,29 +1,50 @@
-# M1 journey board
+# Journeys and delivery evidence
 
-Updated: 2026-11-14. Completion owner: coordinating Codex session. The
-[active plan](plans/mock-first-app.md) owns scope/assignment; the
-[journey workflow](workflows/journey.md) owns method and evidence classes.
+Updated: 2026-11-15. This file defines the ten user journeys and keeps the dated
+evidence of what was built and observed. It is not a task board: current tasks,
+their state and what waits for the owner are in Linear
+([tracking](workflows/tracking.md)). The [journey workflow](workflows/journey.md)
+owns the method.
 
-Current boundary: **R4 complete at `bc81003`; R5 default-Codex slice committed at `e02c173`; durable queue committed at `b91292e`; J05 conditional subset committed at `c78501b`; J06 mock selection depth committed at `9c89044` after verification and independent review**.
-The walkable mock is ready for owner review; the run is paused at the owner’s request.
-See the [current pause handoff](#owner-requested-pause-after-mounted-consumer-checks). R7 requires owner
-acceptance and packaging authority. A stage below is filled only from observed
-evidence; historical real deliveries do not establish today's assembled pass.
+Entries below the journey table are historical records. They keep their original
+wording, codes and source identities; the [old identifier map](backlog.md#old-identifiers)
+translates the codes. A recorded observation applies to its recorded build and
+renews no old permission.
 
-## Current scope after owner deferral
+## Journey stages
 
-Owner direction, 2026-11-14 ([D-41](decisions.md#d-41-defer-session-to-project-move-and-exact-revert-beyond-m1)):
-Session-to-Project move/adoption and J09 exact Revert are deferred beyond M1.
-Backlog PAR-2-MOVE and U-16 retain them; C3 is closed by deferral. The completed
-ten-journey R2 mock, research, captures and existing same-root promotion remain
-evidence for their recorded builds. They do not create a new M1 delivery gate.
-Managed projectless launch, ordinary Project/Session organization, C1 checkpoints
-and C2 Turn diffs remain in scope. This docs-only scope update changes no product
-code or fixtures and claims no new behavior, visual or owner acceptance.
-`pnpm docs:check` and `git diff --check` pass. A read-only continuation check
-found stale D-16 and current-boundary wording; both now point to the deferral.
+What each journey does in the real application today and where its remaining
+work is tracked. Research dossiers are linked from the journey names.
+
+| Journey | Works in the real application | Remaining work |
+| --- | --- | --- |
+| [Launch and providers](reference/journey-j01-providers-findings.md) | Automatic checks for the default Codex provider; provider Settings page | Claude Code, instances and accounts: [GEN-14](https://linear.app/gencberke/issue/GEN-14), [GEN-15](https://linear.app/gencberke/issue/GEN-15), [GEN-16](https://linear.app/gencberke/issue/GEN-16), [GEN-17](https://linear.app/gencberke/issue/GEN-17) |
+| [Projects and Sessions](reference/journey-j02-projects-findings.md) | Create, rename, pin, order and delete; same-folder promotion | Start without a folder: [GEN-18](https://linear.app/gencberke/issue/GEN-18). Moving a Session into a Project is deferred: [GEN-43](https://linear.app/gencberke/issue/GEN-43) |
+| [Conversation and work](reference/journey-j03-conversation-findings.md) | Messages, streaming, tools and outcomes | Plans, tasks and usage: [GEN-22](https://linear.app/gencberke/issue/GEN-22) |
+| [Control ongoing work](reference/journey-j04-work-control-findings.md) | Stop; durable queue with delete and Resume | Steer, modes and options: [GEN-19](https://linear.app/gencberke/issue/GEN-19) |
+| [Approvals and questions](reference/journey-j05-requests-findings.md) | Codex approvals; a conditional subset of blocking questions | General questions and cancellation: [GEN-20](https://linear.app/gencberke/issue/GEN-20); Enter bug: [GEN-21](https://linear.app/gencberke/issue/GEN-21) |
+| [History and recovery](reference/journey-j06-recovery-findings.md) | Paged history, reader position, large output, Retry, diff updates, restart | Owner acceptance: [GEN-11](https://linear.app/gencberke/issue/GEN-11); memory use of very large output: [GEN-35](https://linear.app/gencberke/issue/GEN-35) |
+| [Attachments and editor links](reference/journey-j07-attachments-findings.md) | Not connected | [GEN-23](https://linear.app/gencberke/issue/GEN-23), [GEN-24](https://linear.app/gencberke/issue/GEN-24) |
+| [Git and changes](reference/journey-j08-changes-findings.md) | Read-only panel of current uncommitted changes | Owner acceptance: [GEN-12](https://linear.app/gencberke/issue/GEN-12). Per-Turn diffs and Git actions are later |
+| [Exact Revert](reference/journey-j09-revert-findings.md) | Deferred beyond M1 (D-41) | [GEN-42](https://linear.app/gencberke/issue/GEN-42) |
+| [Settings and shell](reference/journey-j10-settings-findings.md) | Shell and provider page | [GEN-25](https://linear.app/gencberke/issue/GEN-25), [GEN-26](https://linear.app/gencberke/issue/GEN-26), [GEN-27](https://linear.app/gencberke/issue/GEN-27) |
+
+Every in-scope journey still needs the owner's acceptance where its issue says
+so. The [roadmap](roadmap.md) gives scope and dependencies.
+
+## Owner review queue
+
+What waits for the owner is the set of Linear issues assigned to the owner. The
+pending designs and provisional choices that used to be listed here are collected
+in [GEN-30](https://linear.app/gencberke/issue/GEN-30); the history and Changes results are [GEN-11](https://linear.app/gencberke/issue/GEN-11) and [GEN-12](https://linear.app/gencberke/issue/GEN-12). The original
+numbered queue and the other former live sections are preserved in the
+[archived board](archive/journey-board-2026-11-15.md); alternatives are in the [choice register](archive/mock-first-m1-run.md#provisional-choices-awaiting-the-owner).
+Existing provisional designs are not approved by this move.
 
 ## Open the mock
+
+Legacy reference only under D-42; new product work uses the real application
+and fixture previews. No new mock breadth/depth or acceptance is required.
 
 Run `pnpm dev:mock`, then open `http://127.0.0.1:5177/mock.html`.
 The current mock uses the same screens as real mode: send, inspect work/plan/tasks,
@@ -44,62 +65,11 @@ All ten breadth journeys passed the assembled R2 walk. The entry uses only in-me
 state and simulated platform actions; it never opens the real store/workspace
 or starts a provider.
 
-## Journey stages
-
-“Pending owner” is an acceptance gap, not an implementation blocker under the
-run assignment. “Not started” means no evidence is claimed. The breadth and depth dossiers below were inspected and integrated. Source traces
-identify missing provider and integration evidence; research readiness does not
-make an unobserved provider capability available.
-
-| Journey                            | Research breadth                                        | Research depth             | Mock walkable                                         | Mock accepted | Mock complete | Real connected                                            | Real verified                  | Owner accepted |
-| ---------------------------------- | ------------------------------------------------------- | -------------------------- | ----------------------------------------------------- | ------------- | ------------- | --------------------------------------------------------- | ------------------------------ | -------------- |
-| J01 — Launch and providers         | [Ready](reference/journey-j01-providers-findings.md)    | Source traced; gaps recorded | [Breadth walk passed](#r2-launch-and-providers)       | Pending owner | Not started   | Default Codex automatic checks and provider Settings (partial J01)                      | [Default Codex slice passed](#r5-j01-automatic-provider-state); full J01 incomplete | Pending owner  |
-| J02 — Projects and Sessions        | [Ready](reference/journey-j02-projects-findings.md)     | Source traced; gaps recorded | [Breadth walk passed](#r2-projects-and-sessions)      | Pending owner | Not started   | Projects; existing same-root promotion preserved, new move/adoption deferred (D-41)             | Partial baseline; see evidence | Pending owner  |
-| J03 — Conversation and work        | [Ready](reference/journey-j03-conversation-findings.md) | Source traced; gaps recorded | [Breadth walk passed](#r2-conversation-and-questions) | Pending owner | Not started   | Messages, tools and outcomes                              | Partial baseline; see evidence | Pending owner  |
-| J04 — Control ongoing work         | [Ready](reference/journey-j04-work-control-findings.md) | Source traced; gaps recorded | [Breadth walk passed](#r2-work-controls)              | Pending owner | Not started   | Stop and durable queue/delete/Resume (partial J04)         | [Scripted queue slice passed](#r5-j04-durable-queue-controls); full J04 incomplete | Pending owner  |
-| J05 — Approvals and questions      | [Ready](reference/journey-j05-requests-findings.md)     | Source traced; gaps recorded | [Breadth walk passed](#r2-conversation-and-questions) | Pending owner | Partial depth: Stop/restart uncertainty | Codex approvals and conditional blocking choice/Other | [Scripted subset passed](#r5-j05-blocking-question-subset); full J05 incomplete | Pending owner |
-| J06 — History and recovery         | [Ready](reference/journey-j06-recovery-findings.md)     | Source traced; gaps recorded | [Breadth walk passed](#r2-history-and-recovery)       | Pending owner | Not started   | Full history, resume and recovery (historical)            | Partial baseline; see evidence | Pending owner  |
-| J07 — Attachments and editor links | [Ready](reference/journey-j07-attachments-findings.md)  | Source traced; gaps recorded | [Breadth walk passed](#r2-attachments-and-editor-links)                                           | Pending owner | Not started   | Not connected (historical)                                | Not implemented                | Pending owner  |
-| J08 — Git and changes              | [Ready](reference/journey-j08-changes-findings.md)      | Source traced; gaps recorded | [Breadth walk passed](#r2-git-and-changes)            | Pending owner | Not started   | Not connected (historical)                                | Not implemented                | Pending owner  |
-| J09 — Exact Revert (deferred) | [Ready](reference/journey-j09-revert-findings.md) | Source traced; retained research | [Historical breadth passed](#r2-revert-breadth) | Not required for M1 | Deferred | Not connected; no further M1 work (D-41) | Not implemented; excluded from M1 | No M1 gate |
-| J10 — Settings and shell           | [Ready](reference/journey-j10-settings-findings.md)     | Source traced; gaps recorded | [Breadth walk passed](#r2-settings-and-shell)         | Pending owner | Not started   | Shell only (historical)                                   | Partial baseline; see evidence | Pending owner  |
-
-## Package and engine state
-
-| Slice | Owner | State / evidence | Integration |
-| --- | --- | --- | --- |
-| E1 Settings storage | Coordinator | [R4 combined store/migration/rollback checks passed](#r4-engine-foundations) | Mechanism integrated; concrete settings UI remains R5 |
-| E2 Provider registry/capabilities | Coordinator | R4 registry, runtime ownership and process checks passed | Immutable registry integrated; CRUD/account identity remains R5 |
-| E3 Automatic provider checks | Coordinator | R4 passive checks, owned admission, native startup/history and continuation checks passed | [Default Codex check/Settings connected](#r5-j01-automatic-provider-state); instance management remains R5 |
-| E4 Git capture/diff | Coordinator | R4 standalone real-Git checks: 33 executed, one filesystem-dependent early return | Library integrated; Turn settlement/Changes remain R5 |
-| E5 Queue/questions | Coordinator | R4 FIFO, restart/Stop, question and shutdown ownership checks passed | [Durable queue UI verified](#r5-j04-durable-queue-controls); [Conditional question mapping verified](#r5-j05-blocking-question-subset); full J04/J05 remain R5 |
-| E6 Claude protocol findings | Coordinator | [Findings](reference/claude-protocol-findings.md), one observed Haiku 5.5 text stream and nine scripted peer checks | Peer integrated; no actual Claude adapter or interactive fidelity claimed |
-
-Engine slices use isolated checkouts; one owner writes generated contracts and
-the coordinator resolves overlapping engine edits before integration. Research and coordinator mock work run in parallel. Only the coordinator
-runs native acceptance, integrates completed work and commits the combined tree.
-
-## Owner review queue
-
-1. PC-01: pin the working fixture revision; see the [complete fixture register](design/mock-first-baseline.md).
-2. Walk the in-scope journeys; no mock is accepted yet. The original ten-journey
-   mock remains available, with J09 and J02 move as deferred previews.
-   Review the pending conversation-artifacts finalizing/usage-unavailable designs
-   and PC-02 question cancellation, plus PC-14 outcome-less Codex question closure; see [comparison](design/mock-first-calibration.md#j03j05-breadth-comparison).
-3. Review J02 managed launch and workspace/title notices. Project-adoption and PC-03/PC-04 are deferred beyond M1 (D-41). [Comparison](design/mock-first-calibration.md#j02-breadth-comparison).
-4. Review J04 queue/steering receipts and current/next modes (PC-05); [comparison](design/mock-first-calibration.md#j04-breadth-comparison).
-5. Review J06 top-edge loading/retry and manual/countdown recovery composites; the isolated shared-screen preparation adds a pending `history-content` loading/retry composite (not integrated); [comparison](design/mock-first-calibration.md#j06-breadth-comparison). Automatic continuation remains off by default, with the agreed 10-second countdown.
-6. Review J01 provider management and PC-06–PC-08 (stable instance identity, app-run version acknowledgement and stale catalogs), including the pending real default-provider view without unsupported management actions and its Not checked state; [comparison](design/mock-first-calibration.md#j01-breadth-comparison).
-7. Review J08 baseline/scope and failed-capture notices, binary/loading file states; [comparison](design/mock-first-calibration.md#j08-breadth-comparison).
-8. Review J10 General contents, autosave/failure, log viewer and narrow Settings; PC-09–PC-12 cover background work, saving, editor choices and log access. [Comparison](design/mock-first-calibration.md#j10-breadth-comparison).
-9. Review J07 selection/preparation, saved previews and editor failure feedback; PC-13 covers preparation blocking. [Comparison](design/mock-first-calibration.md#j07-breadth-comparison).
-10. J09 preview/progress/unavailable designs remain a deferred reference, not an M1 review gate. Its shared narrow composer wrap still belongs to normal conversation review; [comparison](design/mock-first-calibration.md#j09-breadth-comparison). D-41 closes C3 by deferral.
-
-New pending composites and other provisional choices will be linked here as they
-are built. The [plan choice register](plans/mock-first-app.md#provisional-choices-awaiting-the-owner)
-records alternatives and reversal, without writing new binding decisions.
-
 ## Evidence and commits
+
+The entries below retain their original source identities, observed boundaries
+and failures. D-42 supersedes their execution instructions and mock delivery
+gates; the current assignment is at the top of this board.
 
 | Boundary                                     | Identity  | Checks / limits                                                                                                                                                                                                                                                                                                                                                                                                    |
 | -------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -893,6 +863,9 @@ and fixture approval remain pending.
 
 ## Current work and next boundary
 
+Historical R5 handoff; superseded for sequencing by D-42 and the recovery plan.
+Its unresolved technical obligations remain open.
+
 R0–R4 are complete; R4 is `bc81003`. R5 default-Codex checks are `e02c173`,
 protocol research is `6889129`, and durable queue controls are `b91292e`.
 The conditional question slice is committed at `c78501b` after selected process/native/mock checks
@@ -1346,6 +1319,11 @@ RSS or PH3 acceptance. No persisted line index or contract change was added.
 
 ## Owner-requested pause after mounted consumer checks
 
+D-42 continuation note, 2026-11-14: this preserves the product-source pause
+and exact unfinished obligations. The current [recovery plan](plans/architecture-recovery.md)
+supersedes its post-M1 sequencing and old execution assignment. Documentation
+and non-destructive preservation proceeded; product/native execution did not.
+
 2026-11-14: the owner explicitly requested stopping work and recording what is
 and is not done. This supersedes the earlier pause/resume instructions above.
 No implementation, subagent or native acceptance continues. All delegates are
@@ -1401,3 +1379,752 @@ preserved, unstaged and uncommitted: its new plan plus navigation/roadmap/status
 and active-plan links. They were not folded into these pause checkpoints and do
 not authorize implementation. Ignored snapshots, captures and logs remain local;
 source survives through the named refs even if temporary worktrees are removed.
+
+## A2 first assembled native history and message flow
+
+2026-11-14: explicitly assigned by the owner. The coordinating session imported
+95 product paths from engine a1c1e08 and UI 7f04f26 into the authoritative checkout,
+including the earlier storage foundation. Rust contracts are from the engine;
+generated TypeScript matches. Recovery docs, named refs and old worktrees were
+preserved. No dependency substitution, commit or worktree removal occurred.
+
+[Exact source/check manifest](../artifacts/recovery/2026-11-14-a2/assembled-source.json)
+and [integration inputs/before-images](../artifacts/recovery/2026-11-14-a2/integration-inputs.json)
+identify the dirty-tree assembly on HEAD 0fca238. All 95 imported path hashes
+still match their checkpoint blobs; the three final native test files are
+snapshotted separately. No product fix beyond assembly was needed for this slice.
+
+The actual Tauri/WebKit binary, host, engine, SQLite and production Codex adapter
+ran together. Only the external provider process was scripted. All native runs
+below share binary SHA256
+767a96f41b74501b857aa0caa4c3fc80adce0562624509ae2bdfc646904b8ba3.
+All workspaces/stores were disposable; the owner's data was not used.
+
+| Check | Evidence | Observed result |
+| --- | --- | --- |
+| Main conversation / adjacent navigation | [final main](../artifacts/native/2026-11-14T15-53-33.254Z/ui-parity/results.json) | Send/stream/settle, working draft, same-Session follow-up without remount, Session drafts/navigation and 760px captures passed. Tool groups now genuinely expand before capture. |
+| Stop with pending approval | [interrupt](../artifacts/native/2026-11-14T15-40-54.308Z/ui-parity/results.json) | Existing Stop → Stopping → Interrupted path passed on the same binary. |
+| First bounded history/message flow | [final paging smoke](../artifacts/native/2026-11-14T15-53-47.160Z/ui-parity/paging-smoke/result.json) | Four UI-sent completed Turns reopen as latest three; the first is absent until an older read. The oldest user message is then visible. Jump to latest, same-Session follow-up, visible answer/actual ordinary.txt write, Quit/restart and saved follow-up passed. |
+| Affected fixture previews | [focused fixtures](../artifacts/native/2026-11-14T15-53-53.606Z/ui-parity/results.json) | Eleven existing Turn/composer/tool/history-edge/history-content states captured in both themes; no fixture was changed or approved. |
+| Page/control/text behavior | Four selected existing app suites | 28 passed, zero failed. |
+| Store compatibility / rollback | [migration log](../artifacts/recovery/2026-11-14-a2/migration-checks.log) | Four v8 checks passed: genuine v6 preservation, v6/v7 rollback, corrupt-projection refusal and the existing physical-page measurement. No new RSS/performance claim. |
+| Quality | Exact commands in the manifest | Generated contracts, desktop typecheck/native build, focused ESLint/Prettier, Rust format and normal host compile without acceptance passed. |
+
+### Failed attempts and capture corrections
+
+[All attempts](../artifacts/recovery/2026-11-14-a2/native-runs.json) retain their
+original result and cleanup. Two smoke attempts at 15:39:34 and 15:41:34 UTC failed
+at older loading: the installed embedded driver ignores wheel element origin,
+sends to viewport (0,0), and scrolls the window rather than the nested history.
+Read-only event/geometry diagnostics showed both events on the header. Its
+installed actions/executor source confirmed that limitation. The corrected test
+positions the actual scroll viewport and uses measured coordinates; it injects
+no domain state/event or backend command. Physical wheel/trackpad remains open.
+
+The stronger 15:48:43 UTC smoke visibly read the oldest message, then timed out
+waiting for a follow-up inside the older retained window. The saved store had
+five Turns and a completed latest status: work had completed while the reader's
+position stayed preserved. The scenario now explicitly uses Jump to latest
+before continuing, consistent with the agreed reading policy. No product
+scrolling policy was changed. The earlier partial pass is not the final proof.
+
+Independent image inspection found two test-capture gaps: a stale direct-child
+disclosure selector skipped tool expansion; immediate screenshots mixed hydrated
+and Loading content states. Helpers now assert real expansion/call visibility
+and wait for visible content hydration/errors. Final main/smoke/fixture captures
+were rerun; prior captures are retained rather than relabelled.
+
+### Visual comparison and remaining boundary
+
+Independent read-only comparison by /root/a2_visual_comparison opened actual PNGs
+in both themes and rechecked corrected captures. Working/settled Turn anatomy,
+composer surfaces, expanded call indentation/guides/icons and the narrow view
+showed no consequential introduced clipping/overlap. The final follow-up pairs
+show the same hydrated completed state. Data/capability differences remain:
+queue Send + separate Stop versus older Stop-only composer fixture; current/next
+settings and steering explanation; model/usage and call count/exit-code/duration
+availability. These are listed differences, not exact content/pixel parity.
+
+Comparable native reading states:
+[latest three](../artifacts/native/2026-11-14T15-53-47.160Z/ui-parity/paging-smoke/latest-three-light.png),
+[older message visible](../artifacts/native/2026-11-14T15-53-47.160Z/ui-parity/paging-smoke/older-loaded-light.png).
+Reference/application examples:
+[expanded tool fixture](../artifacts/native/2026-11-14T15-53-53.606Z/ui-parity/history-fixtures/session-timeline_tool-run-openRunWithFailure-light.png),
+[expanded real work](../artifacts/native/2026-11-14T15-53-33.254Z/ui-parity/main/settled-runs-open-light.png).
+
+This closes A2's first assembled flow only. Full PH1–PH9, large work/output/diff,
+near-budget/nested resync anchors, exact clipboard, native loading/retry,
+physical input/motion/hover/focus, installed-provider gates and M1 remain open.
+The legacy native SQL inspector still reads removed turns/items payload tables;
+adapt it to canonical v8 before the broader history/queue/question suites or
+aggregate, which are not claimed here. Previous isolated evidence is not a
+fresh pass for those flows. PC-01/other pending designs and owner acceptance
+remain; the new history-content fixtures are still pending.
+
+Every selected native attempt verified owned-process cleanup and removed its
+staging root. Delegates released their paths. Next is A3's bounded library
+assessment on this assembled source, while A4/A5 retain foundation completion
+and eventual worktree disposition. No A3 dependency or cleanup is started by
+this A2 closeout.
+
+## A3 assistant-ui comparison and diff candidate
+
+2026-11-14, owner-assigned assembled evaluation. Completion owner: coordinating
+Codex session; sole product writer/native runner. Read-only API/diff research
+and independent image comparison released their scopes. No commit or worktree
+cleanup occurred. [Decision and next slice](plans/architecture-recovery.md#a3-viewport-evaluation--closed-without-adoption).
+
+The old isolated trial was adapted to the current bounded history UI using
+`@assistant-ui/store@0.3.23`'s public client viewport controller. No full runtime
+or mirrored message store. Candidate: 90 product lines removed, 58 added across
+SessionView/history-messages; net −32, with real-entry JS +5,871 bytes / gzip
++2,211. It replaced custom follow/resize/scroll and experimentally removed
+reader geometry. Paging, control, visible-Turn reporting and retention remain
+application responsibilities.
+
+### Native comparison
+
+All runs used the actual Tauri/WebKit, engine, SQLite and production adapter;
+only the external Codex process was scripted, with disposable data. Source,
+bundle manifests and all seven attempts are in the
+[A3 manifest](../artifacts/recovery/2026-11-14-a3-assistant-ui/native-runs.json).
+
+| Source / run under artifacts/native | Result |
+| --- | --- |
+| Original A2, `2026-11-14T16-10-29.678Z`, chat-scroll | Passed stream/follow, reader-held settlement, Jump, continuation, Stop/draft/navigation and actual file effect. At 40 px from the end, Jump absent. |
+| Original A2, `2026-11-14T16-11-30.245Z`, stronger paging-offset probe | Failed: stable Item offset 88 → 45.75 CSS px after prepend/hydration. No library present. |
+| Candidate, `2026-11-14T16-13-24.350Z`, chat-scroll | Reached the other assertions, then failed near-end preservation: Jump present at the same 40 px distance. |
+| Candidate, `2026-11-14T16-14-34.607Z`, paging-offset probe | Failed with the same 42.25 px drift; candidate does not solve this existing gap. |
+| Candidate, `2026-11-14T16-15-09.597Z`, fresh matched-state captures | Other chat assertions pass before the final near-end preservation assertion fails; light/dark/full/reduced pictures retained. |
+| Restored product, `2026-11-14T16-16-03.556Z`, chat-scroll | Passed including near-end policy; fresh baseline pictures. |
+| Restored product, `2026-11-14T16-17-31.765Z`, ordinary paging-smoke | Passed latest-three, older message read, Jump, same-Session follow-up/file effect and Quit/restart. Does not assert pixel-stable prepend. |
+
+Original binary: `767a96f41b74501b857aa0caa4c3fc80adce0562624509ae2bdfc646904b8ba3`.
+Candidate: `55744ed9f4ff9e22` prefix (full hash in manifest). Restored final build:
+`d722c426bda577aebabcb130d50d27b5d7a012fa8faef783fdb85a92a5bb4f2f`;
+both final selected cases use it. No binary-identity equivalence is assumed.
+Every attempt records owned-process cleanup and removed staging roots.
+
+Decision: **do not adopt this viewport replacement**. The public controller has
+no configurable equivalent of the existing 48 px following policy and cannot
+replace continuous Turn/Item anchor restoration across nested hydration,
+eviction and resync. Keeping both would retain most custom geometry and create
+conflicting ownership. Exact candidate sources/patches and the failed stronger
+probe are preserved locally; the original ordinary paging smoke was retained,
+not weakened to turn the measured anchor failure green.
+
+All 95 A2 product path hashes (including deletions), desktop package manifest and
+lockfile match their pre-trial bytes. The temporary application dependency was
+removed. The durable change is the reusable chat-scroll case/registration and
+owning docs. No Rust, contract, fixture, token or current product behavior change
+is claimed. The newly measured 42.25 px drift remains an A4/ENG-2 obligation.
+
+### Independent appearance comparison and limits
+
+Read-only /root/a3_visual_comparison opened the actual fresh baseline/candidate
+following, reading, settled-at-end, stopped and narrow-reselected light/dark
+reduced pairs, plus near-end light/dark and a full-motion-mode appearance.
+The extra Jump pill is visible in the candidate at 40 px; no additional
+introduced clipping, overlap or anatomy difference was found. Existing reading
+Jump overlays transcript text in both versions. Timestamps differ as expected.
+
+Direct same-state pictures:
+[restored near-end light](../artifacts/native/2026-11-14T16-16-03.556Z/ui-parity/chat-scroll/near-end-light-reduced.png),
+[candidate near-end light](../artifacts/native/2026-11-14T16-15-09.597Z/ui-parity/chat-scroll/near-end-light-reduced.png);
+[restored dark](../artifacts/native/2026-11-14T16-16-03.556Z/ui-parity/chat-scroll/near-end-dark-reduced.png),
+[candidate dark](../artifacts/native/2026-11-14T16-15-09.597Z/ui-parity/chat-scroll/near-end-dark-reduced.png).
+
+This is before/candidate comparison, not approval of fixtures or all paging.
+PC-01 remains provisional. Physical wheel/trackpad, motion timing, native
+loading/retry, nested/evicted/resync anchors, large output/diff, exact clipboard
+and full PH1–PH9 remain open. No full aggregate or live-provider pass is claimed.
+
+### Diff research and next boundary
+
+Pierre 1.6.4 is a trial candidate only; official public API/registry and current
+callsites were inspected. Start with the real provider FileChangeCard body,
+preserving header/disclosure/counts, loading/retry and Copy diff. Replace no
+engine/schema, historical source or encoded-byte ownership. Its patch parser
+takes a full string, while Sphyrna has no canonical before/after file bodies;
+partial metadata does not make it an incremental history parser. Existing
+DiffLines also serves Changes and Turn rollups.
+
+The [plan's selected native trial](plans/architecture-recovery.md#a3-next-slice--real-diff-body-evaluation)
+defines success, large/Unicode/error/revision/clipboard, WebKit/theme/scroll and
+bundle checks. No Pierre package was installed or native diff behavior verified
+in this slice. A3 continues there; A4/A5/M1 are not closed by this evaluation.
+
+## A3 Pierre provider-card trial and composer cleanup
+
+2026-11-14, owner-assigned first real card trial and D-43 cleanup. Root owns
+completion, product/dependency/test writes and the sole native runner. No new
+checkout, commit, checkpoint/index/HEAD/ref operation or live provider call. Only the external
+Codex peer is scripted; UI, WebKit/Tauri, engine, SQLite and adapter remain real.
+[Selection/remaining boundary](plans/architecture-recovery.md#a3-pierre-result--provider-cards-and-quiet-composer).
+
+### Observed result and code responsibility
+
+- Pinned `@pierre/diffs@1.6.4` (Apache-2.0) renders the actual provider card body
+  through its public APIs, preserving headers, counts, disclosure and Copy diff.
+  File-local virtualization owns row layout; conversation/history ownership stays
+  unchanged. Source coordinates and copy content are not reinterpreted as Git
+  workspace state or authorship.
+- Small native add/update/delete rows preserve line numbers, literal `---`/`+++`
+  source lines and hunk gaps. OS clipboard reads match all three expected copies
+  exactly; no clipboard API or permission was substituted.
+- A real 10,003-row two-hunk patch mounts 37 rows at start/38 at end, exposes the
+  final hunk and an 11 KB Unicode line, wraps narrowly, reopens and copies exactly.
+  This is bounded DOM evidence, not a parse-memory/RSS/startup or unlimited-size claim.
+- An unusable provider patch reports Line diff unavailable, without a misleading
+  empty result or Copy button. Its pending fixture is `fileChangeUnavailable`.
+- Current work/Next turn/steering explanations and duplicate ordinary Working
+  activity line are removed. Turn status, transition feedback, Stop, queue/Resume,
+  guidance receipts and drafts remain. Frozen label-building is removed; Resume
+  uses an explicit active flag.
+- The existing provider parser/copy serializer and legacy DiffLines consumers
+  remain. Incremental history-diff-parser is still not in production. Runtime
+  TS/TSX grows by 100 lines (112 including the pending error fixture): no net code
+  reduction is claimed. [Exact delta](../artifacts/recovery/2026-11-14-a3-pierre/product-delta.json).
+- Real-entry static JS grows by 337,119 bytes; separately gzipped chunks by
+  89,959. Mock/fixture and lazy grammar chunks are excluded.
+  [Bundle method/files](../artifacts/recovery/2026-11-14-a3-pierre/bundle-comparison.json).
+
+### Native evidence and failures
+
+Final desktop acceptance binary:
+`eb94c59cb4ea9d377608535a08168c282d5a2ce212738fd462ea2b6f48f6429a`.
+All five final cases below use it. [Full attempt/source/check manifest](../artifacts/recovery/2026-11-14-a3-pierre/final-source-and-checks.json).
+
+| Case / run under artifacts/native | Result |
+| --- | --- |
+| `2026-11-14T17-02-36.909Z/codex/C2-file` | Passed real add/update/delete, hunk numbers, literal prefixes, actual file effects, exact clipboard and light/dark/narrow captures. |
+| `2026-11-14T17-04-27.163Z/ui-parity/diff-unavailable` | Passed honest unavailable state, absent Copy and continued real work/file effect. |
+| `2026-11-14T17-05-47.874Z/ui-parity/chat-scroll` | Passed all four text removals, stream/follow/reader/Jump, same-Session continuation, Stop/draft/navigation and file effect. |
+| `2026-11-14T17-07-28.972Z/ui-parity/diff-fixtures` | Five selected fixture states captured light/dark; native renderer hydration observed before capture. This is design evidence, not an engine test. |
+| `2026-11-14T17-09-03.402Z/ui-parity/diff-large` | Passed first/final hunk, bounded mounted rows, full long Unicode/narrow wrap, close/reopen and exact large clipboard. |
+
+Before small-card/copy captures are
+`2026-11-14T16-40-11.823Z/codex/C2-file` on the prior `d722c426` binary. Earlier
+prototype runs/results remain in the [attempt manifest](../artifacts/recovery/2026-11-14-a3-pierre/native-runs.json):
+
+- First visual comparison found extra padding, missing separator, repeated alpha
+  backgrounds and a 6 px WebKit horizontal-scrollbar reservation even in wrap
+  mode. CSS and matching public metrics now fix these; small-card heights/colors
+  match the observed previous app. No reference was edited to hide a mismatch.
+- Large 16:48 failed before rendering because the new test-peer scenario still
+  requested approval; its scripted scenario was corrected. 16:53 reached the
+  card but its new text assertion incorrectly required spaces between flex
+  labels. Neither failure is evidence against Pierre.
+- Large 16:55/16:57/16:58 failed at the actual final hunk. Diagnostics show stable
+  `scrollTop=159776`, `clientHeight=288`, `scrollHeight=160064`, with only the end
+  of the first hunk rendered and a 64 px blank tail. Offset compaction alone
+  did not fix it. Public `hunkLineCount:1` avoids 1.6.4's final-window batch
+  rounding; 17:00 passed, then the final assembled 17:09 run passed again.
+  That native check fails without this setting. The partial-offset adaptation
+  follows attributed pinned T3 source; no T3 package patch/private API is used.
+
+Every attempt verifies owned-process cleanup and removed staging roots. The test
+temporarily uses the actual clipboard and restores previous plain text privately.
+Final desktop types/build, focused ESLint/Prettier, Rust format, test syntax and
+documentation/whitespace checks pass. No aggregate, live-provider or full paging
+acceptance is claimed. Current product/fixture/test source hashes and preserved
+inputs are local ignored artifacts; transfer them or rerun for another checkout.
+
+### Independent comparison and next boundary
+
+Read-only /root/a3_visual_comparison opened actual final small-card, quiet
+working/stopped, large start/end/Unicode and unavailable images in both themes,
+plus the affected file/paused/uncertain fixture states. The reported introduced
+color/spacing/scroll-position differences are resolved; no remaining introduced
+clipping/overlap was observed in these captures. Header/number/prefix/gap and
+error-message anatomy remain readable. Intentional D-43 text removal is separate.
+
+Small-card comparison:
+[before light](../artifacts/native/2026-11-14T16-40-11.823Z/codex/C2-file/file-diff-light-reduced.png),
+[final light](../artifacts/native/2026-11-14T17-02-36.909Z/codex/C2-file/file-diff-light-reduced.png);
+[before dark](../artifacts/native/2026-11-14T16-40-11.823Z/codex/C2-file/file-diff-dark-reduced.png),
+[final dark](../artifacts/native/2026-11-14T17-02-36.909Z/codex/C2-file/file-diff-dark-reduced.png).
+New states:
+[quiet working](../artifacts/native/2026-11-14T17-05-47.874Z/ui-parity/chat-scroll/following-light-reduced.png),
+[large final hunk](../artifacts/native/2026-11-14T17-09-03.402Z/ui-parity/diff-large/large-diff-end-light-reduced.png),
+[unavailable](../artifacts/native/2026-11-14T17-04-27.163Z/ui-parity/diff-unavailable/diff-unavailable-light-reduced.png).
+
+This closes the assigned first trial, not project-wide library adoption or the
+current-workspace Changes feature. New large states have no approved before pair;
+fixture/owner acceptance, physical input/motion timing, same-mounted-card revision
+replacement, native text-read failure and full history/clipboard budgets remain
+open. Next is D-43's dedicated read-only uncommitted workspace query/view. No
+Turn rollup or checkpoint integration is required; the mock-only Changes model
+is not a real query. Existing A4 prepend drift/full PH1–PH9 and A5 remain open.
+
+## A3 current uncommitted workspace Changes
+
+2026-11-14, owner-assigned D-43 query/panel. Root is the sole product/contracts/
+native completion owner; Git/source delegates were read-only. No actual checkout
+or worktree was switched or removed, and no commit/publication was performed.
+Only the external Codex peer is scripted; UI, native WebKit/Tauri, engine/SQLite,
+adapter and Git are real. Git setup mutations below belong only to disposable
+test fixtures, never the owner's repository.
+
+### Observed result
+
+- The selected Session authorizes a separate current-workspace query. It reads
+  staged/unstaged/nonignored untracked changes, including external edits, unborn
+  repositories and nested-folder scope. No Turn capture or checkpoint diff is
+  used. A staged change canceled in working bytes remains two layer entries;
+  recreated staged deletions also remain distinct. File counts use unique paths.
+- Panel open/reopen, visible Refresh and terminal provider work refresh current
+  state. One running read plus a trailing refresh coalesces requests; selection,
+  deletion, epoch/resync and close invalidate stale responses. Switching real
+  Sessions and restarting reloads the correct workspace.
+- Current Changes uses the shared Pierre body and existing file controls, with
+  independent layer/path identities, wrapping and exact complete raw-patch Copy.
+  The real Changes body no longer calls custom DiffLines; legacy checkpoint
+  mock previews still do. No Turn picker, checkpoint notice, init or Revert.
+- Clean, no Git, missing folder, query failure/Retry, binary/non-UTF-8, conflict
+  and preview limits remain distinct. The first query bounds entries (200),
+  files/blobs (1 MiB), each patch (256 KiB), total patch bytes (2 MiB), command
+  time (5 seconds) and total query time (15 seconds). Omitted bodies cannot be
+  copied as complete patches. Aggregate counts are hidden when incomplete.
+- Product reads preserve index bytes, HEAD, refs and workspace bytes in selected
+  real-Git/native checks. Symlink targets are not followed. Submodule contents
+  and configured nonempty clean/process filters are excluded; a configured
+  filter makes the whole initial preview unavailable before it can run.
+
+### Source, checks and retained failures
+
+Final desktop binary:
+`c1da6ad5437bc9fb55cfd46bed0d61914ceec57cec170f18adc22954d77384c7`.
+Source is the dirty `codex/durable-history` checkout at `0fca238`, not a committed
+release. [Source/build/check manifest](../artifacts/recovery/2026-11-14-workspace-changes/final-source-and-checks.json)
+and preserved before/after files are local ignored artifacts.
+
+| Selected check | Result / evidence |
+| --- | --- |
+| `sphyrna-checkpoint --test working_changes` | Six real-Git tests pass: mixed/canceled/recreated changes, ignored/force-tracked/tab paths, unborn/nested/no-Git/missing, binary/non-UTF-8/large/symlink, conflicts, entry/patch budgets and filter refusal; index/HEAD/ref assertions. |
+| `sphyrna-checkpoint --lib git_read::tests` | Output limit is explicit; deadline kills/reaps the owned process group and closes inherited pipes. |
+| `tests/app/workspace-changes-source.test.mjs` | Five deferred-read cases pass: A→B→A, coalescing/settlement, error/retry, epoch/workspace/deletion and panel/lifetime close. |
+| `pnpm test:native --ui-parity --case workspace-changes` | [18:01 final real flow](../artifacts/native/2026-11-14T18-01-30.078Z/ui-parity/workspace-changes/result.json) passes visible real data, exact staged/new-file OS clipboard, manual/reopen/settlement refresh, wrap/narrow, Session switch/restart and no-Git/filter/Git error/missing/Retry/clean. |
+| `pnpm test:native --codex --case C2-file --built` | [18:02 adjacent case](../artifacts/native/2026-11-14T18-02-09.190Z/codex/C2-file/result.json) passes actual provider add/update/delete, line numbers and all three exact clipboard copies after the shared renderer extension. |
+| `pnpm test:native --ui-parity --case workspace-fixtures --built` | [18:02 pending fixtures](../artifacts/native/2026-11-14T18-02-39.774Z/ui-parity/workspace-fixtures/result.json) capture current folded/staged/limits/clean/loading/no-Git/unavailable/error in both themes. Fixture inspection is not native behavior acceptance. |
+
+The first 17:58 native flow and 18:00 fixtures passed on `d5b0550b`; its narrow
+capture with the sidebar open crushed the conversation. The final narrow case
+uses the existing visible Hide sidebar control; it does not fix or pass automatic
+shared-shell responsiveness. A new tracked non-UTF-8 regression first failed by
+rejecting the whole query; it now marks that file binary without losing other
+entries, and the six Git tests plus final rebuilt native flow pass. A test-only
+Debug-bound compile error was corrected before the subprocess checks ran.
+
+All native attempts verify owned-provider/host cleanup and staging-root removal.
+The clipboard check restores prior plain text privately. Desktop typecheck,
+generated contracts, Rust/host compile and format, contract wire tests, ESLint,
+focused Prettier and documentation/whitespace checks pass. The full
+`pnpm format:check` reports existing formatting in `tests/app/history-window.test.mjs`
+and `apps/desktop/src/fixtures/fixture-gallery.tsx`; both are unchanged from the
+earlier source manifest and were not reformatted in this slice. No aggregate, live provider,
+RSS/startup or full M1 acceptance is claimed.
+
+### Independent visual comparison and limits
+
+Read-only /root/a3_visual_comparison opened the actual final app images and the
+pending fixtures in both themes. Folded/staged/limits/clean/no-Git/folder-unavailable
+anatomy, order, labels, colors, spacing and typography match in the inspected
+states; no introduced clipping or overlap was reported. The fresh sidebar-hidden
+narrow Unicode view remains readable. Copy checkmarks/focus rings, tooltip state
+and differing fixture/native frame heights are recorded interaction/frame
+differences. Pending fixtures are not approved baselines.
+
+Comparable crops: [light pair](../artifacts/recovery/2026-11-14-workspace-changes/staged-pair-light.png),
+[dark pair](../artifacts/recovery/2026-11-14-workspace-changes/staged-pair-dark.png).
+Full native [staged light](../artifacts/native/2026-11-14T18-01-30.078Z/ui-parity/workspace-changes/workspace-current-staged-light-reduced.png)
+and [narrow dark](../artifacts/native/2026-11-14T18-01-30.078Z/ui-parity/workspace-changes/workspace-current-narrow-dark-reduced.png)
+remain available with the fixture captures above.
+
+Owner/fixture acceptance is pending. Native loading timing, conflict/partial-list
+images, physical input/motion timing and automatic sidebar-open narrow layout
+are unverified here; conflict/limits semantics have real-Git integration evidence.
+External files are refreshed on request/reopen rather than continuously watched.
+Filter repositories and oversized bodies retain explicit initial limits. Broader
+history-diff revision/read-failure/resource gates, existing 42.25 px prepend drift,
+full PH1–PH9 and A5 worktree disposition remain open. Detailed Git/branch actions
+and per-Turn checkpoint comparison are not added to this first view.
+
+## A4 older-message reading position
+
+2026-11-14, first bounded A4 assignment. Root owns completion, SessionView,
+focused test changes and the sole native runner; evidence/design agents are
+read-only. No engine/schema/dependency/Git/worktree change is part of this slice.
+Current source is the dirty `codex/durable-history` checkout at `0fca238`.
+[Preserved source, exact checks and run manifest](../artifacts/recovery/2026-11-14-a4-prepend-anchor/final-source-and-checks.json).
+
+### Cause and observed behavior
+
+The stronger native offset check was restored rather than accepting the earlier
+reachability-only smoke as anchor evidence. The current short-message baseline
+reproduces **88→61.75 CSS px** for the same Item. Anchor restoration first brings
+the Item back near its target, then its own scroll event re-enables near-end live
+following and moves it again. SessionView now ignores an event whose position
+was already recorded by restoration. Actual changed positions still update
+reading/follow intent. No layout, copy, token, fixture or library changes.
+
+The original A3 88→45.75 result remains historical; this run uses current source
+and one top-edge reading movement, without a second wheel input during the
+measurement. It does not silently transfer acceptance from that older build.
+
+Final product acceptance binary:
+`9dae6e88daae1e91a780d03927804d7fcc0d235ceb1634a7ebe30ae1304e4836`.
+
+| Native evidence | Observed result |
+| --- | --- |
+| [18:16 baseline](../artifacts/native/2026-11-14T18-16-37.887Z/ui-parity/paging-smoke/result.json), prior `c1da6ad5` binary | Failed the strengthened same-Item offset assertion, 88→61.75 px; no product fix present. |
+| [18:17 first correction](../artifacts/native/2026-11-14T18-17-16.104Z/ui-parity/paging-smoke/result.json) | Passed short prepend/hydration, 88→88.75 px, plus existing latest/older/Jump/send/file/Quit/restart. |
+| [18:22 final paging-smoke](../artifacts/native/2026-11-14T18-22-19.341Z/ui-parity/paging-smoke/result.json) | Passed the same short-message regression and actual delayed long-message reads. Stationary Item remains 88.75 px in all eight pending and eight post-hydration samples against an 88 px target. A different Item selected during the hold remains 46.75→46.75 px in all eight post-hydration samples; no return to the old reading point. |
+| [18:23 adjacent chat-scroll](../artifacts/native/2026-11-14T18-23-14.962Z/ui-parity/chat-scroll/result.json) | Same binary passes stream/live following, 40 px near-end zone, reader-held settlement, Jump, continuation, confirmed Stop, draft/navigation and actual file effect. |
+
+Both final scenarios use actual UI/Tauri/WebKit/engine/SQLite/provider adapter;
+only the external Codex peer is scripted. The long message is sent through UI
+and persisted normally. A fetch gate delays delivery of unmodified actual
+`read_history_text` responses; it supplies no replacement data or domain events.
+All mounted bodies hydrate before final samples. DOM viewport positioning is
+automated real-app evidence, not physical wheel/trackpad acceptance.
+
+Retained harness attempts: 18:15 mixed an additional wheel into the measurement
+and is not a clean stationary-anchor comparison. The 18:19/18:21 gated variants
+timed out because short messages were complete inline and made no text RPC;
+the final separate long-message Session genuinely reaches the held body call.
+These attempts remain in the manifest. Every native attempt verifies owned
+provider/host cleanup and staging-root removal. Unrelated processes are untouched.
+
+Desktop typecheck, focused ESLint/Prettier, changed-test syntax, docs and
+whitespace checks pass. Native rebuilding compiles the assembled implementation.
+No full/aggregate or live-provider acceptance is claimed; the two previously
+recorded unchanged formatting issues outside this slice were not reformatted.
+
+### Images, comparison and remaining scope
+
+Comparable native viewport crops: [light](../artifacts/recovery/2026-11-14-a4-prepend-anchor/anchor-pair-light.png),
+[dark](../artifacts/recovery/2026-11-14-a4-prepend-anchor/anchor-pair-dark.png).
+Full final [ordinary light](../artifacts/native/2026-11-14T18-22-19.341Z/ui-parity/paging-smoke/anchor-after-light.png),
+[delayed held dark](../artifacts/native/2026-11-14T18-22-19.341Z/ui-parity/paging-smoke/delayed-reader-held-dark-reduced.png)
+and [hydrated moved dark](../artifacts/native/2026-11-14T18-22-19.341Z/ui-parity/paging-smoke/hydrated-reader-moved-dark-reduced.png)
+remain with the run.
+
+Independent /root/a3_visual_comparison opened baseline/corrected light/dark and
+the final held/moved delayed/hydrated pairs. Message anatomy, rows, spacing,
+composer and shell stay consistent; the corrected view retains Jump rather than
+erroneously following the end. No introduced overlap/clipping was reported. The
+long hydrated body is above these reading slices and is not visually assessed
+by those captures. Exact offsets and delay/frame behavior come from runtime
+assertions, not static images. Approved references are unchanged; provisional
+PC-01/paging references and owner approval remain pending.
+
+This closes the first ordinary-message prepend/hydration drift under the
+selected conditions. Nested work expansion, eviction/resync, live-output overlap,
+near-budget replacement, large history/diff revisions/read failures and full
+PH1–PH9 remain A4. Physical input, motion timing, full visual/owner acceptance and
+the legacy v8 native inspector work remain open. A5 disposition has not started;
+the recovery still finishes A4 before worktree consolidation, then Stage B M1
+features continue separately.
+
+## A4 large messages and command output
+
+2026-11-14, owner-assigned next A4 slice. Root owns completion, cache/consumer/
+peer/tests and the sole native runner. /root/a4_output_copy owns only ToolDetailContent
+and new pending output fixtures; reference/design delegates are read-only. No new
+dependency, schema, production engine/adapter retention change or Git/worktree action.
+Source remains dirty `codex/durable-history` at `0fca238`.
+[Preserved source, checks and complete attempt manifest](../artifacts/recovery/2026-11-14-a4-large-content/final-source-and-checks.json).
+
+### What changed and why
+
+- Normal large messages already hydrate completely and retain Markdown/code
+  semantics. The first representative run proves full user/reply/code clipboard
+  and output text, then fails because command output has no Copy control.
+  ToolDetailContent now reuses the quiet CopyButton for its full retained output,
+  including any drop notice. Inner scrolling, command display and failure colors
+  stay; right padding keeps text clear of the icon. Empty output has no control.
+- The existing retained 8 MiB command output fails to open with the 16 MiB shared
+  cache: raw ranges and a full materialized string exceed it together. Completed
+  body ownership now transfers to the exact full string and redundant ranges
+  retire. Descriptors/revision fences remain, late old ranges are fenced by
+  lifetime, live bodies keep append ranges, and marking completion keeps a ready
+  display without rereading. Message/output consumers supply authoritative Item
+  completion metadata; no generated contract is changed.
+- The budgets remain 16 MiB/1,000 entries, with 64 KiB text reads. This is retained
+  encoded-content accounting, not a total/peak heap/RSS, parser or CPU claim.
+  Completed construction uses temporary bounded input/string data; concurrent
+  multi-body/frozen replacement near the limit remains a separate gate.
+- The Codex adapter still retains the most recent 8 MiB and marks original bytes
+  dropped. Full-copy evidence below means every retained byte plus that notice;
+  it does not claim recovery of already dropped original output.
+- [T3 loading research](reference/t3code-history-paging-findings.md#a4-loading-and-exact-copy-follow-up--2026-11-14)
+  already existed. Read-only follow-up confirms the pinned reference deliberately
+  clips command output and transforms some copied directive text, so neither is
+  imported as Sphyrna's full/exact-copy acceptance. No new parser or service port.
+
+### Observed checks
+
+Final native desktop binary:
+`84c16f589dafbbea3cb46a8c8fda8a6ce8bc35e326ed544fdaa809d91a6d9028`.
+All final cases below use these product bytes. UI/Tauri/WebKit/engine/SQLite and
+the adapter are real; only the external Codex peer is scripted. Files in the
+disposable workspace supply known provider text; no UI store/invoke/domain event
+is substituted. The clipboard is actual macOS pbpaste; prior plain text is
+restored privately, not all pasteboard formats.
+
+| Check | Result / evidence |
+| --- | --- |
+| `large-content` | [Final 18:53 run](../artifacts/native/2026-11-14T18-53-14.731Z/ui-parity/large-content/result.json) passes user 81,998 bytes, raw Markdown reply 106,279 bytes, code 106,089 bytes and output 1,065,012 bytes. Paragraph/code/output hashes cover every expected byte; head/middle/tail markers intersect the actual viewport. User/reply/code/output OS clipboard equals the complete expected source. GFM table/link/code, Unicode, output narrow start/end and reply/output copy after restart pass. |
+| `large-output` | [18:46 run](../artifacts/native/2026-11-14T18-46-17.740Z/ui-parity/large-output/result.json) passes 8,388,649 displayed/copied bytes: retained 8 MiB plus the original-loss notice. Full DOM text and OS clipboard hashes match before and after Quit/restart; notice and tail are visibly reachable. |
+| `paging-smoke` | [18:48 run](../artifacts/native/2026-11-14T18-48-47.746Z/ui-parity/paging-smoke/result.json) preserves the earlier ordinary/delayed anchor and reader-movement assertions plus older read, Jump, send, file effect and restart after the cache handoff. |
+| `chat-scroll` | [18:50 run](../artifacts/native/2026-11-14T18-50-54.120Z/ui-parity/chat-scroll/result.json) preserves stream/follow/near-end, reader-held settlement, Jump, continuation, Stop/draft/navigation and file effect. |
+| Source cache checks | 24 focused history-text-state/residency tests pass. The completed 8 MiB regression failed before the fix with the real cache-limit error, then passes inside the unchanged budget. Completion/replacement/release and existing live append/Unicode/late-read cases pass. Test doubles protect scheduling/accounting, not native acceptance. |
+| `output-fixtures` | [18:52 run](../artifacts/native/2026-11-14T18-52-36.949Z/ui-parity/output-fixtures/result.json) captures pending Success/Failed/DropNotice states in light/dark. Fixture inspection is separate from real clipboard behavior. |
+
+Retained failures: 18:40 reproduces the actual 8 MiB cache error; 18:41 reproduces
+missing output Copy after other complete-text/clipboard checks pass. The first
+18:38 test expectation omitted Markdown's inter-paragraph DOM newlines; the
+corrected case compares every paragraph and separately exact raw clipboard.
+18:47 passed content but its narrow picture showed another reading slice;
+18:49 explicitly reaches the output tail, and 18:53 also shows the narrow Copy
+at the start. 18:51 fixture capture timed out during navigation/settling; the
+18:52 helper waits for the requested fixture's actual content before capture.
+All attempts/results remain in the manifest; no failure is rewritten as a pass.
+
+All native attempts verify owned host/provider and staging cleanup. Desktop
+types/native build, focused ESLint/Prettier, changed-test syntax, Rust format,
+docs and whitespace pass. The earlier unrelated format warnings remain unchanged;
+no global/aggregate/live-provider or complete PH/M1 pass is claimed.
+
+### Pictures, comparison and remaining work
+
+Comparable retained-output [light](../artifacts/recovery/2026-11-14-a4-large-content/output-pair-light.png)
+and [dark](../artifacts/recovery/2026-11-14-a4-large-content/output-pair-dark.png)
+crops show the old failure and connected output/Copy. Full final
+[narrow start](../artifacts/native/2026-11-14T18-53-14.731Z/ui-parity/large-content/large-output-narrow-start-dark-reduced.png),
+[reply end](../artifacts/native/2026-11-14T18-53-14.731Z/ui-parity/large-content/large-reply-end-dark-reduced.png)
+and all fixture images remain with the runs.
+
+Independent /root/a3_visual_comparison opened actual before/final wide output,
+large user/reply, retained-output and final narrow start/tail images in both
+themes, plus all three pending fixtures. No introduced clipping/overlap/color/
+spacing issue was reported. Copy stays clear of text, including narrow wrapping;
+paragraphs, code, table and link anatomy remain readable. Fixture data/exit
+metadata, focus rings and viewport cropping differ from native data. Static
+images do not establish complete content, clipboard, timing or resource use.
+
+The selected display/full-copy slice is verified. Pending fixture/owner approval,
+physical-input/motion timing, arbitrary giant Markdown, multi-body near-budget
+replacement/eviction, nested resync anchors, native text-read failure/retry, diff
+revisions and full PH1–PH9/RSS/CPU remain open. No new visible chunk navigator,
+copy size policy, file export or broad Markdown renderer is adopted. A4 still
+precedes A5 worktree disposition; Stage B M1 features remain separate.
+
+## A4 cold history read failure and Retry
+
+2026-11-14, selected foundation slice. Root owns the assembled change and checks;
+read-only failure-boundary tracing and independent design comparison are complete.
+The real Tauri/WebKit/engine/SQLite/Codex-adapter path is used, with only the
+external provider scripted. No live model or user store/workspace is involved.
+[Source/attempt/check manifest](../artifacts/recovery/2026-11-14-a4-read-retry/final-source-and-checks.json).
+
+### Cause and observed recovery
+
+A real external SQLite `BEGIN EXCLUSIVE` on the disposable DELETE-journal store
+makes reads exceed the existing 250 ms busy timeout. Previously every SQL failure
+became `storageUnavailable`; the engine latched global failure, blocked Send and
+could never recover through Retry. Typed body rejection also rendered as
+`[object Object]`. The failed-before native case records both defects.
+
+Only SQLite BUSY/LOCKED now returns generated `readUnavailable`, with a readable
+local diagnostic. Other SQL errors and corrupt/mismatched data keep the existing
+global failure policy. The ordinary-text consumer follows existing typed
+`message` projection. No schema, journal mode, timeout, write policy, cache budget,
+provider policy, fixture or composite layout changed.
+
+The native test delays an actual cold request before forwarding it, acquires the
+real lock, and then releases that request unchanged. It preserves the three
+validated recent Turns while the first body's read fails; separately it withholds
+an older-page read. Both scopes fail again on explicit Retry while locked, then
+recover on Retry after rollback without restarting. There is one initial request
+and two explicit retries per scope, with no automatic loop. New work completes
+after recovery. The complete recovered 5,748-byte UTF-8 message renders and copies
+to the real OS clipboard; prior plain text is restored privately.
+
+### Checks and retained attempts
+
+Product binary: `b12b3bd04fb963b3f6e4505e13cb01bcfc33dcc9ef88337dd5e9fe94f9fb0036`.
+Source is the existing dirty recovery assembly plus the focused manifest, not a
+new commit. Selected commands/results:
+
+- `pnpm test:native --built --ui-parity --case history-read-retry`:
+  [final 19:26:34 run](../artifacts/native/2026-11-14T19-26-34.393Z/ui-parity/history-read-retry/result.json)
+  passes both actual lock failures, repeated Retry, complete recovery/Copy,
+  subsequent Send and wide/narrow controls in both themes. Eight-frame Item
+  offsets stay within 0.75 CSS px of the recorded positions; repeated/recovered
+  body Retry stays at 40 px and page Retry at 88→88.75 px.
+- `pnpm test:native --built --ui-parity --case paging-smoke`:
+  [19:26:55 run](../artifacts/native/2026-11-14T19-26-55.767Z/ui-parity/paging-smoke/result.json)
+  preserves the earlier prepend, actual delayed-body/changed-reader, follow-up
+  and restart assertions on this same binary.
+- `node scripts/rust-command.mjs test -p sphyrna-engine --lib history_paging_tests`:
+  all 51 bounded-history/store tests pass, including the new genuine lock test
+  and existing cold-corruption global refusal. The new test failed before the
+  fix with `StorageUnavailable` instead of `ReadUnavailable`.
+- 39 focused existing page/text/residency checks pass. Contracts generation/check,
+  desktop types/build, focused ESLint/Prettier, native-test syntax, Rust format,
+  documentation and whitespace checks pass. No aggregate/global/live pass claimed.
+
+Retained failures: [19:21 baseline](../artifacts/native/2026-11-14T19-21-43.735Z/ui-parity/history-read-retry/result.json)
+reproduces the actual permanent latch and unreadable body error on binary
+`84c16f58`. The earlier 19:20 attempt used an invalid compound WebDriver selector;
+19:24 reached the corrected local error but its assertion expected `undefined`
+where WebDriver serialized absence as `null`. These harness defects are corrected
+without weakening the real-store expectations. 19:25 passes before adding the
+final narrow input. The manifest retains all attempts; owned processes/staging
+are cleaned, with unrelated processes left alone.
+
+### Pictures and remaining boundary
+
+Comparable retry-row crops: [light](../artifacts/recovery/2026-11-14-a4-read-retry/retry-pair-light.png)
+and [dark](../artifacts/recovery/2026-11-14-a4-read-retry/retry-pair-dark.png).
+They pair the unchanged pending generic-error fixture with the real specific
+busy diagnostic. Independent `/root/a3_visual_comparison` opened the actual
+fixture and native wide/narrow/recovered images in both themes. No introduced
+clipping, overlap, spacing, type or control-visibility defect was reported.
+The baseline's blocked composer is visible; its local error is outside that
+preserved reading slice and cannot be visually compared there.
+
+These are static appearance and selected cold-read results. Pending-reference/
+owner acceptance, physical wheel/trackpad, motion timing, live append/resync
+read-failure races, eviction/nested anchors, near-budget multi-body replacement,
+diff revisions and full PH/RSS/CPU evidence remain open. Viewport positioning
+uses actual DOM scroll and normal app handlers, not a physical-wheel acceptance
+claim. A5 remains unstarted; no commit, push, PR or worktree removal.
+
+## A4 foundation completion
+
+2026-11-15. **Technical completion verified; owner/design acceptance pending.**
+Root owns the assembled completion and serial native runs. Bounded text/page,
+inspector and measurement workers released their paths. Only the external Codex
+provider is scripted; Tauri, WebKit, generated contracts, adapter, engine,
+SQLite, OS clipboard and current controls are real. Disposable stores/workspaces
+and owned-process cleanup preserve the user's data and unrelated processes.
+
+### Result and source identity
+
+The [15-case assembled run](../artifacts/native/2026-11-14T22-31-45.745Z/paged-history/results.json)
+passes PH1–PH9's native portions on product binary
+`4e6fa20bd405b8132c9529901551c0ebb8d97750716a85652d8ac4e93c59362b`.
+The [manifest](../artifacts/recovery/2026-11-14-a4-completion/final-source-and-checks.json)
+pins the dirty assembled source, build/peer identities, checks, failed attempts,
+read measurements, resource summaries and comparison. This is not a commit.
+Ignored evidence needs transfer or rerun in another checkout.
+
+The failures shared one boundary: view retirement, page residency and scroll
+restoration could observe different intermediate states. The fix keeps one
+scroll owner and one charged body owner. Frozen resync waits for the bounded
+anchor window, transfers matching ready bodies and does not publish an empty
+collection while retiring it. The actual nested element bounds replace WebKit's
+incorrect display:contents Range geometry. Pending reader movement, loading-row
+removal and automatic scroll clamping settle before children measure residency.
+
+Live appends retire redundant chunks and carry no fragment backlog. A failed
+replacement keeps the validated old body and its matching loss notice, disables
+Copy and offers local Retry. One globally shared, cancellable construction slot
+builds at most 16 MiB through pooled 64 KiB reads; final admission atomically
+replaces the old charge. File refresh retains the open accepted card while
+reading around the visible file and fences superseded revisions. No retained
+budget, schema, adapter output cap or general Markdown renderer is expanded.
+
+### PH evidence
+
+| Requirement | Observed assembled behavior and complementary checks |
+| --- | --- |
+| PH1 | 41 saved Sessions open passively; a long Session reads bounded recent windows. Selecting/traversing history causes no extra provider traffic. Engine startup leaves completed detail collections cold. |
+| PH2 | Two complete forward/back traversals reach all 2,122 exact Item IDs in order without duplicate identities. Prepend, delayed hydration and real nested resync preserve the reader; eight-frame anchor assertions use a 2 CSS px tolerance. |
+| PH3 | Ordinary large user/reply Markdown, code, command output and exact whole retained clipboard content pass, including restart and the unchanged 8 MiB retained-tail/loss-notice policy. The 17.5 MB engine body is read internally without claiming a giant native Markdown renderer. |
+| PH4 | Actual delayed page/body/diff responses cannot replace newer revisions. Live append/UTF-8 trim, stale completion, same-mounted-card revisions, file 180 beyond the first descriptor page, genuine cache pressure and explicit Retry are covered. Headless tests force exact scheduling/cancellation races. |
+| PH5 | An acceptance-only receiver pause creates real Tokio broadcast lag and normal resyncRequired. Open nested output keeps its DOM node, inner position, outer anchor and unchanged ready body without rereads. Session selection, draft and deletion reject late responses without resurrection. |
+| PH6 | While reading old history, full current approval subjects remain answerable once, follow-up resumes the original provider conversation once, Stop targets current work and historical receipts remain read-only. |
+| PH7 | Several actual active Sessions plus cold history survive forced host termination and idempotent second restart. Owned-runtime cleanup, recovery/uncertainty and unsaved-body policy remain intact. The existing real-process suites supply duplicate/queue/control coverage. |
+| PH8 | A genuine legacy-v6 store migrates to canonical v8 through native startup. Engine checks cover exact migration, forced rollback and newer-schema refusal. Corrupt cold content is untouched at startup; first access reports global storage failure and blocks new work. |
+| PH9 | Real SQLite counters show bounded decoded rows/bytes, indexed reads and zero SQL writes. Native samples record cache, entries, DOM nodes, exact host/WebContent RSS and sampled CPU; selecting a draft releases history charges to zero. Limits below remain explicit. |
+
+Commands: `node scripts/native-acceptance.mjs --built --paged-history` passes all
+15 cases. `--case PH1` through `PH9` select their native subsets; `--case` also
+accepts the registered individual names. A separate
+[file-page recapture](../artifacts/native/2026-11-14T22-40-55.737Z/paged-history/history-file-pages/history-file-pages/result.json)
+passes unchanged product assertions with the reading-state capture before Copy.
+It corrects only the harness camera/target acquisition, not product behavior.
+
+84 focused page/text/control/controller tests, 51 history/store tests and 47
+real-process runtime tests pass. The latter use their required diagnostics feature;
+the isolated PH9 read measurements do not. The recorded native H1–H5 pass uses
+the delivered v8 inspector on an earlier A4 binary; it is complementary evidence,
+not a fresh whole-suite claim for this final binary. Desktop types/build, ordinary
+host compilation, contracts, selected lint/format, native-test syntax, docs and
+whitespace checks pass. No global aggregate or live-provider pass is claimed.
+
+### Resource measurements and limits
+
+The [isolated real-store measurements](../artifacts/recovery/2026-11-14-a4-completion/engine-measurements.json)
+record 100 decoded headers against 1.27/13.74 MB stores, 81.4/81.7 KB decoded
+header bytes and 9.41/9.18 ms reopened-connection reads. Engine-only startup is
+2.48 ms; its cold/warm page reads are 7.04/6.79 ms. A 17,500,000-byte UTF-8 body
+uses 268 reads with at most two chunk rows/131,068 decoded bytes per read. Read
+SQL writes are zero. Sampled concurrent lock wait/ingest maxima are 6.74/0.034 ms.
+These are single local samples, not percentiles, OS-cache-cold tests, native
+window startup or a live provider latency claim.
+
+Repeated native traversal peaks at 452,563 retained bytes/223 entries and 923
+timeline DOM nodes, with no second-pass accumulation; selecting a draft releases
+bytes/entries/nodes to zero. The pressure run stays below the retained
+16 MiB/1,000-entry limits and permits only one construction slot. It nevertheless
+peaks at **1,429,929,984 bytes WebContent RSS and 571,523,072 bytes host RSS**.
+The sampler attributes the exact acceptance WebKit PID and host every 500 ms;
+Networking/GPU/provider-peer processes are excluded. Sampled process CPU and
+cumulative CPU deltas remain in the manifest. RSS is not heap/physical footprint,
+and cache release need not immediately return allocator pages to the OS.
+U-27 retains this large-output rendering cost; no low-memory claim follows.
+
+Provider-owned unsaved detail is a separate limit: the existing measured eight
+failed partials retain 262,144 bytes across a following Turn and zero after
+restart, with RSS unmeasured. This package does not promise bounded arbitrary
+unfinished provider output. The adapter's existing output cap is unchanged.
+
+### Pictures, comparison and remaining acceptance
+
+Unscaled screenshot crops show [previous body → recovered Copy, light](../artifacts/recovery/2026-11-14-a4-completion/output-retry-to-ready-light.png)
+and [dark](../artifacts/recovery/2026-11-14-a4-completion/output-retry-to-ready-dark.png),
+plus [pending fixture/app light](../artifacts/recovery/2026-11-14-a4-completion/output-fixture-native-light.png)
+and [dark](../artifacts/recovery/2026-11-14-a4-completion/output-fixture-native-dark.png).
+The command row is 688 CSS px in both fixture and native matched captures;
+wide/narrow, light/dark and full/reduced appearance captures are retained.
+
+Independent `/root/a4_final_design` opened actual images, including the same
+open nested call before/after resync, same-card diff revisions and output
+Loading/Retry/Ready. No unlisted product anatomy, spacing, type, color, overlap
+or actionable clipping difference was found in comparable states. Fixed fixture
+text/2048-byte marker differs from the old intact native body and recovered
+524288-byte marker; Ready's focused copied-check differs from idle fixture Copy.
+These are listed data/interaction differences, not exact pixel parity.
+
+Retained failed attempts distinguish product defects from harness setup:
+the real 8 MiB replacement admission failure, empty resync retirement, stale loss
+notice, nested Range anchor, loading-row drift and automatic-clamp eviction have
+red/green evidence. Earlier native captures taken after Copy changed the camera;
+the final nested and file captures precede Copy. The 22:37 file recapture passed
+the target during end-following then waited only forward; 22:39's new navigator
+incorrectly parsed the extra non-numbered paging.txt card. Both setup errors are
+recorded; 22:40 navigates actual resident ranges in either direction and passes
+the original same-node/revision/anchor/current-Copy assertions unchanged.
+
+The three new retained-output fixtures are provisional and need owner approval;
+approved historical fixtures are preserved. Static full/reduced images do not
+prove timing, physical wheel/trackpad/hover/keyboard paths, every intermediate
+frame or screen-reader announcements. Existing physical-input obligations stay
+open. Technical completion, independent appearance comparison and owner acceptance
+remain distinct. A5 is unstarted; Stage B/M1 and combined implementation review
+are separate. No worktree removal, commit, push, PR or live model call occurred.

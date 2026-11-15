@@ -7,74 +7,60 @@ The replacement [draft](../design/paging-states.md) shows only this flow. The
 spec/contract are technical drafts, not blanket agreement or an implementation
 dispatch. The old body-navigation/copy/render-index expansion is withdrawn.
 Documentation correction owner: Codex; ownership is released after the focused
-document/preview checks. Application implementation remains unassigned.
+document/preview checks. A2 integration is assigned to the coordinating session under the recovery plan.
 
-## Current mock-first assignment — 2026-11-14
+D-42 update, 2026-11-14: retained technical draft and acceptance obligations.
+Current sequencing/ownership is in [Architecture recovery](architecture-recovery.md),
+not the historical mock-first assignment. No new execution authority follows
+from this draft; reconcile current checkpoints at A1 before product changes.
 
-The [active M1 run](mock-first-app.md#run-assignment) now authorizes provisional
-implementation. The older document-only assignment and its approval language
-below are historical; the run does not make the drafts or fixtures accepted.
-Completion owner: coordinating Codex session. Root owns UI, generated TypeScript,
-shared documents, native acceptance and local commits. The Terra max engine
-delegate writes Rust engine/contracts and the host only in the isolated
-`/tmp/sphyrna-r5-paging-engine` checkout based on `c78501b`; it does not generate
-TypeScript or change root production. Cutover still requires the combined consumer.
+## Recovery input and implementation review
 
-Execution paused and then resumed at the owner's request on 2026-11-14. Stage A
-resumed clean at `d7caedb`; root's text preparation resumed at `6774f08` on that
-base. Isolated Stage B1 storage/recovery and shared UI preparation now have
-uncommitted changes. The [pause/resume record](../journeys.md#owner-requested-pause) records
-the next implementation step, remaining review and integration limits. The owner
-explicitly asks to compare simpler disk/CPU approaches before adding infrastructure.
+Current assignment and ownership are in [status](../status.md) and the
+[recovery plan](architecture-recovery.md), not this retained technical draft.
+The earlier mock-first execution/commit allowances are superseded. Delegates
+released their paths; the owner subsequently assigned A2 integration and
+scripted-native verification to the coordinating session.
 
-Current reconciliation preserves all bounded-read/cache and recovery obligations:
+Preserved engine checkpoint a1c1e08 (codex/r5-paging-runtime-pause) and shared UI
+checkpoint 7f04f26 (codex/r5-paging-consumer-pause) share ancestor d7caedb.
+Their product changes are now assembled in the authoritative checkout under A2;
+selected first-flow evidence is on the [journey record](../journeys.md#a2-first-assembled-native-history-and-message-flow).
+This does not close full paging acceptance. The latest
+[pause handoff](../journeys.md#owner-requested-pause-after-mounted-consumer-checks)
+and [preservation manifest](../../artifacts/recovery/2026-11-14-worktree-preservation/manifest.json)
+retain source identities, review evidence and archive limitations.
 
-- The genuine current schema is **v6**, including settings and provider-instance
-  runtime ownership; migration must preserve these and all older supported stores.
-- Automatic launch checks now belong to J01/D-39. PH1 prohibits extra provider
-  traffic from selecting/reading history, without removing those launch checks.
-- Queue recovery pauses accepted queued work after restart even for a settled
-  Session. Historical question receipts retain submitted answers and uncertainty
-  through bounded descriptors; full actionable questions stay in control state.
-- The final reply is the last **completed** assistant Item of a terminal Turn.
-  Runtime occupancy includes the finishing cleanup interval.
-- Large-body rendering remains an integration task: ordinary Markdown/diff
-  presentation and copy semantics must survive bounded reads. No rejected body
-  navigator, clipboard redesign, truncation or unbounded compatibility fallback
-  is adopted.
-  The owner's follow-up expects hundred-page single-message material as `.md`
-  files and rules out building a special giant-Markdown renderer for M1. Keep
-  normal message behavior and the remaining bounds; no automatic export or
-  blanket plain-text fallback has been selected.
+A1 mapped the sources and A2 now exercises their first assembled path. Preserve
+these existing obligations:
 
-Engine stage A supplies bounded Rust contracts, normalized storage/migration,
-indexed reads and receipts with real-store tests. Stage B replaces eager resident
-history/recovery and connects current overlays/events/host reads. These stages
-remain isolated until the UI consumer and combined acceptance are ready. No
-paging pass or performance claim exists at this boundary.
+- A2 source migrates v6/v7 to canonical v8; migration preserves settings, provider/runtime
+  ownership, history, receipts and all supported older stores.
+- Automatic launch checks remain J01 behavior. PH1 forbids extra provider traffic
+  from selecting/reading history, without removing legitimate launch checks.
+- Restart pauses accepted queued work. Historical question receipts preserve
+  submitted answers and uncertainty; full actionable questions remain in control
+  state independent from loaded history.
+- The final reply is the last completed assistant Item of a terminal Turn.
+  Workspace occupancy includes finishing cleanup and required settlement.
+- Bounded large work/output/diff rendering, anchors, ordinary Markdown and exact
+  whole-content copy remain. No body navigator, clipboard redesign, silent
+  truncation or eager full-history compatibility fallback is selected.
+- A special giant-Markdown renderer is outside M1; the owner's hundred-page
+  single-message clarification does not remove ordinary output/diff/read bounds.
 
-## Implementation review
-
-- **State:** stage A reviewed/checkpointed at `d7caedb`; no combined cutover.
-  Stage B1 review closed R5-J06-R3's corrupt active/unfinished headers and
-  R5-J06-R4's pending Request content/projection mismatch after red/green
-  corrections. B2 compact runtime and the shared consumer remain in progress.
-- **Last review:** native Sol xhigh on the isolated engine changes above `d7caedb`
-  and page/text preparation above `adf7c5f`, 2026-11-14. No concrete page/text
-  finding; current-control and accounting/read-adapter follow-ups also have no
-  open finding. Root mock
-  selection depth separately cleared and committed at `9c89044`.
-- **Closed findings:** R5-J06-R1 canonical row/header identity, parent, position and
-  text ownership validation; R5-J06-R2 the existing receipt predicate for skipped
-  answers. Red/green checks and independent closure pass. Eighteen focused history
-  checks include genuine v6 migration/rollback; clippy and formatting pass.
-  Compact runtime, overlay, host and shared consumer cutover remain incomplete.
-  The cold-start regression is green in the intermediate B2 tree, not a complete
-  runtime acceptance. Full reconstruction inspection is gated to unit tests or
-  a nondefault `diagnostics` feature, never the desktop dependency/native build.
-  Root captured genuine v6 runtime fixtures; the
-  [board](../journeys.md#current-isolated-engine-review-and-migration-provenance)
-  owns provenance, verification and remaining rendering/measurement gaps.
+Implementation review state: **review required for the combined cutover**.
+Prior independent isolated reviews closed storage/recovery/transition and
+controller/mounted-consumer findings at their recorded boundaries; see
+[B2/controller](../journeys.md#b2-process-closure-and-controller-recovery--2026-11-14)
+and [mounted consumers](../journeys.md#mounted-consumer-corrections--2026-11-14).
+R5-J06-R1 through R17 and their red/green limits remain recorded there. A2 now records selected assembled native behavior and scoped independent visual
+comparison in the journey record. A4's [completion record](../journeys.md#a4-foundation-completion)
+adds all 15 assembled native PH1–PH9 cases, large-output/diff revisions, nested
+and near-budget anchors, exact clipboard and actual resource measurements.
+No new implementation review, performance target, approved fixture identity or
+owner acceptance is claimed. Source-fixed, behavior-verified, independently
+compared and owner-accepted states remain distinct.
 
 ## Goal and entry points
 
@@ -239,8 +225,11 @@ same session owns engine work. Existing unrelated format/parity debt stays expli
   impact may justify `pnpm check`, but this is not an automatic package gate;
   record the reason if selected and do not rerun its included `pnpm test:engine`
   unchanged. Use `SPHYRNA_MANUAL_PICKER=1` with actual input for selected Project scenarios.
-  Register PH in the normal deterministic aggregate and add a focused `--paged-history`
-  / `--case PH…` runner path during implementation; those commands do not exist yet.
+  The native PH cases are registered in the normal deterministic aggregate.
+  `pnpm test:native --built --paged-history` runs their deduplicated native cases;
+  `--case PH1` through `PH9` select a requirement's native portion, or use a named
+  case such as `--case history-resync`. Real-store decode/rollback/latency checks
+  remain engine checks; native aliases do not claim those measurements by themselves.
 - No live model calls are authorized by this document-only planning request.
   Retain existing live evidence; propose a specific bounded live check only if
   implementation changes provider lifecycle/durability beyond what scripted

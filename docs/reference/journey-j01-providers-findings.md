@@ -14,7 +14,7 @@ matched their pins. Paths for references are relative to their checkout.
 ## Rows and scope
 
 - **Read:** P1–P4, P7, P8 and X19 in [inventory](t3code-inventory.md) and J01
-  in [the plan](../plans/mock-first-app.md): automatic checks, Codex/Claude
+  in [the plan](../archive/mock-first-m1-run.md): automatic checks, Codex/Claude
   instances, per-instance model catalog, reasoned unavailable states and retry.
   Installation or sign-in inside Sphyrna is later; the user manages both.
 - **Read:** P2 keeps multiple configurations/accounts per driver; P3 wants
@@ -65,7 +65,7 @@ matched their pins. Paths for references are relative to their checkout.
 
 ## Sphyrna today
 
-- **Read:** [the plan](../plans/mock-first-app.md) records Codex setup and manual
+- **Read:** [the plan](../archive/mock-first-m1-run.md) records Codex setup and manual
   checking for one `default` instance; no Claude driver, provider registry or
   capability type. `apps/desktop/src/components/new-session/` contains launch
   and provider-picker fixtures, and `components/settings/` has provider samples;

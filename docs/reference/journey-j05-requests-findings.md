@@ -9,7 +9,7 @@ that document differ, the concrete implementation is recorded separately.
 
 ## Rows and scope
 
-**Read:** [inventory](t3code-inventory.md) O7 and [plan](../plans/mock-first-app.md): approvals and questions, native cancellation, single/multiple choice, free text and optional questions; pending, submitting, resolved, cancelled, expired and uncertain delivery. Preserve partial answers across navigation. Close, deny and Stop have distinct meanings. Question attachments belong to J07; no claim that all providers support them.
+**Read:** [inventory](t3code-inventory.md) O7 and [plan](../archive/mock-first-m1-run.md): approvals and questions, native cancellation, single/multiple choice, free text and optional questions; pending, submitting, resolved, cancelled, expired and uncertain delivery. Preserve partial answers across navigation. Close, deny and Stop have distinct meanings. Question attachments belong to J07; no claim that all providers support them.
 
 ## Breadth — behavior and presentation
 
@@ -54,7 +54,7 @@ observed final echo proves use in that one probe, not a general acknowledgement.
 
 ## Sphyrna today
 
-**Read:** `apps/desktop/src/components/session-requests/` contains approval, question, awaiting row and receipt composites and fixtures; `apps/desktop/src/screens/request-mapping.ts` maps approvals. [Plan coverage](../plans/mock-first-app.md#journey-board) identifies connected Codex approvals, with question answers and partial draft preservation missing. Fixtures alone do not establish behavior or visual acceptance.
+**Read:** `apps/desktop/src/components/session-requests/` contains approval, question, awaiting row and receipt composites and fixtures; `apps/desktop/src/screens/request-mapping.ts` maps approvals. [Plan coverage](../archive/mock-first-m1-run.md#journey-board) identifies connected Codex approvals, with question answers and partial draft preservation missing. Fixtures alone do not establish behavior or visual acceptance.
 
 ## Proposed read model and actions
 

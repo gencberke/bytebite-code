@@ -64,6 +64,79 @@ no-work-before-Send and fixed Session option behavior. Compare the matching
 `pnpm test:native --mock --case providers` captures separately; neither establishes
 installed-provider account isolation or complete J01 management.
 
+## Recovery A2 focused native flow
+
+The real history/message smoke is selected with
+`pnpm test:native --ui-parity --case paging-smoke`. It creates completed Turns
+through Send, reopens the latest-three window, loads and reads older work,
+returns to latest, sends a same-Session follow-up with an actual file effect,
+and verifies it after Quit/restart. `--built` reuses a matching acceptance binary.
+The existing main and interrupt cases protect adjacent behavior. Evidence and
+limits are on the [journey record](journeys.md#a2-first-assembled-native-history-and-message-flow).
+
+`--built --ui-parity --case history-fixtures` captures only affected existing
+Turn/composer/tool and history loading/retry fixture exports in both themes.
+These are independent references; the command does not claim matched pairs or
+owner approval. App captures wait for visible content hydration and tool
+disclosures before labelling those states ready.
+
+The installed embedded driver's wheel implementation ignores element origin and
+scrolls the window, not nested conversation containers. The smoke positions the
+real viewport; its normal scroll/edge handler starts the read. Do not send an
+additional wheel during the anchor measurement, because that is a second reader
+movement. It does not inject domain events or replace IPC/storage. Result JSON
+retains input diagnostics. This is
+automated real-app evidence, not physical-wheel/trackpad acceptance.
+
+The A4 version asserts that the same Item stays within 2 CSS px after prepend
+and all mounted message hydration. A separate UI-created persisted long message
+forces actual `read_history_text` calls: a transport gate delays delivery of
+their unmodified real responses, first while the reader stays still and then
+while the reader chooses a different Item. Eight pending/settled frame samples
+protect both positions. Short messages arrive complete inline and cannot prove
+the delayed body path. The original Jump/send/file/restart assertions remain;
+adjacent `--case chat-scroll` guards live follow, reader-held settlement and Stop.
+See [the A4 record](journeys.md#a4-older-message-reading-position) for source,
+red/green results, images and remaining PH/physical-input limits.
+
+## Recovery A3 chat viewport comparison
+
+`pnpm test:native --ui-parity --case chat-scroll` exercises real streaming,
+near-end following, reader-held settlement, Jump to latest, same-Session
+continuation, confirmed Stop, retained draft/navigation and actual file effect.
+It saves light/dark and full/reduced-motion states plus a narrow view. Its
+viewport positioning uses DOM scrolling, not domain injection or physical input
+acceptance. A motion-mode screenshot alone does not verify animation timing.
+
+The assembled assistant-ui candidate failed preservation at a 40 px distance
+and was removed. Original/restored runs pass. A separate exploratory native
+prepend-offset probe found 42.25 px drift on both implementations; its source
+and failures remain in the [A3 evidence](journeys.md#a3-assistant-ui-comparison-and-diff-candidate).
+That historical probe is preserved. A4 registers the stronger ordinary-message
+offset and delayed-hydration assertions in paging-smoke; its selected pass does
+not establish complete nested/eviction/resync anchor correctness.
+
+## A3 Pierre provider-card cases
+
+- `pnpm test:native --codex --case C2-file`: real provider add/update/delete,
+  multi-hunk numbers and literal prefixes; exact Copy diff against the OS clipboard;
+  matched light/dark/full/reduced and narrow captures.
+- `pnpm test:native --built --ui-parity --case diff-large`: real 10,003-row patch,
+  bounded mounted rows, first/final hunk, long Unicode/narrow wrap, reopen and
+  exact whole-content copy. Guards the 1.6.4 final-window batch-rounding failure.
+- `--built --ui-parity --case diff-unavailable`: malformed provider patch is
+  unavailable rather than falsely empty; Copy absent, actual work still completes.
+- `--built --ui-parity --case chat-scroll`: also guards the four removed normal
+  text rows while preserving follow/reader/Stop/draft behavior.
+- `--built --ui-parity --case diff-fixtures`: five affected file/error/work-control
+  fixture states, renderer hydration before capture, light/dark; not domain proof.
+
+Only reuse `--built` with a matching acceptance binary. Only the external provider
+is scripted; viewport positioning observes/scrolls real DOM, not physical wheel
+acceptance. Clipboard checks use actual app buttons and privately restore prior
+plain text. Evidence and narrower adoption/read-revision limits are on the
+[journey record](journeys.md#a3-pierre-provider-card-trial-and-composer-cleanup).
+
 ## Runner and artifacts
 
 - Start with a native launch-and-interact smoke test before expanding the suite. Validate the tool on this host instead of assuming that a browser test reaches the native app.
@@ -277,7 +350,7 @@ cleanup receipts and executable hashes are part of acceptance evidence.
 
 ## Evidence limits
 
-Current unresolved verification work lives in [backlog](backlog.md), including
+Current unresolved verification work is tracked in Linear ([GEN-36](https://linear.app/gencberke/issue/GEN-36), [GEN-28](https://linear.app/gencberke/issue/GEN-28); old codes in the [identifier map](backlog.md#old-identifiers)), including
 cold-build flakiness, ordinary-binary/GUI-launch coverage, late-output settling,
 and physical-input/visual parity. The [archived test record](archive/testing-evidence-2026-11-13.md)
 retains exact historical failures, corrections, hashes and hardening results.
@@ -399,7 +472,8 @@ The [archive index](archive/README.md) routes to each accepted package's exact
 commands, build hashes, passed/failed/unverified results and live-call ledger.
 These are observations of those revisions. Existing dirty UI fixes do not inherit
 their runtime or visual acceptance. The current [parity checkpoint](design/ui-implementation-checkpoint.md)
-records the UI boundary; [backlog](backlog.md) owns the open verification work.
+records the UI boundary; open verification work is tracked as Linear issues
+([tracking](workflows/tracking.md)).
 Raw artifacts are ignored and local. Another checkout may need the named run
 transferred or reproduced; an absent artifact is never a fresh passing result.
 
@@ -417,6 +491,50 @@ run Node syntax, focused lint/format and positive/negative temporary fixtures.
 Do not run provider/native suites merely because a historical report moved.
 A substantial reorganization also gets the fresh-context continuation check in
 [documentation maintenance](workflows/documentation.md).
+
+## Large messages and command output
+
+Run `pnpm test:native --ui-parity --case large-content` for complete multi-chunk
+user/reply/code/output rendering and real OS clipboard, head/middle/tail visible
+reachability, Unicode/GFM, narrow output and reply/output copy after restart.
+`--case large-output --ui-parity` exercises the existing retained 8 MiB output
+policy with an explicit original-byte-loss marker; its complete retained value
+and marker must display/copy exactly after restart. Only the external peer is
+scripted; source files in the disposable workspace provide known provider text.
+
+Use `--case output-fixtures --ui-parity` for the three pending output composites.
+The helper waits for the requested fixture content because native navigation
+can return while the previous page is still mounted. `--built` requires a matching
+recorded product binary. Adjacent paging-smoke/chat-scroll protect anchor/live
+behavior after completed-body ownership changes. Focused source checks are
+`node --test tests/app/history-text-residency.test.mjs tests/app/history-text-state.test.mjs`.
+
+Compare full expected source with actual clipboard, not a DOM selection/preview.
+Text/code/output hashes avoid logging megabytes; marker ranges intersect the
+actual viewport. Prior clipboard plain text is restored privately. The
+[journey record](journeys.md#a4-large-messages-and-command-output) owns exact source/build,
+failures, full results, images and limitations. Do not interpret these selected
+passes as arbitrary Markdown-size, multi-body budget/RSS or full PH acceptance.
+
+## Current workspace Changes
+
+Run `pnpm test:native --ui-parity --case workspace-changes` for the assembled
+D-43 query/panel. It prepares disposable real Git state and drives visible
+controls through Tauri/engine: staged/unstaged cancellation, deletion, new/ignored/
+binary/large files, exact OS clipboard, manual/reopen/settled-work refresh,
+Session switching/restart and distinct no-Git/unavailable/error/Retry/clean states.
+It compares index bytes, HEAD and refs around a product read. Only the external
+Codex provider is scripted; test fixture Git setup writes no user repository.
+`--case workspace-fixtures --ui-parity` captures the pending composites separately.
+Adjacent `--codex --case C2-file` protects the shared Pierre provider-card path.
+Use `--built` only when the recorded binary matches the current product source.
+
+Focused boundary checks are `node scripts/rust-command.mjs test -p sphyrna-checkpoint --test working_changes`, `--lib git_read::tests` on that crate,
+and `node --test tests/app/workspace-changes-source.test.mjs`. These cover
+repository/path scope, limits/process cleanup, non-UTF-8/filter/symlink behavior
+and stale delayed reads that native input cannot deterministically schedule.
+The [journey record](journeys.md#a3-current-uncommitted-workspace-changes) records actual
+runs, comparison and remaining limits; no broader paging/live/M1 pass is implied.
 
 ## Physical fixture acceptance still required
 
@@ -452,7 +570,7 @@ queue fidelity or later model/mode/steering support.
 
 `pnpm test:native --mock --case controls` supplies the shared-screen reference,
 including failed-Turn pause/Resume. Its zero-provider/no-store-effects assertions
-remain separate from real acceptance. The journey board records build identities,
+remain separate from real acceptance. The [journey record](journeys.md) keeps build identities,
 failed attempts and mock/real visual comparisons.
 
 ## Blocking question subset
@@ -481,3 +599,68 @@ submitted and settled boundaries, with schema/sequence/hash provenance. The
 [paged-history v6 fixtures](../tests/fixtures/paged-history/README.md) were exported
 from these actual runtime stores. Backup/import comparison proves the fixture
 origin; it does not establish the new schema's migration or bounded paging.
+
+## Cold history read failure and Retry
+
+Run `pnpm test:native --ui-parity --case history-read-retry`. An idle saved Session
+has four completed Turns; reselecting loads only the latest three. The runner
+delays the actual cold body request before forwarding it, holds a real external
+SQLite `BEGIN EXCLUSIVE` beyond the existing busy timeout, then forwards the
+unchanged request. It separately exercises an older-page failure. No fake IPC
+response, store content or domain event is injected.
+
+Require a readable local Retry, no global storage failure, preserved validated
+messages/anchor, no automatic retry loop, another honest failure while locked,
+and recovery after rollback plus Retry without relaunch. Verify complete UTF-8
+body/OS clipboard, narrow Retry visibility and subsequent Send. Always rollback/
+close the external connection before app cleanup; do not attempt writes while
+holding the lock, since write failures follow a separate policy. Prior clipboard
+plain text is restored privately, not every clipboard format.
+
+The [journey record](journeys.md#a4-cold-history-read-failure-and-retry) owns source/build,
+failed attempts, eight-frame offsets, pictures and limits. Preserve the existing
+cold-corruption global-refusal engine check. This selected read-only contention
+case does not establish live append/resync failure races or physical wheel/motion
+acceptance. `--built` requires the recorded matching product binary.
+
+## Paged history PH1–PH9
+
+Run `pnpm test:native --paged-history`, or add `--built` for an already recorded
+matching native build. The default route runs 15 distinct real-app cases serially;
+`--case PH1` through `PH9` select the relevant native subset. Individual cases are
+`history-traversal`, `paging-smoke`, `history-nested-resync`, `large-content`,
+`large-output`, `history-diff-revisions`, `history-file-pages`, `history-pressure`,
+`history-read-retry`, `history-selection`, `history-resync`, `chat-scroll`,
+`history-multi-restart`, `history-migration` and `history-corruption`.
+The deterministic aggregate also registers this package; an individual package
+pass does not imply a global aggregate pass.
+
+Only external provider peers are scripted. Native tests drive actual UI/IPC,
+engine, adapter and SQLite, delay actual requests/responses without changing
+their payload, cause genuine broadcast lag through an acceptance-only receiver
+pause and check the actual clipboard. Prior plain-text clipboard is privately
+restored. Temporary stores/workspaces and exact owned processes are cleaned.
+The canonical-v8 native inspector reconstructs saved data for assertions; it
+also retains the genuine legacy fixture format for migration checks. It is not
+a production renderer data source.
+
+Traversal records exact IDs, bounded response/retained counts, DOM nodes and
+cache release. Nested/pressure cases check mounted-node and inner/outer anchors
+across actual resync. File refresh checks an expanded file beyond the first
+descriptor page and captures before Copy's separate scrollIntoView interaction.
+Pressure covers two full outputs, an honest admission error preserving old data,
+disabled Copy, held Retry and exact recovered retained tail/loss notice. Matched
+pending fixtures are captured after core resource sampling has finished.
+
+PH9 also requires the existing engine real-store/decode/index/rollback checks;
+the native alias alone is insufficient. Native sampling every 500 ms attributes
+only exact host/WebContent PIDs; RSS is not heap or the serialized cache budget,
+and sampled CPU is not a percentile or input-latency benchmark. A read-only
+acceptance getter/trace supplies diagnostics, never behavior input. Arbitrarily
+large unfinished provider memory and a giant Markdown renderer are not promised.
+
+The [A4 completion record](journeys.md#a4-foundation-completion) pins source,
+build, PH matrix, failed attempts, measurements, fresh pictures and limits.
+Viewport positioning and synthetic edge events do not prove physical input.
+Fixture approval, static appearance, actual motion timing and owner acceptance
+remain separate from automated runtime checks.

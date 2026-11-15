@@ -1,10 +1,14 @@
 # Settings storage
 
 Status: draft; the E1 mechanism is implemented provisionally and is not yet
-connected to a user journey. The [mock-first plan](../plans/mock-first-app.md)
+connected to a user journey. The [mock-first plan](../archive/mock-first-m1-run.md)
 authorizes the storage foundation; individual settings and their meaning remain
 to be specified by the relevant journeys. This is not owner acceptance of the
 UI-facing contract.
+
+D-42 update, 2026-11-14: the [recovery plan](../plans/architecture-recovery.md)
+owns current sequencing. Links to the former mock-first assignment below retain
+historical scope/evidence only, not current execution or acceptance authority.
 
 ## Purpose and boundary
 

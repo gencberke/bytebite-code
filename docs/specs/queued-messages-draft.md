@@ -63,6 +63,6 @@ a cached display catalog cannot supply a current selection. The engine remains
 the final authority on version, workspace, provider identity and queue dispatch.
 
 Affected native FIFO, Stop/restart/failure and adjacent continuation checks pass
-on the assembled tree; the [journey board](../journeys.md#r5-j04-durable-queue-controls)
+on the assembled tree; the [journey record](../journeys.md#r5-j04-durable-queue-controls)
 owns identities, retained failures and partial visual comparison.
 This section is provisional and does not approve the pending queue composite.

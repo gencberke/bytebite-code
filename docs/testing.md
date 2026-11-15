@@ -15,7 +15,7 @@ automatically requires a full suite; do not weaken acceptance to reduce a run.
 
 | Change | Relevant evidence |
 | --- | --- |
-| Mock journey | Visible actions through the shared UI, deterministic transitions and cross-surface assertions, with reproducible captures; separate from real acceptance. |
+| Legacy mock case | Preserve applicable scenario obligations and evidence; migrate useful cases when their real flow exists. Mock results remain separate from real acceptance. |
 | Documentation | Navigation, whitespace and semantic consistency; check tooling if changed. No app run. |
 | Appearance | Affected fixture/app states, themes and parity comparison; native interaction when layout, focus or hit targets affect behavior. |
 | UI and engine user flow | The affected flow on the assembled native app and adjacent behavior sharing its path. |
@@ -32,7 +32,7 @@ requirement to rerun every historical case after each change.
 ## Evidence and completion
 
 Actual native-app acceptance is the primary proof of real product flows. The
-following boundary applies to **real mode**. Exercise the real
+following boundary applies to the real app. Exercise the real
 Tauri app and webview through visible controls, IPC, engine and provider-process
 boundary; assert visible outcomes. Keep internal components and boundaries real.
 Only the external provider may be scripted for deterministic ordering and failure
@@ -42,13 +42,13 @@ support, but not replace, visible assertions. Fixture inspection proves appearan
 not integration; headless real-process tests can protect ordering and failures that
 UI actions cannot reliably schedule. Static checks do not prove runtime behavior.
 
-Mock journeys follow the [journey workflow](workflows/journey.md). They use the
-same screens/composites and an explicit simulated source in a separate entry.
-Their native webview runs still use isolated acceptance stores; the mock page
-never invokes the engine or starts a provider. Record mock behavior, real behavior,
-visual comparison and owner acceptance as separate evidence classes. Fixture/mock
-pairs protect composites; an accepted mock/real pair compares the connected state
-without establishing protocol, persistence or process correctness by itself.
+The legacy mock entry and its cases remain isolated until their obligations are
+preserved and they can be retired. Freeze product simulation expansion; migrate
+useful cases when their real flow exists. Retain narrow test doubles and source
+ports where needed. Record historical mock behavior, real behavior, visual
+comparison and owner acceptance as separate evidence classes. Fixture inspection
+and historical mock comparisons do not establish protocol, persistence or process
+correctness; mock acceptance is not a gate for real integration.
 
 Use narrow tests for a named protocol risk, difficult invariant or reproduced
 regression, and ensure a regression test fails without its fix. Avoid source-text

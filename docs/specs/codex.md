@@ -152,7 +152,7 @@ Unsupported nonblocking activity becomes a notice and the Turn continues; an uns
 The provisional R5 adapter handles only the blocking non-secret question subset
 in the [question draft](question-requests-draft.md#provisional-codex-adapter-subset).
 The real source/UI and assembled scripted-native flows are verified on the
-[board](../journeys.md#r5-j05-blocking-question-subset). Work opts into the
+[journey record](../journeys.md#r5-j05-blocking-question-subset). Work opts into the
 experimental API; passive checks remain nonexperimental. The provider's broad
 `questions` advertisement stays false pending the installed-provider/mode gate;
 this conservative availability value does not reject an actual correlated

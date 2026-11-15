@@ -20,8 +20,9 @@ Implemented identifies a domain with an accepted implementation baseline, not a 
 | [Queued messages](queued-messages-draft.md) | draft | FIFO queue, pause, restart and dispatch failure behavior. |
 | [Question Requests](question-requests-draft.md) | draft | Question shapes, answer correlation, cancellation and uncertainty. |
 | [Git capture](git-capture.md) | draft, provisional standalone foundation | Repository detection, capture and diff; not connected to Turn settlement or Revert. |
+| [Current workspace Changes](workspace-changes.md) | draft; connected source and selected native flow verified | Read-only staged/unstaged/untracked Git query, Pierre panel and refresh/retry/copy. Pending fixture/owner acceptance; no Turn/checkpoint scope or Git write. |
 | [Projects and Sessions](projects-and-sessions.md) | implemented | Project and Session organization and PJ obligations. |
-| [Paged history](paged-history.md) | draft, unimplemented | Owner clarified simple upward conversation paging after rejecting the broad visual draft (D-38). Review the [replacement draft](../design/paging-states.md) and reconcile the technical [contract](paged-history-contract.md) before dispatching the [plan](../plans/paged-history-brief.md). |
+| [Paged history](paged-history.md) | draft; built and verified in the real app, owner acceptance pending ([GEN-11](https://linear.app/gencberke/issue/GEN-11)) | [Completion evidence](../journeys.md#a4-foundation-completion) records all 15 native PH1–PH9 cases, bounded real-store reads and measured cache/RSS/CPU limits. Fixture identity, physical-input/motion timing and owner acceptance remain open under the [recovery plan](../plans/architecture-recovery.md). |
 
 Original package-era [walking skeleton](../archive/specs/walking-skeleton.md), [first Codex Turn](../archive/specs/first-codex-turn.md), [durable history](../archive/specs/durable-history.md) and [Session foundation](../archive/specs/session-foundation.md) are historical records, not current specifications.
 

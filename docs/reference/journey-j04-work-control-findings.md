@@ -1,6 +1,6 @@
 # J04 — Control ongoing work research
 
-Status: provisional research; not an approved design. The [journey board](../journeys.md) owns current implementation state. **Read** = source inspection; **observed** = executed observation; **inferred** = conclusion or proposal. No reference app was run. On 2026-11-14 T3 HEAD matched `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, Orca HEAD matched `668089d638c0b72ddf43384696438f61b3b72193`.
+Status: provisional research; not an approved design. Current implementation state is tracked in Linear; the [journey record](../journeys.md) keeps evidence. **Read** = source inspection; **observed** = executed observation; **inferred** = conclusion or proposal. No reference app was run. On 2026-11-14 T3 HEAD matched `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, Orca HEAD matched `668089d638c0b72ddf43384696438f61b3b72193`.
 
 The cited T3 `feature-lifecycles.md` declares **target V2 behavior**, not a claim
 that every described path is implemented. Its design is read evidence for breadth;
@@ -9,7 +9,7 @@ that document differ, the concrete implementation is recorded separately.
 
 ## Rows and scope
 
-**Read:** [inventory](t3code-inventory.md) O5, O6, O8, O11 and [plan](../plans/mock-first-app.md): queue/delete, capability-gated steer, Stop/stopping, model/options and permission/plan modes, and drafts/navigation during work. Queue editing and reordering and cross-provider switching are outside M1. Normal completion advances queue; Stop, failure and restart retain accepted queue but pause it. Every queued message captures selected model/options; steer uses current work's capability.
+**Read:** [inventory](t3code-inventory.md) O5, O6, O8, O11 and [plan](../archive/mock-first-m1-run.md): queue/delete, capability-gated steer, Stop/stopping, model/options and permission/plan modes, and drafts/navigation during work. Queue editing and reordering and cross-provider switching are outside M1. Normal completion advances queue; Stop, failure and restart retain accepted queue but pause it. Every queued message captures selected model/options; steer uses current work's capability.
 
 ## Breadth — behavior and presentation
 
@@ -41,13 +41,13 @@ that document differ, the concrete implementation is recorded separately.
 
 **Inferred implementation checks:** exercise completion versus Stop, completion versus steer, delete versus dispatch, repeated command/receipt after lost acknowledgement, provider start rejection versus uncertainty, restart with a held queue, changing selection after enqueue, and navigation while active. Assert the visible timeline, composer and Session list agree and that no duplicate provider start occurs; the existing mock cannot establish real process behavior.
 
-**Read:** T3 lifecycle describes native steer and interrupt/restart fallback as different semantics; Stop holds queue and only a later terminal event closes work. [Plan](../plans/mock-first-app.md) specifies accepted queue survives failure/Stop/restart paused and forbids automatically restarting deliberately stopped work. **Inferred:** a race between Stop, queue dispatch and provider terminal event needs serialization and an observable receipt; do not send queued work until its permitted transition. A rejected or uncertain steer must remain distinguishable from a confirmed instruction; do not silently convert it into a new Turn. Preserve accepted queue on dispatch failure and explain how to resume.
+**Read:** T3 lifecycle describes native steer and interrupt/restart fallback as different semantics; Stop holds queue and only a later terminal event closes work. [Plan](../archive/mock-first-m1-run.md) specifies accepted queue survives failure/Stop/restart paused and forbids automatically restarting deliberately stopped work. **Inferred:** a race between Stop, queue dispatch and provider terminal event needs serialization and an observable receipt; do not send queued work until its permitted transition. A rejected or uncertain steer must remain distinguishable from a confirmed instruction; do not silently convert it into a new Turn. Preserve accepted queue on dispatch failure and explain how to resume.
 
 **Read:** T3 `docs/user/permission-modes.md` states modes have provider-specific enforcement and Claude can still ask in Full access. Inventory O8 requires only native-enforced modes and says equivalence is not established. **Read, Codex:** inventory P7 lists native steer in T3; Sphyrna support for exact version and concurrent races needs verification. **Read, Claude:** native steer and effective permission/plan mode transitions need investigation. **Inferred:** show only capabilities actually supported, retain native mode semantics and report rejected changes; the precise timing of a change during work remains an owner/spec choice.
 
 ## Sphyrna today
 
-**Read:** `apps/desktop/src/components/composer/queued-messages.tsx` and composer fixtures provide visual pieces; [plan coverage](../plans/mock-first-app.md#journey-board) lists Stop as connected and queue, paused state, captured settings and steer uncertainty as gaps. Fixture presence is not connected behavior.
+**Read:** `apps/desktop/src/components/composer/queued-messages.tsx` and composer fixtures provide visual pieces; [plan coverage](../archive/mock-first-m1-run.md#journey-board) lists Stop as connected and queue, paused state, captured settings and steer uncertainty as gaps. Fixture presence is not connected behavior.
 
 ## Proposed read model and actions
 

@@ -1,0 +1,76 @@
+# Current workspace Changes
+
+Status: draft; D-43 query/panel connected and selected native behavior verified,
+2026-11-14. Pending fixture/owner acceptance and exact evidence remain on the
+[journey record](../journeys.md#a3-current-uncommitted-workspace-changes).
+
+## Purpose and boundary
+
+Read the current uncommitted state of the selected Session's workspace from
+native Git. Include external edits, staged/unstaged tracked paths and ordinary
+nonignored untracked files. Do not attribute edits to a provider or Turn. No
+checkpoint, staging, initialization, commit, branch or ref operation is added.
+
+The engine resolves the workspace from Session identity. The renderer supplies
+only a Session ID; a query runs outside the engine state lock and verifies the
+Session/epoch/workspace binding before returning. Rust generates the wire types.
+The existing checkpoint library supplies the Git boundary; capture is never used.
+
+## Read semantics
+
+- Keep staged and unstaged comparisons separate, with stable layer+path identity
+  and visible compact labels. HEAD=A/index=B/worktree=A remains two changes.
+  A staged deletion and a recreated untracked file also remain separate entries.
+- Read the selected folder only, including a folder nested within a repository.
+  Renames are represented as deletion/addition in this initial view.
+- Git without an initial commit is supported. No Git, missing workspace, query
+  error and a clean repository are distinct states.
+- Binary/non-UTF-8 content, unresolved conflicts, unsupported file types and
+  preview limits are explicit; none means an empty successful line diff.
+  Symlink previews describe the link target string, never its target file.
+- Do not recurse into submodule worktree contents; changed Git links are marked
+  unavailable. Configured nonempty clean/process filters are unsupported in this
+  first strictly read-only boundary, before status/diff can execute them.
+- Disable optional index refresh/locks, fsmonitor, hooks, replacement refs,
+  external diff/textconv and lazy object fetching. Preserve index bytes, HEAD,
+  refs and workspace files. Do not execute configured conversion commands.
+- Bound enumeration/output/time: first 200 entries, 1 MiB per compared file/blob,
+  256 KiB per patch, 2 MiB total patch data and a 15-second query deadline
+  (at most five seconds per subprocess). A larger list is marked partial;
+  omitted or oversized bodies are never rendered/copied as complete patches.
+- This is a best-effort current read, not an atomic workspace snapshot. Detect
+  changed path/repository identity and file mutations observed during reading;
+  report failure rather than a false clean result.
+
+## Application and UI
+
+A selected-Session cache is independent of history and the legacy mock
+TurnCapture source. Open/reopen, Refresh and relevant terminal work trigger a
+read. Coalesce overlapping reads with one trailing refresh. Selection, removal,
+resync/epoch replacement and disposal fence stale responses.
+
+The real Changes panel has no Turn scope, checkpoint notice, Initialize Git or
+Revert action. Preserve file disclosure/counts and line wrapping, with real
+Pierre bodies and exact copy of complete raw patches. Duplicate layer entries
+must have independent identities and the file count counts unique paths.
+Omit the aggregate line count when some entries have unknown/limited counts.
+Loading, clean, no Git, unavailable, error/retry and partial/binary/large/conflict
+states use the existing composites/tokens; new states remain pending fixtures.
+
+External changes are refreshed on request or reopen, rather than continuously
+watched. Configured clean/process filters (including an unused global filter)
+make this first preview unavailable; normal Session work remains usable. Very
+large files/patches are listed without a line body or Copy action. These are
+explicit initial limits, not complete Git UI support.
+
+## Selected verification
+
+Disposable Git integration: staged/unstaged/mixed/net-cancellation, recreated
+staged deletion, untracked/ignored/force-tracked ignored, deletion, unborn,
+nested scope, binary/symlink/conflict/limits and clean-filter side-effect refusal.
+Compare index, HEAD/refs and workspace bytes before/after. Verify bounded process
+timeout/cleanup. Source tests cover stale selection/epoch, overlapping refresh,
+settlement during a read, failure/retry and close. Native acceptance opens the
+actual panel, refreshes external edits, observes settled provider work, navigates/
+restarts, checks copy and honest failure states; independent images compare the
+supported light/dark/narrow states with fixtures.

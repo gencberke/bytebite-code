@@ -4,7 +4,7 @@ Status: provisional research, not an approved design or implemented move. **Read
 
 ## Rows and scope
 
-**Read:** [inventory](t3code-inventory.md) O2, O24, R3 Project view and X13, and [M1 plan](../plans/mock-first-app.md): managed projectless launch, Projects and Sessions, title generation/fallback, organize/delete/remove, and adoption into a new or existing Project. Tags are cut; Activity view is outside this journey. Existing-Project adoption merges into the root after preview and explicit conflict choices, preserving Session identity and continuation.
+**Read:** [inventory](t3code-inventory.md) O2, O24, R3 Project view and X13, and [M1 plan](../archive/mock-first-m1-run.md): managed projectless launch, Projects and Sessions, title generation/fallback, organize/delete/remove, and adoption into a new or existing Project. Tags are cut; Activity view is outside this journey. Existing-Project adoption merges into the root after preview and explicit conflict choices, preserving Session identity and continuation.
 
 ## Breadth — behavior and presentation
 
@@ -34,7 +34,7 @@ Status: provisional research, not an approved design or implemented move. **Read
 
 **Inferred implementation checks:** race a generated result against rename, delete and a later generation; test unavailable title model and attachment-only input. For moving, force destination conflicts and changes after preview, unavailable cross-root continuation, active work, write failure and process loss between file and membership steps. Assert the original Session identity/history/provider survives, conflicts are never silently overwritten, recovery is truthful, and a subsequent actual continuation uses the same provider conversation. Scripted peers exercise state races; only the separately authorized provider gate can establish native cross-root continuation.
 
-**Read:** [plan](../plans/mock-first-app.md#projectless-session-adoption) requires checking provider continuation at the new root before mutating files; missing support cannot silently become a new conversation. Existing-project conflicts must not be silently overwritten. Partial file moves, store membership and stored checkpoint/file references require recovery design. **Inferred:** preview must identify conflicting paths and require a decision per conflict, and a failed move must reveal whether anything changed and what recovery remains; do not promise atomicity before proven.
+**Read:** [plan](../archive/mock-first-m1-run.md#projectless-session-adoption) requires checking provider continuation at the new root before mutating files; missing support cannot silently become a new conversation. Existing-project conflicts must not be silently overwritten. Partial file moves, store membership and stored checkpoint/file references require recovery design. **Inferred:** preview must identify conflicting paths and require a decision per conflict, and a failed move must reveal whether anything changed and what recovery remains; do not promise atomicity before proven.
 
 **Read:** [spec](../specs/projects-and-sessions.md) says ordinary organization is durable and leaves files/provider alone; that guarantee does not describe the new cross-root move. **Read, Codex:** [continuation findings](codex-continuation-findings.md) cover existing resume but do not establish cross-root continuation. **Read, Claude:** cross-root continuation is unverified. **Inferred:** disable destructive confirmation with an explanation until the selected provider's continuation is established.
 

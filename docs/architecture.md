@@ -4,228 +4,96 @@ Status: current implementation boundaries and target architecture. Exact behavio
 
 Step 3 and the first Codex Turn are accepted under their specs (D-17 to D-23). The first bounded durable-history subset is implemented and accepted under [durable-history.md](specs/durable-history.md) (D-24/D-25). Session foundation and native Codex continuation are implemented; Project management is implemented and accepted in Group 2; checkpoints remain a target. Acceptance state is recorded in their briefs. Workspace file changes persist independently of app history.
 
-## Desktop application modes
+## Desktop application and recovery
 
-R1 introduces shared `SessionController` and indexed `SessionDetailState` under
-`src/app`, a `SessionSource` under `src/app-source`, and real/mock composition
-roots. The current Session source transports the existing generated commands,
-snapshots and events; additional domain interfaces arrive with their journeys.
-Selection/configuration queues, send admission and per-Session drafts live in
-the controller. `SessionScreen` composes the same composites in both modes.
-`real-source` owns Tauri connection and platform calls; `mock` owns only an
-in-memory world. `index.html`, `fixtures.html` and `mock.html` are separate Vite
-entries. The browser mock needs no native host. The acceptance host uses only
-its disposable store when rendering the mock entry.
+D-42 establishes the real application with fixture design previews as the
+working direction. Recovery has two stages: stabilize and consolidate now, then
+narrow boundaries during the rest of M1, without waiting for R7. The
+[recovery plan](plans/architecture-recovery.md) owns the work and evidence;
+this direction does not claim a production feature refactor has occurred.
 
-The pilot covers existing messages, approvals, Stop and organization. The design
-below also describes the incremental boundary for the remaining M1 journeys;
-those capabilities are not claimed as implemented by this extraction.
+The assembled A2 source has `SessionController`, `SessionControlState` and
+`SessionHistoryState` under `src/app`, a `SessionSource` under `src/app-source`,
+and real/legacy-mock composition roots. `SessionScreen` composes shared composites including `AppShell`;
+`real-source` owns Tauri connection and platform calls. Reuse the real
+connection, shared composites and tokens. Real development and acceptance use
+the native UI, host, engine and SQLite, with only the external provider scripted
+when deterministic behavior is needed. Fixture previews establish presentation,
+not connected behavior.
 
-### Modes and boundaries
+`index.html`, `fixtures.html` and the legacy `mock.html` remain separate Vite
+entries. The mock uses `MockWorld` and does not invoke the engine or start a
+provider; its native acceptance host uses a disposable store. Freeze expansion of
+product simulation in `MockWorld`. Preserve source ports, narrow test doubles,
+existing evidence and scenario obligations; migrate useful cases when their real
+flow exists, and retire the mock only after those obligations are preserved. No
+per-capability simulation fallback enters the real app. Mock evidence never proves
+real persistence, connection races or process cleanup. Mock actions cannot mutate
+real history or workspaces. Its connected world applies related simulated changes
+together before publication; reset fences scheduled work from the previous run.
+A simulated restart is not evidence of real persistence.
 
-- **Separate modes, shared UI.** Mock mode owns a consistent simulated world; real
-  mode owns real state and exposes only its supported capabilities. No
-  per-capability mock fallback inside real mode. One set of screens and
-  composites; no mock-specific layout, copy or interaction.
-- **Isolation.** Mock actions never invoke real providers or mutate real app
-  history or workspaces. Mock code is not part of the real application entry.
-  Real failures and missing capabilities stay observable.
-- **Incremental contracts.** Durable contracts stay Rust-generated. Where a
-  generated contract exists, both sources speak it, so existing mappers are reused
-  unchanged. For a capability without a contract, the source interface defines a
-  *provisional* type that is the proposal for the Rust contract and is replaced
-  by the generated type during real integration. No permanent third type layer.
-- **A boundary, not a monolithic file.** Source selection is explicit, per domain,
-  and added as journeys need it. No speculative layers for capabilities not being
-  built.
-
-### Shared app and source boundary
-
-```text
-Shared product UI: screens, composites and interactions
-                         |
-      Shared application layer: controllers, view mapping, read caches
-                         |
-             Domain data and action interfaces
-                         |
-          +--------------+--------------+
-          |                             |
-       MockSource                   RealSource
-   World + scenarios            Real data/command mapping
-                                        |
-                            Generated contracts / Tauri
-                                        |
-                            Engine, providers and storage
-```
-
-The boundary expresses application needs such as sending a message, answering a
-Request or loading older history. Tauri command names, connection sequences and
-provider protocols stay inside the real implementation. An illustrative Session
-interface, not a final payload specification:
-
-```ts
-interface SessionSource {
-  control(sessionId: string): Readable<SessionControlData>
-  history(sessionId: string): Readable<HistoryWindowData>
-  items: ItemReader
-
-  select(sessionId: string | null): Promise<CommandAdmission>
-  send(input: SendMessageInput): Promise<CommandAdmission>
-  answer(input: RequestAnswerInput): Promise<CommandAdmission>
-  stop(input: TurnTarget): Promise<CommandAdmission>
-  loadOlder(sessionId: string): Promise<void>
-}
-```
-
-- Control data holds the current actionable state; history describes the loaded
-  window. Stop, composer availability and pending Requests never depend on which
-  historical Turns are visible.
-- `CommandAdmission` is acceptance or rejection, not completion. Progress, Request
-  resolution and terminal outcomes arrive as source updates. Transport uncertainty
-  stays distinguishable from a confirmed rejection.
-- Selection stays an explicit action (the engine marks the Session read); reading
-  a cached window must not perform that mutation.
-- Capability differences are expressed as data, available actions and their
-  reasons. A not-yet-integrated feature is absent in real mode and tracked on the
-  board.
-- Relative time, icons, grouping and other presentation rules stay in shared
-  mappers. Mock and real never acquire separate formatting rules.
-- Folder and file selection, file access, editor opening and window operations go
-  through a platform boundary with a simulated implementation in mock mode.
-
-### State ownership and application lifetime
-
-| State | Owner | Examples |
-| --- | --- | --- |
-| Authoritative domain state | Real engine, or `MockWorld` in mock mode | Projects, Sessions, Turns, Requests, queue, saved settings. |
-| UI read cache | Shared application layer | Session list projections, loaded history windows, Item content. Derived; never invents an outcome. |
-| Interaction state | Shared controllers or the component | Selected view, drafts, open menus, scroll position. A settings form draft is distinct from the saved setting. |
-| Scenario execution state | Mock runtime only | Scenario stage, awaited answer, scheduled events, simulation clock, deterministic identifiers. |
-
-Use small domain stores with the existing `useSyncExternalStore` pattern; no new
-state-management dependency. Keep Item-level subscriptions and separate structural
-changes from text fragments. Create the source at application startup outside
-React screens; navigation and remounts neither restart work nor recreate the
-world. Controllers own selection and send ordering and drafts independently of
-the mode.
-
-### Mock world and scenarios
-
-`MockWorld` holds one connected set of entities with stable identities. Shared
-transition functions handle commands and simulated external observations and
-apply related changes together before publishing: answering a Request changes its
-receipt, Session attention and the subsequent work at once. No surface keeps its
-own authoritative copy.
-
-| Scenario part | Responsibility |
-| --- | --- |
-| Starting world | Seed Projects, Sessions, history and relationships; fixture samples are the natural seed. |
-| Capability profile | Supported operations and provider availability. |
-| External behavior | How submitted work produces text, tools, Requests, delays, failures and terminal outcomes. |
-
-Scenarios are typed TypeScript modules and small state transitions: no scenario
-language, no workflow framework. Fixture-local demo controllers are not the
-application runtime. Ordinary user actions stay usable throughout a scenario; the
-owner never advances screenshots or types magic prompt text.
-
-Runtime scope, deliberately small:
-
-- In memory, with a controllable clock, deterministic identifiers and an ordered
-  event queue. Shared presentation timing reads the same clock (presentation timestamps and interrupted notices share the injected clock).
-- Reset creates a new run identity; scheduled work from an earlier run cannot
-  mutate the new world. Components own no provider-simulation timers.
-- A scenario and its stage are addressable from the URL, so any state can be
-  reopened and captured reproducibly. A reload reopens that address.
-- "Application restart" is a world transition that drops live work and expires
-  Requests as the product promises. It is not evidence about real persistence.
-- A development panel selects and resets the world, controls time and triggers
-  defined failures. It is separate from product navigation.
-- **Deferred:** persisting a development run across reloads (IndexedDB) and a
-  native host mode that skips the engine. Add them when a concrete need appears.
-
-### Hosting and isolation
-
-- **Browser:** a third Vite entry, `mock.html`, beside `index.html` and
-  `fixtures.html`, with its own composition root. The real entry never imports
-  mock code. This is the fast iteration and owner-viewing path.
-- **Native webview:** the existing acceptance build with an isolated
-  `SPHYRNA_DATA_DIR`, navigated to `/mock.html` the way the parity harness opens
-  `/fixtures.html`. The host still constructs its engine on the isolated store;
-  the mock page never calls it. This gives WebKit rendering and captures
-  without a host change.
-- **Invariant:** a mock run never opens the user's real store and never starts a
-  provider. The ordinary application path keeps its real source with no fallback
-  to simulation.
-
-Code placement:
-`apps/desktop/src/app-source/` for domain interfaces and provisional types,
-`apps/desktop/src/real-source/` for the engine connection and platform
-operations, `apps/desktop/src/mock/` for world, scenarios, clock and the
-development panel, with composition roots under `apps/desktop/src/app/`.
-
-### Checks
-
-- **Mock journeys:** a `mock` selection in the native harness replays each journey
-  through visible controls in the same webview and saves captures. A journey
-  assertion is written once and, where the observable flow is shared, reused for
-  the real run with its own setup and additional effect assertions.
-- **Narrow tests** for named risks: cross-surface consistency after a command,
-  stale scheduled events after reset, work continuing during navigation,
-  switching Sessions during a send. A small standard test runner for world and
-  controller logic is a permitted development dependency; record it when added.
-- **Real mode** keeps the existing policy unchanged: native acceptance with only
-  the external provider scripted. Mock evidence never substitutes for it and
-  proves nothing about connection races, process cleanup or storage effects.
-- **Mock/real comparison** of the same state replaces fixture/app pairing once a
-  journey's mock is accepted; fixture/mock pairing guards the composites.
+The engine owns authoritative domain state; the UI owns derived read caches and
+interaction state. Commands report admission separately from completion, and
+transport uncertainty remains distinct from rejection. Current control state is
+independent of the visible historical page; reading a cached window must not
+perform selection. Durable contracts remain Rust-generated. Platform operations
+stay behind their boundary. Preserve ordering, recovery and data guarantees in
+the affected specs while narrowing responsibilities around the one real
+connection. Create the source outside screens so navigation and remounts do not
+restart work; controllers retain selection, send ordering and drafts. Derived
+caches never invent outcomes. Capabilities absent from the engine remain absent
+from the real UI and are tracked as Linear issues. Libraries for generic UI are considered before custom construction,
+with actual compatibility, adaptation and deletion evidence.
 
 ## Current durable-history boundary
 
-`crates/sphyrna-engine/src/history_store.rs` owns pinned rusqlite 0.41.1 with
-bundled SQLite 3.54.1. Schema v4 adds canonical-root Projects to Session summaries, ordered Turn/Item rows,
-Requests, command receipts, owned-runtime records and a sequence. D-27 removes the stored event log and
-process-bound effect intents. Version 1 migrates from its saved projection in one
-transaction, preserving identities, order, completed bodies and receipts. The
-provider instance is `default`; new durable Codex conversations retain their
-confirmed reference. Earlier Sessions without a reference remain read-only.
+A2 integrates the previously isolated paging engine and shared consumer in the
+authoritative checkout. Source uses schema v8: normalized Turn/Item headers and
+text parts are canonical, and duplicate legacy Turn/Item payload tables are
+removed transactionally. Sessions, original Requests, command receipts, settings,
+Projects and owned-runtime records remain durable. The owning
+[paging specification](specs/paged-history.md) stays draft pending full acceptance;
+selected native first-flow evidence is on the [journey record](journeys.md#a2-first-assembled-native-history-and-message-flow).
 
-One engine lock serializes the single SQLite writer. A transition prepares only
-changed entities, commits their saved subset and the receipt, then applies and
-publishes them before dispatching provider effects. Streaming text/output appends
-publish only their fragment and do no SQL after their Item metadata exists.
-Bounded output adds a UTF-8 prefix-trim count; engine and renderer keep the 8 MiB
-tail and dropped-byte count without resending accumulated output.
-Failed writes leave the last committed entities intact, expose the storage error,
-reject new work/answers and release all active runtimes best-effort.
+Startup reads summaries, Projects/settings and indexed recovery candidates. It
+does not hydrate completed bodies or preload all receipts. Current control and
+pending Requests are read independently of history; Turn/Item/Request/file pages
+and revision-bound UTF-8 text use bounded reads with epoch/sequence fences. The
+real host exposes those operations rather than a full selected-Session read.
+Full reconstruction remains explicit test/diagnostic functionality, absent from
+the ordinary desktop dependency. Large individual output/diff consumers and the
+complete paging/native/visual matrix still have open integration obligations.
 
-Sessions, runtimes and response permits are keyed by Session; Item/Request native
-references are indexed within their Turn. The canonical workspace is reserved
-while a Turn is active (D-30). Different workspaces may work concurrently. Connect
-returns summaries, draft and storage state at a sequence. A separate detail read
-has its own sequence fence; the same connection carries all later entity updates.
-Accepted Turns snapshot verified provider configuration before runtime scheduling.
-The selected detail indexes Items and notifies only the changed timeline row on
-a fragment; changing selection/resync rebuilds the detail once. The host runs
-dispatch, connect and detail reads on blocking workers rather than
-the window thread. Launch selects the new-session draft; selecting history starts
-no provider work.
+One engine lock serializes the SQLite writer. Changed canonical entities, indexes,
+receipt and sequence are written in one transaction; event projections are
+validated before commit. Apply/publication and provider effects follow the
+existing ordered boundary. A projection/write failure cannot publish a partial
+accepted transition. Live fragments and unfinished content remain volatile; only
+authoritative Item completion persists completed bodies. D-37 keeps interrupted
+content readable until relaunch. Saved history/receipts are not automatically
+pruned. Source structure alone makes no native performance claim.
 
-The host supplies `app_local_data_dir()/history.sqlite3`; normal builds have no
-test data-path override or default development workspace. The engine retains the
-existing inode-based open-file-description ownership lock, DELETE rollback
-journaling, FULL synchronous writes and 250 ms busy timeout. Symlink/hardlink
-ownership and release remain covered by native H4. This establishes application
-process crash consistency, not an additional hardware power-loss guarantee.
+The UI has one application-lifetime connection plus bounded control/page/text
+stores. Navigation/resync fences stale reads; offscreen cache retention does not
+determine whether work or a Request is actionable. The current controller still
+mirrors other domains; broader feature ownership extraction is later recovery
+work, not completed by this assembly.
 
-Unfinished message/reasoning text, command output and change bodies are cleared
-before SQL serialization. Explicit Item completion supplies authoritative content.
-Startup recovery interrupts every active Turn and expires its pending Requests,
-without replay or provider setup. Explicit Quit awaits every owned runtime before
-saving truthful interrupted state. Completed history and receipts remain readable
-with unavailable providers/workspaces. `Engine::new` is an explicit SQLite-memory
-constructor for focused tests; the native host always opens its file store.
+The host still supplies the application-local store; test overrides exist only
+in acceptance builds. rusqlite 0.41.1, bundled SQLite, single-owner inode lock,
+DELETE journaling, FULL synchronous writes and the 250 ms busy timeout remain.
+Migration failure/newer or corrupt stores preserve existing data and expose an
+error. These are process-crash guarantees, not a new hardware power-loss claim.
+A2 exercised disposable stores; the owner's store/workspaces were not used.
 
-[Session lifecycle](specs/session-lifecycle.md), [durable history](specs/durable-history.md) and [continuation](specs/session-continuation.md) own current behavior. An explicit follow-up starts a fresh runtime and resumes the stored conversation; prior Items and Requests are not replayed and no replacement conversation is created. Startup currently loads all Sessions, Turns, Items, Requests and receipts; detail reads clone the selected Session.
+Explicit Quit awaits owned runtimes. Startup recovery interrupts active work and
+expires dead-process Requests without replay. Completed history remains readable
+without provider availability. Sessions retain provider-native conversation
+references for explicit follow-up; prior Items/Requests are not replayed and no
+replacement conversation is invented. [Session lifecycle](specs/session-lifecycle.md),
+[durable history](specs/durable-history.md) and [continuation](specs/session-continuation.md)
+retain their surviving guarantees; the paging extension changes the read boundary.
 
 Runtime registry callbacks commit the exact launchd label before registration,
 then the validated coalition and boot-session UUID before the private launcher
@@ -284,7 +152,7 @@ Read at the pinned commit ([README.md](reference/README.md)), mainly `packages/c
 5. **Adapters normalize.** Each adapter turns its provider's protocol into one shared event vocabulary of entity updates. A terminal event from the adapter, not a status field, decides that a turn has ended. An interrupt is a request, acknowledged later by that terminal event.
 6. **Capabilities, not names.** The engine asks what a provider instance can do and never checks which driver it is.
 7. **A turn records its model selection.** Within a session, model and option changes follow the provider's capabilities; changing provider within the session is deferred for possible future consideration.
-8. **A turn settles after required follow-up work.** When checkpoints are available, capturing one is part of settlement; sessions without Git cannot require a checkpoint (D-8). Diffs are derived from checkpoints, not from what a provider reports.
+8. **A turn settles after required follow-up work.** Checkpoint settlement remains a later policy; D-43's current uncommitted Changes reads Git independently of Turn completion and provider receipts. Historical checkpoint comparisons use captured trees when that capability is connected. Sessions without Git remain usable (D-8).
 9. **Restart is a designed path.** After a process loss, effects bound to the dead process (start, steer, interrupt, respond) are not replayed; in-flight turns are closed out and requests that can no longer be answered live are marked so.
 
 ## Shape
@@ -311,7 +179,8 @@ Start with the fewest that keep the boundaries enforceable. Split further only w
 | ------------------- | ---------------------------------------------------------------------------------------------- | ------------------------ |
 | `sphyrna-contracts` | Ids, entities, commands, events, snapshots. Serializable. Source for generated TypeScript types. | nothing of ours          |
 | `sphyrna-provider`  | The adapter trait, capabilities, the adapter event vocabulary, the fake provider, conformance tests every adapter must pass. | contracts |
-| `sphyrna-engine`    | Session state, entity transactions, provider effects, recovery and SQLite storage; checkpointing is later work. | contracts, provider |
+| `sphyrna-engine`    | Session state, entity transactions, provider effects, recovery, SQLite and Session-authorized workspace reads; checkpoint settlement is later work. | contracts, provider, checkpoint |
+| `sphyrna-checkpoint` | Standalone Git capture foundation and a separate bounded read-only current-workspace query. | contracts |
 | adapter crates      | One per driver, added with each real provider.                                                 | contracts, provider      |
 | `apps/desktop/src-tauri` | The binary: wires adapters into the engine and exposes it to the web view.                | everything above         |
 
@@ -326,8 +195,9 @@ the model or chat organization does not change the architecture below.
 - **Contracts belong to the engine.** Ids, entities, commands and events are Rust types in the contracts crate. Their TypeScript types are generated (D-3) and never edited in the UI.
 - **View types belong to the UI.** Each feature's `<feature>-view.ts` describes what a composite shows, for example a formatted time or a delivery state. View types are not engine state and do not have to match contracts one to one.
 - **One mapping per feature.** When a screen is wired to the engine, one module per feature maps contracts to view types. Composites never import contract types or engine stores; screens hold the wiring ([STYLEGUIDE.md](design/STYLEGUIDE.md), "Layers").
-- **States must agree.** A state a view type shows, such as a Request being expired or a message failing to send, must come from a glossary term or a spec. Until the spec exists, the state is a placeholder, listed in [backlog](backlog.md) (for example, the runtime mode set before the D-7 spec). When a spec fixes the states, the views follow in the same change or get a backlog entry.
+- **States must agree.** A state a view type shows, such as a Request being expired or a message failing to send, must come from a glossary term or a spec. Until the spec exists, the state is a placeholder, tracked as an issue (for example, the runtime mode set before the D-7 spec: [GEN-19](https://linear.app/gencberke/issue/GEN-19)). When a spec fixes the states, the views follow in the same change or get an issue.
 - **Samples are not contracts.** Fixture samples show what the UI can display. They are not evidence of engine behavior.
+- **Current workspace reads are independent.** `read_workspace_changes` resolves the folder from Session identity, performs bounded Git I/O outside the engine lock and verifies the binding again. The real feature cache fences stale selections/epochs and refreshes on open, manual request and terminal Turn updates; it does not reuse mock TurnCapture or history paging. See [workspace Changes](specs/workspace-changes.md).
 - **What the UI needs** from the engine, surface by surface, is listed in [engine-needs.md](design/engine-needs.md). Check a spec or contract against it.
 
 ## Simplifications against T3 Code
@@ -349,7 +219,7 @@ T3 Code has three separate mechanisms. Switching providers inside a session is d
 
 ## Open questions
 
-Checkpoint detection and initial baselines for folders that become Git repositories, worktree management, and the Claude provider protocol remain open. See [backlog](backlog.md) for the current work and decision boundaries.
+Checkpoint detection and initial baselines for folders that become Git repositories, worktree management, and the Claude provider protocol remain open. See Linear for the current work and decision boundaries ([GEN-14](https://linear.app/gencberke/issue/GEN-14) for Claude; [tracking](workflows/tracking.md)).
 
 ## Paged history (planned)
 

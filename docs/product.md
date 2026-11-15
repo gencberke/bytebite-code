@@ -13,7 +13,7 @@ It is a new implementation informed by both, not a fork of either. The engine is
 
 1. **Session first.** The durable conversation and its work history is the center of the product. Session history must survive app restarts in the first release, and sessions can resume when supported by the provider. Everything else (diffs, terminals, git) is seen through a session.
 2. **Provider choice.** In the currently planned releases, a session stays with its provider. Within the session, the user can change the model and options such as reasoning effort when the provider supports them. Title generation is a separate application operation and may use the one globally selected provider/model without changing the session's provider or conversation (D-39).
-3. **The engine owns the truth.** In the real product, domain state belongs to the engine; the UI holds derived read caches and interaction state. The separate mock mode is a development environment with a simulated world, using the same UI and never opening real stores or providers (D-40).
+3. **The engine owns the truth.** In the real product, domain state belongs to the engine; the UI holds derived read caches and interaction state. Development uses the real app and fixture previews (D-42). The legacy separate mock entry remains an isolated simulated environment until its obligations are preserved and it can be retired.
 4. **Small on purpose.** Built for a small group’s daily work. A feature without a place in that work is not built.
 5. **First-class providers.** Codex and Claude Code are both required in the first release. Every supported provider is a first-class integration; differences in capabilities are reflected honestly rather than favoring a provider.
 
@@ -34,7 +34,10 @@ Switching providers within a session and handing over its context is deferred fo
 
 Everything else T3 Code does follows its row in [t3code-inventory.md](reference/t3code-inventory.md): Keep is built, Later is not built until it is revisited after the first release, and Later is not the same as cut. D-41 explicitly defers exact Revert and the
 Session-to-Project move portion of O24 beyond M1; managed projectless launch,
-ordinary organization, checkpoints and Turn diffs remain in M1.
+ordinary organization remains in M1. D-43 selects current uncommitted workspace
+Changes for the initial diff view; per-Turn diff/checkpoint-comparison UI is not
+required. Detailed Git/branch management follows later; the standalone checkpoint
+foundation and historical previews are retained.
 
 ## Owner
 

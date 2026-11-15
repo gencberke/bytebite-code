@@ -1,85 +1,109 @@
 # Open work
 
-Current unresolved findings and retained delivery debt. [Status](status.md) owns
-assignments; [roadmap](roadmap.md) and [inventory](reference/t3code-inventory.md)
-own scope/order. Listing a task here does not authorize implementation.
+Open work lives in Linear, not in this file:
+[sphyrna project](https://linear.app/gencberke/project/sphyrna-e25be85fa014).
+[Tracking](workflows/tracking.md) explains states and how to work an issue;
+[status](status.md) says where things stand. An issue is a record, not permission
+to start.
 
-Source audit: 2026-11-13, including the dirty working tree at HEAD `eb28811`. UI rows were updated after that day's first parity pass.
-**Needs verification** means a relevant source change exists, not that a native
-flow passed. Only observed evidence closes a behavior requirement; visual review
-and owner acceptance are additional, separate gates. Historical findings remain
-in the [archive](archive/README.md), with their dispositions indexed there.
+The list that used to be here is preserved as a
+[snapshot](archive/backlog-2026-11-15.md). Its entries were moved on 2026-11-15.
 
-## Current defects, decisions and verification
+## Old identifiers
 
-| ID | Owner / state | User outcome and next proof |
+Older documents and evidence records refer to work by codes. New work uses the
+issue number and a plain description. Use this table to translate a code you
+meet; do not use the codes for new work.
+
+### Recovery steps, rounds and packages
+
+| Code | What it meant | Now |
 | --- | --- | --- |
-| UI-1 / TEST-6 | UI — needs verification | Reconnecting while a conversation streams must recover without stale content or a broken timeline. Source keeps the old detail and the buffered events until the reread lands (`engine-connection.ts`). There is still no deterministic regression: forcing `resyncRequired` needs an acceptance-only host hook ([engine needs](design/engine-needs.md)). The detail-store notification check is not this race. |
-| UI-2 | UI — partly verified | Sending a follow-up must preserve the reading position and not undo a Session switch made while sending. The 2026-11-13 parity main case asserts that the open timeline is not rebuilt by a follow-up. A switch during the send is not yet exercised. |
-| UI-3 | UI — verified, visual pending | While the agent works, the owner can draft the next message without submitting it. The parity main case (2026-11-13) asserts an editable composer with Stop shown, and `composer-working-draft` was captured. Visual acceptance waits for the owner. |
-| UI-4 | UI — partly verified | A saved approval receipt must show the command/file that was approved. The parity approval case asserts the subject and "Allow once" in the live receipt. Not checked after relaunch from history. |
-| UI-5 | UI — partly verified | Switching Sessions keeps their unsent drafts separate. The parity main case asserts this across a switch. R1 adds a shared-controller late-first-send/navigation check; it passes and preserves the newer selection and draft. Native draft-switch behavior passes; forced native transport timing remains unexercised. No restart-persistent drafts are promised. |
-| UI-6 | UI — decided, verified | The owner removed the Project count ([D-37](decisions.md#d-37-project-groups-recents-approval-options-and-launch-connection)). Groups show no count, as captured in the 2026-11-13 parity run; visual acceptance waits for the owner. |
-| PAR-1 | Host — open | Check native window chrome against the design. The shell reserves traffic-light/header space but no overlay titlebar is configured; recorded as a host need in [engine needs](design/engine-needs.md#window). |
-| PAR-2 — [board: J02](journeys.md) | Engine / UI — M1, needs spec | New projectless Sessions use app-managed per-Session workspaces without a folder picker; existing workspaces remain. Session-to-Project move is separately deferred under PAR-2-MOVE (D-41). Managed-workspace implementation is not claimed. |
-| PAR-2-MOVE — [board: J02](journeys.md) | Engine / UI — owner-deferred beyond M1 | Move a Session into a new/existing Project, with root merge preview, explicit conflict choices, preserved identity/history and verified provider continuation after relocation. Retain the mock and research; do not start real integration until reassigned. Existing same-root promotion remains delivered behavior, without a new M1 promotion gate. See D-41 and [retained adoption scope](plans/mock-first-app.md#projectless-session-adoption). |
-| PAR-3 | UI — partly verified | Display readable model labels in Session rows and Turn bars. Catalog labels show in the 2026-11-13 parity captures; a missing catalog still falls back to raw IDs. Relaunch without a provider is not verified. |
-| PAR-4 | UI — source change, fixtures pending | Supported notices/actions use composites. Row and Project menus, the remove dialog, state notices, turn outcomes, approval option Details and open Connection details are composites with fixtures, but those fixtures are pending owner approval. The Project menu and the no-folder launch still have no fixture. |
-| SETUP-AUTO — [board: J01](journeys.md) | Engine / UI — owner-agreed, needs spec | Automatic checks at startup and relevant settings changes, with explanation/retry on failure; no separate manual check for a ready provider (D-39). Update setup/launch behavior and preserve passive-check boundaries. Periodic checks or other T3 policies are not implied. |
-| UI-PARITY — [board: all journeys](journeys.md) | UI — awaiting owner | The first pass ran on 2026-11-13; its [checkpoint](design/ui-implementation-checkpoint.md) and captures remain evidence for that build. Missing/disputed surfaces will be approved with connected mock journeys (D-39); the whole older walk-through is not a prerequisite. Preserve existing approved references and review pending fixtures. |
-| ENG-2 — [board: J06](journeys.md) | Engine — technical draft; simplified visual pending | Long history should not force full startup/detail/receipt loading. Current code still loads it all. The owner rejected the broad preview; D-38 clarifies ordinary upward loading with a small top-edge indicator. Review the [replacement](design/paging-states.md) and reconcile technical drafts before [implementation](plans/paged-history-brief.md), then prove native behavior and measured reads/memory. The copy/body-navigation/render-index expansion is withdrawn; retention is unchanged. |
-| ENG-PLATFORM | Engine — known limitation | Codex runtime ownership is macOS-only and relies on private process interfaces. The long adapter loop remains a maintenance concern from old review #10; do not report that entire finding closed or invent a cross-platform package. |
-| TEST-COLD | Engine — unresolved observation | The durable-uncertainty engine test failed once after a clean build; later passes did not establish the cause. Error diagnostics were added. Reproduce/diagnose if it recurs; do not automatically dismiss a new failure as the old one. |
-| TEST-PRODUCTION | Engine / packaging — unverified | The ordinary binary's default store, GUI-launch executable discovery, Cmd-Q/window-close paths lack recorded runtime coverage. Compilation and acceptance-only builds do not prove these. Actual folder-picker coverage exists and is not this gap. |
-| TEST-LATE | Engine / tests — verification debt | A2's ignored-late-output check lacks a settle window in the retained evidence assessment. Confirm the assertion can observe an undesired late change before crediting it. |
-| INVESTIGATIONS | Engine / owner — queued | [Claude protocol and installable app investigations](plans/m1-investigations.md) need a separate request. Prior engine reuse research is useful input, not delivery of these investigations. |
+| A0, A1 | Preserve the old worktrees and map their source | Done; [archive record](archive/README.md) |
+| A2 | First history and message flow assembled in the real app | Done; [evidence](journeys.md#a2-first-assembled-native-history-and-message-flow) |
+| A3 | Library trials: scroll library (rejected), Pierre diff cards, current Changes panel | Owner acceptance: [GEN-12](https://linear.app/gencberke/issue/GEN-12) |
+| A4 | History foundation: reading position, large output, Retry, diff updates | Owner acceptance: [GEN-11](https://linear.app/gencberke/issue/GEN-11); code review: [GEN-13](https://linear.app/gencberke/issue/GEN-13) |
+| A5 | One checkout; retire old worktrees | [GEN-8](https://linear.app/gencberke/issue/GEN-8) |
+| Stage A / Stage B | Foundation cleanup / the remaining M1 features | Milestones "Foundation cleanup" and "M1 — Daily use" |
+| R0–R5 | Rounds of the earlier mock-first run | Historical; [archive](archive/mock-first-m1-run.md) |
+| R6, R7 | Verified M1 candidate; owner acceptance and installable delivery | [GEN-29](https://linear.app/gencberke/issue/GEN-29), [GEN-28](https://linear.app/gencberke/issue/GEN-28) |
+| E1–E6 | Engine foundation slices of the mock-first run | Historical; [evidence](journeys.md#r4-engine-foundations) |
+| Packages 1a–8 | Original M1 package order | [Roadmap](roadmap.md#original-package-scopes); open parts are M1 issues |
+| PH1–PH9, H1–H5 | Names of paged-history and history-store test cases | [Paged history spec](specs/paged-history.md), [native testing](testing-native.md) |
 
-Sources for these IDs: [2026-11-13 review](archive/independent-review-2026-11-13.md),
-[2026-11-12 review](archive/independent-review-2026-11-12.md), current source and
-[recorded test limits](archive/testing-evidence-2026-11-13.md). Existing test records
-are not fresh validation of uncommitted changes.
+### Journeys
 
-## Retained UI delivery debt
+The ten journeys remain the product's connected user flows; their definitions
+and research stay in the [journey record](journeys.md#journey-stages).
 
-These items transfer the entire previous UI backlog. Many belong to later
-milestones or await specs; their presence is not approval to build them now.
-The [surface designs](design/surfaces.md) own intended appearance and
-[engine needs](design/engine-needs.md) owns data/capability requirements.
-
-| ID | Work retained | Dependency or remaining evidence |
+| Code | Journey | Open work |
 | --- | --- | --- |
-| U-01 | Syntax highlighting in code blocks/tool output | Decide the weighted dependency when real code use needs it; no new highlighter is authorized. |
-| U-02 | File links open the chosen editor | CL11/X21 shell integration; current references/rendering alone do not open the editor. |
-| U-03 | Physical hover and keyboard focus | Full [F1–F6](testing-native.md#physical-fixture-acceptance-still-required); preserve palette focus-return and bounded row observations without closing all surfaces. |
-| U-04 | Broader native WebKit rendering | Existing skeleton/Codex captures cover a subset of U1. Inspect remaining U2 surfaces and keep owner approval separate. |
-| U-05 | Broader U1 formatting | Untouched composites retain baseline formatting. No bulk formatting is part of a product slice. The last hardening's format failure is historical evidence, not a claim about every later edit. |
-| U-06 | App motion setting | The gallery sets the existing motion override; actual appearance setting remains unwired. |
-| U-07 | Composer file mentions | X17 later; no agreed file-mention design. |
-| U-08 | Composer drop overlay, pasted-text pill and intake notices | Retained attachment-intake work; follow its owning capability/spec. |
-| U-09 | Queue editing/reordering/pause, first-queued-message steer, sent-message recall | Queue/steer conversation-control spec first. Existing fixtures do not imply connected support. |
-| U-10 | Narrow composer toolbar behavior | Tune approved label/icon/overflow behavior at real Session widths; model pill remains visible. |
-| U-11 | Shared runtime mode set | D-7 spec needed. Four fixture modes are placeholders; current connected Codex policy is D-23. |
-| U-12 | Session search and find within Session | O19 engine search/ranking/snippets and agreed within-Session design. Palette fixture results are not search implementation. |
-| U-13 | Status resources and Keep awake | X16 resource usage moves from M3 to M2; Keep awake is R7/M2 (D-39). The visual concept exists; measurement, lifecycle and native shell behavior still need specs and evidence. M1 keeps settings access and working count. |
-| U-14 | Sidebar width persistence and native window drag | Width resets on reload; real window dragging remains unverified. Related chrome work: PAR-1. |
-| U-15 | Diff line comments | C2 line-comment spec/milestone, separate from M1 turn diffs. |
-| U-16 | Exact Revert — owner-deferred beyond M1 | D-41 closes the C3 gate by deferral. Retain the mock and cost/recovery research for later reassignment: backup-first restore before the selected Turn, coherent workspace/provider/app history and partial-failure recovery. Current dialog copy remains incomplete. C1 checkpoints and C2 diffs stay in M1; an agent undo prompt is not exact Revert. |
-| U-17 | Very large diff presentation | Existing file-level loading does not virtualize a long diff; validate at the owning checkpoint/diff slice. |
-| U-18 | Right panel width persistence | Current shell fixture width resets on reload. |
-| U-19 | Request to leave plan mode | Provider Request options and D-7/O8 spec; PlanCard alone does not settle approval behavior. |
-| U-20 | Provider instance settings | P2/settings storage and setup spec; fixture listing/checking does not create instances. |
-| U-21 | Automatic archiving settings | O20 triggers remain unspecified. |
-| U-22 | Native notification permission | macOS integration remains unwired; follow the notification scope. |
-| U-23 | Remaining shortcuts | Connected ⌘B/⌘N/⌘↑/⌘↓ exist; ⌘K, ⌘comma, ⌘1/⌘2 and Esc await owning domains. Changes-panel shortcut is fixture-only. |
-| U-24 | Sphyrna commands in the slash menu | R8/M2, designed with Skills (D-39). Menu agreed; actual command set is not. Sample Plan/Model/Fork entries are not command-set approval. |
-| U-25 | Native transparency/material | Switches/fixture surfaces exist; macOS material and contrast verification remain open. |
-| U-26 | Color-theme setting and accent choice | Neutral/Warm/Cool gallery tokens exist; application setting is unwired and accent choice is later. |
-| REF-CAPTURES | UI — queued | [Orca capture plan](plans/orca-screenshot-brief.md) has partial reference captures, not a completed task. Check existing coverage before any new capture work; screenshots do not authorize capabilities. |
+| J01 | Launch and providers | [GEN-14](https://linear.app/gencberke/issue/GEN-14), [GEN-15](https://linear.app/gencberke/issue/GEN-15), [GEN-16](https://linear.app/gencberke/issue/GEN-16), [GEN-17](https://linear.app/gencberke/issue/GEN-17) |
+| J02 | Projects and Sessions | [GEN-18](https://linear.app/gencberke/issue/GEN-18); moving a Session into a Project is deferred: [GEN-43](https://linear.app/gencberke/issue/GEN-43) |
+| J03 | Conversation and work | [GEN-22](https://linear.app/gencberke/issue/GEN-22) |
+| J04 | Control ongoing work | [GEN-19](https://linear.app/gencberke/issue/GEN-19) |
+| J05 | Approvals and questions | [GEN-20](https://linear.app/gencberke/issue/GEN-20), [GEN-21](https://linear.app/gencberke/issue/GEN-21) |
+| J06 | History and recovery | [GEN-11](https://linear.app/gencberke/issue/GEN-11) |
+| J07 | Attachments and editor links | [GEN-23](https://linear.app/gencberke/issue/GEN-23), [GEN-24](https://linear.app/gencberke/issue/GEN-24) |
+| J08 | Git and changes | [GEN-12](https://linear.app/gencberke/issue/GEN-12) |
+| J09 | Exact Revert | Deferred: [GEN-42](https://linear.app/gencberke/issue/GEN-42) |
+| J10 | Settings and shell | [GEN-25](https://linear.app/gencberke/issue/GEN-25), [GEN-26](https://linear.app/gencberke/issue/GEN-26), [GEN-27](https://linear.app/gencberke/issue/GEN-27) |
 
-## Closing an entry
+### Former backlog entries
 
-Update the owning behavior/design document if needed, record the exact observed
-result and revision, and move the closed finding's disposition into its delivery
-record/archive index. Keep an open residual with its ID and owner. Removing a row
-without evidence or transfer is not closure. A docs-only audit may correct stale
-status wording but cannot manufacture runtime or visual acceptance.
+| Old ID | Issue |
+| --- | --- |
+| UI-1, TEST-6, ENG-2 | [GEN-11](https://linear.app/gencberke/issue/GEN-11) |
+| UI-2, UI-4, UI-5, PAR-3 | [GEN-33](https://linear.app/gencberke/issue/GEN-33) |
+| UI-3, UI-6, PAR-4, UI-PARITY | [GEN-30](https://linear.app/gencberke/issue/GEN-30) |
+| PAR-1 | [GEN-32](https://linear.app/gencberke/issue/GEN-32) |
+| PAR-2 | [GEN-18](https://linear.app/gencberke/issue/GEN-18) |
+| PAR-2-MOVE | [GEN-43](https://linear.app/gencberke/issue/GEN-43) |
+| SETUP-AUTO | [GEN-17](https://linear.app/gencberke/issue/GEN-17) |
+| ENG-PLATFORM | [GEN-37](https://linear.app/gencberke/issue/GEN-37) |
+| TEST-COLD, TEST-LATE | [GEN-36](https://linear.app/gencberke/issue/GEN-36) |
+| TEST-PRODUCTION | [GEN-28](https://linear.app/gencberke/issue/GEN-28) |
+| INVESTIGATIONS | [GEN-14](https://linear.app/gencberke/issue/GEN-14) (Claude), [GEN-28](https://linear.app/gencberke/issue/GEN-28) (packaging) |
+| U-01 | [GEN-38](https://linear.app/gencberke/issue/GEN-38) |
+| U-02 | [GEN-24](https://linear.app/gencberke/issue/GEN-24) |
+| U-03, U-04 | [GEN-31](https://linear.app/gencberke/issue/GEN-31) |
+| U-05, REF-CAPTURES | [GEN-51](https://linear.app/gencberke/issue/GEN-51) |
+| U-06, U-25, U-26 | [GEN-47](https://linear.app/gencberke/issue/GEN-47) |
+| U-07 | [GEN-48](https://linear.app/gencberke/issue/GEN-48) |
+| U-08 | [GEN-23](https://linear.app/gencberke/issue/GEN-23) |
+| U-09, U-11 | [GEN-19](https://linear.app/gencberke/issue/GEN-19) |
+| U-10, U-18 | [GEN-39](https://linear.app/gencberke/issue/GEN-39) |
+| U-12 | [GEN-49](https://linear.app/gencberke/issue/GEN-49) |
+| U-13 | [GEN-44](https://linear.app/gencberke/issue/GEN-44) |
+| U-14 | [GEN-32](https://linear.app/gencberke/issue/GEN-32) (window drag), [GEN-39](https://linear.app/gencberke/issue/GEN-39) (width) |
+| U-15 | [GEN-50](https://linear.app/gencberke/issue/GEN-50) |
+| U-16 | [GEN-42](https://linear.app/gencberke/issue/GEN-42) |
+| U-17, U-27 | [GEN-35](https://linear.app/gencberke/issue/GEN-35) |
+| U-19 | [GEN-20](https://linear.app/gencberke/issue/GEN-20) |
+| U-20 | [GEN-16](https://linear.app/gencberke/issue/GEN-16) |
+| U-21 | [GEN-45](https://linear.app/gencberke/issue/GEN-45) |
+| U-22 | [GEN-41](https://linear.app/gencberke/issue/GEN-41) |
+| U-23 | [GEN-40](https://linear.app/gencberke/issue/GEN-40) |
+| U-24 | [GEN-46](https://linear.app/gencberke/issue/GEN-46) |
+
+### Provisional choices
+
+The original alternatives are in the
+[archived register](archive/mock-first-m1-run.md#provisional-choices-awaiting-the-owner).
+
+| Old ID | Issue |
+| --- | --- |
+| PC-01 | [GEN-30](https://linear.app/gencberke/issue/GEN-30) |
+| PC-02, PC-14 | [GEN-20](https://linear.app/gencberke/issue/GEN-20) |
+| PC-03, PC-04 | [GEN-43](https://linear.app/gencberke/issue/GEN-43) |
+| PC-05 | [GEN-19](https://linear.app/gencberke/issue/GEN-19) |
+| PC-06 to PC-08 | [GEN-16](https://linear.app/gencberke/issue/GEN-16) |
+| PC-09 | Window-close policy; M2 scope, no issue yet |
+| PC-10 | [GEN-25](https://linear.app/gencberke/issue/GEN-25) |
+| PC-11 | [GEN-24](https://linear.app/gencberke/issue/GEN-24) |
+| PC-12 | [GEN-25](https://linear.app/gencberke/issue/GEN-25), [GEN-27](https://linear.app/gencberke/issue/GEN-27) |
+| PC-13 | [GEN-23](https://linear.app/gencberke/issue/GEN-23) |
+
+Decision numbers (`D-nn`, [decisions](decisions.md)) and capability rows
+(`O1`, `P7`, `CL11`…, [inventory](reference/t3code-inventory.md)) are still current
+reference identifiers.

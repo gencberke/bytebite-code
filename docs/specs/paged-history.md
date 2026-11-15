@@ -1,8 +1,10 @@
 # Paged history
 
-Status: draft technical specification; isolated implementation assigned under the
-[mock-first run](../plans/mock-first-app.md#run-assignment) on 2026-11-14.
-Production paging remains unimplemented. The owner
+Status: draft technical specification; A4 technical completion verified on the
+assembled application, 2026-11-15. The [completion record](../journeys.md#a4-foundation-completion)
+pins all 15 native PH1–PH9 cases, engine/controller checks and actual resource
+measurements. Pending fixture identity, physical-input/motion timing and owner
+acceptance remain separate; this status does not invent design approval. The owner
 clarified the intended UI after rejecting the first visual drafts (D-38): open
 with the latest 2–3 Turns, then load an older Turn when scrolling to the top,
 with a small top-edge loading indicator and a stable reading position. The
@@ -12,6 +14,10 @@ Source: inventory O18 and S1–S4; D-24–D-27, D-30, D-32–D-34;
 [session lifecycle](session-lifecycle.md), [session-continuation.md](session-continuation.md), [projects-and-sessions.md](projects-and-sessions.md);
 T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, paths and differences
 recorded in [t3code-history-paging-findings.md](../reference/t3code-history-paging-findings.md).
+
+D-42 update, 2026-11-14: the [recovery plan](../plans/architecture-recovery.md)
+owns current sequencing. Links to the former mock-first assignment below retain
+historical scope/evidence only, not current execution or acceptance authority.
 
 ## Purpose
 
@@ -171,7 +177,9 @@ Completed Items earlier in an interrupted Turn remain readable in later pages.
   window using its anchor or latest position. Never silently interpret an invalid
   cursor as the first page.
 - **Transient read/transport failure:** keep the valid visible window and anchor,
-  expose a retryable read state, and retry the same scope. A database corruption
+  expose a retryable read state, and retry the same scope. SQLite busy/locked
+  reads return `readUnavailable` without latching global storage failure.
+  A database corruption
   or persistent store error follows the storage policy, not endless retries.
 - **Body changed during a read:** discard the stale result, refresh its descriptor
   and request the needed range. Never concatenate chunks from different revisions.
@@ -197,6 +205,23 @@ fixture setup only. Exact checks/ownership are in [paged-history brief](../plans
 | PH8 | Genuine current-schema migration and forced rollback: exact identities/content/receipts/references preserved, legacy unsupported Sessions stay read-only. A corrupt cold body is not treated as empty; first access follows the agreed storage-error policy. |
 | PH9 | Real-store/read-path measurement: fixed-size pages against small and large stores, bounded rows/decoded bytes, indexed seeks, cache release, and zero SQL writes for reads. Record startup, RSS, cold/warm page latency, lock wait and live-stream delay separately; no guessed latency claim. |
 
+A4's first [ordinary-message anchor check](../journeys.md#a4-older-message-reading-position)
+verifies prepend and delayed body hydration, including reader movement while
+loading, on the assembled native app. This historical slice was partial PH2
+evidence; the [A4 completion record](../journeys.md#a4-foundation-completion)
+adds nested resync, repeated eviction/traversal, live revisions and resource
+measurement on one assembled build. No acceptance requirement above is weakened.
+
+The next owner-assigned [large-content slice](../journeys.md#a4-large-messages-and-command-output)
+verifies multi-chunk ordinary user/assistant messages, Markdown/code and command
+output, exact full source copy and restart. Command output gains a quiet Copy
+output control for its complete retained value, including the existing dropped-
+byte notice. The Codex adapter's retained-tail policy remains 8 MiB; this does not
+promise recovery of bytes already dropped under that policy or arbitrary-size
+Markdown rendering. The A4 completion record adds multi-body pressure, Retry,
+full retained clipboard content and PH3/PH4/resource evidence. Fixture/owner
+acceptance remains open; serialized cache accounting is not process RSS.
+
 ## Differences from the reference
 
 T3 Code supplies useful paging/control-state separation, but its byte target can
@@ -210,7 +235,9 @@ existing local connection and engine ownership boundaries.
 The top-edge loading interaction is clarified; the replacement visual is still
 for review. D-38's clarification withdraws the prior draft's body-navigation,
 clipboard and semantic-render-index expansion from the active proposal. The
-technical contract remains draft: reconcile bounded large-content handling with
-normal existing rendering before assigning implementation, without inventing new
-visible interactions. No application code, schema or runtime acceptance is
-provided by this documentation/design correction.
+technical contract remains draft pending the recorded design/owner acceptance.
+Current A4 source keeps ordinary presentation, materialized content leases and
+bounded replacement construction; it adds no manual body navigator. Implementation
+review is still required for the combined cutover. Multi-MiB WebKit rendering
+cost is measured separately in U-27, without an agreed performance target or
+arbitrary giant-message renderer.

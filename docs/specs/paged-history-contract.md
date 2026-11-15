@@ -1,12 +1,18 @@
 # Paged history: engine–UI contract
 
-Status: draft; isolated implementation assigned under the
-[mock-first run](../plans/mock-first-app.md#run-assignment) on 2026-11-14.
-Production paging remains unimplemented. The owner clarified ordinary upward
+Status: draft; A4 technical completion verified on the assembled generated
+Rust wire, host and shared consumer, 2026-11-15. The
+[completion record](../journeys.md#a4-foundation-completion) pins the PH1–PH9
+native/read-path evidence and measured limits. Pending fixture identity,
+physical-input/motion timing and owner acceptance remain open. The owner clarified ordinary upward
 conversation loading after rejecting the first visual drafts (D-38). The latest
 three Turns open initially; the top edge loads one older Turn with a small
-indicator. This remains a proposed technical seam, not blanket approval of nested
-body UX or a current generated API. Reconcile technical details before dispatch.
+indicator. The current source implements the generated seam, while this draft is not
+blanket approval of nested body UX or complete delivered behavior.
+
+D-42 update, 2026-11-14: the [recovery plan](../plans/architecture-recovery.md)
+owns current sequencing. Links to the former mock-first assignment below retain
+historical scope/evidence only, not current execution or acceptance authority.
 
 ## Ownership and compatibility
 
@@ -203,6 +209,31 @@ separately. Record retained encoded bytes, entry/node counts and actual RSS;
 serialized-byte budgets are not exact heap-size guarantees. Tuning these constants
 requires updated contract tests/evidence, not a new user-facing setting.
 
+A4's ordinary-content path hands complete messages and command output from
+read chunks to one materialized lease owner, including while work is active.
+Redundant chunks retire without removing the descriptor/revision fence; complete
+previews already charged to a descriptor page do not allocate another lease.
+Matching appends/UTF-8 trims update the ready body from the bounded fragment,
+without retaining a fragment backlog or rereading an unchanged body.
+
+If replacement admission fails, retain the last validated body and its matching
+dropped-byte notice, show local Retry and withhold Copy until the current body is
+ready. Retry may construct one replacement of at most 16 MiB across all views
+sharing the budget, using the same pooled, identity/revision-fenced 64 KiB reads.
+Its bounded cancellable queue holds no body data; an in-flight cancelled read
+keeps admission until it settles. Final admission atomically replaces the old
+charge. The retained 16 MiB/1,000-entry limits do not increase. Temporary byte,
+decoder/JSON and DOM/parser allocations are measured separately from this cache;
+the accounting does not promise an exact heap or peak process size.
+
+A same-Session/epoch resync keeps the frozen display until the bounded anchor
+Turn and nested Item/file window are ready. Exact ready bodies in that window
+can transfer after the old owner releases its charge; mismatched revisions use
+normal reads. Retirement must not publish an empty intermediate collection or
+unmount its open details. Changed-file refresh retains the accepted rows while
+reading around the visible file; a superseded response cannot replace a newer
+revision or the reader's newer position.
+
 ### Confirmed top-edge interaction
 
 `latest` opens the most recent three Turn overviews (or fewer if unavailable).
@@ -317,6 +348,7 @@ Turn overview and its bounded nested range. Deletion clears all related views.
 | `invalidCursor` | Malformed, wrong Session/collection/parent or invalid range. Keep valid data; refresh the appropriate window. |
 | `expiredCursor` | Wrong engine epoch or unsupported cursor version; discard cursors and reopen around a known entity or latest. |
 | `staleContent` | Expected text revision changed; refresh its descriptor and needed chunk. |
+| `readUnavailable` | Transient SQLite busy/locked read. Keep validated data/anchor and offer Retry for the same scope; no global storage failure or automatic retry loop. |
 | `storageUnavailable` | Storage failure under the existing global policy; no repair or fallback. |
 
 Errors carry a readable diagnostic and relevant app identities, but no SQL or

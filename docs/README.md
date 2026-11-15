@@ -9,14 +9,16 @@ file, not every document in a category.
 | Need | Owner |
 | --- | --- |
 | Product scope, terms, delivery order | [Product](product.md), [glossary](glossary.md), [roadmap](roadmap.md), [capability inventory](reference/t3code-inventory.md) |
-| Journey stages, evidence and owner review | [Journey board](journeys.md) |
-| Current work / unresolved findings | [Status](status.md) / [backlog](backlog.md) |
+| Tasks, their state, blockers and owner decisions | Linear, under [tracking](workflows/tracking.md) |
+| Where things stand and checkout constraints | [Status](status.md) |
+| Journey definitions and dated evidence | [Journey record](journeys.md) |
+| Old codes (A4, R5, U-17, PC-05…) | [Old identifier map](backlog.md#old-identifiers) |
 | Agreed behavior / technical boundaries | Domain [specs](specs/README.md) / [architecture](architecture.md) |
 | Visual rules and engine requirements | [Style guide](design/STYLEGUIDE.md), [surfaces](design/surfaces.md), [engine needs](design/engine-needs.md) |
 | Observed visual parity and owner acceptance | [UI checkpoint](design/ui-implementation-checkpoint.md) |
 | Work, handoffs and owner decisions | [Working agreement](working-agreement.md), task [workflows](workflows/README.md) |
 | Check selection / execution details | [Testing policy](testing.md) / [native testing guide](testing-native.md) |
-| Substantial package assignment | One [plan](plans/README.md); no plan per chat or routine edit |
+| Substantial package assignment | One [plan](plans/README.md); current [architecture recovery](plans/architecture-recovery.md), no plan per chat or routine edit |
 | Why a choice was made / previous observations | [Decisions](decisions.md) / [archive](archive/README.md) |
 | Findings from other projects | [References](reference/README.md) |
 
@@ -32,11 +34,14 @@ Run from the repository root. Test selection and commands live in testing.
 | Command | Use |
 | --- | --- |
 | `pnpm install` | Install pinned workspace dependencies. |
-| `pnpm dev:mock` | Open the isolated browser mock at `/mock.html`; no provider or real store. |
+| `pnpm dev:mock` | Legacy isolated mock reference at `/mock.html`; frozen product simulation, no provider or real store. |
 | `pnpm test:app` | Check shared controller/world ordering and reset behavior. |
-| `pnpm test:native --mock` | Walk mock journeys in the isolated native WebKit host and capture them. |
+| `pnpm test:native --mock` | Replay retained legacy mock cases in isolated native WebKit; not a new-feature delivery gate. |
 | `pnpm dev` | Run the ordinary native app with installed Codex. |
 | `pnpm --dir apps/desktop fixtures` | Open the design fixture gallery. |
+| `pnpm --dir apps/desktop cosmos` | Open opt-in interactive component previews; see [UI tooling](workflows/ui-tooling.md). |
+| `pnpm --dir apps/desktop check:cosmos` | Typecheck previews and run selected SDK pattern checks. |
+| `pnpm --dir apps/desktop test:ui-patterns` | Run the selected UI SDK pattern checks. |
 | `pnpm contracts` / `pnpm contracts:check` | Generate Rust-derived UI types / reject stale output. |
 
 Harness adapters such as the [Claude design-review agent](../.claude/agents/design-reviewer.md)

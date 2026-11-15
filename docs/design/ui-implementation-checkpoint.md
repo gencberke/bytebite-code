@@ -1,5 +1,10 @@
 # UI implementation checkpoint
 
+D-42 update, 2026-11-14: new integration uses fixture/native-app comparisons
+under the [recovery plan](../plans/architecture-recovery.md). Prior mock/real
+comparisons below retain their source identities and limits; mock acceptance
+is no longer a development gate. Fixture/owner acceptance remains explicit.
+
 The owner rejected the connected sidebar, Session card, composer and conversation flow on 2026-11-13. No parity pass has been accepted and no difference has been approved. The [workflow](../workflows/ui-parity.md) defines the evidence and owner review required; [backlog](../backlog.md) tracks open work. The full earlier evidence is in [the archived checkpoint](../archive/ui-alignment-2026-11-13.md).
 
 The four stages are distinct: **source change** records code inspection; **runtime behavior verification** observes the changed build running; **visual comparison** compares matching fixture/app captures independently; **owner acceptance** records the owner's decision. An earlier build's evidence cannot establish a later dirty-tree change. A matching visual comparison alone is not owner acceptance.
@@ -29,7 +34,7 @@ First parity pass, 2026-11-13, dirty tree on HEAD `eb28811`. Evidence: [`artifac
 | Narrow window (760 px) | Unchanged. | Captured. | `narrow` is paired with `settledSession` only; there is no approved narrow fixture. | Not accepted. |
 | Center header / folder identity | No change. The title-less header stays. | Not applicable. | PAR-2 open design question. | No new placement approved. |
 
-The [journey board](../journeys.md) owns the current review queue; this checkpoint retains visual evidence. Historical owner decisions pending at this parity pass (UI-6, approval options, the Connection details row and the cut-off reply were settled by D-37):
+The owner's review queue is in Linear ([GEN-30](https://linear.app/gencberke/issue/GEN-30) and the issues assigned to the owner); this checkpoint retains visual evidence. Historical owner decisions pending at this parity pass (UI-6, approval options, the Connection details row and the cut-off reply were settled by D-37):
 
 - the pinned baseline revision: the owner wants a design walk-through first, surface by surface, and then a revision they approve (2026-11-13);
 - approving or rejecting each pending fixture;
@@ -49,11 +54,11 @@ copy jobs/limits and new approval/resync appearances are withdrawn. No paging
 source, native behavior, implementation review or parity is claimed; preserve
 all existing unrelated open decisions above.
 
-In real mode only supported capabilities enter parity; unsupported controls are absent. Mock capabilities follow the journey board and never stand in for real verification. Codex launch/continuation, Project and Session organization, work timeline and approvals are connected; broader settings, search/Activity, archive/fork, queue/steer, attachments and complete diff/revert remain fixture-only or unimplemented. Consult the [backlog](../backlog.md) and [engine needs](engine-needs.md) for their status and dependencies.
+In real mode only supported capabilities enter parity; unsupported controls are absent. Mock capabilities are legacy reference only and never stand in for real verification. Codex launch/continuation, Project and Session organization, work timeline and approvals are connected; broader settings, search/Activity, archive/fork, queue/steer, attachments and complete diff/revert remain fixture-only or unimplemented. Consult the [backlog](../backlog.md) and [engine needs](engine-needs.md) for their status and dependencies.
 
 ## R1 shared-source calibration
 
-[Mock/real calibration](mock-first-calibration.md) records the 2026-11-14 pilot captures and their limits. The journey board owns current progress; this is not owner acceptance of the older fixtures.
+[Mock/real calibration](mock-first-calibration.md) records the 2026-11-14 pilot captures and their limits. Current progress is tracked in Linear; this is not owner acceptance of the older fixtures.
 
 
 ## J06 mock history and recovery
@@ -87,7 +92,7 @@ acceptance are separate; full J04 remains incomplete.
 The blocking Codex choice/Other subset now uses the shared QuestionCard and
 RequestReceipt with real engine identities and saved answers. Source and selected
 native verification, R5-J05-R1 red/green evidence, failed attempts and the binary
-identity are on the [board](../journeys.md#r5-j05-blocking-question-subset).
+identity are on the [journey record](../journeys.md#r5-j05-blocking-question-subset).
 The [mock/real comparison](mock-first-calibration.md#j05-real-question-comparison)
 records inspected required/submitting/draft/narrow and cancelled/expired/uncertain
 states, capability differences and missing exact/physical-motion evidence.
@@ -97,7 +102,7 @@ Fixtures remain unchanged; PC-01/PC-14 and owner acceptance are pending.
 
 The mock now opens the latest three Turns after reselecting a Session and ignores
 older reads from a prior selection. Existing composites and fixtures are unchanged.
-The [board](../journeys.md#r5-j06-paging-integration-in-progress) records the red/green
+The [journey record](../journeys.md#r5-j06-paging-integration-in-progress) records the red/green
 check, native history pass, binary identity and cleanup. Root and an independent
 native Sol xhigh reviewer opened fresh
 [latest light](../../artifacts/native/2026-11-14T09-38-07.789Z/mock/history/latest-three-light.png),
@@ -108,3 +113,166 @@ The reviewer additionally inspected corresponding opposite-theme and prepended
 captures: no unlisted visible difference. These full-width reduced-motion captures
 do not establish new narrow/full-motion or physical-input evidence. Real paging,
 fixture approval and owner acceptance remain open.
+
+## A2 assembled history and work — 2026-11-14
+
+Engine/UI preparation is now assembled in the authoritative checkout. The
+[journey record](../journeys.md#a2-first-assembled-native-history-and-message-flow) records
+source identity, selected native passes and exact light/dark fixture/app paths
+on binary 767a96f41b74501b857aa0caa4c3fc80adce0562624509ae2bdfc646904b8ba3.
+
+Independent read-only comparison by /root/a2_visual_comparison opened the actual
+working/settled Turn, composer, stopping, expanded calls and 760px captures.
+After correcting test capture readiness, fresh tool-open and follow-up pairs
+showed no consequential introduced clipping/overlap. Call grouping/counts,
+exit-code/duration/usage availability, queue Send + separate Stop and dock
+current/next settings remain listed content/capability differences from older
+fixture samples. They are not exact pixel/content parity or approved exceptions.
+
+The new history-content loading/retry fixtures were inspected in both themes;
+matching native retry and two-theme loading transitions remain unavailable.
+Native top-edge loading/retry, full-motion/physical wheel/hover/focus, the full
+paging matrix, PC-01/reference approval and owner acceptance remain open. A2
+closes only its selected first native flow and scoped comparison, not full J06.
+
+## A3 viewport candidate — 2026-11-14
+
+The [assembled before/candidate/restored comparison](../journeys.md#a3-assistant-ui-comparison-and-diff-candidate)
+records matched light/dark states and exact source/build identities. Independent
+/root/a3_visual_comparison opened the actual images: the candidate adds Jump to
+latest at 40 px from the end, with no other introduced anatomy/clipping difference
+observed in the selected states. It was rejected and current product bytes were
+restored. This is experiment comparison, not fixture/owner approval. Full-motion
+captures prove appearance only; existing paging, physical-input, motion timing,
+loading/retry and acceptance gaps stay open.
+
+## A3 Pierre file cards and quieter composer — 2026-11-14
+
+The [journey record](../journeys.md#a3-pierre-provider-card-trial-and-composer-cleanup)
+records the current source/build, matched before/final light/dark/narrow card
+captures, large/Unicode/unavailable states and D-43's intentional text removal.
+Independent /root/a3_visual_comparison opened the actual images and rechecked
+fixed padding, repeated alpha backgrounds, scrollbar space and separator gaps.
+No remaining introduced clipping/overlap/color/spacing difference was observed
+in the selected final states. Meaningful controls, status and drafts remain.
+Native unavailable anatomy matches the pending fileChangeUnavailable fixture;
+large/Unicode states have no approved before pair. This is scoped experiment
+comparison, not owner/fixture acceptance or full performance/physical-input proof.
+
+## A3 current uncommitted Changes — 2026-11-14
+
+The [journey record](../journeys.md#a3-current-uncommitted-workspace-changes) records the
+connected real query/panel on binary `c1da6ad5`, same-binary workspace and adjacent
+provider-card native cases, and pending workspace-changes fixtures. Read-only
+/root/a3_visual_comparison opened actual folded/staged/limits/clean/no-Git/
+folder-unavailable and narrow Unicode images in light/dark. No introduced
+clipping/overlap/alignment/color/spacing issue was reported in those states.
+
+[Light pair](../../artifacts/recovery/2026-11-14-workspace-changes/staged-pair-light.png)
+and [dark pair](../../artifacts/recovery/2026-11-14-workspace-changes/staged-pair-dark.png)
+show pending fixture beside the real Git panel. Copy confirmation/focus and
+frame-height differences are expected observed states. Approved historical
+Turn/checkpoint fixtures are preserved. New fixture/owner approval, loading
+timing, conflict/partial-list native images and physical input/motion are open.
+The readable narrow capture uses the existing Hide sidebar action; it does not
+pass automatic shared-shell responsiveness with both sidebars open.
+
+## A4 ordinary-message prepend anchor — 2026-11-14
+
+The [A4 record](../journeys.md#a4-older-message-reading-position) pins source,
+the 88→61.75 px baseline failure, 88→88.75 px correction, actual delayed body/
+reader-movement assertions and matching native captures. SessionView's only
+product change ignores its already-accounted programmatic scroll event; markup,
+styles, copy and fixtures are unchanged.
+
+Independent /root/a3_visual_comparison opened baseline/final light/dark and all
+final reduced-motion delayed/hydrated held/moved pairs. No introduced appearance
+issue was found; visible messages/rows/composer/Jump remain consistent. Upper
+viewport cropping changes with the corrected reading position. The long older
+body is outside those reading slices; these pictures do not establish its full
+appearance, timing or intermediate frames. Runtime assertions supply offsets.
+Owner/reference approval, physical wheel/trackpad, motion timing and remaining
+nested/eviction/resync/PH coverage are still open.
+
+## A4 large messages and command output — 2026-11-14
+
+The [large-content record](../journeys.md#a4-large-messages-and-command-output)
+pins current source/build, actual full-text/clipboard/restart checks, 8 MiB cache
+failure/fix and comparable native images. ToolDetailContent adds a quiet Copy
+output icon with reserved right padding; max-height/scrolling, whitespace,
+command and failure colors remain. New command-output fixtures are pending;
+approved fixture definitions are preserved.
+
+Independent /root/a3_visual_comparison opened both-theme before/final output,
+large user/reply/code/table/link, retained-output, narrow start/tail and pending
+Success/Failed/DropNotice fixtures. No introduced appearance defect was found;
+the narrow Copy is visible and clear of wrapped text. Data/exit metadata and
+focus/crop differences remain explicit. Static images do not prove complete
+content, clipboard or memory/CPU. Owner/reference, physical-input/motion and
+the remaining resource/resync/failure/diff gates stay open.
+
+## A4 cold history read failure and Retry — 2026-11-14
+
+The [read/Retry record](../journeys.md#a4-cold-history-read-failure-and-retry)
+pins the failed-before source, native real-lock assertions, fresh wide/narrow
+light/dark captures and unchanged pending generic-error reference. Read SQL
+classification and typed-message projection change; composites/fixtures do not.
+[Light pair](../../artifacts/recovery/2026-11-14-a4-read-retry/retry-pair-light.png)
+and [dark pair](../../artifacts/recovery/2026-11-14-a4-read-retry/retry-pair-dark.png)
+show unchanged retry anatomy with the specific native diagnostic.
+
+Independent `/root/a3_visual_comparison` opened actual fixture and fresh body/page
+retry-visible, narrow and recovered PNGs in both themes. No introduced visual
+defect was found; local text/Retry remain readable and recovered content/composer
+use their normal anatomy. The before composer is blocked; its local error lies
+outside that reading slice. Static pictures do not prove offsets, clipboard or
+recovery behavior. Pending-reference/owner acceptance, narrower wrapping and
+physical input/motion timing remain open.
+
+## A4 foundation completion — 2026-11-15
+
+The [completion record](../journeys.md#a4-foundation-completion) pins source,
+all 15 assembled native PH1–PH9 cases, measurements and retained failed attempts
+on binary `4e6fa20bd405b8132c9529901551c0ebb8d97750716a85652d8ac4e93c59362b`.
+Source-fixed, runtime-verified, independently compared and owner-accepted remain
+different states. This entry supersedes earlier A4 remaining-runtime lists for
+the recorded technical foundation; it does not rewrite their historical evidence.
+
+New pending exports in command-output.fixture.tsx are commandOutputRefreshing,
+commandOutputRetainedRetry and commandOutputRetainedReady. Existing Success,
+Failed and DropNotice definitions are preserved. The matched ToolLine row is
+688 CSS px in both native app and fixture at the same WebKit viewport; wide and
+760px native captures cover light/dark and full/reduced appearance. Fixture
+sample output differs from actual pressure payloads and loss counts.
+
+Comparable crops: [fixture/app light](../../artifacts/recovery/2026-11-14-a4-completion/output-fixture-native-light.png),
+[dark](../../artifacts/recovery/2026-11-14-a4-completion/output-fixture-native-dark.png),
+[Retry/recovered light](../../artifacts/recovery/2026-11-14-a4-completion/output-retry-to-ready-light.png)
+and [dark](../../artifacts/recovery/2026-11-14-a4-completion/output-retry-to-ready-dark.png).
+They are unscaled screenshot crops with labels outside the original pixels.
+Full source captures and crop rectangles remain in the local manifest.
+
+Independent /root/a4_final_design opened the actual output Loading/Retry/Ready,
+narrow output, eight nested-resync states and twelve same-card revision
+images. No unlisted introduced anatomy, readability, spacing, type, color,
+overlap or actionable clipping issue was found in the comparable visible states.
+Native Ready is focused/copied while the pending fixture's Copy is idle; fixed
+fixture text/2048-byte marker, intact old native body, recovered 524288-byte
+marker, real command/paths, timers and shell context are listed differences.
+
+An initial later-file Ready camera gap was corrected without changing product
+code or weakening the same-node/current-revision/anchor/Copy assertions. Fresh
+[pending light](../../artifacts/native/2026-11-14T22-40-55.737Z/paged-history/history-file-pages/history-file-pages/later-file-refresh-pending-light-full.png)
+and [ready light](../../artifacts/native/2026-11-14T22-40-55.737Z/paged-history/history-file-pages/history-file-pages/later-file-revision-two-light-full.png)
+show the same open file 180 and surrounding reading slice; the reviewer also
+opened their dark/full/reduced counterparts. Capture now precedes Copy's own
+scrollIntoView. Prior post-Copy pictures do not prove that visual transition.
+
+No approved nested/resync or exact revision-transition fixture is supplied, and
+the three output fixtures remain provisional. Narrow nested/diff/later-file,
+physical wheel/trackpad/hover/keyboard and accessibility behavior, actual motion
+timing/intermediate frames and owner acceptance remain unverified. Pending
+later-file content is visible but the page-level Loading label is outside this
+reading slice. Runtime tests separately verify pending Copy is disabled, exact
+literal clipboard data and anchor continuity. This is scoped independent
+appearance comparison, not full owner-approved parity or M1 acceptance.

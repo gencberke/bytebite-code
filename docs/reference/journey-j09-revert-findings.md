@@ -18,7 +18,7 @@ that document differ, the concrete implementation is recorded separately.
 ## Rows and scope
 
 - **Read:** C3 in [inventory](t3code-inventory.md) and J09 in
-  [the plan](../plans/mock-first-app.md) make exact restoration to before a
+  [the plan](../archive/mock-first-m1-run.md) make exact restoration to before a
   selected Turn conditional on the owner accepting its cost and feasibility.
   It must coordinate workspace, provider conversation and Sphyrna history, back
   up affected current files first, and leave files/conversation unchanged on
@@ -62,7 +62,7 @@ that document differ, the concrete implementation is recorded separately.
 
 ## Sphyrna today
 
-- **Read:** [the plan](../plans/mock-first-app.md) records no checkpoint/Git
+- **Read:** [the plan](../archive/mock-first-m1-run.md) records no checkpoint/Git
   implementation; `crates/sphyrna-provider/src/lib.rs` has no rollback action.
   The Revert control/dialog are fixture-only; exact effects and backups lack a
   spec. [Engine reuse findings](engine-reuse-findings.md) records the prior

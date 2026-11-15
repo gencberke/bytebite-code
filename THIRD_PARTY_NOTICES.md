@@ -40,15 +40,47 @@ SOFTWARE.
 
 - Source: https://github.com/pingdotgg/t3code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`
 - License: MIT, Copyright (c) 2026 T3 Tools Inc.
-- Used as a behavioral reference for the engine, including the independently written lifecycle and testing descriptions in `docs/specs/walking-skeleton.md`, `docs/specs/first-codex-turn.md`, `docs/reference/codex-first-provider-findings.md` and `docs/testing.md`. No code or document text has been copied. If code or documents are copied later, list the files here and include its license text.
+- Used as a behavioral reference for the engine, including the independently written lifecycle and testing descriptions in `docs/specs/walking-skeleton.md`, `docs/specs/first-codex-turn.md`, `docs/reference/codex-first-provider-findings.md` and `docs/testing.md`. These behavioral documents are independently written; the A3 rendering adaptation is listed separately below.
 - History paging was also investigated for the independently written `docs/reference/t3code-history-paging-findings.md`, `docs/specs/paged-history.md` and `docs/paged-history-contract.md`; no source or document text was copied, and T3's transport/service layout and oversized-row exception are not adopted.
-- Checkpoint storage/rollback, scratch promotion and separate title generation informed the independently written M1 planning follow-up in `docs/reference/engine-reuse-findings.md` and `docs/plans/mock-first-app.md`; no source or document text was copied.
+- Checkpoint storage/rollback, scratch promotion and separate title generation informed the independently written M1 planning follow-up in `docs/reference/engine-reuse-findings.md` and `docs/archive/mock-first-m1-run.md`; no source or document text was copied.
 
 ## OpenAI Codex protocol
 
 - Source: [openai/codex](https://github.com/openai/codex), installed `codex-cli 0.167.0` stable app-server schema generated on 2026-11-12. Upstream [license](https://github.com/openai/codex/blob/main/LICENSE): Apache-2.0, checked on the same date.
 - `crates/sphyrna-codex/` independently implements the stdio protocol and scripted peer using that schema's field names, enum variants and payload shapes. No upstream implementation or full SDK is copied. Ignored versioned schema snapshots and their hashes remain review evidence under `artifacts/codex/protocol-0.167.0/`.
 - The native folder picker uses the standard `tauri-plugin-dialog` dependency (MIT/Apache-2.0), retaining its package licenses; no plugin implementation is copied into Sphyrna.
+
+- A3 `apps/desktop/src/components/session-timeline/file-change-diff.tsx` adapts the visible-row offset compaction from `apps/web/src/lib/diffRendering.ts:132` (`compactPartialHunkOffsets`) at the same pinned T3 revision. It keeps source line coordinates intact while normalizing the public Pierre partial-patch render indices. No T3 runtime, store or local Pierre patch is imported. Its MIT notice follows.
+
+```text
+MIT License
+
+Copyright (c) 2026 T3 Tools Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Pierre Diffs
+
+- Dependency: `@pierre/diffs@1.6.4`, Apache-2.0, Copyright 2025 Pierre Computer Company.
+- Upstream: [Pierre Diffs](https://diffs.com/); [versioned license](https://unpkg.com/@pierre/diffs@1.6.4/LICENSE.md).
+- Used through its public root and React APIs in `apps/desktop/src/components/session-timeline/file-change-diff.tsx` for file-card rendering and local row virtualization. Sphyrna supplies token styling and a presentation-model adapter; no library fork/internal import or T3 package patch is shipped. The dependency retains its upstream license material.
 
 ## Apple macOS process interfaces
 
@@ -156,3 +188,32 @@ SOFTWARE.
 
 - `crates/sphyrna-engine/` uses pinned rusqlite 0.41.1 (MIT) and its bundled libsqlite3-sys 0.39.1 / SQLite 3.54.1. Package license material remains with the dependencies; no rusqlite or SQLite implementation is copied into Sphyrna. Local primary API/source references were checked on 2026-11-12 for transactions, busy timeout, journaling and SQLite's POSIX lock-byte range.
 - Lifetime ownership independently calls libc's open-file-description locking API (`F_OFD_SETLK`) using the installed macOS SDK declarations and libc constants. No platform implementation is copied. The crash fixture independently uses Python's standard plist/subprocess interfaces to release only its own launchd jobs.
+
+## Vercel UI guidance
+
+- [Web Interface Guidelines](https://github.com/vercel-labs/web-interface-guidelines/tree/434b7f91364665f2f733b310ec54809bf8f37937) at `434b7f91364665f2f733b310ec54809bf8f37937` informed the Sphyrna-specific review checks in `docs/workflows/ui-review.md` and the short entry in `AGENTS.md`. Upstream is MIT licensed, Copyright (c) 2025 Vercel Labs. Its license follows.
+- [React Composition Patterns and React Best Practices](https://github.com/vercel-labs/agent-skills/tree/1a2c79d4e6c4a2283dc2c614b6538cbe1ed5ca62/skills) at `1a2c79d4e6c4a2283dc2c614b6538cbe1ed5ca62` informed the project-specific composition and profiling prompts; both skill metadata files identify Vercel as author and specify MIT. No upstream skill files or implementation code are installed or vendored.
+
+```text
+MIT License
+
+Copyright (c) 2025 Vercel Labs
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

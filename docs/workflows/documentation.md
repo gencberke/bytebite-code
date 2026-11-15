@@ -11,15 +11,16 @@ conversations/reviews do not automatically create notes or update status.
   an approved requirement. Record proposals as draft.
 - Keep one plan for substantial work, none for a routine edit. Ownership and
   handoffs follow the [working agreement](../working-agreement.md#feature-ownership-and-handoffs).
-- Keep current status short: actual writers, present boundary, next step and
-  blocking decisions/evidence. Move old delivery narration to existing history;
-  do not accumulate a second backlog or operating manual in status.
+- Task state belongs in the Linear issue ([tracking](tracking.md)): writers,
+  next step, blockers and owner decisions. Keep [status](../status.md) a short
+  starting point; do not accumulate a second backlog, task list or operating
+  manual in repo docs.
 
 ## Close or hand off
 
 1. Review the diff for changed rules, accidental scope and lost obligations.
-   Preserve finding IDs: a source fix needs verification; closure needs relevant
-   build/results. Keep visual and owner acceptance separate.
+   Keep each finding's issue open until verified: a source fix needs
+   verification; closure needs relevant build/results. Keep visual and owner acceptance separate.
    Update the plan's [implementation review record](../plans/README.md#implementation-review)
    from evidence; mark it `review required` if reviewed code or relevant dependencies
    changed. Preserve prior review identity and open findings, including after fixes.
@@ -37,8 +38,9 @@ conversations/reviews do not automatically create notes or update status.
    focused lint/format and meaningful positive/negative cases. Product changes
    also need the checks selected by [testing](../testing.md); docs alone need no
    native/provider run.
-6. Update status once, release temporary ownership and report the user outcome,
-   checks and gaps. This authorized upkeep needs no separate permission.
+6. Update the issue (result, or In Review for the owner), touch status only if
+   where things stand changed, release temporary ownership and report the user
+   outcome, checks and gaps. This authorized upkeep needs no separate permission.
 
 ## Continuation check
 

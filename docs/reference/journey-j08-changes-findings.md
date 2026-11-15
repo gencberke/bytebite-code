@@ -1,5 +1,13 @@
 # J08 — Git and changes findings
 
+D-43 update, 2026-11-14: the owner selected current uncommitted workspace Changes,
+without a per-Turn rollup/scope picker; detailed Git/branch work is later. The
+checkpoint-oriented findings below remain historical research, not current scope.
+A provider-card Pierre trial is the first assigned slice; the real workspace
+query/panel is still unconnected. Preserve staged/unstaged/nonignored untracked
+semantics, including staged changes canceled in working-tree bytes; the old mock
+checkpoint read model and standalone capture writes cannot substitute for it.
+
 Breadth ready for the M1 mock; depth is source research, not an agreed checkpoint
 spec. Research date: 2026-11-14. **Read** means inspected,
 **observed** means run during this investigation, **inferred** means a conclusion
@@ -19,7 +27,7 @@ that document differ, the concrete implementation is recorded separately.
 
 - **Read:** C1, C2 Turn diff, G1 and O4 in
   [inventory](t3code-inventory.md) and J08 in
-  [the plan](../plans/mock-first-app.md) require initial and post-Turn checkpoints
+  [the plan](../archive/mock-first-m1-run.md) require initial and post-Turn checkpoints
   where Git is available, per-Turn and aggregate workspace diffs, explicit
   capture failure and continued Session use without Git. Initialize Git starts
   tracking from that point; it does not reconstruct pre-Git checkpoints.
@@ -60,7 +68,7 @@ that document differ, the concrete implementation is recorded separately.
 
 ## Sphyrna today
 
-- **Read:** [the plan](../plans/mock-first-app.md) says there is no Git/checkpoint
+- **Read:** [the plan](../archive/mock-first-m1-run.md) says there is no Git/checkpoint
   engine yet. `changes-panel.tsx`, `changes-view.ts` and fixtures provide
   presentation only. [Engine reuse findings](engine-reuse-findings.md) records a
   previous disposable Git experiment and explicitly does not establish production

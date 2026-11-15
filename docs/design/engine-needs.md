@@ -1,6 +1,6 @@
 # What the UI needs from the engine
 
-This is the data and capability needs list for UI composites. The connected scope and parity evidence are in [the checkpoint](ui-implementation-checkpoint.md); open work is tracked in [the backlog](../backlog.md). The engine track checks these needs when writing a spec or contract; the UI track updates them as surfaces change.
+This is the data and capability needs list for UI composites. The connected scope and parity evidence are in [the checkpoint](ui-implementation-checkpoint.md); open work is tracked in Linear ([tracking](../workflows/tracking.md)). The engine track checks these needs when writing a spec or contract; the UI track updates them as surfaces change.
 
 It is a list of needs, not a contract. Contracts are Rust types in the contracts crate and their TypeScript is generated ([architecture.md](../architecture.md), "UI and engine seam"). Each surface's view types are in its `apps/desktop/src/components/<feature>/<feature>-view.ts`; a mapping module turns contracts into those view types (roadmap U3). The engine does not have to match the view types field by field. Formatting (relative times, sizes, "2m") stays on the UI side unless a row says otherwise.
 
@@ -24,7 +24,7 @@ Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.
 | Pinning, unread, rename, archive, delete | Rename/pin/read/delete commands are wired. Archive and optional worktree removal remain later. | Group 2 deletes Sphyrna history only, preserving workspace files and provider history. Generated titles remain X13. |
 | Projects | Id, name, color from the fixed project palette, initials. | Color and initials can be UI-derived if the engine has no field for them. |
 | Fork | A command from a session, optionally from a point in it. | Orchestration, "Fork". |
-| Live updates | Changes to any of the above arrive as events, without a reload. [O18] | The snapshot-plus-sequence subscription. A deterministic native regression for a resync while a Session streams (UI-1/TEST-6) needs an acceptance-only way to make the host send `resyncRequired`; the UI cannot force subscription lag. |
+| Live updates | Changes to any of the above arrive as events, without a reload. [O18] | Snapshot-plus-sequence subscription. A4 supplies an acceptance-only receiver pause that causes actual broadcast lag and the normal resyncRequired path. The [assembled regression](../journeys.md#a4-foundation-completion) covers streaming, nested open output/anchors, current controls and stale selection/removal reads. The hook does not fabricate domain events; production behavior is unchanged by its absence. |
 
 ## Session timeline
 
@@ -37,7 +37,7 @@ Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.
 | Assistant message | Markdown text, streamed while it arrives. | The UI fades in words. Streaming text is live-only until explicit Item completion; completed content is saved under D-24 and [durable-history.md](../specs/durable-history.md). |
 | Reasoning | Text and a label such as "Thought for 12s", when the provider shares it. | Shown hidden, folded or open by the X20 setting, which is UI-side. |
 | Tool calls | Per call: kind (command, read, list, search, edit, web, mcp, other), verb, target, status (running, succeeded, failed, interrupted, declined, outcome unconfirmed), exit code, duration, command, output. Consecutive calls group into a run with a summary sentence. | Connected mapping groups adjacent calls and keeps per-Item streaming subscriptions; parity evidence is in [ui-implementation-checkpoint.md](ui-implementation-checkpoint.md). |
-| File changes | Per turn: changed files with additions, deletions and hunks. | The turn changes card and the diff view (C2). |
+| File changes | Provider-reported file Items with counts and hunks; current workspace Changes comes from its own query. | D-43 does not require a per-Turn rollup; provider cards do not prove the complete workspace diff. |
 | Tasks and plans | A task list (pending, in progress, done) and a plan in markdown, when the provider sends them. | |
 | Notices | Model change, provider error with raw details, interrupted turn. | |
 | Interrupted turn | Whether the turn can continue, and with the auto-continue setting on, the time it will continue. | Answer 19, O10. The engine continues; the notice only counts down. |
@@ -63,7 +63,7 @@ Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.
 | --- | --- | --- |
 | Turn state | idle, working or stopping, for the send button and Esc. | |
 | Send, queue, steer, stop | Commands. Steering needs the provider's capability; without it Mod+Enter is not offered. | Capabilities, never a driver name. |
-| Queued messages | List with id and text; steer one now, delete one. | Editing and reordering wait (backlog). |
+| Queued messages | List with id and text; steer one now, delete one. | Editing and reordering wait ([GEN-19](https://linear.app/gencberke/issue/GEN-19)). |
 | Runtime mode | The provider's modes with label and description, and the current one. | Fixed Codex workspace-write/on-request/user is wired under D-23; a general mode set still waits on D-7. |
 | Plan mode | Whether the provider supports an interaction mode, and the current one. | |
 | Models | Per provider instance: models with label, description, effort levels (with the default), fast mode support, and other session options (select or toggle). | Connected draft uses the two-step picker: model, then effort. Saved Sessions show frozen configuration under the current spec; in-Session switching remains later work. The setup contract carries no model description, so connected picker rows show labels only. |
@@ -84,14 +84,14 @@ Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.
 
 ## Changes panel
 
-`components/changes-panel/`. C1/C2 and D-8 remain M1; C3 exact Revert is
-owner-deferred beyond M1 (D-41).
+`components/changes-panel/`. D-43 selects current uncommitted workspace Changes
+for the first real view. C3 exact Revert remains deferred beyond M1 (D-41).
 
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
-| Scopes | All changes and each turn with changes, with time and whether it can be reverted. | |
-| Files | Per scope: path, change kind (added, modified, deleted, renamed), counts, hunks; large files load on request. | |
-| States | ready, loading, error with a message, no Git. | No Git offers Initialize Git (answer 9). |
+| Scope | Current uncommitted workspace state, including external edits. | No Turn selector, checkpoint comparison or authorship claim. |
+| Files | Path, layer, change kind, counts and complete raw patch; staged/unstaged/nonignored untracked state and large/binary/conflict availability. | Connected via the [bounded workspace query](../specs/workspace-changes.md); independent layer+path identities preserve staged/unstaged cancellation. The old mock checkpoint source is separate. |
+| States | ready/clean, loading, error/retry, no Git and unavailable. | Selected native states verified; pending fixture/owner acceptance. Keep Sessions usable; Git initialization/branch actions are later (D-43). |
 | Revert | A command per turn scope. | Deferred beyond M1 (D-41); retained design need, not a current integration requirement. |
 
 ## Session search
