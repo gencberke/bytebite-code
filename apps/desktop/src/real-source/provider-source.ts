@@ -3,7 +3,7 @@ import type { Command, CommandReceipt, ModelSelection, Snapshot } from '../gener
 
 type Submit = (command: Command) => Promise<CommandReceipt>
 
-/** The default Codex instance only; all readiness comes from the engine connection. */
+/** Registered instances and the selected draft come only from engine snapshots. */
 export class RealProviders implements ProviderSource {
   private state: ProviderState = { selectedId: 'default', instances: [] }
   private listeners = new Set<() => void>()
@@ -22,45 +22,51 @@ export class RealProviders implements ProviderSource {
   }
   update(snapshot: Snapshot) {
     if (this.closed) return
-    const check = snapshot.providerChecks.find(
-      (entry) => entry.providerInstance === 'default' && entry.provider === 'Codex'
-    )
     const setup = snapshot.setup
-    const availability = check?.availability
-    const untestedVersion = availability
-      ? availability.tested
-        ? null
-        : availability.version
-      : (setup?.untestedVersion ?? null)
-    const version = availability?.version ?? untestedVersion ?? check?.lastSuccessfulCatalog?.version ?? null
-    const stale = !availability && !!check?.lastSuccessfulCatalog
-    const instance: ProviderInstance = {
-      id: 'default',
-      provider: 'Codex',
-      name: 'Default',
-      command: availability?.executable ?? 'codex',
-      configDirectory: '',
-      status: check?.checking
-        ? 'checking'
-        : untestedVersion
-          ? 'untested'
-          : check?.error
-            ? 'failed'
-            : availability
-              ? 'ready'
-              : 'unchecked',
-      version,
-      models: availability?.models ?? check?.lastSuccessfulCatalog?.models ?? [],
-      catalogStale: stale,
-      reason: check?.error ?? (untestedVersion ? 'This provider version has not been tested.' : null),
-      acknowledgedVersion: setup?.acknowledgedVersion === version ? version : null,
-      capabilities: {
-        questions: check?.capabilities.questions ?? false,
-        steer: check?.capabilities.steering ?? false,
-        plan: false
-      }
-    }
-    this.state = { selectedId: 'default', instances: [instance] }
+    const selectedId = setup?.providerInstance ?? 'default'
+    const instances = snapshot.providerChecks.flatMap((check): ProviderInstance[] => {
+      if (check.provider !== 'Codex' && check.provider !== 'Claude') return []
+      const selectedSetup = check.providerInstance === selectedId ? setup : undefined
+      const availability = check.availability
+      const untestedVersion = availability
+        ? availability.tested
+          ? null
+          : availability.version
+        : (selectedSetup?.untestedVersion ?? null)
+      const version = availability?.version ?? untestedVersion ?? check.lastSuccessfulCatalog?.version ?? null
+      return [
+        {
+          id: check.providerInstance,
+          provider: check.provider,
+          name: 'Default',
+          command: availability?.executable ?? check.provider.toLowerCase(),
+          configDirectory: '',
+          status: check.checking
+            ? 'checking'
+            : untestedVersion
+              ? 'untested'
+              : check.error
+                ? 'failed'
+                : availability
+                  ? 'ready'
+                  : 'unchecked',
+          version,
+          models: availability?.models ?? check.lastSuccessfulCatalog?.models ?? [],
+          catalogStale: !availability && !!check.lastSuccessfulCatalog,
+          reason: check.error ?? (untestedVersion ? 'This provider version has not been tested.' : null),
+          acknowledgedVersion:
+            version && (check.acknowledgedVersions?.includes(version) || selectedSetup?.acknowledgedVersion === version)
+              ? version
+              : null,
+          capabilities: {
+            questions: check.capabilities.questions,
+            steer: check.capabilities.steering,
+            plan: false
+          }
+        }
+      ]
+    })
+    this.state = { selectedId, instances }
     for (const listener of this.listeners) listener()
   }
   unavailableReason(instanceId: string) {
@@ -94,16 +100,18 @@ export class RealProviders implements ProviderSource {
     return { commandId, accepted: false, sessionId: null, turnId: null, projectId: null, error }
   }
   async select(instanceId: string, commandId: string) {
-    if (this.closed || instanceId !== 'default') return this.refused(commandId, 'Provider instance is unavailable.')
-    // Selecting the sole installed adapter changes no engine state.
-    return { commandId, accepted: true, sessionId: null, turnId: null, projectId: null, error: null }
+    if (this.closed || !this.state.instances.some((entry) => entry.id === instanceId))
+      return this.refused(commandId, 'Provider instance is unavailable.')
+    return this.submit({ kind: 'selectProvider', commandId, providerInstance: instanceId })
   }
   async recheck(instanceId: string, commandId: string) {
-    if (this.closed || instanceId !== 'default') return this.refused(commandId, 'Provider instance is unavailable.')
+    if (this.closed || !this.state.instances.some((entry) => entry.id === instanceId))
+      return this.refused(commandId, 'Provider instance is unavailable.')
     return this.submit({ kind: 'recheckProvider', commandId, providerInstance: instanceId })
   }
   async acknowledge(instanceId: string, version: string, commandId: string) {
-    if (this.closed || instanceId !== 'default') return this.refused(commandId, 'Provider instance is unavailable.')
+    if (this.closed || !this.state.instances.some((entry) => entry.id === instanceId))
+      return this.refused(commandId, 'Provider instance is unavailable.')
     return this.submit({ kind: 'acknowledgeVersion', commandId, providerInstance: instanceId, version })
   }
   close() {

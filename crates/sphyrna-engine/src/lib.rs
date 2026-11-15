@@ -424,6 +424,7 @@ impl Engine {
                         provider: descriptor.name,
                         capabilities: descriptor.capabilities,
                         check_required: descriptor.requires_setup,
+                        acknowledged_versions: Vec::new(),
                         checking: false,
                         availability: None,
                         last_successful_catalog: None,
@@ -433,6 +434,7 @@ impl Engine {
             })
             .collect();
         let setup = descriptor.requires_setup.then(|| SetupState {
+            provider_instance: providers.primary_id().to_string(),
             project_id: None,
             untested_version: None,
             acknowledged_version: None,
@@ -1301,6 +1303,16 @@ impl Engine {
                         receipt.accepted = true;
                     }
                 }
+                Command::SelectProvider {
+                    provider_instance, ..
+                } => {
+                    effect = self.select_provider(
+                        &mut state,
+                        &mut receipt,
+                        &mut changes,
+                        provider_instance,
+                    );
+                }
                 Command::Configure {
                     workspace,
                     model,
@@ -1431,18 +1443,27 @@ impl Engine {
                         .and_then(|check| check.availability.as_ref())
                         .map(|availability| !availability.tested && availability.version == version)
                         .unwrap_or_else(|| {
-                            state
-                                .setup
-                                .as_ref()
-                                .is_some_and(|s| s.untested_version.as_ref() == Some(&version))
+                            state.setup.as_ref().is_some_and(|setup| {
+                                setup.provider_instance == provider_instance
+                                    && setup.untested_version.as_ref() == Some(&version)
+                            })
                         });
-                    if provider_instance != self.0.providers.primary_id() || !awaiting {
+                    if !awaiting {
                         receipt.error =
                             Some("This provider version is not awaiting acknowledgement".into());
                     } else {
-                        let mut setup = state.setup.clone().unwrap();
-                        setup.acknowledged_version = Some(version.clone());
-                        changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
+                        if let Some(mut setup) = state.setup.clone().filter(|setup| {
+                            setup.provider_instance == provider_instance
+                                && setup.untested_version.as_ref() == Some(&version)
+                        }) {
+                            setup.acknowledged_version = Some(version.clone());
+                            changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
+                        }
+                        let mut check = state.provider_checks[&provider_instance].clone();
+                        if !check.acknowledged_versions.contains(&version) {
+                            check.acknowledged_versions.push(version.clone());
+                        }
+                        changes.push(EntityUpdate::ProviderCheckChanged { check });
                         receipt.accepted = true;
                         effect = Some(Effect::AcknowledgeVersion {
                             provider_instance,
@@ -1554,10 +1575,14 @@ impl Engine {
                             workspace.display()
                         ));
                     } else if state.setup.as_ref().is_some_and(|s| {
-                        s.checking
-                            || s.availability.is_none()
-                            || s.selection.is_none()
-                            || s.error.is_some()
+                        self.0
+                            .providers
+                            .descriptor(&s.provider_instance)
+                            .is_some_and(|d| d.requires_setup)
+                            && (s.checking
+                                || s.availability.is_none()
+                                || s.selection.is_none()
+                                || s.error.is_some())
                     }) {
                         receipt.error =
                             Some("Complete provider setup before sending a message".into());
@@ -1567,8 +1592,16 @@ impl Engine {
                             receipt.error =
                                 Some(format!("A Turn is already active in {workspace}"));
                         } else {
-                            let provider_instance = self.0.providers.primary_id().to_string();
-                            let descriptor = self.0.providers.primary().descriptor();
+                            let provider_instance = state
+                                .setup
+                                .as_ref()
+                                .map(|s| s.provider_instance.clone())
+                                .unwrap_or_else(|| self.0.providers.primary_id().to_string());
+                            let descriptor = self
+                                .0
+                                .providers
+                                .descriptor(&provider_instance)
+                                .expect("selected provider registered");
                             let selection = state
                                 .setup
                                 .as_ref()
@@ -1790,7 +1823,11 @@ impl Engine {
             };
             let mut refusal = None;
             if preflight.provider_instance != provider_instance
-                || (provider_instance == self.0.providers.primary_id()
+                || ((matches!(command, Command::StartSession { .. })
+                    || state
+                        .setup
+                        .as_ref()
+                        .is_some_and(|setup| setup.provider_instance == provider_instance))
                     && preflight.generation != state.setup_generation)
             {
                 refusal = Some(
@@ -1880,7 +1917,10 @@ impl Engine {
             {
                 changes.push(update);
             }
-            if provider_instance == self.0.providers.primary_id()
+            if state
+                .setup
+                .as_ref()
+                .is_some_and(|setup| setup.provider_instance == provider_instance)
                 && preflight.provider_instance == provider_instance
                 && preflight.generation == state.setup_generation
                 && let AdmissionResult::Completed(Ok(Some(version))) = &preflight.result
@@ -1942,13 +1982,17 @@ impl Engine {
         match effect {
             Effect::InvalidateTarget => {
                 state.setup_generation += 1;
-                let id = self.0.providers.primary_id();
+                let id = state
+                    .setup
+                    .as_ref()
+                    .map(|s| s.provider_instance.clone())
+                    .unwrap_or_else(|| self.0.providers.primary_id().to_string());
                 *state
                     .provider_check_generations
                     .entry(id.to_string())
                     .or_default() += 1;
-                state.cancel_provider_check(id);
-                if let Some(mut check) = state.provider_checks.get(id).cloned() {
+                state.cancel_provider_check(&id);
+                if let Some(mut check) = state.provider_checks.get(&id).cloned() {
                     check.checking = false;
                     check.availability = None;
                     check.error = Some("Provider target changed; retry the check".into());

@@ -73,7 +73,7 @@ import { TimelineDetailContext, defaultTimelineDetail } from '@/components/sessi
 import { providerChoice, providerMark } from './provider-mapping'
 import { workControlView, workModes } from './work-control-mapping'
 
-/** The only provider instance today; the launch picker shows it as the choice it is. */
+/** Legacy sources without the provider projection expose the original default. */
 const codexInstance = { id: 'default', provider: { name: 'Codex', mark: 'codex' as const } }
 
 export function SessionScreen({ controller }: { controller: SessionController }) {

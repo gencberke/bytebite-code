@@ -4,6 +4,62 @@ pub(super) struct DraftTarget {
     pub project_id: Option<String>,
 }
 impl Engine {
+    pub(super) fn select_provider(
+        &self,
+        state: &mut State,
+        receipt: &mut CommandReceipt,
+        changes: &mut Vec<EntityUpdate>,
+        instance: String,
+    ) -> Option<Effect> {
+        let Some(descriptor) = self.0.providers.descriptor(&instance) else {
+            receipt.error = Some("Provider instance not found".into());
+            return None;
+        };
+        if let Some(error) = &state.runtime_recovery_error {
+            receipt.error = Some(error.clone());
+            return None;
+        }
+        if state
+            .setup
+            .as_ref()
+            .is_some_and(|setup| setup.provider_instance == instance)
+        {
+            receipt.accepted = true;
+            return None;
+        }
+        state.setup_generation += 1;
+        state.setup_model = None;
+        state.setup_effort = None;
+        let previous = state.setup.as_ref();
+        let workspace = previous
+            .map(|s| s.workspace.clone())
+            .unwrap_or_else(|| self.0.fixture_workspace.to_string_lossy().into_owned());
+        let project_id = previous.and_then(|s| s.project_id.clone());
+        let path = std::fs::canonicalize(&workspace)
+            .ok()
+            .filter(|path| path.is_dir());
+        let setup = SetupState {
+            provider_instance: instance,
+            project_id,
+            untested_version: None,
+            acknowledged_version: None,
+            workspace,
+            provider: descriptor.name,
+            checking: descriptor.requires_setup,
+            availability: None,
+            selection: None,
+            error: None,
+            runtime_mode: descriptor.runtime_mode,
+        };
+        receipt.accepted = true;
+        changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
+        descriptor.requires_setup.then_some(Effect::Inspect {
+            generation: state.setup_generation,
+            workspace: path,
+            model: None,
+            effort: None,
+        })
+    }
     pub(super) fn configure(
         &self,
         state: &mut State,
@@ -91,13 +147,13 @@ impl Engine {
         error: String,
     ) {
         state.setup_generation += 1;
-        let instance = self.0.providers.primary_id();
+        let instance = state.setup.as_ref().unwrap().provider_instance.clone();
         *state
             .provider_check_generations
-            .entry(instance.to_string())
+            .entry(instance.clone())
             .or_default() += 1;
-        state.cancel_provider_check(instance);
-        if let Some(mut check) = state.provider_checks.get(instance).cloned() {
+        state.cancel_provider_check(&instance);
+        if let Some(mut check) = state.provider_checks.get(&instance).cloned() {
             check.checking = false;
             check.availability = None;
             check.error = Some(error.clone());

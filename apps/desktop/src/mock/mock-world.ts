@@ -101,6 +101,7 @@ export class MockWorld {
       position: 0
     })
     this.setup = {
+      providerInstance: 'default',
       projectId: null,
       workspace: '/mock/workspaces/new-session',
       provider: 'Codex',

@@ -168,7 +168,11 @@ impl Engine {
             .map(|check| check.provider_instance.clone())
             .collect();
         for instance in pending {
-            if instance == self.0.providers.primary_id() {
+            if state
+                .setup
+                .as_ref()
+                .is_some_and(|setup| setup.provider_instance == instance)
+            {
                 state.setup_generation += 1;
                 let generation = state.setup_generation;
                 let mut setup = state.setup.clone().expect("primary requires setup");
@@ -218,7 +222,11 @@ impl Engine {
             return None;
         }
         receipt.accepted = true;
-        if instance != self.0.providers.primary_id() {
+        if state
+            .setup
+            .as_ref()
+            .is_none_or(|setup| setup.provider_instance != instance)
+        {
             return Some(Effect::RecheckSecondary {
                 provider_instance: instance,
             });
@@ -256,7 +264,12 @@ impl Engine {
     ) {
         self.inspect_instance(
             state,
-            self.0.providers.primary_id().into(),
+            state
+                .setup
+                .as_ref()
+                .expect("setup exists")
+                .provider_instance
+                .clone(),
             Some(generation),
             workspace,
             model,
@@ -317,7 +330,6 @@ impl Engine {
             if state.closing
                 || Self::storage_failed(&state)
                 || state.provider_check_generations.get(&job_instance) != Some(&generation)
-                || setup_generation.is_some_and(|expected| state.setup_generation != expected)
             {
                 return;
             }
@@ -344,7 +356,12 @@ impl Engine {
                 Err(error) => check.error = Some(error.clone()),
             }
             engine.publish(&mut state, EntityUpdate::ProviderCheckChanged { check });
-            if setup_generation.is_some() {
+            if setup_generation.is_some_and(|expected| state.setup_generation == expected)
+                && state
+                    .setup
+                    .as_ref()
+                    .is_some_and(|setup| setup.provider_instance == job_instance)
+            {
                 let acknowledged_versions = state.acknowledged(&job_instance);
                 let mut setup = state.setup.clone().expect("primary requires setup");
                 setup.checking = false;
@@ -375,7 +392,11 @@ impl Engine {
                     &mut state,
                     EntityUpdate::DraftChanged { setup: Some(setup) },
                 );
-            } else if job_instance == engine.0.providers.primary_id()
+            } else if setup_generation.is_none()
+                && state
+                    .setup
+                    .as_ref()
+                    .is_some_and(|setup| setup.provider_instance == job_instance)
                 && let Ok(availability) = &result
                 && let Some(mut setup) = state.setup.clone()
             {

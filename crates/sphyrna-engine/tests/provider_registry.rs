@@ -31,6 +31,7 @@ struct Peer {
     retain_runtime: bool,
     runs: Arc<Mutex<Vec<ObservedRun>>>,
     reaped: Arc<Mutex<Vec<String>>>,
+    inspect_gate: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl Peer {
@@ -42,6 +43,7 @@ impl Peer {
             retain_runtime: false,
             runs: Arc::new(Mutex::new(vec![])),
             reaped: Arc::new(Mutex::new(vec![])),
+            inspect_gate: None,
         }
     }
 }
@@ -74,6 +76,9 @@ impl Provider for Peer {
         _: PathBuf,
         _: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<ProviderAvailability, String> {
+        if let Some(gate) = &self.inspect_gate {
+            gate.notified().await;
+        }
         Ok(ProviderAvailability {
             executable: self.name.into(),
             version: "same-version".into(),
@@ -563,4 +568,151 @@ fn registry_rejects_duplicate_ids_and_capabilities_do_not_invent_support() {
     assert!(!check.check_required);
     assert_eq!(check.capabilities, capabilities);
     assert!(check.last_successful_catalog.is_none());
+}
+
+#[tokio::test]
+async fn selected_provider_owns_draft_and_sessions_without_changing_saved_continuation() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let mut alpha = Peer::new("alpha");
+    alpha.requires_setup = true;
+    alpha.untested = true;
+    let mut beta = Peer::new("beta");
+    beta.requires_setup = true;
+    beta.untested = true;
+    let engine = Engine::open_with_registry(
+        workspace.path().into(),
+        registry("alpha-id", &alpha, Some(("beta-id", &beta))),
+        directory.path().into(),
+    );
+    configure_and_acknowledge(&engine, workspace.path(), "alpha-id").await;
+    let alpha_session = start(&engine, "start-alpha").session_id.unwrap();
+    settled(&engine, &alpha_session, 1).await;
+    let before = engine.subscribe().snapshot.setup.unwrap();
+    let invalid = engine.dispatch(Command::SelectProvider {
+        command_id: "invalid".into(),
+        provider_instance: "missing".into(),
+    });
+    assert!(!invalid.accepted);
+    assert_eq!(engine.subscribe().snapshot.setup.unwrap(), before);
+    assert!(
+        engine
+            .dispatch(Command::SelectProvider {
+                command_id: "select-beta".into(),
+                provider_instance: "beta-id".into()
+            })
+            .accepted
+    );
+    wait(|| {
+        engine
+            .subscribe()
+            .snapshot
+            .setup
+            .is_some_and(|s| !s.checking && s.selection.is_some())
+    })
+    .await;
+    let snapshot = engine.subscribe().snapshot;
+    let setup = snapshot.setup.unwrap();
+    assert_eq!(setup.provider_instance, "beta-id");
+    assert_eq!(setup.workspace, before.workspace);
+    assert_eq!(setup.project_id, before.project_id);
+    assert_eq!(setup.selection.unwrap().provider, "beta");
+    assert_eq!(setup.acknowledged_version, None);
+    assert!(
+        snapshot
+            .provider_checks
+            .iter()
+            .find(|c| c.provider_instance == "beta-id")
+            .unwrap()
+            .acknowledged_versions
+            .is_empty()
+    );
+    assert!(!start(&engine, "beta-unacknowledged").accepted);
+    assert!(
+        engine
+            .dispatch(Command::AcknowledgeVersion {
+                command_id: "ack-beta".into(),
+                provider_instance: "beta-id".into(),
+                version: "same-version".into()
+            })
+            .accepted
+    );
+    let beta_session = start(&engine, "start-beta").session_id.unwrap();
+    settled(&engine, &beta_session, 1).await;
+    assert_eq!(
+        engine
+            .detail(&beta_session)
+            .unwrap()
+            .session
+            .provider_instance,
+        "beta-id"
+    );
+    assert!(send(&engine, "continue-alpha", &alpha_session).accepted);
+    settled(&engine, &alpha_session, 2).await;
+    assert_eq!(
+        alpha.runs.lock().unwrap()[1]
+            .conversation_reference
+            .as_deref(),
+        Some("alpha-conversation")
+    );
+    assert_eq!(beta.runs.lock().unwrap().len(), 1);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn switching_during_check_cannot_overwrite_selected_draft() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let mut alpha = Peer::new("alpha");
+    alpha.requires_setup = true;
+    alpha.inspect_gate = Some(gate.clone());
+    let mut beta = Peer::new("beta");
+    beta.requires_setup = true;
+    let engine = Engine::open_with_registry(
+        workspace.path().into(),
+        registry("alpha-id", &alpha, Some(("beta-id", &beta))),
+        directory.path().into(),
+    );
+    assert!(
+        engine
+            .dispatch(Command::Configure {
+                command_id: "check-alpha".into(),
+                workspace: workspace.path().to_string_lossy().into(),
+                model: None,
+                effort: None,
+                project_id: None
+            })
+            .accepted
+    );
+    wait(|| {
+        engine
+            .subscribe()
+            .snapshot
+            .setup
+            .is_some_and(|s| s.checking)
+    })
+    .await;
+    assert!(
+        engine
+            .dispatch(Command::SelectProvider {
+                command_id: "select-beta".into(),
+                provider_instance: "beta-id".into()
+            })
+            .accepted
+    );
+    wait(|| {
+        engine
+            .subscribe()
+            .snapshot
+            .setup
+            .is_some_and(|s| !s.checking && s.selection.is_some())
+    })
+    .await;
+    gate.notify_waiters();
+    sleep(Duration::from_millis(30)).await;
+    let setup = engine.subscribe().snapshot.setup.unwrap();
+    assert_eq!(setup.provider_instance, "beta-id");
+    assert_eq!(setup.selection.unwrap().provider, "beta");
+    engine.shutdown().await;
 }
