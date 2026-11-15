@@ -96,3 +96,22 @@ rules and their ordering/lifecycle boundaries, and inspected existing engine and
 native evidence. It ran hash comparisons and whitespace checks, without rerunning
 suites. [Recorded report](../../artifacts/gen60-review/strict-review.md).
 Only review metadata was added after the inspected snapshot.
+
+## Integration follow-up — 2026-11-16
+
+This supplement preserves the original review identity above. The owner later
+authorized local commits/main integration; `637e833` reconciles committed main
+`3cbb8db` and the selected-provider catalog guard. The
+[journey supplement](../journeys.md#committed-main-reconciliation-and-acceptance-limit--2026-11-16)
+records 42 focused checks, native passes and their source/build identity.
+
+- **State:** review required for final assembled integration; unconditional
+  acceptance is limited by the open shutdown/reopen risk.
+- **Last follow-up:** GPT-6.1 Sol, Codex strict-reviewer subagent
+  `/root/gen60_strict_review`, same parent thread; source `637e833`, 2026-11-16.
+- **Open risk:** [GEN-90](https://linear.app/gencberke/issue/GEN-90), one real
+  ownership-lock failure during the unselected engine run. The reviewer found
+  no confirmed introduced regression, but the retaining owner and cause are
+  unknown. An exact-test pass and three baseline-suite passes do not clear it.
+
+Current writer coordination and pending main integration remain in Linear.

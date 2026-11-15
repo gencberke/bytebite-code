@@ -2436,6 +2436,44 @@ names the exact reviewer and scope. Only review metadata follows the inspected
 snapshot. Main integration and GEN-89 retain the limits recorded above.
 
 
+### Committed-main reconciliation and acceptance limit — 2026-11-16
+
+The owner authorized local checkpoint/main integration. `4e7a903` records the
+original delivery; integration revision `637e833` merges committed main
+`3cbb8db` in the isolated worktree. It preserves provider-generation/setup
+checks and applies the model catalog only to the selected Session provider
+instance. A real-store assertion rejects an unsupported model on a non-primary
+provider; reverting the catalog guard makes that assertion fail.
+
+On this revision, 42 focused engine checks pass (selected suites run serially),
+as do affected strict Clippy, Rust formatting, contracts freshness, docs and
+whitespace. Native queue and queue recovery pass on one binary, SHA-256
+`c3cd637f31376067bf0d057a60e5f7f5f63ec18565e0ea5fa76c8d5cff94b418`.
+Evidence: `artifacts/gen60-integration/engine/`, `catalog-red.log`,
+`catalog-green.log`, and native runs `2026-11-15T23-19-30.040Z` and
+`2026-11-15T23-22-31.431Z`. The isolated port is 4459; a preload supplies
+`SPHYRNA_ACCEPTANCE_BACKGROUND=1` to the host, so these runs keep windows hidden.
+The outer build metadata's `backgroundWindow:false` describes the outer
+environment, not the host override; raw metadata is preserved.
+
+A later unselected GEN-61 runner check on the same engine source fails the
+immediate store-reopen assertion in
+`blocked_queue_preflight_does_not_retain_store_after_shutdown`: queue suite
+15/16, ownership lock `EWOULDBLOCK`, not SQLite busy timeout. The exact test
+passes alone. Three controlled queue-suite runs using `3cbb8db` engine sources
+pass; these observations establish neither baseline reproduction nor cause.
+See [GEN-90](https://linear.app/gencberke/issue/GEN-90) and
+`artifacts/gen61/default-engine-rebuilt.log` in the tooling worktree.
+
+GPT-6.1 Sol, the same strict-reviewer subagent, inspected this new evidence and
+found no confirmed introduced regression: admission/lifetime/shutdown/store
+ownership code and the failing test are unchanged from both earlier bases.
+The owner retaining the lock is unknown. Its previous unconditional acceptance
+recommendation is therefore limited by this open shutdown/reopen risk; selected
+and native passes retain their stated scope. The completion owner's follow-up
+record is `artifacts/gen60-review/integration-followup.md`. No latest-main
+acceptance, concurrency fix or installed-provider run is claimed here.
+
 ## GEN-15 installed Claude and provider selection
 
 Observed on 2026-11-16, assembled main through `ffc4ea5`, preserving GEN-47
