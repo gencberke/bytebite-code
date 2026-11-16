@@ -8,7 +8,8 @@ const saved = {
   translucentSidebar: true,
   translucentConversation: false,
   transparency: 'high',
-  material: 'liquidGlass'
+  material: 'liquidGlass',
+  motion: 'reduced'
 }
 const receipt = (command, patch = {}) => ({
   commandId: command.commandId,
@@ -29,7 +30,8 @@ const commandId = () => `command-${++id}`
 test('a saved value from another version keeps the fields it can read and defaults the rest', async () => {
   const source = new RealAppearance(
     async (command) => receipt(command),
-    async () => snapshot(4, { ...saved, colorTheme: 'sepia', transparency: 7, material: 'mica', extra: true }),
+    async () =>
+      snapshot(4, { ...saved, colorTheme: 'sepia', transparency: 7, material: 'mica', motion: 'slow', extra: true }),
     commandId
   )
   await source.load()
@@ -37,7 +39,8 @@ test('a saved value from another version keeps the fields it can read and defaul
     ...saved,
     colorTheme: 'neutral',
     transparency: 'medium',
-    material: 'frosted'
+    material: 'frosted',
+    motion: 'system'
   })
   assert.deepEqual(source.read().draft, source.read().committed)
 })
@@ -66,6 +69,30 @@ test('a failed save returns the window to the saved appearance and Retry stores 
   await source.retry()
   assert.equal(source.read().status, 'saved')
   assert.deepEqual(sent.at(-1).setting, { key: 'appearance', value: { ...saved, colorTheme: 'cool' } })
+})
+
+test('an old failure cannot replace a newer appearance choice that is still saving', async () => {
+  const requests = []
+  const source = new RealAppearance(
+    (command) => new Promise((resolve) => requests.push({ command, resolve })),
+    async () => snapshot(1, saved),
+    commandId
+  )
+  await source.load()
+  source.update({ motion: 'full' })
+  source.update({ motion: 'reduced' })
+  requests[1].resolve(receipt(requests[1].command))
+  await new Promise(setImmediate)
+  source.update({ motion: 'full' })
+  requests[0].resolve(receipt(requests[0].command, { accepted: false, error: 'Old save failed' }))
+  await new Promise(setImmediate)
+
+  assert.equal(source.read().status, 'saving')
+  assert.equal(source.read().draft.motion, 'full')
+  requests[2].resolve(receipt(requests[2].command))
+  await new Promise(setImmediate)
+  assert.equal(source.read().status, 'saved')
+  assert.equal(source.read().draft.motion, 'full')
 })
 
 test('changes older than the read are ignored and newer ones, including removal, are adopted', async () => {

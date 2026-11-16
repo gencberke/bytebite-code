@@ -33,14 +33,15 @@ export function AttachmentChips({ attachments, onRemove, onInspect }: Attachment
           {onRemove ? (
             <IconButton
               // Opaque fills: it overlaps the thumbnail's corner. The mark stays small; a
-              // transparent edge grows its hit area to the control-xs step, above the next tile.
+              // transparent control-xs square, anchored to its right edge, grows the hit area
+              // up, down and inward only, so it never reaches the next tile.
               variant="secondary"
               size="2xs"
               side="top"
               label={`Remove ${attachment.name}`}
               tooltip="Remove"
               onClick={() => onRemove(attachment.id)}
-              className="absolute -top-2 -right-2 z-10 rounded-full border text-muted-foreground before:absolute before:top-1/2 before:left-1/2 before:size-control-xs before:-translate-1/2 hover:text-foreground"
+              className="absolute -top-2 -right-2 z-10 rounded-full border text-muted-foreground before:absolute before:top-1/2 before:right-0 before:size-control-xs before:-translate-y-1/2 hover:text-foreground"
             >
               <X className="size-3" />
             </IconButton>

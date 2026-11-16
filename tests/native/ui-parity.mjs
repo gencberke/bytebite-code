@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { CodexApp, until, waitForHistoryContent } from './codex-app.mjs'
 import { providerState } from './provider-state.mjs'
+import { appearanceSettings } from './appearance-settings.mjs'
 import { largeFileDiff, unavailableFileDiff } from './file-diff.mjs'
 import { chatScroll } from './chat-scroll.mjs'
 import { pagingSmoke } from './paging-smoke.mjs'
@@ -251,6 +252,21 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await mkdir(app.control, { recursive: true })
     await app.gate('hold-models')
   })
+  if (only === 'appearance')
+    await scenario('appearance', 'ordinary', async (app) => {
+      try {
+        await appearanceSettings(app)
+      } finally {
+        if (
+          app.browser &&
+          (await app.browser
+            .$('[data-slot="settings-page"]')
+            .isExisting()
+            .catch(() => false))
+        )
+          await app.browser.$('button[aria-label="Close settings"]').click()
+      }
+    })
   await scenario('diff-large', 'diff-large', largeFileDiff)
   await scenario('diff-unavailable', 'diff-unavailable', unavailableFileDiff)
   await scenario('chat-scroll', 'ordinary', chatScroll)

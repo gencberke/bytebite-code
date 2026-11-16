@@ -27,6 +27,7 @@ export class RealAppearance implements AppearanceSource {
     error: null
   }
   private sequence = 0
+  private lastAttempt = 0
   private pending = 0
   /** The value a failed save tried to store, for Retry. */
   private failed: AppearancePreferences | null = null
@@ -83,7 +84,8 @@ export class RealAppearance implements AppearanceSource {
   }
 
   private async save(draft: AppearancePreferences) {
-    const attempt = ++this.pending
+    const attempt = ++this.lastAttempt
+    this.pending = attempt
     this.set({ draft, status: 'saving', error: null })
     let error: string | null = null
     try {

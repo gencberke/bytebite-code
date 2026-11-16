@@ -64,6 +64,15 @@ no-work-before-Send and fixed Session option behavior. Compare the matching
 `pnpm test:native --mock --case providers` captures separately; neither establishes
 installed-provider account isolation or complete J01 management.
 
+## Appearance settings
+
+`pnpm test:native --ui-parity --case appearance` changes Motion through the real
+Settings page, checks the working indicator, and verifies the saved choice after
+Quit and restart. It also checks the disabled transparency controls and captures
+the corresponding real and fixture states in light and dark. Only the external
+provider is scripted. Hidden captures do not establish physical input or animation
+timing, and the provisional transparency note still needs owner acceptance.
+
 ## Recovery A2 focused native flow
 
 The real history/message smoke is selected with

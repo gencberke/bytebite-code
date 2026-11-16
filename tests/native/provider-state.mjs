@@ -31,7 +31,7 @@ export async function providerState(app) {
   await state('ready')
   await passiveStartup(app, [])
   assert.match(await row().getText(), /Models: Scripted Codex model/)
-  assert.match(await row().getText(), /Questions unavailable · Plan unavailable · Steering unavailable/)
+  assert.match(await row().getText(), /Questions · Plan · Steering unavailable/)
   await app.appearance('settings-ready')
   await close()
   await app.setup()

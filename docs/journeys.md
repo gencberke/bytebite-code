@@ -27,7 +27,7 @@ work is tracked. Research dossiers are linked from the journey names.
 | [Attachments and editor links](reference/journey-j07-attachments-findings.md) | Not connected | [GEN-23](https://linear.app/gencberke/issue/GEN-23), [GEN-24](https://linear.app/gencberke/issue/GEN-24) |
 | [Git and changes](reference/journey-j08-changes-findings.md) | Read-only panel of current uncommitted changes | Owner acceptance: [GEN-12](https://linear.app/gencberke/issue/GEN-12). Per-Turn diffs and Git actions are later |
 | [Exact Revert](reference/journey-j09-revert-findings.md) | Deferred beyond M1 (D-41) | [GEN-42](https://linear.app/gencberke/issue/GEN-42) |
-| [Settings and shell](reference/journey-j10-settings-findings.md) | Shell, provider page; Appearance (light/dark, Neutral/Warm/Cool, sidebar and conversation transparency) saved and applied, owner acceptance pending ([GEN-47](https://linear.app/gencberke/issue/GEN-47), [checkpoint](design/ui-implementation-checkpoint.md#gen-47-color-themes-and-window-transparency--2026-11-15)) | [GEN-25](https://linear.app/gencberke/issue/GEN-25), [GEN-26](https://linear.app/gencberke/issue/GEN-26), [GEN-27](https://linear.app/gencberke/issue/GEN-27) |
+| [Settings and shell](reference/journey-j10-settings-findings.md) | Shell, provider page; Appearance (light/dark, Neutral/Warm/Cool, Motion, sidebar and conversation transparency) saved and applied, owner acceptance pending ([GEN-47](https://linear.app/gencberke/issue/GEN-47), [checkpoint](design/ui-implementation-checkpoint.md#gen-47-color-themes-and-window-transparency--2026-11-15)) | [GEN-25](https://linear.app/gencberke/issue/GEN-25), [GEN-26](https://linear.app/gencberke/issue/GEN-26), [GEN-27](https://linear.app/gencberke/issue/GEN-27) |
 
 Every in-scope journey still needs the owner's acceptance where its issue says
 so. The [roadmap](roadmap.md) gives scope and dependencies.
@@ -2680,3 +2680,35 @@ replace the retained failure. Full `pnpm check`, blanket native coverage and
 M1 completion are not claimed. Source/build/checkpoint identities and logs are
 in `artifacts/combined-checkpoint-2026-11-16/`; final commit identities live in
 the linked Linear issues. All durable docs are included in the checkpoint.
+
+## GEN-47 and GEN-63 main integration — 2026-11-16
+
+The owner requested review, integration and push of the Motion and UI-review
+work. The assembled source merges main `2970231` with `gen-47-motion` `7dab365`.
+An existing appearance-save race also affected Motion: an older failed request
+could be mistaken for a newer pending save after the counter was reused. Save
+attempts now have distinct identities. The new regression failed with `error`
+instead of `saving` before the fix and passed afterward; the changed source
+blob is `4ec65fc5be66e864ca3fe2ec2176a98809085a5f`.
+
+| Check | Observed result |
+| --- | --- |
+| `pnpm test:app` | 291 passed, including the late-failure regression and Motion root test. |
+| `pnpm test:native --ui-parity --case appearance` | Passed in hidden native WebKit with a scripted provider: Motion affects the running indicator, survives Quit/restart, and transparency controls and their explanation follow the real setting. Evidence: `artifacts/native/2026-11-16T07-16-50.178Z`. |
+| `pnpm test:native --built --ui-parity --case providers` | Passed on the same binary. The old assertion expected Questions and Plan unavailable; the actual Codex descriptor and work-mode catalog support them, while steering is unavailable. The exact assertion was updated. Evidence: `artifacts/native/2026-11-16T07-18-05.326Z`. |
+| `pnpm test:native --built --work-modes` | Both scripted provider journeys passed on the same binary. Evidence: `artifacts/native/2026-11-16T07-18-11.098Z`. |
+| Focused quality checks | UI system, lint, desktop typecheck, generated contracts, documentation, the appearance contract test and the bounded UI-pattern tests (4) passed. Formatting passes on the integration's changed files; the aggregate format check still reports the unchanged `tests/app/history-window.test.mjs` and `apps/desktop/src/app/session-history-state.ts`, both already unformatted at parent `2970231`. |
+
+The native binary SHA-256 was
+`9797e3c78e9f3776943c419e22e4aa513da7160495d831fcdcd55e96c9059343`.
+The hidden runs used port 4459, two Rust build jobs and a 2 GiB Node heap;
+their staging and owned-process cleanup passed. The initial new appearance test
+failed on an incorrect test selector, then passed after correcting it; the
+initial provider run exposed the stale capability assertion described above.
+
+The [checkpoint](design/ui-implementation-checkpoint.md) links the matching
+opaque Transparency app/fixture pictures in light and dark and identifies their
+limits. The separate branch review covers the attachment and dialog fixtures;
+their native comparison, physical input and owner visual acceptance remain open.
+No live provider or full native suite was run for this integration. The earlier
+GEN-90 store-lock failure remains open despite the passing parent engine run.

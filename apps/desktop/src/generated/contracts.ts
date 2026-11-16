@@ -13,7 +13,9 @@ export type TransparencyLevel = "low" | "medium" | "high";
 
 export type WindowMaterial = "frosted" | "liquidGlass";
 
-export type AppearancePreferences = { mode: AppearanceMode, colorTheme: ColorTheme, translucentSidebar: boolean, translucentConversation: boolean, transparency: TransparencyLevel, material: WindowMaterial, };
+export type MotionPreference = "system" | "full" | "reduced";
+
+export type AppearancePreferences = { mode: AppearanceMode, colorTheme: ColorTheme, translucentSidebar: boolean, translucentConversation: boolean, transparency: TransparencyLevel, material: WindowMaterial, motion: MotionPreference, };
 
 export type ProviderCapabilities = { continuation: boolean, interrupt: boolean, approvals: boolean, steering: boolean, questions: boolean, rollback: boolean, fork: boolean, attachments: boolean, };
 

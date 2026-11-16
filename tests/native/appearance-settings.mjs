@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { until } from './codex-app.mjs'
+
+/** Settings and persistence use the real app, engine and store; only the provider is scripted. */
+export async function appearanceSettings(app) {
+  let { browser } = app
+  const openAppearance = async () => {
+    await browser.$('button[aria-label="Settings"]').click()
+    await browser.$('[data-slot="settings-page"]').waitForDisplayed()
+    await browser.$('aside[aria-label="Settings pages"]').$('button=Appearance').click()
+    await browser.$('[aria-label="Motion"]').waitForDisplayed()
+  }
+  const saved = () =>
+    until(
+      async () => (await browser.$('[data-slot="settings-save-status"]').getAttribute('data-save-status')) === 'saved',
+      'appearance saved'
+    )
+  const chooseMotion = async (label, value) => {
+    const option = browser.$('[aria-label="Motion"]').$(`button=${label}`)
+    await option.click()
+    await until(async () => (await option.getAttribute('data-state')) === 'on', `${label} motion selected`)
+    await saved()
+    assert.equal(await browser.execute(() => document.documentElement.dataset.motion), value)
+  }
+  const closeSettings = () => browser.$('button[aria-label="Close settings"]').click()
+  const captureTransparency = async (name) => {
+    const section = browser.$('section[aria-label="Transparency"]')
+    await section.scrollIntoView()
+    await browser.execute(() => {
+      document.body.getBoundingClientRect()
+      // Occluded WebKit can pause finite transitions at their previous visual state.
+      for (const animation of document.getAnimations()) {
+        if (animation.effect?.getTiming().iterations !== Infinity) {
+          try {
+            animation.finish()
+          } catch {
+            // Detached animations do not affect the capture.
+          }
+        }
+      }
+    })
+    await section.saveScreenshot(join(app.output, `${name}.png`))
+  }
+
+  await openAppearance()
+  assert.equal(await browser.execute(() => document.documentElement.dataset.motion ?? null), null)
+  const note = browser.$('p=Amount and Material apply once the sidebar or the conversation is translucent.')
+  assert.equal(await note.isDisplayed(), true)
+  const amount = browser.$('[aria-label="Transparency amount"]').$('button=Low 20%')
+  assert.equal(await amount.isEnabled(), false)
+  await browser.$('button[aria-label="Translucent sidebar"]').click()
+  await until(() => amount.isEnabled(), 'transparency amount enabled')
+  assert.equal(await note.isExisting(), false)
+  await browser.$('button[aria-label="Translucent sidebar"]').click()
+  await chooseMotion('Reduced', 'reduced')
+  await closeSettings()
+
+  await app.setup()
+  await app.send('Keep working while I change the motion setting')
+  await app.partial()
+  const spinner = () => browser.$('[data-slot="session-state-icon"] .animate-spin')
+  await spinner().waitForExist()
+  assert.equal((await spinner().getCSSProperty('animation-name')).value, 'none')
+  await openAppearance()
+  await chooseMotion('Full', 'full')
+  await closeSettings()
+  assert.notEqual((await spinner().getCSSProperty('animation-name')).value, 'none')
+  await app.gate('continue')
+  await app.terminal('completed', { expand: false })
+
+  await openAppearance()
+  await chooseMotion('Reduced', 'reduced')
+  await closeSettings()
+  await app.close()
+  await app.open()
+  browser = app.browser
+  await openAppearance()
+  assert.equal(await browser.$('[aria-label="Motion"]').$('button=Reduced').getAttribute('data-state'), 'on')
+  assert.equal(await browser.execute(() => document.documentElement.dataset.motion), 'reduced')
+
+  for (const [label, theme] of [
+    ['Light', 'light'],
+    ['Dark', 'dark']
+  ]) {
+    await browser.$('[aria-label="Theme"]').$(`button=${label}`).click()
+    await saved()
+    await until(
+      async () =>
+        (await browser.execute(() => document.documentElement.classList.contains('dark'))) === (theme === 'dark'),
+      `${theme} appearance applied`
+    )
+    await captureTransparency(`app-transparency-${theme}`)
+  }
+  await closeSettings()
+
+  const origin = await browser.getUrl()
+  for (const theme of ['light', 'dark']) {
+    await browser.url(
+      new URL(
+        `/fixtures.html?file=components/settings/settings&state=appearance&bare=1&theme=${theme}&motion=reduced`,
+        origin
+      ).href
+    )
+    await browser.$('[data-fixture-root]').waitForExist({ timeout: 15000 })
+    await browser.$('[aria-label="Motion"]').$('button=Reduced').click()
+    await captureTransparency(`fixture-transparency-${theme}`)
+  }
+  await browser.url(origin)
+  await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
+  app.result.assertions.push(
+    'Motion applies to the real working indicator, persists across app restart and leaves the transparency controls truthful; matching fixture and app transparency states are captured in light and dark'
+  )
+}
