@@ -101,6 +101,8 @@ export class MockWorld {
       position: 0
     })
     this.setup = {
+      workModeRevision: 'mock-draft',
+      workModes: null,
       providerInstance: 'default',
       projectId: null,
       workspace: '/mock/workspaces/new-session',
@@ -579,6 +581,7 @@ export class MockWorld {
     const instance = this.providers?.read().instances.find((entry) => entry.id === providerInstance)
     if (this.providers && !instance) throw new Error('Selected provider instance is missing.')
     const session: Session = {
+      nextWorkModes: null,
       queue: { entries: [], paused: false, pauseReason: null },
       id: this.id(),
       title: text.trim() ? text.slice(0, 64) : 'New Session',
@@ -625,6 +628,7 @@ export class MockWorld {
       this.workControl?.options(id) ??
       (this.workControl ? { selection: this.setup.selection!, ...this.workControl.read().draft } : undefined)
     const turn: Turn = {
+      workModes: null,
       id: this.id(),
       sessionId: id,
       position: session.turns.length,

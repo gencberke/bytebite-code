@@ -1,0 +1,116 @@
+import { spawnSync } from 'node:child_process'
+import { homedir } from 'node:os'
+import { dirname, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+// Check declarations rather than the resolved graph: Cargo's resolved graph can
+// omit optional dependencies and dependencies for targets other than this host.
+// Check normal and build dependencies; only dev dependencies are exempt.
+export function checkRustBoundaries(metadata) {
+  if (!metadata || !Array.isArray(metadata.packages) || !Array.isArray(metadata.workspace_members)) {
+    throw new Error('Cargo metadata must contain packages and workspace_members arrays')
+  }
+  const byId = new Map()
+  for (const pkg of metadata.packages) {
+    if (
+      !pkg ||
+      typeof pkg.id !== 'string' ||
+      typeof pkg.name !== 'string' ||
+      typeof pkg.manifest_path !== 'string' ||
+      !Array.isArray(pkg.dependencies) ||
+      byId.has(pkg.id)
+    ) {
+      throw new Error('Cargo metadata contains an invalid or duplicate package')
+    }
+    byId.set(pkg.id, pkg)
+  }
+  const members = metadata.workspace_members.map((id) => {
+    const pkg = byId.get(id)
+    if (!pkg) throw new Error(`Workspace member missing from Cargo metadata: ${id}`)
+    return pkg
+  })
+  const byName = new Map()
+  const byPath = new Map()
+  for (const pkg of members) {
+    const path = resolve(dirname(pkg.manifest_path))
+    if (byName.has(pkg.name) || byPath.has(path)) throw new Error(`Duplicate workspace package: ${pkg.name}`)
+    byName.set(pkg.name, pkg)
+    byPath.set(path, pkg)
+  }
+  for (const name of ['sphyrna-engine', 'sphyrna-codex', 'sphyrna-claude']) {
+    if (!byName.has(name)) throw new Error(`Required workspace package missing: ${name}`)
+  }
+  const graph = new Map()
+  for (const pkg of members) {
+    const edges = []
+    for (const dep of pkg.dependencies) {
+      if (
+        !dep ||
+        typeof dep.name !== 'string' ||
+        ![null, 'dev', 'build'].includes(dep.kind) ||
+        !(dep.path == null || typeof dep.path === 'string')
+      ) {
+        throw new Error(`Invalid dependency metadata in ${pkg.name}`)
+      }
+      if (dep.kind === 'dev') continue
+      let target = null
+      if (dep.path != null) {
+        target = byPath.get(resolve(dep.path))
+        if (!target || target.name !== dep.name) {
+          throw new Error(`Unknown path dependency ${dep.name} in ${pkg.name}: ${dep.path}`)
+        }
+      }
+      edges.push({ name: dep.name, target })
+    }
+    graph.set(pkg.name, edges)
+  }
+  const adapters = new Set(['sphyrna-codex', 'sphyrna-claude'])
+  const engineRoots = ['sphyrna-engine', 'sphyrna-queue'].filter((name) => byName.has(name))
+  const violations = []
+  function traverse(root, forbidden) {
+    const seen = new Set([root])
+    const pending = [[root, [root]]]
+    while (pending.length) {
+      const [name, path] = pending.shift()
+      for (const edge of graph.get(name)) {
+        const next = [...path, edge.name]
+        if (forbidden(edge.name)) violations.push(next.join(' -> '))
+        if (edge.target && !seen.has(edge.name)) {
+          seen.add(edge.name)
+          pending.push([edge.name, next])
+        }
+      }
+    }
+  }
+  for (const root of engineRoots) {
+    traverse(
+      root,
+      (name) => adapters.has(name) || name === 'sphyrna-desktop' || name === 'tauri' || name.startsWith('tauri-')
+    )
+  }
+  for (const root of adapters) traverse(root, (name) => engineRoots.includes(name))
+  return violations
+}
+
+function main() {
+  const env = { ...process.env, PATH: `${homedir()}/.cargo/bin:${process.env.PATH ?? ''}` }
+  const result = spawnSync('cargo', ['metadata', '--format-version', '1', '--no-deps'], {
+    encoding: 'utf8',
+    env,
+    maxBuffer: 64 * 1024 * 1024
+  })
+  if (result.error || result.status !== 0) throw new Error(`cargo metadata failed: ${result.error ?? result.stderr}`)
+  const violations = checkRustBoundaries(JSON.parse(result.stdout))
+  if (violations.length)
+    throw new Error(`Forbidden Rust non-dev dependencies:\n${violations.map((path) => `  ${path}`).join('\n')}`)
+  console.log('Rust non-dev dependency boundaries passed.')
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    main()
+  } catch (error) {
+    console.error(`Rust dependency boundary check failed: ${error.message}`)
+    process.exitCode = 1
+  }
+}

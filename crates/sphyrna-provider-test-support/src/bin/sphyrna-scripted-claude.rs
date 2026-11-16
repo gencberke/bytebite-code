@@ -70,6 +70,9 @@ enum Scenario {
     SnapshotOnlyChild,
     BlocksEmpty,
     BlocksThinking,
+    EnterPlan,
+    ExitPlan,
+    StatusMismatch,
 }
 
 impl Scenario {
@@ -102,6 +105,9 @@ impl Scenario {
             Ok("snapshot-only-child") => Ok(Self::SnapshotOnlyChild),
             Ok("blocks-empty") => Ok(Self::BlocksEmpty),
             Ok("blocks-thinking") => Ok(Self::BlocksThinking),
+            Ok("enter-plan") => Ok(Self::EnterPlan),
+            Ok("exit-plan") => Ok(Self::ExitPlan),
+            Ok("status-mismatch") => Ok(Self::StatusMismatch),
             _ => Err("set a supported SPHYRNA_CLAUDE_SCENARIO".into()),
         }
     }
@@ -111,6 +117,7 @@ struct Options {
     model: String,
     permission_mode: String,
     permission_prompts: String,
+    disallowed_tools: String,
     tools: Option<String>,
     resume: Option<String>,
     session: String,
@@ -132,6 +139,7 @@ fn options(args: &[String]) -> Result<Options, String> {
     let mut model = "scripted-model".to_owned();
     let mut permission_mode = "default".to_owned();
     let mut permission_prompts = "host".to_owned();
+    let mut disallowed_tools = String::new();
     let mut tools = None;
     let mut resume = None;
     let mut session = SESSION.to_owned();
@@ -148,7 +156,8 @@ fn options(args: &[String]) -> Result<Options, String> {
             | "--output-format"
             | "--tools"
             | "--permission-prompt-tool"
-            | "--permission-prompts" => {
+            | "--permission-prompts"
+            | "--disallowedTools" => {
                 let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
                 match arg.as_str() {
                     "--model" => model.clone_from(value),
@@ -162,6 +171,7 @@ fn options(args: &[String]) -> Result<Options, String> {
                     "--resume" => resume = Some(value.clone()),
                     "--session-id" => session.clone_from(value),
                     "--permission-prompts" => permission_prompts.clone_from(value),
+                    "--disallowedTools" => disallowed_tools.clone_from(value),
                     "--tools" => tools = Some(value.clone()),
                     "--input-format" | "--output-format" if value != "stream-json" => {
                         return Err(format!("{arg} must be stream-json for this peer"));
@@ -190,6 +200,7 @@ fn options(args: &[String]) -> Result<Options, String> {
         model,
         permission_mode,
         permission_prompts,
+        disallowed_tools,
         tools,
         resume,
         session,
@@ -352,7 +363,11 @@ impl Peer {
     }
 
     fn tool_input(&self) -> Value {
-        if self.scenario == Scenario::Question {
+        if self.scenario == Scenario::ExitPlan {
+            json!({"plan":"# Plan\n1. Inspect files"})
+        } else if self.scenario == Scenario::EnterPlan {
+            json!({})
+        } else if self.scenario == Scenario::Question {
             json!({"questions":questions()})
         } else {
             json!({"file_path":self.workspace.join("approved.txt"), "content":"approved\n"})
@@ -360,7 +375,11 @@ impl Peer {
     }
 
     fn request_tool(&self) -> Result<(), String> {
-        let name = if self.scenario == Scenario::Question {
+        let name = if self.scenario == Scenario::EnterPlan {
+            "EnterPlanMode"
+        } else if self.scenario == Scenario::ExitPlan {
+            "ExitPlanMode"
+        } else if self.scenario == Scenario::Question {
             "AskUserQuestion"
         } else {
             "Write"
@@ -409,6 +428,16 @@ impl Peer {
                 .map_err(|error| format!("save fixture session: {error}"))?;
         }
         self.active = true;
+        fs::write(
+            self.directory.join("disallowed-tools"),
+            &self.options.disallowed_tools,
+        )
+        .map_err(|e| e.to_string())?;
+        fs::write(
+            self.directory.join("effective-mode"),
+            &self.options.permission_mode,
+        )
+        .map_err(|e| e.to_string())?;
         fs::write(self.directory.join("user-received"), "received")
             .map_err(|error| format!("record user message: {error}"))?;
         self.init()?;
@@ -537,7 +566,12 @@ impl Peer {
                     json!({"type":"content_block_delta", "index":0,"delta":{"type":"text_delta","text":"unexpected"}}),
                 )?;
             }
-            Scenario::Approval
+            Scenario::StatusMismatch => {
+                send(json!({"type":"system","subtype":"status","permissionMode":"unexpected"}))?;
+            }
+            Scenario::EnterPlan
+            | Scenario::ExitPlan
+            | Scenario::Approval
             | Scenario::EarlyPermission
             | Scenario::ApprovalCancel
             | Scenario::Question
@@ -621,6 +655,8 @@ impl Peer {
             || !matches!(
                 self.scenario,
                 Scenario::Approval
+                    | Scenario::EnterPlan
+                    | Scenario::ExitPlan
                     | Scenario::EarlyPermission
                     | Scenario::ApprovalCancel
                     | Scenario::Question
@@ -633,6 +669,13 @@ impl Peer {
         }
         let choice = &response["response"];
         let denied = choice["behavior"] == "deny";
+        if matches!(self.scenario, Scenario::EnterPlan | Scenario::ExitPlan) {
+            fs::write(self.directory.join("mode-answer"), choice.to_string())
+                .map_err(|e| e.to_string())?;
+            if !denied {
+                return Err("mode transition was not denied".into());
+            }
+        }
         let content = match choice["behavior"].as_str() {
             Some("allow") if self.scenario == Scenario::ToolError => {
                 "scripted tool error".to_owned()

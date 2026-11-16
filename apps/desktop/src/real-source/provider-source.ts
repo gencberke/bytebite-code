@@ -61,7 +61,7 @@ export class RealProviders implements ProviderSource {
           capabilities: {
             questions: check.capabilities.questions,
             steer: check.capabilities.steering,
-            plan: false
+            plan: check.workModeCatalog?.supportsPlan ?? false
           }
         }
       ]

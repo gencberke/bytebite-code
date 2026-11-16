@@ -877,8 +877,12 @@ impl HistoryStore {
         }
         let first_user:Option<String>=self.connection.query_row("SELECT CASE WHEN length(CAST(id AS BLOB))<=4096 THEN id END FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"userMessage\"' ORDER BY position LIMIT 1",params![session,identity.id],|r| r.get(0)).optional().map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
         let last_assistant:Option<String>=self.connection.query_row("SELECT CASE WHEN length(CAST(id AS BLOB))<=4096 THEN id END FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"assistantMessage\"' AND completed=1 ORDER BY position DESC LIMIT 1",params![session,identity.id],|r| r.get(0)).optional().map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
+        let plans: u32 = self.connection.query_row(
+            "SELECT count(*) FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"plan\"'",
+            params![session, identity.id], |row| row.get(0),
+        ).map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
         let unfinished_message: bool = self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind IN ('\"assistantMessage\"','\"reasoning\"') AND completed=0)",
+            "SELECT EXISTS(SELECT 1 FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind IN ('\"assistantMessage\"','\"reasoning\"','\"plan\"') AND completed=0)",
             params![session,identity.id], |row| row.get(0),
         ).map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
         if unfinished_message && unfinished == 0 {
@@ -926,6 +930,7 @@ impl HistoryStore {
             item_count: items,
             request_count: requests,
             notice_count: notices,
+            plan_count: plans,
             has_unfinished_content: unfinished > 0,
             has_unfinished_message_content: unfinished_message,
         })
@@ -1057,6 +1062,7 @@ impl HistoryStore {
         let (name, filter) = match which {
             HistoryItemCollection::All => ("items", ""),
             HistoryItemCollection::Notices => ("notices", "AND kind='\"notice\"'"),
+            HistoryItemCollection::Plans => ("plans", "AND kind='\"plan\"'"),
         };
         self.projected_page_map(
             session,

@@ -152,12 +152,12 @@ standing fact.
 
 | Change | Today | Issue | Do it before |
 | --- | --- | --- | --- |
-| Check import boundaries in lint | `eslint.config.mjs` rejects the UI import boundaries (components, mock and real source); the engine's dependency rule above is documented and not yet checked by a tool | [GEN-56](https://linear.app/gencberke/issue/GEN-56) | Any time; cheapest first |
+| Check import boundaries in lint | `eslint.config.mjs` rejects the UI import boundaries (components, mock and real source); Rust dependency boundaries are checked separately by `pnpm check:rust-boundaries` | [GEN-56](https://linear.app/gencberke/issue/GEN-56) | Any time; cheapest first |
 | Settings and providers own their state | One 851-line controller copies every domain into one state with one listener list; the session screen re-renders on any change. History already has its own stores. | [GEN-57](https://linear.app/gencberke/issue/GEN-57) | Provider management, General settings |
 | Composer owns draft, send and attachments | Drafts, sending and attachments sit in the shared controller | [GEN-58](https://linear.app/gencberke/issue/GEN-58) | Attachments |
 | Provider interface without test providers | `sphyrna-provider` holds only the interface; test peers live in `sphyrna-provider-test-support`; Codex and Claude use `sphyrna-runtime` for owned processes | [GEN-59](https://linear.app/gencberke/issue/GEN-59) | Claude Code |
 | Queue rules decide from explicit inputs (pilot) | Queue commands and queued-head preparation produce owned proposals in `sphyrna-queue`; the engine retains admission, commit and execution | [GEN-60](https://linear.app/gencberke/issue/GEN-60) | Steer and queue editing |
-| Run one engine test; map changes to checks | Only native tests select a case; engine tests run all or nothing | [GEN-61](https://linear.app/gencberke/issue/GEN-61) | Any time |
+| Run one engine test; map changes to checks | Engine runner selects a Cargo suite or one exact test, rejects ambiguous/empty selections and preserves staging/cleanup | [GEN-61](https://linear.app/gencberke/issue/GEN-61) | Any time |
 | Measure before optimizing | No baseline for startup, streaming or control delay | [GEN-62](https://linear.app/gencberke/issue/GEN-62) | After M1 unless a problem is named |
 
 The original proposal keeps the full reasoning, risks and measurement workloads
@@ -323,6 +323,14 @@ Production dependencies preserve these boundaries: the engine never depends on a
 `default` as Codex and registers Claude separately as `claude`; new-session UI
 selection is not connected by this engine slice. Existing Sessions and recovery
 records never change owner when the primary provider changes.
+
+The mechanical check `pnpm check:rust-boundaries` walks declared normal/build
+workspace dependency paths, including optional and target-specific declarations;
+only dev edges are exempt. It rejects engine/queue-to-adapter/Tauri/desktop and
+adapter-to-engine/queue paths. It checks external dependency names at each
+workspace edge, without inspecting external package internals. GEN-64 owns the
+checker; the [testing policy](testing.md#focused-engine-commands) owns commands
+and limits.
 
 ## UI and engine seam
 

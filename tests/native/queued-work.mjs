@@ -47,6 +47,7 @@ export async function queuedWork(app) {
   for (const entry of before.queue.entries) {
     assert.deepEqual(entry.modelSelection, before.turns[0].modelSelection)
     assert.equal(entry.runtimeMode, before.turns[0].runtimeMode)
+    assert.deepEqual(entry.workModes, before.turns[0].workModes)
   }
   await (await queue(app).$$('button[aria-label="Delete queued message"]'))[1].click()
   await until(async () => (await queue(app).$$('li')).length === 2, 'deleted middle queued entry')
@@ -55,8 +56,16 @@ export async function queuedWork(app) {
   assert.ok((await queue(app).getText()).includes(`Scripted Codex model · ${before.turns[0].modelSelection.effort}`))
   assert.ok((await queue(app).getText()).includes(before.turns[0].runtimeMode))
   assert.equal(await queue(app).$('button=Steer').isExisting(), false)
-  assert.equal(await app.browser.$('button[aria-label^="Permissions:"]').isExisting(), false)
-  assert.equal(await app.browser.$('button=Plan').isExisting(), false)
+  const permissions = app.browser.$('button[aria-label^="Permissions:"]')
+  assert.equal(await permissions.isEnabled(), true)
+  assert.equal(await app.browser.$('button=Plan').isEnabled(), true)
+  await permissions.click()
+  await app.browser.keys('ArrowDown')
+  const readOnly = app.browser.$('[role="menuitemradio"]*=Read only')
+  await readOnly.waitForDisplayed()
+  await readOnly.click()
+  await until(() => stored(app, id).nextWorkModes?.runtimeMode === 'read-only', 'next-message read-only mode')
+  assert.deepEqual(stored(app, id).queue.entries, expected, 'next mode preserves accepted entries')
   await app.browser.$('button[aria-label="Model and options, Codex"]').click()
   assert.match(await app.browser.$('[data-slot="popover-content"]').getText(), /Set when the session starts/)
   assert.equal(await app.browser.$('input[placeholder="Search models"]').isExisting(), false)
@@ -88,10 +97,12 @@ export async function queuedWork(app) {
   )
   assert.equal(stored(app, id).queue.entries.length, 0)
   assert.equal(new Set(stored(app, id).turns.map((turn) => turn.id)).size, 3)
+  for (const turn of stored(app, id).turns) assert.deepEqual(turn.workModes, before.turns[0].workModes)
+  for (const start of traffic) assert.equal(start.message.params.sandboxPolicy.type, 'workspaceWrite')
   await app.appearance('queue-completed')
   await writeFile(join(app.output, 'durable-fifo.json'), JSON.stringify(inspect(app), null, 2))
   app.result.assertions.push(
-    'Native enqueue/delete captures durable selection and opaque runtime mode; no optimistic removal, no unsupported controls; FIFO creates exactly one Turn per retained message while Settings is open; navigation and background completion preserve unsent drafts'
+    'Native enqueue/delete captures durable selection and work modes; changing next permission mode preserves accepted entries and their provider policy; FIFO creates exactly one Turn per retained message while Settings is open; navigation and background completion preserve unsent drafts'
   )
 }
 

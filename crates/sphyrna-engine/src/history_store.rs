@@ -284,6 +284,7 @@ impl HistoryStore {
                 Some(&summary.id),
             )?;
             sessions.push(Session {
+                next_work_modes: summary.next_work_modes,
                 queue: summary.queue,
                 project_id: summary.project_id,
                 pinned: summary.pinned,

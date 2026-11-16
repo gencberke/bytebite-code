@@ -50,6 +50,13 @@ impl Engine {
             receipt.error = Some("This Session is still working or cleaning up".into());
             return None;
         }
+        if !self.valid_work_modes(
+            &session.detail.provider_instance,
+            session.summary.next_work_modes.as_ref(),
+        ) {
+            receipt.error = Some("The selected work mode is no longer supported".into());
+            return None;
+        }
         let workspace = PathBuf::from(&session.detail.workspace);
         if !workspace.is_dir()
             || std::fs::canonicalize(&workspace).ok().as_ref() != Some(&workspace)
@@ -77,13 +84,30 @@ impl Engine {
         };
         let timestamp = now();
         let turn_id = id();
+        let modes = session.summary.next_work_modes.clone().or_else(|| {
+            self.0
+                .providers
+                .get(&session.detail.provider_instance)
+                .and_then(|p| p.work_mode_catalog())
+                .map(|c| c.default_modes)
+        });
         let turn = Turn {
+            work_modes: modes.clone(),
             position: turn_position,
             id: turn_id.clone(),
             session_id: session_id.clone(),
             model_selection: previous.model_selection.clone(),
             resolved_model: None,
-            runtime_mode: previous.runtime_mode.clone(),
+            runtime_mode: modes
+                .as_ref()
+                .and_then(|m| {
+                    self.0
+                        .providers
+                        .get(&session.detail.provider_instance)
+                        .and_then(|p| p.work_mode_catalog())
+                        .and_then(|c| c.label(m))
+                })
+                .unwrap_or_else(|| previous.runtime_mode.clone()),
             status: TurnStatus::Working,
             error: None,
             started_at_ms: timestamp,
@@ -124,6 +148,7 @@ impl Engine {
             turn_id,
             provider_instance: session.detail.provider_instance.clone(),
             request: StartRequest {
+                work_modes: modes,
                 workspace,
                 text,
                 model_selection: previous.model_selection.clone(),

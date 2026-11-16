@@ -6,7 +6,7 @@ import { TurnOutcomeNotice } from '@/components/session-timeline/state-notices'
 import { HistoryContent } from '@/components/session-timeline/history-content'
 import { useHistoryText } from '@/app/use-history-text'
 import { HistoryMessage } from './history-messages'
-import { HistoryNotices, HistoryWork } from './history-work'
+import { HistoryNotices, HistoryPlans, HistoryWork } from './history-work'
 import { HistoryReceipts } from './history-receipts'
 
 export function HistoryTurn({
@@ -60,6 +60,7 @@ export function HistoryTurn({
         kept={
           <>
             {artifacts}
+            <HistoryPlans history={history} turn={turn} />
             <HistoryNotices history={history} turn={turn} />
             <HistoryReceipts history={history} turn={turn} />
             {kept}

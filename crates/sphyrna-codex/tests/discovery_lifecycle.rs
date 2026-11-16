@@ -155,6 +155,7 @@ async fn older_inspection_cannot_replace_a_newer_success_or_resurrect_a_newer_fa
             Duration::from_secs(5),
             provider.run(
                 StartRequest {
+                    work_modes: None,
                     workspace: root.join("workspace"),
                     text: "discovery fixture".into(),
                     conversation_reference: None,
@@ -255,6 +256,7 @@ async fn accepted_turn_keeps_its_executable_when_the_next_draft_inspection_fails
         Duration::from_secs(5),
         accepted.run(
             StartRequest {
+                work_modes: None,
                 workspace: root.join("workspace"),
                 text: "accepted before next draft".into(),
                 conversation_reference: None,

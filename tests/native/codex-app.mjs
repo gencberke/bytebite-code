@@ -139,7 +139,9 @@ export class CodexApp {
   }
   async checkCodex() {
     await this.connectionDetails()
-    await this.browser.$('[data-slot="provider-setup"] label + button').click()
+    const check = this.browser.$('[data-slot="provider-setup"] label + button')
+    await until(() => check.isEnabled(), 'provider check ready', 45000)
+    await check.click()
   }
   async expandWork() {
     for (const bar of await this.browser.$$('[data-slot="turn-bar"][aria-expanded="false"]')) await bar.click()

@@ -34,6 +34,7 @@ impl LiveRevisions {
 impl SessionState {
     pub fn new(summary: SessionSummary) -> Self {
         let detail = Session {
+            next_work_modes: summary.next_work_modes.clone(),
             queue: summary.queue.clone(),
             project_id: summary.project_id.clone(),
             pinned: summary.pinned,

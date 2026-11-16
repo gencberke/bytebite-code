@@ -53,7 +53,7 @@ Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.
 | Question | One or more questions: prompt, options with descriptions, multi-select, free text allowed, optional. | |
 | Answer | A command with the chosen option ids and free text per question. | |
 | Receipt | After it settles: resolved, cancelled or expired, with the answers worded, and the time it settled. | "No longer answerable" for expired (answer 5). The approval contract has no settle time, so connected receipts omit the time the design shows. |
-| Plan approval | Leaving plan mode is the provider's own Request. | Options wait on the D-7 and O8 specs. |
+| Plan result | Durable Plan content and an explicit next-message mode choice. | Claude ExitPlanMode proposes a plan but cannot change the accepted Turn; implementation starts on a user-selected later Turn. |
 
 ## Composer
 
@@ -64,8 +64,8 @@ Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.
 | Turn state | idle, working or stopping, for the send button and Esc. | |
 | Send, queue, steer, stop | Commands. Steering needs the provider's capability; without it Mod+Enter is not offered. | Capabilities, never a driver name. |
 | Queued messages | List with id and text; steer one now, delete one. | Editing and reordering wait ([GEN-19](https://linear.app/gencberke/issue/GEN-19)). |
-| Runtime mode | The provider's modes with label and description, and the current one. | Fixed Codex workspace-write/on-request/user is wired under D-23; a general mode set still waits on D-7. |
-| Plan mode | Whether the provider supports an interaction mode, and the current one. | |
+| Runtime mode | Provider-native choices, descriptions, warnings and selected next-message mode. | Connected for Codex and Claude, including Full access. Active and queued messages retain accepted modes. |
+| Plan mode | Catalog support and next-message Plan selection. | Connected. Claude Plan overrides its effective permission while retaining the execution choice; Codex Plan keeps the selected sandbox. Durable plan cards remain visible in folded history. |
 | Models | Per provider instance: models with label, description, effort levels (with the default), fast mode support, and other session options (select or toggle). | Connected draft uses the two-step picker: model, then effort. Saved Sessions show frozen configuration under the current spec; in-Session switching remains later work. The setup contract carries no model description, so connected picker rows show labels only. |
 | Context usage | Used and window size in tokens, and whether it is an estimate. | Shown once reported (P15). |
 | Attachments | Accept images and files; per attachment a status (pending, ready, unavailable) and a preview for images. | O21. |

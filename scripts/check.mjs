@@ -19,6 +19,8 @@ const run = (name, command, args) => {
   }
 }
 run('documentation', 'pnpm', ['docs:check'])
+run('rust-boundaries', 'pnpm', ['check:rust-boundaries'])
+run('tooling-tests', 'pnpm', ['test:tooling'])
 run('rust-format', 'cargo', ['fmt', '--all', '--check'])
 run('ui-format', 'pnpm', ['format:check'])
 run('rust-lint', 'cargo', ['clippy', '--workspace', '--all-targets', '--all-features', '--', '-D', 'warnings'])
@@ -26,6 +28,7 @@ run('normal-host', 'cargo', ['check', '-p', 'sphyrna-desktop', '--no-default-fea
 run('ui-lint', 'pnpm', ['lint'])
 run('ui-system', 'pnpm', ['check:ui'])
 run('contracts', 'cargo', ['run', '-p', 'sphyrna-contracts', '--bin', 'generate-contracts', '--', '--check'])
+run('app-tests', 'pnpm', ['test:app'])
 run('engine-integration', 'pnpm', ['test:engine'])
 run('detail-stream-cost', 'node', ['tests/session-detail-cost.mjs'])
 run('native-build-and-acceptance', 'pnpm', ['test:native'])

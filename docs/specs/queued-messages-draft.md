@@ -66,3 +66,19 @@ Affected native FIFO, Stop/restart/failure and adjacent continuation checks pass
 on the assembled tree; the [journey record](../journeys.md#r5-j04-durable-queue-controls)
 owns identities, retained failures and partial visual comparison.
 This section is provisional and does not approve the pending queue composite.
+
+## Captured work modes (2026-11-16)
+
+GEN-19 extends the connected mode slice above. A provider supplies its native
+permission catalog and Plan support. ConfigureWorkModes updates a draft or the
+next-message selection of a saved Session; it does not mutate active Turns or
+already accepted queue entries. The next selection is durable Session summary
+state. Each Turn and queued message carries its own structured modes alongside
+the human-readable permission label. Queue dispatch uses the captured selection,
+including after restart. A legacy queue entry without structured modes uses the
+original provider default, never a later composer selection. A missing original
+provider pauses the queue without changing ownership; an unsupported captured
+mode is refused rather than replaced. Draft commands are fenced by provider and
+draft revision. Model/effort changing, steering and queue editing/reordering are
+not added by this extension. Assembled evidence is in the
+[mode extension plan](../plans/claude-engine.md#provider-mode-extension-2026-11-16).

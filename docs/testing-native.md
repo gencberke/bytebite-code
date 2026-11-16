@@ -713,3 +713,26 @@ activating over the owner's work. This switch exists only in acceptance builds.
 WebKit, IPC and engine remain real; screenshots settle finite animations in
 hidden windows. Such captures do not verify physical focus, native window
 material or animation timing. The run records `backgroundWindow` explicitly.
+
+
+## Provider work modes
+
+`SPHYRNA_ACCEPTANCE_BACKGROUND=1 NODE_OPTIONS=--max-old-space-size=2048 pnpm test:native --work-modes --built --case WM-Codex`
+and `--case WM-Claude` exercise the real controls with scripted external peers.
+They verify effective modes, durable plans visible in folded history, restart,
+explicit later implementation, unchanged conversation identity and immutable
+accepted modes. Screenshots pair provisional fixtures and native controls in
+light/dark, full/reduced still states, at ordinary and narrow widths.
+
+Explicitly authorized installed checks use `--live --case WML-Codex` or
+`--live --case WML-Claude`. Required models are gpt-6-luna / medium and
+Haiku 5.5 / medium respectively; no substitution. They add a genuine native
+question, exact Accept edits file bytes and a protected/outside-workspace Full
+access write. `--live --case WML-Claude-restrictions` checks bypass refusal,
+a path deny rule and a PreToolUse hook in separate disposable workspaces.
+
+Run these jobs serially; use `CARGO_BUILD_JOBS=2` for the build. The working
+folder and Sphyrna store are disposable, but the installed provider keeps its
+normal user environment and conversation history. Native Codex test conversations
+can therefore appear in the desktop sidebar even when acceptance windows are
+hidden. These tests neither hide nor delete those provider histories.

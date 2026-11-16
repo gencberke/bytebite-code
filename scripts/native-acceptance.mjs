@@ -6,6 +6,9 @@ import { createHash } from 'node:crypto'
 import { stageProcesses, cleanupStage, preserveFixtures } from './process-staging.mjs'
 
 const selectedCase = process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : undefined
+if (/^WML?-(Codex|Claude)$/.test(selectedCase ?? '') && !process.argv.includes('--work-modes'))
+  process.argv.push('--work-modes')
+if (selectedCase?.startsWith('WML-') && !process.argv.includes('--live')) process.argv.push('--live')
 if (/^PH[1-9]$/.test(selectedCase ?? '') && !process.argv.includes('--paged-history'))
   process.argv.push('--paged-history')
 if (selectedCase?.startsWith('PJ') && !process.argv.includes('--projects')) process.argv.push('--projects')
@@ -22,29 +25,31 @@ if (!process.argv.includes('--runner')) {
     JSON.stringify(
       {
         status: 'unverified',
-        suite: process.argv.includes('--claude')
-          ? process.argv.includes('--live')
-            ? 'live-claude'
-            : 'claude'
-          : process.argv.includes('--mock')
-            ? 'mock'
-            : process.argv.includes('--paged-history')
-              ? 'paged-history'
-              : process.argv.includes('--ui-parity')
-                ? 'ui-parity'
-                : process.argv.includes('--ui-focus')
-                  ? 'ui-focus'
-                  : process.argv.includes('--projects')
-                    ? 'projects'
-                    : process.argv.includes('--continuation')
-                      ? 'continuation'
-                      : process.argv.includes('--foundation')
-                        ? 'foundation'
-                        : process.argv.includes('--live')
-                          ? 'live-codex'
-                          : process.argv.includes('--codex')
-                            ? 'codex'
-                            : 'deterministic'
+        suite: process.argv.includes('--work-modes')
+          ? 'work-modes'
+          : process.argv.includes('--claude')
+            ? process.argv.includes('--live')
+              ? 'live-claude'
+              : 'claude'
+            : process.argv.includes('--mock')
+              ? 'mock'
+              : process.argv.includes('--paged-history')
+                ? 'paged-history'
+                : process.argv.includes('--ui-parity')
+                  ? 'ui-parity'
+                  : process.argv.includes('--ui-focus')
+                    ? 'ui-focus'
+                    : process.argv.includes('--projects')
+                      ? 'projects'
+                      : process.argv.includes('--continuation')
+                        ? 'continuation'
+                        : process.argv.includes('--foundation')
+                          ? 'foundation'
+                          : process.argv.includes('--live')
+                            ? 'live-codex'
+                            : process.argv.includes('--codex')
+                              ? 'codex'
+                              : 'deterministic'
       },
       null,
       2
@@ -106,7 +111,7 @@ if (!process.argv.includes('--runner')) {
     }
     await writeFile(join(run, 'staging.json'), JSON.stringify(stage, null, 2))
     console.log(
-      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--claude') ? (process.argv.includes('--live') ? 'CL1–CL6' : 'CS1') : process.argv.includes('--paged-history') ? 'PH1–PH9 native cases' : process.argv.includes('--projects') ? 'PJ1–PJ6 and migration' : process.argv.includes('--continuation') ? (process.argv.includes('--live') ? 'LT1–LT2' : 'T1–T8') : process.argv.includes('--mock') ? 'Mock journey walkthroughs' : process.argv.includes('--ui-parity') ? 'UI parity captures' : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--foundation') ? 'N1–N5' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'A1–A6, C1–C6, H1–H5, N1–N5, T1–T8 and PJ1–PJ6'} in native WebKit`
+      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--work-modes') ? (process.argv.includes('--live') ? 'WML-Codex and WML-Claude' : 'WM-Codex and WM-Claude') : process.argv.includes('--claude') ? (process.argv.includes('--live') ? 'CL1–CL6' : 'CS1') : process.argv.includes('--paged-history') ? 'PH1–PH9 native cases' : process.argv.includes('--projects') ? 'PJ1–PJ6 and migration' : process.argv.includes('--continuation') ? (process.argv.includes('--live') ? 'LT1–LT2' : 'T1–T8') : process.argv.includes('--mock') ? 'Mock journey walkthroughs' : process.argv.includes('--ui-parity') ? 'UI parity captures' : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--foundation') ? 'N1–N5' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'A1–A6, C1–C6, H1–H5, N1–N5, T1–T8 and PJ1–PJ6'} in native WebKit`
     )
     result = spawnSync(
       process.execPath,
@@ -117,6 +122,7 @@ if (!process.argv.includes('--runner')) {
         '--binary',
         host,
         ...(process.argv.includes('--live') ? ['--live'] : process.argv.includes('--codex') ? ['--codex'] : []),
+        ...(process.argv.includes('--work-modes') ? ['--work-modes'] : []),
         ...(process.argv.includes('--claude') ? ['--claude'] : []),
         ...(process.argv.includes('--history') ? ['--history'] : []),
         ...(process.argv.includes('--foundation') ? ['--foundation'] : []),
@@ -178,7 +184,19 @@ await copyFile('apps/desktop/src-tauri/tauri.acceptance.conf.json', join(run, 't
 const service = await import('@wdio/tauri-service')
 const results = []
 try {
-  if (process.argv.includes('--claude')) {
+  if (process.argv.includes('--work-modes')) {
+    const { runWorkModesAcceptance } = await import('../tests/native/work-modes.mjs')
+    const directory = join(run, 'work-modes')
+    await mkdir(directory, { recursive: true })
+    await runWorkModesAcceptance({
+      service,
+      binary,
+      run: directory,
+      only: selectedCase,
+      live: process.argv.includes('--live')
+    })
+    results.push({ suite: 'work-modes', status: 'passed', results: 'work-modes/results.json' })
+  } else if (process.argv.includes('--claude')) {
     const { runClaudeAcceptance } = await import('../tests/native/claude-sessions.mjs')
     const directory = join(run, 'claude')
     await mkdir(directory, { recursive: true })

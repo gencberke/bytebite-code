@@ -2474,6 +2474,49 @@ and native passes retain their stated scope. The completion owner's follow-up
 record is `artifacts/gen60-review/integration-followup.md`. No latest-main
 acceptance, concurrency fix or installed-provider run is claimed here.
 
+### Assembled mode integration — 2026-11-16
+
+Main was fast-forwarded to `1057c7b` after GEN-19 released file ownership. Its
+57-file uncommitted mode snapshot was preserved and merged in the isolated
+GEN-60 worktree first. The bridge copies borrowed structured WorkModes into the
+queue proposal; the engine still selects labels/defaults, checks provider support
+and starts the captured mode. GEN-19 modes, bridge adaptation and GEN-64/61
+tooling remain uncommitted on main. The guarded integration record verifies 82
+assembled files and an unstaged index; no reset, stash, switch or push was used.
+
+Fresh unique `artifacts/gen60-main/engine-confirmed/` evidence records 42/42
+focused checks; `modes/` records 12/12 continuation cases. Omitting queue mode
+capture makes the existing restart test fail (safe/default instead of full/Plan);
+restoring capture passes. App tests pass 289/289, tooling 6/6, canonical wire 3/3.
+Boundary check, affected strict Clippy with diagnostics, Rust format, contracts,
+scoped JS lint/format, docs and whitespace pass. Wire fixture changes only align
+expected existing provider metadata and GEN-19 mode/plan fields.
+
+Hidden native queue `2026-11-16T00-08-20.048Z` and recovery
+`2026-11-16T00-09-13.873Z` pass on the same assembled binary:
+`1df3765c135f7638e70748267d59ceaa08109c766d2348be83c166c1e2d684b3`.
+After accepting queue entries, selecting Read only changes the next mode while
+all three completed Turns and provider starts retain workspace-write/default.
+FIFO/delete/background/drafts and Stop/restart/failure/explicit Resume remain
+verified, with owned-process cleanup. Port 4459 and background-window mode keep
+the runs unobtrusive. No live-model call was made.
+
+GEN-19's intentional mode controls invalidated two old absence assertions. The
+queue test now asserts enabled controls and captured-mode retention. Its store
+inspector now exposes persisted Turn workModes. Intermediate diagnostic/label
+failures remain in the native run directories. An engine-check output path was
+also accidentally reused: some older detailed integration logs were overwritten;
+the original summary/results and the fresh unique rerun are retained. The exact
+extent is recorded in `artifacts/gen60-main/evidence-note.txt`.
+
+GPT-6.1 Sol, the same strict-reviewer, verified the combined bridge identities,
+GEN-19 preservation, fresh 42 results, native FIFO trace and final test changes:
+no new concrete blocker. It did not run suites or verify the later recovery run.
+GEN-90 remains open; these passes do not clear the observed default-run ownership
+failure or establish blanket native, physical-focus or installed-provider
+acceptance. Final source/build identities and reviewer records are under
+`artifacts/gen60-main/`.
+
 ## GEN-15 installed Claude and provider selection
 
 Observed on 2026-11-16, assembled main through `ffc4ea5`, preserving GEN-47
@@ -2522,3 +2565,118 @@ captures and independent design review are recorded in the
 [UI checkpoint](design/ui-implementation-checkpoint.md#gen-15-provider-selection).
 Hidden-window evidence does not verify physical focus, native material or motion
 timing. Shared baseline and owner visual acceptance remain pending.
+
+
+## GEN-15 and GEN-19 provider work modes
+
+2026-11-16, assembled dirty main at `3cbb8db`. The owner authorized all M1 work
+modes including Full access, hidden native tests and installed gpt-6-luna /
+medium and Claude Haiku 5.5 / medium. Native controls now configure the next
+accepted message; active Turns and queue entries retain captured modes. Plans
+remain visible when completed work folds, persist across restart and can be
+implemented by an explicit later message on the same provider conversation.
+Codex Plan keeps its selected sandbox; Claude Plan overrides its effective
+permission and retains the execution choice. The open Claude menu explains that
+distinction. No steering, queue editing or in-Session model switching was added.
+
+| Observed check | Result and local evidence |
+| --- | --- |
+| Installed Codex 0.167.0, gpt-6-luna / medium | `WML-Codex` passed in `artifacts/native/2026-11-15T23-47-06.713Z`: genuine question/Amber answer, durable native Plan, folded history/restart, exact Accept edits file and protected `.codex` Full access write, same conversation, immutable captured modes and native effective policy. Three model messages. |
+| Installed first default Codex Turn | Existing `L1` passed in `artifacts/native/2026-11-15T23-44-55.859Z`: ordinary exact file write without extra approval, including the first-Turn settings notification. One model message. |
+| Installed Claude Code 2.1.311, Haiku 5.5 / medium | `WML-Claude` passed in `artifacts/native/2026-11-15T23-41-38.460Z`: genuine question/answer, Plan artifact, restart and same-conversation implementation, exact Accept edits and outside-workspace Full access writes. Three model messages. |
+| Claude restrictions | Three cases passed in `artifacts/native/2026-11-15T23-42-34.749Z`: project `disableBypassPermissionsMode` refusal before sending a prompt, Edit path deny rule blocks Write, and PreToolUse Write hook runs and denies. Two model messages total. No global/managed settings changed. |
+| Final scripted native Codex and Claude | `WM-Codex` and `WM-Claude` passed in `artifacts/native/2026-11-15T23-53-08.082Z`, including actual ⇧⌘P open/close for both providers. Real WebKit, IPC, engine, SQLite and adapters; only external peers scripted. Prior combined pass `23-47-41.042Z` used the live-Codex binary. Its generic console banner named old aggregate cases; results correctly record the two mode cases, and the banner is now corrected. |
+
+Final scripted native binary SHA-256:
+`0eefd8a59c914f60846e61ba5a0327927c358632937dd20b15221cf50fcda3c3`.
+Final live Codex used
+`d2a060162c828051361720a7b064d227dd5af706e669c68fae3e9fe64673300e`.
+The earlier installed Claude/restriction and first-default Codex runs used
+`9601d26d2767912baaeb90406fa7739211e3fe87b5f7699fba95901c6456c490`.
+The subsequent production changes were explicit Codex resume confirmation,
+questions capability advertisement, and the Claude menu explanation; Claude
+adapter behavior was unchanged. The final build additionally contains the connected Plan shortcut and a
+clippy-only flattening of the Claude permission-status guard, independently
+reviewed and checked with its existing regression. The final two-provider
+scripted native pass covers the assembled source; installed model evidence stays
+at the exact binaries named above. Source hashes and logs are in `artifacts/gen-19/`.
+
+Retained failures matter: setup readiness initially caused no model message;
+installed Codex rejected obsolete `untrusted` before any model Turn, so Read
+only now requests `on-request`. An underspecified test prompt elicited a second
+question. Two harness attempts read the old completed Turn or the preserved
+history window; the corrected harness binds the accepted Turn and uses the real
+Jump to latest control. Another attempt completed the Full access file effect
+but the adapter rejected completion because unchanged collaboration settings
+produced no notification. Explicit matching `thread/resume.collaborationMode`
+now confirms that case; absent/mismatching/old settings cannot. A passive
+fresh-thread rejoin returned `no rollout found` with zero model messages; that
+approach was not implemented. Failed native attempts are retained from
+`2026-11-15T23-27-18.932Z` through `2026-11-15T23-40-16.036Z`.
+The mode-extension ledger (`artifacts/gen-19/live-mode-ledger.json`) totals
+sixteen model messages, including failed attempts, separate from earlier Manual
+acceptance. All requested models/efforts were preserved and owned process
+cleanup was verified. The installed provider keeps its normal conversation
+history, so these test conversations may appear in the desktop sidebar.
+
+The first shortcut run (`23-52-26.984Z`) passed keyboard toggling but encountered
+a transient lock in a second diagnostic SQLite read. The harness now reuses the
+Turn id returned by its retrying read, and the final run passes without extra
+model calls.
+
+Selected checks pass: four Codex mode process tests plus capability metadata;
+Claude mode/transition/status process cases and engine sessions; engine mode
+capture, provider/draft ABA fencing, legacy/offline queue behavior, 105-plan
+paging and interrupted-plan recovery; 27 selected app tests; generated contracts,
+desktop typecheck/build, scoped lint/clippy and UI rules. Earlier assembled
+process results and later focused corrections are retained separately; no
+aggregate workspace/native/M1 pass is claimed. Existing workspace lint scope
+GEN-88 was not changed. The interrupted-plan test simulates recovery state and
+does not establish a new Stop IPC pass.
+
+Strict source review corrected missing mode confirmation, folded-plan visibility,
+stale cross-provider draft commands and interrupted-plan recovery; final focused
+rechecks report no actionable findings. Independent fixture/native review found
+and then closed the confusing Claude retained-mode label. Ordinary and 760px
+light/dark, full/reduced still captures agree in the affected controls; see the
+[checkpoint](design/ui-implementation-checkpoint.md#gen-15-and-gen-19-work-mode-controls).
+The fixture baseline remains provisional. Physical keyboard focus outside WebDriver, actual motion,
+OS window material and owner visual acceptance were not established by hidden
+still captures. Provider restrictions beyond the named cases (MDM deployment,
+root/sudo, restricted mode, destructive operations) were not exercised.
+
+## Combined GEN-19, GEN-60, GEN-64 and GEN-61 checkpoint
+
+Observed on 2026-11-16 after the owner explicitly authorized the combined local
+checkpoint and requested verification across both sessions. All 74 working-file
+hashes match the previous assembled manifest at parent `1057c7b`; no product
+source changed during this verification. The commit contains the mode slice,
+captured-mode queue bridge and boundary/test-selection tooling together.
+
+The completion owner traced UI commands and generated contracts through
+provider/revision fencing, durable next/accepted modes, pure queue proposals,
+commit/effect ordering, Plan paging and both adapters' native policy mapping.
+A read-only GPT-6.1 Sol explorer independently traced the same source seams and
+the runner/checker integration, finding no concrete mismatch. Its evidence and
+limits are in `artifacts/combined-checkpoint-2026-11-16/integration-trace.json`;
+this source trace is separate from runtime verification and prior strict reviews.
+
+| Check | Observed result |
+| --- | --- |
+| `pnpm test:engine` | Full unselected route passes: 230 tests plus all seven packages' doc-test groups, 32 recorded runner results; staging cleanup verified. Evidence: `artifacts/engine/2026-11-16T06-53-38.601Z`. |
+| `pnpm test:native --work-modes` | WM-Codex and WM-Claude pass on one freshly assembled main binary: permission/Plan controls and shortcut, durable Plan after restart, same-conversation continuation, exact per-Turn stored modes and effective native policies. Evidence: `artifacts/native/2026-11-16T06-55-42.663Z`. |
+| Quality and boundaries | Full JS/TS lint, UI rules, six tooling tests, generated contracts, normal host compilation and Rust dependency boundaries pass. Native build includes desktop typecheck/build. |
+| Reused unchanged-source evidence | 289 app tests; native FIFO, captured-mode retention and Stop/restart/failure/Resume; affected strict Clippy and format. The preceding source/build identities remain their limits. |
+
+New native binary SHA-256:
+`474b32fb5f72997662f091d3e3f8f4eb7222fdccb04dd175a431c7a3a6e1c1c8`.
+Both native cases use hidden windows, port 4459, a 2 GiB Node heap and two Rust
+build jobs, with scripted external providers and verified owned-process cleanup.
+No live call or new visual acceptance was requested or inferred.
+
+The earlier GEN-90 ownership-lock failure did not reproduce in this default run.
+Its cause is still unknown; this green checkpoint does not close that issue or
+replace the retained failure. Full `pnpm check`, blanket native coverage and
+M1 completion are not claimed. Source/build/checkpoint identities and logs are
+in `artifacts/combined-checkpoint-2026-11-16/`; final commit identities live in
+the linked Linear issues. All durable docs are included in the checkpoint.

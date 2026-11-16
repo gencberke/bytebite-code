@@ -29,6 +29,60 @@ suites. Repeat or broaden only for changed inputs, a failure or a concrete unres
 risk. Existing acceptance scenarios are obligations and regression assets, not a
 requirement to rerun every historical case after each change.
 
+## Focused engine commands
+
+`pnpm test:engine` keeps the full engine/contracts/provider run and doc tests.
+It also covers the input-only queue crate. Select a smaller executed scope with:
+
+```sh
+pnpm test:engine --suite sphyrna-engine::queue_questions
+pnpm test:engine --suite sphyrna-engine::queue_questions --test fifo_captures_selection_and_runs_in_background_after_cleanup
+pnpm test:engine --test fake_question_capability_is_only_advertised_by_question_scenarios
+```
+
+A suite is a Cargo test target, qualified with `package::target` when ambiguous;
+a package name selects its library tests. Test names match exactly; when no exact name exists, an
+unambiguous module suffix is accepted. Unknown, ambiguous and zero-test selections
+fail. `--test` alone may compile/list several targets to locate the test, but
+executes only one exact test. `--suite` also narrows compilation. A selected
+run does not run unrelated doc tests. `--help` lists the syntax.
+
+Selected runs retain the ordinary peer build, staged binary SHA-256 identity,
+isolated temporary directory, fixtures and cleanup. `artifacts/engine/<run>/`
+contains requested/resolved selection, results and staging cleanup, including
+failed test discovery after staging.
+
+`pnpm check:rust-boundaries` checks Cargo's declared normal and build
+workspace dependency paths; dev dependencies are exempt. It includes optional,
+renamed and target-specific declarations on every host, rejects engine/queue
+paths to adapters/Tauri/the desktop host and adapter paths to engine/queue,
+and fails on invalid metadata. External packages' internal dependency graphs
+are not traversed. `pnpm test:tooling` exercises this boundary and selector
+behavior. Both run in `pnpm check`.
+
+`pnpm check` also runs `pnpm test:app`: controller/history/source ordering has
+independent regression coverage that Rust checks and selected native flows do
+not replace. This adds the existing app tests, without adding a live-model run.
+
+## Change-to-check selection
+
+Choose the row's affected behavior and its dependents, using the relevant
+scenario names in the [native guide](testing-native.md). This is a manual
+impact table, not an automatic claim that paths determine all risks.
+
+| Changed area | Selected checks and dependent behavior |
+| --- | --- |
+| Contracts or generated TS | `pnpm contracts:check`, affected Rust and app tests, desktop typecheck; affected wire/provider/native flow. Serialization and migration changes also use real-store migration/rollback checks. |
+| Engine queue/admission/lifecycle | `pnpm test:engine --suite sphyrna-engine::<affected target>`, including queue/Stop/answer/retry/rollback and registry dependencies where affected; native queue/recovery or the changed journey. |
+| Store/index/history projection | Selected engine history/migration/recovery tests plus affected native paging/restart/Retry; do not use compile alone. |
+| Adapter or runtime | Selected adapter/runtime suite, affected engine admission/registry/order tests and deterministic native provider flow. Installed-provider evidence only when authorized and required by compatibility risk. |
+| UI source/controller/history | Affected `node --test tests/app/<file>.test.mjs`, desktop typecheck, selected assembled native flow; visible changes also use UI parity and `pnpm check:ui`. |
+| Native test setup/diagnostics | Syntax/lint/format and the affected native case; a diagnostic assertion never substitutes for its visible outcome. |
+| Dependency manifests/boundaries | `pnpm check:rust-boundaries`, `pnpm test:tooling`, affected compile/contract consumers; use a deliberate forbidden-edge probe for a checker change. |
+| Engine runner/selection | `pnpm test:tooling`, actual selected suite/test and invalid/empty selection with cleanup evidence. Check the unselected command once when default routing changes. |
+| Documentation | `pnpm docs:check` and whitespace/navigation checks; no product run for prose alone. |
+| Unknown area or uncertain dependencies | Ask the change owner to choose an explicit check set and record why. Unknown impact never selects zero checks. |
+
 ## Evidence and completion
 
 Actual native-app acceptance is the primary proof of real product flows. The

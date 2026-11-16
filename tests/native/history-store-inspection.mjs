@@ -55,6 +55,7 @@ function canonicalReader(db) {
       sessionId: row.session_id,
       position: row.position,
       status: h.status,
+      workModes: h.workModes ?? null,
       startedAtMs: h.startedAtMs,
       settledAtMs: h.settledAtMs,
       modelSelection: {

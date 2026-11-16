@@ -1,7 +1,8 @@
 pub mod protocol;
 use async_trait::async_trait;
 use sphyrna_contracts::{
-    ModelSelection, ProviderAvailability, ProviderCapabilities, QuestionAnswer,
+    ModelSelection, ProviderAvailability, ProviderCapabilities, QuestionAnswer, WorkModeCatalog,
+    WorkModes,
 };
 use std::{
     path::PathBuf,
@@ -14,6 +15,7 @@ use tokio::sync::mpsc;
 
 #[derive(Clone)]
 pub struct StartRequest {
+    pub work_modes: Option<WorkModes>,
     pub workspace: PathBuf,
     pub text: String,
     pub model_selection: ModelSelection,
@@ -77,6 +79,9 @@ pub struct ProviderVersion {
 
 #[async_trait]
 pub trait Provider: Send + Sync + 'static {
+    fn work_mode_catalog(&self) -> Option<WorkModeCatalog> {
+        None
+    }
     /// Freeze verified configuration for an accepted Turn, independent of later draft inspection.
     fn for_turn(&self) -> Arc<dyn Provider>;
     /// Inspect only the executable version on a Turn-bound provider, before accepting

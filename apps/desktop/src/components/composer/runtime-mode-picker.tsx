@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger
@@ -20,28 +21,44 @@ const modeIcon = {
 type RuntimeModePickerProps = {
   modes: RuntimeModeView[]
   modeId: string
+  disabled?: boolean
+  /** A native planning permission can override the retained execution choice. */
+  effectiveLabel?: string
   onModeChange: (id: string) => void
   /** Fixtures only: render open and stay open when focus moves, so several open states can sit on one page. */
   defaultOpen?: boolean
 }
 
-/** The permission policy for the agent's next actions. It can change while a turn runs. */
-export function RuntimeModePicker({ modes, modeId, onModeChange, defaultOpen }: RuntimeModePickerProps) {
+/** The permission policy for the next accepted message; active and queued work retain their choices. */
+export function RuntimeModePicker({
+  modes,
+  modeId,
+  disabled,
+  effectiveLabel,
+  onModeChange,
+  defaultOpen
+}: RuntimeModePickerProps) {
   const current = modes.find((mode) => mode.id === modeId) ?? modes[0]
   if (!current) return null
-  const CurrentIcon = modeIcon[current.icon]
+  const CurrentIcon = modeIcon[effectiveLabel ? 'ask' : current.icon]
 
   return (
     <DropdownMenu defaultOpen={defaultOpen} modal={false}>
       <DropdownMenuTrigger asChild>
         <Button
+          disabled={disabled}
           variant="ghost"
           size="xs"
-          aria-label={`Permissions: ${current.label}`}
-          className={cn('max-w-40', current.warning && 'text-status-warning')}
+          title={
+            effectiveLabel
+              ? `Plan permissions apply. ${current.label} is selected for execution after Plan.`
+              : 'Applies to the next message. Active and queued messages keep their permissions.'
+          }
+          aria-label={`Permissions: ${effectiveLabel ?? current.label}`}
+          className={cn('max-w-40', !effectiveLabel && current.warning && 'text-status-warning')}
         >
           <CurrentIcon />
-          <span className="truncate">{current.label}</span>
+          <span className="truncate">{effectiveLabel ?? current.label}</span>
           <ChevronDown />
         </Button>
       </DropdownMenuTrigger>
@@ -51,6 +68,11 @@ export function RuntimeModePicker({ modes, modeId, onModeChange, defaultOpen }: 
         className="w-72"
         onFocusOutside={defaultOpen ? stayOpen : undefined}
       >
+        {effectiveLabel && (
+          <DropdownMenuLabel className="whitespace-normal">
+            Plan is active. {current.label} is saved for execution. Choose a permission mode to leave Plan.
+          </DropdownMenuLabel>
+        )}
         <DropdownMenuRadioGroup value={current.id} onValueChange={onModeChange}>
           {modes.map((mode) => {
             const Icon = modeIcon[mode.icon]

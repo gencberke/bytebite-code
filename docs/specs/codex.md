@@ -8,17 +8,21 @@ A first send requests a durable provider conversation and stores its reference w
 
 ## Runtime mode
 
-D-23 fixes Codex `workspace-write` with `on-request`; approvals are directed to
-the user. Set this for the launched work rather than inheriting a possibly broader
-user default. Do not edit the user's global configuration or replace managed
+D-23 established `workspace-write` / `on-request` as the default. The owner
+extended the selectable modes on 2026-11-16 (GEN-19): **Read only** maps to
+`read-only` / `on-request`, **Accept edits** to `workspace-write` / `on-request`,
+and **Full access** to `danger-full-access` / `never`. The approvals reviewer is
+explicitly `user`. Apply the selected policy consistently to process overrides,
+config verification, thread start/resume and turn start, rather than inheriting
+a possibly broader user default. Do not edit the user's global configuration or replace managed
 policy. If the requested mode cannot be enforced, show the conflict and do not
 silently broaden access or run in another mode.
 
-Normal allowed workspace writes run without an additional Sphyrna approval.
+In Accept edits, normal allowed workspace writes run without an additional Sphyrna approval.
 Codex enforces its own protected paths and writable-root rules; this is not a
-promise that every path beneath the workspace is writable. Keep command-network
-access at the provider's restricted default; network escalation uses its native
-approval path. This is distinct from Codex's connection to its model service.
+promise that every path beneath the workspace is writable. Read only and Accept edits keep command-network access restricted; escalation
+uses the native approval policy. Full access explicitly removes those sandbox
+restrictions and disables permission approval prompts. This is distinct from Codex's connection to its model service.
 Prompts and paths in messages are not permission grants.
 
 On an approval, display the actual command/path or network target, reason and
@@ -30,6 +34,28 @@ Provider-supplied option ids/order survive normalization; where the wire supplie
 a decision variant rather than an option id, the adapter retains an exact mapping
 from the displayed option reference to its valid native response. Labels are not
 protocol values. A permission grant cannot exceed the requested permission set.
+
+Planning is a separate native collaboration setting. Every Turn explicitly sends
+`plan` or `default`, including when resuming, with the selected model and effort.
+Plan does not narrow the chosen sandbox; Read only is the permission choice for
+restricting writes. Successful completion requires either an explicitly matching
+effective collaboration mode in the same conversation’s `thread/resume` response
+or a matching `thread/settings/updated` notification after the new Turn request.
+Mode, model, effort, workspace and permission policy must match. Older queued
+notifications cannot confirm a new Turn; absent or conflicting evidence fails
+closed. The installed CLI may omit a notification when collaboration settings
+are unchanged. Post-start acknowledgement is not a pre-execution filesystem boundary. Native proposed Plan deltas become Plan
+Items and completed native text replaces streamed text. Plans remain visible
+when completed work folds and are paged separately in saved history. The task
+progress list (`turn/plan/updated`) is a different native concept.
+
+Selections configure the next accepted message. Active Turns and existing queue
+entries retain their captured modes. Draft commands bind to the provider instance
+and current draft revision so a delayed Full access selection cannot affect a
+different draft. Exiting Plan and asking to implement is a later Turn on the same
+conversation. The mode extension's assembled evidence is recorded in the
+[active implementation plan](../plans/claude-engine.md#provider-mode-extension-2026-11-16);
+source changes alone do not establish installed-provider acceptance.
 
 ## Protocol and lifecycle
 
@@ -44,7 +70,7 @@ The composer follows the Session continuation state.
 | Current state | Trigger | Result |
 | --- | --- | --- |
 | Setup incomplete | Select workspace / refresh availability | Validate the selection and surface install/auth/policy/compatibility errors without starting model work. |
-| Ready, no Session | Submit first message | Accept once, allocate app ids, launch the owned runtime, apply the selected workspace/model and fixed mode, then start one native Turn. |
+| Ready, no Session | Submit first message | Accept once, allocate app ids, launch the owned runtime, apply the selected workspace/model and accepted mode, then start one native Turn. |
 | Active Turn | Provider Item/text/output update | Update the corresponding stable Item; preserve order and reconcile final content without duplicating streamed deltas. |
 | Active Turn | Supported approval request | Create one pending Request; show its target, reason and choices; the gated operation must not run before a permitting native response. |
 | Pending Request | User chooses a valid option | Accept a response command once, disable competing answers and send the mapped response to the matching live runtime. A command receipt is not proof of provider execution. |
@@ -153,11 +179,10 @@ The provisional R5 adapter handles only the blocking non-secret question subset
 in the [question draft](question-requests-draft.md#provisional-codex-adapter-subset).
 The real source/UI and assembled scripted-native flows are verified on the
 [journey record](../journeys.md#r5-j05-blocking-question-subset). Work opts into the
-experimental API; passive checks remain nonexperimental. The provider's broad
-`questions` advertisement stays false pending the installed-provider/mode gate;
-this conservative availability value does not reject an actual correlated
-Request that the conditional handler supports. PC-14 preserves uncertainty when
-native closure has no answer-specific outcome. No Plan or default-mode feature
-toggle is added. Scripted app behavior, installed-provider fidelity and owner
-acceptance remain separate; this draft establishes neither full J05 nor live app
-question acceptance.
+experimental API; passive checks remain nonexperimental. The provider advertises questions after the installed gpt-6-luna / medium Plan
+flow produced a genuine blocking request, accepted the matching UI answer and
+completed its native plan. The advertised operation remains limited to this
+non-secret blocking subset; it does not promise every native question form. PC-14 preserves uncertainty when
+native closure has no answer-specific outcome. The Plan control is connected through the provider catalog. Scripted behavior,
+installed-provider fidelity and owner acceptance remain separate; this subset
+does not establish full J05 acceptance. See the [mode journey](../journeys.md#gen-15-and-gen-19-provider-work-modes).

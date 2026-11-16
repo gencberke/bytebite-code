@@ -27,9 +27,9 @@ calls. Pushes and provider-account management are outside this scope.
 - Requested model aliases remain intact. An optional resolved-model fact on a
   Turn records the verified provider model without changing the requested choice.
 - Host composition preserves `default` as Codex and gives Claude its own stable
-  instance. New-session selection is connected; Claude uses Manual mode.
-  Accept edits and Plan constructors exist; their agreed first-slice UI
-  connection remains GEN-15 work. GEN-19 owns shared Full access.
+  instance. New-session selection and provider-native mode catalogs are
+  connected; Claude defaults to Manual. The mode extension connects Accept edits,
+  Plan and shared Full access through the same next-message command.
 
 ## Path ownership
 
@@ -60,11 +60,19 @@ are partial evidence.
 
 ## Implementation review
 
-- **State:** reviewed.
-- **Last review:** independent strict review verified `ffc4ea5` on 2026-11-16.
+- **State:** independently source-reviewed for the mode extension; installed and
+  visual evidence is separate below.
+- **Last review:** GPT-6.1 Sol strict reviewer rechecked dirty main at base
+  `3cbb8db` on 2026-11-16; tracked diff SHA-256
+  `70384f61fba9268b28c352d4de7e3b7b10d02886567b650230836f30da051e32`.
+  The earlier `ffc4ea5` review remains evidence for its original scope.
 - **Open findings:** none in the reviewed engine, selection and acceptance scope.
   Stream/snapshot identity, mixed answers, canonical provider naming, proxy EOF
   and redaction, and genuine allow/interrupt evidence gaps were corrected.
+  Mode-extension findings corrected missing settings confirmation, folded Plan
+  visibility, stale cross-provider/ABA draft selection and interrupted Plan
+  recovery. Installed unchanged-mode behavior led to explicit matching resume
+  confirmation, rechecked independently with regression sources.
   Independent review is source evidence, separate from the native runs below.
 
 ## Engine integration handoff
@@ -149,3 +157,77 @@ activating over other apps. This is acceptance-only; ordinary startup is unchang
 Hidden screenshots finish finite transitions for settled comparison and do not
 verify physical focus, native material or animation timing. The fixture baseline
 remains provisional; owner visual acceptance is still required.
+
+## Provider mode extension (2026-11-16)
+
+The owner authorized connecting all M1 work modes, including Full access and
+Plan, for both providers. This extends the first Claude slice and the mode
+portion of [GEN-19](https://linear.app/gencberke/issue/GEN-19); it does not add
+steering, queue editing/reordering, or new model-selection behavior. The parent
+Codex session owns completion and assembled verification. Engine contracts,
+Codex adapter, and Claude adapter are separate owned slices; current writers
+and temporary worktrees are recorded in Linear.
+
+The shared seam is a provider-supplied mode catalog plus typed WorkModes on
+draft, next Session selection, accepted Turn, and queued message. Selection
+changes affect messages accepted afterward, never an active Turn or already
+accepted queue entry. Legacy records without modes use their original provider
+default. Invalid or unavailable choices fail rather than broaden permissions.
+
+Codex offers Read only, Accept edits, and Full access; its native collaboration
+Plan/default setting is independent of sandbox permissions. Plan does not promise
+a read-only filesystem. Claude offers Manual, Accept edits, and Full access;
+when Plan is selected its native effective permission is Plan and its execution
+permission is retained for leaving Plan. The catalog exposes this difference so
+the UI can label the effective permission truthfully. Auto, Don't ask, and
+persistent permission rules remain excluded.
+
+Plan results are durable history items displayed with the existing PlanCard.
+Leaving Plan and asking to implement starts an explicit later Turn on the same
+provider conversation. Model-requested Claude EnterPlanMode/ExitPlanMode must
+not silently replace the accepted Turn's mode; a proposed exit plan is displayed
+and the transition is declined until the user selects the next Turn's mode.
+
+Selected evidence: engine/store tests for first/resumed/queued mode capture and
+restart; adapter process tests for native flags, effective-policy mismatch, Plan
+items and transition handling; hidden native UI journeys on the assembled build
+for both providers. Installed model checks use authorized gpt-6-luna / medium
+and Haiku 5.5 / medium. Full access checks must observe actual effective policy,
+managed refusal and relevant provider restrictions, not infer bypass from a
+successful ordinary write. Strict combined source review and independent
+fixture/native comparison remain required. No new owner visual acceptance is
+claimed. Native tests use SPHYRNA_ACCEPTANCE_BACKGROUND=1; test jobs run serially
+with a 2 GiB Node heap limit and CARGO_BUILD_JOBS=2 after the owner's memory report.
+
+
+The mode extension's installed flows and final scripted UI journeys pass within
+[the recorded scope](../journeys.md#gen-15-and-gen-19-provider-work-modes).
+Final strict rechecks found no remaining actionable findings, including explicit
+resume confirmation. The Claude permission-status guard was flattened only to
+satisfy clippy; independent recheck confirmed equivalent behavior (source SHA-256
+`699aacafc97360ce3fe4db8547ea64ed0e3521dc1a0829379a72606bb705cdea`).
+Independent visual review closed the misleading retained-permission presentation
+by making the Plan explanation visible in the menu. The Plan shortcut also routes
+through the same guarded configuration command. Fixture owner approval, physical
+focus/motion/material and broader GEN-19 steering/model/queue-editing work are not
+claimed by this mode slice.
+
+The final shortcut source recheck also found no issues (session-screen SHA-256
+`1cc02c4fa347499a7e258ffadb66ab46d96609d0c5e248bae3d12f7e677298da`).
+The final assembled scripted native run verifies the shortcut for both providers;
+27 selected app tests, generated contracts, scoped strict clippy, UI rules,
+desktop typecheck/build, Rust formatting and documentation checks pass.
+
+## Combined mode, queue and tooling checkpoint — 2026-11-16
+
+The owner authorized the GEN-19 mode implementation and GEN-60/64/61 changes to
+be committed together. The integrated source retains the reviewed mode behavior:
+commands target the correct provider/draft revision, accepted queue entries keep
+their captured modes, and Plan history remains readable after restart. No
+product source changed during final verification. Both providers' scripted
+native mode journeys pass on a freshly built main binary; the full engine runner
+passes 230 tests and doc tests. The
+[combined journey record](../journeys.md#combined-gen-19-gen-60-gen-64-and-gen-61-checkpoint)
+owns source/build identities and limits. Earlier installed-provider and visual
+evidence retains its original scope; no new live call or visual acceptance is
+inferred. GEN-90 remains open despite not reproducing in this default run.

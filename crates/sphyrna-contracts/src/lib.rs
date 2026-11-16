@@ -16,6 +16,58 @@ pub struct ModelSelection {
     pub effort: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum InteractionMode {
+    #[default]
+    Default,
+    Plan,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkModes {
+    pub runtime_mode: String,
+    pub interaction_mode: InteractionMode,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkModeInfo {
+    pub id: String,
+    pub label: String,
+    pub description: String,
+    pub warning: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkModeCatalog {
+    #[serde(default)]
+    pub plan_runtime_label: Option<String>,
+    pub default_modes: WorkModes,
+    pub runtime_modes: Vec<WorkModeInfo>,
+    pub supports_plan: bool,
+}
+
+impl WorkModeCatalog {
+    pub fn label(&self, modes: &WorkModes) -> Option<String> {
+        let mode = self
+            .runtime_modes
+            .iter()
+            .find(|entry| entry.id == modes.runtime_mode)?;
+        if modes.interaction_mode == InteractionMode::Plan {
+            Some(
+                self.plan_runtime_label
+                    .clone()
+                    .unwrap_or_else(|| format!("{} · Plan", mode.label)),
+            )
+        } else {
+            Some(mode.label.clone())
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageQueue {
@@ -27,6 +79,8 @@ pub struct MessageQueue {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct QueuedMessage {
+    #[serde(default)]
+    pub work_modes: Option<WorkModes>,
     pub id: String,
     pub text: String,
     pub model_selection: ModelSelection,
@@ -53,6 +107,8 @@ impl TurnStatus {
 #[serde(rename_all = "camelCase")]
 pub struct Turn {
     #[serde(default)]
+    pub work_modes: Option<WorkModes>,
+    #[serde(default)]
     pub position: u32,
     pub id: String,
     pub session_id: String,
@@ -77,6 +133,7 @@ pub enum ItemKind {
     FileChange,
     Tool,
     Notice,
+    Plan,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -98,6 +155,8 @@ pub struct Item {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
+    #[serde(default)]
+    pub next_work_modes: Option<WorkModes>,
     #[serde(default)]
     pub queue: MessageQueue,
     #[serde(default)]
@@ -127,6 +186,8 @@ pub struct Session {
 #[serde(rename_all = "camelCase")]
 pub struct SessionSummary {
     #[serde(default)]
+    pub next_work_modes: Option<WorkModes>,
+    #[serde(default)]
     pub queue: MessageQueue,
     #[serde(default)]
     pub project_id: Option<String>,
@@ -155,6 +216,7 @@ impl Session {
     pub fn summary(&self) -> SessionSummary {
         let turn = self.turns.last().expect("Session has a Turn");
         SessionSummary {
+            next_work_modes: self.next_work_modes.clone(),
             queue: self.queue.clone(),
             project_id: self.project_id.clone(),
             pinned: self.pinned,
@@ -397,6 +459,13 @@ pub enum ConnectionEvent {
     rename_all_fields = "camelCase"
 )]
 pub enum Command {
+    ConfigureWorkModes {
+        command_id: String,
+        expected_provider_instance: String,
+        expected_draft_revision: Option<String>,
+        session_id: Option<String>,
+        modes: WorkModes,
+    },
     RecheckProvider {
         command_id: String,
         provider_instance: String,
@@ -526,7 +595,8 @@ pub enum Command {
 impl Command {
     pub fn id(&self) -> &str {
         match self {
-            Self::RecheckProvider { command_id, .. }
+            Self::ConfigureWorkModes { command_id, .. }
+            | Self::RecheckProvider { command_id, .. }
             | Self::SaveSetting { command_id, .. }
             | Self::ClearSetting { command_id, .. }
             | Self::SelectProvider { command_id, .. }
@@ -612,6 +682,8 @@ pub struct ProviderCatalog {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderCheck {
+    #[serde(default)]
+    pub work_mode_catalog: Option<WorkModeCatalog>,
     pub provider_instance: String,
     pub provider: String,
     pub capabilities: ProviderCapabilities,
@@ -626,6 +698,9 @@ pub struct ProviderCheck {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SetupState {
+    pub work_mode_revision: String,
+    #[serde(default)]
+    pub work_modes: Option<WorkModes>,
     pub provider_instance: String,
     pub project_id: Option<String>,
     pub untested_version: Option<String>,
@@ -774,6 +849,10 @@ pub fn typescript() -> String {
         QuestionRequest::decl(&config),
         RequestStatus::decl(&config),
         ApprovalRequest::decl(&config),
+        InteractionMode::decl(&config),
+        WorkModes::decl(&config),
+        WorkModeInfo::decl(&config),
+        WorkModeCatalog::decl(&config),
         ModelSelection::decl(&config),
         MessageQueue::decl(&config),
         QueuedMessage::decl(&config),

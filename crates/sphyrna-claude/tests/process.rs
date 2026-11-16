@@ -1,6 +1,6 @@
 #![cfg(target_os = "macos")]
 use sphyrna_claude::ClaudeProvider;
-use sphyrna_contracts::ModelSelection;
+use sphyrna_contracts::{InteractionMode, ModelSelection, WorkModes};
 use sphyrna_provider::{
     Provider, ProviderControl, ResponsePermit, StartRequest,
     protocol::{Outcome, ProviderEvent},
@@ -48,10 +48,21 @@ impl Fixture {
         mpsc::UnboundedReceiver<ProviderEvent>,
         tokio::task::JoinHandle<Result<(), String>>,
     ) {
+        self.start_with_modes(None)
+    }
+    fn start_with_modes(
+        &self,
+        work_modes: Option<WorkModes>,
+    ) -> (
+        mpsc::UnboundedSender<ProviderControl>,
+        mpsc::UnboundedReceiver<ProviderEvent>,
+        tokio::task::JoinHandle<Result<(), String>>,
+    ) {
         let (ct, cr) = mpsc::unbounded_channel();
         let (et, er) = mpsc::unbounded_channel();
         let p = self.provider.clone();
         let request = StartRequest {
+            work_modes,
             workspace: self.root.join("workspace"),
             text: "Hello".into(),
             model_selection: ModelSelection {
@@ -390,6 +401,7 @@ async fn unsupported_effort_is_rejected_before_user_message() {
     let (_ct, cr) = mpsc::unbounded_channel();
     let (et, _er) = mpsc::unbounded_channel();
     let request = StartRequest {
+        work_modes: None,
         workspace: f.root.join("workspace"),
         text: "Hello".into(),
         model_selection: ModelSelection {
@@ -484,6 +496,7 @@ async fn untested_version_requires_exact_acknowledgement() {
     let script=std::fs::read_to_string(&executable).unwrap().replacen("#!/bin/sh\n", "#!/bin/sh\nif [ \"${1:-}\" = '--version' ]; then echo '2.1.999 (Claude Code)'; exit 0; fi\n",1);
     std::fs::write(&executable, script).unwrap();
     let request = |acknowledged_versions| StartRequest {
+        work_modes: None,
         workspace: f.root.join("workspace"),
         text: "Hello".into(),
         model_selection: ModelSelection {
@@ -779,4 +792,105 @@ async fn snapshot_only_child_blocks_keep_distinct_identity() {
     assert!(items.values().any(|(kind, text)| *kind
         == sphyrna_contracts::ItemKind::AssistantMessage
         && text == "Second"));
+}
+
+#[tokio::test]
+async fn chosen_modes_are_verified_per_turn() {
+    for (runtime, interaction, expected) in [
+        ("manual", InteractionMode::Default, "default"),
+        ("accept-edits", InteractionMode::Default, "acceptEdits"),
+        ("full-access", InteractionMode::Default, "bypassPermissions"),
+        ("full-access", InteractionMode::Plan, "plan"),
+    ] {
+        let f = Fixture::new("text");
+        let (_controls, mut events, task) = f.start_with_modes(Some(WorkModes {
+            runtime_mode: runtime.into(),
+            interaction_mode: interaction,
+        }));
+        while !matches!(next(&mut events).await, ProviderEvent::Terminal { .. }) {}
+        task.await.unwrap().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(f.root.join("effective-mode")).unwrap(),
+            expected
+        );
+        let denied = std::fs::read_to_string(f.root.join("disallowed-tools")).unwrap();
+        assert_eq!(
+            denied,
+            if expected == "plan" {
+                "EnterPlanMode"
+            } else {
+                "EnterPlanMode,ExitPlanMode"
+            }
+        );
+    }
+}
+
+#[tokio::test]
+async fn plan_transition_is_denied_and_plan_is_preserved() {
+    for scenario in ["enter-plan", "exit-plan"] {
+        let f = Fixture::new(scenario);
+        let interaction = if scenario == "exit-plan" {
+            InteractionMode::Plan
+        } else {
+            InteractionMode::Default
+        };
+        let (_controls, mut events, task) = f.start_with_modes(Some(WorkModes {
+            runtime_mode: "manual".into(),
+            interaction_mode: interaction,
+        }));
+        let mut plan = None;
+        loop {
+            match next(&mut events).await {
+                ProviderEvent::ItemUpdated {
+                    item_kind: sphyrna_contracts::ItemKind::Plan,
+                    text,
+                    ..
+                } => plan = Some(text),
+                ProviderEvent::Approval { .. } => {
+                    panic!("mode transition must not be exposed as an ordinary approval")
+                }
+                ProviderEvent::Terminal { .. } => break,
+                _ => {}
+            }
+        }
+        task.await.unwrap().unwrap();
+        let answer: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(f.root.join("mode-answer")).unwrap())
+                .unwrap();
+        assert_eq!(answer["behavior"], "deny");
+        assert!(answer["message"].as_str().unwrap().contains("next turn"));
+        if scenario == "exit-plan" {
+            assert_eq!(plan.as_deref(), Some("# Plan\n1. Inspect files"));
+        } else {
+            assert!(plan.is_none());
+        }
+    }
+}
+
+#[tokio::test]
+async fn later_permission_mode_mismatch_fails_the_turn() {
+    let f = Fixture::new("status-mismatch");
+    let (_controls, _events, task) = f.start();
+    let error = timeout(Duration::from_secs(10), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert!(error.contains("permission mode mismatch"), "{error}");
+}
+
+#[tokio::test]
+async fn rejected_full_access_never_sends_user_message() {
+    let f = Fixture::new("mode-mismatch");
+    let (_controls, _events, task) = f.start_with_modes(Some(WorkModes {
+        runtime_mode: "full-access".into(),
+        interaction_mode: InteractionMode::Default,
+    }));
+    let error = timeout(Duration::from_secs(10), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert!(error.contains("permission mode mismatch"), "{error}");
+    assert!(!f.root.join("user-received").exists());
 }

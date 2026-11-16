@@ -7,13 +7,11 @@ use std::path::PathBuf;
 fn adapter_descriptors_only_advertise_currently_implemented_operations() {
     let codex = CodexProvider::new(PathBuf::from("/not-started/codex"));
     let available = codex.descriptor().capabilities;
-    assert!(available.continuation && available.interrupt && available.approvals);
     assert!(
-        !available.steering
-            && !available.questions
-            && !available.rollback
-            && !available.fork
-            && !available.attachments
+        available.continuation && available.interrupt && available.approvals && available.questions
+    );
+    assert!(
+        !available.steering && !available.rollback && !available.fork && !available.attachments
     );
     let fake = ProcessProvider::new(PathBuf::from("/not-started/fake"));
     let available = fake.descriptor().capabilities;

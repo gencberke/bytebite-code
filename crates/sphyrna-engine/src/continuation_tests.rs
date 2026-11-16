@@ -521,3 +521,500 @@ async fn changed_setup_during_preflight_refuses_stale_send() {
     assert_eq!(provider.inner.calls.load(Ordering::SeqCst), 1);
     engine.shutdown().await;
 }
+
+#[derive(Clone, Default)]
+struct ModesProvider {
+    setup_required: bool,
+    seen: Arc<Mutex<Vec<Option<WorkModes>>>>,
+}
+#[async_trait]
+impl Provider for ModesProvider {
+    fn descriptor(&self) -> sphyrna_provider::ProviderDescriptor {
+        sphyrna_provider::ProviderDescriptor {
+            name: "Provider".into(),
+            requires_setup: self.setup_required,
+            runtime_mode: "safe".into(),
+            capabilities: Default::default(),
+        }
+    }
+    async fn inspect(
+        &self,
+        _: PathBuf,
+        _: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<ProviderAvailability, String> {
+        Ok(ProviderAvailability {
+            executable: "test".into(),
+            version: "test".into(),
+            tested: true,
+            models: vec![ModelInfo {
+                id: "model".into(),
+                label: "model".into(),
+                efforts: vec!["medium".into()],
+                default_effort: "medium".into(),
+                is_default: true,
+            }],
+        })
+    }
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        Arc::new(self.clone())
+    }
+    fn work_mode_catalog(&self) -> Option<WorkModeCatalog> {
+        Some(WorkModeCatalog {
+            default_modes: WorkModes {
+                runtime_mode: "safe".into(),
+                interaction_mode: InteractionMode::Default,
+            },
+            runtime_modes: ["safe", "full", "full-access"]
+                .into_iter()
+                .map(|id| WorkModeInfo {
+                    id: id.into(),
+                    label: id.into(),
+                    description: id.into(),
+                    warning: false,
+                })
+                .collect(),
+            supports_plan: true,
+            plan_runtime_label: None,
+        })
+    }
+    async fn run(
+        &self,
+        request: StartRequest,
+        _: mpsc::UnboundedReceiver<ProviderControl>,
+        events: mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<(), String> {
+        self.seen.lock().unwrap().push(request.work_modes);
+        events
+            .send(ProviderEvent::ConversationConfirmed {
+                reference: "conversation".into(),
+            })
+            .unwrap();
+        events
+            .send(ProviderEvent::Terminal {
+                outcome: Outcome::Completed,
+            })
+            .unwrap();
+        Ok(())
+    }
+}
+#[tokio::test]
+async fn work_modes_are_captured_and_survive_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ModesProvider::default());
+    let engine = Engine::open(workspace.path().into(), provider.clone(), dir.path().into());
+    let session = start(&engine).session_id.unwrap();
+    settled(&engine, &session).await;
+    let plan = WorkModes {
+        runtime_mode: "full".into(),
+        interaction_mode: InteractionMode::Plan,
+    };
+    assert!(
+        engine
+            .dispatch(Command::ConfigureWorkModes {
+                command_id: "mode".into(),
+                session_id: Some(session.clone()),
+                expected_provider_instance: "default".into(),
+                expected_draft_revision: None,
+                modes: plan.clone()
+            })
+            .accepted
+    );
+    assert!(
+        !engine
+            .dispatch(Command::ConfigureWorkModes {
+                command_id: "invalid".into(),
+                session_id: Some(session.clone()),
+                expected_provider_instance: "default".into(),
+                expected_draft_revision: None,
+                modes: WorkModes {
+                    runtime_mode: "invalid".into(),
+                    interaction_mode: InteractionMode::Default
+                }
+            })
+            .accepted
+    );
+    assert!(send(&engine, "next", &session).accepted);
+    settled(&engine, &session).await;
+    assert!(
+        engine
+            .dispatch(Command::PauseQueue {
+                command_id: "pause".into(),
+                session_id: session.clone()
+            })
+            .accepted
+    );
+    let selection = engine
+        .detail(&session)
+        .unwrap()
+        .session
+        .turns
+        .last()
+        .unwrap()
+        .model_selection
+        .clone();
+    assert!(
+        engine
+            .dispatch(Command::QueueMessage {
+                command_id: "queue".into(),
+                session_id: session.clone(),
+                text: "queued".into(),
+                model_selection: selection
+            })
+            .accepted
+    );
+    let safe = WorkModes {
+        runtime_mode: "safe".into(),
+        interaction_mode: InteractionMode::Default,
+    };
+    assert!(
+        engine
+            .dispatch(Command::ConfigureWorkModes {
+                command_id: "safe".into(),
+                session_id: Some(session.clone()),
+                expected_provider_instance: "default".into(),
+                expected_draft_revision: None,
+                modes: safe.clone()
+            })
+            .accepted
+    );
+    engine.shutdown().await;
+    drop(engine);
+    let restored = Engine::open(workspace.path().into(), provider.clone(), dir.path().into());
+    assert_eq!(
+        restored
+            .detail(&session)
+            .unwrap()
+            .session
+            .turns
+            .last()
+            .unwrap()
+            .work_modes,
+        Some(plan.clone())
+    );
+    assert!(
+        restored
+            .dispatch(Command::ResumeQueue {
+                command_id: "resume".into(),
+                session_id: session.clone()
+            })
+            .accepted
+    );
+    wait_for(|| provider.seen.lock().unwrap().len() == 3).await;
+    settled(&restored, &session).await;
+    assert_eq!(
+        provider.seen.lock().unwrap().last().unwrap(),
+        &Some(plan.clone())
+    );
+    assert!(send(&restored, "after-restart", &session).accepted);
+    settled(&restored, &session).await;
+    assert_eq!(provider.seen.lock().unwrap().last().unwrap(), &Some(safe));
+    restored.shutdown().await;
+}
+
+#[tokio::test]
+async fn draft_modes_reach_first_provider_turn() {
+    let workspace = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ModesProvider {
+        setup_required: true,
+        ..Default::default()
+    });
+    let engine = Engine::new(workspace.path().into(), provider.clone());
+    assert!(
+        engine
+            .dispatch(Command::Configure {
+                command_id: "setup".into(),
+                workspace: workspace.path().to_string_lossy().into(),
+                project_id: None,
+                model: None,
+                effort: None
+            })
+            .accepted
+    );
+    wait_for(|| {
+        engine
+            .snapshot()
+            .setup
+            .as_ref()
+            .is_some_and(|s| s.selection.is_some())
+    })
+    .await;
+    let modes = WorkModes {
+        runtime_mode: "full".into(),
+        interaction_mode: InteractionMode::Plan,
+    };
+    assert!(
+        engine
+            .dispatch(Command::ConfigureWorkModes {
+                command_id: "draft".into(),
+                session_id: None,
+                expected_provider_instance: "default".into(),
+                expected_draft_revision: Some(engine.snapshot().setup.unwrap().work_mode_revision),
+                modes: modes.clone()
+            })
+            .accepted
+    );
+    assert_eq!(engine.snapshot().setup.unwrap().runtime_mode, "full · Plan");
+    let receipt = start(&engine);
+    assert!(receipt.accepted, "{:?}", receipt.error);
+    settled(&engine, &receipt.session_id.unwrap()).await;
+    assert_eq!(provider.seen.lock().unwrap().as_slice(), &[Some(modes)]);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn legacy_queued_modes_use_original_default_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ModesProvider::default());
+    let engine = Engine::open(workspace.path().into(), provider.clone(), dir.path().into());
+    let session = start(&engine).session_id.unwrap();
+    settled(&engine, &session).await;
+    assert!(
+        engine
+            .dispatch(Command::PauseQueue {
+                command_id: "pause".into(),
+                session_id: session.clone()
+            })
+            .accepted
+    );
+    let selection = engine
+        .detail(&session)
+        .unwrap()
+        .session
+        .turns
+        .last()
+        .unwrap()
+        .model_selection
+        .clone();
+    assert!(
+        engine
+            .dispatch(Command::QueueMessage {
+                command_id: "queue".into(),
+                session_id: session.clone(),
+                text: "legacy".into(),
+                model_selection: selection
+            })
+            .accepted
+    );
+    // Recreate a pre-modes persisted entry and a later Full access selection.
+    {
+        let mut state = engine.0.state.lock().unwrap();
+        let mut summary = state.sessions[&session].summary.clone();
+        summary.queue.entries[0].work_modes = None;
+        summary.next_work_modes = Some(WorkModes {
+            runtime_mode: "full".into(),
+            interaction_mode: InteractionMode::Plan,
+        });
+        engine.transition(
+            &mut state,
+            vec![EntityUpdate::SessionChanged { session: summary }],
+            None,
+            true,
+        );
+    }
+    engine.shutdown().await;
+    drop(engine);
+    let restored = Engine::open(workspace.path().into(), provider.clone(), dir.path().into());
+    assert!(
+        restored
+            .dispatch(Command::ResumeQueue {
+                command_id: "resume".into(),
+                session_id: session.clone()
+            })
+            .accepted
+    );
+    wait_for(|| provider.seen.lock().unwrap().len() == 2).await;
+    settled(&restored, &session).await;
+    assert_eq!(
+        provider.seen.lock().unwrap()[1],
+        Some(WorkModes {
+            runtime_mode: "safe".into(),
+            interaction_mode: InteractionMode::Default
+        })
+    );
+    restored.shutdown().await;
+}
+
+#[tokio::test]
+async fn unsupported_persisted_modes_are_refused_before_provider_execution() {
+    let workspace = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ModesProvider::default());
+    let engine = Engine::new(workspace.path().into(), provider.clone());
+    let session = start(&engine).session_id.unwrap();
+    settled(&engine, &session).await;
+    {
+        let mut state = engine.0.state.lock().unwrap();
+        let mut summary = state.sessions[&session].summary.clone();
+        summary.next_work_modes = Some(WorkModes {
+            runtime_mode: "removed".into(),
+            interaction_mode: InteractionMode::Default,
+        });
+        engine.transition(
+            &mut state,
+            vec![EntityUpdate::SessionChanged { session: summary }],
+            None,
+            true,
+        );
+    }
+    assert!(!send(&engine, "refused", &session).accepted);
+    assert_eq!(provider.seen.lock().unwrap().len(), 1);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn unsupported_queued_modes_pause_before_provider_execution() {
+    let workspace = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ModesProvider::default());
+    let engine = Engine::new(workspace.path().into(), provider.clone());
+    let session = start(&engine).session_id.unwrap();
+    settled(&engine, &session).await;
+    assert!(
+        engine
+            .dispatch(Command::PauseQueue {
+                command_id: "pause-invalid".into(),
+                session_id: session.clone()
+            })
+            .accepted
+    );
+    let selection = engine
+        .detail(&session)
+        .unwrap()
+        .session
+        .turns
+        .last()
+        .unwrap()
+        .model_selection
+        .clone();
+    assert!(
+        engine
+            .dispatch(Command::QueueMessage {
+                command_id: "queued-invalid".into(),
+                session_id: session.clone(),
+                text: "queued".into(),
+                model_selection: selection
+            })
+            .accepted
+    );
+    {
+        let mut state = engine.0.state.lock().unwrap();
+        let mut summary = state.sessions[&session].summary.clone();
+        summary.queue.entries[0].work_modes = Some(WorkModes {
+            runtime_mode: "removed".into(),
+            interaction_mode: InteractionMode::Default,
+        });
+        engine.transition(
+            &mut state,
+            vec![EntityUpdate::SessionChanged { session: summary }],
+            None,
+            true,
+        );
+    }
+    assert!(
+        engine
+            .dispatch(Command::ResumeQueue {
+                command_id: "resume-invalid".into(),
+                session_id: session.clone()
+            })
+            .accepted
+    );
+    wait_for(|| {
+        engine
+            .snapshot()
+            .sessions
+            .iter()
+            .find(|s| s.id == session)
+            .unwrap()
+            .queue
+            .pause_reason
+            .as_deref()
+            == Some("The queued work mode is no longer supported")
+    })
+    .await;
+    assert_eq!(provider.seen.lock().unwrap().len(), 1);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn delayed_draft_modes_cannot_cross_provider_or_aba_revision() {
+    let workspace = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ModesProvider {
+        setup_required: true,
+        ..Default::default()
+    });
+    let mut registry = ProviderRegistry::new("claude", provider.clone()).unwrap();
+    registry.register("codex", provider).unwrap();
+    let engine = Engine::new_with_registry(workspace.path().into(), registry);
+    let initial = engine.snapshot().setup.unwrap();
+    let stale = |command_id: &str| Command::ConfigureWorkModes {
+        command_id: command_id.into(),
+        session_id: None,
+        expected_provider_instance: "claude".into(),
+        expected_draft_revision: Some(initial.work_mode_revision.clone()),
+        modes: WorkModes {
+            runtime_mode: "full-access".into(),
+            interaction_mode: InteractionMode::Default,
+        },
+    };
+    assert!(
+        engine
+            .dispatch(Command::SelectProvider {
+                command_id: "codex".into(),
+                provider_instance: "codex".into()
+            })
+            .accepted
+    );
+    assert!(!engine.dispatch(stale("stale-other-provider")).accepted);
+    assert_eq!(
+        engine
+            .snapshot()
+            .setup
+            .as_ref()
+            .unwrap()
+            .work_modes
+            .as_ref()
+            .unwrap()
+            .runtime_mode,
+        "safe"
+    );
+    assert!(
+        engine
+            .dispatch(Command::SelectProvider {
+                command_id: "claude".into(),
+                provider_instance: "claude".into()
+            })
+            .accepted
+    );
+    assert!(!engine.dispatch(stale("stale-aba")).accepted);
+    let current = engine.snapshot().setup.unwrap();
+    assert_ne!(current.work_mode_revision, initial.work_mode_revision);
+    assert!(
+        engine
+            .dispatch(Command::ConfigureWorkModes {
+                command_id: "current".into(),
+                session_id: None,
+                expected_provider_instance: "claude".into(),
+                expected_draft_revision: Some(current.work_mode_revision.clone()),
+                modes: WorkModes {
+                    runtime_mode: "full-access".into(),
+                    interaction_mode: InteractionMode::Default
+                }
+            })
+            .accepted
+    );
+    assert!(
+        !engine
+            .dispatch(Command::ConfigureWorkModes {
+                command_id: "repeat-old-revision".into(),
+                session_id: None,
+                expected_provider_instance: "claude".into(),
+                expected_draft_revision: Some(current.work_mode_revision),
+                modes: WorkModes {
+                    runtime_mode: "safe".into(),
+                    interaction_mode: InteractionMode::Default
+                }
+            })
+            .accepted
+    );
+    engine.shutdown().await;
+}

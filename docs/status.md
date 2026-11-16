@@ -6,7 +6,8 @@ issue states here.
 
 ## Where things stand
 
-The real app runs Codex sessions and the installed Claude Manual-mode flow:
+The real app runs Codex and installed Claude sessions, including provider-native
+permission choices and Plan:
 provider selection, messages, streaming, tools,
 approvals, Stop, queued messages, saved history, restart and resume, Projects and
 Sessions. Claude Haiku 5.5 / medium passes native allow/deny, questions, Stop and restart/resume
@@ -30,7 +31,9 @@ finished:
 - Task tracking moved to Linear; old codes are translated in the
   [old identifier map](backlog.md#old-identifiers).
 
-M1 is not done. Claude mode controls and visual acceptance, provider-instance
+M1 is not done. Work-mode controls have installed-provider evidence
+([mode journey](journeys.md#gen-15-and-gen-19-provider-work-modes)); their provisional
+visual baseline and owner acceptance remain. Provider-instance
 management, the remaining controls,
 attachments, editor links, settings, titles, logs, packaging and the combined
 acceptance remain; the [roadmap](roadmap.md#remaining-m1-work) lists them with
@@ -83,17 +86,19 @@ Two things shape every remaining feature:
   it in another checkout; its absence is never a fresh pass.
 - **Native tests** script only the external provider; UI, Tauri, engine, adapter
   and SQLite stay real. No live-model run is authorized by default.
-- **Known check state (2026-11-16, `main` at `05cc86c`):** desktop
-  typecheck/build, lint, `pnpm check:ui`, `pnpm contracts:check` and the docs
-  check pass; `pnpm test:app` passes 285 of 285. `pnpm format:check` reports
-  only `tests/app/history-window.test.mjs`. The Cosmos check last passed on
-  2026-11-15 and was not rerun. The
-  [follow-up record](journeys.md#gen-21-and-gen-52-follow-up-review-and-acceptance)
-  pins the [GEN-52](https://linear.app/gencberke/issue/GEN-52) and GEN-21 check
-  scope. The later GEN-11/GEN-12 corrections pass 35 focused app tests and three
-  affected native flows on one assembled build; the [journey record](journeys.md#gen-11-and-gen-12-review-corrections)
-  pins that source and its check limits. The current app-suite result above
-  includes those corrections; no full native run was repeated.
+- **Known check state (2026-11-16, combined mode/queue/tooling checkpoint):**
+  desktop typecheck/build, lint, UI rules, generated contracts, normal host,
+  dependency boundaries and docs pass. The full engine runner passes 230 tests
+  and doc tests; app tests pass 289 of 289 and tooling tests 6 of 6. Both hidden
+  native provider-mode journeys pass. Source identities, reused queue/recovery
+  evidence and exact limits are in the
+  [combined record](journeys.md#combined-gen-19-gen-60-gen-64-and-gen-61-checkpoint).
+  GEN-90's earlier shutdown ownership failure did not reproduce and remains open.
+  Full aggregate/native coverage was not repeated. Existing workspace lint scope
+  remains GEN-88; the older full-format result still reports
+  `tests/app/history-window.test.mjs`. Cosmos last passed on 2026-11-15 and was
+  not rerun. Earlier GEN-21/52 and GEN-11/12 records retain their source-specific
+  acceptance limits.
 
 Detailed evidence is in the [journey record](journeys.md). The last long-form
 handoff before this page was shortened is

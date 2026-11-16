@@ -73,9 +73,9 @@ for every provider. Decided on 2026-11-15 (D-44):
 - Auto and Don't ask are not offered in M1. Persistent always-allow rules stay
   off.
 
-Open evidence before Full access is offered for Claude. These are read in the
-[permission modes](https://code.claude.com/docs/en/permission-modes) page or
-still unknown; none is observed:
+Historical evidence questions before the mode extension. The initial reading
+of [permission modes](https://code.claude.com/docs/en/permission-modes) left the
+following unobserved; the dated verification below supersedes that status:
 
 - How the mode is requested: `--permission-mode bypassPermissions` (read; the
   docs call `--dangerously-skip-permissions` equivalent). Whether a running
@@ -91,6 +91,30 @@ still unknown; none is observed:
   no mode auto-approves such as dangerous `rm` (read: still prompt or deny),
   plan-mode blocks in `-p` runs (read: kept), and whether non-interactive runs
   show the first-use warning (read: no dialog).
+
+The owner authorized connecting these modes, including Full access, on
+2026-11-16. The adapter now accepts immutable per-Turn WorkModes: execution
+choices Manual, Accept edits and Full access plus a separate Plan toggle. Plan
+uses native `plan` permission regardless of the retained execution choice; the
+UI labels that effective permission as Plan. Leaving Plan restores the selected
+execution permission on the next accepted message. Queued messages retain the
+modes captured when accepted, including across restart.
+
+Full access launches directly with `--permission-mode bypassPermissions`; each
+Turn owns a new process, so dynamic switching flags are unnecessary. Both
+initialize and system/init must report the selected native mode, and a later
+reported permissionMode mismatch fails the Turn. Restrictions are never removed
+or retried in a broader mode. Model-driven EnterPlanMode is statically disallowed;
+ExitPlanMode is disallowed outside Plan. In Plan its callback produces a durable
+Plan Item and is denied with instructions to await a user-selected later Turn.
+This preserves explicit user control over the transition to implementation.
+
+The [permission modes reference](https://code.claude.com/docs/en/permission-modes)
+was read again on 2026-11-16: explicit deny rules apply in bypass mode, managed
+settings can disable it, and some interaction/restriction checks still apply.
+These are documented provider guarantees, distinct from installed observations.
+The extension's current verification and remaining gaps belong in the
+[implementation plan](../plans/claude-engine.md#provider-mode-extension-2026-11-16).
 
 ## Entities
 
@@ -284,10 +308,18 @@ Given on 2026-11-15 in the coordinating session; recorded as D-44.
 
 Open evidence, no owner choice needed: the undocumented
 `pending_user_dialog_requests` field, whether `auth status` contacts the network,
-and the Full access list above. Shared runtime ownership and live Stop are now
-verified within the recorded 2026-11-16 acceptance scope.
+and root/restricted-mode edge cases from the historical Full access list above.
+Shared runtime ownership and live Stop are verified within the earlier recorded
+2026-11-16 acceptance scope.
 
-The installed UI flow currently selects a provider and model/effort and runs
-Claude in Manual mode. Adapter constructors also implement Accept edits and
-Plan; connecting those agreed first-slice mode controls remains GEN-15 work.
-This does not move them into the separate GEN-19 Full access obligation.
+The 2026-11-16 mode extension connects Manual, Accept edits, Plan and Full access
+in the real app. Installed Haiku 5.5 / medium verifies Plan → explicit later
+implementation on the same conversation, exact workspace and outside-workspace
+writes, and both initialization mode reports. Three isolated native cases verify
+that `permissions.disableBypassPermissionsMode: "disable"` in project settings
+refuses bypass before a model prompt, an Edit path deny rule blocks Write, and a
+PreToolUse Write hook still runs and denies the write. These do not provision
+MDM/managed settings or test destructive commands, root/sudo or `--restricted`.
+The [journey record](../journeys.md#gen-15-and-gen-19-provider-work-modes) preserves
+the build, wire evidence and limits; provisional visual and owner acceptance
+remain separate.

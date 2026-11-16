@@ -774,6 +774,13 @@ given in the coordinating session; behavior in the
   recorded on each Turn; no bundled manifest.
 - D-33's exact-version acknowledgement applies to Claude Code in M1.
 
+2026-11-16 extension: the owner explicitly requested all of these work modes,
+including Full access, connected for both providers and authorized hidden live
+verification with gpt-6-luna / medium and Claude Haiku 5.5 / medium. This does
+not add Auto, Don't ask or persistent permission rules. The mode selection
+applies to the next accepted message; accepted active and queued work keeps its
+captured selection. Provider-native Plan semantics are recorded in the specs.
+
 ## D-45: Project file tree and composer file mentions are both M3
 
 Status: accepted

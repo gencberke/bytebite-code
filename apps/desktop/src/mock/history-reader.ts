@@ -155,6 +155,7 @@ export function createMockHistoryReader(world: MockWorld): HistoryReader & {
       itemCount: items.length,
       requestCount: allRequests(s, row.id).length,
       noticeCount: items.filter((i) => i.kind === 'notice').length,
+      planCount: items.filter((i) => i.kind === 'plan').length,
       hasUnfinishedContent: items.some((i) => !i.completed),
       hasUnfinishedMessageContent: items.some(
         (i) => !i.completed && (i.kind === 'assistantMessage' || i.kind === 'reasoning')
@@ -382,7 +383,11 @@ export function createMockHistoryReader(world: MockWorld): HistoryReader & {
         turnId,
         `items:${turnId}:${collection}`,
         s.items
-          .filter((row) => row.turnId === turnId && (collection === 'all' || row.kind === 'notice'))
+          .filter(
+            (row) =>
+              row.turnId === turnId &&
+              (collection === 'all' || row.kind === (collection === 'plans' ? 'plan' : 'notice'))
+          )
           .map((row) => historyItem(s, row)),
         window
       )

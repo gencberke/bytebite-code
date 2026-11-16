@@ -36,6 +36,7 @@ pub enum HistoryTextWindow {
 pub enum HistoryItemCollection {
     All,
     Notices,
+    Plans,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -133,6 +134,7 @@ pub struct TurnOverview {
     pub item_count: u32,
     pub request_count: u32,
     pub notice_count: u32,
+    pub plan_count: u32,
     pub has_unfinished_content: bool,
     pub has_unfinished_message_content: bool,
 }

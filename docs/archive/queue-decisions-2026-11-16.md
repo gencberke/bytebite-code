@@ -115,3 +115,25 @@ records 42 focused checks, native passes and their source/build identity.
   unknown. An exact-test pass and three baseline-suite passes do not clear it.
 
 Current writer coordination and pending main integration remain in Linear.
+
+## Assembled bridge review — 2026-11-16
+
+The [assembled journey supplement](../journeys.md#assembled-mode-integration--2026-11-16)
+records the later main fast-forward, preserved GEN-19 working changes and
+captured-mode bridge. GPT-6.1 Sol, Codex strict-reviewer, same subagent and parent
+thread, inspected the bridge and final native-test corrections on `1057c7b`
+plus the preserved mode snapshot: **no new concrete blocker**. Fresh 42 focused
+and 12 continuation passes, native FIFO trace and source/binary identities were
+inspected; suites were not rerun. Recovery completed afterward under the
+completion owner. GEN-90 remains an open acceptance risk, not an introduced
+regression finding. Final artifacts name the reviewed file hashes. New code
+changes require review again; original reviews and their limits above remain.
+
+## Combined checkpoint verification — 2026-11-16
+
+The owner authorized the joint mode/queue/tooling checkpoint. Source hashes are
+unchanged from the assembled bridge review; both native provider-mode flows and
+the full unselected engine command now pass on main. The
+[combined record](../journeys.md#combined-gen-19-gen-60-gen-64-and-gen-61-checkpoint)
+preserves exact checks and build identity. GEN-90 did not reproduce and remains
+open. No product fix, new mode design or new live-provider claim was introduced.

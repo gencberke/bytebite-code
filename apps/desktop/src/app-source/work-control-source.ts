@@ -1,9 +1,9 @@
-import type { CommandReceipt, ModelSelection } from '../generated/contracts'
+import type { CommandReceipt, ModelSelection, WorkModeCatalog } from '../generated/contracts'
 
-// Supported configuration inputs for the simulated source.
+// Supported configuration inputs; each provider supplies its allowed mode catalog.
 export type WorkOptions = {
   selection: ModelSelection
-  runtimeMode: 'read-only' | 'workspace-write' | 'full-access'
+  runtimeMode: string
   interactionMode: 'default' | 'plan'
 }
 export type WorkModes = Pick<WorkOptions, 'runtimeMode' | 'interactionMode'>
@@ -15,6 +15,7 @@ export type WorkControlOptions = {
 }
 export type QueuedWork = { id: string; text: string; options: WorkControlOptions & { runtimeMode: string } }
 export type SessionWorkControl = {
+  catalog?: WorkModeCatalog
   next: WorkControlOptions
   queue: QueuedWork[]
   appliedGuidance: string[]
@@ -24,8 +25,14 @@ export type SessionWorkControl = {
   steer?: { text: string; status: 'submitting' | 'applied' | 'rejected' | 'uncertain'; reason?: string }
   canSteer: boolean
 }
-export type WorkControlState = { draft?: WorkModes; sessions: Record<string, SessionWorkControl> }
+export type WorkControlState = {
+  configuring?: boolean
+  draft?: WorkModes
+  draftCatalog?: WorkModeCatalog
+  sessions: Record<string, SessionWorkControl>
+}
 export interface WorkControlSource {
+  canConfigureSelection?: boolean
   read(): WorkControlState
   subscribe(listener: () => void): () => void
   configureDraft?(patch: Partial<WorkModes>, commandId: string): Promise<CommandReceipt>

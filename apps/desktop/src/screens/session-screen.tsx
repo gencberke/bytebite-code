@@ -71,7 +71,7 @@ import { useAppearance } from './use-appearance'
 import type { SettingsPageId } from '@/components/settings/settings-view'
 import { TimelineDetailContext, defaultTimelineDetail } from '@/components/session-timeline/timeline-detail'
 import { providerChoice, providerMark } from './provider-mapping'
-import { workControlView, workModes } from './work-control-mapping'
+import { workControlView, providerWorkModes } from './work-control-mapping'
 
 /** Legacy sources without the provider projection expose the original default. */
 const codexInstance = { id: 'default', provider: { name: 'Codex', mark: 'codex' as const } }
@@ -157,6 +157,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
     : workSource?.configureDraft
       ? state.workControl?.draft
       : undefined
+  const modeCatalog = selected ? control?.catalog : state.workControl?.draftCatalog
   const configureModes = (patch: Partial<WorkModes>) =>
     selected
       ? controller.configureWork(patch)
@@ -184,6 +185,13 @@ export function SessionScreen({ controller }: { controller: SessionController })
     {
       'open-settings': controller.source.providers ? () => openSettings(true) : undefined,
       'toggle-sidebar': () => setCollapsed((value) => !value),
+      'toggle-plan-mode':
+        controlModes?.runtimeMode &&
+        controlModes.interactionMode &&
+        modeCatalog?.supportsPlan !== false &&
+        !state.workControl?.configuring
+          ? () => configureModes({ interactionMode: controlModes.interactionMode === 'plan' ? 'default' : 'plan' })
+          : undefined,
       'toggle-changes':
         selected && (controller.source.changes || workspaceChanges)
           ? () => setChangesOpen((value) => !value)
@@ -275,7 +283,11 @@ export function SessionScreen({ controller }: { controller: SessionController })
       sendMode={queueMode ? 'queue' : 'send'}
       alternateMode={workSource?.steer && control?.canSteer && turn?.status === 'working' ? 'steer' : undefined}
       disabledReason={
-        block ? composerBlockText(block) : (attachmentReason ?? (queueMode ? control?.selectionReason : undefined))
+        state.workControl?.configuring
+          ? 'Updating work mode…'
+          : block
+            ? composerBlockText(block)
+            : (attachmentReason ?? (queueMode ? control?.selectionReason : undefined))
       }
       readOnly={composerReadOnly(block)}
       onStartNewSession={
@@ -289,14 +301,27 @@ export function SessionScreen({ controller }: { controller: SessionController })
         controlModes?.runtimeMode && controlModes.interactionMode ? (
           <>
             <RuntimeModePicker
-              modes={workModes}
+              disabled={state.workControl?.configuring}
+              modes={providerWorkModes(modeCatalog)}
+              effectiveLabel={
+                controlModes.interactionMode === 'plan' ? (modeCatalog?.planRuntimeLabel ?? undefined) : undefined
+              }
               modeId={controlModes.runtimeMode}
-              onModeChange={(runtimeMode) => configureModes({ runtimeMode: runtimeMode as WorkModes['runtimeMode'] })}
+              onModeChange={(runtimeMode) =>
+                configureModes({
+                  runtimeMode,
+                  ...(modeCatalog?.planRuntimeLabel ? { interactionMode: 'default' } : {})
+                })
+              }
             />
-            <InteractionModeToggle
-              planning={controlModes.interactionMode === 'plan'}
-              onPlanningChange={(planning) => configureModes({ interactionMode: planning ? 'plan' : 'default' })}
-            />
+            {modeCatalog?.supportsPlan !== false ? (
+              <InteractionModeToggle
+                shortcut="toggle-plan-mode"
+                disabled={state.workControl?.configuring}
+                planning={controlModes.interactionMode === 'plan'}
+                onPlanningChange={(planning) => configureModes({ interactionMode: planning ? 'plan' : 'default' })}
+              />
+            ) : null}
           </>
         ) : undefined
       }
@@ -314,19 +339,19 @@ export function SessionScreen({ controller }: { controller: SessionController })
               }
               options={[]}
               disabledReason={
-                selected && !workSource?.configure
+                selected && (!workSource?.configure || workSource.canConfigureSelection === false)
                   ? sessionOptionsFixedReason
                   : controller.source.providers && instanceId
                     ? controller.source.providers.unavailableReason(instanceId)
                     : undefined
               }
               onModelChange={(model) =>
-                control && workSource?.configure
+                control && workSource?.configure && workSource.canConfigureSelection !== false
                   ? controller.configureWork({ selection: { ...control.next.selection, model } })
                   : configure(model)
               }
               onEffortChange={(effort) =>
-                control && workSource?.configure
+                control && workSource?.configure && workSource.canConfigureSelection !== false
                   ? controller.configureWork({ selection: { ...control.next.selection, effort } })
                   : void configure(setup?.selection?.model, effort)
               }

@@ -23,9 +23,9 @@ export type ProviderAvailability = { executable: string, version: string, tested
 
 export type ProviderCatalog = { version: string, models: Array<ModelInfo>, };
 
-export type ProviderCheck = { providerInstance: string, provider: string, capabilities: ProviderCapabilities, checkRequired: boolean, acknowledgedVersions: Array<string>, checking: boolean, availability: ProviderAvailability | null, lastSuccessfulCatalog: ProviderCatalog | null, error: string | null, };
+export type ProviderCheck = { workModeCatalog: WorkModeCatalog | null, providerInstance: string, provider: string, capabilities: ProviderCapabilities, checkRequired: boolean, acknowledgedVersions: Array<string>, checking: boolean, availability: ProviderAvailability | null, lastSuccessfulCatalog: ProviderCatalog | null, error: string | null, };
 
-export type SetupState = { providerInstance: string, projectId: string | null, untestedVersion: string | null, acknowledgedVersion: string | null, workspace: string, provider: string, checking: boolean, availability: ProviderAvailability | null, selection: ModelSelection | null, error: string | null, runtimeMode: string, };
+export type SetupState = { workModeRevision: string, workModes: WorkModes | null, providerInstance: string, projectId: string | null, untestedVersion: string | null, acknowledgedVersion: string | null, workspace: string, provider: string, checking: boolean, availability: ProviderAvailability | null, selection: ModelSelection | null, error: string | null, runtimeMode: string, };
 
 export type FileChange = { path: string, change: string, diff: string, };
 
@@ -47,21 +47,29 @@ export type RequestStatus = "pending" | "resolved" | "cancelled" | "expired";
 
 export type ApprovalRequest = { question: QuestionRequest | null, id: string, turnId: string, providerReference: string, itemId: string | null, title: string, subject: string, isCommand: boolean, reason: string, scope: string, details: string, options: Array<ApprovalOption>, status: RequestStatus, selectedOption: string | null, responseSubmitted: boolean, uncertain: boolean, };
 
+export type InteractionMode = "default" | "plan";
+
+export type WorkModes = { runtimeMode: string, interactionMode: InteractionMode, };
+
+export type WorkModeInfo = { id: string, label: string, description: string, warning: boolean, };
+
+export type WorkModeCatalog = { planRuntimeLabel: string | null, defaultModes: WorkModes, runtimeModes: Array<WorkModeInfo>, supportsPlan: boolean, };
+
 export type ModelSelection = { provider: string, model: string, effort: string | null, };
 
 export type MessageQueue = { entries: Array<QueuedMessage>, paused: boolean, pauseReason: string | null, };
 
-export type QueuedMessage = { id: string, text: string, modelSelection: ModelSelection, runtimeMode: string, };
+export type QueuedMessage = { workModes: WorkModes | null, id: string, text: string, modelSelection: ModelSelection, runtimeMode: string, };
 
 export type TurnStatus = "working" | "stopping" | "completed" | "interrupted" | "failed";
 
-export type Turn = { position: number, id: string, sessionId: string, modelSelection: ModelSelection, resolvedModel?: string | null, runtimeMode: string, status: TurnStatus, error: string | null, startedAtMs: number, settledAtMs: number | null, };
+export type Turn = { workModes: WorkModes | null, position: number, id: string, sessionId: string, modelSelection: ModelSelection, resolvedModel?: string | null, runtimeMode: string, status: TurnStatus, error: string | null, startedAtMs: number, settledAtMs: number | null, };
 
-export type ItemKind = "userMessage" | "assistantMessage" | "reasoning" | "commandExecution" | "fileChange" | "tool" | "notice";
+export type ItemKind = "userMessage" | "assistantMessage" | "reasoning" | "commandExecution" | "fileChange" | "tool" | "notice" | "plan";
 
 export type Item = { position: number, completed: boolean, id: string, sessionId: string, turnId: string, kind: ItemKind, text: string, createdAtMs: number, providerReference: string | null, work: WorkItem | null, };
 
-export type Session = { queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, id: string, title: string, workspace: string, provider: string, turns: Array<Turn>, items: Array<Item>, requests: Array<ApprovalRequest>, };
+export type Session = { nextWorkModes: WorkModes | null, queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, id: string, title: string, workspace: string, provider: string, turns: Array<Turn>, items: Array<Item>, requests: Array<ApprovalRequest>, };
 
 export type Project = { id: string, name: string, root: string, pinned: boolean, position: number, };
 
@@ -71,11 +79,11 @@ export type EngineEvent = { sequence: number, update: EngineUpdate, };
 
 export type ConnectionEvent = { "kind": "update", "event": EngineEvent } | { "kind": "resyncRequired" };
 
-export type Command = { "kind": "recheckProvider", commandId: string, providerInstance: string, } | { "kind": "saveSetting", commandId: string, setting: Setting, } | { "kind": "clearSetting", commandId: string, key: string, } | { "kind": "selectProvider", commandId: string, providerInstance: string, } | { "kind": "configure", commandId: string, workspace: string, model: string | null, effort: string | null, projectId: string | null, } | { "kind": "addProject", commandId: string, folder: string, } | { "kind": "renameProject", commandId: string, projectId: string, name: string, } | { "kind": "pinProject", commandId: string, projectId: string, pinned: boolean, } | { "kind": "moveProject", commandId: string, projectId: string, position: number, } | { "kind": "removeProject", commandId: string, projectId: string, } | { "kind": "renameSession", commandId: string, sessionId: string, title: string, } | { "kind": "pinSession", commandId: string, sessionId: string, pinned: boolean, } | { "kind": "markSession", commandId: string, sessionId: string, unread: boolean, } | { "kind": "deleteSession", commandId: string, sessionId: string, } | { "kind": "promoteFolder", commandId: string, folder: string, } | { "kind": "selectSession", commandId: string, sessionId: string | null, } | { "kind": "answerRequest", commandId: string, sessionId: string, requestId: string, optionId: string, } | { "kind": "answerQuestion", commandId: string, sessionId: string, requestId: string, answers: Array<QuestionAnswer>, } | { "kind": "queueMessage", commandId: string, sessionId: string, text: string, modelSelection: ModelSelection, } | { "kind": "removeQueuedMessage", commandId: string, sessionId: string, messageId: string, } | { "kind": "pauseQueue", commandId: string, sessionId: string, } | { "kind": "resumeQueue", commandId: string, sessionId: string, } | { "kind": "sendMessage", commandId: string, sessionId: string, text: string, } | { "kind": "acknowledgeVersion", commandId: string, providerInstance: string, version: string, } | { "kind": "startSession", commandId: string, text: string, } | { "kind": "interrupt", commandId: string, sessionId: string, turnId: string, };
+export type Command = { "kind": "configureWorkModes", commandId: string, expectedProviderInstance: string, expectedDraftRevision: string | null, sessionId: string | null, modes: WorkModes, } | { "kind": "recheckProvider", commandId: string, providerInstance: string, } | { "kind": "saveSetting", commandId: string, setting: Setting, } | { "kind": "clearSetting", commandId: string, key: string, } | { "kind": "selectProvider", commandId: string, providerInstance: string, } | { "kind": "configure", commandId: string, workspace: string, model: string | null, effort: string | null, projectId: string | null, } | { "kind": "addProject", commandId: string, folder: string, } | { "kind": "renameProject", commandId: string, projectId: string, name: string, } | { "kind": "pinProject", commandId: string, projectId: string, pinned: boolean, } | { "kind": "moveProject", commandId: string, projectId: string, position: number, } | { "kind": "removeProject", commandId: string, projectId: string, } | { "kind": "renameSession", commandId: string, sessionId: string, title: string, } | { "kind": "pinSession", commandId: string, sessionId: string, pinned: boolean, } | { "kind": "markSession", commandId: string, sessionId: string, unread: boolean, } | { "kind": "deleteSession", commandId: string, sessionId: string, } | { "kind": "promoteFolder", commandId: string, folder: string, } | { "kind": "selectSession", commandId: string, sessionId: string | null, } | { "kind": "answerRequest", commandId: string, sessionId: string, requestId: string, optionId: string, } | { "kind": "answerQuestion", commandId: string, sessionId: string, requestId: string, answers: Array<QuestionAnswer>, } | { "kind": "queueMessage", commandId: string, sessionId: string, text: string, modelSelection: ModelSelection, } | { "kind": "removeQueuedMessage", commandId: string, sessionId: string, messageId: string, } | { "kind": "pauseQueue", commandId: string, sessionId: string, } | { "kind": "resumeQueue", commandId: string, sessionId: string, } | { "kind": "sendMessage", commandId: string, sessionId: string, text: string, } | { "kind": "acknowledgeVersion", commandId: string, providerInstance: string, version: string, } | { "kind": "startSession", commandId: string, text: string, } | { "kind": "interrupt", commandId: string, sessionId: string, turnId: string, };
 
 export type CommandReceipt = { projectId: string | null, commandId: string, accepted: boolean, sessionId: string | null, turnId: string | null, error: string | null, };
 
-export type SessionSummary = { queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, id: string, title: string, workspace: string, provider: string, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, continuationUnavailableReason: string | null, latestTurnStatus: TurnStatus, latestModelSelection: ModelSelection, pendingRequests: number, pendingQuestions: number, };
+export type SessionSummary = { nextWorkModes: WorkModes | null, queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, id: string, title: string, workspace: string, provider: string, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, continuationUnavailableReason: string | null, latestTurnStatus: TurnStatus, latestModelSelection: ModelSelection, pendingRequests: number, pendingQuestions: number, };
 
 export type SessionDetail = { sequence: number, session: Session, };
 
@@ -89,7 +97,7 @@ export type HistoryWindow = { "kind": "first" } | { "kind": "latest" } | { "kind
 
 export type HistoryTextWindow = { "kind": "head" } | { "kind": "tail" } | { "kind": "before", cursor: string, } | { "kind": "after", cursor: string, } | { "kind": "around", byteOffset: string, };
 
-export type HistoryItemCollection = "all" | "notices";
+export type HistoryItemCollection = "all" | "notices" | "plans";
 
 export type HistoryPage<T> = { epoch: string, sequence: number, sessionId: string, parentId: string | null, collectionRevision: string | null, entries: Array<T>, beforeCursor: string | null, afterCursor: string | null, hasOlder: boolean, hasNewer: boolean, };
 
@@ -103,7 +111,7 @@ export type HistoryWorkItem = { title: HistoryTextValue, status: WorkStatus, out
 
 export type HistoryItem = { id: string, sessionId: string, turnId: string, position: number, kind: ItemKind, completed: boolean, createdAtMs: number, text: HistoryTextValue, work: HistoryWorkItem | null, };
 
-export type TurnOverview = { id: string, sessionId: string, position: number, status: TurnStatus, startedAtMs: number, settledAtMs: number | null, modelProvider: HistoryTextValue, modelId: HistoryTextValue, modelEffort: HistoryTextValue | null, resolvedModel?: string | null, runtimeMode: HistoryTextValue, error: HistoryTextValue | null, userMessage: HistoryItem, finalAssistantMessage: HistoryItem | null, itemCount: number, requestCount: number, noticeCount: number, hasUnfinishedContent: boolean, hasUnfinishedMessageContent: boolean, };
+export type TurnOverview = { id: string, sessionId: string, position: number, status: TurnStatus, startedAtMs: number, settledAtMs: number | null, modelProvider: HistoryTextValue, modelId: HistoryTextValue, modelEffort: HistoryTextValue | null, resolvedModel?: string | null, runtimeMode: HistoryTextValue, error: HistoryTextValue | null, userMessage: HistoryItem, finalAssistantMessage: HistoryItem | null, itemCount: number, requestCount: number, noticeCount: number, planCount: number, hasUnfinishedContent: boolean, hasUnfinishedMessageContent: boolean, };
 
 export type SessionControl = { epoch: string, sequence: number, sessionId: string, summary: SessionSummary, latestTurn: TurnOverview | null, runtimePresent: boolean, pendingRequests: Array<ApprovalRequest>, };
 

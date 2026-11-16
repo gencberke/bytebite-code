@@ -70,8 +70,7 @@ test('engine snapshots own queued settings and pause while receipts do not mutat
   assert.equal(source.read().sessions.s2.paused, true)
   assert.equal(source.read().sessions.s2.pausedReason, undefined)
   assert.equal(first.canSteer, false)
-  assert.equal(source.configure, undefined)
-  assert.equal(source.configureDraft, undefined)
+  assert.equal(source.canConfigureSelection, false)
   assert.equal(source.steer, undefined)
   assert.equal(source.steerQueued, undefined)
 
@@ -153,4 +152,49 @@ test('close fences later snapshots, notifications, subscriptions and queue dispa
   assert.match((await source.remove('s1', 'q1', 'remove')).error, /closed/i)
   assert.match((await source.resume('s1', 'resume')).error, /closed/i)
   assert.deepEqual(commands, [])
+})
+
+test('mode commands capture the draft identity and receipts never replace a newer provider draft', async () => {
+  const commands = []
+  let finish
+  const source = createRealWorkControlSource((command) => {
+    commands.push(command)
+    return new Promise((resolve) => {
+      finish = resolve
+    })
+  })
+  const data = snapshot()
+  const catalog = {
+    defaultModes: { runtimeMode: 'workspace-write', interactionMode: 'default' },
+    runtimeModes: [
+      { id: 'workspace-write', label: 'Accept edits', description: '', warning: false },
+      { id: 'full-access', label: 'Full access', description: '', warning: true }
+    ],
+    supportsPlan: true,
+    planRuntimeLabel: null
+  }
+  data.providerChecks[0].workModeCatalog = catalog
+  data.setup = { providerInstance: 'codex', workModeRevision: 'draft-one', workModes: catalog.defaultModes }
+  source.update(data)
+  const pending = source.configureDraft({ runtimeMode: 'full-access' }, 'mode-one')
+  assert.equal(source.read().configuring, true)
+  assert.deepEqual(source.read().draft, catalog.defaultModes)
+  assert.deepEqual(commands[0], {
+    kind: 'configureWorkModes',
+    commandId: 'mode-one',
+    sessionId: null,
+    expectedProviderInstance: 'codex',
+    expectedDraftRevision: 'draft-one',
+    modes: { runtimeMode: 'full-access', interactionMode: 'default' }
+  })
+  assert.equal((await source.configureDraft({ interactionMode: 'plan' }, 'mode-two')).accepted, false)
+  const changed = snapshot()
+  changed.providerChecks[0] = { ...data.providerChecks[0], providerInstance: 'other' }
+  changed.setup = { providerInstance: 'other', workModeRevision: 'draft-two', workModes: catalog.defaultModes }
+  source.update(changed)
+  finish(receipt(commands[0], false))
+  assert.equal((await pending).accepted, false)
+  assert.deepEqual(source.read().draft, catalog.defaultModes)
+  assert.equal(source.read().configuring, false)
+  assert.equal(commands.length, 1)
 })

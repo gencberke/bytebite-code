@@ -1,7 +1,7 @@
 import type { SessionWorkControl, WorkControlOptions } from '@/app-source/work-control-source'
 import type { RuntimeModeView } from '@/components/composer/composer-view'
 import type { WorkControlView } from '@/components/composer/work-control-view'
-import type { Turn } from '@/generated/contracts'
+import type { Turn, WorkModeCatalog } from '@/generated/contracts'
 
 // Provisional native-mode set for the simulated source; real capabilities remain absent.
 export const workModes: RuntimeModeView[] = [
@@ -25,11 +25,25 @@ export const workModes: RuntimeModeView[] = [
     warning: true
   }
 ]
-export function workOptionsLabel(options: WorkControlOptions, modelLabel: (id: string) => string) {
+export function providerWorkModes(catalog?: WorkModeCatalog): RuntimeModeView[] {
+  return catalog
+    ? catalog.runtimeModes.map((mode) => ({
+        ...mode,
+        icon: mode.warning ? 'full' : mode.id === 'accept-edits' || mode.id === 'workspace-write' ? 'edits' : 'ask'
+      }))
+    : workModes
+}
+export function workOptionsLabel(
+  options: WorkControlOptions,
+  modelLabel: (id: string) => string,
+  catalog?: WorkModeCatalog
+) {
   return [
     modelLabel(options.selection.model),
     options.selection.effort,
-    workModes.find((mode) => mode.id === options.runtimeMode)?.label ?? options.runtimeMode,
+    (options.interactionMode === 'plan' && catalog?.planRuntimeLabel) ||
+      providerWorkModes(catalog).find((mode) => mode.id === options.runtimeMode)?.label ||
+      options.runtimeMode,
     options.interactionMode === 'plan' ? 'Plan' : undefined
   ]
     .filter(Boolean)
@@ -46,7 +60,7 @@ export function workControlView(
     messages: control.queue.map((message) => ({
       id: message.id,
       text: message.text,
-      settingsLabel: workOptionsLabel(message.options, modelLabel)
+      settingsLabel: workOptionsLabel(message.options, modelLabel, control.catalog)
     })),
     canSteer: control.canSteer,
     paused: control.paused,

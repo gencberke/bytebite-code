@@ -31,13 +31,37 @@ impl Engine {
             })
             .and_then(|setup| setup.availability.as_ref())
             .map(|availability| availability.models.as_slice());
+        let enqueue = matches!(&command, sphyrna_queue::Command::Enqueue { .. });
+        let catalog = enqueue
+            .then(|| {
+                self.0
+                    .providers
+                    .get(&session.detail.provider_instance)
+                    .and_then(|provider| provider.work_mode_catalog())
+            })
+            .flatten();
+        let modes = enqueue
+            .then(|| {
+                session.summary.next_work_modes.clone().or_else(|| {
+                    catalog
+                        .as_ref()
+                        .map(|catalog| catalog.default_modes.clone())
+                })
+            })
+            .flatten();
+        let label = modes
+            .as_ref()
+            .and_then(|modes| catalog.as_ref().and_then(|catalog| catalog.label(modes)));
         let proposal = match sphyrna_queue::decide(
             sphyrna_queue::Input {
                 queue: &session.summary.queue,
                 provider: &session.detail.provider,
                 models,
                 latest_status: latest.map(|turn| turn.status),
-                runtime_mode: latest.map(|turn| turn.runtime_mode.as_str()),
+                runtime_mode: label
+                    .as_deref()
+                    .or_else(|| latest.map(|turn| turn.runtime_mode.as_str())),
+                work_modes: modes.as_ref(),
             },
             command,
         ) {
@@ -47,6 +71,20 @@ impl Engine {
                 return None;
             }
         };
+        if enqueue
+            && self
+                .0
+                .providers
+                .get(&session.detail.provider_instance)
+                .is_some()
+            && !self.valid_work_modes(
+                &session.detail.provider_instance,
+                session.summary.next_work_modes.as_ref(),
+            )
+        {
+            receipt.error = Some("The selected work mode is no longer supported".into());
+            return None;
+        }
         let mut summary = session.summary.clone();
         summary.queue = proposal.queue;
         if let Some(timestamp) = proposal.last_activity_at_ms {
@@ -183,6 +221,7 @@ impl Engine {
                 session_id,
                 entry_id,
                 PreparedVersion {
+                    work_modes: None,
                     generation,
                     check_generation,
                     provider_instance,
@@ -201,6 +240,7 @@ impl Engine {
         prepared: PreparedVersion,
     ) {
         let PreparedVersion {
+            work_modes: _,
             generation,
             check_generation,
             provider_instance,
@@ -255,6 +295,16 @@ impl Engine {
             Some("Acknowledge the untested provider version before resuming".into())
         } else if self.0.providers.get(&provider_instance).is_none() {
             Some("The original provider instance is unavailable".into())
+        } else if !self.valid_work_modes(
+            &provider_instance,
+            session
+                .summary
+                .queue
+                .entries
+                .first()
+                .and_then(|entry| entry.work_modes.as_ref()),
+        ) {
+            Some("The queued work mode is no longer supported".into())
         } else if session.detail.provider_conversation_reference.is_none() {
             Some("The provider conversation was not confirmed".into())
         } else if !workspace.is_dir()
@@ -338,7 +388,15 @@ impl Engine {
             .unwrap();
         let timestamp = now();
         let turn_id = id();
+        let modes = entry.work_modes.clone().or_else(|| {
+            self.0
+                .providers
+                .get(&provider_instance)
+                .and_then(|p| p.work_mode_catalog())
+                .map(|c| c.default_modes)
+        });
         let turn = Turn {
+            work_modes: modes.clone(),
             position: turn_position,
             id: turn_id.clone(),
             session_id: session_id.clone(),
@@ -366,6 +424,7 @@ impl Engine {
         summary.latest_model_selection = entry.model_selection.clone();
         summary.last_activity_at_ms = timestamp;
         let request = StartRequest {
+            work_modes: modes,
             workspace,
             text: entry.text,
             model_selection: entry.model_selection,
@@ -428,6 +487,7 @@ impl Engine {
                     request,
                 },
                 Some(PreparedVersion {
+                    work_modes: None,
                     provider,
                     provider_instance,
                     generation,

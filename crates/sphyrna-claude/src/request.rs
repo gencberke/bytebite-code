@@ -19,6 +19,25 @@ pub struct NativeQuestion {
     options: Vec<String>,
     multi: bool,
 }
+/// A model may propose a plan, but it cannot change the mode of the current Turn.
+/// Return the completed plan separately so it survives the denied transition.
+pub fn mode_transition(request: &Value) -> Result<Option<Option<(String, String)>>, String> {
+    match request["tool_name"].as_str() {
+        Some("EnterPlanMode") => Ok(Some(None)),
+        Some("ExitPlanMode") => {
+            let id = request["tool_use_id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .ok_or("Claude plan transition missing tool use id")?;
+            let plan = request["input"]["plan"]
+                .as_str()
+                .filter(|plan| !plan.trim().is_empty())
+                .ok_or("Claude plan transition missing plan")?;
+            Ok(Some(Some((format!("plan:{id}"), plan.into()))))
+        }
+        _ => Ok(None),
+    }
+}
 pub fn normalize(id: &str, request: &Value) -> Result<(Pending, ProviderEvent), String> {
     let tool = request["tool_name"]
         .as_str()

@@ -30,7 +30,11 @@ impl Runtime {
         workspace: &Path,
         trace_dir: Option<PathBuf>,
         registry: Option<Arc<dyn RuntimeRegistry>>,
+        sandbox: &str,
+        approval: &str,
     ) -> Result<Self, String> {
+        let sandbox_config = format!("sandbox_mode=\"{sandbox}\"");
+        let approval_config = format!("approval_policy=\"{approval}\"");
         let (job, input, output) = Job::spawn(
             executable,
             workspace,
@@ -38,9 +42,9 @@ impl Runtime {
                 "app-server",
                 "--stdio",
                 "-c",
-                "sandbox_mode=\"workspace-write\"",
+                &sandbox_config,
                 "-c",
-                "approval_policy=\"on-request\"",
+                &approval_config,
                 "-c",
                 "approvals_reviewer=\"user\"",
             ],
@@ -186,7 +190,13 @@ impl Runtime {
                     "itemId":message["params"]["itemId"],"details":"Secret or unverifiable question omitted"
                 }});
             }
-            if !method.starts_with("item/")
+            if method == "thread/settings/updated" {
+                let settings = &message["params"]["threadSettings"];
+                message = json!({"method":method,"params":{
+                    "threadId":message["params"]["threadId"],
+                    "threadSettings": {"collaborationMode":{"mode":settings["collaborationMode"]["mode"],"settings":{"model":settings["collaborationMode"]["settings"]["model"],"reasoning_effort":settings["collaborationMode"]["settings"]["reasoning_effort"]}},"model":settings["model"],"effort":settings["effort"],"cwd":settings["cwd"],"approvalPolicy":settings["approvalPolicy"],"approvalsReviewer":settings["approvalsReviewer"],"sandboxPolicy":settings["sandboxPolicy"]}
+                }});
+            } else if !method.starts_with("item/")
                 && !method.starts_with("turn/")
                 && method != "serverRequest/resolved"
                 && method != "error"
@@ -202,6 +212,7 @@ impl Runtime {
                     item["type"].as_str(),
                     Some(
                         "agentMessage"
+                            | "plan"
                             | "commandExecution"
                             | "fileChange"
                             | "reasoning"
@@ -227,7 +238,22 @@ impl Runtime {
                 message["result"] = json!({"userAgent":message["result"]["userAgent"]});
             } else if id == "sphyrna:thread" {
                 let r = &message["result"];
-                message["result"] = json!({"threadId":r["thread"]["id"],"cwd":r["cwd"],"model":r["model"],"approvalPolicy":r["approvalPolicy"],"approvalsReviewer":r["approvalsReviewer"],"sandbox":r["sandbox"]});
+                let mut result = json!({"threadId":r["thread"]["id"],"cwd":r["cwd"],"model":r["model"],"approvalPolicy":r["approvalPolicy"],"approvalsReviewer":r["approvalsReviewer"],"sandbox":r["sandbox"]});
+                if let Some(effort) = r.get("reasoningEffort") {
+                    result["reasoningEffort"] = effort.clone();
+                }
+                if let Some(mode) = r.get("collaborationMode") {
+                    result["collaborationMode"] = if mode.is_null() {
+                        Value::Null
+                    } else {
+                        let mut settings = json!({"model":mode["settings"]["model"]});
+                        if let Some(effort) = mode["settings"].get("reasoning_effort") {
+                            settings["reasoning_effort"] = effort.clone();
+                        }
+                        json!({"mode":mode["mode"], "settings":settings})
+                    };
+                }
+                message["result"] = result;
             }
         }
         let _ = std::fs::create_dir_all(dir);

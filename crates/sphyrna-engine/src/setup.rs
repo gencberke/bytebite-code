@@ -39,7 +39,14 @@ impl Engine {
             .ok()
             .filter(|path| path.is_dir());
         let setup = SetupState {
-            provider_instance: instance,
+            work_mode_revision: id(),
+            work_modes: self
+                .0
+                .providers
+                .get(&instance)
+                .and_then(|p| p.work_mode_catalog())
+                .map(|c| c.default_modes),
+            provider_instance: instance.clone(),
             project_id,
             untested_version: None,
             acknowledged_version: None,
@@ -49,7 +56,13 @@ impl Engine {
             availability: None,
             selection: None,
             error: None,
-            runtime_mode: descriptor.runtime_mode,
+            runtime_mode: self
+                .0
+                .providers
+                .get(&instance)
+                .and_then(|p| p.work_mode_catalog())
+                .and_then(|c| c.label(&c.default_modes))
+                .unwrap_or(descriptor.runtime_mode),
         };
         receipt.accepted = true;
         changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
@@ -99,6 +112,9 @@ impl Engine {
         };
         let mut setup = state.setup.clone().unwrap();
         let workspace = path.to_string_lossy().to_string();
+        if workspace != setup.workspace || project_id != setup.project_id {
+            setup.work_mode_revision = id();
+        }
         setup.project_id = project_id;
         if workspace == setup.workspace
             && model.is_some()
@@ -160,6 +176,9 @@ impl Engine {
             changes.push(EntityUpdate::ProviderCheckChanged { check });
         }
         let mut setup = state.setup.clone().unwrap();
+        if workspace != setup.workspace || project_id != setup.project_id {
+            setup.work_mode_revision = id();
+        }
         setup.workspace = workspace;
         setup.project_id = project_id;
         setup.checking = false;

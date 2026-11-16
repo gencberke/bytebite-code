@@ -5,7 +5,8 @@ use async_trait::async_trait;
 use runtime::Runtime;
 use serde_json::{Value, json};
 use sphyrna_contracts::{
-    ItemKind, ModelInfo, ProviderAvailability, ProviderCapabilities, WorkItem, WorkStatus,
+    InteractionMode, ItemKind, ModelInfo, ProviderAvailability, ProviderCapabilities, WorkItem,
+    WorkModeCatalog, WorkModeInfo, WorkModes, WorkStatus,
 };
 use sphyrna_provider::{
     Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
@@ -65,13 +66,30 @@ pub enum Mode {
     Manual,
     AcceptEdits,
     Plan,
+    FullAccess,
 }
 impl Mode {
+    fn selected(modes: Option<&WorkModes>, legacy: Self) -> Result<Self, String> {
+        let Some(modes) = modes else {
+            return Ok(legacy);
+        };
+        let execution = match modes.runtime_mode.as_str() {
+            "manual" => Self::Manual,
+            "accept-edits" => Self::AcceptEdits,
+            "full-access" => Self::FullAccess,
+            _ => return Err("Unsupported Claude permission mode".into()),
+        };
+        Ok(match modes.interaction_mode {
+            InteractionMode::Default => execution,
+            InteractionMode::Plan => Self::Plan,
+        })
+    }
     fn flag(self) -> &'static str {
         match self {
             Self::Manual => "manual",
             Self::AcceptEdits => "acceptEdits",
             Self::Plan => "plan",
+            Self::FullAccess => "bypassPermissions",
         }
     }
     fn reported(self) -> &'static str {
@@ -85,6 +103,7 @@ impl Mode {
             Self::Manual => "Manual",
             Self::AcceptEdits => "Accept edits",
             Self::Plan => "Plan",
+            Self::FullAccess => "Full access",
         }
     }
 }
@@ -267,6 +286,46 @@ impl Provider for ClaudeProvider {
             })
         })
     }
+    fn work_mode_catalog(&self) -> Option<WorkModeCatalog> {
+        Some(WorkModeCatalog {
+            default_modes: WorkModes {
+                runtime_mode: match self.mode {
+                    Mode::AcceptEdits => "accept-edits",
+                    Mode::FullAccess => "full-access",
+                    Mode::Manual | Mode::Plan => "manual",
+                }
+                .into(),
+                interaction_mode: if matches!(self.mode, Mode::Plan) {
+                    InteractionMode::Plan
+                } else {
+                    InteractionMode::Default
+                },
+            },
+            runtime_modes: vec![
+                WorkModeInfo {
+                    id: "manual".into(),
+                    label: "Manual".into(),
+                    description: "Ask before actions that require permission.".into(),
+                    warning: false,
+                },
+                WorkModeInfo {
+                    id: "accept-edits".into(),
+                    label: "Accept edits".into(),
+                    description: "Accept file edits and ask about other actions.".into(),
+                    warning: false,
+                },
+                WorkModeInfo {
+                    id: "full-access".into(),
+                    label: "Full access".into(),
+                    description:
+                        "Skip routine permission prompts; provider restrictions still apply.".into(),
+                    warning: true,
+                },
+            ],
+            supports_plan: true,
+            plan_runtime_label: Some("Plan".into()),
+        })
+    }
     fn descriptor(&self) -> ProviderDescriptor {
         ProviderDescriptor {
             name: "Claude".into(),
@@ -366,6 +425,7 @@ impl Provider for ClaudeProvider {
         mut controls: mpsc::UnboundedReceiver<ProviderControl>,
         events: mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<(), String> {
+        let mode = Mode::selected(request.work_modes.as_ref(), self.mode)?;
         let prepared = self.prepared.lock().unwrap().clone();
         let path = self.executable()?;
         let v = match prepared {
@@ -409,7 +469,13 @@ impl Provider for ClaudeProvider {
             "--permission-prompt-tool",
             "stdio",
             "--permission-mode",
-            self.mode.flag(),
+            mode.flag(),
+            "--disallowedTools",
+            if matches!(mode, Mode::Plan) {
+                "EnterPlanMode"
+            } else {
+                "EnterPlanMode,ExitPlanMode"
+            },
             "--model",
             &request.model_selection.model,
             "--effort",
@@ -428,7 +494,7 @@ impl Provider for ClaudeProvider {
             &mut rt,
             &request,
             &reference,
-            self.mode,
+            mode,
             &v,
             &mut controls,
             &events,
@@ -663,6 +729,19 @@ async fn run_turn(
                     }
                     continue;
                 }
+                if kind == "system"
+                    && frame["subtype"] == "status"
+                    && let Some(reported) =
+                        frame.get("permissionMode").filter(|value| !value.is_null())
+                    && reported.as_str() != Some(mode.reported())
+                {
+                    let _ = rt.write(&json!({"type":"control_request","request_id":"sphyrna:interrupt","request":{"subtype":"interrupt"}})).await;
+                    return Err(format!(
+                        "Claude permission mode mismatch: requested {}, reported {}",
+                        mode.reported(),
+                        reported
+                    ));
+                }
                 if !verified {
                     if matches!(
                         kind,
@@ -689,6 +768,19 @@ async fn run_turn(
                         }
                         if !seen.insert(id.clone()) {
                             return Err("Duplicate Claude request id".into());
+                        }
+                        if let Some(plan) = request::mode_transition(&frame["request"])? {
+                            if let Some((reference, text)) = plan {
+                                let _ = events.send(ProviderEvent::ItemUpdated {
+                                    completed: true,
+                                    reference,
+                                    item_kind: ItemKind::Plan,
+                                    text,
+                                    work: None,
+                                });
+                            }
+                            rt.write(&json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{"behavior":"deny","message":"Mode changes require an explicit selection in the next turn. Stop and wait for the user."}}})).await?;
+                            continue;
                         }
                         let (p, event) = request::normalize(&id, &frame["request"])?;
                         let native = &frame["request"];

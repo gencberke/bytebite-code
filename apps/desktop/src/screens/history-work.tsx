@@ -236,7 +236,12 @@ function WorkRows({
   const groups: HistoryItem[][] = []
   let adjacentTools = false
   for (const item of rows) {
-    if (item.kind === 'userMessage' || item.kind === 'notice' || item.id === turn.finalAssistantMessage?.id) {
+    if (
+      item.kind === 'userMessage' ||
+      item.kind === 'notice' ||
+      item.kind === 'plan' ||
+      item.id === turn.finalAssistantMessage?.id
+    ) {
       adjacentTools = false
       continue
     }
@@ -299,6 +304,27 @@ export function HistoryNotices({ history, turn }: { history: SessionHistoryState
     (expected) => history.releaseItems(turn.id, 'notices', expected)
   )
   if (!turn.noticeCount) return null
+  return (
+    <HistoryCollection page={page}>
+      {(rows) =>
+        rows.map((item) => (
+          <HistoryEntry key={item.id} id={item.id}>
+            <HistoryMessage history={history} item={item} sequence={page.sequenceFor(item.id) ?? 0} active={false} />
+          </HistoryEntry>
+        ))
+      }
+    </HistoryCollection>
+  )
+}
+
+export function HistoryPlans({ history, turn }: { history: SessionHistoryState; turn: TurnOverview }) {
+  const page = useHistoryChild(
+    history,
+    `plans:${turn.id}`,
+    () => history.items(turn.id, 'plans'),
+    (expected) => history.releaseItems(turn.id, 'plans', expected)
+  )
+  if (!turn.planCount) return null
   return (
     <HistoryCollection page={page}>
       {(rows) =>

@@ -401,3 +401,32 @@ Hidden native WebKit captures preserve real rendering but do not verify physical
 keyboard/focus behavior, native material or motion timing. No new color rules
 were added, so Warm/Cool were not recaptured. No unlisted visual finding remains
 in the compared states. Shared baseline and owner visual acceptance remain pending.
+
+
+## GEN-15 and GEN-19 work mode controls
+
+2026-11-16: the existing runtime picker and Plan toggle now consume the real
+provider catalog and engine receipts. Pending changes disable controls and Send;
+active and queued messages retain their choices. Claude Plan visibly distinguishes
+its effective permission from the saved execution permission, including in the
+open menu. The six `components/composer/work-modes` fixture states are provisional;
+no earlier approved fixture was altered.
+
+Independent GPT-6.1 Terra review compared actual images at ordinary and 760px
+widths, light/dark, full/reduced still states. No actionable visual finding remains
+after adding the explanatory menu label. Compare these local pairs:
+
+- Codex: `artifacts/native/2026-11-15T23-47-06.713Z/work-modes/WML-Codex/`:
+  `fixture-mode-menu-narrow-light-full.png` and `mode-menu-narrow-light-full.png`.
+- Claude: `artifacts/native/2026-11-15T23-47-41.042Z/work-modes/WM-Claude/`:
+  `fixture-mode-menu-narrow-light-full.png` and `mode-menu-narrow-light-full.png`.
+
+The same directories include Plan-selected and Full access pairs in both themes
+and still motion settings. The native selected-row wash differs from the fixture
+because the native menu was opened and focused through keyboard input; interaction
+states are not identical, so this is not an established parity defect. Provider
+model labels outside the assigned mode controls also differ in display spelling.
+The final scripted run `artifacts/native/2026-11-15T23-53-08.082Z` additionally
+verifies ⇧⌘P through actual WebDriver key input for both providers. Hidden captures
+do not verify physical focus, full keyboard journeys, real motion or native material. Owner approval of the provisional baseline remains outstanding.
+Behavior/build evidence is in the [journey record](../journeys.md#gen-15-and-gen-19-provider-work-modes).

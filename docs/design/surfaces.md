@@ -28,6 +28,15 @@ receipts; the model/options controls already provide the relevant choices.
 
 New Session uses the empty conversation view with launch controls above the composer; sending the first message starts it. The model-maker mark appears in the model pill and each picker model; an instance name is a group heading only when multiple instances of that provider exist. Plan mode has a visible toolbar button and shortcut when supported. Typing `/` at the draft start opens provider Skills and Sphyrna commands; a selected skill becomes a pill. The exact Sphyrna commands remain undecided. See `components/new-session/` and `components/composer/` fixtures.
 
+The connected mode controls use provider-native choices under D-44. Selection
+applies to the next accepted message; an in-flight change disables the controls
+and Send until its engine receipt arrives. Codex Plan retains its selected
+sandbox. Claude Plan labels the effective permission as Plan and explains the
+saved execution permission inside the menu. Selecting an execution permission
+leaves Claude Plan. The existing Plan button and ⇧⌘P shortcut use the same
+configuration command. New work-mode fixtures remain provisional pending owner
+acceptance; comparison evidence is in the [checkpoint](ui-implementation-checkpoint.md#gen-15-and-gen-19-work-mode-controls).
+
 ## Paging interactions and visual drafts
 
 D-38's clarification rejects the broad eight-state draft. The intended flow

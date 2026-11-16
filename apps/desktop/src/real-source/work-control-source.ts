@@ -1,10 +1,11 @@
-import type { WorkControlSource, WorkControlState } from '../app-source/work-control-source'
+import type { WorkControlSource, WorkControlState, WorkModes } from '../app-source/work-control-source'
 import type { Command, CommandReceipt, Snapshot } from '../generated/contracts'
 
 /** The engine owns queue state; command receipts do not change this projection. */
 export function createRealWorkControlSource(submit: (command: Command) => Promise<CommandReceipt>) {
   let state: WorkControlState = { sessions: {} }
   let closed = false
+  let snapshotTarget: Snapshot | undefined
   const listeners = new Set<() => void>()
 
   function publish() {
@@ -13,6 +14,7 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
 
   function update(snapshot: Snapshot, notify = true) {
     if (closed) return
+    snapshotTarget = snapshot
     const sessions: WorkControlState['sessions'] = {}
     for (const session of snapshot.sessions) {
       const check = snapshot.providerChecks.find((item) => item.providerInstance === session.providerInstance)
@@ -28,12 +30,15 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
       ) {
         selectionReason = 'The current model or reasoning effort is unavailable for this provider.'
       }
+      const catalog = check?.workModeCatalog ?? undefined
+      const modes = session.nextWorkModes ?? catalog?.defaultModes
       sessions[session.id] = {
-        next: { selection: { ...selection } },
+        catalog,
+        next: { selection: { ...selection }, ...modes },
         queue: session.queue.entries.map((entry) => ({
           id: entry.id,
           text: entry.text,
-          options: { selection: { ...entry.modelSelection }, runtimeMode: entry.runtimeMode }
+          options: { selection: { ...entry.modelSelection }, runtimeMode: entry.runtimeMode, ...entry.workModes }
         })),
         paused: session.queue.paused,
         pausedReason: session.queue.pauseReason ?? undefined,
@@ -42,7 +47,11 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
         canSteer: false
       }
     }
-    state = { sessions }
+    const draftCatalog =
+      snapshot.providerChecks.find((check) => check.providerInstance === snapshot.setup?.providerInstance)
+        ?.workModeCatalog ?? undefined
+    const draft = snapshot.setup?.workModes ?? draftCatalog?.defaultModes
+    state = { sessions, draft, draftCatalog, configuring: state.configuring }
     if (notify) publish()
   }
 
@@ -56,12 +65,59 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
     return undefined
   }
 
+  async function configureModes(command: Command): Promise<CommandReceipt> {
+    if (state.configuring) return refused('', command.commandId, 'Wait for the work mode change to finish.')
+    state = { ...state, configuring: true }
+    publish()
+    try {
+      return await submit(command)
+    } finally {
+      state = { ...state, configuring: false }
+      publish()
+    }
+  }
+
   const source: WorkControlSource = {
+    canConfigureSelection: false,
     read: () => state,
     subscribe(listener) {
       if (closed) return () => {}
       listeners.add(listener)
       return () => listeners.delete(listener)
+    },
+    configureDraft(patch, commandId) {
+      if (closed || !state.draft || !state.draftCatalog)
+        return Promise.resolve(refused('', commandId, 'Work modes are unavailable.'))
+      return configureModes({
+        kind: 'configureWorkModes',
+        commandId,
+        sessionId: null,
+        expectedProviderInstance: snapshotTarget!.setup!.providerInstance,
+        expectedDraftRevision: snapshotTarget!.setup!.workModeRevision,
+        modes: { ...state.draft, ...patch }
+      })
+    },
+    configure(sessionId, patch, commandId) {
+      const error = unavailable(sessionId, commandId)
+      if (error) return Promise.resolve(error)
+      const next = state.sessions[sessionId]!.next
+      if (!state.sessions[sessionId]!.catalog || !next.runtimeMode || !next.interactionMode)
+        return Promise.resolve(refused(sessionId, commandId, 'Work modes are unavailable.'))
+      if (patch.selection)
+        return Promise.resolve(refused(sessionId, commandId, 'Changing the model is not supported here.'))
+      const modes: WorkModes = {
+        runtimeMode: patch.runtimeMode ?? next.runtimeMode,
+        interactionMode: patch.interactionMode ?? next.interactionMode
+      }
+      return configureModes({
+        kind: 'configureWorkModes',
+        commandId,
+        sessionId,
+        expectedProviderInstance: snapshotTarget!.sessions.find((session) => session.id === sessionId)!
+          .providerInstance,
+        expectedDraftRevision: null,
+        modes
+      })
     },
     enqueue(sessionId, text, commandId) {
       const error = unavailable(sessionId, commandId)

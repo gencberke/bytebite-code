@@ -4,7 +4,9 @@
 extern crate alloc;
 
 use alloc::string::String;
-use sphyrna_contracts::{MessageQueue, ModelInfo, ModelSelection, QueuedMessage, TurnStatus};
+use sphyrna_contracts::{
+    MessageQueue, ModelInfo, ModelSelection, QueuedMessage, TurnStatus, WorkModes,
+};
 
 pub struct Input<'a> {
     pub queue: &'a MessageQueue,
@@ -12,6 +14,7 @@ pub struct Input<'a> {
     pub models: Option<&'a [ModelInfo]>,
     pub latest_status: Option<TurnStatus>,
     pub runtime_mode: Option<&'a str>,
+    pub work_modes: Option<&'a WorkModes>,
 }
 
 pub enum Command {
@@ -68,6 +71,7 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
                 return Err("Choose a supported model and reasoning effort");
             }
             queue.entries.push(QueuedMessage {
+                work_modes: input.work_modes.cloned(),
                 id: entry_id,
                 text,
                 model_selection: selection,

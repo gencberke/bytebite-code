@@ -3,6 +3,7 @@ use rusqlite::{Connection, params};
 
 fn turn(session: &str, position: u32) -> Turn {
     Turn {
+        work_modes: None,
         id: format!("turn-{position}"),
         session_id: session.into(),
         position,
@@ -72,6 +73,7 @@ fn populated(store: &mut HistoryStore) -> (String, Item, String) {
         ));
     }
     let session = Session {
+        next_work_modes: None,
         id: session_id.clone(),
         title: "Test".into(),
         workspace: "/test".into(),
@@ -1526,6 +1528,7 @@ fn normalized_turn(store: &HistoryStore, session: &str, id: &str) -> Turn {
         .unwrap();
     let value = page.entries.into_iter().find(|turn| turn.id == id).unwrap();
     Turn {
+        work_modes: None,
         id: value.id,
         session_id: value.session_id,
         position: value.position,
@@ -2370,6 +2373,7 @@ fn indexed_recovery_pauses_settled_queues_and_preserves_empty_answer_uncertainty
     let (session, _, _) = populated(&mut store);
     let mut summary = store.summaries().unwrap().remove(0);
     summary.queue.entries.push(QueuedMessage {
+        work_modes: None,
         id: "queued".into(),
         text: "next".into(),
         model_selection: summary.latest_model_selection.clone(),
@@ -2448,6 +2452,7 @@ fn indexed_recovery_does_not_publish_summary_on_late_storage_failure() {
     populated(&mut store);
     let mut summary = store.summaries().unwrap().remove(0);
     summary.queue.entries.push(QueuedMessage {
+        work_modes: None,
         id: "queued".into(),
         text: "next".into(),
         model_selection: summary.latest_model_selection.clone(),
@@ -5085,4 +5090,149 @@ fn b2_around_inside_final_scalar_makes_progress_for_live_and_durable_text() {
         );
         assert!(chunk.before_cursor.is_some() && chunk.after_cursor.is_some());
     }
+}
+
+#[test]
+fn plans_have_a_bounded_separate_collection_and_per_turn_count() {
+    let mut store = HistoryStore::memory().unwrap();
+    let (session, _, _) = populated(&mut store);
+    let updates: Vec<_> = (126..231)
+        .map(|position| EntityUpdate::ItemChanged {
+            session_id: session.clone(),
+            item: item(
+                &session,
+                "turn-4",
+                position,
+                ItemKind::Plan,
+                format!("plan {position}"),
+            ),
+        })
+        .collect();
+    store.commit(2, &updates, None).unwrap();
+    let turns = store
+        .read_turns(&session, 2, HistoryWindow::Latest)
+        .unwrap();
+    assert_eq!(turns.entries[1].plan_count, 0);
+    assert_eq!(turns.entries[2].plan_count, 105);
+    let first = store
+        .read_items(
+            &session,
+            "turn-4",
+            2,
+            HistoryItemCollection::Plans,
+            HistoryWindow::First,
+        )
+        .unwrap();
+    assert_eq!(first.entries.len(), 100);
+    assert!(first.entries.iter().all(|item| item.kind == ItemKind::Plan));
+    assert!(first.has_newer);
+    let cursor = first.after_cursor.unwrap();
+    let second = store
+        .read_items(
+            &session,
+            "turn-4",
+            2,
+            HistoryItemCollection::Plans,
+            HistoryWindow::After {
+                cursor: cursor.clone(),
+            },
+        )
+        .unwrap();
+    assert_eq!(second.entries.len(), 5);
+    assert!(!second.has_newer);
+    assert_eq!(
+        store
+            .read_items(
+                &session,
+                "turn-4",
+                2,
+                HistoryItemCollection::All,
+                HistoryWindow::After { cursor }
+            )
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::InvalidCursor
+    );
+}
+
+#[test]
+fn interrupted_plan_discloses_unpersisted_delta_after_restart() {
+    let (dir, engine, session, turn_id) = live_engine_fixture();
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::ItemDelta {
+            reference: "plan".into(),
+            item_kind: ItemKind::Plan,
+            text: "partial plan".into(),
+        },
+    );
+    // Model the Stop transition before the provider's interrupted outcome settles.
+    {
+        let mut state = engine.0.state.lock().unwrap();
+        let current = &state.sessions[&session];
+        let mut turn = current.detail.turns.last().unwrap().clone();
+        turn.status = TurnStatus::Stopping;
+        let mut summary = current.summary.clone();
+        summary.latest_turn_status = TurnStatus::Stopping;
+        assert!(engine.transition(
+            &mut state,
+            vec![
+                EntityUpdate::TurnChanged {
+                    session_id: session.clone(),
+                    turn
+                },
+                EntityUpdate::SessionChanged { session: summary },
+            ],
+            None,
+            true
+        ));
+    }
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::Terminal {
+            outcome: sphyrna_provider::protocol::Outcome::Interrupted,
+        },
+    );
+    let before = engine
+        .read_turn_items(
+            &session,
+            &turn_id,
+            HistoryItemCollection::Plans,
+            HistoryWindow::First,
+        )
+        .unwrap();
+    assert_eq!(before.entries.len(), 1);
+    assert!(!before.entries[0].completed);
+    assert_eq!(before.entries[0].text.preview, "partial plan");
+    drop(engine);
+    let reopened = Engine::open(
+        dir.path().into(),
+        Arc::new(sphyrna_provider_test_support::ProcessProvider::new(
+            PathBuf::from("/missing-unused"),
+        )),
+        dir.path().into(),
+    );
+    let turn = reopened
+        .read_session_control(&session)
+        .unwrap()
+        .latest_turn
+        .unwrap();
+    assert_eq!(turn.status, TurnStatus::Interrupted);
+    assert!(turn.has_unfinished_message_content);
+    let plans = reopened
+        .read_turn_items(
+            &session,
+            &turn_id,
+            HistoryItemCollection::Plans,
+            HistoryWindow::First,
+        )
+        .unwrap();
+    assert_eq!(plans.entries.len(), 1);
+    assert!(!plans.entries[0].completed);
+    assert_eq!(
+        plans.entries[0].text.byte_length, "0",
+        "the unsaved delta is not presented as persisted content"
+    );
 }

@@ -7,7 +7,8 @@ use async_trait::async_trait;
 use runtime::Runtime;
 use serde_json::{Value, json};
 use sphyrna_contracts::{
-    FileChange, ItemKind, ModelInfo, ProviderAvailability, WorkItem, WorkStatus,
+    FileChange, InteractionMode, ItemKind, ModelInfo, ProviderAvailability, WorkItem,
+    WorkModeCatalog, WorkModeInfo, WorkModes, WorkStatus,
 };
 use sphyrna_provider::{
     Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
@@ -117,15 +118,79 @@ async fn version(
 fn tested_version(version: &str) -> bool {
     matches!(version, "codex-cli 0.167.0")
 }
-fn policy(config: &Value) -> Result<(), String> {
-    let c = &config["config"];
-    if c["approval_policy"] != "on-request"
-        || c["approvals_reviewer"] != "user"
-        || c["sandbox_mode"] != "workspace-write"
-    {
-        return Err("Codex policy conflict: workspace-write, on-request and user-directed approvals are required. Managed constraints were not changed.".into());
+#[derive(Clone, Copy)]
+struct ModePolicy {
+    sandbox: &'static str,
+    approval: &'static str,
+    wire_type: &'static str,
+}
+impl ModePolicy {
+    fn for_id(id: &str) -> Result<Self, String> {
+        match id {
+            "read-only" => Ok(Self {
+                sandbox: "read-only",
+                approval: "on-request",
+                wire_type: "readOnly",
+            }),
+            "workspace-write" => Ok(Self {
+                sandbox: "workspace-write",
+                approval: "on-request",
+                wire_type: "workspaceWrite",
+            }),
+            "full-access" => Ok(Self {
+                sandbox: "danger-full-access",
+                approval: "never",
+                wire_type: "dangerFullAccess",
+            }),
+            _ => Err(format!("Unsupported Codex work mode: {id}")),
+        }
     }
-    Ok(())
+    fn verify_config(self, result: &Value) -> Result<(), String> {
+        let c = &result["config"];
+        if c["approval_policy"] != self.approval
+            || c["approvals_reviewer"] != "user"
+            || c["sandbox_mode"] != self.sandbox
+        {
+            return Err(format!(
+                "Codex policy conflict: {} / {} / user approvals are required. Managed constraints were not changed.",
+                self.sandbox, self.approval
+            ));
+        }
+        Ok(())
+    }
+    fn verify_sandbox(self, sandbox: &Value) -> bool {
+        sandbox["type"] == self.wire_type
+            && match self.wire_type {
+                "readOnly" => sandbox["networkAccess"] == false,
+                "workspaceWrite" => {
+                    sandbox["networkAccess"] == false
+                        && sandbox["writableRoots"]
+                            .as_array()
+                            .is_some_and(Vec::is_empty)
+                }
+                "dangerFullAccess" => true,
+                _ => false,
+            }
+    }
+    fn verify_thread(self, thread: &Value, request: &StartRequest) -> Result<(), String> {
+        if thread["approvalPolicy"] != self.approval
+            || thread["approvalsReviewer"] != "user"
+            || !self.verify_sandbox(&thread["sandbox"])
+            || thread["model"] != request.model_selection.model
+            || thread["cwd"].as_str() != request.workspace.to_str()
+        {
+            return Err(
+                "Codex did not enforce the selected model, workspace and permission policy".into(),
+            );
+        }
+        Ok(())
+    }
+}
+fn default_modes() -> WorkModes {
+    WorkModes {
+        runtime_mode: "workspace-write".into(),
+        interaction_mode: InteractionMode::Default,
+    }
 }
 fn str_field<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
     value
@@ -171,9 +236,38 @@ impl Provider for CodexProvider {
                 continuation: true,
                 interrupt: true,
                 approvals: true,
+                questions: true,
                 ..Default::default()
             },
         }
+    }
+    fn work_mode_catalog(&self) -> Option<WorkModeCatalog> {
+        Some(WorkModeCatalog {
+            default_modes: default_modes(),
+            runtime_modes: vec![
+                WorkModeInfo {
+                    id: "read-only".into(),
+                    label: "Read only".into(),
+                    description: "Inspect without workspace writes; request approval when needed."
+                        .into(),
+                    warning: false,
+                },
+                WorkModeInfo {
+                    id: "workspace-write".into(),
+                    label: "Accept edits".into(),
+                    description: "Work in the workspace and ask when approval is needed.".into(),
+                    warning: false,
+                },
+                WorkModeInfo {
+                    id: "full-access".into(),
+                    label: "Full access".into(),
+                    description: "Work without approval prompts.".into(),
+                    warning: true,
+                },
+            ],
+            supports_plan: true,
+            plan_runtime_label: None,
+        })
     }
     fn reap_runtime(&self, token: &str) -> Result<(), String> {
         let Some(directory) = &self.trace_dir else {
@@ -226,8 +320,15 @@ impl Provider for CodexProvider {
             (selected.generation, executable)
         };
         let version = version(&executable, &workspace, registry.clone()).await?;
-        let mut runtime =
-            Runtime::spawn(&executable, &workspace, self.trace_dir.clone(), registry).await?;
+        let mut runtime = Runtime::spawn(
+            &executable,
+            &workspace,
+            self.trace_dir.clone(),
+            registry,
+            "workspace-write",
+            "on-request",
+        )
+        .await?;
         let result = async {
             runtime.initialize(false).await?;
             let account = runtime
@@ -242,7 +343,7 @@ impl Provider for CodexProvider {
                     "Codex is not signed in. Sign in with the Codex CLI, then retry setup.".into(),
                 );
             }
-            policy(
+            ModePolicy::for_id("workspace-write")?.verify_config(
                 &runtime
                     .rpc(
                         "sphyrna:config",
@@ -350,22 +451,26 @@ impl Provider for CodexProvider {
                 "Codex version {detected} is untested. Acknowledge the warning before starting work."
             ));
         }
+        let modes = request.work_modes.clone().unwrap_or_else(default_modes);
+        let selected_policy = ModePolicy::for_id(&modes.runtime_mode)?;
         let mut runtime = Runtime::spawn(
             &executable,
             &request.workspace,
             self.trace_dir.clone(),
             request.runtime_registry.clone(),
+            selected_policy.sandbox,
+            selected_policy.approval,
         )
         .await?;
         let mut terminal = None;
         let result=async {
-            let ((thread_id,turn_id,question_turn_live),mut stopping) = {
+            let ((thread_id,turn_id,question_turn_live,settings_confirmed),mut stopping) = {
             let prepare=async {
                 runtime.initialize(true).await?;
                 let account=runtime.rpc("sphyrna:account","account/read",json!({"refreshToken":false})).await?;
                 if account.get("account").is_none_or(Value::is_null) { return Err("Codex is not signed in. Sign in with the Codex CLI, then retry.".into()); }
-                policy(&runtime.rpc("sphyrna:config","config/read",json!({"includeLayers":false})).await?)?;
-                let mut params=json!({"cwd":request.workspace,"model":request.model_selection.model,"sandbox":"workspace-write","approvalPolicy":"on-request","approvalsReviewer":"user","config":{"model_reasoning_effort":request.model_selection.effort,"sandbox_workspace_write":{"writable_roots":[],"network_access":false}}});
+                selected_policy.verify_config(&runtime.rpc("sphyrna:config","config/read",json!({"includeLayers":false})).await?)?;
+                let mut params=json!({"cwd":request.workspace,"model":request.model_selection.model,"sandbox":selected_policy.sandbox,"approvalPolicy":selected_policy.approval,"approvalsReviewer":"user","config":{"model_reasoning_effort":request.model_selection.effort,"sandbox_workspace_write":{"writable_roots":[],"network_access":false}}});
                 let method=if let Some(reference)=&request.conversation_reference {
                     params["threadId"]=json!(reference);
                     "thread/resume"
@@ -376,9 +481,7 @@ impl Provider for CodexProvider {
                 let thread=runtime.rpc("sphyrna:thread",method,params).await.map_err(|error| {
                     if method=="thread/resume" && error.contains("no rollout found for thread id") { "Provider conversation is no longer available. No replacement conversation was started.".to_string() } else { error }
                 })?;
-                if thread["approvalPolicy"]!="on-request" || thread["approvalsReviewer"]!="user" || thread["sandbox"]["type"]!="workspaceWrite" || thread["sandbox"]["networkAccess"]!=false || thread["model"]!=request.model_selection.model || thread["cwd"].as_str()!=request.workspace.to_str() || !thread["sandbox"]["writableRoots"].as_array().is_some_and(Vec::is_empty) {
-                    return Err("Codex did not enforce the selected model and workspace-write/on-request/user policy".into());
-                }
+                selected_policy.verify_thread(&thread, &request)?;
                 let thread_id=str_field(&thread["thread"],"id")?.to_string();
                 if let Some(reference)=&request.conversation_reference {
                     if reference != &thread_id { return Err("Codex resumed a different conversation".into()); }
@@ -386,12 +489,22 @@ impl Provider for CodexProvider {
                     if thread["thread"]["ephemeral"] != false { return Err("Codex did not confirm a durable conversation".into()); }
                     events.send(ProviderEvent::ConversationConfirmed { reference: thread_id.clone() }).map_err(|_| "Engine is unavailable".to_string())?;
                 }
-                let turn=runtime.rpc("sphyrna:turn","turn/start",json!({"threadId":thread_id,"cwd":request.workspace,"model":request.model_selection.model,"effort":request.model_selection.effort,"approvalPolicy":"on-request","approvalsReviewer":"user","sandboxPolicy":thread["sandbox"],"input":[{"type":"text","text":request.text,"text_elements":[]}]})).await?;
-                Ok::<_,String>((thread_id,str_field(&turn["turn"],"id")?.to_string(),turn["turn"]["status"] == "inProgress"))
+                // A matching resume response proves the mode already effective on this
+                // exact thread; stale pre-turn notifications do not acknowledge this Turn.
+                let interaction = match modes.interaction_mode { InteractionMode::Default => "default", InteractionMode::Plan => "plan" };
+                let resumed_mode = &thread["collaborationMode"];
+                let settings_confirmed = method == "thread/resume"
+                    && resumed_mode["mode"] == interaction
+                    && resumed_mode["settings"]["model"] == request.model_selection.model
+                    && resumed_mode["settings"].get("reasoning_effort") == Some(&json!(request.model_selection.effort))
+                    && thread.get("reasoningEffort") == Some(&json!(request.model_selection.effort));
+                runtime.early.retain(|message| message["method"] != "thread/settings/updated");
+                let turn=runtime.rpc("sphyrna:turn","turn/start",json!({"threadId":thread_id,"cwd":request.workspace,"model":request.model_selection.model,"effort":request.model_selection.effort,"approvalPolicy":selected_policy.approval,"approvalsReviewer":"user","sandboxPolicy":thread["sandbox"],"collaborationMode":{"mode":interaction,"settings":{"model":request.model_selection.model,"reasoning_effort":request.model_selection.effort}},"input":[{"type":"text","text":request.text,"text_elements":[]}]})).await?;
+                Ok::<_,String>((thread_id,str_field(&turn["turn"],"id")?.to_string(),turn["turn"]["status"] == "inProgress",settings_confirmed))
             };
             tokio::pin!(prepare);
             let mut stopping=false;let mut startup_stop=None;
-            let (thread_id,turn_id,question_turn_live)=loop {
+            let (thread_id,turn_id,question_turn_live,settings_confirmed)=loop {
                 tokio::select! {
                     biased;
                     _=time::sleep_until(startup_stop.unwrap_or_else(||Instant::now()+Duration::from_secs(3600))),if startup_stop.is_some()=>return Err("Codex startup did not settle within the Stop deadline".into()),
@@ -404,9 +517,9 @@ impl Provider for CodexProvider {
                     result=&mut prepare=>break result?,
                 }
             };
-            ((thread_id,turn_id,question_turn_live),stopping)
+            ((thread_id,turn_id,question_turn_live,settings_confirmed),stopping)
             };
-            let mut state=RunState { thread_id, turn_id, question_turn_live, approvals:HashMap::new(), questions:HashMap::new(), seen_question_ids:HashSet::new(), seen_approval_ids:HashSet::new(), items:HashMap::new(),control_error:None,stop_deadline:None };
+            let mut state=RunState { settings_confirmed, thread_id, turn_id, question_turn_live, selected_policy, modes, selection: request.model_selection.clone(), workspace: request.workspace.clone(), approvals:HashMap::new(), questions:HashMap::new(), seen_question_ids:HashSet::new(), seen_approval_ids:HashSet::new(), items:HashMap::new(),control_error:None,stop_deadline:None };
             let mut monitor=time::interval(Duration::from_millis(200));
             let mut stop_queued=stopping;
             loop {
@@ -466,9 +579,14 @@ impl Provider for CodexProvider {
 }
 
 struct RunState {
+    settings_confirmed: bool,
     thread_id: String,
     turn_id: String,
     question_turn_live: bool,
+    selected_policy: ModePolicy,
+    modes: WorkModes,
+    selection: sphyrna_contracts::ModelSelection,
+    workspace: PathBuf,
     approvals: HashMap<String, approval::Approval>,
     questions: HashMap<String, question::Request>,
     seen_question_ids: HashSet<String>,
@@ -486,9 +604,14 @@ impl RunState {
         stopping: bool,
     ) -> Result<Option<Outcome>, String> {
         let Self {
+            settings_confirmed,
             thread_id,
             turn_id,
             question_turn_live,
+            selected_policy,
+            modes,
+            selection,
+            workspace,
             approvals,
             questions,
             seen_question_ids,
@@ -506,7 +629,9 @@ impl RunState {
             if message.get("id").is_none()
                 && !matches!(
                     method,
-                    "serverRequest/resolved"
+                    "thread/settings/updated"
+                        | "serverRequest/resolved"
+                        | "item/plan/delta"
                         | "item/agentMessage/delta"
                         | "item/reasoning/summaryTextDelta"
                         | "item/reasoning/textDelta"
@@ -642,6 +767,33 @@ impl RunState {
                 return Ok(None);
             }
             match method {
+                "thread/settings/updated" => {
+                    if p["threadId"].as_str() != Some(thread_id.as_str()) {
+                        return Err("Codex settings update has no matching thread".into());
+                    }
+                    let settings = &p["threadSettings"];
+                    let interaction = match modes.interaction_mode {
+                        InteractionMode::Default => "default",
+                        InteractionMode::Plan => "plan",
+                    };
+                    if settings["collaborationMode"]["mode"] != interaction
+                        || settings["collaborationMode"]["settings"]["model"] != selection.model
+                        || settings["collaborationMode"]["settings"]["reasoning_effort"]
+                            != json!(selection.effort)
+                        || settings["model"] != selection.model
+                        || settings["effort"] != json!(selection.effort)
+                        || settings["approvalPolicy"] != selected_policy.approval
+                        || settings["approvalsReviewer"] != "user"
+                        || !selected_policy.verify_sandbox(&settings["sandboxPolicy"])
+                        || settings["cwd"].as_str() != workspace.to_str()
+                    {
+                        return Err(
+                            "Codex reported a different effective work mode, model or workspace"
+                                .into(),
+                        );
+                    }
+                    *settings_confirmed = true;
+                }
                 "serverRequest/resolved" => {
                     let native_id = &p["requestId"];
                     let key = serde_json::to_string(native_id).unwrap();
@@ -671,12 +823,21 @@ impl RunState {
                         }
                     }
                 }
-                "item/agentMessage/delta"
+                "item/plan/delta"
+                | "item/agentMessage/delta"
                 | "item/reasoning/summaryTextDelta"
                 | "item/reasoning/textDelta" => {
+                    if method == "item/plan/delta"
+                        && (p["threadId"].as_str() != Some(thread_id.as_str())
+                            || p["turnId"].as_str() != Some(turn_id.as_str()))
+                    {
+                        return Err("Codex plan delta has no matching thread and Turn".into());
+                    }
                     let reference = str_field(p, "itemId")?.to_string();
                     let text = str_field(p, "delta")?.to_string();
-                    let kind = if method == "item/agentMessage/delta" {
+                    let kind = if method == "item/plan/delta" {
+                        ItemKind::Plan
+                    } else if method == "item/agentMessage/delta" {
                         ItemKind::AssistantMessage
                     } else {
                         ItemKind::Reasoning
@@ -757,6 +918,9 @@ impl RunState {
                                 });
                             }
                         }
+                    }
+                    if turn["status"] == "completed" && !*settings_confirmed {
+                        return Err("Codex did not confirm the selected work mode".into());
                     }
                     let outcome = match str_field(turn, "status")? {
                         "completed" => Outcome::Completed,
@@ -869,6 +1033,7 @@ fn normalize_item(
     Ok(match kind {
         "userMessage" => None,
         "agentMessage" => Some((ItemKind::AssistantMessage, text("text"), None)),
+        "plan" => Some((ItemKind::Plan, text("text"), None)),
         "reasoning" => Some((
             ItemKind::Reasoning,
             native["summary"]

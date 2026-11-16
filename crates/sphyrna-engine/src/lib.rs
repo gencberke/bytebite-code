@@ -176,6 +176,7 @@ impl State {
                     state.detail.pinned = session.pinned;
                     state.detail.unread = session.unread;
                     state.detail.queue = session.queue.clone();
+                    state.detail.next_work_modes = session.next_work_modes.clone();
                     state.detail.last_activity_at_ms = session.last_activity_at_ms;
                     state.detail.provider_conversation_reference =
                         session.provider_conversation_reference.clone();
@@ -282,6 +283,7 @@ enum AdmissionResult {
 }
 type AdmissionWorker = std::thread::JoinHandle<AdmissionResult>;
 struct PreparedVersion {
+    work_modes: Option<WorkModes>,
     provider: Arc<dyn Provider>,
     provider_instance: String,
     generation: u64,
@@ -361,6 +363,23 @@ fn now() -> f64 {
 }
 
 impl Engine {
+    fn valid_work_modes(&self, instance: &str, modes: Option<&WorkModes>) -> bool {
+        let Some(provider) = self.0.providers.get(instance) else {
+            return false;
+        };
+        match (provider.work_mode_catalog(), modes) {
+            (None, None) => true,
+            (None, Some(_)) => false,
+            (Some(catalog), modes) => {
+                let modes = modes.unwrap_or(&catalog.default_modes);
+                catalog
+                    .runtime_modes
+                    .iter()
+                    .any(|item| item.id == modes.runtime_mode)
+                    && (modes.interaction_mode != InteractionMode::Plan || catalog.supports_plan)
+            }
+        }
+    }
     pub fn new(workspace: PathBuf, provider: Arc<dyn Provider>) -> Self {
         Self::new_with_registry(
             workspace,
@@ -420,6 +439,7 @@ impl Engine {
                 (
                     id.to_string(),
                     ProviderCheck {
+                        work_mode_catalog: provider.work_mode_catalog(),
                         provider_instance: id.to_string(),
                         provider: descriptor.name,
                         capabilities: descriptor.capabilities,
@@ -434,6 +454,11 @@ impl Engine {
             })
             .collect();
         let setup = descriptor.requires_setup.then(|| SetupState {
+            work_mode_revision: id(),
+            work_modes: providers
+                .primary()
+                .work_mode_catalog()
+                .map(|c| c.default_modes),
             provider_instance: providers.primary_id().to_string(),
             project_id: None,
             untested_version: None,
@@ -444,7 +469,11 @@ impl Engine {
             availability: None,
             selection: None,
             error: None,
-            runtime_mode: descriptor.runtime_mode,
+            runtime_mode: providers
+                .primary()
+                .work_mode_catalog()
+                .and_then(|c| c.label(&c.default_modes))
+                .unwrap_or(descriptor.runtime_mode),
         });
         let (updates, _) = broadcast::channel(SUBSCRIPTION_CAPACITY);
         let epoch = store
@@ -1313,6 +1342,56 @@ impl Engine {
                         provider_instance,
                     );
                 }
+                Command::ConfigureWorkModes {
+                    session_id,
+                    modes,
+                    expected_provider_instance,
+                    expected_draft_revision,
+                    ..
+                } => {
+                    let instance = match &session_id {
+                        Some(id) => state
+                            .sessions
+                            .get(id)
+                            .map(|s| s.detail.provider_instance.clone()),
+                        None => state.setup.as_ref().map(|s| s.provider_instance.clone()),
+                    };
+                    let target_matches = instance.as_deref()
+                        == Some(expected_provider_instance.as_str())
+                        && match &session_id {
+                            Some(_) => expected_draft_revision.is_none(),
+                            None => state.setup.as_ref().is_some_and(|setup| {
+                                expected_draft_revision.as_deref()
+                                    == Some(setup.work_mode_revision.as_str())
+                            }),
+                        };
+                    let catalog = instance
+                        .as_ref()
+                        .and_then(|id| self.0.providers.get(id))
+                        .and_then(|p| p.work_mode_catalog());
+                    if !target_matches {
+                        receipt.error =
+                            Some("Work mode target changed; choose the mode again".into());
+                    } else if let Some(catalog) = catalog.filter(|c| {
+                        c.runtime_modes.iter().any(|m| m.id == modes.runtime_mode)
+                            && (modes.interaction_mode != InteractionMode::Plan || c.supports_plan)
+                    }) {
+                        if let Some(id) = session_id {
+                            let mut summary = state.sessions[&id].summary.clone();
+                            summary.next_work_modes = Some(modes);
+                            changes.push(EntityUpdate::SessionChanged { session: summary });
+                            receipt.session_id = Some(id);
+                        } else if let Some(mut setup) = state.setup.clone() {
+                            setup.runtime_mode = catalog.label(&modes).expect("validated mode");
+                            setup.work_mode_revision = id();
+                            setup.work_modes = Some(modes);
+                            changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
+                        }
+                        receipt.accepted = true;
+                    } else {
+                        receipt.error = Some("Unsupported work mode".into());
+                    }
+                }
                 Command::Configure {
                     workspace,
                     model,
@@ -1593,6 +1672,11 @@ impl Engine {
                             "The Project folder no longer matches its workspace: {}",
                             workspace.display()
                         ));
+                    } else if state.setup.as_ref().is_some_and(|setup| {
+                        !self.valid_work_modes(&setup.provider_instance, setup.work_modes.as_ref())
+                    }) {
+                        receipt.error =
+                            Some("The selected work mode is no longer supported".into());
                     } else if state.setup.as_ref().is_some_and(|s| {
                         self.0
                             .providers
@@ -1630,10 +1714,22 @@ impl Engine {
                                     model: "Scripted peer".into(),
                                     effort: None,
                                 });
+                            let modes = state
+                                .setup
+                                .as_ref()
+                                .and_then(|s| s.work_modes.clone())
+                                .or_else(|| {
+                                    self.0
+                                        .providers
+                                        .get(&provider_instance)
+                                        .and_then(|p| p.work_mode_catalog())
+                                        .map(|c| c.default_modes)
+                                });
                             let session_id = id();
                             let turn_id = id();
                             let timestamp = now();
                             let summary = SessionSummary {
+                                next_work_modes: modes.clone(),
                                 queue: MessageQueue::default(),
                                 project_id: state.setup.as_ref().and_then(|s| s.project_id.clone()),
                                 pinned: false,
@@ -1653,12 +1749,22 @@ impl Engine {
                                 pending_questions: 0,
                             };
                             let turn = Turn {
+                                work_modes: modes.clone(),
                                 id: turn_id.clone(),
                                 session_id: session_id.clone(),
                                 position: 0,
                                 model_selection: selection.clone(),
                                 resolved_model: None,
-                                runtime_mode: descriptor.runtime_mode,
+                                runtime_mode: modes
+                                    .as_ref()
+                                    .and_then(|m| {
+                                        self.0
+                                            .providers
+                                            .get(&provider_instance)
+                                            .and_then(|p| p.work_mode_catalog())
+                                            .and_then(|c| c.label(m))
+                                    })
+                                    .unwrap_or(descriptor.runtime_mode),
                                 status: TurnStatus::Working,
                                 error: None,
                                 started_at_ms: timestamp,
@@ -1696,6 +1802,7 @@ impl Engine {
                                 turn_id,
                                 provider_instance: provider_instance.clone(),
                                 request: StartRequest {
+                                    work_modes: modes,
                                     workspace: PathBuf::from(workspace),
                                     text,
                                     model_selection: selection,
@@ -1792,10 +1899,11 @@ impl Engine {
                 provider_instance.clone(),
                 request.workspace.clone(),
                 request.runtime_registry.clone(),
+                request.work_modes.clone(),
             )),
             _ => None,
         };
-        if let Some((provider_instance, workspace, registry)) = start {
+        if let Some((provider_instance, workspace, registry, work_modes)) = start {
             let Some(preflight) = prepared.as_ref() else {
                 let provider = self
                     .0
@@ -1830,6 +1938,7 @@ impl Engine {
                 let receipt = self.dispatch_prepared(
                     command,
                     Some(PreparedVersion {
+                        work_modes: work_modes.clone(),
                         provider,
                         provider_instance,
                         generation,
@@ -1841,7 +1950,11 @@ impl Engine {
                 return receipt;
             };
             let mut refusal = None;
-            if preflight.provider_instance != provider_instance
+            if preflight.work_modes != work_modes {
+                refusal = Some(
+                    "Work mode changed while checking the provider. Send the message again.".into(),
+                );
+            } else if preflight.provider_instance != provider_instance
                 || ((matches!(command, Command::StartSession { .. })
                     || state
                         .setup
