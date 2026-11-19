@@ -4,7 +4,7 @@ use std::{
     fs::File,
     io::{Read, Write},
     os::unix::process::CommandExt,
-    process::{Child, ExitStatus, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -63,8 +63,37 @@ fn drain(
     }
 }
 
-pub(crate) fn run(
+/// A Git command at `directory` with the preview's fixed read settings.
+pub(crate) fn read_command(directory: &File) -> Command {
+    let mut command = git_process::base_command();
+    git_process::at_directory(&mut command, directory);
+    command.env("GIT_NO_LAZY_FETCH", "1").args([
+        "--literal-pathspecs",
+        "-c",
+        "diff.autoRefreshIndex=false",
+        "-c",
+        "color.ui=false",
+        "-c",
+        "core.pager=cat",
+    ]);
+    command
+}
+
+/// Repository discovery and configuration reads in the caller's own Git
+/// context. These never read working tree contents; status, diff and object
+/// reads go through [`crate::read_context::ReadContext`] instead.
+pub(crate) fn discover(
     directory: &File,
+    args: &[&str],
+    limit: usize,
+    deadline: Instant,
+) -> Result<ReadOutput> {
+    execute(read_command(directory), args, None, limit, deadline)
+}
+
+/// Run one bounded Git subprocess in its own process group.
+pub(crate) fn execute(
+    mut command: Command,
     args: &[&str],
     input: Option<Vec<u8>>,
     limit: usize,
@@ -73,20 +102,8 @@ pub(crate) fn run(
     if Instant::now() >= deadline {
         return Err(CheckpointError::Incomplete("Git preview timed out".into()));
     }
-    let mut command = git_process::base_command();
-    git_process::at_directory(&mut command, directory);
     command
         .process_group(0)
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .args([
-            "--literal-pathspecs",
-            "-c",
-            "diff.autoRefreshIndex=false",
-            "-c",
-            "color.ui=false",
-            "-c",
-            "core.pager=cat",
-        ])
         .args(args)
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -208,10 +225,9 @@ mod tests {
     fn output_limit_is_explicit() {
         let temp = tempfile::tempdir().unwrap();
         let directory = File::open(temp.path()).unwrap();
-        let result = run(
+        let result = discover(
             &directory,
             &["--version"],
-            None,
             1,
             Instant::now() + Duration::from_secs(2),
         )
@@ -226,10 +242,9 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let directory = File::open(temp.path()).unwrap();
         let started = Instant::now();
-        let result = run(
+        let result = discover(
             &directory,
             &["-c", "alias.pause=!echo $$ > child.pid; sleep 30", "pause"],
-            None,
             1024,
             started + Duration::from_millis(600),
         );

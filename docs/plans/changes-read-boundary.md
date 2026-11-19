@@ -62,8 +62,20 @@ config. A committed reftable case matched ordinary status and both staged and
 unstaged diffs. A benign original config change left the isolated output
 unchanged. Protected global ownership permission worked in the Git ownership
 probe, while a repository-local entry could not grant initial discovery.
-Linked/unborn reftable, concurrent metadata changes, older Git and the
-production boundary still need verification.
+
+GEN-93 built this in `read_context.rs`: `ReadContext` is the only way the
+Changes read runs status, diff or `cat-file`, and `git_read::discover` is left
+for discovery and config reads. The private common directory links `refs`,
+`packed-refs`, `reftable` and `info` from the repository and holds a generated
+config. A crate test changes repository config, an include and per-worktree
+config after preparation and shows that no reader runs the new commands while a
+live reader does. A 2026-11-20 probe on Git 2.55.0 matched live status and
+staged/unstaged numstat for files/reftable × SHA-1/SHA-256 in main, linked and
+unborn linked worktrees and with a split index; the integration suite keeps
+the SHA-256 and reftable cases. Older Git (the private context needs 2.32 for
+`GIT_CONFIG_GLOBAL` and refuses rather than reads global config), a
+repository owned by another user and concurrent metadata changes remain
+unverified.
 
 ## Acceptance and checks
 
@@ -83,7 +95,9 @@ production boundary still need verification.
 
 ## Implementation review
 
-Findings open. The 2026-11-18 review of `7196ca5` covered authorization,
+Review required. The 2026-11-18 review of `7196ca5` covered authorization,
 Git and filesystem reads, refresh, patch display and copy. The dated
 [review record](../journeys.md#gen-13-independent-foundation-review--2026-11-18)
-links the findings. Recheck changed paths on the assembled patch.
+links the findings. GEN-93 changed the reviewed Git read path on 2026-11-20
+(self-checked only, no independent review); open findings: GEN-96, GEN-99.
+Recheck changed paths on the assembled patch.

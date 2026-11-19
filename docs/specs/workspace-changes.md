@@ -35,6 +35,20 @@ while opening the resolved path.
 - Do not recurse into submodule worktree contents; changed Git links are marked
   unavailable. Configured nonempty clean/process filters are unsupported in this
   first strictly read-only boundary, before status/diff can execute them.
+- Status, diff and object reads run in a private Git context prepared once per
+  read. Its config holds only the validated repository format and a fixed list
+  of read settings copied from the effective configuration: line endings, file
+  modes, case and Unicode handling, ignore and attribute files, diff prefixes,
+  context and algorithm, and per-driver binary and hunk-header patterns.
+  Global and system config are off; includes, filter and diff-driver commands
+  and per-worktree config files are never loaded. A configuration change during
+  a refresh therefore cannot reach a reader. HEAD and the index come from the
+  worktree's own Git directory; refs, repository attributes/excludes and objects
+  from the repository. Discovery and the configuration read run in the user's
+  own Git context, keeping protected `safe.directory` discovery. A repository
+  format other than version 0, or version 1 with the object-format, ref-storage
+  and read-neutral extensions, is unavailable; so is a Git that still loads
+  global or system config in the private context.
 - Disable optional index refresh/locks, fsmonitor, hooks, replacement refs,
   external diff/textconv and lazy object fetching. Preserve index bytes, HEAD,
   refs and workspace files. Do not execute configured conversion commands.
@@ -75,7 +89,10 @@ explicit initial limits, not complete Git UI support.
 
 Disposable Git integration: staged/unstaged/mixed/net-cancellation, recreated
 staged deletion, untracked/ignored/force-tracked ignored, deletion, unborn,
-nested scope, binary/symlink/conflict/limits and clean-filter side-effect refusal.
+nested scope, binary/symlink/conflict/limits and clean-filter side-effect refusal
+(including filters from includes and per-worktree config). Config changed after
+the private context is prepared reaches no reader. SHA-256 and reftable
+repositories read in linked and unborn worktrees.
 Compare index, HEAD/refs and workspace bytes before/after. Verify bounded process
 timeout/cleanup. Source tests cover stale selection/epoch, overlapping refresh,
 settlement during a read, failure/retry and close. Native acceptance opens the

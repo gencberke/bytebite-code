@@ -35,6 +35,7 @@ mod current {
     use crate::{
         CheckpointError,
         git_read::{self, ReadOutput},
+        read_context::{self, Prepared, ReadContext},
         working_file,
     };
     use sphyrna_contracts::{
@@ -189,19 +190,16 @@ mod current {
         }
         Ok((result, truncated))
     }
-    fn command(root: &File, args: &[&str], limit: usize, deadline: Instant) -> Result<Vec<u8>> {
-        git_read::checked(git_read::run(root, args, None, limit, deadline)?)
-    }
     fn git_directories(root: &File, deadline: Instant) -> Result<Vec<(PathBuf, u64, u64)>> {
         ["--absolute-git-dir", "--git-common-dir"]
             .into_iter()
             .map(|arg| {
-                let value = command(
+                let value = git_read::checked(git_read::discover(
                     root,
                     &["rev-parse", "--path-format=absolute", arg],
                     META,
                     deadline,
-                )?;
+                )?)?;
                 let path = PathBuf::from(text(value.strip_suffix(b"\n").unwrap_or(&value))?)
                     .canonicalize()
                     .map_err(|_| invalid("Git directory is unavailable"))?;
@@ -211,12 +209,16 @@ mod current {
             })
             .collect()
     }
-    fn status(root: &File, scope: &str, deadline: Instant) -> Result<Vec<u8>> {
+    fn status(git: &ReadContext, scope: &str, deadline: Instant) -> Result<Vec<u8>> {
         let mut args = STATUS.to_vec();
         args.push(scope);
-        command(root, &args, META, deadline)
+        git_read::checked(git.run(&args, None, META, deadline)?)
     }
-    fn sizes(root: &File, entries: &[Entry], deadline: Instant) -> Result<HashMap<String, u64>> {
+    fn sizes(
+        git: &ReadContext,
+        entries: &[Entry],
+        deadline: Instant,
+    ) -> Result<HashMap<String, u64>> {
         let ids: BTreeSet<_> = entries
             .iter()
             .flat_map(|entry| [&entry.old, &entry.new])
@@ -231,8 +233,7 @@ mod current {
             .map(|id| id + "\n")
             .collect::<String>()
             .into_bytes();
-        let bytes = git_read::checked(git_read::run(
-            root,
+        let bytes = git_read::checked(git.run(
             &["cat-file", "--batch-check"],
             Some(input),
             META,
@@ -444,10 +445,9 @@ mod current {
             return Err(invalid("Workspace is not a directory"));
         }
         let deadline = Instant::now() + Duration::from_secs(15);
-        let discovered = git_read::run(
+        let discovered = git_read::discover(
             &workspace_fd,
             &["rev-parse", "--show-toplevel"],
-            None,
             META,
             deadline,
         )?;
@@ -476,40 +476,23 @@ mod current {
                 .to_str()
                 .ok_or_else(|| invalid("Non-UTF-8 workspace path"))?
         };
-        let filters = git_read::run(
+        let git = match read_context::prepare(
             &root_fd,
-            &[
-                "config",
-                "--null",
-                "--get-regexp",
-                "^filter\\..*\\.(clean|process)$",
-            ],
-            None,
-            META,
+            &git_identity[0].0,
+            &git_identity[1].0,
             deadline,
-        )?;
-        if filters.status.success() {
-            let filters = git_read::checked(filters)?;
-            if filters.split(|byte| *byte == 0).any(|record| {
-                record
-                    .iter()
-                    .position(|byte| *byte == b'\n')
-                    .is_some_and(|pos| !record[pos + 1..].is_empty())
-            }) {
+        )? {
+            Prepared::Ready(git) => git,
+            Prepared::Unsupported(message) => {
                 return Ok(WorkspaceChangesData::Unavailable {
-                    message:
-                        "Git clean/process filters are not supported by this read-only preview."
-                            .into(),
+                    message: message.into(),
                 });
             }
-        } else if filters.status.code() != Some(1) || filters.limited || !filters.stderr.is_empty()
-        {
-            git_read::checked(filters)?;
-        }
-        let before = status(&root_fd, scope_text, deadline)?;
+        };
+        let before = status(&git, scope_text, deadline)?;
         let (mut entries, truncated) = status_entries(&before, scope)?;
         entries.sort_by(|left, right| left.file.path.cmp(&right.file.path));
-        let sizes = sizes(&root_fd, &entries, deadline)?;
+        let sizes = sizes(&git, &entries, deadline)?;
         let mut total = 0;
         for entry in &mut entries {
             if entry.file.availability != Availability::Ready {
@@ -580,10 +563,7 @@ mod current {
                     "--",
                     &entry.path,
                 ]);
-                patch(
-                    entry,
-                    git_read::run(&root_fd, &args, None, PATCH_BYTES, deadline)?,
-                )?;
+                patch(entry, git.run(&args, None, PATCH_BYTES, deadline)?)?;
             }
             if let Some(body) = &entry.file.patch {
                 if body.len() > PATCH_BYTES || total + body.len() > TOTAL_BYTES {
@@ -606,7 +586,7 @@ mod current {
                 != (selected_after.dev(), selected_after.ino())
             || selected_workspace.canonicalize().ok().as_ref() != Some(&workspace)
             || git_directories(&root_fd, deadline)? != git_identity
-            || status(&root_fd, scope_text, deadline)? != before
+            || status(&git, scope_text, deadline)? != before
         {
             return Err(crate::CheckpointError::WorkspaceChanged(
                 "Workspace changed while reading. Refresh to try again.".into(),

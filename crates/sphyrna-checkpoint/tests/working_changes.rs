@@ -405,3 +405,131 @@ fn readable_workspace_under_search_only_ancestor_remains_accessible() {
         );
     }
 }
+
+#[test]
+fn sha256_and_reftable_repositories_read_in_linked_and_unborn_worktrees() {
+    use sphyrna_checkpoint::read_saved_session_workspace_changes;
+    for (refs, objects) in [
+        ("files", "sha256"),
+        ("reftable", "sha1"),
+        ("reftable", "sha256"),
+    ] {
+        let parent = tempfile::tempdir().unwrap();
+        let parent = parent.path().canonicalize().unwrap();
+        let main = parent.join("main");
+        fs::create_dir(&main).unwrap();
+        git(
+            &main,
+            &[
+                "init",
+                "-q",
+                &format!("--ref-format={refs}"),
+                &format!("--object-format={objects}"),
+            ],
+        );
+        git(&main, &["config", "user.name", "Sphyrna test"]);
+        git(&main, &["config", "user.email", "test@example.invalid"]);
+        fs::write(main.join("staged.txt"), "staged\n").unwrap();
+        git(&main, &["add", "staged.txt"]);
+        let unborn = files(&main);
+        assert_eq!(unborn.len(), 1, "{refs}/{objects}");
+        assert_eq!(unborn[0].layer, Layer::Staged);
+        git(&main, &["commit", "-qm", "base"]);
+        let linked = parent.join("linked");
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--relative-paths",
+                "-b",
+                "linked",
+                linked.to_str().unwrap(),
+            ],
+        );
+        fs::write(linked.join("staged.txt"), "changed\n").unwrap();
+        let before = fs::read(main.join(".git/worktrees/linked/index")).unwrap();
+        match read_saved_session_workspace_changes(&linked).unwrap() {
+            WorkspaceChangesData::Ready { files, .. } => {
+                assert_eq!(files.len(), 1, "{refs}/{objects}");
+                assert_eq!(files[0].layer, Layer::Unstaged);
+                assert!(files[0].patch.as_ref().unwrap().contains("+changed"));
+            }
+            state => panic!("{refs}/{objects}: {state:?}"),
+        }
+        assert_eq!(
+            fs::read(main.join(".git/worktrees/linked/index")).unwrap(),
+            before
+        );
+        let orphan = parent.join("orphan");
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--orphan",
+                "-b",
+                "orphan",
+                orphan.to_str().unwrap(),
+            ],
+        );
+        fs::write(orphan.join("new.txt"), "new\n").unwrap();
+        git(&orphan, &["add", "new.txt"]);
+        let changes = files(&orphan);
+        assert_eq!(changes.len(), 1, "{refs}/{objects}");
+        assert_eq!(changes[0].layer, Layer::Staged);
+    }
+}
+
+#[test]
+fn included_or_per_worktree_filters_and_unknown_formats_are_unavailable() {
+    let unavailable = |root: &Path| {
+        matches!(
+            read_workspace_changes(root).unwrap(),
+            WorkspaceChangesData::Unavailable { .. }
+        )
+    };
+    let included = repo();
+    fs::write(
+        included.path().join(".git/filters"),
+        "[filter \"sentinel\"]\n\tclean = touch filter-ran; cat\n",
+    )
+    .unwrap();
+    git(included.path(), &["config", "include.path", "filters"]);
+    assert!(unavailable(included.path()));
+
+    let worktree = repo();
+    git(
+        worktree.path(),
+        &["config", "extensions.worktreeConfig", "true"],
+    );
+    git(
+        worktree.path(),
+        &["config", "--worktree", "filter.sentinel.process", "cat"],
+    );
+    assert!(unavailable(worktree.path()));
+
+    let future = repo();
+    git(
+        future.path(),
+        &["config", "core.repositoryformatversion", "1"],
+    );
+    git(
+        future.path(),
+        &["config", "extensions.futurestorage", "true"],
+    );
+    // Git itself may refuse the format first; either way nothing is read.
+    assert!(matches!(
+        read_workspace_changes(future.path()),
+        Ok(WorkspaceChangesData::Unavailable { .. }) | Err(_)
+    ));
+    // An unknown extension in format version 0 is ignored, as Git does.
+    let ignored = repo();
+    git(
+        ignored.path(),
+        &["config", "extensions.futurestorage", "true"],
+    );
+    assert!(!unavailable(ignored.path()));
+}

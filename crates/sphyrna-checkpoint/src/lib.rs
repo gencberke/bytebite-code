@@ -8,6 +8,8 @@ mod object_store;
 #[cfg(unix)]
 mod path_spelling;
 #[cfg(unix)]
+mod read_context;
+#[cfg(unix)]
 mod repository_identity;
 mod working_changes;
 #[cfg(unix)]
