@@ -76,13 +76,14 @@ impl HistoryStore {
     pub fn open(directory: &Path) -> Result<Self, String> {
         std::fs::create_dir_all(directory).map_err(|e| e.to_string())?;
         let path = directory.join("history.sqlite3");
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(&path)
-            .map_err(|e| e.to_string())?;
+        let mut options = OpenOptions::new();
+        options.create(true).truncate(false).read(true).write(true);
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(O_CLOFORK);
+        }
+        let file = options.open(&path).map_err(|e| e.to_string())?;
         lock_owner(&file)?;
         let path = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
         let connection = Connection::open(&path).map_err(|e| e.to_string())?;
@@ -636,6 +637,13 @@ fn read_legacy(connection: &Connection) -> Result<SavedHistory, String> {
 // record uses byte zero and an open-file-description lock, independent of
 // SQLite connection closes and process-scoped fcntl locks. It is nonblocking,
 // inode based (including hardlink aliases), and released by close or death.
+//
+// A child process shares its parent's open file descriptions from fork until
+// exec, so a provider being spawned would keep the lock held after this
+// owner closed. macOS drops the descriptor at fork with O_CLOFORK, which the
+// libc crate does not export for Apple targets. Linux has no equivalent.
+#[cfg(target_os = "macos")]
+const O_CLOFORK: i32 = 0x0800_0000;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn lock_owner(file: &File) -> Result<(), String> {
     use std::os::fd::AsRawFd;
@@ -664,6 +672,34 @@ fn lock_owner(_file: &File) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn ownership_is_released_on_close_while_children_are_being_spawned() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let spawners: Vec<_> = (0..4)
+            .map(|_| {
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        let _ = std::process::Command::new("/usr/bin/true").status();
+                    }
+                })
+            })
+            .collect();
+        let refused: Vec<String> = (0..300)
+            .filter_map(|_| HistoryStore::open(directory.path()).err())
+            .collect();
+        stop.store(true, Ordering::Relaxed);
+        for spawner in spawners {
+            spawner.join().unwrap();
+        }
+        assert_eq!(refused, Vec::<String>::new());
+    }
     const COMPLETED: &str =
         include_str!("../../../tests/fixtures/session-foundation/completed-v1.sql");
     const PENDING: &str = include_str!("../../../tests/fixtures/session-foundation/pending-v1.sql");
