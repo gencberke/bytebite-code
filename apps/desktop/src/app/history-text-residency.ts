@@ -79,7 +79,7 @@ type Entry = {
   listeners: Set<() => void>
   unsubscribe: () => void
 }
-const decoder = new TextDecoder('utf-8', { fatal: true })
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const encoder = new TextEncoder()
 const loading: OrdinaryTextSnapshot = { pending: true }
 

@@ -14,7 +14,7 @@ import {
 } from './history-cache-budget.ts'
 
 const encoder = new TextEncoder()
-const decoder = new TextDecoder('utf-8', { fatal: true })
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 export const HISTORY_TEXT_BYTES = HISTORY_CACHE_BYTES
 export const HISTORY_TEXT_ENTRIES = HISTORY_CACHE_ENTRIES
 const MAX_CHUNK_BYTES = 64 * 1024

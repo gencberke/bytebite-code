@@ -129,7 +129,8 @@ const outputLines = Array.from(
   { length: 15000 },
   (_, i) => `OUTPUT ${String(i).padStart(5, '0')} 🙂 Türkçe_日本語 ordinary retained command output.`
 )
-const output = outputLines.join('\n') + '\nOUTPUT_TAIL\n'
+// U+FEFF is literal output at the first byte after the history preview.
+const output = `${'x'.repeat(512)}\uFEFF\n${outputLines.join('\n')}\nOUTPUT_TAIL\n`
 
 export async function largeContent(app) {
   await app.setup()

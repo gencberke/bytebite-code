@@ -75,6 +75,34 @@ test('overlapping Unicode chunks reconstruct exact ranges without duplicating th
   assert.equal(state.text({ id: 'empty', revision: 'one' }, '0', '0'), '')
 })
 
+test('range reads and live trims preserve literal byte-order marks', async () => {
+  const original = 'a\uFEFFbody'
+  const state = new HistoryTextState('epoch', 'session', async (_session, textRef) =>
+    chunk(original, { textRef, total: encoder.encode(original).byteLength })
+  )
+  state.descriptor(descriptor(ref, 'a', String(encoder.encode(original).byteLength)), 10)
+  await state.request(ref, { kind: 'head' })
+  assert.equal(state.text(ref, '1', '4'), '\uFEFF')
+  const nextRef = { id: ref.id, revision: 'two' }
+  const expected = '\uFEFFbody\uFEFFtail'
+  state.append(
+    {
+      kind: 'contentAppended',
+      sessionId: 'session',
+      itemId: 'item',
+      field: 'text',
+      previousRevision: ref.revision,
+      value: descriptor(nextRef, '', String(encoder.encode(expected).byteLength)),
+      fragment: '\uFEFFtail',
+      trimStartBytes: 1,
+      outputDroppedBytes: null
+    },
+    21
+  )
+  assert.equal(state.text(nextRef, '0', String(encoder.encode(expected).byteLength)), expected)
+  state.reset('epoch', 'session')
+})
+
 test('moving within a body fences a late offscreen range without discarding the retained anchor', async () => {
   let complete
   const state = new HistoryTextState('epoch', 'session', async (_session, textRef, window) =>

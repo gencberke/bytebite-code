@@ -61,6 +61,41 @@ test('shared leases reconstruct multichunk UTF-8 text and release the shared bud
   f.world.close()
 })
 
+test('settled reconstruction and live trim preserve literal byte-order marks', async () => {
+  const text = 'a'.repeat(512) + '\uFEFF' + 'b'.repeat(1024)
+  const f = await fixture(text)
+  const value = await f.descriptor()
+  const lease = f.view.ordinaryText.acquire(value, 1)
+  assert.equal((await settled(lease)).text, text)
+
+  const fragment = '\uFEFFtail'
+  const nextText = text.slice(512) + fragment
+  const next = {
+    ...value,
+    textRef: { ...value.textRef, revision: 'next' },
+    preview: nextText.slice(0, 100),
+    byteLength: String(Buffer.byteLength(nextText)),
+    complete: false
+  }
+  f.view.event(2, {
+    kind: 'contentAppended',
+    sessionId: f.item.sessionId,
+    itemId: f.item.id,
+    field: 'text',
+    previousRevision: value.textRef.revision,
+    value: next,
+    fragment,
+    trimStartBytes: 512,
+    outputDroppedBytes: null
+  })
+  assert.equal(lease.read().error, undefined)
+  assert.equal(lease.read().text, nextText)
+  lease.close()
+  assert.equal(f.budget.usage().bytes, 0)
+  f.view.close()
+  f.world.close()
+})
+
 test('a revision change fences an old pending body and loads the new revision', async () => {
   let unblock,
     calls = 0
