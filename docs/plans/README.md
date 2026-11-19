@@ -10,6 +10,10 @@ holds the technical detail an issue links to. Historical package assignments are
 | [Engine checks](../archive/engine-checks-2026-11-16.md) | archived | GEN-64/61 implementation and selected-check record; current commands live in testing. |
 | [Claude engine](claude-engine.md) | active | GEN-59 and GEN-87; owner-authorized engine work, separate design and live acceptance. |
 | [Paged history](paged-history-brief.md) | draft | Retained technical scope and acceptance matrix for the built paging; owner acceptance is [GEN-11](https://linear.app/gencberke/issue/GEN-11). No separate old assignment resumes. |
+| [Workspace Changes read boundary](changes-read-boundary.md) | queued | GEN-13 findings; use the compatibility probe to implement the read boundary and per-file patches. |
+| [History text and recovery](history-recovery.md) | queued | GEN-13 findings; sequence text fidelity, recovery, file revision fencing and body release. |
+| [UI system and design acceptance](ui-system-acceptance.md) | queued | GEN-63 and GEN-30; prepare valid evidence for the owner walkthrough. |
+| [Session work controls](session-work-controls.md) | draft | GEN-19; agree next-message selection, Pause, and provider-specific steering behavior. |
 | [M1 investigations](m1-investigations.md) | queued | Claude protocol ([GEN-14](https://linear.app/gencberke/issue/GEN-14)) and installable packaging ([GEN-28](https://linear.app/gencberke/issue/GEN-28)); no current model-call or configuration authority. |
 | [Orca reference captures](orca-screenshot-brief.md) | queued, partially performed | Confirm outstanding reference needs before another capture assignment ([GEN-51](https://linear.app/gencberke/issue/GEN-51)). |
 

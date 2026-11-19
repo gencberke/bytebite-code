@@ -2712,3 +2712,51 @@ limits. The separate branch review covers the attachment and dialog fixtures;
 their native comparison, physical input and owner visual acceptance remain open.
 No live provider or full native suite was run for this integration. The earlier
 GEN-90 store-lock failure remains open despite the passing parent engine run.
+
+## GEN-13 independent foundation review — 2026-11-18
+
+Reviewed clean main `7196ca573e54bc90a6c9f3d641744e8d8990270c` in Codex thread
+`01a1ed40-237e-7010-a8b3-65f68c54fc2c`. GPT-6.2 Sol subagent `history_review`
+traced the SQLite, live overlay, Tauri, renderer paging, Retry and body
+residency paths. GPT-6.2 Sol subagent `changes_review` traced Session
+authorization, Git and filesystem reads, refresh, diff and clipboard.
+GPT-6 owns integration and the handoffs.
+
+The history reviewer passed 68 focused app checks and reproduced the text,
+recovery, live-file replacement and unclaimed body cases in the history
+state code. The expired edge-cursor case was traced in source. The Changes
+reviewer passed five source tests and checked Git and Pierre behavior with
+existing data. Earlier A4 and GEN-11/GEN-12 native results were inspected.
+This review did not run a fresh native, live provider or physical-input suite.
+
+| Area | Findings and implementation handoff |
+| --- | --- |
+| Workspace Changes | [GEN-93](https://linear.app/gencberke/issue/GEN-93) has urgent priority for enforcing the Git conversion boundary. [GEN-95](https://linear.app/gencberke/issue/GEN-95) covers directory binding and non-directory paths. [GEN-96](https://linear.app/gencberke/issue/GEN-96) covers exact per-file patches, file-type changes and parser-compatible headers. [GEN-99](https://linear.app/gencberke/issue/GEN-99) tracks the large status output limit. [Implementation plan](plans/changes-read-boundary.md). |
+| Paged history | [GEN-94](https://linear.app/gencberke/issue/GEN-94) covers exact UTF-8 text. [GEN-98](https://linear.app/gencberke/issue/GEN-98) covers anchor and overflow recovery. [GEN-97](https://linear.app/gencberke/issue/GEN-97) covers live file revisions and edge Retry. [GEN-100](https://linear.app/gencberke/issue/GEN-100) covers unclaimed ready body leases. [Implementation plan](plans/history-recovery.md). |
+
+The findings apply to the pinned revision. Each fix requires its own
+affected checks on the changed source before technical closure.
+
+### History text and workspace binding fixes
+
+The assembled source is `7196ca5` plus the uncommitted app and crate diff
+`d7b9fb87619a1d277e4ab002a0214562a3955f15` (Git blob of
+`git diff --binary HEAD -- apps crates`). Both selected native cases ran on
+binary SHA-256
+`5005e4e93d4405fbca7c5d4de663cae9c1fe201528bbfb29e01e6c195cd8786d`.
+The visible fixture windows used isolated data and a scripted external
+provider. The initial hidden `large-content` attempt timed out waiting for
+WebKit animation frames
+([GEN-89](https://linear.app/gencberke/issue/GEN-89),
+`artifacts/native/2026-11-18T06-36-44.806Z`).
+
+| Change | Observed verification |
+| --- | --- |
+| [GEN-94](https://linear.app/gencberke/issue/GEN-94), exact history text | Two focused regressions failed on the old BOM handling. The independent follow-up identified a preview that masked the retained-range assertion; using an incomplete preview exercises the appended and trimmed bytes. The final history and Changes source selection passes 42 tests. Native `--ui-parity --case large-content` verifies the literal U+FEFF immediately after the 512-byte preview in the command output, exact OS Copy after reconstruction and after restart, and the other existing content checks (`artifacts/native/2026-11-18T06-46-51.544Z`). |
+| [GEN-95](https://linear.app/gencberke/issue/GEN-95), workspace binding | The saved-path redirection and FIFO regressions failed before the fix, as did the search-only ancestor regression on the initial patch. The final checkpoint suite passes 11 tests. A selected real-store engine test confirms the persisted Session is restored and a redirected saved path returns Unavailable (`artifacts/engine/2026-11-18T06-35-57.003Z`). The native `--ui-parity --case workspace-changes` passes refresh, selection, restart, unavailable/Retry, exact clipboard and unchanged Git metadata (`artifacts/native/2026-11-18T06-43-37.300Z`). |
+
+Desktop typecheck, selected ESLint, Prettier and Rust formatting, docs and
+whitespace checks passed. The directory permission check ran on macOS;
+Linux was not run. The case does not establish atomicity for a repository
+replacement during discovery. The Git configuration isolation work and other
+review findings have separate acceptance.
