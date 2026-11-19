@@ -45,7 +45,11 @@ function alive(pid) {
 
 export async function runAcceptance({ service, binary, run, workspaceRoot }) {
   const results = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6'].map((id) => ({ id, status: 'unverified' }))
-  async function scenario(id, name, body) {
+  const failures = []
+  // Keep going: one failing case must not hide the state of the others.
+  const scenario = (id, name, body) =>
+    runCase(id, name, body).catch((error) => failures.push(`${id}: ${error.message}`))
+  async function runCase(id, name, body) {
     const output = join(run, id)
     const workspace = join(workspaceRoot, id)
     const control = join(output, 'peer')
@@ -350,6 +354,7 @@ export async function runAcceptance({ service, binary, run, workspaceRoot }) {
       'return from fixture gallery'
     )
   })
+  if (failures.length) throw new Error(`Failed cases: ${failures.join('; ')}`)
   assert.equal(results.length, 6)
   assert.ok(results.every((result) => result.status === 'passed'))
 }

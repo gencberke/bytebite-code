@@ -297,12 +297,12 @@ async fn main() {
                                     call["command"] = json!(label);
                                     notify("item/started", json!({"threadId":thread,"turnId":turn,"item":call})).await;
                                 }
-                                pressure_stream(&workspace, "pressure-a.txt", "pressure-a", &thread, &turn).await;
-                                pressure_stream(&workspace, "pressure-b.txt", "pressure-b", &thread, &turn).await;
+                                pressure_stream(&workspace, "pressure-a.txt", "pressure-a", &thread, turn).await;
+                                pressure_stream(&workspace, "pressure-b.txt", "pressure-b", &thread, turn).await;
                                 pressure_source_emitted = true;
                                 journal(&dir,"pressure-source-emitted",json!({"aBytes":8*1024*1024,"bBytes":7*1024*1024}));
                             }
-                            if dir.join("many-items").exists() { paging_items(&workspace, &thread, &turn).await; }
+                            if dir.join("many-items").exists() { paging_items(&workspace, &thread, turn).await; }
                             if dir.join("live-diff").exists() {
                                 notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":paging_file(&workspace, 0)})).await;
                             }
@@ -472,7 +472,7 @@ async fn main() {
                         journal(&dir,"diff-replaced",json!({"revision":2}));
                     }
                     if pressure_source_emitted && !pressure_more_emitted && dir.join("pressure-more").exists() {
-                        pressure_stream(&workspace, "pressure-more.txt", "pressure-b", &thread, &turn).await;
+                        pressure_stream(&workspace, "pressure-more.txt", "pressure-b", &thread, turn).await;
                         notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":" pressure-more-delivered"})).await;
                         pressure_more_emitted = true;
                         journal(&dir,"pressure-more-emitted",json!({"bytes":3*1024*1024/2}));
@@ -512,7 +512,9 @@ async fn main() {
                     continue;
                 }
                 if scenario=="failure" && dir.join("continue").exists(){std::process::exit(23);}
-                if scenario=="unsupported" && dir.join("continue").exists(){send(json!({"id":"unsupported","method":"item/tool/requestUserInput","params":{"threadId":thread,"turnId":turn,"itemId":"unsupported-work","isBlocking":true,"questions":[{"id":"fixture-question","header":"Fixture","question":"Continue this fixture?","options":[{"label":"Continue","description":"Continue the fixture"}]}]}})).await;active=false;continue;}
+                // A blocking request no adapter path supports. Questions are supported
+                // now, so a question here would test question validation instead.
+                if scenario=="unsupported" && dir.join("continue").exists(){send(json!({"id":"unsupported","method":"fixture/unsupportedBlockingRequest","params":{"threadId":thread,"turnId":turn,"itemId":"unsupported-work"}})).await;active=false;continue;}
                 if requires_approval && answered.is_none(){continue;}
                 if requires_approval && !dir.join("resolution").exists(){continue;}
                 if !requires_approval && !dir.join("continue").exists(){continue;}

@@ -108,6 +108,58 @@ async function captureOutput(app, id, name, status) {
   return rects
 }
 
+/**
+ * Collapse an output the way a reader does: bring its header to the top of the
+ * view, then press it where it is. The driver's own click first centres its
+ * target. When only the two outputs are resident, centring A's header lands on
+ * the very top of the conversation, the earlier Items load under the user
+ * message, and both outputs are pushed out and released before B is captured.
+ * The driver's click is `element.click()` after that scroll, so this differs
+ * from it only by not moving the reader.
+ */
+async function collapseInPlace(app, id) {
+  const selector = `${rowSelector(id)} button[aria-expanded="true"]`
+  // Recorded so a result shows which case ran: with earlier Items released, the
+  // header is close enough to the top for a centring click to reach it.
+  app.result.pressureCollapse = await app.browser.execute((selector) => {
+    const outer = document.querySelector('[data-slot="history-scroll"]')
+    const button = document.querySelector(selector)
+    return {
+      residentItems: outer.querySelectorAll('[data-item-id]').length,
+      headerFromContentTop: Math.round(
+        button.getBoundingClientRect().top - outer.getBoundingClientRect().top + outer.scrollTop
+      ),
+      viewHeight: outer.clientHeight
+    }
+  }, selector)
+  const placed = await until(
+    async () =>
+      await app.browser.executeAsync((selector, done) => {
+        const outer = document.querySelector('[data-slot="history-scroll"]')
+        const button = document.querySelector(selector)
+        if (!outer || !button) return done(null)
+        const row = button.closest('[data-slot="tool-line"]')
+        const move = row.getBoundingClientRect().top - outer.getBoundingClientRect().top - 8
+        if (Math.abs(move) > 1) {
+          outer.scrollTop += move
+          outer.dispatchEvent(new Event('scroll'))
+        }
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            const box = button.getBoundingClientRect(),
+              view = outer.getBoundingClientRect()
+            // Still after two frames: an earlier page arriving above has settled.
+            done(Math.abs(move) <= 1 && box.top >= view.top && box.bottom <= view.bottom)
+          })
+        )
+      }, selector),
+    'output header rests inside the history view'
+  )
+  assert.equal(placed, true)
+  await app.browser.execute((selector) => document.querySelector(selector).click(), selector)
+  await until(async () => !(await app.browser.$(selector).isExisting()), 'output collapsed where the reader pressed it')
+}
+
 async function comparisonWindow(app, id) {
   await app.browser.setWindowSize(1032, 650)
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -352,7 +404,7 @@ export async function historyPressure(app) {
     await app.browser.setWindowSize(760, 650)
     await captureOutput(app, ids.b, 'pressure-retained-retry-narrow', 'Retry')
     await app.browser.setWindowSize(app.result.comparisonWindow.width, app.result.comparisonWindow.height)
-    await app.browser.$(`${rowSelector(ids.a)} button[aria-expanded="true"]`).click()
+    await collapseInPlace(app, ids.a)
     await app.browser.execute((id) => window.__pagedAcceptance.arm('read_history_text', id), refs.b.id)
     await bRow.$('[data-slot="history-content"]').$('button=Retry').click()
     await until(

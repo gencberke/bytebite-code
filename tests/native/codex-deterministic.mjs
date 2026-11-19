@@ -10,12 +10,16 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     (id) => ({ id, status: 'unverified' })
   )
   if (only && !results.some((r) => r.id === only)) throw new Error(`Unknown Codex native case: ${only}`)
+  const failures = []
   const scenario = async (id, script, body, customize) => {
     if (only && id !== only) return
     const app = new CodexApp(service, binary, run, id, script)
     customize?.(app)
     try {
       await app.run(body)
+    } catch (error) {
+      // Keep going: one failing case must not hide the state of the others.
+      failures.push(`${id}: ${error.message}`)
     } finally {
       results[results.findIndex((r) => r.id === id)] = app.result
       await writeFile(join(run, 'results.json'), JSON.stringify(results, null, 2))
@@ -407,4 +411,5 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       }
     }
   })
+  if (failures.length) throw new Error(`Failed cases: ${failures.join('; ')}`)
 }

@@ -825,6 +825,11 @@ export async function historyFilePages(app) {
     if (range.present) break
     // Following the loaded end may already have reached a later page. Browse
     // back through the real edge rather than assuming the target is ahead.
+    // Going back, the first loaded file is left across the top edge, as it is
+    // while a reader scrolls up through the list: that file is then the reading
+    // anchor and one earlier page arrives above it. With the list's start below
+    // the top edge the anchor is the Item before the list, which stays put while
+    // every earlier page unrolls under it, and the target page is released again.
     assert.ok(Number.isFinite(range.first) && Number.isFinite(range.last), 'actual file range is mounted')
     const direction = range.first > 180 ? -1 : 1
     app.result.filePageNavigation.push({ ...range, direction })
@@ -834,7 +839,7 @@ export async function historyFilePages(app) {
       const target = direction > 0 ? cards.at(-1) : cards[0]
       const box = target.getBoundingClientRect(),
         view = scroller.getBoundingClientRect()
-      scroller.scrollTop += direction > 0 ? box.bottom - view.bottom + 80 : box.top - view.top - 80
+      scroller.scrollTop += direction > 0 ? box.bottom - view.bottom + 80 : box.top - view.top + box.height / 2
       scroller.dispatchEvent(new Event('scroll'))
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
@@ -849,6 +854,9 @@ export async function historyFilePages(app) {
     }, 'next actual file descriptor page')
     await ready(app)
   }
+  // Keep the layout trace with the result: a failure here is about where the
+  // reader ended up, which the range list alone does not explain.
+  app.result.filePageTrace = await app.browser.execute(() => window.__SPHYRNA_SCROLL_TRACE__)
   assert.equal((await fileRange()).present, true, 'file 180 is reachable through actual descriptor pages')
   await settledScroll(app)
   const open = app.browser.$(`${selector} button[aria-expanded]`)

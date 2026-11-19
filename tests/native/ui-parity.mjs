@@ -56,19 +56,44 @@ export async function runPagedHistoryAcceptance({ service, binary, run, only }) 
   const all = [...new Set(Object.values(pagedHistoryCases).flat())]
   const selection = only ? (pagedHistoryCases[only] ?? (all.includes(only) ? [only] : undefined)) : all
   if (!selection) throw new Error(`Unknown paged-history case: ${only}`)
+  await runCases(selection, { service, binary, run })
+}
+
+// Behavior cases that share the parity scenarios' setup: provider state, the
+// Changes panel, the message queue and provider questions.
+const controlCases = [
+  'providers',
+  'workspace-changes',
+  'queue',
+  'queue-recovery',
+  'questions',
+  'question-stop',
+  'question-restart',
+  'question-expiry'
+]
+export async function runControlsAcceptance({ service, binary, run }) {
+  await runCases(controlCases, { service, binary, run })
+}
+
+async function runCases(selection, { service, binary, run }) {
   const cases = []
-  let status = 'failed'
   await mkdir(run, { recursive: true })
   try {
     for (const id of selection) {
-      const directory = join(run, id)
-      await runUiParityCapture({ service, binary, run: directory, only: id })
-      cases.push({ id, status: 'passed', results: `${id}/results.json` })
+      try {
+        await runUiParityCapture({ service, binary, run: join(run, id), only: id })
+        cases.push({ id, status: 'passed', results: `${id}/results.json` })
+      } catch (error) {
+        // Keep going: one failing case must not hide the state of the others.
+        cases.push({ id, status: 'failed', results: `${id}/results.json`, error: error.message })
+      }
     }
-    status = 'passed'
   } finally {
+    const status = cases.length === selection.length && cases.every((c) => c.status === 'passed') ? 'passed' : 'failed'
     await writeFile(join(run, 'results.json'), JSON.stringify({ status, selection, cases }, null, 2))
   }
+  const failed = cases.filter((c) => c.status === 'failed')
+  if (failed.length) throw new Error(`Failed cases: ${failed.map((c) => `${c.id}: ${c.error}`).join('; ')}`)
 }
 
 /** Regions the pairs crop from an app capture, measured at capture time in CSS pixels. */
@@ -687,6 +712,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await scenario('workspace-fixtures', 'fixture-only', (app) => captureFixtures(app, 'workspace'))
   if (only === 'output-fixtures')
     await scenario('output-fixtures', 'fixture-only', (app) => captureFixtures(app, 'output'))
+  if (only && !results.length) throw new Error(`Unknown UI parity case: ${only}`)
   if (failures.length) throw new Error(`Unreached parity states: ${failures.join('; ')}`)
 }
 

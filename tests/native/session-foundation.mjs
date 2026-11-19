@@ -62,12 +62,16 @@ async function pending(app, id) {
 export async function runFoundationAcceptance({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
   const results = []
+  const failures = []
   const scenario = async (id, script, body, prepare) => {
     if (only && only !== id && !(only === 'N1' && id.startsWith('N1-'))) return
     const app = new CodexApp(service, binary, run, id, script)
     try {
       await prepare?.(app)
       await app.run(body)
+    } catch (error) {
+      // Keep going: one failing case must not hide the state of the others.
+      failures.push(`${id}: ${error.message}`)
     } finally {
       results.push(app.result)
       await writeFile(join(run, 'results.json'), JSON.stringify(results, null, 2))
@@ -92,13 +96,16 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
         const checked = await passiveStartup(app, [])
         const old = app.old.projection.sessions[0]
         const migrated = await save(app, 'migrated')
-        assert.equal(migrated.schema, 6)
+        assert.equal(migrated.schema, 8)
         // Mounting the screen now records its explicit new-draft selection.
         const oldReceiptIds = new Set(app.old.receipts.map((row) => row.command_id))
+        const keptReceipts = migrated.receipts.filter((row) => oldReceiptIds.has(row.command_id))
         assert.deepEqual(
-          migrated.receipts.filter((row) => oldReceiptIds.has(row.command_id)),
-          app.old.receipts
+          keptReceipts.map(({ command_id, payload }) => ({ command_id, payload })),
+          app.old.receipts.map(({ command_id, payload }) => ({ command_id, payload }))
         )
+        // The paged-history schema adds the receipt's Session column from its payload.
+        for (const row of keptReceipts) assert.equal(row.session_id, JSON.parse(row.payload).sessionId)
         const addedReceipts = migrated.receipts.filter((row) => !oldReceiptIds.has(row.command_id))
         assert.equal(addedReceipts.length, 1)
         assert.deepEqual(JSON.parse(addedReceipts[0].payload), {
@@ -128,7 +135,7 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
           )
           assert.deepEqual(
             actual.turns,
-            old.turns.map((turn, position) => ({ ...turn, position }))
+            old.turns.map((turn, position) => ({ ...turn, position, workModes: null }))
           )
           assert.deepEqual(
             actual.requests,
@@ -339,4 +346,5 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
     }
   )
   assert.ok(results.length, `No foundation case selected: ${only}`)
+  if (failures.length) throw new Error(`Failed cases: ${failures.join('; ')}`)
 }

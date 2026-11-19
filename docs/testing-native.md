@@ -168,8 +168,8 @@ Run from the repository root:
 | `pnpm dev:mock` | Browser mock at `/mock.html`, using in-memory state and simulated platform actions. Never a real provider/store. |
 | `pnpm test:app` | Shared controller/world checks for ordering, background consistency, reset and cancellation. |
 | `pnpm test:native --mock` | All ten mock journeys through the shared UI in the isolated native webview; captures, unchanged host store and zero provider traffic. The acceptance-only mock host mode suppresses automatic provider checks; ordinary builds and real native cases always check. Separate from real acceptance. |
-| `pnpm check` | Documentation structure, Rust format/clippy, UI format/lint, normal host compile without acceptance, generated-type freshness, engine integration and wire serialization, then native build + A1–A6, C1–C6 and deterministic H1–H5/N1–N5/T1–T8/PJ1–PJ6 plus migration/rollback. The native build runs the UI typecheck and Vite production build, including the fixture gallery. |
-| `pnpm test:native` | Builds both external peers and the real Tauri binary, then drives A, C, deterministic H, N, T and PJ suites through the bundled frontend with embedded WebDriver. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
+| `pnpm check` | Documentation structure, Rust format/clippy, UI format/lint, normal host compile without acceptance, UI typecheck, generated-type freshness, app and rendered-component tests, engine and checkpoint integration and wire serialization, then the native build and the default `pnpm test:native` run. Every step runs even after a failure. `--quick` omits the native run. The native build runs the UI typecheck and Vite production build, including the fixture gallery. |
+| `pnpm test:native` | Builds the external peers and the real Tauri binary, then drives the A, C, deterministic H, N, PH, T and PJ suites, the controls cases (provider state, workspace Changes, queue and questions), scripted Claude `CS1` and the scripted work modes through the bundled frontend with embedded WebDriver. Every suite runs all of its cases even after a failure. Exit 0 passed, 1 failed, 3 when nothing failed but physical input was not exercised; `results.json` starts as `running` and a run that ends without an outcome is recorded as failed. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
 | `pnpm test:engine` | Real-process lifecycle/approval/discovery/ownership regressions, real SQLite rollback/restart invariants and contract wire serialization. |
 | `pnpm test:codex:native` | Build and run only C1–C6 with the production Codex adapter and external native-protocol peer. |
 | `pnpm test:codex:live` | Explicit L1–L4 against installed Codex and existing sign-in; bounded model calls in disposable folders. `--built` reuses the acceptance binary for a matched deterministic/live delivery. |
@@ -181,7 +181,8 @@ Run from the repository root:
 | `pnpm lint` / `pnpm format:check` | Focused static checks. Formatting covers Rust and the new/touched UI package paths, not an unrelated bulk reformat of U1. |
 
 Install with `pnpm install`. Verified locally on 2026-11-11: macOS arm64,
-Rust/Cargo 1.99.1 with rustfmt/clippy, Xcode, Node 26.9.0, pnpm 12.18.0,
+Rust/Cargo 1.99.1 with rustfmt/clippy (pinned by `rust-toolchain.toml`, so a newer
+stable cannot change lint or format results without a source change), Xcode, Node 26.9.0, pnpm 12.18.0,
 Tauri 2.12.5 / CLI 2.12.4, ts-rs 12.0.1, Tokio 1.54.1,
 `@wdio/tauri-service` and `tauri-plugin-wdio-webdriver` 1.5.1,
 WebdriverIO 9.31.9. Native capabilities report WebKit 605.1.15 and macOS.
@@ -300,7 +301,7 @@ regressions retain their actual-app boundary; this limitation qualifies the inpu
 modality they exercise.
 
 `--ui-focus` records independent `componentChecks` separately from full case
-status. Missing input prerequisites produce `unverified` and exit 1, never a
+status. Missing input prerequisites produce `unverified` and exit 3, never a
 passing skip. The palette focus-return regression has a preserved native red/green
 result; full-input/owner-inspection residuals and the bounded Codex CUA attempt
 are documented in [ui-focus-brief.md](archive/ui-focus-brief.md). Keep fixture inspection distinct from a
@@ -456,8 +457,9 @@ pending folder and bundle. The operator uses native input to select that folder,
 observes the applied result, then writes the matching request id with status
 `applied` to `picker-response.json`. The harness independently waits for the
 stored Project and archives both records. Without actual input, related cases
-remain unverified and the aggregate fails; direct real bridge setup is only
-partial connected evidence, never a substitute UI pass.
+remain unverified: the native command exits 3 and `pnpm check` lists them as
+needing a person without failing. They are never counted as passed; direct real
+bridge setup is only partial connected evidence, never a substitute UI pass.
 
 PJ3 also holds a real SelectSession fetch transport request behind a local
 promise, then forwards its original arguments to the actual bridge. It supplies no fake
@@ -722,6 +724,19 @@ activating over the owner's work. This switch exists only in acceptance builds.
 WebKit, IPC and engine remain real; screenshots settle finite animations in
 hidden windows. Such captures do not verify physical focus, native window
 material or animation timing. The run records `backgroundWindow` explicitly.
+Hidden WebKit windows deliver no animation frames, so the skeleton, paged-history
+and other frame-dependent suites time out when hidden. The default run therefore
+uses visible windows and hides only the work-mode suite, which requires it.
+
+The embedded WebDriver's click is not a pointer press: it centres its target
+with `scrollIntoView({ block: 'center' })` and then calls `element.click()`.
+Every click is therefore also a reader scroll. History preserves the reader's
+place, so after a click the view may no longer follow new work, and a target
+close to the top of a short loaded window lands on the very top and loads earlier
+content. A case that depends on the reading position places the target itself and
+presses it where it is, or returns through Jump to latest, as a reader would.
+Counting mounted Turns after a reopen is also wrong: a reopened Session mounts
+only its latest Turns.
 
 
 ## Provider work modes

@@ -52,6 +52,12 @@ fn check(engine: &Engine, instance: &str) -> ProviderCheck {
         .unwrap()
 }
 
+/// The fixture creates a pid file and then writes it. A file that only exists
+/// may still be empty, so wait until it holds a whole number.
+fn pid_written(path: &Path) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|text| text.trim().parse::<u32>().is_ok())
+}
+
 async fn wait(mut condition: impl FnMut() -> bool) {
     timeout(Duration::from_secs(10), async {
         while !condition() {
@@ -156,7 +162,7 @@ async fn shutdown_reaps_a_version_probe_and_its_child_without_touching_unrelated
         root.path().join("store"),
     );
     engine.start_provider_checks();
-    wait(|| root.path().join("version-child.pid").exists()).await;
+    wait(|| pid_written(&root.path().join("version-child.pid"))).await;
     let parent_pid: u32 = std::fs::read_to_string(root.path().join("version-parent.pid"))
         .unwrap()
         .parse()
@@ -223,7 +229,7 @@ async fn superseded_version_probe_remains_owned_until_shutdown_joins_cleanup() {
     .unwrap();
     let engine = Engine::open(PathBuf::new(), provider, root.path().join("store"));
     engine.start_provider_checks();
-    wait(|| control.join("first-child.pid").exists()).await;
+    wait(|| pid_written(&control.join("first-child.pid"))).await;
     let child_pid: u32 = std::fs::read_to_string(control.join("first-child.pid"))
         .unwrap()
         .parse()
@@ -262,7 +268,7 @@ async fn version_timeout_reaps_the_detached_child_before_reporting_failure() {
         root.path().join("store"),
     );
     engine.start_provider_checks();
-    wait(|| root.path().join("version-child.pid").exists()).await;
+    wait(|| pid_written(&root.path().join("version-child.pid"))).await;
     let child_pid: u32 = std::fs::read_to_string(root.path().join("version-child.pid"))
         .unwrap()
         .parse()
@@ -308,7 +314,7 @@ fn crashed_host_recovers_the_owned_version_probe() {
                 root.join("store"),
             );
             engine.start_provider_checks();
-            wait(|| root.join("version-child.pid").exists()).await;
+            wait(|| pid_written(&root.join("version-child.pid"))).await;
             let db = rusqlite::Connection::open(root.join("store/history.sqlite3")).unwrap();
             let count: u32 = db
                 .query_row("SELECT count(*) FROM owned_runtimes", [], |row| row.get(0))

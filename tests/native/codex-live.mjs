@@ -4,7 +4,9 @@ import { join } from 'node:path'
 import { CodexApp, until, exists } from './codex-app.mjs'
 
 export async function runLiveAcceptance({ service, binary, run, only }) {
-  const results = ['L1', 'L2', 'L3', 'L4'].map((id) => ({ id, status: 'unverified' }))
+  const cases = ['L1', 'L2', 'L3', 'L4']
+  assert.ok(!only || cases.includes(only), `Unknown live Codex case ${only}`)
+  const results = cases.map((id) => ({ id, status: 'unverified' }))
   const scenario = async (id, body) => {
     if (only && id !== only) return
     const app = new CodexApp(service, binary, run, id, 'live', true)

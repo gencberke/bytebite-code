@@ -143,12 +143,16 @@ print(json.dumps(jobs))
 export async function runHistoryAcceptance({ service, binary, run, only, live = false }) {
   await mkdir(run, { recursive: true })
   const results = []
+  const failures = []
   const scenario = async (id, script, body, prepare) => {
     if ((only && only !== id) || live !== (id === 'H6')) return
     const app = new CodexApp(service, binary, run, id, script, live)
     try {
       await prepare?.(app)
       await app.run(body)
+    } catch (error) {
+      // Keep going: one failing case must not hide the state of the others.
+      failures.push(`${id}: ${error.message}`)
     } finally {
       results.push(app.result)
       await writeFile(join(run, 'results.json'), JSON.stringify(results, null, 2))
@@ -435,6 +439,7 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
         const message = await app.browser.$('[data-slot="storage-error"]').getText()
         assert.match(message, /History unavailable/)
         assert.ok(message.includes('history.sqlite3'))
+        if (kind === 'newer') assert.match(message, /schema 9999 is newer than supported/)
         assert.equal(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
         assert.equal((await app.records()).length, 0)
         await app.capture('visible-storage-error')
@@ -458,7 +463,10 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
           if (kind === 'corrupt') await writeFile(database(app), 'deliberately corrupt SQLite fixture\n')
           else {
             const db = new DatabaseSync(database(app))
-            db.exec('CREATE TABLE future(value); PRAGMA user_version=7;')
+            // Far above any supported schema, so this stays a newer store as the
+            // engine's own version grows. A value at or below it is an old store
+            // that fails for another reason.
+            db.exec('CREATE TABLE future(value); PRAGMA user_version=9999;')
             db.close()
           }
           app.result.beforeHash = createHash('sha256')
@@ -527,4 +535,5 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     )
   })
   assert.ok(results.length, `No history case selected: ${only}`)
+  if (failures.length) throw new Error(`Failed cases: ${failures.join('; ')}`)
 }

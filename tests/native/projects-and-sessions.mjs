@@ -180,12 +180,16 @@ async function dispatch(app, command) {
 export async function runProjectsAcceptance({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
   const results = []
+  const failures = []
   const scenario = async (id, body, prepare) => {
     if (only && only !== id && !(only === 'PJMigration' && id.startsWith('PJMigration-'))) return
     const app = new CodexApp(service, binary, run, id, 'ordinary')
     try {
       await prepare?.(app)
       await app.run(body)
+    } catch (error) {
+      // Keep going: one failing case must not hide the state of the others.
+      failures.push(`${id}: ${error.message}`)
     } finally {
       if (app.result.status === 'passed' && app.result.inputLimit) {
         app.result.status = 'unverified'
@@ -215,14 +219,17 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     async (app) => {
       const checked = await passiveStartup(app, [])
       const after = await saved(app, 'migrated')
-      assert.equal(after.schema, 6)
+      assert.equal(after.schema, 8)
       assert.deepEqual(after.projects, [])
       // Mounting the screen now records its explicit new-draft selection.
       const oldReceiptIds = new Set(app.before.receipts.map((row) => row.command_id))
+      const keptReceipts = after.receipts.filter((row) => oldReceiptIds.has(row.command_id))
       assert.deepEqual(
-        after.receipts.filter((row) => oldReceiptIds.has(row.command_id)),
-        app.before.receipts
+        keptReceipts.map(({ command_id, payload }) => ({ command_id, payload })),
+        app.before.receipts.map(({ command_id, payload }) => ({ command_id, payload }))
       )
+      // The paged-history schema adds the receipt's Session column from its payload.
+      for (const row of keptReceipts) assert.equal(row.session_id, JSON.parse(row.payload).sessionId)
       const addedReceipts = after.receipts.filter((row) => !oldReceiptIds.has(row.command_id))
       assert.equal(addedReceipts.length, 1)
       assert.deepEqual(JSON.parse(addedReceipts[0].payload), {
@@ -563,6 +570,7 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     if (process.env.SPHYRNA_MANUAL_PICKER !== '1') app.result.inputLimit = 'Native folder chooser was not exercised'
   })
   assert.ok(results.length, `No Projects case selected: ${only}`)
+  if (failures.length) throw new Error(`Failed cases: ${failures.join('; ')}`)
   const limited = results.filter((r) => r.inputLimit)
   if (limited.length) {
     for (const result of limited) result.status = 'unverified'

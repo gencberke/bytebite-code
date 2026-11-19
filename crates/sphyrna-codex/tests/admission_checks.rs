@@ -55,6 +55,12 @@ fn fixture(root: &Path) -> (Engine, PathBuf, PathBuf) {
     (engine, control, workspace)
 }
 
+/// The fixture creates a pid file and then writes it. A file that only exists
+/// may still be empty, so wait until it holds a whole number.
+fn pid_written(path: &Path) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|text| text.trim().parse::<u32>().is_ok())
+}
+
 async fn wait(mut condition: impl FnMut() -> bool) {
     timeout(Duration::from_secs(10), async {
         while !condition() {
@@ -337,7 +343,7 @@ async fn timed_out_followup_cleans_owned_probe_before_saving_failure() {
             })
         }
     });
-    wait(|| control.join("child.pid").exists()).await;
+    wait(|| pid_written(&control.join("child.pid"))).await;
     let child = pid(&control.join("child.pid"));
     let parent = pid(&control.join("parent.pid"));
     let _guards = (PidGuard::new(parent), PidGuard::new(child));
@@ -379,7 +385,7 @@ async fn shutdown_joins_inflight_admission_and_reaps_detached_work() {
             text: "not accepted".into(),
         })
     });
-    wait(|| control.join("child.pid").exists()).await;
+    wait(|| pid_written(&control.join("child.pid"))).await;
     let child = pid(&control.join("child.pid"));
     let parent = pid(&control.join("parent.pid"));
     let _guards = (PidGuard::new(parent), PidGuard::new(child));
@@ -420,7 +426,7 @@ async fn storage_failure_cancels_and_reaps_inflight_admission() {
             text: "not accepted".into(),
         })
     });
-    wait(|| control.join("child.pid").exists()).await;
+    wait(|| pid_written(&control.join("child.pid"))).await;
     let child = pid(&control.join("child.pid"));
     let parent = pid(&control.join("parent.pid"));
     let _guards = (PidGuard::new(parent), PidGuard::new(child));
@@ -461,7 +467,7 @@ async fn failed_cleanup_keeps_admission_record_for_restart_recovery() {
             text: "not accepted".into(),
         })
     });
-    wait(|| control.join("child.pid").exists()).await;
+    wait(|| pid_written(&control.join("child.pid"))).await;
     let child = pid(&control.join("child.pid"));
     let parent = pid(&control.join("parent.pid"));
     let _guards = (PidGuard::new(parent), PidGuard::new(child));
@@ -519,7 +525,7 @@ async fn admission_timeout_reaps_detached_work_before_refusal() {
             text: "not accepted".into(),
         })
     });
-    wait(|| control.join("child.pid").exists()).await;
+    wait(|| pid_written(&control.join("child.pid"))).await;
     let child = pid(&control.join("child.pid"));
     let parent = pid(&control.join("parent.pid"));
     let _guards = (PidGuard::new(parent), PidGuard::new(child));
@@ -573,7 +579,7 @@ async fn paused_queue_cancels_its_owned_admission_and_can_resume() {
     );
     std::fs::write(control.join("hang"), "yes").unwrap();
     std::fs::write(control.join("continue"), "yes").unwrap();
-    wait(|| control.join("child.pid").exists()).await;
+    wait(|| pid_written(&control.join("child.pid"))).await;
     let child = pid(&control.join("child.pid"));
     let parent = pid(&control.join("parent.pid"));
     let _guards = (PidGuard::new(parent), PidGuard::new(child));
@@ -670,7 +676,7 @@ fn crashed_host_recovers_inflight_admission() {
                     text: "not accepted".into(),
                 })
             });
-            wait(|| control.join("child.pid").exists()).await;
+            wait(|| pid_written(&control.join("child.pid"))).await;
             assert_eq!(owned_count(&root), 1);
             assert!(engine.snapshot().sessions.is_empty());
             unsafe { libc::kill(libc::getpid(), libc::SIGKILL) };

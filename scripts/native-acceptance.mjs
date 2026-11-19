@@ -1,10 +1,18 @@
 import { spawnSync } from 'node:child_process'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, writeFile, copyFile, cp, link, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { stageProcesses, cleanupStage, preserveFixtures } from './process-staging.mjs'
 
+// pbpaste and pbcopy transcode through the caller's locale. Without a UTF-8
+// one they turn non-ASCII clipboard text into "?", which fails every copy
+// check and damages the clipboard the cases put back. Agent shells often have none.
+if (!/utf-?8/i.test(process.env.LC_ALL || process.env.LC_CTYPE || process.env.LANG || ''))
+  process.env.LC_ALL = 'en_US.UTF-8'
+// Exit codes: 0 passed, 1 failed, 3 nothing failed but physical input was not exercised.
+const UNVERIFIED_EXIT = 3
 const selectedCase = process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : undefined
 if (/^WML?-(Codex|Claude)$/.test(selectedCase ?? '') && !process.argv.includes('--work-modes'))
   process.argv.push('--work-modes')
@@ -15,6 +23,10 @@ if (selectedCase?.startsWith('PJ') && !process.argv.includes('--projects')) proc
 if (/^(LT|T)\d/.test(selectedCase ?? '') && !process.argv.includes('--continuation'))
   process.argv.push('--continuation')
 if (selectedCase?.startsWith('N') && !process.argv.includes('--foundation')) process.argv.push('--foundation')
+// Without its suite a selected case would run next to every other suite in full.
+if (/^C\d/.test(selectedCase ?? '') && !process.argv.includes('--codex') && !process.argv.includes('--live'))
+  process.argv.push('--codex')
+if (/^H\d/.test(selectedCase ?? '') && !process.argv.includes('--history')) process.argv.push('--history')
 
 if (!process.argv.includes('--runner')) {
   const run = resolve('artifacts/native', new Date().toISOString().replaceAll(':', '-'))
@@ -24,7 +36,8 @@ if (!process.argv.includes('--runner')) {
     join(run, 'results.json'),
     JSON.stringify(
       {
-        status: 'unverified',
+        // Replaced by the runner. "unverified" is reserved for physical input that was not exercised.
+        status: 'running',
         suite: process.argv.includes('--work-modes')
           ? 'work-modes'
           : process.argv.includes('--claude')
@@ -55,11 +68,32 @@ if (!process.argv.includes('--runner')) {
       2
     )
   )
+  // A stopped run ends through the same exit path, so its record is closed too.
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(130))
+  // Whatever ends this process, a record still saying "running" is a failed run.
+  process.on('exit', () => {
+    const file = join(run, 'results.json')
+    let open = false
+    try {
+      open = JSON.parse(readFileSync(file, 'utf8')).status === 'running'
+    } catch {
+      open = true
+    }
+    if (open)
+      writeFileSync(
+        file,
+        JSON.stringify({ status: 'failed', error: 'The native run ended without recording a result' }, null, 2)
+      )
+  })
   if (!process.argv.includes('--built')) {
     console.log('Building native acceptance application')
     const build = spawnSync('pnpm', ['native:build'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
     await writeFile(join(run, 'build.log'), `${build.stdout ?? ''}${build.stderr ?? ''}${build.error ?? ''}`)
     if (build.status !== 0) {
+      await writeFile(
+        join(run, 'results.json'),
+        JSON.stringify({ status: 'failed', error: 'Native build failed' }, null, 2)
+      )
       console.error(`Native build failed: ${run}/build.log`)
       process.exit(build.status ?? 1)
     }
@@ -111,7 +145,7 @@ if (!process.argv.includes('--runner')) {
     }
     await writeFile(join(run, 'staging.json'), JSON.stringify(stage, null, 2))
     console.log(
-      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--work-modes') ? (process.argv.includes('--live') ? 'WML-Codex and WML-Claude' : 'WM-Codex and WM-Claude') : process.argv.includes('--claude') ? (process.argv.includes('--live') ? 'CL1–CL6' : 'CS1') : process.argv.includes('--paged-history') ? 'PH1–PH9 native cases' : process.argv.includes('--projects') ? 'PJ1–PJ6 and migration' : process.argv.includes('--continuation') ? (process.argv.includes('--live') ? 'LT1–LT2' : 'T1–T8') : process.argv.includes('--mock') ? 'Mock journey walkthroughs' : process.argv.includes('--ui-parity') ? 'UI parity captures' : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--foundation') ? 'N1–N5' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'A1–A6, C1–C6, H1–H5, N1–N5, T1–T8 and PJ1–PJ6'} in native WebKit`
+      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--work-modes') ? (process.argv.includes('--live') ? 'WML-Codex and WML-Claude' : 'WM-Codex and WM-Claude') : process.argv.includes('--claude') ? (process.argv.includes('--live') ? 'CL1–CL6' : 'CS1') : process.argv.includes('--paged-history') ? 'PH1–PH9 native cases' : process.argv.includes('--projects') ? 'PJ1–PJ6 and migration' : process.argv.includes('--continuation') ? (process.argv.includes('--live') ? 'LT1–LT2' : 'T1–T8') : process.argv.includes('--mock') ? 'Mock journey walkthroughs' : process.argv.includes('--ui-parity') ? 'UI parity captures' : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--foundation') ? 'N1–N5' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'A1–A6, C1–C6, H1–H5, N1–N5, PH1–PH9, T1–T8, PJ1–PJ6, controls, CS1 and WM'} in native WebKit`
     )
     result = spawnSync(
       process.execPath,
@@ -152,14 +186,34 @@ if (!process.argv.includes('--runner')) {
       await writeFile(join(run, 'staging-cleanup.json'), JSON.stringify({ root: stage.root, removed: true }, null, 2))
     } catch (cleanupError) {
       console.error('Native staging cleanup failed', cleanupError)
-      if (!failure && result?.status === 0) throw cleanupError
+      if (!failure && result?.status === 0) {
+        // The command exits nonzero for this, so the record must not say passed.
+        await writeFile(
+          join(run, 'results.json'),
+          JSON.stringify(
+            {
+              ...JSON.parse(await readFile(join(run, 'results.json'), 'utf8')),
+              status: 'failed',
+              error: `Cases finished, but staging cleanup failed: ${cleanupError.message}`
+            },
+            null,
+            2
+          )
+        )
+        throw cleanupError
+      }
     }
   }
-  const recorded = JSON.parse(await readFile(join(run, 'results.json'), 'utf8'))
+  let recorded = JSON.parse(await readFile(join(run, 'results.json'), 'utf8'))
+  if (recorded.status === 'running') {
+    // The runner ended before recording an outcome.
+    recorded = { status: 'failed', error: 'The native runner ended without recording a result' }
+    await writeFile(join(run, 'results.json'), JSON.stringify(recorded, null, 2))
+  }
   console.log(
     `Native acceptance ${result.status === 0 ? 'passed' : recorded.status === 'unverified' ? 'UNVERIFIED' : 'FAILED'}: ${run}`
   )
-  process.exit(result.status ?? 1)
+  process.exit(recorded.status === 'failed' && result.status === 0 ? 1 : (result.status ?? 1))
 }
 const run = process.argv[process.argv.indexOf('--runner') + 1]
 const binary = process.argv.includes('--binary')
@@ -279,64 +333,115 @@ try {
     })
     results.push({ suite: 'live-codex', status: 'passed', results: 'live/results.json' })
   } else {
-    if (!process.argv.includes('--codex')) {
-      const { runAcceptance } = await import('../tests/native/walking-skeleton.mjs')
-      const directory = join(run, 'skeleton')
-      await mkdir(directory, { recursive: true })
-      await runAcceptance({
-        service,
-        binary,
-        run: directory,
-        workspaceRoot: await mkdtemp(join(tmpdir(), 'sphyrna-native-'))
+    // The default run. Every suite runs even after an earlier one fails, so one
+    // failure never hides the state of the rest.
+    const all = !process.argv.includes('--codex')
+    if (all && selectedCase)
+      throw new Error(`No suite selects case ${selectedCase}; name its suite, or run A1–A6 as a whole`)
+    const suites = []
+    const suite = (name, body, hidden = false) => suites.push({ name, body, hidden })
+    if (all)
+      suite('skeleton', async (directory) => {
+        const { runAcceptance } = await import('../tests/native/walking-skeleton.mjs')
+        await mkdir(directory, { recursive: true })
+        await runAcceptance({
+          service,
+          binary,
+          run: directory,
+          workspaceRoot: await mkdtemp(join(tmpdir(), 'sphyrna-native-'))
+        })
       })
-      results.push({ suite: 'skeleton', status: 'passed', results: 'skeleton/results.json' })
-    }
-    const { runCodexAcceptance } = await import('../tests/native/codex-deterministic.mjs')
-    const directory = join(run, 'codex')
-    await runCodexAcceptance({
-      service,
-      binary,
-      run: directory,
-      only: process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : undefined
+    suite('codex', async (directory) => {
+      const { runCodexAcceptance } = await import('../tests/native/codex-deterministic.mjs')
+      await runCodexAcceptance({ service, binary, run: directory, only: selectedCase })
     })
-    results.push({ suite: 'codex', status: 'passed', results: 'codex/results.json' })
-    if (!process.argv.includes('--codex')) {
-      const { runHistoryAcceptance } = await import('../tests/native/durable-history.mjs')
-      await runHistoryAcceptance({ service, binary, run: join(run, 'history') })
-      results.push({ suite: 'history', status: 'passed', results: 'history/results.json' })
-      const { runFoundationAcceptance } = await import('../tests/native/session-foundation.mjs')
-      await runFoundationAcceptance({ service, binary, run: join(run, 'foundation') })
-      results.push({ suite: 'foundation', status: 'passed', results: 'foundation/results.json' })
-      const { runPagedHistoryAcceptance } = await import('../tests/native/ui-parity.mjs')
-      await runPagedHistoryAcceptance({ service, binary, run: join(run, 'paged-history') })
-      results.push({ suite: 'paged-history', status: 'passed', results: 'paged-history/results.json' })
-      const { runContinuationAcceptance } = await import('../tests/native/session-continuation.mjs')
-      await runContinuationAcceptance({ service, binary, run: join(run, 'continuation') })
-      results.push({ suite: 'continuation', status: 'passed', results: 'continuation/results.json' })
-      const { runProjectsAcceptance } = await import('../tests/native/projects-and-sessions.mjs')
-      await runProjectsAcceptance({ service, binary, run: join(run, 'projects') })
-      results.push({ suite: 'projects', status: 'passed', results: 'projects/results.json' })
+    if (all) {
+      suite('history', async (directory) => {
+        const { runHistoryAcceptance } = await import('../tests/native/durable-history.mjs')
+        await runHistoryAcceptance({ service, binary, run: directory })
+      })
+      suite('foundation', async (directory) => {
+        const { runFoundationAcceptance } = await import('../tests/native/session-foundation.mjs')
+        await runFoundationAcceptance({ service, binary, run: directory })
+      })
+      suite('paged-history', async (directory) => {
+        const { runPagedHistoryAcceptance } = await import('../tests/native/ui-parity.mjs')
+        await runPagedHistoryAcceptance({ service, binary, run: directory })
+      })
+      suite('continuation', async (directory) => {
+        const { runContinuationAcceptance } = await import('../tests/native/session-continuation.mjs')
+        await runContinuationAcceptance({ service, binary, run: directory })
+      })
+      suite('projects', async (directory) => {
+        const { runProjectsAcceptance } = await import('../tests/native/projects-and-sessions.mjs')
+        await runProjectsAcceptance({ service, binary, run: directory })
+      })
+      suite('controls', async (directory) => {
+        const { runControlsAcceptance } = await import('../tests/native/ui-parity.mjs')
+        await runControlsAcceptance({ service, binary, run: directory })
+      })
+      suite('claude', async (directory) => {
+        const { runClaudeAcceptance } = await import('../tests/native/claude-sessions.mjs')
+        await mkdir(directory, { recursive: true })
+        await runClaudeAcceptance({ service, binary, run: directory })
+      })
+      // Work modes drive their menus in a hidden window; the other suites need a visible one.
+      suite(
+        'work-modes',
+        async (directory) => {
+          const { runWorkModesAcceptance } = await import('../tests/native/work-modes.mjs')
+          await mkdir(directory, { recursive: true })
+          await runWorkModesAcceptance({ service, binary, run: directory })
+        },
+        true
+      )
+    }
+    const requested = process.env.SPHYRNA_ACCEPTANCE_BACKGROUND
+    for (const { name, body, hidden } of suites) {
+      if (hidden) process.env.SPHYRNA_ACCEPTANCE_BACKGROUND = '1'
+      try {
+        await body(join(run, name))
+        results.push({ suite: name, status: 'passed', results: `${name}/results.json`, hiddenWindow: hidden })
+      } catch (error) {
+        console.error(error)
+        results.push({
+          suite: name,
+          status: error.code === 'NATIVE_INPUT_UNVERIFIED' ? 'unverified' : 'failed',
+          results: `${name}/results.json`,
+          hiddenWindow: hidden,
+          error: String(error)
+        })
+      } finally {
+        if (requested === undefined) delete process.env.SPHYRNA_ACCEPTANCE_BACKGROUND
+        else process.env.SPHYRNA_ACCEPTANCE_BACKGROUND = requested
+      }
     }
   }
-  await writeFile(join(run, 'results.json'), JSON.stringify({ status: 'passed', suites: results }, null, 2))
+  // Unverified means nothing failed, but some cases need a person's physical input.
+  const status = results.some((result) => result.status === 'failed')
+    ? 'failed'
+    : results.some((result) => result.status === 'unverified')
+      ? 'unverified'
+      : 'passed'
+  await writeFile(join(run, 'results.json'), JSON.stringify({ status, suites: results }, null, 2))
+  if (status !== 'passed') process.exitCode = status === 'unverified' ? UNVERIFIED_EXIT : 1
 } catch (error) {
   console.error(error)
+  const unverified = error.code === 'NATIVE_INPUT_UNVERIFIED'
   await writeFile(
     join(run, 'results.json'),
     JSON.stringify(
       {
-        status: error.code === 'NATIVE_INPUT_UNVERIFIED' ? 'unverified' : 'failed',
+        status: unverified ? 'unverified' : 'failed',
         completed: results,
         error: String(error),
         ...(process.argv.includes('--ui-focus') ? { cases: 'ui-focus/results.json' } : {}),
         ...(process.argv.includes('--paged-history') ? { cases: 'paged-history/results.json' } : {}),
-        ...(error.code === 'NATIVE_INPUT_UNVERIFIED' && !process.argv.includes('--ui-focus')
-          ? { cases: 'projects/results.json' }
-          : {})
+        ...(unverified && !process.argv.includes('--ui-focus') ? { cases: 'projects/results.json' } : {})
       },
       null,
       2
     )
   )
-  process.exitCode = 1
+  process.exitCode = unverified ? UNVERIFIED_EXIT : 1
 }

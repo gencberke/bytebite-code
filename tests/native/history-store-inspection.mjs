@@ -144,7 +144,8 @@ export function inspectHistoryStore(path) {
           : db
               .prepare('SELECT payload FROM turns WHERE session_id=? ORDER BY position')
               .all(row.id)
-              .map((r) => JSON.parse(r.payload)),
+              // Turns saved before work modes existed have none, as the v8 reader reports.
+              .map((r) => ({ workModes: null, ...JSON.parse(r.payload) })),
         items: canonical
           ? db
               .prepare('SELECT * FROM paging_items WHERE session_id=? ORDER BY position')

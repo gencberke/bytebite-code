@@ -26,6 +26,28 @@ async function follow(app, text, count) {
   await app.browser.$('button[aria-label="Send"]').click()
   await until(async () => (await app.browser.$$('[data-turn-status]')).length === count, `${count} visible Turns`)
 }
+/**
+ * A reopened Session mounts only its latest Turns and keeps the reader's place,
+ * so a count of mounted Turns says nothing about a new one. Wait for the stored
+ * Turn itself, visiting it through the reader's own control when it is offered.
+ */
+async function sendAfterReopen(app, text, count) {
+  await until(
+    async () => !(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly')),
+    'follow-up composer ready'
+  )
+  await app.browser.$('textarea[aria-label="Message"]').setValue(text)
+  await until(async () => await app.browser.$('button[aria-label="Send"]').isEnabled(), 'Send enabled')
+  await app.browser.$('button[aria-label="Send"]').click()
+  await until(async () => inspect(app).history.sessions[0].turns.length === count, `Turn ${count} saved`)
+  const turn = inspect(app).history.sessions[0].turns.at(-1)
+  const latest = app.browser.$('button=Jump to latest')
+  if (await latest.isDisplayed()) await latest.click()
+  await until(async () => {
+    const shown = await app.browser.$$('[data-turn-id]')
+    return shown.length > 0 && (await shown.at(-1).getAttribute('data-turn-id')) === turn.id
+  }, `Turn ${count} is the last one shown`)
+}
 async function lastState(app, state) {
   const actual = await until(
     async () => {
@@ -78,12 +100,16 @@ async function saved(app, name) {
 export async function runContinuationAcceptance({ service, binary, run, only, live = false }) {
   await mkdir(run, { recursive: true })
   const results = []
+  const failures = []
   const scenario = async (id, script, body, prepare) => {
     if (only && only !== id) return
     const app = new CodexApp(service, binary, run, id, script, live)
     try {
       await prepare?.(app)
       await app.run(body)
+    } catch (error) {
+      // Keep going: one failing case must not hide the state of the others.
+      failures.push(`${id}: ${error.message}`)
     } finally {
       results.push(app.result)
       await writeFile(join(run, 'results.json'), JSON.stringify(results, null, 2))
@@ -255,7 +281,7 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       app.executable = join(app.output, 'missing-codex')
       await app.open()
       await app.selectSession(original.id)
-      await follow(app, 'Provider unavailable', 5)
+      await sendAfterReopen(app, 'Provider unavailable', 5)
       await lastState(app, 'failed')
       value = inspect(app).history.sessions[0]
       assert.match(value.turns[4].error, /codex|provider|executable/i)
@@ -463,13 +489,7 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       )
       await app.browser.$('button=Use this version for this app run').click()
       await until(async () => !(await message.getProperty('readOnly')), 'acknowledged composer permits drafting')
-      await message.setValue(draft)
-      await until(
-        async () => await app.browser.$('button[aria-label="Send"]').isEnabled(),
-        'acknowledged retry enabled'
-      )
-      await app.browser.$('button[aria-label="Send"]').click()
-      await until(async () => inspect(app).history.sessions[0].turns.length === beforeTurns + 1, 'one retry Turn')
+      await sendAfterReopen(app, draft, beforeTurns + 1)
       await lastState(app, 'completed')
       assert.equal(inspect(app).history.sessions[0].turns.length, beforeTurns + 1)
       app.result.assertions.push(
@@ -485,11 +505,15 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       assert.ok(value.items.some((item) => item.kind === 'notice' && item.text.includes('futureActivity')))
       const workItem = value.items.find((item) => item.providerReference === 'work')
       const work = workItem.work
-      assert.ok(await app.browser.$(`[data-item-id="${workItem.id}"] [data-work-status="succeeded"]`).isExisting())
-      await app.browser.$('[data-slot="tool-line"] button').click()
+      const workRow = app.browser.$(`[data-item-id="${workItem.id}"][data-work-status="succeeded"]`)
+      assert.ok(await workRow.isExisting(), 'the oversized command shows as succeeded')
+      await workRow.$('[data-slot="tool-line"] button').click()
       assert.equal(work.outputDroppedBytes, 130 * 65536 + Buffer.byteLength('TAIL_MARKER_T8') - 8 * 1024 * 1024)
       assert.equal(Buffer.byteLength(work.output), 8 * 1024 * 1024)
-      assert.match(await app.browser.$('[data-slot="tool-line"]').getText(), /truncated.*bytes dropped/i)
+      await until(
+        async () => /truncated.*bytes dropped/i.test(await workRow.$('[data-slot="tool-line"]').getText()),
+        'the truncation marker is shown with the retained output'
+      )
       assert.ok(work.output.includes('TAIL_MARKER_T8'))
       assert.ok((await app.browser.getPageSource()).includes('futureActivity'))
       await app.capture('bounded-output-notice')
@@ -630,4 +654,5 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
     })
   }
   assert.ok(results.length, `No continuation case selected: ${only}`)
+  if (failures.length) throw new Error(`Failed cases: ${failures.join('; ')}`)
 }

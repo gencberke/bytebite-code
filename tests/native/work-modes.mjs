@@ -229,6 +229,7 @@ export async function runWorkModesAcceptance({ service, binary, run, only, live 
   const cases = live ? ['WML-Codex', 'WML-Claude'] : ['WM-Codex', 'WM-Claude']
   assert.ok(!only || cases.includes(only), `Unknown work modes case ${only}`)
   const results = []
+  const failures = []
   for (const id of cases) {
     if (only && only !== id) continue
     const claude = id.endsWith('Claude')
@@ -356,9 +357,15 @@ export async function runWorkModesAcceptance({ service, binary, run, only, live 
         )
         app.result.wire = wire
       })
+    } catch (error) {
+      // A live case spends real provider calls, so a live run stops at its first
+      // failure. Scripted cases keep going: one must not hide the others.
+      if (live) throw error
+      failures.push(`${id}: ${error.message}`)
     } finally {
       results.push(app.result)
       await writeFile(join(run, 'results.json'), JSON.stringify(results, null, 2))
     }
   }
+  if (failures.length) throw new Error(`Failed cases: ${failures.join('; ')}`)
 }

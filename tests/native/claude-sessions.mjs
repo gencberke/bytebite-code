@@ -54,6 +54,7 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
   const cases = live ? ['CL1', 'CL2', 'CL3', 'CL4', 'CL5', 'CL6'] : ['CS1']
   assert.ok(!only || cases.includes(only), `Unknown Claude case ${only}`)
   const results = []
+  const failures = []
   for (const id of cases) {
     if (only && only !== id) continue
     const app = new ClaudeApp(service, binary, run, id, 'text', live)
@@ -232,9 +233,15 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
         }
         app.result.wire = await app.records()
       })
+    } catch (error) {
+      // A live case spends real provider calls, so a live run stops at its first
+      // failure. Scripted cases keep going: one must not hide the others.
+      if (live) throw error
+      failures.push(`${id}: ${error.message}`)
     } finally {
       results.push(app.result)
       await writeFile(join(run, 'results.json'), JSON.stringify(results, null, 2))
     }
   }
+  if (failures.length) throw new Error(`Failed cases: ${failures.join('; ')}`)
 }

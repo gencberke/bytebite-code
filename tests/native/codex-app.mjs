@@ -379,6 +379,11 @@ export class CodexApp {
       this.result.status = 'failed'
       this.result.error = error.stack ?? String(error)
       if (this.browser) {
+        // A hidden or covered window delivers no animation frames; this tells
+        // an environment failure from a defect when reading the result.
+        this.result.windowAtFailure = await this.browser
+          .execute(() => ({ visibility: document.visibilityState, focused: document.hasFocus() }))
+          .catch(() => 'unavailable')
         await this.capture('failure').catch(() => {})
         await writeFile(
           join(this.output, 'failure-dom.html'),
