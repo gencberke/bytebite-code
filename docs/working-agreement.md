@@ -35,6 +35,33 @@ problems with pictures and a recommendation; the owner should not diagnose code.
 Keep technical evidence in its repo home and explain mechanics when asked.
 Do not restate documents or repeat already answered questions/offers.
 
+### The lead session
+
+The session the owner talks to is the lead. It plans, delegates and reports, and
+may also do the work itself. Detail goes down, not up: the lead gives each worker
+a full brief ([parallel sessions](#parallel-sessions)), reads the workers' reports
+and checks the decisive evidence itself. The owner gets the lead's brief, never a
+worker's report passed along.
+
+### The owner brief
+
+A reply that reports work ends with a brief, and "where do things stand?" is
+answered with one. Ten lines or so, in the owner's language and in plain words:
+name work by what it does for the user, with the issue number at most as a
+trailing reference. No paths, commit ids, test names or logs unless asked; they
+are in the issue.
+
+- **Done:** what the user can now do, or what is now true. Outcomes, not activity.
+- **Waiting for you:** what to try in the app or decide, one line each, the most
+  important first. Say "nothing" when nothing waits.
+- **Not done or not verified:** the gaps, stated plainly.
+- **Next:** what happens next without being asked, or the one question.
+
+For a brief of the whole project, read Linear instead of memory: what waits In
+Review for the owner with its "what to try" line, what is in progress, what
+finished since the last brief, what is stopped on a decision, and the two or
+three tasks that could start now.
+
 ## Feature ownership and handoffs
 
 Engine, UI and integration are responsibilities, independent of model or chat

@@ -78,6 +78,8 @@ does not verify today's tree.
 - **Reporting:** speak the owner's language; code, commits, UI copy and repo docs
   use English. Explain before/after experience, benefit, observed checks and gaps.
   Show comparable pictures for UI results; reserve code details for questions.
+  End a work report with the short [owner brief](docs/working-agreement.md#the-owner-brief);
+  the session the owner talks to is the lead and keeps its workers' detail out of it.
 - **Git and references:** `main` is the daily branch. Commit finished, checked
   work yourself; push, tag or open a PR only when asked, following the
   [Git rules](docs/working-agreement.md#git). `../t3code`
