@@ -24,11 +24,14 @@ if source investigation is needed. Check new capability scope against the invent
    line), `pnpm --dir apps/desktop check` and other
    [impact-selected checks](../testing.md). `node scripts/ui-capture.mjs` gives
    before/after pictures of the design against itself; they are not parity evidence.
-4. For an authorized journey, build design gaps as **pending**
+4. Build design gaps as **pending**
    composites using existing tokens and list them for owner review on the
    feature's Linear issue ([tracking](tracking.md)). Preserve existing approved fixture versions;
    never change a reference to obtain parity.
-5. Show the design to the owner; record decisions in surfaces and pin approval
+5. Show the design to the owner through the issue: put its pictures in the
+   result, move it to In Review and continue with other work
+   ([tracking](tracking.md#issues-with-visible-ui)). When the owner accepts,
+   record decisions in surfaces and pin approval
    revision/export/capture in the checkpoint. Record copied/adapted material in
    [third-party notices](../../THIRD_PARTY_NOTICES.md) and file residuals as
    Linear issues ([tracking](tracking.md)).
@@ -38,6 +41,7 @@ Pending composites do not close design acceptance. The
 comparison and real behavior distinct.
 
 Composite completion requires approved affected fixtures and passing relevant
-checks. Connected features also require their actual native flow and
+checks; until the owner approves, the issue waits In Review and the agent does
+not. Connected features also require their actual native flow and
 [UI parity](ui-parity.md); fixture rendering or browser mocks do not prove wiring.
 Finish with [documentation closeout](documentation.md).

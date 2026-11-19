@@ -18,15 +18,18 @@ conversations/reviews do not automatically create notes or update status.
 
 ## Close or hand off
 
+A routine change with no plan needs only steps 5 and 6. Steps 1 to 4 are for
+planned, substantial work.
+
 1. Review the diff for changed rules, accidental scope and lost obligations.
    Keep each finding's issue open until verified: a source fix needs
    verification; closure needs relevant build/results. Keep visual and owner acceptance separate.
    Update the plan's [implementation review record](../plans/README.md#implementation-review)
    from evidence; mark it `review required` if reviewed code or relevant dependencies
    changed. Preserve prior review identity and open findings, including after fixes.
-2. Record reproducible source/build identity, commands, outcomes and limits in the
-   owning plan/checkpoint or evidence record. Ignored artifacts may need transfer
-   or rerun elsewhere; their absence is never a fresh pass.
+2. Record outcomes and limits in the plan's review record. The check result
+   files hold commands and source identity; do not copy them. Ignored artifacts
+   may need transfer or rerun elsewhere; their absence is never a fresh pass.
 3. When a package closes, transfer durable facts and residuals to their owners.
    Archive its assignment/evidence with original context, a non-authorizing notice
    and successor links. Preserve observations, failed attempts and acceptance
@@ -38,11 +41,11 @@ conversations/reviews do not automatically create notes or update status.
    focused lint/format and meaningful positive/negative cases. Product changes
    also need the checks selected by [testing](../testing.md); docs alone need no
    native/provider run.
-6. Update the issue (result with its `Docs:` line and trail, or In Review for
-   the owner), touch status only if where things stand changed, release temporary ownership and report the user
-   outcome, checks and gaps. Then commit the finished work
-   ([Git rules](../working-agreement.md#git)). This authorized upkeep needs no
-   separate permission.
+6. Commit the finished work ([Git rules](../working-agreement.md#git)). Then
+   update the issue (result with its `Docs:` line and trail; Done, or In Review
+   for the owner), touch status only if where things stand changed, release
+   temporary ownership and report the user outcome, checks and gaps. This
+   authorized upkeep needs no separate permission.
 
 ## Which document to update
 
@@ -50,11 +53,11 @@ conversations/reviews do not automatically create notes or update status.
 | --- | --- |
 | Behavior the user can see or rely on | The domain [spec](../specs/README.md); the [glossary](../glossary.md) for a new term |
 | A boundary, dependency or structure | [Architecture](../architecture.md), including its planned structure changes table |
-| A visible surface | [Surfaces](../design/surfaces.md) for the decision, the [checkpoint](../design/ui-implementation-checkpoint.md) for the comparison, [engine needs](../design/engine-needs.md) for what the design still lacks |
+| A visible surface | [Surfaces](../design/surfaces.md) for the decision, the [checkpoint](../design/ui-implementation-checkpoint.md) for the surface's pinned revision and state, [engine needs](../design/engine-needs.md) for what the design still lacks |
 | A shared control, state, motion or surface rule, token or recipe | The [style guide](../design/STYLEGUIDE.md); the `components/ui/controls` fixture for a new control |
 | A product or design choice by the owner | [Decisions](../decisions.md), dated |
 | A command, check or runner | [Testing](../testing.md) or the [native guide](../testing-native.md); the command table in the [map](../README.md) |
-| What a feature was observed to do | The [journey record](../journeys.md), with build identity |
+| What a feature was observed to do | The Linear issue's result, in three lines (D-49). The [journey record](../journeys.md) is closed history |
 | Scope or delivery order | [Roadmap](../roadmap.md) |
 | Where the project stands for a newcomer | [Status](../status.md), only when that picture changed |
 | Anything about a task: state, owner, next step | The Linear issue, never a repo document |

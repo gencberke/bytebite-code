@@ -1,7 +1,9 @@
 # Journeys and delivery evidence
 
-Updated: 2026-11-15. This file defines the ten user journeys and keeps the dated
-evidence of what was built and observed. It is not a task board: current tasks,
+Closed on 2026-11-20 (D-49): this file is history and gets no new entries. What
+was observed for later work is in each Linear issue's result. Last updated
+2026-11-18. This file defines the ten user journeys and keeps the dated
+evidence of what was built and observed up to then. It is not a task board: current tasks,
 their state and what waits for the owner are in Linear
 ([tracking](workflows/tracking.md)). The [journey workflow](workflows/journey.md)
 owns the method.

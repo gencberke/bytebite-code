@@ -19,6 +19,9 @@ does not verify today's tree.
 - **Scope and authority:** act within the owner's request and agreed scope.
   Discussion, investigation and review are read-only unless changes are requested.
   Drafts, fixtures, references and old assignments grant no new scope or authority.
+  Where behavior is not specified, T3 Code's behavior is the default (D-50):
+  write it into the spec and build it, and ask the owner only where you depart
+  from it or it has no answer. Appearance follows the approved design instead.
   Ask about unresolved product/design choices; decide routine implementation details.
 - **Working together:** engine, UI and integration are model-independent roles.
   One session may hold all three. Name one completion owner (the implementer in
@@ -45,7 +48,9 @@ does not verify today's tree.
   content/copy; measure before performance-driven changes.
 - **Development:** research proportionally, then develop connected journeys in the
   real app with fixture design previews (D-42). Legacy mock evidence never proves
-  real behavior. Record evidence in the [journey record](docs/journeys.md).
+  real behavior. Record what you observed as three lines in the issue's result:
+  what the user can now do, which checks passed, what is missing (D-49). The
+  [journey record](docs/journeys.md) is closed history; add nothing to it.
 - **Tracking:** tasks, their state and owner decisions live in Linear, not in
   repo docs. Name work by issue number and a plain description (`GEN-21`, the
   question card Enter bug); never coin stage or package codes. Keep the issue's
@@ -83,7 +88,7 @@ does not verify today's tree.
 | Trigger | Required reading for that task |
 | --- | --- |
 | Start, pause, hand off or finish a task; file new work | [Tracking](docs/workflows/tracking.md) and the Linear issue. |
-| Build or integrate a journey; advance design or engine separately | [Journey workflow](docs/workflows/journey.md), [journey record](docs/journeys.md), the issue's linked plan and affected dossier. |
+| Build or integrate a journey; advance design or engine separately | [Journey workflow](docs/workflows/journey.md), the journey table at the top of the [journey record](docs/journeys.md) (the rest is history), the issue's linked plan and affected dossier. |
 | Change engine, host or app structure | [Planned structure changes](docs/architecture.md#planned-structure-changes) and the invariants above them. |
 | Change product scope, behavior or terms | Relevant [product](docs/product.md), [glossary](docs/glossary.md), [roadmap](docs/roadmap.md), inventory and decisions via the [map](docs/README.md); affected domain spec. |
 | Implement engine behavior | [Engine workflow](docs/workflows/engine-slice.md), affected [spec](docs/specs/README.md), relevant [architecture](docs/architecture.md) boundaries. |

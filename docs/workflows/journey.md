@@ -1,8 +1,9 @@
 # Journey development
 
 Owner-agreed method (D-42, superseding the mandatory mock-first sequence of
-D-40). The [journey record](../journeys.md) defines the journeys and keeps their
-evidence; tasks and their state are in Linear ([tracking](tracking.md)).
+D-40). The [journey record](../journeys.md) defines the journeys and holds the
+evidence up to 2026-11-20; later evidence is the issue's result (D-49). Tasks
+and their state are in Linear ([tracking](tracking.md)).
 
 ## The journey loop
 
@@ -62,7 +63,9 @@ closing a sub-issue never closes the feature ([tracking](tracking.md#issues-with
 ## Research protocol
 
 Research precedes the choices and implementation it informs, so the app does not
-invent behavior the references already worked out.
+invent behavior the references already worked out. What T3 Code does is the
+default for unspecified behavior (D-50): it goes into the spec as the behavior,
+not into a list of open choices for the owner.
 
 Source order, stopping at the first that answers the question:
 

@@ -79,7 +79,9 @@ selected pattern checks. The
 [native input limits](../testing-native.md#native-fixture-input-limits) explain
 why the embedded driver's synthetic Tab and hover are not physical-input proof;
 use the applicable [physical cases](../testing-native.md#physical-fixture-acceptance-still-required)
-or mark that evidence unverified. Coordinate any native runner with its owner.
+or mark that evidence unverified. Native runs follow the
+[test-window rule](../testing.md#command-routes); coordinate with any other
+session that is using the native runner.
 
 Report findings by consequence and surface/state, with the relevant source and
 observed evidence. Separate source-level risks from reproduced behavior, visual

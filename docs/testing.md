@@ -9,7 +9,9 @@ requirements and historical evidence, use the [native testing guide](testing-nat
 
 D-36: identify changed behavior, shared dependencies and concrete failure risks,
 then select the smallest checks that prove them and all agreed acceptance criteria.
-Record the choice and reason in the existing plan or delivery evidence. Expand it
+Name the selected checks in the issue's result, on its "which checks passed"
+line, or in the plan for planned work; add the reason only where the selection
+is not obvious. Expand the selection
 when implementation reveals broader impact. No feature, package, merge or handoff
 automatically requires a full suite; do not weaken acceptance to reduce a run.
 
@@ -118,8 +120,8 @@ One completion owner checks the assembled source/build and runs affected combine
 checks whether one session or several delivered the feature. Separate UI and engine
 passes cannot close a shared user flow. Reuse applicable observations only with their
 build identity and limits. Apply required visual parity and all agreed acceptance
-criteria; record each scenario as passed, failed or unverified with command and
-evidence location. Investigate and retain failures; a focused pass is not an
+criteria; say in the issue's result which scenarios passed, failed or were not
+verified. Investigate and retain failures; a focused pass is not an
 aggregate pass. Manual observations, fixture inspection and automated native runs
 must be distinguished. Missing required evidence stays open, and historical evidence
 does not establish acceptance of a changed build.
@@ -177,7 +179,9 @@ commit needs. While working, run the cases of the flow you changed, a few at
 most, with `pnpm test:native --built --case <id>` and its suite flag, and say so
 first; the [native guide](testing-native.md#commands-and-prerequisites) names the
 cases. For a visible change this includes the short `--ui-parity` capture of the
-surface it touches. The default full native run, a repeated run or the full
+surface it touches: its app case and, where one exists, its `*-fixtures` case.
+Where the surface has no fixture capture, extend the capture or record the gap
+([UI parity](workflows/ui-parity.md#process), step 3). The default full native run, a repeated run or the full
 `pnpm check` needs the owner's word, or the owner saying they are away; this
 holds for every row of the tables above, including the aggregate. Closing an
 issue needs its affected cases and the quick check, not a full run.

@@ -27,7 +27,7 @@ Implemented identifies a domain with an accepted implementation baseline, not a 
 
 Original package-era [walking skeleton](../archive/specs/walking-skeleton.md), [first Codex Turn](../archive/specs/first-codex-turn.md), [durable history](../archive/specs/durable-history.md) and [Session foundation](../archive/specs/session-foundation.md) are historical records, not current specifications.
 
-Status is `draft` (being written), `agreed` (owner accepted, ready to implement), or `implemented` (required acceptance was observed for the recorded baseline; later changes still need their affected checks).
+Status is `draft` (being written), `agreed` (settled and ready to implement: the behavior follows T3 Code under D-50 or the owner accepted it, and no open question remains), or `implemented` (required acceptance was observed for the recorded baseline; later changes still need their affected checks).
 
 ## Template
 

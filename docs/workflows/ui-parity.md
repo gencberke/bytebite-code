@@ -17,19 +17,20 @@ standard is the same in both cases.
    A supported state without an approved fixture needs design and owner approval:
    build it as a pending composite, list it on the issue and let it reach the
    owner In Review with the rest. Do not stop to ask first.
-2. Pin the approved revision, fixture export and reference capture. Missing approval
-   identity requires an owner decision; never invent it or edit the fixture just
-   to make implementation appear compliant. An explicitly authorized unattended
-   run may pin a provisional working revision and list it for owner review;
-   this is not approval.
+2. Pin the approved revision, fixture export and reference capture. Where the
+   checkpoint shows no approved revision for the surface, compare against the
+   current fixture as a provisional working revision, name its commit with the
+   pairs and list it for the owner. This is not approval; the owner's acceptance
+   of the pairs approves those states only. Never invent approval or edit the
+   fixture just to make implementation appear compliant.
 3. Capture fixture and native app in the same state, viewport and theme: light/dark,
    and Warm/Cool when the change touches color.
    Use scripted external peers, not live model calls. Cover affected narrow-width,
    motion, real-data, hover/focus/disabled states; extend capture support or record
    gaps. Compare anatomy/order, spacing, size/alignment, type, icons, color, copy,
    surfaces, interaction and motion, and whether controls follow the style guide's
-   [controls, states, motion and surfaces](../design/STYLEGUIDE.md#controls). Save
-   capture paths in the checkpoint.
+   [controls, states, motion and surfaces](../design/STYLEGUIDE.md#controls). Attach
+   the pairs to the issue (D-49).
 4. Classify and fix differences within assigned UI ownership:
 
    | Cause | Action |
@@ -41,9 +42,9 @@ standard is the same in both cases.
 
 5. Run [affected checks](../testing.md) on the assembled app, including
    `pnpm check:ui`; no automatic full suite. Keep tokens and behavior specs
-   consistent; move selectors without weakening assertions. Update engine needs
-   and the checkpoint's distinct source, runtime, visual-comparison and
-   owner-acceptance stages.
+   consistent; move selectors without weakening assertions. Update engine needs.
+   In the checkpoint change only the surface's pinned revision and its current
+   state; add no account of the pass, which belongs in the issue's result.
 6. Inspect fresh pairs, through an independent reviewer for a new surface or
    composite, fix confirmed differences, and repeat affected comparisons until
    none remain unlisted. Put the matched-state pairs on the issue with plain
@@ -73,8 +74,9 @@ outstanding owner acceptance, never ask to restore a fake.
 
 Report the most visible issue first: plain consequence, surface/state, fixture/app
 observations, both capture paths, likely cause with file/line and classification.
-List compared, matching and unavailable states. Missing captures or an unapproved
-baseline cannot pass.
+List compared, matching and unavailable states. Missing captures cannot pass.
+Against a provisional revision, report the comparison and say that the baseline
+is unapproved; the design itself still waits for the owner.
 
 ## Journey reference chain
 
@@ -84,7 +86,7 @@ shared UI or transitions require fresh review; earlier acceptance is never silen
 transferred. Historical mock journey references and their evidence remain recorded,
 but mock acceptance is not a prerequisite for real integration.
 
-Missing designs may be built as **pending** composites from existing tokens under
-an authorized journey assignment. List each on the feature's Linear issue and
+Missing designs may be built as **pending** composites from existing tokens for
+the issue being worked. List each on the feature's Linear issue and
 move it to In Review for the owner ([tracking](tracking.md)). Owner acceptance, independent comparison and real behavior remain separate;
 an authorized provisional baseline is not owner approval.

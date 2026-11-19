@@ -13,6 +13,11 @@ test selection within existing rules; small standard dev dependencies already
 implied by the task need no extra decision. State consequential assumptions.
 Binding decision entries require owner agreement; mark unsettled choices proposed.
 
+Unspecified behavior is not an owner question by default (D-50). Read how T3 Code
+behaves in `../t3code`, write that into the spec and build it. Ask the owner only
+when you would depart from T3 Code, when it has no answer, or when a provider
+cannot do it. Appearance is never taken from T3 Code: the approved design decides.
+
 For substantial work, first state the goal, key unknowns and done criteria.
 Give one recommended option and its reason; use a comparison table when useful.
 Ask one decision at a time, not what the repo already answers. Separate observed
@@ -76,8 +81,9 @@ The completion owner checks decisive evidence and the assembled result.
 only when asked.
 
 - Commit your finished work yourself (D-48): the work the owner asked for is
-  done, `pnpm check --quick` and the checks selected for the change pass, and the
-  issue is up to date. Use small commits, one per outcome. Do not commit
+  done and `pnpm check --quick` and the checks selected for the change pass. Then
+  write the issue's result, which names the commit. Use small commits, one per
+  outcome. Do not commit
   unfinished work; say in the issue that it is in the tree. A personal default of
   "commit only when asked" does not apply in this repository.
 - Stage only your own files by name. Another session's finished work in the

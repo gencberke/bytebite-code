@@ -6,9 +6,9 @@ Writing the precise behavior of one domain before it is implemented.
 2. Read the decisions the domain touches in [decisions.md](../decisions.md) and the matching open questions in [architecture.md](../architecture.md).
 3. Read the reference behavior ([reference-port.md](reference-port.md)) and existing findings in `../reference/`.
 4. Write `docs/specs/<domain>.md` from the template in [README.md](../specs/README.md), in language-neutral terms. Every invariant must be checkable by a test.
-5. Put every behavior choice the owner has not made under "Open questions" with a recommendation. Do not settle it in the text.
+5. Behavior the owner has not chosen follows T3 Code (D-50): write what T3 Code does into the text as the behavior, and name the commit and paths you read in the `Source` line. Put under "Open questions", with a recommendation, only a departure from T3 Code, a case it has no answer for, or something a provider cannot do. Do not settle those in the text.
 6. Add the spec to the index in [README.md](../specs/README.md) with status `draft`.
-7. Present the open questions to the owner. When they agree, set the status to `agreed`. If an answer constrains later work, add it to [decisions.md](../decisions.md) too.
+7. A spec with no open question is `agreed` without waiting for the owner. Otherwise put the open questions to the owner in the issue and set the status to `agreed` when they are answered. If an answer constrains later work, add it to [decisions.md](../decisions.md) too.
 
 8. Keep the spec current by domain. When it replaces a milestone spec, preserve inherited invariants and acceptance scenarios, then archive the old boundary using [documentation maintenance](documentation.md).
 

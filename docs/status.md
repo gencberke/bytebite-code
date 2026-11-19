@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-11-18. A short starting point. Tasks, their state and what waits
+Updated: 2026-11-20. A short starting point. Tasks, their state and what waits
 for the owner are in Linear ([tracking](workflows/tracking.md)); do not repeat
 issue states here.
 
@@ -95,6 +95,7 @@ Two things shape every remaining feature:
   "needs a person", never as passed. [Testing](testing.md#command-routes)
   describes the outcomes.
 
-Detailed evidence is in the [journey record](journeys.md). The last long-form
+Evidence up to 2026-11-20 is in the [journey record](journeys.md); later evidence
+is in each issue's result. The last long-form
 handoff before this page was shortened is
 [archived](archive/status-2026-11-15.md).

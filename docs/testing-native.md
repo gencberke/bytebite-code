@@ -8,7 +8,9 @@ then consult the relevant scenario: [Codex](#first-real-provider-gate),
 For physical input, see [fixture limits](#native-fixture-input-limits) and
 [required fixture acceptance](#physical-fixture-acceptance-still-required).
 The [testing policy](testing.md) governs selection and completion; historical
-results here are not fresh acceptance evidence.
+results here are not fresh acceptance evidence. Pointers below to the journey
+record describe runs up to 2026-11-20; later results are in each issue's result
+(D-49).
 
 ## Actual-app boundary
 

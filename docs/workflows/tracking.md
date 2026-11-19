@@ -11,8 +11,8 @@ or finish a task, or when you find new work. The project is
 | --- | --- |
 | Tasks, priority, order and dependencies | Product scope, specs, architecture, design rules |
 | Who works on what, current state, blockers | Decisions and their reasons |
-| What waits for the owner | Test commands, evidence and pictures |
-| A short result when a task closes | Technical plans for substantial work |
+| What waits for the owner | Test commands and check result files |
+| The result when a task closes: what was observed, with its pictures | Technical plans for substantial work |
 
 Never keep the same status in both places. A repo document links to an issue
 instead of repeating its state.
@@ -42,7 +42,10 @@ unassigned and names its session in the current summary.
 
 Labels: `engine`, `ui`, `tooling` for the area; `Bug`, `Feature`, `Improvement`
 for the kind; `owner-decision` when an owner choice blocks or closes the work;
-`needs-spec` when behavior is not agreed yet. Milestones follow the
+`needs-spec` when the spec is still to be written, which the agent does from T3
+Code's behavior (D-50) and which does not wait for the owner. When you take an
+issue labeled `owner-decision`, check whether D-50 already answers it; if so,
+remove the label and say so in the issue. Milestones follow the
 [roadmap](../roadmap.md): Foundation cleanup, M1, M2, M3. An issue without a
 milestone is unscheduled.
 
@@ -69,16 +72,18 @@ milestone is unscheduled.
    write in the summary who stopped, why, the exact next step and whether
    uncommitted work is in the tree. Do not post an update per tool call or
    an artificial daily report.
-3. **Finish.** Replace the summary with a `## Result`: what the user can now do,
-   what was actually tried, and what remains. End it with a `Docs:` line naming
-   the repo documents updated with the change, or "none needed" with the
-   reason; [documentation maintenance](documentation.md) says which document
-   owns which fact. Remove or correct any "Current state" text the work made
-   untrue. Add a "Finished" line to the trail. Put commands, source
-   identity and pictures in their repo home and link them. Commit the finished
-   work yourself once its checks pass. Commits name the issue; branch
-   rules are in the [working agreement](../working-agreement.md#git). If the owner must accept or decide,
-   move the issue to In Review, assign the owner and say exactly what to look at.
+3. **Finish.** Commit the finished work yourself once its checks pass. Commits
+   name the issue and follow the [Git rules](../working-agreement.md#git). Then
+   replace the summary with a `## Result` of three lines: what the user can now
+   do, which checks passed, and what remains. The result is the evidence (D-49):
+   name the commit and the check result file instead of copying commands and
+   source identity, attach pictures to the issue, and write no separate evidence
+   record. End it with a `Docs:` line naming the repo documents updated with the
+   change, or "none needed" with the reason;
+   [documentation maintenance](documentation.md) says which document owns which
+   fact. Remove or correct any "Current state" text the work made untrue. Add a
+   "Finished" line to the trail. If the owner must accept or decide, move the
+   issue to In Review, assign the owner and say exactly what to look at.
    Otherwise move it to Done: work with nothing visible does not wait for the
    owner.
 4. **Leftovers.** File follow-up work as its own issue and link it. A follow-up
@@ -164,6 +169,12 @@ real app matches the approved design in the affected states, or the owner
 approved each listed difference. This holds whether or not its "Done when" list
 repeats it. The result links the fixture/app pairs.
 
+Visible means the change alters what the user sees in the app: a control, a
+state, text, layout or motion. A feature the user reaches through the UI is
+visible even when most of its work was in the engine; its engine part done
+ahead is a sub-issue that closes on its checks. A fix the user cannot see, a
+refactor, tooling and docs are not visible and close without the owner.
+
 The owner accepts visible work in batches (D-48). When the affected native case
 passes and you have compared the pairs yourself, put the pairs in the result,
 write one line saying what to try in the app, move the issue to In Review and
@@ -207,6 +218,11 @@ the status, label, milestone and project lookups, for both harnesses:
 (loaded when the project is trusted). Deleting anything in Linear still asks.
 If a tool is refused, say so and continue with what is allowed; do not skip
 the issue update silently.
+
+Pictures are attached with the Linear upload tool (`prepare_file_upload`, then
+the markdown it returns in the description). It is not pre-approved, so its
+first use asks the owner. If it is refused or unavailable, name the local
+capture folder in the result instead and say that the pictures are only there.
 
 A project hook (`scripts/tracking-reminder.mjs`, registered in
 `.claude/settings.json` and `.codex/hooks.json`) runs when a session starts

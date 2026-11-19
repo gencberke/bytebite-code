@@ -881,8 +881,60 @@ unchanged: the real app must match the approved design.
   An independent design review is required only for a new surface or composite.
 - Work with nothing visible closes when its "Done when" list and selected checks
   are met. This was already the tracking rule and is now stated outright.
+- Read from these answers, not asked separately. "Visible" is a change to what
+  the user sees in the app; a feature reached through the UI is visible even
+  when most of its work was in the engine (the journey rule already kept such a
+  feature open until its connection is accepted). While no design revision is
+  approved, pairs are compared against the current fixture as a provisional
+  revision, and the owner's acceptance of the pairs approves those states only.
+  The commit comes before the issue's result, which names it.
 
 The rules are in [AGENTS](../AGENTS.md), the [working agreement](working-agreement.md#git),
 [tracking](workflows/tracking.md), [testing](testing.md#command-routes),
 [UI parity](workflows/ui-parity.md), the [engine workflow](workflows/engine-slice.md)
 and [documentation maintenance](workflows/documentation.md).
+
+## D-49: Evidence is three lines in the issue
+
+Status: accepted
+
+Owner, 2026-11-20 ("İş kaydına üç satır"). Half of the commits were documents and
+one evidence file had reached 2,762 lines.
+
+- A finished task records, in its Linear issue's result: what the user can now do,
+  which checks passed, and what is missing. Pictures are attached to the issue.
+- The check result files already hold the commands and the source identity that
+  was checked; they are named, not copied.
+- [Journeys and delivery evidence](journeys.md) stays where it is as history and
+  gets no new entries. The design [checkpoint](design/ui-implementation-checkpoint.md)
+  keeps each surface's pinned revision and current state, without pass accounts.
+- Planned, substantial work still keeps its plan and that plan's review record.
+- This changes where D-42's delivery evidence is written, not how it is
+  gathered.
+
+The rules are in [AGENTS](../AGENTS.md), [tracking](workflows/tracking.md),
+[documentation maintenance](workflows/documentation.md), [testing](testing.md)
+and [UI parity](workflows/ui-parity.md).
+
+## D-50: T3 Code is the default for unspecified behavior
+
+Status: accepted
+
+Owner, 2026-11-20 ("T3 Code gibi yapsın"). Most open issues were marked as needing
+agreement with the owner first, so they could not start.
+
+- Where a behavior is not specified, the agent reads how T3 Code behaves, writes
+  that into the spec and builds it.
+- The owner is asked only where the agent would depart from T3 Code, where it has
+  no answer, or where a provider cannot do it.
+- Appearance is unaffected: the approved design decides (D-32), not T3 Code.
+- Scope is unaffected: the same day the owner chose to leave M1 as it is, with
+  file and image attachments in it. D-50 changes how an issue starts, not which
+  issues are in the milestone.
+- Read from this answer, not asked separately: a spec written this way is
+  `agreed` once no open question remains, and its `Source` line names the T3
+  Code commit and paths that were read.
+
+The rules are in [AGENTS](../AGENTS.md), the [working agreement](working-agreement.md),
+the [spec workflow](workflows/spec.md), the [engine workflow](workflows/engine-slice.md),
+the [journey workflow](workflows/journey.md) and [tracking](workflows/tracking.md).

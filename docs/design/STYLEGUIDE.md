@@ -219,7 +219,7 @@ Each composite ships with a fixture (`<name>.fixture.tsx`) that renders it with 
 2. Check `components/ui/` for a primitive that already encodes the pattern.
 3. Check `orca-reference/` for the reasoning behind a rule. It is an unchanged upstream copy, so where it differs from this guide this guide wins: its loading icon, hand-built focus rings, hover washes, label tracking, elevation levels and button sizes are replaced by [Controls](#controls), [States](#states) and [Surfaces](#surfaces). Its file paths, lint commands and Orca-only surfaces (worktree sidebar, settings shell, Monaco, plugin themes, SSH latency) do not apply.
 4. If a token question, `main.css` is canonical: use what is there or add a token in both light and dark.
-5. Otherwise ask the owner before inventing.
+5. Otherwise build the closest thing from existing tokens and primitives and list the choice on the issue for the owner ([UI parity](../workflows/ui-parity.md)). Ask first only before introducing a pattern or look that nothing above covers.
 
 ## Planned sidebar views
 

@@ -1,8 +1,11 @@
 # UI implementation checkpoint
 
-This page records, per surface and state, how the real app compares with its
-design: the approved fixture revision, the captures, and the owner's decision.
-The [parity workflow](../workflows/ui-parity.md) defines the evidence;
+This page records, per surface and state, the fixture revision the real app is
+compared with and where that stands: not compared, compared, or accepted by the
+owner. From 2026-11-20 (D-49) the account of a comparison (captures, checks,
+what was seen) goes in the Linear issue's result, not here; the dated accounts
+below are history and no model for new entries.
+The [parity workflow](../workflows/ui-parity.md) defines the comparison;
 [separate tracks](../workflows/journey.md#design-and-engine-on-separate-tracks)
 says when a feature may close. Open work is in Linear.
 

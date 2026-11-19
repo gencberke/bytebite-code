@@ -11,13 +11,13 @@ file, not every document in a category.
 | Product scope, terms, delivery order | [Product](product.md), [glossary](glossary.md), [roadmap](roadmap.md), [capability inventory](reference/t3code-inventory.md) |
 | Tasks, their state, blockers and owner decisions | Linear, under [tracking](workflows/tracking.md) |
 | Where things stand and checkout constraints | [Status](status.md) |
-| Journey definitions and dated evidence | [Journey record](journeys.md) |
+| Journey definitions; evidence up to 2026-11-20 (closed, later evidence is in each issue's result) | [Journey record](journeys.md) |
 | Old codes (A4, R5, U-17, PC-05…) | [Old identifier map](backlog.md#old-identifiers) |
 | Agreed behavior / technical boundaries | Domain [specs](specs/README.md) / [architecture](architecture.md) |
 | Open code structure changes | [Planned structure changes](architecture.md#planned-structure-changes), tracked under GEN-55 |
 | How design, engine and the real app meet | [Separate tracks](workflows/journey.md#design-and-engine-on-separate-tracks) |
 | Visual rules and engine requirements | [Style guide](design/STYLEGUIDE.md), [surfaces](design/surfaces.md), [engine needs](design/engine-needs.md) |
-| Observed visual parity and owner acceptance | [UI checkpoint](design/ui-implementation-checkpoint.md) |
+| Each surface's pinned design revision and acceptance state | [UI checkpoint](design/ui-implementation-checkpoint.md) |
 | Work, handoffs and owner decisions | [Working agreement](working-agreement.md), task [workflows](workflows/README.md) |
 | Check selection / execution details | [Testing policy](testing.md) / [native testing guide](testing-native.md) |
 | Technical plan for substantial work | One [plan](plans/README.md) linked from its issue; no plan per chat or routine edit |
