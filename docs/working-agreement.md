@@ -1,8 +1,8 @@
 # Working agreement
 
 Read the relevant section when coordinating substantial/cross-layer work,
-delegating, handing off, or resolving an owner choice. Everyday scope, reporting,
-Git and evidence rules are in [AGENTS](../AGENTS.md).
+delegating, handing off, or resolving an owner choice. Everyday scope, reporting
+and evidence rules are in [AGENTS](../AGENTS.md); the [Git rules](#git) are here.
 
 ## Owner decisions and agent decisions
 
@@ -72,20 +72,30 @@ The completion owner checks decisive evidence and the assembled result.
 
 ## Git
 
-`main` is the daily branch and there is one checkout. Only commit, push, tag or
-open a PR when asked.
+`main` is the daily branch and there is one checkout. Push, tag or open a PR
+only when asked.
 
+- Commit your finished work yourself (D-48): the work the owner asked for is
+  done, `pnpm check --quick` and the checks selected for the change pass, and the
+  issue is up to date. Use small commits, one per outcome. Do not commit
+  unfinished work; say in the issue that it is in the tree. A personal default of
+  "commit only when asked" does not apply in this repository.
+- Stage only your own files by name. Another session's finished work in the
+  tree is committed separately, naming that session in the body; its
+  unfinished work is left alone.
 - A routine change is committed on `main`.
 - Substantial, risky or parallel work gets a short-lived branch named after its
   issue, `gen-<number>-<short-name>` (Linear suggests one), cut from `main` and
   merged back when the issue closes. Delete the branch after the merge. Do not
   keep long-lived side branches.
 - Commit your own changes, with an imperative subject of at most 72 characters
-  prefixed `engine:`, `ui:` or `docs:`, and a body explaining why. Name the
+  prefixed `engine:`, `ui:`, `docs:` or `tooling:` (checks, runners and test
+  repairs), and a body explaining why. Name the
   issue (`GEN-21`) in the body.
 - Uncommitted work is the only copy of itself. When a task pauses with changes
-  in the tree, say so in the issue's current summary and ask the owner for a
-  checkpoint commit.
+  in the tree, say so in the issue's current summary. A long pause with work
+  that passes its checks may be committed as a checkpoint whose subject says
+  it is unfinished.
 
 ## Related policies
 

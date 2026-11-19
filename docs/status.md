@@ -84,10 +84,13 @@ Two things shape every remaining feature:
   it in another checkout; its absence is never a fresh pass.
 - **Native tests** script only the external provider; UI, Tauri, engine, adapter
   and SQLite stay real. No live-model run is authorized by default.
-- **Check state** is not written here. Run `pnpm check` (or `pnpm check --quick`
-  without the native app run) and read `artifacts/check/latest.json` or
-  `latest-quick.json`: each records the commit, the uncommitted-change identity
-  and every step's result. A result for another tree is not a result for yours.
+- **Check state** is not written here. Run `pnpm check --quick` and read
+  `artifacts/check/latest-quick.json`; the full `pnpm check` adds the native app
+  run, opens test windows and needs the owner's word, and writes `latest.json`.
+  Each file records the commit, the uncommitted-change identity and every
+  step's result. A result for another tree is not a result for yours.
+- **How work ends:** you finish, check and commit it yourself;
+  [tracking](workflows/tracking.md#working-an-issue) has the steps.
   The Projects cases that open the macOS folder chooser are reported as
   "needs a person", never as passed. [Testing](testing.md#command-routes)
   describes the outcomes.

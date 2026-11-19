@@ -4,14 +4,19 @@ Use for visible changes to a connected surface (D-32). Read the affected
 [surface rules](../design/surfaces.md), [style guide](../design/STYLEGUIDE.md) and
 [checkpoint](../design/ui-implementation-checkpoint.md). New/changed composites
 also follow [UI composite](ui-composite.md). UI and engine may share one
-implementing session; the design reviewer must be independent of that implementer.
+implementing session. A new surface or composite needs a design reviewer who is
+independent of that implementer; for other visible changes, including a new
+state of an existing composite, the implementer compares the pairs (D-48). The
+standard is the same in both cases.
 
 ## Process
 
 1. In real mode, identify affected supported states from the spec/contracts. Omit unsupported
    controls without separate advance permission; list each omission for owner
    acceptance of the pass. Never fake a capability or leave a disabled placeholder.
-   A supported state without an approved fixture needs design and owner approval.
+   A supported state without an approved fixture needs design and owner approval:
+   build it as a pending composite, list it on the issue and let it reach the
+   owner In Review with the rest. Do not stop to ask first.
 2. Pin the approved revision, fixture export and reference capture. Missing approval
    identity requires an owner decision; never invent it or edit the fixture just
    to make implementation appear compliant. An explicitly authorized unattended
@@ -39,13 +44,15 @@ implementing session; the design reviewer must be independent of that implemente
    consistent; move selectors without weakening assertions. Update engine needs
    and the checkpoint's distinct source, runtime, visual-comparison and
    owner-acceptance stages.
-6. Have an independent reviewer inspect fresh pairs, fix confirmed differences,
-   and repeat affected comparisons until none remain unlisted. Show the owner
-   matched-state pairs with plain outcomes/questions; record dated decisions.
+6. Inspect fresh pairs, through an independent reviewer for a new surface or
+   composite, fix confirmed differences, and repeat affected comparisons until
+   none remain unlisted. Put the matched-state pairs on the issue with plain
+   outcomes/questions and move it to In Review for the owner
+   ([tracking](tracking.md#issues-with-visible-ui)); record dated decisions.
 
 Done when affected supported states match their approved reference or have
-owner-approved differences, relevant checks pass, independent review has no
-unlisted difference, and the owner accepts the pairs. A reviewer/test pass alone
+owner-approved differences, relevant checks pass, the comparison (independent
+where required) has no unlisted difference, and the owner accepts the pairs. A reviewer/test pass alone
 is not owner acceptance or proof of the whole shared feature.
 
 ## Independent design reviewer protocol

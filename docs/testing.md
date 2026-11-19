@@ -170,6 +170,18 @@ Each run records the commit and the uncommitted-change identity it checked in
 those files for the current check state instead of trusting a sentence in a
 document. `sourceChangedDuringRun` is true when files changed under the run.
 
+Test windows (D-48): the native cases open app windows over the owner's work, and
+all but the work-mode suite need them visible. `pnpm check --quick` builds and
+runs nothing native, opens no windows, and is the everyday check and the one a
+commit needs. While working, run the cases of the flow you changed, a few at
+most, with `pnpm test:native --built --case <id>` and its suite flag, and say so
+first; the [native guide](testing-native.md#commands-and-prerequisites) names the
+cases. For a visible change this includes the short `--ui-parity` capture of the
+surface it touches. The default full native run, a repeated run or the full
+`pnpm check` needs the owner's word, or the owner saying they are away; this
+holds for every row of the tables above, including the aggregate. Closing an
+issue needs its affected cases and the quick check, not a full run.
+
 A step has three outcomes: passed, failed, or needs a person. The last means
 nothing failed but a case needs physical input no automatic run can give, today
 the macOS folder chooser in the Projects cases. It is listed by name, never

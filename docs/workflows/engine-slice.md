@@ -17,5 +17,6 @@ and [architecture](../architecture.md) boundaries; ownership follows the
 5. Verify the affected native flow on the assembled app; visible changes follow
    [parity](ui-parity.md). Record build identity, selected checks/results and gaps.
    Mark a new spec implemented only after its agreed acceptance is observed.
-6. Complete [documentation closeout](documentation.md). A slice pass is a partial
-   delivery until its shared behavior and applicable parity are verified.
+6. Complete [documentation closeout](documentation.md) and commit. An issue with
+   nothing visible is then Done; it does not wait for the owner. A slice pass is
+   a partial delivery until its shared behavior and applicable parity are verified.

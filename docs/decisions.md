@@ -343,6 +343,10 @@ Amendment (2026-11-13): D-36 supersedes item 5's mandatory separate-session
 organization. UI responsibility and all design/independent-review requirements
 remain; one session may implement both engine and UI.
 
+Amendment (2026-11-20): D-48 limits item 6's independent design review to a new
+surface or composite. The implementer compares other visible changes. The
+standard and the owner's acceptance remain.
+
 Amendment (2026-11-14): D-40 scopes item 3 to real mode. The explicit mock mode
 may simulate capabilities of the current milestone; the real app still shows no
 faked or placeholder control.
@@ -849,3 +853,36 @@ Owner, 2026-11-16, answering GEN-47's open questions: the Motion setting joins M
 - Dragging the window by a header is marked OK for now on the owner's word, without a
   hands-on test; [GEN-32](https://linear.app/gencberke/issue/GEN-32) keeps the window
   chrome check.
+
+## D-48: Agents carry work to the end; the owner tries the app
+
+Status: accepted
+
+Owner, 2026-11-20, once one command reported the state of the tree truthfully
+([GEN-65](https://linear.app/gencberke/issue/GEN-65)). The owner uses the app and
+says what is wrong; the owner does not release each task. The design standard is
+unchanged: the real app must match the approved design.
+
+- **Commit** ("Evet, kendisi atsın"). When work the owner asked for is finished and
+  `pnpm check --quick` and its selected checks pass, the agent commits it to `main`
+  itself in small commits that name the issue. Unfinished work is not committed.
+  Push, tag and PR still wait for the owner's word. This replaces "commit only when
+  asked", which had left two sessions' finished work uncommitted in one tree.
+- **Test windows** ("Tek test serbest, tam koşu izinle"). Native cases open windows
+  over the owner's work, and all but the work-mode suite need them visible. An
+  agent runs only the cases of the flow it changed, a few at most, and says so
+  first. The default full native run, a repeated run or the full `pnpm check`
+  needs the owner's word, or the owner saying they are away. Read as included in
+  "the flow it changed", not asked separately: the short parity capture of the
+  surface a visible change touches.
+- **Visible work** ("Toplu şunu dene listesi"). The agent compares the fixture/app
+  pairs, puts them on the issue, moves it to In Review for the owner and continues
+  with other work. The owner looks at waiting issues together while using the app.
+  An independent design review is required only for a new surface or composite.
+- Work with nothing visible closes when its "Done when" list and selected checks
+  are met. This was already the tracking rule and is now stated outright.
+
+The rules are in [AGENTS](../AGENTS.md), the [working agreement](working-agreement.md#git),
+[tracking](workflows/tracking.md), [testing](testing.md#command-routes),
+[UI parity](workflows/ui-parity.md), the [engine workflow](workflows/engine-slice.md)
+and [documentation maintenance](workflows/documentation.md).

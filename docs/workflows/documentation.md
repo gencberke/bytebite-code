@@ -40,7 +40,9 @@ conversations/reviews do not automatically create notes or update status.
    native/provider run.
 6. Update the issue (result with its `Docs:` line and trail, or In Review for
    the owner), touch status only if where things stand changed, release temporary ownership and report the user
-   outcome, checks and gaps. This authorized upkeep needs no separate permission.
+   outcome, checks and gaps. Then commit the finished work
+   ([Git rules](../working-agreement.md#git)). This authorized upkeep needs no
+   separate permission.
 
 ## Which document to update
 

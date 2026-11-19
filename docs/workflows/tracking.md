@@ -31,8 +31,7 @@ reference identifiers, written next to a plain explanation.
 | State | Meaning |
 | --- | --- |
 | Backlog | Known, not scheduled. Not approved to start. |
-| Todo | Next up. Starts when the owner asks for it. |
-| | When the owner asks for a Backlog or Todo issue, move it straight to In Progress. |
+| Todo | Next up. Starts when the owner asks for it. When the owner asks for a Backlog or Todo issue, move it straight to In Progress. |
 | In Progress | Being worked on now. Has a current summary. |
 | In Review | Finished technically; waiting for the owner to accept or decide. Assigned to the owner. |
 | Done | Its "Done when" list is met and any required owner acceptance was given. |
@@ -66,8 +65,9 @@ milestone is unscheduled.
 2. **Keep it true.** Update the summary at a meaningful stage change, when
    blocked, at a handoff, and whenever the session stops working, including a
    pause without a blocker. A stopped session must not look active: if you stop
-   without finishing, move the issue back to Todo and write in the summary who
-   stopped, why and the exact next step. Do not post an update per tool call or
+   without finishing, move the issue back to Todo, add a "Paused" trail line and
+   write in the summary who stopped, why, the exact next step and whether
+   uncommitted work is in the tree. Do not post an update per tool call or
    an artificial daily report.
 3. **Finish.** Replace the summary with a `## Result`: what the user can now do,
    what was actually tried, and what remains. End it with a `Docs:` line naming
@@ -75,10 +75,12 @@ milestone is unscheduled.
    reason; [documentation maintenance](documentation.md) says which document
    owns which fact. Remove or correct any "Current state" text the work made
    untrue. Add a "Finished" line to the trail. Put commands, source
-   identity and pictures in their repo home and link them. Commits name the issue; branch
+   identity and pictures in their repo home and link them. Commit the finished
+   work yourself once its checks pass. Commits name the issue; branch
    rules are in the [working agreement](../working-agreement.md#git). If the owner must accept or decide,
    move the issue to In Review, assign the owner and say exactly what to look at.
-   Otherwise move it to Done.
+   Otherwise move it to Done: work with nothing visible does not wait for the
+   owner.
 4. **Leftovers.** File follow-up work as its own issue and link it. A follow-up
    is something beyond this issue's "Done when" list; a required part of the
    feature cannot be moved out to close it. Closing an issue must not hide an
@@ -162,6 +164,14 @@ real app matches the approved design in the affected states, or the owner
 approved each listed difference. This holds whether or not its "Done when" list
 repeats it. The result links the fixture/app pairs.
 
+The owner accepts visible work in batches (D-48). When the affected native case
+passes and you have compared the pairs yourself, put the pairs in the result,
+write one line saying what to try in the app, move the issue to In Review and
+assign the owner. Then continue with other work; do not wait. The owner looks at
+everything In Review together while using the app. On the owner's word the
+session that hears it adds the "Accepted" line and moves the issue to Done; a
+rejection reopens the issue with what was seen.
+
 Design and engine may run as separate tracks
 ([journey workflow](journey.md#design-and-engine-on-separate-tracks)). Then the
 feature issue stays the user-visible result, and work done ahead is a
@@ -175,8 +185,9 @@ Structure changes (no visible or behavior change) are sub-issues of
 ## Authority
 
 An issue is a record, not permission. Backlog and Todo work starts when the
-owner asks. No issue grants commit, push, live-model, packaging or deletion
-permission, and scope decisions stay with the owner.
+owner asks. Finished work is committed under the [Git rules](../working-agreement.md#git).
+No issue grants push, live-model, packaging or deletion permission, and scope
+decisions stay with the owner.
 
 ## When Linear is unreachable
 
