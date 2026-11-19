@@ -12,18 +12,18 @@ Implemented identifies a domain with an accepted implementation baseline, not a 
 | ---- | ------ | ------ |
 | [Session lifecycle](session-lifecycle.md) | implemented | Multi-Session commands, live detail, sequencing, settlement and recovery; A/N obligations. |
 | [Codex](codex.md) | implemented | Setup, protocol, approvals, version policy and C/L obligations. |
-| [Claude Code](claude-code.md) | agreed (D-44); implementation [GEN-15](https://linear.app/gencberke/issue/GEN-15) | Native CLI over stream-JSON with stdio approvals, one runtime per Turn, verification order, runtime modes and capability table. |
-| [Durable history](durable-history.md) | implemented | Schema v4, completed content, transactions, migration and H obligations. |
-| [Settings storage](settings-storage.md) | draft, provisional engine foundation | Schema v5 settings table and key-agnostic read/write seam; no individual settings or connected journey. |
+| [Claude Code](claude-code.md) | agreed (D-44); built and connected, owner acceptance pending ([GEN-15](https://linear.app/gencberke/issue/GEN-15)) | Native CLI over stream-JSON with stdio approvals, one runtime per Turn, verification order, runtime modes and capability table. |
+| [Durable history](durable-history.md) | implemented | Completed content, transactions, migration and H obligations. Accepted at schema v4; the current source is schema v8. |
+| [Settings storage](settings-storage.md) | draft, provisional engine foundation | Schema v5 settings table and key-agnostic read/write seam. The `appearance` key is connected end to end; General settings keys are not defined yet. |
 | [Provider registry](provider-registry.md) | draft, provisional engine foundation | Instance-keyed routing, capability data and schema v6 runtime ownership; no instance management UI. |
-| [Passive provider checks](provider-checks.md) | draft, provisional engine foundation | Startup, workspace, retry, instance fencing and check failures; provider-settings integration remains open. |
+| [Passive provider checks](provider-checks.md) | draft, provisional engine foundation | Startup, workspace, retry, instance fencing and check failures, connected for Codex and Claude; rechecking when provider settings change remains open. |
 | [Session continuation](session-continuation.md) | implemented | Fresh-runtime resume, ownership recovery and T/LT obligations. |
-| [Queued messages](queued-messages-draft.md) | draft | FIFO queue, pause, restart and dispatch failure behavior. |
-| [Question Requests](question-requests-draft.md) | draft | Question shapes, answer correlation, cancellation and uncertainty. |
+| [Queued messages](queued-messages-draft.md) | draft; add, remove, resume and dispatch are built and connected | FIFO queue, pause, restart and dispatch failure behavior. No Pause control in the app; editing and reordering are outside M1 (D-39). |
+| [Question Requests](question-requests-draft.md) | draft; answering is built for Codex and Claude | Question shapes, answer correlation, cancellation and uncertainty. Cancelling one question is not built. |
 | [Git capture](git-capture.md) | draft, provisional standalone foundation | Repository detection, capture and diff; not connected to Turn settlement or Revert. |
-| [Current workspace Changes](workspace-changes.md) | draft; connected source and selected native flow verified | Read-only staged/unstaged/untracked Git query, Pierre panel and refresh/retry/copy. Pending fixture/owner acceptance; no Turn/checkpoint scope or Git write. |
-| [Projects and Sessions](projects-and-sessions.md) | implemented | Project and Session organization and PJ obligations. |
-| [Paged history](paged-history.md) | draft; built and verified in the real app, owner acceptance pending ([GEN-11](https://linear.app/gencberke/issue/GEN-11)) | [Completion evidence](../journeys.md#a4-foundation-completion) records all 15 native PH1–PH9 cases, bounded real-store reads and measured cache/RSS/CPU limits. Fixture identity, physical-input/motion timing and owner acceptance remain open under the [recovery plan](../archive/architecture-recovery-2026-11-15.md). |
+| [Current workspace Changes](workspace-changes.md) | draft; connected source and selected native flow verified | Read-only staged/unstaged/untracked Git query, Pierre panel and refresh/retry/copy. The owner accepted the panel in scope on 2026-11-15; no Turn/checkpoint scope or Git write. |
+| [Projects and Sessions](projects-and-sessions.md) | implemented, except starting a Session without a folder ([GEN-18](https://linear.app/gencberke/issue/GEN-18)) | Project and Session organization and PJ obligations. |
+| [Paged history](paged-history.md) | draft; built and verified in the real app, accepted by the owner in scope on 2026-11-15 ([GEN-11](https://linear.app/gencberke/issue/GEN-11)) | [Completion evidence](../journeys.md#a4-foundation-completion) records all 15 native PH1–PH9 cases, bounded real-store reads and measured cache/RSS/CPU limits. Fixture identity, physical-input/motion timing and owner acceptance remain open under the [recovery plan](../archive/architecture-recovery-2026-11-15.md). |
 
 Original package-era [walking skeleton](../archive/specs/walking-skeleton.md), [first Codex Turn](../archive/specs/first-codex-turn.md), [durable history](../archive/specs/durable-history.md) and [Session foundation](../archive/specs/session-foundation.md) are historical records, not current specifications.
 

@@ -3,7 +3,8 @@
 Status: draft, implemented provisionally in the engine and shared UI. A bounded
 Codex blocking subset is connected and scripted-native verified; the full
 question contract, installed-provider app fidelity and owner acceptance remain
-open. Claude support is not established.
+open. The [Claude Code](claude-code.md) adapter maps `AskUserQuestion` to a
+Question; its native case (CL3) runs only in the live Claude acceptance.
 
 Sources: J05 Request research and the existing [Codex spec](codex.md). The
 research read T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`; it did
@@ -44,9 +45,9 @@ The R5 adapter targets the observed Codex 0.167.0 experimental blocking RPC.
 The shared real source/UI is connected and the assembled scripted-native subset
 is verified on the [journey record](../journeys.md#r5-j05-blocking-question-subset). Working
 runtime initialization opts into the experimental API; passive inspection stays
-nonexperimental. General `questions` advertisement remains false pending the
-installed-provider/mode gate. That value is conservative availability for the
-ordinary configured app, not a dispatch fence: actual correlated supported
+nonexperimental. The Codex descriptor now advertises `questions` as true.
+Advertisement is availability for the ordinary configured app, not a dispatch
+fence: actual correlated supported
 Requests can be answered by the conditional handler. The one live protocol
 probe covered two required non-secret single-choice questions in a Plan-mode
 Turn, including one exact offered label and one explicit Other string. It did

@@ -2,7 +2,7 @@
 
 Status: implemented. This describes current agreed behavior; past acceptance evidence is in [testing](../testing.md), and this documentation change does not constitute a fresh run.
 
-A Session is an app-owned durable conversation in a workspace, with ordered Turns, Items and Requests. Provider ids are references. A Turn has a user message, selection and terminal outcome; only one Turn per Session and per canonical workspace may be active. Different workspaces can work concurrently. Queueing and steering are not implemented. [Continuation](session-continuation.md) governs subsequent sends and [Projects and Sessions](projects-and-sessions.md) governs organization.
+A Session is an app-owned durable conversation in a workspace, with ordered Turns, Items and Requests. Provider ids are references. A Turn has a user message, selection and terminal outcome; only one Turn per Session and per canonical workspace may be active. Different workspaces can work concurrently. Queueing is implemented ([queued messages](queued-messages-draft.md)); steering is not. [Continuation](session-continuation.md) governs subsequent sends and [Projects and Sessions](projects-and-sessions.md) governs organization.
 
 ## Commands and live state
 

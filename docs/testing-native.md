@@ -170,17 +170,23 @@ Run from the repository root:
 | `pnpm dev:mock` | Browser mock at `/mock.html`, using in-memory state and simulated platform actions. Never a real provider/store. |
 | `pnpm test:app` | Shared controller/world checks for ordering, background consistency, reset and cancellation. |
 | `pnpm test:native --mock` | All ten mock journeys through the shared UI in the isolated native webview; captures, unchanged host store and zero provider traffic. The acceptance-only mock host mode suppresses automatic provider checks; ordinary builds and real native cases always check. Separate from real acceptance. |
-| `pnpm check` | Documentation structure, Rust format/clippy, UI format/lint, normal host compile without acceptance, UI typecheck, generated-type freshness, app and rendered-component tests, engine and checkpoint integration and wire serialization, then the native build and the default `pnpm test:native` run. Every step runs even after a failure. `--quick` omits the native build and run and opens no windows; the full command opens test windows and needs the owner's word ([testing](testing.md#command-routes)). The native build runs the UI typecheck and Vite production build, including the fixture gallery. |
+| `pnpm check` | Sixteen steps: documentation structure, Rust boundaries, tooling tests, `cargo fmt --check`, Prettier format, clippy, normal host compile without acceptance, UI typecheck, lint, `check:ui`, generated-type freshness, app tests, rendered-component tests, engine and checkpoint integration and wire serialization, the detail-stream cost check, then the default `pnpm test:native` run (it builds the native app first). Every step runs even after a failure. `--quick` omits only that last step and opens no windows; the full command opens test windows and needs the owner's word ([testing](testing.md#command-routes)). The native build runs the UI typecheck and Vite production build, including the fixture gallery. |
 | `pnpm test:native` | Builds the external peers and the real Tauri binary, then drives the A, C, deterministic H, N, PH, T and PJ suites, the controls cases (provider state, workspace Changes, queue and questions), scripted Claude `CS1` and the scripted work modes through the bundled frontend with embedded WebDriver. Every suite runs all of its cases even after a failure. Exit 0 passed, 1 failed, 3 when nothing failed but physical input was not exercised; `results.json` starts as `running` and a run that ends without an outcome is recorded as failed. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
 | `pnpm test:engine` | Real-process lifecycle/approval/discovery/ownership regressions, real SQLite rollback/restart invariants and contract wire serialization. |
-| `pnpm test:codex:native` | Build and run only C1–C6 with the production Codex adapter and external native-protocol peer. |
+| `pnpm test:codex:native` | Build and run only C1, C2-command, C2-file, C2-permission, C3, C4, C5-exit, C5-capability and C6 with the production Codex adapter and external native-protocol peer. |
 | `pnpm test:codex:live` | Explicit L1–L4 against installed Codex and existing sign-in; bounded model calls in disposable folders. `--built` reuses the acceptance binary for a matched deterministic/live delivery. |
-| `pnpm test:native --history` | Only deterministic H1–H5; `--case H2` (or another exact H case id) focuses one case. |
+| `pnpm test:native --history` | Only deterministic H cases: H1, H2, H3-pending, H3-submitted, H4, H5-corrupt, H5-newer, H5-unusable, H5-transaction. `--case <exact id>` focuses one; bare `H3` and `H5` select nothing and fail with "No history case selected". |
 | `pnpm test:native --history --live --case H6` | One actual gpt-6-luna / medium file-writing Turn, Quit/relaunch and zero-replay trace. Explicit only; never part of `pnpm check`. |
+| `pnpm test:native --foundation` | Session foundation cases N1-completed, N1-pending, N1-failure, N2–N5 (`--case N1` selects the three N1 cases). No live cases. |
+| `pnpm test:native --continuation` | Continuation cases T1–T8; `--live` adds LT1–LT2 (`--case LT1` or `LT2` implies live). |
+| `pnpm test:native --projects` | Project and session cases PJ1–PJ6, PJMigration-success, PJMigration-rollback (`--case PJMigration` selects both). No live cases. |
+| `pnpm test:native --claude` | Scripted Claude case CS1; `--claude --live` runs CL1–CL6 against installed Claude. |
+| `pnpm test:native --work-modes` | Scripted WM-Codex and WM-Claude; `--live` runs WML-Codex, WML-Claude and, by `--case`, WML-Claude-restrictions. |
+| `pnpm test:native --paged-history` | Paged-history cases PH1–PH9. No live cases. |
 | `pnpm test:native --ui-focus` | Explicit F1–F6 native fixture inspection, isolated from provider work. `--built --case F5` reuses the acceptance binary and focuses the palette regression. Full physical-input prerequisites must pass; otherwise exits nonzero as `unverified`. |
 | `pnpm test:native --ui-parity` | Explicit design-parity captures ([UI parity](workflows/ui-parity.md)): scripted-peer cases `main`, `approval`, `interrupt`, `failure`, `version`, then `fixtures` renders each approved state alone (`fixtures.html?bare=1`) in the same webview and joins fixture/app side-by-side pairs, light and dark, under `ui-parity/pairs/`. `main` and `approval` also assert UI-2 to UI-5. `--built` reuses the binary; `--case` runs one case (the pairs need all). Never part of `pnpm check`. |
 | `pnpm contracts` / `pnpm contracts:check` | Regenerate types / fail on stale committed output before checking frontend consumers. |
-| `pnpm lint` / `pnpm format:check` | Focused static checks. Formatting covers Rust and the new/touched UI package paths, not an unrelated bulk reformat of U1. |
+| `pnpm lint` / `pnpm format:check` | Focused static checks. `format:check` runs Prettier only, on the paths in `scripts/format-paths.mjs` (no Rust, no unrelated bulk reformat of U1); Rust format is `cargo fmt --all --check`, a separate `pnpm check` step. |
 
 Install with `pnpm install`. Verified locally on 2026-11-11: macOS arm64,
 Rust/Cargo 1.99.1 with rustfmt/clippy (pinned by `rust-toolchain.toml`, so a newer
@@ -203,8 +209,7 @@ artifact hook are also compiled only with `acceptance`.
 
 `artifacts/native/<UTC-run-id>/` contains the tested binary SHA-256 and config,
 build/WebDriver logs, per-scenario results/screenshots, and child PID/stage logs.
-`artifacts/native/latest-run.txt` points to the latest attempt. Unrun scenarios
-remain `unverified` on a build/runner failure; failed setup is a nonzero command.
+`artifacts/native/latest-run.txt` points to the latest attempt. A build failure is recorded as `failed`; a runner error is `unverified` only when physical input could not be exercised (`NATIVE_INPUT_UNVERIFIED`, exit 3), otherwise `failed`. The Codex suites list their scenarios as `unverified` up front, so scenarios not reached after a crash stay `unverified`; failed setup is a nonzero command.
 `artifacts/check/<UTC-run-id>/` contains each aggregate step's log and result.
 Deterministic runs have separate `skeleton/`, `codex/` and `history/` results; explicit live runs use `live/`. Codex condition bounds are 15s (45s passive setup, 180s live work), and owned-process checks are 10s. Each Codex result includes actual disk effects, visible state, native response correlation and owned PIDs. Model prose is never the file/permission oracle. All artifacts are ignored by Git. The initial native-tooling smoke is separately
 saved under `artifacts/native-smoke/` and is not counted as A1.
@@ -217,9 +222,9 @@ accepted user message retained and unfinished assistant text omitted (D-24). Per
 to engine-state diagnostics.
 
 The scenarios create temporary workspaces and gate only the external peer.
-They wait for visible state/text or a peer stage, with 12s condition bounds,
+They wait for visible state/text or a peer stage, with 12s (walking skeleton) or 15s (Codex suites) condition bounds,
 30s native startup and 5s WebDriver requests without retries. Peer cleanup is
-bounded at 7s. Explicit Quit is the normal teardown; a failure also attempts Quit
+bounded at 7s in the walking skeleton and 10s for the Codex suites' owned-process checks. Explicit Quit is the normal teardown; a failure also attempts Quit
 before emergency service teardown/PID cleanup, and leaked children fail the run.
 Presentation inspection waits for finite animations and paint frames, not sleeps.
 The fake protocol, frame bounds and watchdog defaults are documented in
@@ -264,7 +269,7 @@ fragments, recovery must preserve the completed Item, and a second relaunch must
 be identical. H3 crashes pending and submitted/unresolved Requests separately;
 expired receipts retain uncertainty and never offer or resend answers. H4 drives
 three real second hosts against direct, symlink and hardlink aliases and checks
-release after Quit and SIGKILL. H5 preserves corrupt/newer/unusable store bytes
+release after Quit and SIGKILL. H5 (cases H5-corrupt, H5-newer, H5-unusable, H5-transaction) preserves corrupt/newer/unusable store bytes
 and uses a real SQLite trigger failure to roll back entity/receipt writes before any thread/Turn can start. H6 explicitly selects the live
 catalog model/effort, verifies exact file output and reopens the saved Turn with
 zero additional provider traffic.
@@ -751,7 +756,7 @@ accepted modes. Screenshots pair provisional fixtures and native controls in
 light/dark, full/reduced still states, at ordinary and narrow widths.
 
 Explicitly authorized installed checks use `--live --case WML-Codex` or
-`--live --case WML-Claude`. Required models are gpt-6-luna / medium and
+`--live --case WML-Claude` (`--live` is implied by a `WML-` case). Required models are gpt-6-luna / medium and
 Haiku 5.5 / medium respectively; no substitution. They add a genuine native
 question, exact Accept edits file bytes and a protected/outside-workspace Full
 access write. `--live --case WML-Claude-restrictions` checks bypass refusal,

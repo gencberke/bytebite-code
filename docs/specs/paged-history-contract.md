@@ -64,7 +64,7 @@ write no command receipt or selection/read marker.
 | --- | --- | --- |
 | `read_session_control` | `sessionId` | `SessionControl` |
 | `read_session_history` | `sessionId`, `window` | `HistoryPage<TurnOverview>` |
-| `read_turn_items` | `sessionId`, `turnId`, `collection` (`all` or `notices`), `window` | `HistoryPage<HistoryItem>` |
+| `read_turn_items` | `sessionId`, `turnId`, `collection` (`all`, `notices` or `plans`), `window` | `HistoryPage<HistoryItem>` |
 | `read_turn_requests` | `sessionId`, `turnId`, `window` | `HistoryPage<HistoryRequest>` |
 | `read_request_questions` | `sessionId`, `requestId`, `window` | `HistoryPage<HistoryQuestionAnswer>` |
 | `read_question_selections` | `sessionId`, `requestId`, `questionId`, `window` | `HistoryPage<HistoryQuestionSelection>` |
@@ -115,10 +115,11 @@ memory claim for arbitrary active-work/control payloads.
 - Model provider/id/effort and runtime-mode values, plus error when present, as
   `HistoryTextValue` fields. They are raw stored values; UI label formatting stays
   in the mapping. The actual continuation uses engine metadata, never previews.
+- `resolvedModel`: the provider-reported resolved model id, or null.
 - `userMessage`: its `HistoryItem` header; `finalAssistantMessage`: its header or
   null. The final reply is the last completed assistant Item of a terminal Turn under the
   current rule; while working it is null. These are bounded headers, not bodies.
-- `itemCount`, `requestCount`, `noticeCount`, `hasUnfinishedContent`, and
+- `itemCount`, `requestCount`, `noticeCount`, `planCount`, `hasUnfinishedContent`, and
   `hasUnfinishedMessageContent` (unfinished assistant/reasoning Items only). These are
   authoritative across the entire Turn and updated transactionally when needed.
 

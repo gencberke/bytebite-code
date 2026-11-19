@@ -19,7 +19,7 @@ Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
 | Session list | Per session: id, title, project, branch or worktree name, model, provider instance, last activity time, unread, child count, state. | Real sidebar summary/selection is wired; Project membership, pins and unread are wired by Group 2; branch/child management and activity cards remain later. |
-| Session state | One of working, needs approval, needs answer, done, failed, error, delivery unconfirmed, idle. | Working, needs approval, done, failed and idle are wired from the agreed lifecycle. Question/delivery states and activity sorting remain later. |
+| Session state | One of working, needs approval, needs answer, done, failed, error, delivery unconfirmed, idle. | Working, needs approval, needs answer, done, failed and idle are wired from the agreed lifecycle. Error and delivery-unconfirmed states and activity sorting remain later. |
 | Card preview | One line: why the session needs the user, or the latest reply. | The engine or the mapping may cut it. |
 | Pinning, unread, rename, archive, delete | Rename/pin/read/delete commands are wired. Archive and optional worktree removal remain later. | Group 2 deletes Sphyrna history only, preserving workspace files and provider history. Generated titles remain X13. |
 | Projects | Id, name, color from the fixed project palette, initials. | Color and initials can be UI-derived if the engine has no field for them. |
@@ -129,4 +129,4 @@ for the first real view. C3 exact Revert remains deferred beyond M1 (D-41).
 
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
-| Overlay titlebar | The window draws no title bar of its own; the macOS traffic lights sit over the shell's 36 px header, which reserves their inset and is the drag region. | PAR-1. The host configuration has no overlay/hidden title (`src-tauri/tauri.conf.json`), so the reserved inset may sit under a native title bar. Host-owned. |
+| Overlay titlebar | The window draws no title bar of its own; the macOS traffic lights sit over the shell's 36 px header, which reserves their inset and is the drag region. | PAR-1. The host configuration sets the overlay title bar, hidden title and traffic-light position (`src-tauri/tauri.conf.json`); how it looks in the running app has not been compared. Host-owned. |

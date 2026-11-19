@@ -1,7 +1,7 @@
 # Settings storage
 
-Status: draft; the E1 mechanism is implemented provisionally and is not yet
-connected to a user journey. The [mock-first plan](../archive/mock-first-m1-run.md)
+Status: draft; the E1 mechanism is implemented provisionally; only the
+`appearance` key below is connected end to end. The [mock-first plan](../archive/mock-first-m1-run.md)
 authorizes the storage foundation; individual settings and their meaning remain
 to be specified by the relevant journeys. This is not owner acceptance of the
 UI-facing contract.

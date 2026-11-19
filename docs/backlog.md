@@ -98,7 +98,7 @@ The original alternatives are in the
 | PC-03, PC-04 | [GEN-43](https://linear.app/gencberke/issue/GEN-43) |
 | PC-05 | [GEN-19](https://linear.app/gencberke/issue/GEN-19) |
 | PC-06 to PC-08 | [GEN-16](https://linear.app/gencberke/issue/GEN-16) |
-| PC-09 | Window-close policy; M2 scope, no issue yet |
+| PC-09 | [GEN-76](https://linear.app/gencberke/issue/GEN-76) |
 | PC-10 | [GEN-25](https://linear.app/gencberke/issue/GEN-25) |
 | PC-11 | [GEN-24](https://linear.app/gencberke/issue/GEN-24) |
 | PC-12 | [GEN-25](https://linear.app/gencberke/issue/GEN-25), [GEN-27](https://linear.app/gencberke/issue/GEN-27) |

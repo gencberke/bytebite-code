@@ -14,7 +14,10 @@ if (!/utf-?8/i.test(process.env.LC_ALL || process.env.LC_CTYPE || process.env.LA
 // Exit codes: 0 passed, 1 failed, 3 nothing failed but physical input was not exercised.
 const UNVERIFIED_EXIT = 3
 const selectedCase = process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : undefined
-if (/^WML?-(Codex|Claude)$/.test(selectedCase ?? '') && !process.argv.includes('--work-modes'))
+if (
+  /^(WML?-(Codex|Claude)|WML-Claude-restrictions)$/.test(selectedCase ?? '') &&
+  !process.argv.includes('--work-modes')
+)
   process.argv.push('--work-modes')
 if (selectedCase?.startsWith('WML-') && !process.argv.includes('--live')) process.argv.push('--live')
 if (/^PH[1-9]$/.test(selectedCase ?? '') && !process.argv.includes('--paged-history'))

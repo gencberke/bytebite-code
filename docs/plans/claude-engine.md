@@ -88,8 +88,8 @@ The production host registers immutable `default` (Codex) and `claude` (Claude
 Code). Existing continuation and runtime recovery resolve the saved instance.
 New-session setup and the existing picker select either installed instance
 through `SelectProvider`; checks, model selection and acknowledgements remain
-instance-specific. Saved Sessions keep their original instance. A mode is fixed by `ClaudeProvider::with_mode`; this
-slice adds no mid-session mode command. The acceptance host can select an isolated
+instance-specific. Saved Sessions keep their original instance. `ClaudeProvider::with_mode` sets only the
+default; the mode extension below adds per-Turn WorkModes and `ConfigureWorkModes`. The acceptance host can select an isolated
 Claude primary with `SPHYRNA_TEST_DRIVER=claude` and an explicit scripted
 `SPHYRNA_CLAUDE_EXECUTABLE`; an explicit Claude executable alongside the default Codex enables dual-provider
 native acceptance through the ordinary picker.
@@ -100,7 +100,7 @@ No history migration is needed for the optional normalized JSON header field.
 No live calls were made in the engine child. Installed-Claude acceptance now
 has explicit owner authorization for Haiku 5.5 / medium, including live Stop
 and descendant-cleanup cases. The feature retains visual baseline and owner acceptance obligations. Accept edits/Plan UI
-connection is still required for the complete first slice; this run verifies
+connection came later with the mode extension below; this run verified
 the installed Manual-mode flow.
 
 ## Observed checks

@@ -33,7 +33,7 @@ M1 is not done. Work-mode controls have installed-provider evidence
 ([mode journey](journeys.md#gen-15-and-gen-19-provider-work-modes)); their provisional
 visual baseline and owner acceptance remain. Provider-instance
 management, the remaining controls,
-attachments, editor links, settings, titles, logs, packaging and the combined
+attachments, editor links, General settings, titles, logs, packaging and the combined
 acceptance remain; the [roadmap](roadmap.md#remaining-m1-work) lists them with
 their issues.
 
@@ -41,10 +41,9 @@ their issues.
 
 See the [board](https://linear.app/gencberke/project/sphyrna-e25be85fa014).
 The independent [GEN-13 review](journeys.md#gen-13-independent-foundation-review--2026-11-18)
-establishes the follow-up work on the history and Changes foundation. The
-Claude Code path is
-[GEN-15](https://linear.app/gencberke/issue/GEN-15), preceded by the provider
-interface boundary in [GEN-59](https://linear.app/gencberke/issue/GEN-59).
+establishes the follow-up work on the history and Changes foundation. Claude
+Code runs in `main` behind the provider boundary; what is left is the owner's
+acceptance in [GEN-15](https://linear.app/gencberke/issue/GEN-15).
 
 Two things shape every remaining feature:
 
@@ -66,15 +65,17 @@ Two things shape every remaining feature:
 ## Before you work
 
 - **One checkout, one branch:** `/Users/gencberke/Documents/github/sphyrna-v2`
-  on `main`, which is the shared daily checkout and includes uncommitted work.
+  on `main`, which is the shared daily checkout and may include uncommitted work.
   Branch and commit rules are in the [working agreement](working-agreement.md#git). Do not
   stash, reset or switch another session's work.
-- **Worktrees:** the Claude Code engine work
-  ([GEN-15](https://linear.app/gencberke/issue/GEN-15)) was integrated into main through `ffc4ea5`; its retained
-  `../sphyrna-v2-gen-*` worktrees are preservation inputs, not the delivery
-  checkout. Do not remove their uncommitted evidence without checking it. The
-  GEN-63 UI system and GEN-47 appearance work are merged into `main` and their
-  worktrees are gone. The 27 older worktrees were retired on 2026-11-15. On
+- **Worktrees:** `git worktree list` on 2026-11-20 shows four besides this
+  checkout, all on branches already merged into `main`. Three work-mode
+  worktrees under `/private/tmp` (`sphyrna-gen-19-claude`, `-codex`, `-engine`)
+  hold uncommitted changes; do not remove them without checking that work, and
+  note that a temporary folder may not survive a restart.
+  `../sphyrna-v2-gen-47-motion` is clean. The Claude Code engine work
+  ([GEN-15](https://linear.app/gencberke/issue/GEN-15)) is in `main` through `ffc4ea5` and has no worktree left.
+  The 27 older worktrees were retired on 2026-11-15. On
   2026-11-16 the branches already contained in `main` were deleted, and so were
   the five `codex/r5-paging-*` checkpoint branches: 97–99% of their added lines
   are in `main` and the rest was superseded there. Their exact commits stay in

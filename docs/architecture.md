@@ -103,7 +103,7 @@ Any change to engine or host structure keeps these:
   command is not completed work.
 - Runtime, response permits, shutdown/recovery and workspace ownership stay
   truthful. A missing cache entry proves neither deletion nor a terminal outcome.
-- Unfinished content stays readable until relaunch (D-37): no silent eviction,
+- Unfinished content stays readable until relaunch (D-24): no silent eviction,
   persistence or truncation. Saved history and receipts are never pruned
   automatically. Normal Markdown, whole-reply copy and supported large-output
   and diff behavior are preserved.
@@ -145,20 +145,22 @@ records the checked source and limits.
 The architecture plan of 2026-11-14 found the structure problems below. It was
 first scheduled after M1, then replaced by decision D-42: rebuild the
 foundation, then narrow each boundary as the first step of the feature that
-needs it. The foundation is done; these changes are open and tracked under
+needs it. The foundation is done. Four of the changes below are in the code
+(lint boundaries, the provider interface, the queue pilot and the engine test
+runner); the other three are open and tracked under
 [GEN-55](https://linear.app/gencberke/issue/GEN-55). State and order are in Linear. The "today" column was
-checked in source on 2026-11-15 and is an observation of that source, not a
+checked in source on 2026-11-20 and is an observation of that source, not a
 standing fact.
 
 | Change | Today | Issue | Do it before |
 | --- | --- | --- | --- |
-| Check import boundaries in lint | `eslint.config.mjs` rejects the UI import boundaries (components, mock and real source); Rust dependency boundaries are checked separately by `pnpm check:rust-boundaries` | [GEN-56](https://linear.app/gencberke/issue/GEN-56) | Any time; cheapest first |
-| Settings and providers own their state | One 851-line controller copies every domain into one state with one listener list; the session screen re-renders on any change. History already has its own stores. | [GEN-57](https://linear.app/gencberke/issue/GEN-57) | Provider management, General settings |
-| Composer owns draft, send and attachments | Drafts, sending and attachments sit in the shared controller | [GEN-58](https://linear.app/gencberke/issue/GEN-58) | Attachments |
-| Provider interface without test providers | `sphyrna-provider` holds only the interface; test peers live in `sphyrna-provider-test-support`; Codex and Claude use `sphyrna-runtime` for owned processes | [GEN-59](https://linear.app/gencberke/issue/GEN-59) | Claude Code |
-| Queue rules decide from explicit inputs (pilot) | Queue commands and queued-head preparation produce owned proposals in `sphyrna-queue`; the engine retains admission, commit and execution | [GEN-60](https://linear.app/gencberke/issue/GEN-60) | Steer and queue editing |
-| Run one engine test; map changes to checks | Engine runner selects a Cargo suite or one exact test, rejects ambiguous/empty selections and preserves staging/cleanup | [GEN-61](https://linear.app/gencberke/issue/GEN-61) | Any time |
-| Measure before optimizing | No baseline for startup, streaming or control delay | [GEN-62](https://linear.app/gencberke/issue/GEN-62) | After M1 unless a problem is named |
+| Check import boundaries in lint | Done. `eslint.config.mjs` rejects the UI import boundaries (components, mock and real source); Rust dependency boundaries are checked separately by `pnpm check:rust-boundaries` | [GEN-56](https://linear.app/gencberke/issue/GEN-56) | Any time; cheapest first |
+| Settings and providers own their state | Open. One shared controller copies every domain into one state with one listener list; the session screen re-renders on any change. History already has its own stores. | [GEN-57](https://linear.app/gencberke/issue/GEN-57) | Provider management, General settings |
+| Composer owns draft, send and attachments | Open. Drafts, sending and attachments sit in the shared controller | [GEN-58](https://linear.app/gencberke/issue/GEN-58) | Attachments |
+| Provider interface without test providers | Done. `sphyrna-provider` holds only the interface; the fake provider and the scripted Claude peer live in `sphyrna-provider-test-support`, the scripted Codex peer is a binary of `sphyrna-codex`; Codex and Claude use `sphyrna-runtime` for owned processes | [GEN-59](https://linear.app/gencberke/issue/GEN-59) | Claude Code |
+| Queue rules decide from explicit inputs (pilot) | Done. Queue commands and queued-head preparation produce owned proposals in `sphyrna-queue`; the engine retains admission, commit and execution | [GEN-60](https://linear.app/gencberke/issue/GEN-60) | Steer and queue editing |
+| Run one engine test; map changes to checks | Done for the runner: it selects a Cargo suite or one exact test, rejects ambiguous/empty selections and preserves staging/cleanup. Nothing maps a change to its checks automatically; the [testing policy](testing.md#select-checks-by-change-impact) selects them | [GEN-61](https://linear.app/gencberke/issue/GEN-61) | Any time |
+| Measure before optimizing | Open. No baseline for startup, streaming or control delay | [GEN-62](https://linear.app/gencberke/issue/GEN-62) | After M1 unless a problem is named |
 
 The original proposal keeps the full reasoning, risks and measurement workloads
 as a [historical record](archive/architecture-transition-proposal-2026-11-14.md);
@@ -319,7 +321,7 @@ Start with the fewest that keep the boundaries enforceable. Split further only w
 | adapter crates | `sphyrna-codex` and `sphyrna-claude`: provider protocol and policy translation. | contracts, provider, runtime |
 | `apps/desktop/src-tauri` | The binary: wires adapters into the engine and exposes it to the web view.                | everything above         |
 
-Production dependencies preserve these boundaries: the engine never depends on an adapter crate or Tauri, and adapters never depend on the engine. A driver's headless integration tests may link the engine as a dev dependency; it is absent from the production dependency graph. Adapter protocol details are in each crate's README. The production host preserves
+Production dependencies preserve these boundaries: the engine never depends on an adapter crate or Tauri, and adapters never depend on the engine. A driver's headless integration tests may link the engine as a dev dependency; it is absent from the production dependency graph. Adapter protocol details are in each adapter crate's README. The production host preserves
 `default` as Codex and registers Claude separately as `claude`; new-session UI
 selection is not connected by this engine slice. Existing Sessions and recovery
 records never change owner when the primary provider changes.
@@ -366,19 +368,20 @@ T3 Code has three separate mechanisms. Switching providers inside a session is d
 ## Open questions
 
 Checkpoint detection and initial baselines for folders that become Git repositories
-and worktree management remain open. Claude protocol decisions are agreed (D-44);
-the engine adapter is tracked under [GEN-87](https://linear.app/gencberke/issue/GEN-87),
-while connected UI and installed-provider acceptance remain
+and worktree management remain open. Claude protocol decisions are agreed (D-44)
+and the Claude adapter runs through the provider boundary in the production
+host; the owner's acceptance of connected Claude Sessions is
 [GEN-15](https://linear.app/gencberke/issue/GEN-15).
 
-## Paged history (planned)
+## Paged history
 
 The owner selected paged history over a separate full-detail lazy-loading stage
 on 2026-11-13. D-34 also accepts detecting cold corruption on first access while
 retaining the existing storage-error policy. D-38's correction clarifies simple
 upward conversation loading after the broad visual draft was rejected. The
-technical spec/contract and implementation plan remain draft. This is planned behavior, not the
-current store/read implementation described above.
+technical spec/contract and implementation plan remain draft. The behavior is built:
+the schema v8 store, the indexed read commands and the top-edge loader are in
+the source, and the owner accepted the result in scope on 2026-11-15.
 
 The domain behavior lives in [paged-history.md](specs/paged-history.md), the exact read/event seam
 in [the contract](specs/paged-history-contract.md), and engine/UI/integration responsibilities in
@@ -390,8 +393,8 @@ full history load; authoritative live controls remain independent of the viewpor
 The active visual proposal is only a small top-edge loading indicator followed
 by the preceding Turn, preserving the viewport anchor. The semantic render-index,
 manual body-navigation and clipboard-job expansion is withdrawn. Reconcile the
-remaining internal read/render proposal with ordinary content presentation and
-review the [replacement draft](design/paging-states.md) before application work.
+remaining internal read/render proposal with ordinary content presentation; the
+[replacement draft](design/paging-states.md) describes the built states.
 
 Preserve the single writer, atomic migration/receipts, completed-content-only
 persistence and owned-runtime recovery. Reads need real index bounds and live
@@ -400,7 +403,7 @@ would not satisfy the design. Active provider-work memory and the full list of
 Session summaries are measured separately from cold historical content.
 
 The earlier two-stage brainstorm is superseded by this one integrated paging
-proposal. No retention/deletion policy, provider context compaction, dependency
-replacement or history implementation has been introduced. Acceptance and read/
-memory measurements are specified in the new package; no performance result is
-claimed before implementation.
+proposal. No retention/deletion policy, provider context compaction or dependency
+replacement has been introduced. Acceptance and read/memory measurements are
+specified in the package; the measured results are in the journey record's
+foundation completion entry.

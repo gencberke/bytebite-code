@@ -20,7 +20,7 @@ If that instance is absent, history remains readable and the send is refused.
 
 Descriptors expose capabilities implemented by this application adapter, not
 everything a provider protocol might offer. The current Codex adapter declares
-continuation, interrupt and approvals; steering, questions, rollback, fork and
+continuation, interrupt, approvals and questions; steering, rollback, fork and
 attachments remain unavailable through it. Capability data is provisional and
 does not enable any new commands or change existing admission behavior. An
 adapter that does not declare a capability leaves it unavailable; native protocol

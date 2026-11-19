@@ -5,19 +5,22 @@ Source: D-24, D-26, D-28, D-29; inventory O1, O3, O6, O9, O10 (recovery only),
 O18, P1, P7 and S4; [session lifecycle](session-lifecycle.md), which this builds on. The installed
 `codex-cli 0.167.0` stable schema (generated 2026-11-12) has `thread/resume`,
 `thread/read`, `thread/fork`, `turn/steer` and `thread/revert`. Observed runtime behavior and limits are recorded in
-[codex-continuation-findings.md](../reference/codex-continuation-findings.md). Explicit resume parameters and
-effective-policy verification remain required; resume itself can start MCP servers.
+[codex-continuation-findings.md](../reference/codex-continuation-findings.md). The adapter passes explicit resume parameters and
+verifies the effective policy on resume; resume itself can start MCP servers.
 
 ## Purpose
 
 Let a Session take further messages, and let it continue after Sphyrna restarts,
-by using the provider's own conversation. Codex only. It also covers the two
+by using the provider's own conversation. Written for Codex; the
+[Claude Code](claude-code.md) adapter resumes its stored conversation reference
+with `--resume` under the same rules. It also covers the two
 Codex daily-use decisions that touch the same adapter loop: untested versions
 (D-28) and unsupported activity (D-29).
 
-It does not queue or steer a message while a Turn is active, change the model
-inside a Session, continue automatically after a restart, or rebuild a provider
-conversation from saved Items.
+It does not steer a message while a Turn is active, change the model inside a
+Session, continue automatically after a restart, or rebuild a provider
+conversation from saved Items. Queueing a message is covered by
+[queued messages](queued-messages-draft.md).
 
 ## Entities
 
@@ -35,10 +38,10 @@ conversation from saved Items.
 | State | Trigger | Result |
 | --- | --- | --- |
 | New Session, first message | Provider confirms the conversation | Store the reference with the Session before the Turn can be reported complete. The conversation is created as durable on the provider side, not ephemeral. |
-| Continuable Session, no active Turn | Send a message | Accept once, add a Turn with the user's message, start a runtime, resume the stored conversation with the same workspace, model selection and fixed runtime mode, verify what the provider says it enforces exactly as on a first Turn, then start the provider turn. |
+| Continuable Session, no active Turn | Send a message | Refused while older queued entries remain ([queued messages](queued-messages-draft.md)). Otherwise accept once, add a Turn with the user's message, start a runtime, resume the stored conversation with the same workspace, model selection and fixed runtime mode, verify what the provider says it enforces exactly as on a first Turn, then start the provider turn. |
 | Any Session, Turn active | Send a message | Refused with a visible reason. Stop remains available. |
 | Session without a reference | Send a message | Refused. The composer is read-only and says this Session cannot be continued; "New session" is offered. No provider is contacted. |
-| Follow-up starting | Provider or its sign-in is unavailable, or the workspace no longer exists | The workspace case is refused before a Turn is created. The others fail the new Turn with an actionable message; the user's message stays in history. |
+| Follow-up starting | Provider or its sign-in is unavailable, or the workspace no longer exists | The workspace case, and a Session's provider instance that is no longer registered ([provider registry](provider-registry.md)), are refused before a Turn is created. The others fail the new Turn with an actionable message; the user's message stays in history. |
 | Follow-up starting | The provider no longer has the conversation | The Turn fails and says the provider conversation is no longer available. No replacement conversation is started. The Session keeps its reference; a later attempt behaves the same way. |
 | Follow-up starting | The provider reports a different model, workspace or policy than requested | The Turn fails with the existing enforcement-conflict message. Work does not start in another mode. |
 | Follow-up active | Updates, approvals, Stop, terminal | As in [Codex](codex.md), for this Turn. Requests of earlier Turns stay settled. |

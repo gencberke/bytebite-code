@@ -30,7 +30,8 @@ non-interactive mode with newline-delimited JSON on stdin and stdout:
 - `--session-id <app-chosen id>` for a Session's first Turn and
   `--resume <conversation reference>` for every later Turn;
 - the user's normal Claude Code setup (CLAUDE.md, skills, plugins, hooks, MCP
-  servers) is loaded, as in the terminal; only the permission mode is always
+  servers) is loaded, as in the terminal; only the permission mode and the
+  `--disallowedTools` list for plan transitions (see runtime modes) are always
   overridden.
 
 Each launch first sends an `initialize` control request and verifies the reply
@@ -62,12 +63,13 @@ advertises the matching capability string in `system/init` (for example
 D-7 prefers shared modes; the owner's intent is one shared **Full access** mode
 for every provider. Decided on 2026-11-15 (D-44):
 
-- The first Claude slice (GEN-15) offers Claude Code's own modes: **Manual**
+- The first Claude slice (GEN-15) offered Claude Code's own modes: **Manual**
   (default; every action that needs approval asks), **Accept edits** and
   **Plan**. The CLI flag value `manual` is reported back as `default`.
-- **Full access** arrives with mode changing
+- **Full access** came with mode changing
   ([GEN-19](https://linear.app/gencberke/issue/GEN-19)) for Codex and Claude
-  at once, mapped to Claude `bypassPermissions` and Codex `danger-full-access`.
+  at once, mapped to Claude `bypassPermissions` and Codex `danger-full-access`;
+  it is connected (see below).
   The middle modes stay provider-native, because Codex's sandboxed
   workspace-write has no proven Claude equivalent.
 - Auto and Don't ask are not offered in M1. Persistent always-allow rules stay
@@ -177,10 +179,10 @@ stored headers without this optional field remain readable.
 
 | Native input | Provider event |
 | --- | --- |
-| `initialize` reply | `VersionDetected` (version, tested) |
+| `claude --version`, read before launch | `VersionDetected` (version, tested) |
 | Fully verified `system/init` | `ModelResolved`; first Turn also emits `ConversationConfirmed` |
-| `stream_event` text delta | `Text`; the complete `assistant` text block gives `TextCompleted` without duplicating streamed text |
-| Thinking, tool use, tool result, subagent messages (`parent_tool_use_id`) | `ItemDelta`, `OutputDelta`, `ItemUpdated`. Thinking may arrive with empty text and only a signature (observed); an empty thinking block creates no visible Item. |
+| `stream_event` text delta | `ItemDelta`; the complete `assistant` text block gives a completed `ItemUpdated` without duplicating streamed text |
+| Thinking, tool use, tool result, subagent messages (`parent_tool_use_id`) | `ItemDelta`, `ItemUpdated`. Thinking may arrive with empty text and only a signature (observed); an empty thinking block creates no visible Item. |
 | A tool result that Claude Code itself rejected (for example `Blocked: standalone sleep …`) | The tool Item completes as failed with that text; no Request is created (observed). |
 | `can_use_tool` for any tool except `AskUserQuestion` | `Approval` |
 | `can_use_tool` for `AskUserQuestion` (`requires_user_interaction: true`) | `Question` |
@@ -251,7 +253,7 @@ labels.
 | App quits or crashes mid-Turn | On relaunch, the owned runtime is reaped before any send; the Turn is interrupted; the Session stays continuable. Claude Code leaves that Turn unfinished in its transcript. |
 | Conversation missing on resume | Observed: exit 1, `No conversation found with session ID`, an error `result`. Failed Turn, text kept, no replacement. |
 | Workspace deleted mid-Turn | The provider warns and shell commands fail; the adapter shows the warning; the Turn settles from `result`. |
-| Usage | Shown only when reported; resumed-conversation totals are documented as cumulative and are not summed again; cost is labelled as an estimate. |
+| Usage | Not built yet (token usage is remaining M1 work). Intended: shown only when reported; resumed-conversation totals are documented as cumulative and are not summed again; cost is labelled as an estimate. |
 
 ## Acceptance scenarios
 

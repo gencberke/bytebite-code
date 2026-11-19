@@ -223,7 +223,7 @@ Each composite ships with a fixture (`<name>.fixture.tsx`) that renders it with 
 
 ## Planned sidebar views
 
-- **Project view:** list sessions under their respective projects; projectless sessions follow the project groups without a separate heading.
+- **Project view:** list sessions under their respective projects; projectless sessions follow the project groups in a Recents section (D-37).
 - **Activity view:** offer ordering by last activity or by attention. Last-activity ordering uses date groups such as Today and Yesterday; working sessions appear separately while running, then return to their date group. Attention ordering uses Needs you, Working and Recent sections, with errors ahead of pending approvals within Needs you; other priority details remain open.
 
 The chosen Activity switch and status bar anatomy are in [surfaces](surfaces.md). Resource measurement and keep-awake remain unresolved inventory dependencies; the design alone does not authorize them. Mark Sessions that need attention or have completed work in the sidebar.

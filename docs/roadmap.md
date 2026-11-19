@@ -97,13 +97,13 @@ closes only when the real app matches the approved design
 
 | Result | Issue | Depends on |
 | --- | --- | --- |
-| Claude Code works as a provider: first message, follow-up, approval, Stop, restart and resume | [GEN-14](https://linear.app/gencberke/issue/GEN-14) (investigation), [GEN-15](https://linear.app/gencberke/issue/GEN-15) | Investigation and agreed spec first |
-| The color theme (Neutral, Warm or Cool, in light and dark), window transparency and motion are chosen in Settings and applied by the app (D-46, D-47) | [GEN-47](https://linear.app/gencberke/issue/GEN-47) | The UI system pass ([GEN-63](https://linear.app/gencberke/issue/GEN-63)) and the design walk-through ([GEN-30](https://linear.app/gencberke/issue/GEN-30)); settings storage |
-| Provider instances and accounts are managed in Settings; providers are checked automatically | [GEN-16](https://linear.app/gencberke/issue/GEN-16), [GEN-17](https://linear.app/gencberke/issue/GEN-17) | Settings storage; instance boundary |
+| Claude Code works as a provider: first message, follow-up, approval, Stop, restart and resume | [GEN-15](https://linear.app/gencberke/issue/GEN-15) | Built and connected in the real app; waits for the owner to try and accept it |
+| The color theme (Neutral, Warm or Cool, in light and dark), window transparency and motion are chosen in Settings and applied by the app (D-46, D-47) | [GEN-47](https://linear.app/gencberke/issue/GEN-47) | Built and connected in the real app; waits for the owner to try and accept it. The shared design baseline is separate ([GEN-30](https://linear.app/gencberke/issue/GEN-30)) |
+| Provider instances and accounts are managed in Settings; providers are rechecked when their settings change (checks at startup and for a workspace already run) | [GEN-16](https://linear.app/gencberke/issue/GEN-16), [GEN-17](https://linear.app/gencberke/issue/GEN-17) | Settings storage; instance boundary |
 | A Session can start without choosing a folder | [GEN-18](https://linear.app/gencberke/issue/GEN-18) | Spec |
-| Steer running work; change mode, model and options; edit the queue | [GEN-19](https://linear.app/gencberke/issue/GEN-19) | Both adapters; spec |
+| Steer running work; change model and options (permission and Plan mode changes are already connected; queue editing and reordering are outside M1, D-39) | [GEN-19](https://linear.app/gencberke/issue/GEN-19) | Both adapters; spec |
 | Any provider question can be answered or cancelled | [GEN-20](https://linear.app/gencberke/issue/GEN-20), [GEN-21](https://linear.app/gencberke/issue/GEN-21) (Enter bug) | Spec |
-| Plans, tasks and token usage show in the conversation | [GEN-22](https://linear.app/gencberke/issue/GEN-22) | Spec |
+| Tasks, token usage and the live plan show in the conversation (saved plan cards already show) | [GEN-22](https://linear.app/gencberke/issue/GEN-22) | Spec |
 | Files and images can be attached; file links open the chosen editor | [GEN-23](https://linear.app/gencberke/issue/GEN-23), [GEN-24](https://linear.app/gencberke/issue/GEN-24) | Spec; settings |
 | General settings save; titles are generated; error logs are kept | [GEN-25](https://linear.app/gencberke/issue/GEN-25), [GEN-26](https://linear.app/gencberke/issue/GEN-26), [GEN-27](https://linear.app/gencberke/issue/GEN-27) | Settings storage |
 | The app is installable | [GEN-28](https://linear.app/gencberke/issue/GEN-28) | Owner choice of code identity |
@@ -114,20 +114,21 @@ Before a feature expands, establish its boundary. Each is a structure change
 with its own issue under [GEN-55](https://linear.app/gencberke/issue/GEN-55); [architecture](architecture.md#planned-structure-changes)
 describes them:
 
-- **Providers and Claude Code:** the existing provider trait and registry,
-  instance-owned configuration and host composition; the test and scripted
-  providers leave the production interface ([GEN-59](https://linear.app/gencberke/issue/GEN-59)).
+- **Providers and Claude Code:** done for the interface: the test and scripted
+  providers are out of the production build ([GEN-59](https://linear.app/gencberke/issue/GEN-59)).
+  Instance-owned configuration is still to come with provider management.
 - **Settings, composer and attachments:** feature-owned drafts, actions and
   subscriptions ([GEN-57](https://linear.app/gencberke/issue/GEN-57)); one coordinated path from preparation through
   admission to association ([GEN-58](https://linear.app/gencberke/issue/GEN-58)).
-- **Controls and questions:** current controls independent of history; narrow
-  queue and question decisions with explicit accepted and uncertain outcomes
-  ([GEN-60](https://linear.app/gencberke/issue/GEN-60)).
+- **Controls and questions:** current controls independent of history. The
+  queue rules are narrowed ([GEN-60](https://linear.app/gencberke/issue/GEN-60), done);
+  question decisions are still engine methods.
 - **M1 acceptance:** the deferred scope (D-41), pending designs and choices, and
   the installed-provider gates.
 
-The current Changes panel and the history foundation are built and await the
-owner's acceptance ([GEN-12](https://linear.app/gencberke/issue/GEN-12), [GEN-11](https://linear.app/gencberke/issue/GEN-11)).
+The current Changes panel and the history foundation are built, and the owner
+accepted them in scope on 2026-11-15 ([GEN-12](https://linear.app/gencberke/issue/GEN-12), [GEN-11](https://linear.app/gencberke/issue/GEN-11)).
+The review that followed queued fixes in the Foundation cleanup milestone.
 
 ### Original package scopes
 
@@ -162,14 +163,14 @@ followed them (D-47).
   the draft [spec](specs/paged-history.md)/[contract](specs/paged-history-contract.md)
   stay pending until the owner accepts the result ([GEN-11](https://linear.app/gencberke/issue/GEN-11)). No retention,
   body-navigation or clipboard redesign is implied.
-- **Claude and packaging:** Claude remains required for M1; start its real
-  integration after the foundation cleanup and when the provider boundary is ready. Old
+- **Claude and packaging:** Claude remains required for M1; its real
+  integration is built and waits for the owner's acceptance ([GEN-15](https://linear.app/gencberke/issue/GEN-15)). Old
   mock-first/live allowances do not renew. [Findings](reference/claude-protocol-findings.md) distinguish read, observed and synthetic evidence. Packaging needs an owner choice of code identity;
   its earlier proposed slot after 1b was not executed and is not a current dispatch.
 Groups below use the original package numbers.
 
-- **Group 3:** investigate then agree Claude with continuation from the start;
-  default instance first. Multiple instances require the P2/settings boundary.
+- **Group 3:** Claude is built on the default instance, with continuation.
+  Multiple instances require the P2/settings boundary.
 - **Group 4:** both adapters and shared mode/question/plan/steer evidence first.
   Provider questions precede queue/steer; automatic continuation needs an agreed
   setting. Window-close policy stays M2 with CL7/X20.

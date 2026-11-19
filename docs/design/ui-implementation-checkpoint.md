@@ -9,6 +9,16 @@ The [parity workflow](../workflows/ui-parity.md) defines the comparison;
 [separate tracks](../workflows/journey.md#design-and-engine-on-separate-tracks)
 says when a feature may close. Open work is in Linear.
 
+**What is connected (code scan, 2026-11-20):** entries below that call these
+fixture-only or unconnected are out of date. Connected in the real app: bounded
+paging with the top-edge loader, the queue (add, remove, resume), permission and
+Plan modes, the read-only composer when a Session cannot continue, the storage,
+runtime-recovery and action error notices, and the Motion setting. A host hook
+for forcing a resync exists in acceptance builds. Not connected: steering, model
+and option changes, Fork, attachments, the slash menu, search, the Activity
+view, question Cancel, and the restart Continue/Cancel notice. This is what the
+source contains, not a visual comparison.
+
 **Where the design contract stands (2026-11-15):** no fixture revision is
 approved as the baseline yet, and no parity pass has been accepted. The owner
 rejected the connected sidebar, Session card, composer and conversation flow on

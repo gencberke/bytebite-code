@@ -80,8 +80,8 @@ internally. There is no live provider call, installation, sign-in or global conf
 change in this slice. Claude uses owned `--version` and `auth status --json` probes, then safe-mode
 `initialize` with no tools or session persistence. Deterministic adapter checks
 are distinct from installed-CLI evidence; live service sign-in is not proven by
-a local auth report. The real provider Settings source still maps only Codex,
-so the Claude engine check does not close its UI integration.
+a local auth report. The real provider Settings source maps both Codex and
+Claude checks, and the host registers the `claude` instance beside `default`.
 
 The current provider registry is immutable during an engine run and E1 defines no
 provider-configuration setting. Consequently the host/startup and workspace triggers
@@ -111,7 +111,7 @@ A result not yet checked is labelled Not checked. This is not complete J01 cover
 Current availability determines displayed version and testedness. Only when it is
 absent may the primary setup's admission warning supply an untested version. The
 last-successful catalog is labelled stale and cannot supply a usable selection.
-Capabilities come from the adapter; plan mode remains unavailable in this slice.
+Capabilities come from the adapter; plan support comes from its work-mode catalog.
 Instance creation/edit/removal and other unimplemented settings pages are absent
 in real mode. Mock still exposes their simulated M1 experience. The existing
 launch Check action validates the typed workspace, and saved Session model/options

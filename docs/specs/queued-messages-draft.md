@@ -11,7 +11,8 @@ and the J04 work-control research. The comparison read T3 Code at
 `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`; it did not run the reference app.
 
 A Session owns an ordered durable queue independently of selection. Enqueue
-captures text, provider/model/effort, and the current Turn's runtime mode.
+captures text, provider/model/effort, and the next-message work modes (or the
+provider's default modes), as described under captured work modes below.
 Removing an entry succeeds only before dispatch. Direct sends cannot pass
 older queued entries. Each accepted command is deduplicated by command ID.
 
@@ -53,10 +54,11 @@ keeps its draft. The source closes with the Session connection and cannot issue
 later work or detail reads.
 
 This first real UI slice captures the latest actual Turn's model/effort. It shows
-the exact runtime-mode string stored on each queued message. The summary has no
-next runtime-mode field, so the next-work label does not invent one. Future model,
-permission and Plan changes, steering, queue attachments and an explicit Pause
-control remain outside this connected slice; their M1 obligations stay open.
+the exact runtime-mode string stored on each queued message. The summary carries
+the next-message work modes (`nextWorkModes`); permission and Plan changes are
+connected as described under captured work modes below. Future model changes,
+steering, queue attachments and an explicit Pause control remain outside this
+connected slice; their M1 obligations stay open.
 The existing mode and model controls remain available in the simulated source.
 A current matching provider catalog is required by the queue source to enqueue;
 a cached display catalog cannot supply a current selection. The engine remains
