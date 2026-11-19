@@ -28,7 +28,8 @@ mandatory mock-first development). Follow the
 [journey workflow](workflows/journey.md): proportional research, required fixture
 design states, a small real connected flow, affected native/visual verification
 and owner acceptance. The [journey record](journeys.md) defines the ten journeys
-and keeps their evidence. Historical mock evidence remains separate. Decision
+and keeps their evidence up to 2026-11-20; later evidence is in each issue's
+result (D-49). Historical mock evidence remains separate. Decision
 D-41 defers exact Revert and moving a Session into a Project beyond M1.
 
 The [archived recovery plan](archive/architecture-recovery-2026-11-15.md) records
@@ -57,8 +58,9 @@ are future requirements, not changes already delivered by the packages below.
 
 ### Later milestone work in Linear
 
-These issues record the retained scope, not implementation readiness. Behavior,
-provider support and design are agreed before each feature starts. Exact Revert
+These issues record the retained scope, not permission to start; a feature
+starts when the owner asks for it. Its behavior then follows T3 Code unless a
+spec says otherwise (D-50), and its design follows the approved composites. Exact Revert
 and Session-to-Project move retain D-41's unscheduled status.
 
 | Result | Issues |
@@ -87,8 +89,9 @@ use"). Neither phase adds M2 features.
 ### Remaining M1 work
 
 Each row is one user-visible result and its issue. State, order and blockers are
-in Linear, not repeated here. A feature starts from agreed behavior and the
-owner's request. Design and engine may advance separately, but the feature
+in Linear, not repeated here. A feature starts from the owner's request and an
+agreed spec, which the agent writes from T3 Code's behavior where none exists
+(D-50). Design and engine may advance separately, but the feature
 closes only when the real app matches the approved design
 ([separate tracks](workflows/journey.md#design-and-engine-on-separate-tracks)).
 
@@ -180,5 +183,6 @@ Groups below use the original package numbers.
 - **Group 8:** both providers, installable app and combined native workflow;
   physical-input and owner visual evidence remain separate requirements.
 
-Groups 3–7 have no agreed detailed specs yet. Do not invent them from fixtures,
-reference implementations or old overnight permissions.
+The remaining features of groups 3–7 have no detailed specs yet. The agent that takes a feature writes its
+spec from T3 Code's behavior (D-50, [spec workflow](workflows/spec.md)). Fixtures
+and old overnight permissions are a source of neither behavior nor authority.
