@@ -130,13 +130,11 @@ try {
       status: result.status === 0 ? 'passed' : 'failed',
       exitCode: result.status
     })
-    if (result.status !== 0) {
-      status = result.status ?? 1
-      break
-    }
+    // Keep going: one failing suite must not hide the state of the others.
+    if (result.status !== 0) status = result.status ?? 1
   }
   // A selector runs exactly its requested scope. The unchanged aggregate also checks docs.
-  if (status === 0 && !suite && !selection.test) {
+  if (!suite && !selection.test) {
     const result = spawnSync('cargo', ['test', '--doc', ...packageArgs], {
       env,
       encoding: 'utf8',
@@ -146,7 +144,7 @@ try {
     await writeFile(join(logs, 'doc-tests.log'), log)
     process.stdout.write(log)
     results.push({ suite: 'doc-tests', status: result.status === 0 ? 'passed' : 'failed', exitCode: result.status })
-    status = result.status ?? 1
+    if (result.status !== 0) status = result.status ?? 1
   }
 } catch (error) {
   failure = error
@@ -171,5 +169,7 @@ try {
   }
 }
 if (failure) console.error(failure.message)
+const failedSuites = results.filter((result) => result.status !== 'passed').map((result) => result.suite ?? 'runner')
+if (failedSuites.length) console.error(`Failed: ${failedSuites.join(', ')}`)
 console.log(`Engine integration ${status === 0 ? 'passed' : 'failed'}. Evidence: ${output}`)
 process.exit(status)

@@ -36,11 +36,14 @@ Run from the repository root. Test selection and commands live in testing.
 | Command | Use |
 | --- | --- |
 | `pnpm install` | Install pinned workspace dependencies. |
+| `pnpm check` | Run every static, app, engine and native check and report each result; see [testing](testing.md#command-routes). Opens test windows. |
+| `pnpm check --quick` | The same without the native app run: no windows, a few minutes, safe beside other work. Not a full pass. |
 | `pnpm dev:mock` | Legacy isolated mock reference at `/mock.html`; frozen product simulation, no provider or real store. |
 | `pnpm test:engine --suite <target> [--test <name>]` | Run one staged engine suite/test; unknown or ambiguous selections fail. |
 | `pnpm check:rust-boundaries` | Reject forbidden Rust normal/build dependency paths. |
 | `pnpm test:tooling` | Check boundary and engine-selector behavior. |
 | `pnpm test:app` | Check shared controller/world ordering and reset behavior. |
+| `pnpm --dir apps/desktop test` | Run the rendered-component tests (`apps/desktop/tests/*.test.tsx`). |
 | `pnpm test:native --mock` | Replay retained legacy mock cases in isolated native WebKit; not a new-feature delivery gate. |
 | `pnpm dev` | Run the ordinary native app with installed Codex. |
 | `pnpm --dir apps/desktop fixtures` | Open the design fixture gallery. |

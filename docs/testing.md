@@ -32,7 +32,8 @@ requirement to rerun every historical case after each change.
 ## Focused engine commands
 
 `pnpm test:engine` keeps the full engine/contracts/provider run and doc tests.
-It also covers the input-only queue crate. Select a smaller executed scope with:
+It also covers the input-only queue crate and the checkpoint crate, whose real-Git
+tests guard what a workspace Changes read may execute. Select a smaller executed scope with:
 
 ```sh
 pnpm test:engine --suite sphyrna-engine::queue_questions
@@ -63,6 +64,9 @@ behavior. Both run in `pnpm check`.
 `pnpm check` also runs `pnpm test:app`: controller/history/source ordering has
 independent regression coverage that Rust checks and selected native flows do
 not replace. This adds the existing app tests, without adding a live-model run.
+It runs the UI typecheck as its own step, so a type error is reported without the
+native build, and `pnpm --dir apps/desktop test`, the rendered-component tests
+such as the question card's keyboard handling.
 
 ## Change-to-check selection
 
@@ -150,7 +154,28 @@ and belongs to any change of appearance; it reads text and proves nothing about 
 surface looks or behaves.
 `pnpm test:native` runs deterministic native scenarios; `pnpm test:engine` runs
 real-process and store integration; `pnpm check` aggregates quality, engine and
-native checks without live models. Use `pnpm test:codex:native` for scripted Codex
+native checks without live models.
+
+`pnpm check` never stops at the first failure: every step runs, the summary
+lists each result, and the command exits nonzero if any step failed. The engine
+runner continues past a failing suite, and every native suite runs all of its
+cases, in the same way. A live-provider run is the exception: it stops at its
+first failing case, because every case spends real provider calls. A case
+selection that matches nothing fails. `pnpm check
+--quick` leaves out the native app run, which takes minutes, needs a visible
+desktop and cannot overlap another native run; a quick pass is not a full pass.
+Each run records the commit and the uncommitted-change identity it checked in
+`artifacts/check/<run>/results.json`; the latest finished full run is
+`artifacts/check/latest.json` and the latest quick run `latest-quick.json`. Read
+those files for the current check state instead of trusting a sentence in a
+document. `sourceChangedDuringRun` is true when files changed under the run.
+
+A step has three outcomes: passed, failed, or needs a person. The last means
+nothing failed but a case needs physical input no automatic run can give, today
+the macOS folder chooser in the Projects cases. It is listed by name, never
+counted as passed, and does not fail the command.
+
+Use `pnpm test:codex:native` for scripted Codex
 and `pnpm test:codex:live` only for explicit live evidence. The
 [command catalog and prerequisites](testing-native.md#commands-and-prerequisites)
 lists focused scenarios, physical-input requirements and artifact locations.

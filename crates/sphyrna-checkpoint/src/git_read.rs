@@ -163,15 +163,16 @@ pub(crate) fn run(
         ));
     }
     let status = status?;
-    if !exceeded.load(Ordering::Acquire) && status.success() {
-        if let Some(written) = written {
-            written
-                .map_err(|_| CheckpointError::Incomplete("Git input writer failed".into()))?
-                .map_err(|source| CheckpointError::Io {
-                    operation: "write Git input".into(),
-                    source,
-                })?;
-        }
+    if !exceeded.load(Ordering::Acquire)
+        && status.success()
+        && let Some(written) = written
+    {
+        written
+            .map_err(|_| CheckpointError::Incomplete("Git input writer failed".into()))?
+            .map_err(|source| CheckpointError::Io {
+                operation: "write Git input".into(),
+                source,
+            })?;
     }
     Ok(ReadOutput {
         status,

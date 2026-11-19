@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-11-16. A short starting point. Tasks, their state and what waits
+Updated: 2026-11-18. A short starting point. Tasks, their state and what waits
 for the owner are in Linear ([tracking](workflows/tracking.md)); do not repeat
 issue states here.
 
@@ -12,9 +12,7 @@ provider selection, messages, streaming, tools,
 approvals, Stop, queued messages, saved history, restart and resume, Projects and
 Sessions. Claude Haiku 5.5 / medium passes native allow/deny, questions, Stop and restart/resume
 ([evidence](journeys.md#gen-15-installed-claude-and-provider-selection)); visual
-baseline and owner acceptance remain distinct. The cleanup that precedes the
-remaining M1 features is technically
-finished:
+baseline and owner acceptance remain distinct. The working foundation includes:
 
 - Long history loads page by page without moving the reader. Large messages and
   command output display and copy completely. A failed history read recovers
@@ -42,9 +40,9 @@ their issues.
 ## Now and next
 
 See the [board](https://linear.app/gencberke/project/sphyrna-e25be85fa014).
-The "Foundation cleanup" milestone lists the phase's remaining obligations,
-including the independent code review
-([GEN-13](https://linear.app/gencberke/issue/GEN-13)). The Claude Code path is
+The independent [GEN-13 review](journeys.md#gen-13-independent-foundation-review--2026-11-18)
+establishes the follow-up work on the history and Changes foundation. The
+Claude Code path is
 [GEN-15](https://linear.app/gencberke/issue/GEN-15), preceded by the provider
 interface boundary in [GEN-59](https://linear.app/gencberke/issue/GEN-59).
 
@@ -86,19 +84,13 @@ Two things shape every remaining feature:
   it in another checkout; its absence is never a fresh pass.
 - **Native tests** script only the external provider; UI, Tauri, engine, adapter
   and SQLite stay real. No live-model run is authorized by default.
-- **Known check state (2026-11-16, combined mode/queue/tooling checkpoint):**
-  desktop typecheck/build, lint, UI rules, generated contracts, normal host,
-  dependency boundaries and docs pass. The full engine runner passes 230 tests
-  and doc tests; app tests pass 289 of 289 and tooling tests 6 of 6. Both hidden
-  native provider-mode journeys pass. Source identities, reused queue/recovery
-  evidence and exact limits are in the
-  [combined record](journeys.md#combined-gen-19-gen-60-gen-64-and-gen-61-checkpoint).
-  GEN-90's earlier shutdown ownership failure did not reproduce and remains open.
-  Full aggregate/native coverage was not repeated. Existing workspace lint scope
-  remains GEN-88; the older full-format result still reports
-  `tests/app/history-window.test.mjs`. Cosmos last passed on 2026-11-15 and was
-  not rerun. Earlier GEN-21/52 and GEN-11/12 records retain their source-specific
-  acceptance limits.
+- **Check state** is not written here. Run `pnpm check` (or `pnpm check --quick`
+  without the native app run) and read `artifacts/check/latest.json` or
+  `latest-quick.json`: each records the commit, the uncommitted-change identity
+  and every step's result. A result for another tree is not a result for yours.
+  The Projects cases that open the macOS folder chooser are reported as
+  "needs a person", never as passed. [Testing](testing.md#command-routes)
+  describes the outcomes.
 
 Detailed evidence is in the [journey record](journeys.md). The last long-form
 handoff before this page was shortened is

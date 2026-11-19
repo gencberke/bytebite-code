@@ -119,12 +119,18 @@ export class SessionHistoryState {
         (window) => this.reader.items(this.scope.sessionId, turnId, collection, window),
         (update, lookup) => {
           if (update.kind === 'itemChanged')
-            return update.item.turnId === turnId && (collection === 'all' || update.item.kind === (collection === 'notices' ? 'notice' : 'plan'))
+            return update.item.turnId === turnId &&
+              (collection === 'all' || update.item.kind === (collection === 'notices' ? 'notice' : 'plan'))
               ? update.item
               : undefined
           if (update.kind !== 'contentAppended') return undefined
           const item = lookup(update.itemId)
-          if (!item || item.turnId !== turnId || (collection !== 'all' && item.kind !== (collection === 'notices' ? 'notice' : 'plan'))) return undefined
+          if (
+            !item ||
+            item.turnId !== turnId ||
+            (collection !== 'all' && item.kind !== (collection === 'notices' ? 'notice' : 'plan'))
+          )
+            return undefined
           if (update.field === 'text') return { ...item, text: update.value }
           if (!item.work) return undefined
           return {

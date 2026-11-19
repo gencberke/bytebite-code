@@ -1,0 +1,6 @@
+# One compiler, formatter and linter for every person and agent. Without a pin,
+# a newer stable's lints or formatting turn `pnpm check` red with no source change.
+# Raise the version deliberately, with the lint and format fixes in the same change.
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
