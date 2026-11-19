@@ -93,7 +93,9 @@ coordination chat is optional. Technical and design boundaries still apply.
 Shared files have one writer at a time. Record taking/releasing ownership in
 the issue's current summary or the plan and notify known collaborators. Stale
 assignments are not current ownership; an issue is coordination, not a
-filesystem lock.
+filesystem lock. A plan that names another session as its owner or completion
+owner describes when it was written: whoever the owner asked to do the work now
+owns its completion, and corrects that line.
 
 Substantial parallel code work uses separate issue branches, in worktrees when
 sessions run at the same time. The completion owner arranges transfer and
@@ -119,11 +121,15 @@ only when asked.
 - Stage only your own files by name. Another session's finished work in the
   tree is committed separately, naming that session in the body; its
   unfinished work is left alone.
-- A routine change is committed on `main`.
-- Substantial, risky or parallel work gets a short-lived branch named after its
-  issue, `gen-<number>-<short-name>` (Linear suggests one), cut from `main` and
-  merged back when the issue closes. Delete the branch after the merge. Do not
-  keep long-lived side branches.
+- A change that ends in one commit, or in a few that each leave `main` working,
+  is committed on `main`. That is the normal case, also when other sessions
+  work in the checkout.
+- Work that would leave `main` half-built between commits gets a short-lived
+  branch named after its issue, `gen-<number>-<short-name>` (Linear suggests
+  one), in its own worktree. Never switch the branch of the shared checkout:
+  other sessions are standing on it. Merge back when the issue closes, then
+  delete the branch and remove the worktree. Do not keep long-lived side
+  branches.
 - Commit your own changes, with an imperative subject of at most 72 characters
   prefixed `engine:`, `ui:`, `docs:` or `tooling:` (checks, runners and test
   repairs), and a body explaining why. Name the

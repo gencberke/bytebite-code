@@ -22,6 +22,7 @@ automatically requires a full suite; do not weaken acceptance to reduce a run.
 | Appearance | `pnpm check:ui`; affected fixture/app states in light, dark and the color themes, and parity comparison; native interaction when layout, focus or hit targets affect behavior. |
 | UI and engine user flow | The affected flow on the assembled native app and adjacent behavior sharing its path. |
 | Persistence, protocol, cancellation, concurrency or recovery | Real-store/process integration for affected invariants and failures, plus native flows for user-visible effects. |
+| Workspace Changes and Git reads | The `sphyrna-checkpoint` tests, the app-level Changes source test and the `workspace-changes` native case; commands are under [current Changes](testing-native.md#current-workspace-changes). |
 | Broad shared infrastructure, migration, uncertain impact or release | Broader regression justified by dependencies; use the aggregate when a smaller selection cannot establish confidence. |
 
 Select relevant format, lint, compile, contract and type checks as quality gates;

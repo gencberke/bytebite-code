@@ -20,6 +20,6 @@ and [architecture](../architecture.md) boundaries; ownership follows the
    [parity](ui-parity.md). Record the selected checks, their results and the gaps
    in the issue's result (D-49).
    Mark a new spec implemented only after its agreed acceptance is observed.
-6. Complete [documentation closeout](documentation.md) and commit. An issue with
+6. Finish as [tracking](tracking.md#working-an-issue) step 3 says. An issue with
    nothing visible is then Done; it does not wait for the owner. A slice pass is
    a partial delivery until its shared behavior and applicable parity are verified.

@@ -10,7 +10,7 @@ holds the technical detail an issue links to. Historical package assignments are
 | [Engine checks](../archive/engine-checks-2026-11-16.md) | archived | GEN-64/61 implementation and selected-check record; current commands live in testing. |
 | [Claude engine](claude-engine.md) | active | The engine work (GEN-59, GEN-87) is done and merged; the plan stays open until the owner accepts connected Claude Sessions ([GEN-15](https://linear.app/gencberke/issue/GEN-15)). |
 | [Paged history](paged-history-brief.md) | draft | Retained technical scope and acceptance matrix for the built paging, which the owner accepted in scope ([GEN-11](https://linear.app/gencberke/issue/GEN-11)). No separate old assignment resumes. |
-| [Workspace Changes read boundary](changes-read-boundary.md) | queued | GEN-13 findings; use the compatibility probe to implement the read boundary and per-file patches. |
+| [Workspace Changes read boundary](changes-read-boundary.md) | active | GEN-13 findings. The workspace binding (GEN-95) and the private Git configuration (GEN-93) are done; per-file patches (GEN-96) and partial results (GEN-99) remain. |
 | [History text and recovery](history-recovery.md) | queued | GEN-13 findings; text fidelity is done (GEN-94). Recovery after a lost anchor (GEN-98), file revision fencing (GEN-97) and body release (GEN-100) remain. |
 | [UI system and design acceptance](ui-system-acceptance.md) | queued | GEN-63 and GEN-30; prepare valid evidence for the owner walkthrough. |
 | [Session work controls](session-work-controls.md) | draft | GEN-19; agree next-message selection, Pause, and provider-specific steering behavior. |

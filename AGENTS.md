@@ -14,6 +14,12 @@ linked document. The [map](docs/README.md) is a lookup index. Inspect current
 source and dirty changes before editing: recorded acceptance of an older build
 does not verify today's tree.
 
+**A bounded change in one area** (a fix or small change that adds no screen,
+contract or scope) needs only the issue with its linked plan or spec,
+[working an issue](docs/workflows/tracking.md#working-an-issue) and the
+[checks for its area](docs/testing.md#select-checks-by-change-impact). Use the
+table below when the change grows past that.
+
 ## Core rules
 
 - **Scope and authority:** act within the owner's request and agreed scope.

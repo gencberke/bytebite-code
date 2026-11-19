@@ -1,6 +1,6 @@
 # Workspace Changes read boundary
 
-Status: queued
+Status: active
 
 Keep the Changes panel bound to the selected Session. Each refresh stays
 read-only and each row displays and copies its own patch. The starting point
@@ -33,8 +33,8 @@ is the GEN-13 review of main `7196ca5` and the
    follow-up. Preserve complete status records up to the configured bound and
    distinguish truncation from a failed or changed read.
 
-The Codex integration session owns completion. Linear records the current
-implementer for each step. Keep one writer per path and review the assembled
+Linear records the current implementer for each step, who owns that step's
+completion. Keep one writer per path and review the assembled
 diff before starting the next overlapping step.
 
 ## Git configuration isolation

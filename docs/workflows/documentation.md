@@ -18,8 +18,9 @@ conversations/reviews do not automatically create notes or update status.
 
 ## Close or hand off
 
-A routine change with no plan needs only steps 5 and 6. Steps 1 to 4 are for
-planned, substantial work.
+A routine change with no plan needs only step 5; how the issue and the commit
+end is in [tracking](tracking.md#working-an-issue), not here. Steps 1 to 4 are
+for planned, substantial work.
 
 1. Review the diff for changed rules, accidental scope and lost obligations.
    Keep each finding's issue open until verified: a source fix needs
@@ -41,11 +42,11 @@ planned, substantial work.
    focused lint/format and meaningful positive/negative cases. Product changes
    also need the checks selected by [testing](../testing.md); docs alone need no
    native/provider run.
-6. Commit the finished work ([Git rules](../working-agreement.md#git)). Then
-   update the issue (result with its `Docs:` line and trail; Done, or In Review
-   for the owner), touch status only if where things stand changed, release
-   temporary ownership and report the user outcome, checks and gaps. This
-   authorized upkeep needs no separate permission.
+6. Finish the issue as [tracking](tracking.md#working-an-issue) step 3 says.
+   Touch status only if where things stand changed, and when a plan's state
+   changed, change its `Status:` line and its row in the
+   [plan index](../plans/README.md) together. This upkeep needs no separate
+   permission.
 
 ## Which document to update
 

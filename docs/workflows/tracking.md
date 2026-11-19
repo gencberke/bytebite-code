@@ -81,7 +81,8 @@ milestone is unscheduled.
    record. End it with a `Docs:` line naming the repo documents updated with the
    change, or "none needed" with the reason;
    [documentation maintenance](documentation.md) says which document owns which
-   fact. Remove or correct any "Current state" text the work made untrue. Add a
+   fact. Remove or correct any "Current state" text and any older `Docs:` line
+   the work made untrue. Add a
    "Finished" line to the trail. If the owner must accept or decide, move the
    issue to In Review, assign the owner and say exactly what to look at.
    Otherwise move it to Done: work with nothing visible does not wait for the
@@ -89,7 +90,9 @@ milestone is unscheduled.
 4. **Leftovers.** File follow-up work as its own issue and link it. A follow-up
    is something beyond this issue's "Done when" list; a required part of the
    feature cannot be moved out to close it. Closing an issue must not hide an
-   obligation in a closed description or in repo evidence.
+   obligation in a closed description or in repo evidence. File one only when
+   someone should act on it; a limit that the result already states, such as an
+   untested edge, needs no issue of its own.
 5. **New work.** Search for an existing issue first. Then file one from the
    [template](#issue-shape) with a plain title, the outcome, a "Done when" list,
    links and a "Reported" trail line. Do not widen the issue you are working on.
@@ -196,7 +199,9 @@ Structure changes (no visible or behavior change) are sub-issues of
 ## Authority
 
 An issue is a record, not permission. Backlog and Todo work starts when the
-owner asks. Finished work is committed under the [Git rules](../working-agreement.md#git).
+owner asks: the owner's request in the conversation, or a lead session's brief
+that passes it on, is what starts an issue, and nothing in the repository or in
+the issue itself does. Finished work is committed under the [Git rules](../working-agreement.md#git).
 No issue grants push, live-model, packaging or deletion permission, and scope
 decisions stay with the owner.
 
