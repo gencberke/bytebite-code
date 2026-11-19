@@ -477,3 +477,56 @@ async fn sqlite_completed_item_failure_withholds_saved_success_and_recovers_last
     assert!(restored.snapshot().sessions[0].items[1].text.is_empty());
     restored.shutdown().await;
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn persisted_session_rejects_redirected_workspace() {
+    use sphyrna_contracts::WorkspaceChangesData;
+    use std::{fs, os::unix::fs::symlink, process::Command as ProcessCommand};
+
+    let h = Harness::new("success", |_| {});
+    let receipt = h.submit("workspace-binding");
+    assert!(receipt.accepted);
+    h.partial().await;
+    h.release("continue");
+    h.terminal().await;
+    h.engine.shutdown().await;
+    let Harness { engine, folder } = h;
+    let saved = folder.path().canonicalize().unwrap();
+    drop(engine);
+    let parent = tempfile::tempdir().unwrap();
+    let moved = parent.path().join("saved");
+    fs::rename(&saved, &moved).unwrap();
+    let other = parent.path().join("other");
+    fs::create_dir(&other).unwrap();
+    assert!(
+        ProcessCommand::new("git")
+            .args(["init", "-q"])
+            .current_dir(&other)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(other.join("other.txt"), "other repository\n").unwrap();
+    symlink(&other, &saved).unwrap();
+    let restored = Engine::open(
+        moved.clone(),
+        Arc::new(ProcessProvider::new(PathBuf::from("/missing/provider"))),
+        moved.join("store"),
+    );
+    let session_id = receipt.session_id.as_deref().unwrap();
+    assert!(
+        restored
+            .snapshot()
+            .sessions
+            .iter()
+            .any(|session| session.summary().id == session_id)
+    );
+    let result = restored.read_workspace_changes(session_id).unwrap();
+    assert!(matches!(
+        result.data,
+        WorkspaceChangesData::Unavailable { .. }
+    ));
+    restored.shutdown().await;
+    fs::remove_file(&saved).unwrap();
+}

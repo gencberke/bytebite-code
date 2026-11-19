@@ -303,3 +303,105 @@ fn copied_untracked_patches_preserve_executable_and_symlink_modes() {
         Path::new("run.sh")
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn saved_workspace_rejects_redirected_components_without_reading_another_repo() {
+    use sphyrna_checkpoint::read_saved_session_workspace_changes;
+    use std::os::unix::fs::symlink;
+    let parent = tempfile::tempdir().unwrap();
+    let parent = parent.path().canonicalize().unwrap();
+    let original = parent.join("original");
+    let replacement = parent.join("replacement");
+    fs::create_dir(&original).unwrap();
+    fs::create_dir(&replacement).unwrap();
+    git(&original, &["init", "-q"]);
+    git(&replacement, &["init", "-q"]);
+    fs::create_dir(original.join("nested")).unwrap();
+    fs::create_dir(replacement.join("nested")).unwrap();
+    fs::write(replacement.join("nested/other-repo.txt"), "other repo\n").unwrap();
+    let saved = original.join("nested");
+    assert!(matches!(
+        read_saved_session_workspace_changes(&saved).unwrap(),
+        WorkspaceChangesData::Ready { .. }
+    ));
+    fs::rename(&original, parent.join("moved")).unwrap();
+    symlink(&replacement, &original).unwrap();
+    assert!(matches!(
+        read_saved_session_workspace_changes(&saved),
+        Ok(WorkspaceChangesData::Unavailable { .. }) | Err(_)
+    ));
+    // General callers may still deliberately select a symlinked workspace.
+    assert!(
+        files(&saved)
+            .iter()
+            .any(|file| file.path == "other-repo.txt")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn saved_workspace_rejects_fifo_without_blocking() {
+    use sphyrna_checkpoint::read_saved_session_workspace_changes;
+    use std::{ffi::CString, os::unix::ffi::OsStrExt, sync::mpsc, time::Duration};
+    let parent = tempfile::tempdir().unwrap();
+    let path = parent.path().canonicalize().unwrap().join("fifo");
+    let c_path = CString::new(path.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(read_saved_session_workspace_changes(&path));
+    });
+    assert!(matches!(
+        receiver
+            .recv_timeout(Duration::from_secs(2))
+            .expect("FIFO query blocked"),
+        Ok(WorkspaceChangesData::Unavailable { .. }) | Err(_)
+    ));
+}
+
+#[test]
+fn saved_workspace_supports_linked_worktree() {
+    use sphyrna_checkpoint::read_saved_session_workspace_changes;
+    let temp = repo();
+    fs::write(temp.path().join("tracked"), "base\n").unwrap();
+    git(temp.path(), &["add", "tracked"]);
+    git(temp.path(), &["commit", "-qm", "base"]);
+    let parent = tempfile::tempdir().unwrap();
+    let linked = parent.path().canonicalize().unwrap().join("linked");
+    git(
+        temp.path(),
+        &["worktree", "add", "-qb", "linked", linked.to_str().unwrap()],
+    );
+    fs::write(linked.join("tracked"), "changed\n").unwrap();
+    assert!(
+        matches!(read_saved_session_workspace_changes(&linked).unwrap(), WorkspaceChangesData::Ready { files, .. } if files.iter().any(|file| file.path == "tracked"))
+    );
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn readable_workspace_under_search_only_ancestor_remains_accessible() {
+    use sphyrna_checkpoint::read_saved_session_workspace_changes;
+    use std::os::unix::fs::PermissionsExt;
+
+    // Root bypasses directory access permissions, so it cannot exercise this case.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let parent = tempfile::tempdir().unwrap();
+    let ancestor = parent.path().canonicalize().unwrap().join("search-only");
+    let workspace = ancestor.join("workspace");
+    fs::create_dir_all(&workspace).unwrap();
+    git(&workspace, &["init", "-q"]);
+    fs::write(workspace.join("new.txt"), "content\n").unwrap();
+    fs::set_permissions(&ancestor, fs::Permissions::from_mode(0o111)).unwrap();
+    let saved = read_saved_session_workspace_changes(&workspace);
+    let general = read_workspace_changes(&workspace);
+    fs::set_permissions(&ancestor, fs::Permissions::from_mode(0o700)).unwrap();
+    for result in [saved, general] {
+        assert!(
+            matches!(result, Ok(WorkspaceChangesData::Ready { files, .. }) if files.iter().any(|file| file.path == "new.txt"))
+        );
+    }
+}

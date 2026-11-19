@@ -15,6 +15,10 @@ The engine resolves the workspace from Session identity. The renderer supplies
 only a Session ID; a query runs outside the engine state lock and verifies the
 Session/epoch/workspace binding before returning. Rust generates the wire types.
 The existing checkpoint library supplies the Git boundary; capture is never used.
+The saved workspace path names a canonical directory. A redirected saved path
+is unavailable for Changes, and a non-directory path is rejected before the
+Git read. Workspace and repository directory access does not follow symlinks
+while opening the resolved path.
 
 ## Read semantics
 

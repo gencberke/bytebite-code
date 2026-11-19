@@ -18,7 +18,7 @@ impl Engine {
                 message: "This Session has no workspace folder.".into(),
             }
         } else {
-            sphyrna_checkpoint::read_workspace_changes(Path::new(&workspace))
+            sphyrna_checkpoint::read_saved_session_workspace_changes(Path::new(&workspace))
                 .map_err(|error| error.to_string())?
         };
         let state = self.0.state.lock().unwrap();

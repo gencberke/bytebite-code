@@ -6,7 +6,7 @@ use std::path::Path;
 pub fn read_workspace_changes(workspace: &Path) -> Result<WorkspaceChangesData> {
     #[cfg(unix)]
     {
-        current::read(workspace)
+        current::read(workspace, false)
     }
     #[cfg(not(unix))]
     {
@@ -14,6 +14,18 @@ pub fn read_workspace_changes(workspace: &Path) -> Result<WorkspaceChangesData> 
         Ok(WorkspaceChangesData::Unavailable {
             message: "Workspace previews require Unix file APIs".into(),
         })
+    }
+}
+
+/// Read a persisted Session workspace, whose path was saved in canonical form.
+pub fn read_saved_session_workspace_changes(workspace: &Path) -> Result<WorkspaceChangesData> {
+    #[cfg(unix)]
+    {
+        current::read(workspace, true)
+    }
+    #[cfg(not(unix))]
+    {
+        read_workspace_changes(workspace)
     }
 }
 
@@ -31,9 +43,16 @@ mod current {
     };
     use std::{
         collections::{BTreeSet, HashMap},
-        fs::File,
-        os::unix::fs::MetadataExt,
-        path::PathBuf,
+        ffi::CString,
+        fs::{File, OpenOptions},
+        os::{
+            fd::{AsRawFd, FromRawFd},
+            unix::{
+                ffi::OsStrExt,
+                fs::{MetadataExt, OpenOptionsExt},
+            },
+        },
+        path::{Component, PathBuf},
         time::{Duration, Instant},
     };
 
@@ -351,17 +370,73 @@ mod current {
         Ok(())
     }
 
-    pub(super) fn read(workspace: &Path) -> Result<WorkspaceChangesData> {
+    // Ancestor traversal needs search permission, not directory read permission.
+    #[cfg(target_os = "macos")]
+    const ANCESTOR_OPEN: libc::c_int = libc::O_SEARCH;
+    #[cfg(target_os = "linux")]
+    const ANCESTOR_OPEN: libc::c_int = libc::O_PATH;
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    const ANCESTOR_OPEN: libc::c_int = libc::O_RDONLY;
+
+    // Walk each component without following links, including a replaced parent.
+    fn open_directory(path: &Path) -> std::io::Result<File> {
+        let mut components = path.components().peekable();
+        let root_access = if path == Path::new("/") {
+            libc::O_RDONLY
+        } else {
+            ANCESTOR_OPEN
+        };
+        let mut directory = OpenOptions::new()
+            .read(true)
+            .custom_flags(root_access | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open("/")?;
+        while let Some(component) = components.next() {
+            match component {
+                Component::RootDir => {}
+                Component::Normal(name) => {
+                    let name = CString::new(name.as_bytes())
+                        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+                    let access = if components.peek().is_some() {
+                        ANCESTOR_OPEN
+                    } else {
+                        libc::O_RDONLY
+                    };
+                    // SAFETY: the parent descriptor and name remain valid; successful descriptors are owned by File.
+                    let fd = unsafe {
+                        libc::openat(
+                            directory.as_raw_fd(),
+                            name.as_ptr(),
+                            access | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                        )
+                    };
+                    if fd < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    directory = unsafe { File::from_raw_fd(fd) };
+                }
+                _ => return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput)),
+            }
+        }
+        Ok(directory)
+    }
+
+    pub(super) fn read(workspace: &Path, saved_session: bool) -> Result<WorkspaceChangesData> {
         let selected_workspace = workspace;
         let Ok(workspace) = workspace.canonicalize() else {
             return Ok(WorkspaceChangesData::Unavailable {
                 message: "Workspace folder is unavailable.".into(),
             });
         };
-        let workspace_fd = File::open(&workspace).map_err(|source| crate::CheckpointError::Io {
-            operation: "open workspace".into(),
-            source,
-        })?;
+        if saved_session && workspace != selected_workspace {
+            return Ok(WorkspaceChangesData::Unavailable {
+                message: "Workspace folder is unavailable.".into(),
+            });
+        }
+        let workspace_fd =
+            open_directory(&workspace).map_err(|source| crate::CheckpointError::Io {
+                operation: "open workspace".into(),
+                source,
+            })?;
         let workspace_identity = workspace_fd
             .metadata()
             .map_err(|_| invalid("Workspace is unavailable"))?;
@@ -383,7 +458,7 @@ mod current {
         }
         let discovered = git_read::checked(discovered)?;
         let root = PathBuf::from(text(discovered.strip_suffix(b"\n").unwrap_or(&discovered))?);
-        let root_fd = File::open(&root).map_err(|source| crate::CheckpointError::Io {
+        let root_fd = open_directory(&root).map_err(|source| crate::CheckpointError::Io {
             operation: "open Git worktree".into(),
             source,
         })?;
