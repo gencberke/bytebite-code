@@ -22,7 +22,9 @@ does not verify today's tree.
   Where behavior is not specified, T3 Code's behavior is the default (D-50):
   write it into the spec and build it, and ask the owner only where you depart
   from it or it has no answer. Appearance follows the approved design instead.
-  Ask about unresolved product/design choices; decide routine implementation details.
+  That default settles how something in scope behaves, never whether it is in scope.
+  Ask about scope and about product/design choices these defaults leave open;
+  decide routine implementation details.
 - **Working together:** engine, UI and integration are model-independent roles.
   One session may hold all three. Name one completion owner (the implementer in
   a solo task), coordinate concurrent writers, and preserve others' changes.

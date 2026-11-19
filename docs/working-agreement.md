@@ -17,6 +17,9 @@ Unspecified behavior is not an owner question by default (D-50). Read how T3 Cod
 behaves in `../t3code`, write that into the spec and build it. Ask the owner only
 when you would depart from T3 Code, when it has no answer, or when a provider
 cannot do it. Appearance is never taken from T3 Code: the approved design decides.
+Scope is not behavior: what the inventory or a decision puts outside the milestone
+stays the owner's to bring in. A missing design state is not a stop either: build
+it as a pending composite and list it for the owner ([UI parity](workflows/ui-parity.md)).
 
 For substantial work, first state the goal, key unknowns and done criteria.
 Give one recommended option and its reason; use a comparison table when useful.

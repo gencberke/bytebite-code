@@ -5,8 +5,9 @@ and [architecture](../architecture.md) boundaries; ownership follows the
 [working agreement](../working-agreement.md#feature-ownership-and-handoffs).
 
 1. Start from agreed behavior or an authorized extension of an implemented spec.
-   Unspecified behavior follows T3 Code (D-50): write it into the spec. Ask the
-   owner only for a departure from it or where it has no answer.
+   Unspecified behavior follows T3 Code (D-50): write it into the spec, which is
+   `agreed` once no open question remains ([spec workflow](spec.md)). Ask the
+   owner only for a departure from it, where it has no answer, or about scope.
 2. Change contracts first where needed; generate TypeScript. Agree the UI seam
    before its consumer diverges. Engine and adapter dependencies stay independent.
 3. Select [checks by impact](../testing.md#select-checks-by-change-impact) early.

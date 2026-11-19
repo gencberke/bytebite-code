@@ -16,7 +16,8 @@ standard is the same in both cases.
    acceptance of the pass. Never fake a capability or leave a disabled placeholder.
    A supported state without an approved fixture needs design and owner approval:
    build it as a pending composite, list it on the issue and let it reach the
-   owner In Review with the rest. Do not stop to ask first.
+   owner In Review with the rest. Do not stop to ask first. The pending fixture
+   state you built is then what the app is compared with; say so with the pairs.
 2. Pin the approved revision, fixture export and reference capture. Where the
    checkpoint shows no approved revision for the surface, compare against the
    current fixture as a provisional working revision, name its commit with the
