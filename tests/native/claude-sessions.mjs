@@ -50,14 +50,19 @@ async function answerApprovals(app, expected) {
   await app.terminal(expected)
 }
 
+// Scripted cases name the scripted Claude peer scenario they run against. CS3
+// (approval denied) is not listed yet: the app shows a denied Claude tool as
+// failed instead of declined, so its truthful-outcome assertions fail today.
+const scripted = { CS1: 'text', CS2: 'approval', CS4: 'question', CS5: 'interrupt' }
+
 export async function runClaudeAcceptance({ service, binary, run, only, live }) {
-  const cases = live ? ['CL1', 'CL2', 'CL3', 'CL4', 'CL5', 'CL6'] : ['CS1']
+  const cases = live ? ['CL1', 'CL2', 'CL3', 'CL4', 'CL5', 'CL6'] : Object.keys(scripted)
   assert.ok(!only || cases.includes(only), `Unknown Claude case ${only}`)
   const results = []
   const failures = []
   for (const id of cases) {
     if (only && only !== id) continue
-    const app = new ClaudeApp(service, binary, run, id, 'text', live)
+    const app = new ClaudeApp(service, binary, run, id, scripted[id] ?? 'text', live)
     try {
       await app.run(async () => {
         await app.setup()
@@ -112,6 +117,106 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           }
           await app.browser.url(origin)
           await app.browser.$('[data-engine-ready="true"]').waitForExist()
+        } else if (id === 'CS2' || id === 'CS3') {
+          // The scripted peer asks to Write approved.txt and writes it only when allowed.
+          const allow = id === 'CS2'
+          const target = join(app.workspace, 'approved.txt')
+          await app.send('Write approved.txt in this workspace.')
+          assert.match(await app.approval(), /Write/)
+          assert.equal(await exists(target), false, 'nothing written before the answer')
+          const request = (await requests(app)).at(-1).message
+          assert.equal(request.request.subtype, 'can_use_tool')
+          await app.choose(allow ? 'Allow once' : 'Deny')
+          await app.terminal('completed')
+          const response = (await app.records()).find(
+            (r) => r.direction === 'out' && r.message.response?.request_id === request.request_id
+          )
+          assert.equal(response?.message.response.response.behavior, allow ? 'allow' : 'deny')
+          assert.equal(await exists(target), allow, allow ? 'allowed tool ran' : 'denied tool did not run')
+          if (allow) assert.equal(await readFile(target, 'utf8'), 'approved\n')
+          assert.equal(await app.browser.$('[aria-label="Approval request"]').isExisting(), false)
+          const receipt = await app.browser.$('[data-slot="request-receipt"]').getText()
+          assert.match(receipt, allow ? /Allow once/ : /Deny/)
+          assert.match(receipt, /Resolved/)
+          const work = (await app.browser.$$('[data-slot="tool-run"]').map((run) => run.getText())).join('\n')
+          if (allow) assert.doesNotMatch(work, /declined|Did not/)
+          else assert.match(work, /declined|Did not/)
+          const saved = inspect(app).history.sessions[0]
+          assert.equal(saved.turns.at(-1).status, 'completed')
+          const tool = saved.items.find((item) => item.work)
+          assert.equal(tool?.work.status, allow ? 'succeeded' : 'declined')
+          assert.equal(saved.requests.length, 1)
+          assert.equal(saved.requests[0].status, 'resolved')
+          assert.equal(saved.requests[0].selectedOption, allow ? 'allow' : 'deny')
+          app.result.receipt = receipt
+          app.result.assertions.push(
+            allow
+              ? 'Allow once reached the scripted provider; the tool wrote its file; resolved receipt and succeeded work shown and saved'
+              : 'Deny reached the scripted provider; no file written; resolved receipt and declined work shown and saved'
+          )
+        } else if (id === 'CS4') {
+          await app.send('Ask me how to format the report.')
+          const card = app.browser.$('[data-question-request]')
+          await card.waitForDisplayed({ timeout: 15000 })
+          await app.capture('question')
+          await card.$('[role="radio"]*=Brief').click()
+          await card.$('[role="checkbox"]*=Findings').waitForDisplayed()
+          await card.$('[role="checkbox"]*=Findings').click()
+          await card.$('button=Submit').click()
+          await app.terminal('completed')
+          const question = (await requests(app)).find((r) => r.message.request.tool_name === 'AskUserQuestion').message
+          const response = (await app.records()).find(
+            (r) => r.direction === 'out' && r.message.response?.request_id === question.request_id
+          )?.message
+          assert.deepEqual(response?.response.response.updatedInput.answers, {
+            'Choose a format': 'Brief',
+            'Which sections?': ['Findings']
+          })
+          assert.equal(await app.browser.$('[data-question-request]').isExisting(), false)
+          const receipt = await app.browser.$('[data-question-receipt]').getText()
+          assert.match(receipt, /Brief/)
+          assert.match(receipt, /Findings/)
+          assert.doesNotMatch(receipt, /Detailed|Header/)
+          const saved = inspect(app).history.sessions[0]
+          assert.equal(saved.turns.at(-1).status, 'completed')
+          assert.equal(saved.requests.length, 1)
+          app.result.receipt = receipt
+          app.result.assertions.push(
+            'Scripted AskUserQuestion rendered; the chosen answers reached the provider exactly; receipt shows them; Turn completed and saved'
+          )
+        } else if (id === 'CS5') {
+          // The scripted peer streams "Hello, " and stays busy until interrupted.
+          await app.send('Start a long reply.')
+          await until(
+            async () => (await app.text()).includes('Hello,') && (await app.state()) === 'working',
+            'Turn busy with streamed text'
+          )
+          await app.capture('before-stop')
+          await app.browser.$('button[aria-label="Stop the agent"]').click()
+          await until(
+            async () =>
+              (await app.records()).some((r) => r.direction === 'out' && r.message.request?.subtype === 'interrupt'),
+            'interrupt sent'
+          )
+          // Release the scripted interruption result; the peer then sends late output.
+          await app.gate('terminal')
+          await app.terminal('interrupted')
+          await nativeInterrupt(app)
+          assert.match(await app.text(), /Hello,/)
+          assert.doesNotMatch(await app.text(), /late output/, 'output after the interruption is not shown')
+          assert.equal((await userMessages(app)).length, 1, 'no further provider work after Stop')
+          assert.equal(await app.browser.$('button[aria-label="Stop the agent"]').isExisting(), false)
+          const composer = app.browser.$('textarea[aria-label="Message"]')
+          assert.equal(await composer.getProperty('readOnly'), false)
+          await composer.setValue('Next message')
+          await until(() => app.browser.$('button[aria-label="Send"]').isEnabled(), 'composer can send again')
+          await composer.clearValue()
+          const saved = inspect(app).history.sessions[0]
+          assert.equal(saved.turns.at(-1).status, 'interrupted')
+          assert.doesNotMatch(JSON.stringify(saved.items), /late output/)
+          app.result.assertions.push(
+            'Stop interrupted a busy scripted Turn over the native protocol; late output ignored; processes gone; composer usable; interrupted Turn saved'
+          )
         } else if (id === 'CL1') {
           await app.send(
             'Read fixture.txt in this disposable workspace, then use Write to create result.txt with exactly "SPHYRNA Claude: SPHYRNA fixture 42" and a newline. Ask for any required permission normally. No external services, subagents or files outside this workspace. Report briefly.'

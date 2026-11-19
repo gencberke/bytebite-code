@@ -416,6 +416,8 @@ impl Peer {
         {
             return Err("invalid user message".into());
         }
+        // Checked per Turn, so a catalog probe that disables tools still initializes.
+        validate_scenario_options(self.scenario, &self.options)?;
         if let Some(reference) = &self.options.resume {
             let saved = fs::read_to_string(self.directory.join("session"));
             if saved.as_deref().ok().map(str::trim) != Some(reference.as_str()) {
@@ -820,7 +822,6 @@ fn run() -> Result<(), String> {
         return Err("control directory must already exist".into());
     }
     let scenario = Scenario::from_env()?;
-    validate_scenario_options(scenario, &options)?;
     let mut peer = Peer {
         scenario,
         session: options.session.clone(),

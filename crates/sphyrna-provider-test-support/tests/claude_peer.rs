@@ -305,7 +305,9 @@ async fn prompting_scenarios_reject_flags_that_disable_the_request() {
         ("approval", vec!["--tools", ""]),
         ("question", vec!["--permission-mode", "dontAsk"]),
     ] {
-        let peer = Peer::spawn(&fixture, scenario, &args);
+        let mut peer = Peer::spawn(&fixture, scenario, &args);
+        peer.initialize().await;
+        peer.user().await;
         assert!(!peer.finish().await.success());
         assert!(!fixture.workspace.join("approved.txt").exists());
     }
