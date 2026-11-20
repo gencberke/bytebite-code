@@ -49,7 +49,8 @@ async function completed(app, prompt) {
 async function saved(app, id) {
   await app.newSession()
   await app.browser.$(`[data-session-row-id="${id}"] [role="button"]`).click()
-  await until(async () => (await app.browser.$$('[data-turn-status]')).length === 3, 'latest three saved Turns')
+  // At least the latest three: older Turns load by themselves while the view is not filled (GEN-159).
+  await until(async () => (await app.browser.$$('[data-turn-status]')).length >= 3, 'latest three saved Turns')
   await ready(app)
 }
 
@@ -526,8 +527,12 @@ export async function historySelection(app) {
   const b = (await app.identity()).session
   const baseline = await traffic(app)
   const holdBody = async () => {
-    await saved(app, a)
+    // Gate the body read before opening the Session: since GEN-159 the older Turn with the
+    // large body loads by itself when the latest three fit in the view.
     await transport(app, 'read_history_text', a)
+    await app.newSession()
+    await app.browser.$(`[data-session-row-id="${a}"] [role="button"]`).click()
+    await until(async () => (await app.browser.$$('[data-turn-status]')).length >= 3, 'latest saved Turns')
     await position(app, 0)
     await until(
       async () => (await app.browser.execute(() => window.__pagedAcceptance.held)) > 0,
