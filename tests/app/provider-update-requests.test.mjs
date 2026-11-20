@@ -164,7 +164,7 @@ test('Try again with two failed instances of one provider sends one request per 
       updates(engine).map((command) => command.providerInstance),
       ['codex-a', 'claude']
     )
-    assert.equal(controller.read().error, undefined)
+    assert.equal(controller.actionError, undefined)
   } finally {
     close()
   }
@@ -218,7 +218,7 @@ test('an update waiting for its receipt sends nothing more for its provider, fro
       ['codex-a', 'claude']
     )
     assert.equal(requests.updatePending(), false)
-    assert.equal(controller.read().error, undefined)
+    assert.equal(controller.actionError, undefined)
   } finally {
     close()
   }
@@ -240,7 +240,7 @@ test('Dismiss puts away results once, and dismissing Outdated leaves the release
     assert.equal(await first, true)
     assert.equal(await repeat, false)
     await requests.dismiss(['updated'])
-    assert.equal(controller.read().error, undefined)
+    assert.equal(controller.actionError, undefined)
     assert.deepEqual(
       engine.dispatched.filter((command) => command.kind === 'dismissProviderUpdate').map((c) => c.providerInstance),
       ['codex-a', 'claude']

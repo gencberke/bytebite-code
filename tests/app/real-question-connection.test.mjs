@@ -242,7 +242,7 @@ test('off-screen updates and Session deletion preserve the right drafts and targ
     assert.deepEqual(f.controller.questionDraft(question(f, 'q1')), savedDraft)
     f.transport.answer = (command) => receipt(command, false, 'Provider refused answer')
     await f.controller.answerQuestion(question(f, 'q1'))
-    assert.match(f.controller.read().error, /provider refused/i)
+    assert.match(f.controller.actionError, /provider refused/i)
     assert.deepEqual(f.controller.read().questionDrafts.q1, savedDraft)
     assert.equal(f.commands.at(-1).sessionId, 's1')
     assert.equal(f.commands.at(-1).requestId, 'q1')
@@ -252,7 +252,7 @@ test('off-screen updates and Session deletion preserve the right drafts and targ
       throw new Error('Receipt lost')
     }
     await f.controller.answerQuestion(question(f, 'q1'))
-    assert.match(f.controller.read().error, /receipt lost/i)
+    assert.match(f.controller.actionError, /receipt lost/i)
     assert.deepEqual(f.controller.read().questionDrafts.q1, savedDraft)
     const before = f.commands.length
     await f.controller.answerQuestion(question(f, 'q1'))
@@ -488,7 +488,7 @@ test('a Session selected while the connection renews shows a question that arriv
       ['q1']
     )
     assert.deepEqual(f.reads.slice(readsBefore), ['b'], 'only the selected Session is reread')
-    assert.equal(f.controller.read().error, undefined)
+    assert.equal(f.controller.actionError, undefined)
   } finally {
     f.close()
   }
@@ -542,7 +542,7 @@ test('closing fences a pending command receipt and later Request events', async 
     await pending
     f.transport.emit(101, requestChanged('s1', 'q1', null, { status: 'resolved' }))
     assert.equal(notifications, 0)
-    assert.equal(f.controller.read().error, undefined)
+    assert.equal(f.controller.actionError, undefined)
     assert.equal(f.controller.read().conversation.questions[0].status, 'pending', 'the last state stays frozen')
     assert.deepEqual(f.source.conversation.read().questions, [])
   } finally {

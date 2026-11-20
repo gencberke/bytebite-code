@@ -99,10 +99,11 @@ export function SessionScreen({ controller }: { controller: SessionController })
     [controller]
   )
   useSyncExternalStore(updateRequests.subscribe, updateRequests.read)
-  // The composer in view shows only its own target's state. Another action's
-  // newer error replaces it (SessionController.setError), so the latest error shows.
+  // The composer in view shows only its own target's state, and action errors
+  // show only with the target they ran for. A newer action error replaces the
+  // composer error of its target, so the latest error shows.
   const composerStatus = controller.composerStatus
-  const error = composerStatus.error ?? state.error
+  const error = composerStatus.error ?? controller.actionError
   const { select, action, configure, openDraft, chooseTarget, addProject, answer, send, stop, setDraft } = controller
   const [renaming, setRenaming] = useState<string>()
   const [deleting, setDeleting] = useState<SessionSummary>()

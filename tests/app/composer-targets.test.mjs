@@ -236,9 +236,9 @@ async function controllerFor(specs) {
   }
 }
 
-/** What the Session screen shows: the composer error of the target in view, else the controller's. */
+/** What the Session screen shows: the composer error of the target in view, else its action error. */
 const shownError = (/** @type {InstanceType<typeof SessionController>} */ controller) =>
-  controller.composerStatus.error ?? controller.read().error
+  controller.composerStatus.error ?? controller.actionError
 /** @param {string} name */
 const textFile = (name) => new File([name], name, { type: 'text/plain' })
 const of = (/** @type {Command[]} */ commands, /** @type {Command['kind']} */ kind) =>
@@ -271,6 +271,77 @@ test('a refused send stays with its Session and a later action error in that Ses
     })
     assert.equal(shownError(f.controller), 'Rename refused.')
     assert.equal(f.controller.composer.readDraft(), 'Run the checks')
+  } finally {
+    f.close()
+  }
+})
+
+test('an action that fails after switching Sessions shows its error only in its own Session', async () => {
+  const f = await controllerFor([{ id: 'a' }, { id: 'b' }])
+  f.engine.refuse = (command) =>
+    command.kind === 'sendMessage' && command.sessionId === 'b'
+      ? 'Send refused.'
+      : command.kind === 'renameSession'
+        ? 'Rename refused.'
+        : undefined
+  f.engine.hold = (command) => command.kind === 'renameSession'
+  try {
+    await f.select('b')
+    f.controller.setDraft('Run the checks')
+    await f.controller.send()
+    assert.equal(shownError(f.controller), 'Send refused.')
+
+    await f.select('a')
+    const renaming = f.controller.action({
+      kind: 'renameSession',
+      commandId: f.controller.commandId(),
+      sessionId: 'a',
+      title: 'x'
+    })
+    await tick()
+    await f.select('b')
+    f.engine.releaseHeld()
+    assert.equal(await renaming, false)
+    // Session B keeps its own latest error; A's failure neither shows nor clears it.
+    assert.equal(shownError(f.controller), 'Send refused.')
+
+    await f.select('a')
+    assert.equal(shownError(f.controller), 'Rename refused.')
+    await f.select('b')
+    assert.equal(shownError(f.controller), 'Send refused.')
+  } finally {
+    f.close()
+  }
+})
+
+test('a sidebar action on another Session reports where the user acted', async () => {
+  const f = await controllerFor([{ id: 'a' }, { id: 'b' }])
+  f.engine.refuse = (command) => (command.kind === 'deleteSession' ? 'Delete refused.' : undefined)
+  try {
+    await f.select('a')
+    const deleting = f.controller.action({ kind: 'deleteSession', commandId: f.controller.commandId(), sessionId: 'b' })
+    assert.equal(await deleting, false)
+    assert.equal(shownError(f.controller), 'Delete refused.', 'the refusal shows in the Session in view')
+    await f.select('b')
+    assert.equal(shownError(f.controller), undefined, 'the other Session shows nothing of it')
+  } finally {
+    f.close()
+  }
+})
+
+test('Cancel auto-continue clicked twice while pending sends once', async () => {
+  const f = await controllerFor([{ id: 'a', turn: 'interrupted', interrupted: true }])
+  f.engine.hold = (command) => command.kind === 'cancelRestartContinuation'
+  try {
+    await f.select('a')
+    const offer = f.controller.restartContinuation
+    assert.ok(offer)
+    const first = f.controller.cancelRestart('a', offer.turnId)
+    const second = f.controller.cancelRestart('a', offer.turnId)
+    await tick()
+    f.engine.releaseHeld()
+    await Promise.all([first, second])
+    assert.equal(of(f.engine.dispatched, 'cancelRestartContinuation').length, 1)
   } finally {
     f.close()
   }

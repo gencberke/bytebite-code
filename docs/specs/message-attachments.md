@@ -90,9 +90,16 @@ entry, and attachment identity.
   the mounted chat view.
 - Sending, send errors and the drop indicator belong to the draft or Session
   that started them. Preparing or sending in one Session leaves other drafts
-  and Sessions free to send, continue, revert and remove attachments. A
-  newer error from another action replaces the composer error of the target
-  in view.
+  and Sessions free to send, continue, revert and remove attachments. An
+  action error, such as a refused rename, delete, Continue, steering or
+  answer, belongs to the draft or Session in view when the action started
+  (an answer, Continue or steering to the Session it acted on, which is the
+  one in view) and shows only there. A sidebar action on another Session
+  therefore reports where the user acted. T3 Code likewise keeps errors per
+  thread and draft and reports sidebar actions where the user is. A newer action error
+  replaces the composer error of its own target, so the latest error for the
+  target in view is the one shown. A later success of an action, or a send,
+  clears that target's action error; switching away and back keeps it.
 - `prepare_message_attachment` takes optional `draftSessionId` and an
   `input` of kind `selectedPath` with `path`, or `bytes` with `name`
   and `dataBase64`. It returns the attachment's ID, name, kind, canonical

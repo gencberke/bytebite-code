@@ -172,7 +172,7 @@ export function SettingsScreen({
           }
         />
       ) : null}
-      {state.error ? <ActionErrorNotice error={state.error} /> : null}
+      {controller.actionError ? <ActionErrorNotice error={controller.actionError} /> : null}
     </SettingsPage>
   )
 }

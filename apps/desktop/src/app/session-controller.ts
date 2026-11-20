@@ -42,7 +42,10 @@ export type SessionControllerState = {
   workspaceDraft: { value: string; checked: boolean }
   selectionPending: boolean
   configurePending: boolean
+  /** An app-wide error: the connection, a refused selection or a reset reading position. */
   error?: string
+  /** Errors of failed actions, keyed like composer drafts; each shows only with the Session or draft it ran for. */
+  actionErrors: Record<string, string>
   conversation?: ConversationState
   mockWorkspaces?: MockWorkspaceState
   workControl?: WorkControlState
@@ -52,6 +55,8 @@ export type SessionControllerState = {
   revert?: RevertState
   questionDrafts: Record<string, QuestionDraft>
 }
+
+const sessionTarget = (id: string): AttachmentTarget => ({ kind: 'session', id })
 
 /** A typed missing-entity read error for this Session's requested entity. */
 function missingEntity(error: unknown, sessionId: string, entityId: string) {
@@ -75,6 +80,7 @@ export class SessionController {
     workspaceDraft: { value: '', checked: true },
     selectionPending: true,
     configurePending: false,
+    actionErrors: {},
     questionDrafts: {}
   }
   private closed = false
@@ -474,10 +480,34 @@ export class SessionController {
     this.state = { ...this.state, ...value }
     for (const notify of this.listeners) notify()
   }
-  /** A newer error replaces the composer error of the target in view, so the latest error is the one shown. */
+  /** A newer app-wide error replaces the errors of the target in view, so the latest error is the one shown. */
   setError = (error?: string) => {
-    if (error !== undefined) this.composer.dismissError(this.composerTarget())
+    if (error !== undefined) {
+      const target = this.composerTarget()
+      this.composer.dismissError(target)
+      this.setActionError(target)
+    }
     this.update({ error })
+  }
+  /**
+   * Records or clears the error of an action that ran for `target`, the Session
+   * or draft captured when the action started. A newer error replaces that
+   * target's composer error, so the latest error is the one shown there.
+   */
+  private setActionError(target: AttachmentTarget, error?: string) {
+    const key = attachmentTargetKey(target)
+    if (error !== undefined) {
+      this.composer.dismissError(target)
+      this.update({ actionErrors: { ...this.state.actionErrors, [key]: error } })
+    } else if (key in this.state.actionErrors) {
+      const actionErrors = { ...this.state.actionErrors }
+      delete actionErrors[key]
+      this.update({ actionErrors })
+    }
+  }
+  /** The latest action error of the target in view, else the app-wide error. */
+  get actionError() {
+    return this.state.actionErrors[attachmentTargetKey(this.composerTarget())] ?? this.state.error
   }
   /** Runs one action per key at a time, so a repeated click while it is pending sends nothing. */
   private once = async (key: string, run: () => Promise<unknown>) => {
@@ -512,22 +542,24 @@ export class SessionController {
   answerQuestion = async (request: QuestionRequest) => {
     const source = this.source.conversation
     if (this.closed || !source) return
+    const target = sessionTarget(request.sessionId)
     try {
       const receipt = await source.answer(request.id, this.questionDraft(request).answers, this.commandId())
-      if (!receipt.accepted) this.setError(receipt.error ?? 'Answer rejected')
+      if (!receipt.accepted) this.setActionError(target, receipt.error ?? 'Answer rejected')
     } catch (error) {
-      this.setError(String(error))
+      this.setActionError(target, String(error))
     }
   }
   cancelQuestion = async (id: string) => {
     const source = this.source.conversation
     const question = source?.read().questions.find((request) => request.id === id)
     if (this.closed || !source?.cancel || !question?.canCancel) return
+    const target = sessionTarget(question.sessionId)
     try {
       const receipt = await source.cancel(id, this.commandId())
-      if (!receipt.accepted) this.setError(receipt.error ?? 'Cancellation rejected')
+      if (!receipt.accepted) this.setActionError(target, receipt.error ?? 'Cancellation rejected')
     } catch (error) {
-      this.setError(String(error))
+      this.setActionError(target, String(error))
     }
   }
   commandId = () => this.source.commandId()
@@ -564,6 +596,7 @@ export class SessionController {
   private removed(id: string) {
     this.source.editor?.remove(id)
     this.composer.removeSession(id)
+    this.setActionError(sessionTarget(id))
     if (this.inFlightSelection?.id === id) this.inFlightSelection.removed = true
     if (this.desiredSelection === id) {
       const invalidated = ++this.selectionGeneration
@@ -624,13 +657,20 @@ export class SessionController {
     return this.selectionQueue
   }
 
+  /**
+   * Submits a command; its error belongs to the target in view when it started,
+   * where the user acted. A sidebar action on another Session (rename, delete,
+   * pin) therefore reports where the user is, as T3 Code's toasts do, rather
+   * than inside a Session the user may not open again.
+   */
   action = async (command: Command) => {
+    const target = this.composerTarget()
     try {
       const receipt = await this.source.submit(command)
-      this.setError(receipt.accepted ? undefined : (receipt.error ?? 'Action was rejected'))
+      this.setActionError(target, receipt.accepted ? undefined : (receipt.error ?? 'Action was rejected'))
       return receipt.accepted
     } catch (error) {
-      this.setError(String(error))
+      this.setActionError(target, String(error))
       return false
     }
   }
@@ -671,7 +711,7 @@ export class SessionController {
     const history = this.source.history
     return this.once(`continue:${sessionId}`, () =>
       history
-        ? this.workAction(() => history.continue(sessionId, this.commandId()))
+        ? this.workAction(() => history.continue(sessionId, this.commandId()), sessionTarget(sessionId))
         : this.action({ kind: 'continueInterruptedTurn', commandId: this.commandId(), sessionId, turnId })
     )
   }
@@ -681,19 +721,24 @@ export class SessionController {
     const work = this.source.workControl
     if (this.closed || !work?.steerQueued) return
     return this.once(`steer:${sessionId}:${messageId}`, () =>
-      this.workAction(() => work.steerQueued!(sessionId, messageId, this.commandId(), expectedTurnId))
+      this.workAction(
+        () => work.steerQueued!(sessionId, messageId, this.commandId(), expectedTurnId),
+        sessionTarget(sessionId)
+      )
     )
   }
 
+  /** Cancel auto-continue; a repeated click while it is pending sends nothing. */
   cancelRestart = (sessionId: string, turnId: string) => {
     const offer = this.restartContinuation
     if (this.closed || offer?.sessionId !== sessionId || offer.turnId !== turnId || offer.autoContinueAt === undefined)
       return
-    if (this.source.history) {
-      const history = this.source.history
-      return this.workAction(() => history.cancelContinuation(sessionId, this.commandId()))
-    }
-    return this.action({ kind: 'cancelRestartContinuation', commandId: this.commandId(), sessionId, turnId })
+    const history = this.source.history
+    return this.once(`cancel-continue:${sessionId}`, () =>
+      history
+        ? this.workAction(() => history.cancelContinuation(sessionId, this.commandId()), sessionTarget(sessionId))
+        : this.action({ kind: 'cancelRestartContinuation', commandId: this.commandId(), sessionId, turnId })
+    )
   }
 
   get block(): ComposerBlock | undefined {
@@ -777,6 +822,8 @@ export class SessionController {
         if (this.state.revert?.operation?.phase === 'inspect') this.source.revert?.cancel()
         if (this.state.revert?.operation?.phase === 'backing-up' || this.state.revert?.operation?.phase === 'restoring')
           return 'Simulated Revert is in progress.'
+        // Sending acts on the errors in view; they stay with no other target.
+        this.setActionError(target)
         if (this.state.error) this.setError()
       },
       firstMessageAccepted: (sessionId: string) => {
@@ -788,19 +835,21 @@ export class SessionController {
 
   send = (mode?: ComposerSendMode, expectedTurnId?: string) => this.composer.send(mode, expectedTurnId)
 
-  workAction = async (action: () => Promise<CommandReceipt>) => {
+  /** Runs a work action; its error belongs to `target`, the target in view when it started by default. */
+  workAction = async (action: () => Promise<CommandReceipt>, target = this.composerTarget()) => {
     if (this.closed) return
     try {
       const receipt = await action()
-      this.setError(receipt.accepted ? undefined : (receipt.error ?? 'Work control rejected'))
+      this.setActionError(target, receipt.accepted ? undefined : (receipt.error ?? 'Work control rejected'))
     } catch (error) {
-      this.setError(String(error))
+      this.setActionError(target, String(error))
     }
   }
   configureWork = (patch: Partial<WorkOptions>) => {
     const id = this.state.selected
     const source = this.source.workControl
-    if (id && source?.configure) return this.workAction(() => source.configure!(id, patch, this.commandId()))
+    if (id && source?.configure)
+      return this.workAction(() => source.configure!(id, patch, this.commandId()), sessionTarget(id))
   }
   stop = async () => {
     const session = this.state.control?.summary
@@ -816,6 +865,7 @@ export class SessionController {
     projectId = this.state.draftProjectId
   ) => {
     const generation = ++this.configureGeneration
+    const target = this.composerTarget()
     this.update({ configurePending: true })
     this.configureQueue = this.configureQueue
       .catch(() => {})
@@ -830,7 +880,7 @@ export class SessionController {
           effort
         })
         if (generation !== this.configureGeneration) return
-        this.setError(receipt.accepted ? undefined : (receipt.error ?? 'Setup was rejected'))
+        this.setActionError(target, receipt.accepted ? undefined : (receipt.error ?? 'Setup was rejected'))
         if (receipt.accepted)
           this.update({
             workspaceDraft: {
@@ -840,7 +890,7 @@ export class SessionController {
           })
       })
       .catch((error: unknown) => {
-        if (generation === this.configureGeneration) this.setError(String(error))
+        if (generation === this.configureGeneration) this.setActionError(target, String(error))
       })
       .finally(() => {
         if (generation === this.configureGeneration) this.update({ configurePending: false })
@@ -873,25 +923,27 @@ export class SessionController {
     await this.configure(null, null, path, projectId)
   }
   chooseFolder = async () => {
+    const target = this.composerTarget()
     try {
       const path = await this.platform.chooseWorkspace()
       if (path) await this.chooseTarget(path, null)
     } catch (error) {
-      this.setError(String(error))
+      this.setActionError(target, String(error))
     }
   }
   addProject = async () => {
+    const target = this.composerTarget()
     try {
       const path = await this.platform.chooseWorkspace()
       if (!path) return
       const receipt = await this.source.submit({ kind: 'addProject', commandId: this.commandId(), folder: path })
       if (!receipt.accepted || !receipt.projectId) {
-        this.setError(receipt.error ?? 'Project could not be added')
+        this.setActionError(target, receipt.error ?? 'Project could not be added')
         return
       }
       await this.chooseTarget(path, receipt.projectId)
     } catch (error) {
-      this.setError(String(error))
+      this.setActionError(target, String(error))
     }
   }
   answer = async (requestId: string, optionId: string) => {
