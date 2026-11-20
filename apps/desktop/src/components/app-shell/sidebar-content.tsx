@@ -17,7 +17,7 @@ type SidebarContentProps = {
 export function SidebarContent({ onOpenSearch, nav, children }: SidebarContentProps) {
   return (
     <>
-      <nav aria-label="Sidebar" className="flex shrink-0 flex-col gap-0.5 px-1.5 pt-1 pb-3">
+      <nav aria-label="Sidebar" className="flex shrink-0 flex-col gap-0.5 px-2 pt-1 pb-3">
         {onOpenSearch ? (
           <div className="pb-1">
             <SidebarSearchButton onOpen={onOpenSearch} />
@@ -25,7 +25,7 @@ export function SidebarContent({ onOpenSearch, nav, children }: SidebarContentPr
         ) : null}
         {nav}
       </nav>
-      <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-1.5 pt-0 pb-3">{children}</div>
+      <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pt-0 pb-3">{children}</div>
     </>
   )
 }

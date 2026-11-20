@@ -26,7 +26,8 @@ export function SessionMetaLine({ session, childrenExpanded, onToggleChildren }:
 
   return (
     <div className="flex min-w-0 items-center gap-2 text-xs">
-      <p className="min-w-0 flex-1 truncate text-muted-foreground">{preview}</p>
+      {/* Without a latest turn (the engine has none yet), what runs the Session leads the line. */}
+      {preview ? <p className="min-w-0 flex-1 truncate text-muted-foreground">{preview}</p> : null}
       <span className="flex shrink-0 items-center gap-1.5 text-sidebar-secondary-foreground">
         {childCount > 0 && (
           <Button

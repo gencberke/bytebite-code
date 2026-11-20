@@ -41,7 +41,7 @@ export function ProviderSetup({
           <FolderOpen />
           Choose folder
         </Button>
-        <Button variant="secondary" onClick={onRefresh} disabled={view.checking}>
+        <Button variant="outline" onClick={onRefresh} disabled={view.checking}>
           {view.checking ? 'Checking Codex…' : 'Check Codex'}
         </Button>
         {view.models.length > 0 ? (

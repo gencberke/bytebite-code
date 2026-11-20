@@ -40,7 +40,9 @@ export function ChangedFileSection({ file, expanded, onExpandedChange, wrap, onL
       data-change-id={file.id}
       data-change-path={file.path}
       data-change-layer={file.layer}
-      className="border-b border-border"
+      data-expanded={expanded || undefined}
+      // An opened diff ends with a rule under which the next file's sticky header passes; closed files are a plain list.
+      className="data-expanded:border-b data-expanded:border-border"
     >
       <div className="sticky top-0 z-10 flex items-center bg-editor-surface">
         <RowButton

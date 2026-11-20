@@ -49,9 +49,9 @@ export function PanelTools({ tools, onOpen, onClose }: PanelToolsProps) {
   return (
     <div data-slot="panel-tools" className="flex min-h-0 flex-1 flex-col">
       <header data-tauri-drag-region className="flex h-bar shrink-0 items-center gap-1 pr-1.5 pl-3">
-        <span className="text-label text-sidebar-secondary-foreground">Side panel</span>
+        <span className="text-label text-foreground">Side panel</span>
         <div data-tauri-drag-region className="flex-1 self-stretch" />
-        <IconButton size="sm" label="Close side panel" onClick={onClose} className="text-sidebar-secondary-foreground">
+        <IconButton size="sm" label="Close side panel" onClick={onClose} className="text-muted-foreground">
           <X />
         </IconButton>
       </header>

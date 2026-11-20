@@ -240,9 +240,10 @@ export const workingWithPendingApproval = defineFixture({
         </>
       }
       dock={
+        // As the session screen stacks them: the request above, the task list docked to the composer.
         <>
-          <DockedTaskList list={taskList} />
           <ApprovalCard request={editApproval} onCancel={() => undefined} />
+          <DockedTaskList list={taskList} />
         </>
       }
       composer={{ turn: 'working', canSteer: true }}

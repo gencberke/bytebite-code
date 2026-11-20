@@ -95,8 +95,8 @@ export function ChangesPanel({
             <ChevronLeft />
           </PanelIconButton>
         ) : null}
-        <span className="text-label text-sidebar-secondary-foreground">Changes</span>
-        {workspace ? <span className="ml-1 text-xs text-sidebar-secondary-foreground">Uncommitted</span> : null}
+        <span className="text-label text-foreground">Changes</span>
+        {workspace ? <span className="ml-1 text-xs text-muted-foreground">Uncommitted</span> : null}
         {workspace || state.kind === 'no-git' || !scope || !onScopeChange ? null : (
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
@@ -138,7 +138,7 @@ export function ChangesPanel({
       ) : null}
 
       {state.kind === 'ready' && (files.length > 0 || (scope?.revertible && onInspectRevert)) ? (
-        <div className="flex h-control-md shrink-0 items-center gap-2 border-b border-sidebar-border pr-1.5 pl-3 text-xs text-sidebar-secondary-foreground">
+        <div className="flex h-control-md shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-3 text-xs text-muted-foreground">
           <span className="tabular-nums">{fileCount === 1 ? '1 file' : `${fileCount} files`}</span>
           {completeCounts ? <ChangeCounts additions={additions} deletions={deletions} /> : null}
           <div className="flex-1" />
@@ -272,7 +272,7 @@ function PanelIconButton({
       aria-pressed={pressed}
       disabled={disabled}
       onClick={onClick}
-      className="text-sidebar-secondary-foreground"
+      className="text-muted-foreground"
     >
       {children}
     </IconButton>

@@ -45,14 +45,20 @@ export function SessionTabStrip({ tabs, currentId, onSelect, onClose, onNewTab }
             key={tab.id}
             data-slot="session-tab"
             data-current={current ? 'true' : undefined}
-            className="group/tab relative flex h-control-sm max-w-56 min-w-24 flex-1 items-center rounded-md text-sidebar-secondary-foreground transition-control can-hover:hover:bg-sidebar-row-hover data-[current=true]:bg-sidebar-row-current data-[current=true]:text-sidebar-foreground"
+            className="group/tab relative flex h-control-sm max-w-56 min-w-24 grow basis-56 items-center rounded-md text-sidebar-secondary-foreground transition-control can-hover:hover:bg-sidebar-row-hover data-[current=true]:bg-sidebar-row-current data-[current=true]:text-sidebar-foreground"
           >
             <RowButton
               variant="quiet"
               aria-current={current ? 'page' : undefined}
               title={tab.title}
               onClick={() => onSelect(tab.id)}
-              className={cn('h-full gap-2 pl-2 text-row', lone ? 'pr-2' : 'pr-8')}
+              className={cn(
+                'h-full gap-2 pr-2 pl-2 text-row',
+                // Room for the close button only where it shows: always without a pointer, otherwise
+                // on the current, hovered or focused tab.
+                !lone &&
+                  'pr-8 can-hover:pr-2 can-hover:group-hover/tab:pr-8 can-hover:group-focus-within/tab:pr-8 can-hover:group-data-[current=true]/tab:pr-8'
+              )}
             >
               {tab.provider?.mark ? (
                 <ProviderMark provider={tab.provider} className="size-4 items-center justify-center" />

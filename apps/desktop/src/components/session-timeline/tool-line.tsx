@@ -116,26 +116,32 @@ export function ToolDetailContent({
     ? `[Output truncated: ${outputDroppedBytes === 4294967295 ? 'at least ' : ''}${outputDroppedBytes} bytes dropped]\n`
     : ''
   const displayed = prefix + (output ?? '')
+  if (!command && !displayed) return null
+  // One well: the command on its first line with Copy at its end, the output under it.
   return (
-    <>
-      {command && (
-        <pre className="surface-inset overflow-x-auto px-3 py-2 font-mono text-chat-code whitespace-pre-wrap text-chat-code-foreground">
-          {command}
+    <div className="surface-inset flex flex-col">
+      <div className="flex items-start">
+        {command ? (
+          <pre className="min-w-0 flex-1 overflow-x-auto px-3 py-2 font-mono text-chat-code whitespace-pre-wrap text-chat-code-foreground">
+            {command}
+          </pre>
+        ) : (
+          <span className="flex-1" />
+        )}
+        {displayed ? (
+          <CopyButton text={displayed} label="Copy output" disabled={copyDisabled} className="m-1 shrink-0" />
+        ) : null}
+      </div>
+      {displayed && (
+        <pre
+          className={cn(
+            'max-h-64 overflow-auto px-3 pb-2 font-mono text-chat-code whitespace-pre-wrap',
+            failed ? 'text-destructive' : 'text-chat-foreground-faint'
+          )}
+        >
+          {displayed}
         </pre>
       )}
-      {displayed && (
-        <div className="relative">
-          <CopyButton text={displayed} label="Copy output" disabled={copyDisabled} className="absolute top-0 right-0" />
-          <pre
-            className={cn(
-              'max-h-64 overflow-auto pr-8 pl-3 font-mono text-chat-code whitespace-pre-wrap',
-              failed ? 'text-destructive' : 'text-chat-foreground-faint'
-            )}
-          >
-            {displayed}
-          </pre>
-        </div>
-      )}
-    </>
+    </div>
   )
 }

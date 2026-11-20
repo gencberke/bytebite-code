@@ -106,7 +106,7 @@ export function ProviderManagement({ instances, onSave, onRemove, onCheck, onAck
                   instance.acknowledged ? (
                     <span className="text-xs text-muted-foreground">Version acknowledged for this app run</span>
                   ) : (
-                    <Button variant="secondary" size="xs" onClick={() => onAcknowledge(instance.id, instance.version!)}>
+                    <Button variant="outline" size="xs" onClick={() => onAcknowledge(instance.id, instance.version!)}>
                       Use this version
                     </Button>
                   )

@@ -72,6 +72,8 @@
   --color-chat-pane: var(--chat-pane);
   --color-panel: var(--panel);
   --color-inset: var(--inset);
+  --color-switch-off: var(--switch-off);
+  --color-switch-edge: var(--switch-edge);
   --color-chat-foreground: var(--chat-foreground);
   --color-chat-foreground-strong: var(--chat-foreground-strong);
   --color-chat-foreground-faint: var(--chat-foreground-faint);
@@ -227,6 +229,12 @@
   --inset-mix: 4%;
   /* A raised card on the white panel is the same tone, so it keeps a hairline in light. */
   --card-edge: var(--border);
+  /*
+   * A switch that is off: a translucent track, so it stands a step above any surface (a well
+   * included), and a thumb with an edge where it is white on a light track.
+   */
+  --switch-off: color-mix(in srgb, var(--foreground) 20%, transparent);
+  --switch-edge: color-mix(in srgb, var(--foreground) 18%, transparent);
   --card: #fff;
   --card-foreground: #0a0a0a;
   --popover: #fff;
@@ -317,14 +325,19 @@
   --ascii-hero-mix: 14%;
   --ascii-mark-mix: 78%;
   --inset-mix: 5%;
-  /* Raised a step above the panel (#1b1b1b), which is itself above the chrome: tone is enough. */
+  /*
+   * Raised a clear step above the panel (#1b1b1b) and above an inset well on it (about #262626),
+   * so a card reads as raised and a well as set in: tone is enough.
+   */
   --card-edge: transparent;
-  --card: #212121;
+  --switch-off: color-mix(in srgb, var(--foreground) 22%, transparent);
+  --switch-edge: transparent;
+  --card: #2b2b2b;
   --card-foreground: #f0f0f0;
-  --popover: #232323;
+  --popover: #2e2e2e;
   --popover-foreground: #f0f0f0;
   --floating-surface: rgba(0, 0, 0, 0.72);
-  --dialog-surface: rgba(35, 35, 35, 0.96);
+  --dialog-surface: rgba(46, 46, 46, 0.96);
   --primary: #e5e5e5;
   --primary-foreground: #171717;
   --secondary: #262626;
@@ -504,9 +517,9 @@
   --background: oklch(14.5% var(--tint-surface) var(--tint-hue));
   --editor-surface: oklch(23.5% var(--tint-surface) var(--tint-hue));
   --foreground: oklch(95.5% var(--tint-text) var(--tint-hue));
-  --card: oklch(24.8% var(--tint-surface) var(--tint-hue));
+  --card: oklch(28.8% var(--tint-surface) var(--tint-hue));
   --card-foreground: var(--foreground);
-  --popover: oklch(25.6% var(--tint-surface) var(--tint-hue));
+  --popover: oklch(29.6% var(--tint-surface) var(--tint-hue));
   --popover-foreground: var(--foreground);
   --secondary: oklch(26.9% var(--tint-surface) var(--tint-hue));
   --secondary-foreground: var(--foreground);
@@ -895,12 +908,11 @@
  * The element sets data-current="true" on the persistent current row.
  */
 @utility sidebar-row {
-  border: 1px solid transparent;
   border-radius: var(--radius-md);
   color: var(--sidebar-foreground);
   outline: 2px solid transparent;
   outline-offset: -2px;
-  transition-property: background-color, border-color, outline-color, box-shadow;
+  transition-property: background-color, outline-color, box-shadow;
   transition-duration: var(--motion-fast);
   transition-timing-function: var(--motion-ease);
   @variant can-hover {
@@ -991,7 +1003,7 @@
 /*
  * The app's ASCII art (HammerheadArt): still text in the mono face, inked with the text color, so
  * it stays monochrome in every theme and costs nothing per frame. A `mark` sits above the title of
- * an empty surface; a `hero` lies faint behind the empty New session canvas.
+ * an empty surface; a `hero`, faint, rises above the launch controls of the New session canvas.
  */
 @utility ascii-art {
   margin: 0;
@@ -1005,11 +1017,15 @@
   color: color-mix(in srgb, var(--chat-source-foreground) var(--ascii-ink, 50%), transparent);
   &[data-size='mark'] {
     --ascii-ink: var(--ascii-mark-mix);
-    font-size: 0.25rem;
+    font-size: 0.3125rem;
   }
   &[data-size='hero'] {
     --ascii-ink: var(--ascii-hero-mix);
-    font-size: 0.5rem;
+    font-size: 0.375rem;
+    /* On a short window the launch controls need the height; the hammerhead gives way. */
+    @media (max-height: 40rem) {
+      display: none;
+    }
   }
 }
 

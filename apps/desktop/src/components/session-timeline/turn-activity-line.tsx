@@ -7,11 +7,11 @@ export function TurnActivityLine({ label }: { label: string }) {
     <div
       data-slot="turn-activity-line"
       role="status"
-      className="flex min-h-control-sm items-center gap-2 px-1 text-sm text-chat-foreground"
+      className="flex min-h-control-sm items-center gap-1 px-1 text-sm text-chat-foreground"
     >
       {/* With reduced motion a still hourglass stands in for the spinner. */}
-      <Spinner className="motion-reduce:hidden" />
-      <Hourglass aria-hidden="true" className="hidden size-4 motion-reduce:block" />
+      <Spinner className="size-3.5 motion-reduce:hidden" />
+      <Hourglass aria-hidden="true" className="hidden size-3.5 motion-reduce:block" />
       <span>{label}</span>
     </div>
   )

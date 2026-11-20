@@ -87,7 +87,7 @@ export function AppShell({
         <div
           data-tauri-drag-region
           style={sidebarCollapsed ? undefined : { width: sidebarWidth }}
-          className="flex h-full shrink-0 items-center gap-0.5 px-1.5"
+          className="flex h-full shrink-0 items-center gap-0.5 px-2"
         >
           <WindowControlsInset />
           {sidebarCollapsed ? null : <div data-tauri-drag-region className="flex-1 self-stretch" />}

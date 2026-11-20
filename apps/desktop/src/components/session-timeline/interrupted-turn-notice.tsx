@@ -30,7 +30,7 @@ export function InterruptedTurnNotice({
       <TonedNotice
         notice={notice}
         actions={
-          <Button variant="secondary" size="sm" onClick={onContinue} disabled={continueDisabled}>
+          <Button variant="outline" size="sm" onClick={onContinue} disabled={continueDisabled}>
             Continue
           </Button>
         }
@@ -50,7 +50,7 @@ export function InterruptedTurnNotice({
       }}
       actions={
         <>
-          <Button variant="secondary" size="sm" onClick={onContinue} disabled={seconds === 0 || continueDisabled}>
+          <Button variant="outline" size="sm" onClick={onContinue} disabled={seconds === 0 || continueDisabled}>
             Continue now
           </Button>
           {onCancelAutoContinue ? (

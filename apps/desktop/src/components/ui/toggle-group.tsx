@@ -24,7 +24,8 @@ function ToggleGroup({
       data-size={size}
       className={cn(
         // It holds rounded-md items, so it takes the next radius step (STYLEGUIDE, Radius and elevation).
-        "inline-flex w-fit items-center gap-0.5 rounded-lg bg-secondary p-0.5",
+        // Its track is a translucent tint, so it stays a step above any surface, a settings well included.
+        "inline-flex w-fit items-center gap-0.5 rounded-lg bg-inset p-0.5",
         className
       )}
       {...props}

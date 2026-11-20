@@ -34,7 +34,7 @@ export function SessionSection({
     <section aria-label={label} data-slot="session-section" className="flex flex-col gap-0.5 not-first:mt-4">
       <header className="flex h-control-sm items-center gap-2 pr-1 pl-2 text-label text-sidebar-secondary-foreground">
         <span className="min-w-0 flex-1 truncate">{label}</span>
-        {count !== undefined && <span className="text-xs tabular-nums">{count}</span>}
+        {count !== undefined && <span className="text-xs font-normal tabular-nums">{count}</span>}
         {action}
       </header>
       {children}

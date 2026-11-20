@@ -38,13 +38,16 @@ export function SessionCard({
   const labelled = showStateLabel && session.state !== 'idle'
 
   return (
-    <SessionSurface label={session.title} current={current} onSelect={onSelect} className="gap-1 px-3 py-2">
+    <SessionSurface label={session.title} current={current} onSelect={onSelect} className="gap-1 px-2 py-2">
       <div className="flex min-w-0 items-center gap-2">
         <ProjectTile project={session.project} className="size-4" />
-        <span className="min-w-0 flex-1 truncate text-xs text-sidebar-secondary-foreground">{session.project.name}</span>
-        <SessionStateIcon state={session.state} />
-        <span className="shrink-0 text-xs text-sidebar-secondary-foreground tabular-nums">
-          {labelled ? sessionStateLabel[session.state] : session.timeLabel}
+        {/* The project is required to act on a card, so it keeps its name; the state label gives way first. */}
+        <span className="max-w-1/2 shrink-0 truncate text-xs text-sidebar-secondary-foreground">{session.project.name}</span>
+        <span className="flex min-w-0 flex-1 items-center justify-end gap-2 text-xs text-sidebar-secondary-foreground">
+          <SessionStateIcon state={session.state} />
+          <span className="min-w-0 truncate tabular-nums">
+            {labelled ? sessionStateLabel[session.state] : session.timeLabel}
+          </span>
         </span>
       </div>
       {renaming && onRenameCommit && onRenameCancel ? (
