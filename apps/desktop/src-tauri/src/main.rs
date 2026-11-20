@@ -24,6 +24,12 @@ use std::{
 use tauri::{Manager, State, ipc::Channel};
 use tokio::sync::Mutex;
 
+/// Quit stops owned work within this limit. The longest owned cleanup is a
+/// Codex stop deadline (5 s) followed by a process-tree kill (2 s). Past it the
+/// app exits; startup recovery then reaps what is left, as after a crash.
+/// Accepted installer work extends the wait (provider-checks spec).
+const SHUTDOWN_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 mod attachment_commands;
 mod editor;
 #[cfg(feature = "measure")]
@@ -646,7 +652,11 @@ fn main() {
                 let reaped = reaped.clone();
                 let errors = app.state::<Option<ErrorLog>>().inner().clone();
                 tauri::async_runtime::spawn(async move {
-                    engine.shutdown().await;
+                    if !engine.shutdown_within(SHUTDOWN_LIMIT).await
+                        && let Some(log) = &errors
+                    {
+                        log.record(LocalError::HostOperation);
+                    }
                     #[cfg(feature = "measure")]
                     let _ =
                         tauri::async_runtime::spawn_blocking(sphyrna_engine::measurement::finish)

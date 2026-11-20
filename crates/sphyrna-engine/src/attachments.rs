@@ -214,7 +214,7 @@ impl Engine {
         read_only: bool,
         operation: impl FnOnce(&State, &rusqlite::Connection) -> Result<T, String>,
     ) -> Result<T, String> {
-        let state = self.0.state.lock().unwrap();
+        let state = self.0.lock_state()?;
         let usable = if read_only {
             Self::history_readable(&state)
         } else {

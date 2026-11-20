@@ -9,7 +9,7 @@ impl Engine {
         session_id: &str,
     ) -> Result<WorkspaceChangesSnapshot, String> {
         let (epoch, workspace) = {
-            let state = self.0.state.lock().unwrap();
+            let state = self.0.lock_state()?;
             let session = state.sessions.get(session_id).ok_or("Session not found")?;
             (state.epoch.clone(), session.summary.workspace.clone())
         };
@@ -21,7 +21,7 @@ impl Engine {
             sphyrna_checkpoint::read_saved_session_workspace_changes(Path::new(&workspace))
                 .map_err(|error| error.to_string())?
         };
-        let state = self.0.state.lock().unwrap();
+        let state = self.0.lock_state()?;
         if state.epoch != epoch
             || state
                 .sessions

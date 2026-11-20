@@ -153,15 +153,28 @@ impl Engine {
             command_id, permit, ..
         } = &control
         else {
-            unreachable!("Steer effect owns a steer control");
+            // A Steer effect always carries a steer control.
+            return;
         };
         let command_id = command_id.clone();
         state
             .steer_permits
             .insert(session_id.clone(), permit.clone());
-        let runtime = &state.runtimes[&session_id];
-        let turn_id = runtime.turn_id.clone();
-        if runtime.controls.send(control).is_err() {
+        let sent = match state.runtimes.get(&session_id) {
+            Some(runtime) => Some((
+                runtime.turn_id.clone(),
+                runtime.controls.send(control).is_ok(),
+            )),
+            None => state
+                .sessions
+                .get(&session_id)
+                .and_then(|session| session.summary.latest_steer.as_ref())
+                .map(|steer| (steer.turn_id.clone(), false)),
+        };
+        let Some((turn_id, delivered)) = sent else {
+            return;
+        };
+        if !delivered {
             self.settle_steer(
                 state,
                 &session_id,
@@ -179,7 +192,10 @@ impl Engine {
             .steer_permits
             .get(session_id)
             .is_some_and(SteerPermit::revoke_before_submit)
-            && let Some(steer) = state.sessions[session_id].summary.latest_steer.clone()
+            && let Some(steer) = state
+                .sessions
+                .get(session_id)
+                .and_then(|session| session.summary.latest_steer.clone())
         {
             self.settle_steer(
                 state,
@@ -285,7 +301,7 @@ fn settle_item(
     let steer = summary
         .latest_steer
         .as_mut()
-        .expect("checked pending steer");
+        .ok_or("Steering is no longer pending")?;
     let mut item = history_canonical::item(connection, &steer.item_id)?;
     if item.turn_id != steer.turn_id
         || item.session_id != summary.id

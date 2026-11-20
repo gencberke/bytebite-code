@@ -124,7 +124,10 @@ impl Engine {
             receipt.error = Some("Choose a Project or use a managed workspace".into());
             return None;
         }
-        let mut setup = state.setup.clone().unwrap();
+        let Some(mut setup) = state.setup.clone() else {
+            receipt.error = Some("This provider does not use a draft setup".into());
+            return None;
+        };
         let workspace = path
             .as_deref()
             .map(|path| path.to_string_lossy().into_owned())
@@ -177,8 +180,11 @@ impl Engine {
         project_id: Option<String>,
         error: String,
     ) {
+        let Some(mut setup) = state.setup.clone() else {
+            return;
+        };
         state.setup_generation += 1;
-        let instance = state.setup.as_ref().unwrap().provider_instance.clone();
+        let instance = setup.provider_instance.clone();
         *state
             .provider_check_generations
             .entry(instance.clone())
@@ -191,7 +197,6 @@ impl Engine {
             check.error = Some(error.clone());
             changes.push(EntityUpdate::ProviderCheckChanged { check });
         }
-        let mut setup = state.setup.clone().unwrap();
         if workspace != setup.workspace || project_id != setup.project_id {
             setup.work_mode_revision = id();
         }
@@ -216,12 +221,23 @@ impl Engine {
             receipt.error = Some("Session not found".into());
             return None;
         };
-        let Some(index) = session.requests.get(&request_id) else {
+        let Some(mut request) = session
+            .requests
+            .get(&request_id)
+            .and_then(|index| session.detail.requests.get(*index))
+            .cloned()
+        else {
             receipt.error = Some("Request not found".into());
             return None;
         };
-        let mut request = session.detail.requests[*index].clone();
-        let turn = &session.detail.turns[session.turns[&request.turn_id]];
+        let Some(turn) = session
+            .turns
+            .get(&request.turn_id)
+            .and_then(|index| session.detail.turns.get(*index))
+        else {
+            receipt.error = Some("This Turn no longer accepts answers".into());
+            return None;
+        };
         if turn.status != TurnStatus::Working {
             receipt.error = Some("This Turn no longer accepts answers".into());
             return None;

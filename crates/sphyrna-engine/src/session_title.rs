@@ -119,7 +119,9 @@ impl Engine {
             .await;
             if let Some(inner) = engine.upgrade() {
                 let engine = Self(inner);
-                let mut state = engine.0.state.lock().unwrap();
+                let Ok(mut state) = engine.0.lock_state() else {
+                    return;
+                };
                 let Some(job) = state.title_jobs.remove(&target) else {
                     return;
                 };

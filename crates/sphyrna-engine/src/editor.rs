@@ -6,7 +6,7 @@ use std::path::PathBuf;
 impl Engine {
     /// Read the saved workspace and editor together, before the host resolves and opens a file.
     pub fn editor_context(&self, session_id: &str) -> Result<(PathBuf, EditorPreference), String> {
-        let state = self.0.state.lock().unwrap();
+        let state = self.0.lock_state()?;
         if state.store.is_none() {
             return Err("Settings are unavailable because the store could not be opened".into());
         }

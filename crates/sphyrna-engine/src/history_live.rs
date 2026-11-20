@@ -31,10 +31,13 @@ pub(super) fn live_item(
     let Some(session) = state.sessions.get(session_id) else {
         return Ok(header);
     };
-    let Some(index) = session.items.get(&header.id) else {
+    let Some(item) = session
+        .items
+        .get(&header.id)
+        .and_then(|index| session.detail.items.get(*index))
+    else {
         return Ok(header);
     };
-    let item = &session.detail.items[*index];
     if item.completed {
         return Ok(header);
     }
@@ -70,7 +73,14 @@ impl Engine {
         session_id: &str,
         read: impl FnOnce(&State, &HistoryStore) -> Result<T, HistoryReadError>,
     ) -> Result<T, HistoryReadError> {
-        let mut state = self.0.state.lock().unwrap();
+        let Ok(mut state) = self.0.lock_state() else {
+            return Err(HistoryStore::read_error(
+                session_id,
+                None,
+                HistoryReadErrorCode::StorageUnavailable,
+                ENGINE_FAILED,
+            ));
+        };
         let result = match state.store.as_ref() {
             Some(store) if Self::history_readable(&state) => read(&state, store),
             _ => Err(HistoryStore::storage_error(session_id, None)),
@@ -196,10 +206,13 @@ impl Engine {
         self.history_read(session_id, |state, store| {
             store.read_files_with(session_id, item_id, state.sequence, window, |mut file| {
                 if let Some(session) = state.sessions.get(session_id)
-                    && let Some(index) = session.items.get(item_id)
-                    && !session.detail.items[*index].completed
+                    && let Some(item) = session
+                        .items
+                        .get(item_id)
+                        .and_then(|index| session.detail.items.get(*index))
+                    && !item.completed
                 {
-                    let work = session.detail.items[*index]
+                    let work = item
                         .work
                         .as_ref()
                         .ok_or_else(|| HistoryStore::storage_error(session_id, Some(item_id)))?;
@@ -246,9 +259,9 @@ impl Engine {
                     None
                 };
                 if let Some((item_id, index, file)) = target
-                    && !session.detail.items[index].completed
+                    && let Some(item) = session.detail.items.get(index)
+                    && !item.completed
                 {
-                    let item = &session.detail.items[index];
                     let canonical_id = match (field.as_str(), &file) {
                         ("text", None) => {
                             store

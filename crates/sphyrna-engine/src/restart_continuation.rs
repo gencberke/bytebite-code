@@ -290,11 +290,12 @@ impl Engine {
                     }
                 }
             } else {
-                let offer = state.restart_offers.get_mut(session_id).unwrap();
-                offer.attempt = Some(receipt.command_id.clone());
-                if ticket.is_none() {
-                    offer.countdown = None;
-                    offer.skip_automatic = true;
+                if let Some(offer) = state.restart_offers.get_mut(session_id) {
+                    offer.attempt = Some(receipt.command_id.clone());
+                    if ticket.is_none() {
+                        offer.countdown = None;
+                        offer.skip_automatic = true;
+                    }
                 }
                 self.publish_restart(state, session_id);
             }

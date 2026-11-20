@@ -443,6 +443,40 @@ async fn exit_without_result_fails() {
     assert!(error.contains("without a result"), "{error}");
 }
 #[tokio::test]
+async fn exit_while_a_descendant_holds_output_fails_within_the_watchdog() {
+    // During the Turn, a background child in its own process group (so launchd
+    // does not end it with the job) inherits Claude's output and keeps it open
+    // after the scripted Claude exits without a result (GEN-157).
+    let f = Fixture::new("missing-terminal");
+    let executable = f.root.join("claude");
+    let script = std::fs::read_to_string(&executable).unwrap();
+    let holder = f.root.join("holder-pid");
+    let script = script.replacen(
+        "exec ",
+        &format!(
+            "if [ \"$phase\" = --session-id ]; then set -m; /bin/sleep 120 & echo $! > '{}'; set +m; fi\nexec ",
+            holder.display()
+        ),
+        1,
+    );
+    std::fs::write(&executable, script).unwrap();
+    let (_controls, _events, task) = f.start();
+    let error = timeout(Duration::from_secs(10), task)
+        .await
+        .expect("the Turn ends while the descendant still holds output")
+        .unwrap()
+        .unwrap_err();
+    assert!(error.contains("without a result"), "{error}");
+    let pid = std::fs::read_to_string(holder).unwrap();
+    assert!(
+        !std::process::Command::new("/bin/kill")
+            .args(["-0", pid.trim()])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+#[tokio::test]
 async fn fragmented_frames_preserve_stream() {
     let f = Fixture::new("fragmented-output");
     let (_controls, mut events, task) = f.start();

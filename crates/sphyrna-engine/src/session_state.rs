@@ -113,7 +113,12 @@ impl SessionState {
             self.live_revisions
                 .insert(item.id.clone(), LiveRevisions::new());
         }
-        if let Some(index) = self.items.get(&item.id).copied() {
+        if let Some(index) = self
+            .items
+            .get(&item.id)
+            .copied()
+            .filter(|index| *index < self.detail.items.len())
+        {
             if item.completed && !preserve_work {
                 self.detail.items.remove(index);
             } else {
@@ -187,7 +192,12 @@ impl SessionState {
         self.reindex_items();
     }
     pub fn request(&mut self, request: ApprovalRequest) {
-        if let Some(index) = self.requests.get(&request.id).copied() {
+        if let Some(index) = self
+            .requests
+            .get(&request.id)
+            .copied()
+            .filter(|index| *index < self.detail.requests.len())
+        {
             if request.status != sphyrna_contracts::RequestStatus::Pending {
                 self.detail.requests.remove(index);
             } else {

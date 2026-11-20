@@ -121,7 +121,10 @@ impl Engine {
             ));
             return None;
         }
-        let previous = session.detail.turns.last().expect("Session has a Turn");
+        let Some(previous) = session.detail.turns.last() else {
+            receipt.error = Some("This Session has no Turn to continue.".into());
+            return None;
+        };
         let selection = session
             .summary
             .next_model_selection

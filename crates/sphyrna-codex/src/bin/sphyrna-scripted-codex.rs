@@ -390,6 +390,7 @@ async fn main() {
     let mut first_resolved = false;
     let mut request_closed = false;
     let mut question_wrong_sent = false;
+    let mut foreign_sent = false;
     let mut refusal_received = false;
     let mut second_question_sent = false;
     let mut second_answered = false;
@@ -715,6 +716,25 @@ async fn main() {
                     continue;
                 }
                 if scenario=="history-crash" || (scenario=="continuation-detached" && resumed && dir.join("hold-resume").exists()) { continue; }
+                // Codex's own subagent runs in another thread of the same app-server.
+                if scenario=="other-thread" {
+                    if !foreign_sent {
+                        let foreign="subagent-thread";
+                        let mut child=item("subagent-message","agentMessage",&workspace,"completed");child["text"]=json!("Subagent reply.");
+                        notify("item/started",json!({"threadId":foreign,"turnId":"subagent-turn","item":item("subagent-message","agentMessage",&workspace,"inProgress")})).await;
+                        notify("item/agentMessage/delta",json!({"threadId":foreign,"turnId":"subagent-turn","itemId":"subagent-message","delta":"Subagent reply."})).await;
+                        notify("item/completed",json!({"threadId":foreign,"turnId":"subagent-turn","item":child})).await;
+                        notify("error",json!({"threadId":foreign,"turnId":"subagent-turn","error":{"message":"subagent failure"},"willRetry":false})).await;
+                        notify("turn/completed",json!({"threadId":foreign,"turn":{"id":"subagent-turn","status":"failed","error":{"message":"subagent failure"},"items":[]}})).await;
+                        send(json!({"id":"foreign-approval","method":"item/commandExecution/requestApproval","params":{"threadId":foreign,"turnId":"subagent-turn","itemId":"subagent-work","startedAtMs":0,"command":"true","cwd":workspace}})).await;
+                        foreign_sent=true;journal(&dir,"foreign-sent",json!({}));
+                    }
+                    if !refusal_received {continue;}
+                    notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&workspace,"completed")})).await;
+                    notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
+                    active=false;journal(&dir,"terminal",json!("completed"));
+                    continue;
+                }
                 if scenario.starts_with("history-terminal-") {
                     if !dir.join("continue").exists(){continue;}
                     let mut stale_command=item("work","commandExecution",&workspace,"inProgress");stale_command["aggregatedOutput"]=json!("UNFINISHED_TERMINAL_STALE_COMMAND");
@@ -764,7 +784,7 @@ async fn main() {
                         send(json!({"id":approval_id,"method":"item/tool/requestUserInput","params":params})).await;
                         approval_sent=true;journal(&dir,"question",json!({"id":approval_id}));
                     }
-                    if scenario=="question-nonblocking" && refusal_received && dir.join("continue").exists() {
+                    if matches!(scenario.as_str(), "question-nonblocking" | "question-request-wrong-thread") && refusal_received && dir.join("continue").exists() {
                         notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;active=false;continue;
                     }
                     if scenario=="question-preclose" && !request_closed && dir.join("preclose").exists() {

@@ -126,7 +126,9 @@ impl State {
             if let Some(other) = self.maintenance.installations.get(instance) {
                 other.target.can_update() && other.target.identity() == identity
             } else {
-                self.provider_checks[instance].availability.is_none()
+                self.provider_checks
+                    .get(instance)
+                    .is_none_or(|check| check.availability.is_none())
             }
         })
     }
@@ -280,7 +282,9 @@ impl Engine {
                 tokio::time::sleep(POLL_INTERVAL).await;
                 let Some(inner) = weak.upgrade() else { break };
                 let engine = Engine(inner);
-                let mut state = engine.0.state.lock().unwrap();
+                let Ok(mut state) = engine.0.lock_state() else {
+                    break;
+                };
                 if state.closing {
                     break;
                 }
@@ -359,7 +363,9 @@ impl Engine {
             };
             let Some(inner) = weak.upgrade() else { return };
             let engine = Engine(inner);
-            let mut state = engine.0.state.lock().unwrap();
+            let Ok(mut state) = engine.0.lock_state() else {
+                return;
+            };
             if state.closing
                 || !state.update_checks_enabled()
                 || state.provider_is_updating(&key)
@@ -470,7 +476,13 @@ impl Engine {
             {
                 continue;
             }
-            let kind = &state.provider_checks[&entry.provider_instance].provider;
+            let Some(kind) = state
+                .provider_checks
+                .get(&entry.provider_instance)
+                .map(|check| &check.provider)
+            else {
+                continue;
+            };
             let Some(installed) = state
                 .maintenance
                 .installations
@@ -588,7 +600,9 @@ impl Engine {
         let mut report = |output: String| {
             let Some(inner) = weak.upgrade() else { return };
             let engine = Engine(inner);
-            let mut state = engine.0.state.lock().unwrap();
+            let Ok(mut state) = engine.0.lock_state() else {
+                return;
+            };
             for notice in state.maintenance.notices.values_mut() {
                 if notice.state == ProviderUpdateState::Updating
                     && reported_instances.contains(&notice.provider_instance)
@@ -630,7 +644,9 @@ impl Engine {
         let engine = Engine(inner);
         let mut events = engine.0.updates.subscribe();
         let verification_instances = {
-            let mut state = engine.0.state.lock().unwrap();
+            let Ok(mut state) = engine.0.lock_state() else {
+                return;
+            };
             state.maintenance.verifying.insert(target.kind.clone());
             let instances: Vec<_> = state
                 .same_provider_instances(&target.kind)
@@ -650,7 +666,9 @@ impl Engine {
         let _ = tokio::time::timeout(VERIFY_TIMEOUT, async {
             loop {
                 {
-                    let state = engine.0.state.lock().unwrap();
+                    let Ok(state) = engine.0.lock_state() else {
+                        break;
+                    };
                     if state.closing
                         || verification_instances.iter().all(|instance| {
                             state
@@ -672,7 +690,9 @@ impl Engine {
         })
         .await;
 
-        let mut state = engine.0.state.lock().unwrap();
+        let Ok(mut state) = engine.0.lock_state() else {
+            return;
+        };
         state.maintenance.verifying.remove(&target.kind);
         state.maintenance.active.remove(&target.kind);
         for instance in target.instances {
@@ -735,6 +755,17 @@ impl Engine {
         }
     }
 
+    /// Whether accepted installer work is still running. Quit waits for it
+    /// (provider-checks spec), so a host shutdown limit must not cut it off.
+    pub fn installer_running(&self) -> bool {
+        let state = self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.maintenance.jobs.iter().any(|job| !*job.borrow())
+    }
+
     pub(super) fn cancel_update_probes(&self, state: &mut State) -> Vec<JoinHandle<()>> {
         let mut jobs = std::mem::take(&mut state.maintenance.finishing_probes);
         jobs.extend(state.maintenance.probing.drain().map(|(_, job)| job));
@@ -749,17 +780,19 @@ impl Engine {
 async fn timeout_launches(weak: &Weak<Inner>, kind: &str) -> Result<(), String> {
     tokio::time::timeout(LAUNCH_GRACE, async {
         loop {
-            let Some(inner) = weak.upgrade() else { break };
+            let Some(inner) = weak.upgrade() else {
+                return Ok(());
+            };
             let ready = {
-                let state = inner.state.lock().unwrap();
+                let state = inner.lock_state()?;
                 state.closing || state.installer_turns_ready(kind)
             };
             if ready {
-                break;
+                return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
     })
     .await
-    .map_err(|_| "A running Turn is still starting. Retry when it is ready.".into())
+    .map_err(|_| "A running Turn is still starting. Retry when it is ready.".to_string())?
 }

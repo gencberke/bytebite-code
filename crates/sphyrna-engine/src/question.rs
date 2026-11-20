@@ -48,12 +48,23 @@ impl Engine {
             receipt.error = Some("Session not found".into());
             return None;
         };
-        let Some(index) = session.requests.get(&request_id) else {
+        let Some(mut request) = session
+            .requests
+            .get(&request_id)
+            .and_then(|index| session.detail.requests.get(*index))
+            .cloned()
+        else {
             receipt.error = Some("Request not found".into());
             return None;
         };
-        let mut request = session.detail.requests[*index].clone();
-        let turn = &session.detail.turns[session.turns[&request.turn_id]];
+        let Some(turn) = session
+            .turns
+            .get(&request.turn_id)
+            .and_then(|index| session.detail.turns.get(*index))
+        else {
+            receipt.error = Some("Request is no longer answerable or already submitting".into());
+            return None;
+        };
         let Some(question) = request.question.as_mut() else {
             receipt.error = Some("This Request is not a question".into());
             return None;

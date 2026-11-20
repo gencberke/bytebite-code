@@ -12,7 +12,9 @@ pub(super) fn valid_resolved_model(model: &str) -> bool {
 
 impl Engine {
     pub(super) fn ingest(&self, session_id: &str, turn_id: &str, event: ProviderEvent) {
-        let mut state = self.0.state.lock().unwrap();
+        let Ok(mut state) = self.0.lock_state() else {
+            return;
+        };
         if state.closing || Self::storage_failed(&state) {
             return;
         }
@@ -56,10 +58,13 @@ impl Engine {
         let Some(session) = state.sessions.get(session_id) else {
             return;
         };
-        let Some(index) = session.turns.get(turn_id) else {
+        let Some(turn) = session
+            .turns
+            .get(turn_id)
+            .and_then(|index| session.detail.turns.get(*index))
+        else {
             return;
         };
-        let turn = &session.detail.turns[*index];
         if !turn.status.is_active() {
             return;
         }
@@ -160,7 +165,8 @@ impl Engine {
             ProviderEvent::VersionDetected { .. }
             | ProviderEvent::UsageFinalized { .. }
             | ProviderEvent::SteeringReady
-            | ProviderEvent::SteerResult { .. } => unreachable!(),
+            // Handled before this match; nothing more to record.
+            | ProviderEvent::SteerResult { .. } => return,
             ProviderEvent::TasksUpdated { tasks } => {
                 if !tasks.is_valid()
                     || turn
@@ -481,11 +487,14 @@ impl Engine {
             | ProviderEvent::RequestResolved { reference }
             | ProviderEvent::RequestExpired { reference }
             | ProviderEvent::RequestCancelled { reference } => {
-                let Some(index) = session.request_references.get(&(turn_id.into(), reference))
+                let Some(mut request) = session
+                    .request_references
+                    .get(&(turn_id.into(), reference))
+                    .and_then(|index| session.detail.requests.get(*index))
+                    .cloned()
                 else {
                     return;
                 };
-                let mut request = session.detail.requests[*index].clone();
                 if request.status != RequestStatus::Pending {
                     return;
                 }
@@ -572,7 +581,7 @@ impl Engine {
         }
         let live_append = !durable && summary.pending_requests == 0 && changes.iter().any(|change| {
             matches!(change, EntityUpdate::ContentAppended { item_id, field: ContentField::Text, .. }
-                if session.items.get(item_id).is_some_and(|index| session.detail.items[*index].kind == ItemKind::AssistantMessage))
+                if session.items.get(item_id).and_then(|index| session.detail.items.get(*index)).is_some_and(|item| item.kind == ItemKind::AssistantMessage))
         });
         let previous_preview = live_append.then(|| session.live_preview());
         if durable {
@@ -580,15 +589,15 @@ impl Engine {
             changes.push(EntityUpdate::SessionChanged { session: summary });
         }
         if self.transition(&mut state, changes, None, durable) {
-            if let Some(previous) = previous_preview {
-                let session = &state.sessions[session_id];
-                if session.live_preview() != previous {
-                    let summary = session.summary.clone();
-                    self.publish(
-                        &mut state,
-                        EntityUpdate::SessionChanged { session: summary },
-                    );
-                }
+            if let Some(previous) = previous_preview
+                && let Some(session) = state.sessions.get(session_id)
+                && session.live_preview() != previous
+            {
+                let summary = session.summary.clone();
+                self.publish(
+                    &mut state,
+                    EntityUpdate::SessionChanged { session: summary },
+                );
             }
             if terminal {
                 revoke(&mut state, session_id);
@@ -640,7 +649,7 @@ fn existing_item<'a>(
     session
         .item_references
         .get(&(turn_id.into(), reference.unwrap_or_default().into()))
-        .map(|i| &session.detail.items[*i])
+        .and_then(|i| session.detail.items.get(*i))
 }
 fn referenced_item(
     session: &SessionState,

@@ -24,24 +24,30 @@ struct PendingLive {
 type ItemKey = (String, String);
 
 impl PreparedEvent {
-    pub(super) fn publish(mut self, engine: &Engine, state: &mut State) {
+    /// Expose one committed event. Memory that no longer matches the batch is
+    /// refused rather than indexed; the caller reports it as a failed read.
+    pub(super) fn publish(mut self, engine: &Engine, state: &mut State) -> Result<(), String> {
         // transition reserved the entire event batch before starting the transaction.
         state.sequence = state
             .sequence
             .checked_add(1)
-            .expect("reserved event sequence");
+            .ok_or("History sequence exhausted")?;
         if let Some(change) = self.change {
-            state.apply(&change);
+            state.apply(&change)?;
         }
         if let EngineUpdate::SessionChanged { session } = &mut self.update {
-            *session = state.sessions[&session.id].visible_summary();
+            *session = state
+                .sessions
+                .get(&session.id)
+                .ok_or("Session is missing")?
+                .visible_summary();
         }
         if let Some(live) = self.live {
             // The batch was checked against the same locked state before commit.
             let session = state
                 .sessions
                 .get_mut(&live.session_id)
-                .expect("prepared Session");
+                .ok_or("Session is missing")?;
             session
                 .live_revisions
                 .insert(live.item_id.clone(), live.revisions);
@@ -51,6 +57,7 @@ impl PreparedEvent {
             sequence: state.sequence,
             update: self.update,
         });
+        Ok(())
     }
 }
 
@@ -98,7 +105,12 @@ fn append_piece(
             .get(session_id)
             .ok_or("Live Session is missing")?;
         let index = session.items.get(item_id).ok_or("Live Item is missing")?;
-        let item = session.detail.items[*index].clone();
+        let item = session
+            .detail
+            .items
+            .get(*index)
+            .ok_or("Live Item is missing")?
+            .clone();
         let revisions = session
             .live_revisions
             .get(item_id)

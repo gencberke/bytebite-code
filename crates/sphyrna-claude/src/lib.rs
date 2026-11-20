@@ -761,11 +761,17 @@ async fn run_turn(
     let mut tasks = turn_progress::Tasks::default();
     let mut tools: HashMap<String, (String, String)> = HashMap::new();
     let startup_deadline = Instant::now() + Duration::from_secs(15);
+    // A descendant can keep Claude's output open after Claude itself exits, so
+    // end of output alone may never arrive. Watch the process, as Codex does.
+    let mut monitor = time::interval(Duration::from_millis(200));
+    let mut exit_deadline = None;
     enum Incoming {
         Control(Option<ProviderControl>),
         Frame(Result<Value, String>),
         Deadline,
         StartupDeadline,
+        Monitor,
+        ExitDeadline,
     }
     loop {
         let incoming = tokio::select! {
@@ -774,8 +780,22 @@ async fn run_turn(
             _=async {if let Some(d)=deadline {time::sleep_until(d).await} else {std::future::pending::<()>().await}}, if stopping => Incoming::Deadline,
             _=time::sleep_until(startup_deadline), if !verified && !stopping => Incoming::StartupDeadline,
             frame=rt.read()=>Incoming::Frame(frame),
+            _=monitor.tick(), if exit_deadline.is_none() => Incoming::Monitor,
+            _=async {if let Some(d)=exit_deadline {time::sleep_until(d).await} else {std::future::pending::<()>().await}}, if exit_deadline.is_some() => Incoming::ExitDeadline,
         };
         match incoming {
+            Incoming::Monitor => {
+                if rt.job.root_exited() {
+                    // Frames already written still drain before the deadline.
+                    exit_deadline = Some(Instant::now() + Duration::from_secs(1));
+                }
+            }
+            Incoming::ExitDeadline => {
+                if stopping {
+                    return Ok(Some(Outcome::Interrupted.into()));
+                }
+                return Err("Claude ended without a result".into());
+            }
             Incoming::Control(control) => match control {
                 Some(ProviderControl::Interrupt) => {
                     pending.clear();

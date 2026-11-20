@@ -866,18 +866,19 @@ impl RunState {
             {
                 return Ok(None);
             }
+            // Another thread, such as one of Codex's own subagents, does not
+            // belong to this Turn. As in T3 Code, its notifications are ignored
+            // and its blocking requests are refused, and the Turn goes on.
             if let Some(thread) = p.get("threadId").and_then(Value::as_str)
                 && thread != thread_id
             {
-                if method == "serverRequest/resolved" && message.get("id").is_none() {
-                    let key = serde_json::to_string(&p["requestId"]).unwrap();
-                    // A standalone MCP decline can have a foreign resolution
-                    // notification. It has no answerable Request in this Turn.
-                    if seen_approval_ids.contains(&key) && !approvals.contains_key(&key) {
-                        return Ok(None);
-                    }
+                if let Some(id) = message.get("id") {
+                    let error = "The request belongs to another Codex thread";
+                    runtime
+                        .write(&json!({"id":id,"error":{"code":-32600,"message":error}}))
+                        .await?;
                 }
-                return Err("Codex event belongs to another thread".into());
+                return Ok(None);
             }
             if let Some(turn) = p.get("turnId").and_then(Value::as_str)
                 && turn != turn_id

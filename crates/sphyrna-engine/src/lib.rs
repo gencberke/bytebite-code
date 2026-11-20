@@ -164,13 +164,15 @@ impl State {
             sessions: self
                 .order
                 .iter()
-                .map(|id| self.sessions[id].visible_summary())
+                .filter_map(|id| self.sessions.get(id).map(SessionState::visible_summary))
                 .collect(),
             setup: self.setup.clone(),
             storage: self.storage.clone(),
         }
     }
-    fn apply(&mut self, update: &EntityUpdate) {
+    /// Apply one change to memory. A change for a missing Session or Item is
+    /// refused, never indexed, so inconsistent state cannot panic under the lock.
+    fn apply(&mut self, update: &EntityUpdate) -> Result<(), String> {
         match update {
             EntityUpdate::ProviderProfilesChanged {
                 profiles: active,
@@ -225,7 +227,10 @@ impl State {
                 }
             }
             EntityUpdate::TurnChanged { session_id, turn } => {
-                let session = self.sessions.get_mut(session_id).unwrap();
+                let session = self
+                    .sessions
+                    .get_mut(session_id)
+                    .ok_or("Session is missing")?;
                 if turn.status.is_active() {
                     self.active_workspaces
                         .insert(session.detail.workspace.clone(), session_id.clone());
@@ -241,7 +246,7 @@ impl State {
             EntityUpdate::ItemChanged { session_id, item } => self
                 .sessions
                 .get_mut(session_id)
-                .unwrap()
+                .ok_or("Session is missing")?
                 .item(item.clone()),
             EntityUpdate::RequestChanged {
                 session_id,
@@ -249,7 +254,7 @@ impl State {
             } => self
                 .sessions
                 .get_mut(session_id)
-                .unwrap()
+                .ok_or("Session is missing")?
                 .request(request.clone()),
             EntityUpdate::ContentAppended {
                 session_id,
@@ -258,9 +263,20 @@ impl State {
                 fragment,
                 trim_start_bytes,
             } => {
-                let s = self.sessions.get_mut(session_id).unwrap();
-                let item = &mut s.detail.items[s.items[item_id]];
-                let revisions = s.live_revisions.get_mut(item_id).unwrap();
+                let s = self
+                    .sessions
+                    .get_mut(session_id)
+                    .ok_or("Session is missing")?;
+                let index = *s.items.get(item_id).ok_or("Live Item is missing")?;
+                let item = s
+                    .detail
+                    .items
+                    .get_mut(index)
+                    .ok_or("Live Item is missing")?;
+                let revisions = s
+                    .live_revisions
+                    .get_mut(item_id)
+                    .ok_or("Live Item revision is missing")?;
                 match field {
                     ContentField::Text => {
                         item.text.push_str(fragment);
@@ -270,6 +286,9 @@ impl State {
                         if let Some(work) = &mut item.work {
                             work.output.push_str(fragment);
                             let trim = *trim_start_bytes as usize;
+                            if !work.output.is_char_boundary(trim) {
+                                return Err("Live output trim is outside the output".into());
+                            }
                             work.output.drain(..trim);
                             work.output_dropped_bytes =
                                 work.output_dropped_bytes.saturating_add(*trim_start_bytes);
@@ -284,17 +303,37 @@ impl State {
                 self.runtime_recovery_error = error.clone()
             }
         }
+        Ok(())
     }
 }
+/// The refusal for every command once a panic under the engine lock has left
+/// state that can no longer be trusted (GEN-157).
+pub(crate) const ENGINE_FAILED: &str =
+    "An internal error stopped the engine; restart the application to continue.";
+/// A command panicked without holding the engine lock; engine state is intact.
+const COMMAND_FAILED: &str = "An internal error stopped this command; try it again.";
 struct Inner {
     state: measurement::EngineLock<State>,
     #[cfg(test)]
     queue_start_hook: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    #[cfg(test)]
+    panic_under_lock: std::sync::atomic::AtomicBool,
     updates: broadcast::Sender<EngineEvent>,
     recovery_worker: Mutex<Option<std::thread::JoinHandle<()>>>,
     fixture_workspace: PathBuf,
     managed_workspace_root: Option<PathBuf>,
     error_log: Option<ErrorLog>,
+}
+impl Inner {
+    /// Lock engine state, or refuse once a panic under the lock has poisoned it.
+    /// The poisoned state is never used for new work.
+    #[track_caller]
+    fn lock_state(&self) -> Result<impl std::ops::DerefMut<Target = State> + '_, String> {
+        self.state.lock().map_err(|_| ENGINE_FAILED.to_string())
+    }
+    fn failed(&self) -> bool {
+        self.state.lock().is_err()
+    }
 }
 #[derive(Clone)]
 struct Admission {
@@ -309,8 +348,13 @@ struct AdmissionGuard {
 }
 impl Drop for AdmissionGuard {
     fn drop(&mut self) {
-        if let Some(inner) = self.engine.upgrade() {
-            inner.state.lock().unwrap().admissions.remove(&self.id);
+        // While unwinding this thread may still hold the engine lock; never
+        // lock here then. The admission entry only matters to a live engine.
+        if !std::thread::panicking()
+            && let Some(inner) = self.engine.upgrade()
+            && let Ok(mut state) = inner.lock_state()
+        {
+            state.admissions.remove(&self.id);
         }
         self.finished.send_replace(true);
     }
@@ -360,12 +404,18 @@ impl StoreRuntimeRegistry {
 impl RuntimeRegistry for StoreRuntimeRegistry {
     fn store(&self, id: &str, token: &str) -> Result<(), String> {
         self.update(|store| store.store_runtime(id, token, &self.provider_instance))?;
-        self.pending.lock().unwrap().insert(id.to_string());
+        self.pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.to_string());
         Ok(())
     }
     fn remove(&self, id: &str) -> Result<(), String> {
         self.update(|store| store.remove_runtime(id, &self.provider_instance))?;
-        self.pending.lock().unwrap().remove(id);
+        self.pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id);
         Ok(())
     }
 }
@@ -378,7 +428,7 @@ impl StoreRuntimeRegistry {
             .inner
             .upgrade()
             .ok_or("Application is no longer available")?;
-        let mut state = inner.state.lock().unwrap();
+        let mut state = inner.lock_state()?;
         let result = state
             .store
             .as_mut()
@@ -392,11 +442,18 @@ impl StoreRuntimeRegistry {
 }
 impl Drop for StoreRuntimeRegistry {
     fn drop(&mut self) {
-        if self.pending.get_mut().unwrap().is_empty() {
+        let clean = self
+            .pending
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty();
+        // Never lock while unwinding: this thread may hold the engine lock.
+        if clean || std::thread::panicking() {
             return;
         }
-        if let Some(inner) = self.inner.upgrade() {
-            let mut state = inner.state.lock().unwrap();
+        if let Some(inner) = self.inner.upgrade()
+            && let Ok(mut state) = inner.lock_state()
+        {
             Engine(inner.clone()).publish(&mut state, EntityUpdate::RuntimeRecoveryChanged {
                 error: Some("Provider work could not be cleaned up. Restart the application to retry cleanup.".into()),
             });
@@ -411,7 +468,7 @@ fn id() -> String {
 fn now() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .unwrap()
+        .unwrap_or_default()
         .as_millis() as f64
 }
 
@@ -651,20 +708,23 @@ impl Engine {
             "storeAvailable": state.store.is_some(),
             "sessions": state.order.len(),
         });
+        let recover_runtimes =
+            (!owned.is_empty() && state.store.is_some()).then(|| state.providers.clone());
         let engine = Self(Arc::new(Inner {
             state: measurement::EngineLock::new(state),
             #[cfg(test)]
             queue_start_hook: Mutex::new(None),
+            #[cfg(test)]
+            panic_under_lock: std::sync::atomic::AtomicBool::new(false),
             updates,
             recovery_worker: Mutex::new(None),
             fixture_workspace: workspace,
             managed_workspace_root,
             error_log,
         }));
-        if !owned.is_empty() && engine.0.state.lock().unwrap().store.is_some() {
+        if let Some(providers) = recover_runtimes {
             // Keep the single-store lock until the recovery worker has finished.
             let inner = engine.0.clone();
-            let providers = engine.0.state.lock().unwrap().providers.clone();
             let worker = std::thread::spawn(move || {
                 for (id, token, provider_instance) in owned {
                     let result = providers
@@ -674,7 +734,7 @@ impl Engine {
                         })
                         .and_then(|provider| provider.reap_runtime(&token))
                         .and_then(|()| {
-                            let mut state = inner.state.lock().unwrap();
+                            let mut state = inner.lock_state()?;
                             state
                                 .store
                                 .as_mut()
@@ -684,7 +744,9 @@ impl Engine {
                     if let Err(error) = result {
                         let engine = Engine(inner.clone());
                         engine.record_local_error(LocalError::Recovery);
-                        let mut state = inner.state.lock().unwrap();
+                        let Ok(mut state) = inner.lock_state() else {
+                            return;
+                        };
                         engine.publish(
                             &mut state,
                             EntityUpdate::RuntimeRecoveryChanged {
@@ -696,13 +758,19 @@ impl Engine {
                         return;
                     }
                 }
-                let mut state = inner.state.lock().unwrap();
+                let Ok(mut state) = inner.lock_state() else {
+                    return;
+                };
                 Engine(inner.clone()).publish(
                     &mut state,
                     EntityUpdate::RuntimeRecoveryChanged { error: None },
                 );
             });
-            *engine.0.recovery_worker.lock().unwrap() = Some(worker);
+            *engine
+                .0
+                .recovery_worker
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(worker);
         }
         #[cfg(feature = "measure")]
         measurement::record_event("startup.engineReady", None, None, None, Some(ready));
@@ -747,7 +815,12 @@ impl Engine {
     }
     #[cfg(any(test, feature = "diagnostics"))]
     pub fn snapshot(&self) -> HistorySnapshot {
-        let s = self.0.state.lock().unwrap();
+        // Diagnostics read the last state even after a failure.
+        let s = self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (sessions, storage) = match Self::diagnostic_sessions(&s) {
             Ok(sessions) => (sessions, s.storage.clone()),
             Err(error) if s.store.is_some() => (
@@ -772,7 +845,7 @@ impl Engine {
     }
     #[cfg(any(test, feature = "diagnostics"))]
     pub fn detail(&self, session_id: &str) -> Result<SessionDetail, String> {
-        let s = self.0.state.lock().unwrap();
+        let s = self.0.lock_state()?;
         Ok(SessionDetail {
             sequence: s.sequence,
             session: Self::diagnostic_sessions(&s)?
@@ -782,7 +855,7 @@ impl Engine {
         })
     }
     pub fn read_settings(&self) -> Result<SettingsSnapshot, String> {
-        let state = self.0.state.lock().unwrap();
+        let state = self.0.lock_state()?;
         if state.store.is_none() {
             return Err("Settings are unavailable because the store could not be opened".into());
         }
@@ -792,7 +865,13 @@ impl Engine {
         })
     }
     pub fn subscribe(&self) -> Subscription {
-        let state = self.0.state.lock().unwrap();
+        // After a failure the renderer still gets the last state to show;
+        // every command it sends is then refused with the restart message.
+        let state = self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         Subscription {
             snapshot: state.snapshot(),
             events: self.0.updates.subscribe(),
@@ -934,8 +1013,8 @@ impl Engine {
             return;
         };
         state.sequence = sequence;
-        state.apply(&update);
-        let wire = (|| -> Result<EngineUpdate, String> {
+        let applied = state.apply(&update);
+        let wire = applied.and_then(|()| -> Result<EngineUpdate, String> {
             Ok(match update {
                 EntityUpdate::ProviderProfilesChanged {
                     profiles: active, ..
@@ -960,7 +1039,11 @@ impl Engine {
                     EngineUpdate::SessionRemoved { session_id }
                 }
                 EntityUpdate::SessionChanged { session } => EngineUpdate::SessionChanged {
-                    session: state.sessions[&session.id].visible_summary(),
+                    session: state
+                        .sessions
+                        .get(&session.id)
+                        .ok_or("Session is missing")?
+                        .visible_summary(),
                 },
                 EntityUpdate::TurnChanged { session_id, turn } => {
                     let store = state.store.as_ref().ok_or("History is unavailable")?;
@@ -1066,7 +1149,7 @@ impl Engine {
                     EngineUpdate::RuntimeRecoveryChanged { error }
                 }
             })
-        })();
+        });
         match wire {
             Ok(update) => {
                 let _ = self.0.updates.send(EngineEvent {
@@ -1228,7 +1311,10 @@ impl Engine {
             match result {
                 Ok(events) => {
                     for event in events {
-                        event.publish(self, state);
+                        if let Err(error) = event.publish(self, state) {
+                            self.fail_storage_read(state, &error);
+                            return false;
+                        }
                     }
                     return true;
                 }
@@ -1360,7 +1446,31 @@ impl Engine {
         }
     }
     pub fn dispatch(&self, command: Command) -> CommandReceipt {
-        self.dispatch_prepared(command, None, None, None)
+        let command_id = command.id().to_string();
+        // An internal error ends this command with a receipt, never the caller.
+        // A panic under the lock poisons it, and every later command is refused.
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.dispatch_prepared(command, None, None, None)
+        }))
+        .unwrap_or_else(|_| {
+            let error = if self.0.failed() {
+                ENGINE_FAILED
+            } else {
+                COMMAND_FAILED
+            };
+            Self::refused(command_id, error)
+        })
+    }
+    fn refused(command_id: String, error: &str) -> CommandReceipt {
+        CommandReceipt {
+            provider_profile_id: None,
+            project_id: None,
+            command_id,
+            accepted: false,
+            session_id: None,
+            turn_id: None,
+            error: Some(error.into()),
+        }
     }
     fn dispatch_prepared(
         &self,
@@ -1369,7 +1479,17 @@ impl Engine {
         mut managed_workspace: Option<ManagedWorkspace>,
         restart_ticket: Option<String>,
     ) -> CommandReceipt {
-        let mut state = self.0.state.lock().unwrap();
+        let Ok(mut state) = self.0.lock_state() else {
+            return Self::refused(command.id().into(), ENGINE_FAILED);
+        };
+        #[cfg(test)]
+        if self
+            .0
+            .panic_under_lock
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            panic!("test panic under the engine lock");
+        }
         match state
             .store
             .as_ref()
@@ -1467,7 +1587,11 @@ impl Engine {
                     }
                 });
             match result {
-                Ok(turn) => state.sessions.get_mut(session_id).unwrap().turn(turn),
+                Ok(turn) => {
+                    if let Some(session) = state.sessions.get_mut(session_id) {
+                        session.turn(turn);
+                    }
+                }
                 Err(error) => {
                     self.fail_storage_read(&mut state, &error);
                     receipt.error = Some("History is unavailable; no command was accepted".into());
@@ -1488,13 +1612,11 @@ impl Engine {
         } else {
             Ok(None)
         };
-        if let Err(error) = prepared_attachments {
-            receipt.error = Some(error);
-        } else {
-            let prepared_attachments = prepared_attachments.unwrap();
-            match operation.as_ref().clone() {
+        match prepared_attachments {
+            Err(error) => receipt.error = Some(error),
+            Ok(prepared_attachments) => match operation.as_ref().clone() {
                 Command::SubmitAttachedMessage { .. } => {
-                    unreachable!("normalized attached operation")
+                    receipt.error = Some("Attached message was not prepared".into());
                 }
                 Command::RecheckProvider {
                     provider_instance, ..
@@ -1684,17 +1806,26 @@ impl Engine {
                             && (modes.interaction_mode != InteractionMode::Plan || c.supports_plan)
                     }) {
                         if let Some(id) = session_id {
-                            let mut summary = state.sessions[&id].summary.clone();
-                            summary.next_work_modes = Some(modes);
-                            changes.push(EntityUpdate::SessionChanged { session: summary });
-                            receipt.session_id = Some(id);
-                        } else if let Some(mut setup) = state.setup.clone() {
-                            setup.runtime_mode = catalog.label(&modes).expect("validated mode");
-                            setup.work_mode_revision = id();
-                            setup.work_modes = Some(modes);
-                            changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
+                            if let Some(session) = state.sessions.get(&id) {
+                                let mut summary = session.summary.clone();
+                                summary.next_work_modes = Some(modes);
+                                changes.push(EntityUpdate::SessionChanged { session: summary });
+                                receipt.session_id = Some(id);
+                                receipt.accepted = true;
+                            } else {
+                                receipt.error = Some("Session not found".into());
+                            }
+                        } else if let Some(label) = catalog.label(&modes) {
+                            if let Some(mut setup) = state.setup.clone() {
+                                setup.runtime_mode = label;
+                                setup.work_mode_revision = id();
+                                setup.work_modes = Some(modes);
+                                changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
+                            }
+                            receipt.accepted = true;
+                        } else {
+                            receipt.error = Some("Unsupported work mode".into());
                         }
-                        receipt.accepted = true;
                     } else {
                         receipt.error = Some("Unsupported work mode".into());
                     }
@@ -2039,10 +2170,13 @@ impl Engine {
                                 .as_ref()
                                 .map(|s| s.provider_instance.clone())
                                 .unwrap_or_else(|| state.providers.primary_id().to_string());
-                            let descriptor = state
-                                .providers
-                                .descriptor(&provider_instance)
-                                .expect("selected provider registered");
+                            let Some(descriptor) = state.providers.descriptor(&provider_instance)
+                            else {
+                                receipt.error = Some(format!(
+                                    "Provider instance '{provider_instance}' is unavailable"
+                                ));
+                                return receipt;
+                            };
                             let selection = state
                                 .setup
                                 .as_ref()
@@ -2194,8 +2328,12 @@ impl Engine {
                     ..
                 } => {
                     if let Some(session) = state.sessions.get(&session_id) {
-                        if let Some(index) = session.turns.get(&turn_id) {
-                            let mut turn = session.detail.turns[*index].clone();
+                        if let Some(turn) = session
+                            .turns
+                            .get(&turn_id)
+                            .and_then(|index| session.detail.turns.get(*index))
+                        {
+                            let mut turn = turn.clone();
                             receipt.accepted = true;
                             receipt.session_id = Some(session_id.clone());
                             receipt.turn_id = Some(turn_id.clone());
@@ -2263,7 +2401,7 @@ impl Engine {
                         receipt.error = Some("Session not found".into());
                     }
                 }
-            }
+            },
         }
         let start = match &effect {
             Some(Effect::Start {
@@ -2291,11 +2429,15 @@ impl Engine {
         )) = start
         {
             let Some(preflight) = prepared.as_ref() else {
-                let provider = state
-                    .providers
-                    .adapter(&provider_instance)
-                    .expect("Start requires a registered provider instance")
-                    .for_turn();
+                let Some(provider) = state.providers.adapter(&provider_instance) else {
+                    receipt.accepted = false;
+                    receipt.turn_id = None;
+                    receipt.error = Some(format!(
+                        "Provider instance '{provider_instance}' is unavailable"
+                    ));
+                    return receipt;
+                };
+                let provider = provider.for_turn();
                 let generation = state.setup_generation;
                 let binding_revision = state
                     .providers
@@ -2416,40 +2558,39 @@ impl Engine {
                 ) = (operation.as_ref(), &effect)
                 {
                     let timestamp = now();
-                    let turn = changes
-                        .iter_mut()
-                        .find_map(|change| match change {
-                            EntityUpdate::TurnChanged { turn, .. } if turn.id == *turn_id => {
-                                Some(turn)
-                            }
-                            _ => None,
-                        })
-                        .expect("follow-up has a pending Turn");
-                    turn.status = TurnStatus::Failed;
-                    turn.error = Some(format!(
-                        "Provider version check failed: {error} This Turn may exist only in Sphyrna history."
-                    ));
-                    turn.settled_at_ms = Some(timestamp);
-                    let summary = changes
-                        .iter_mut()
-                        .find_map(|change| match change {
-                            EntityUpdate::SessionChanged { session }
-                                if session.id == *session_id =>
-                            {
-                                Some(session)
-                            }
-                            _ => None,
-                        })
-                        .expect("follow-up has a pending Session update");
-                    summary.latest_turn_status = TurnStatus::Failed;
-                    summary.last_activity_at_ms = timestamp;
-                    summary.queue.paused = true;
-                    summary.queue.pause_reason =
-                        Some("The previous Turn did not complete normally".into());
-                    if state.selected_session.as_deref() != Some(session_id) {
-                        summary.unread = true;
+                    let turn = changes.iter_mut().find_map(|change| match change {
+                        EntityUpdate::TurnChanged { turn, .. } if turn.id == *turn_id => Some(turn),
+                        _ => None,
+                    });
+                    let turn_found = turn.is_some();
+                    if let Some(turn) = turn {
+                        turn.status = TurnStatus::Failed;
+                        turn.error = Some(format!(
+                            "Provider version check failed: {error} This Turn may exist only in Sphyrna history."
+                        ));
+                        turn.settled_at_ms = Some(timestamp);
                     }
-                    effect = None;
+                    let summary = changes.iter_mut().find_map(|change| match change {
+                        EntityUpdate::SessionChanged { session } if session.id == *session_id => {
+                            Some(session)
+                        }
+                        _ => None,
+                    });
+                    match summary {
+                        Some(summary) if turn_found => {
+                            summary.latest_turn_status = TurnStatus::Failed;
+                            summary.last_activity_at_ms = timestamp;
+                            summary.queue.paused = true;
+                            summary.queue.pause_reason =
+                                Some("The previous Turn did not complete normally".into());
+                            if state.selected_session.as_deref() != Some(session_id) {
+                                summary.unread = true;
+                            }
+                            effect = None;
+                        }
+                        // The follow-up always prepares both; without them, refuse.
+                        _ => refusal = Some(format!("Provider version check failed: {error}")),
+                    }
                 } else {
                     refusal = Some(format!("Provider version check failed: {error}"));
                 }
@@ -2614,7 +2755,11 @@ impl Engine {
                 .then(|| request.text.clone());
                 let (controls, control_rx) = mpsc::unbounded_channel();
                 let engine = Arc::downgrade(&self.0);
-                let prepared = prepared.expect("Start was prepared before commit");
+                // Start returns before commit when it has no preflight, so this
+                // holds; without one nothing is started rather than panicking.
+                let Some(prepared) = prepared else {
+                    return;
+                };
                 let provider = prepared.provider;
                 let check_generation = prepared.check_generation;
                 let target = session_id.clone();
@@ -2717,7 +2862,7 @@ impl Engine {
         } else {
             let closing = engine
                 .upgrade()
-                .is_none_or(|inner| inner.state.lock().unwrap().closing);
+                .is_none_or(|inner| inner.lock_state().is_ok_and(|state| state.closing));
             if !closing {
                 ingest(ProviderEvent::Terminal {
                     outcome: Outcome::Failed {
@@ -2727,38 +2872,54 @@ impl Engine {
                 });
             }
         }
-        if let Some(inner) = engine.upgrade() {
-            let mut state = inner.state.lock().unwrap();
-            if !state.closing {
-                // Removing a runtime inside its own task must not detach the
-                // remaining task tail from shutdown's cleanup boundary.
-                state.finishing_runtimes.retain(|task| !task.is_finished());
-                if let Some(mut runtime) = state.runtimes.remove(&session_id)
-                    && let Some(task) = runtime.task.take()
-                {
-                    state.finishing_sessions.insert(session_id.clone());
-                    let engine = Arc::downgrade(&inner);
-                    let waiter = tokio::spawn(async move {
-                        let _ = task.await;
-                        if let Some(inner) = engine.upgrade() {
-                            let mut state = inner.state.lock().unwrap();
-                            state.finishing_sessions.remove(&session_id);
-                            if !state.closing {
-                                Self(inner.clone()).publish_control(
-                                    &mut state,
-                                    session_id.clone(),
-                                    false,
-                                );
-                                Self(inner.clone()).schedule_queue(&mut state, session_id);
-                            }
+        if let Some(inner) = engine.upgrade()
+            && let Ok(mut state) = inner.lock_state()
+            && !state.closing
+        {
+            // Removing a runtime inside its own task must not detach the
+            // remaining task tail from shutdown's cleanup boundary.
+            state.finishing_runtimes.retain(|task| !task.is_finished());
+            if let Some(mut runtime) = state.runtimes.remove(&session_id)
+                && let Some(task) = runtime.task.take()
+            {
+                state.finishing_sessions.insert(session_id.clone());
+                let engine = Arc::downgrade(&inner);
+                let waiter = tokio::spawn(async move {
+                    let _ = task.await;
+                    if let Some(inner) = engine.upgrade()
+                        && let Ok(mut state) = inner.lock_state()
+                    {
+                        state.finishing_sessions.remove(&session_id);
+                        if !state.closing {
+                            Self(inner.clone()).publish_control(
+                                &mut state,
+                                session_id.clone(),
+                                false,
+                            );
+                            Self(inner.clone()).schedule_queue(&mut state, session_id);
                         }
-                    });
-                    state.finishing_runtimes.push(waiter);
-                }
+                    }
+                });
+                state.finishing_runtimes.push(waiter);
             }
         }
     }
 
+    /// Shut down, but stop waiting once `limit` passes with no accepted
+    /// installer work running: Quit waits for that work (provider-checks spec),
+    /// and anything else left is reaped by startup recovery, as after a crash.
+    /// Returns whether shutdown finished.
+    pub async fn shutdown_within(&self, limit: std::time::Duration) -> bool {
+        let shutdown = self.shutdown();
+        tokio::pin!(shutdown);
+        loop {
+            match tokio::time::timeout(limit, &mut shutdown).await {
+                Ok(()) => return true,
+                Err(_) if self.installer_running() => {}
+                Err(_) => return false,
+            }
+        }
+    }
     pub async fn shutdown(&self) {
         let (
             runtimes,
@@ -2772,13 +2933,18 @@ impl Engine {
             update_probes,
             updater_jobs,
         ) = {
-            let mut state = self.0.state.lock().unwrap();
+            // After a failure, still stop and reap owned work, but write nothing
+            // from state that can no longer be trusted.
+            let (mut state, failed) = match self.0.state.lock() {
+                Ok(state) => (state, false),
+                Err(poisoned) => (poisoned.into_inner(), true),
+            };
             state.closing = true;
             for permit in state.steer_permits.values() {
                 permit.revoke_before_submit();
             }
             state.restart_offers.clear();
-            if !Self::storage_failed(&state) {
+            if !failed && !Self::storage_failed(&state) {
                 let changes = recovery(
                     &state,
                     "Application closed during this Turn. Unfinished content was not saved; work outcome is unconfirmed.",
@@ -2865,11 +3031,18 @@ impl Engine {
                 }
             }
         }
-        let recovery_worker = self.0.recovery_worker.lock().unwrap().take();
+        let recovery_worker = self
+            .0
+            .recovery_worker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         if let Some(worker) = recovery_worker {
             let _ = tokio::task::spawn_blocking(move || worker.join()).await;
         }
-        let mut state = self.0.state.lock().unwrap();
+        let Ok(mut state) = self.0.lock_state() else {
+            return;
+        };
         if !Self::storage_failed(&state) {
             let pending: Vec<_> = state
                 .sessions
@@ -2968,7 +3141,9 @@ fn close_requests(
     changes: &mut Vec<EntityUpdate>,
 ) {
     for index in session.pending_requests.get(turn_id).into_iter().flatten() {
-        let request = &session.detail.requests[*index];
+        let Some(request) = session.detail.requests.get(*index) else {
+            continue;
+        };
         if request.turn_id == turn_id && request.status == RequestStatus::Pending {
             let mut request = request.clone();
             request.status = status;
@@ -2999,9 +3174,9 @@ fn recovery(state: &State, notice: &str) -> Vec<EntityUpdate> {
                 changed = true;
             }
         }
-        for item in &session.detail.items {
-            if !item.completed {
-                let mut item = item.clone();
+        for original in &session.detail.items {
+            if !original.completed {
+                let mut item = original.clone();
                 item.text.clear();
                 if let Some(work) = &mut item.work {
                     work.status = WorkStatus::Unconfirmed;
@@ -3011,7 +3186,7 @@ fn recovery(state: &State, notice: &str) -> Vec<EntityUpdate> {
                         change.diff.clear();
                     }
                 }
-                if item != session.detail.items[session.items[&item.id]] {
+                if item != *original {
                     changes.push(EntityUpdate::ItemChanged {
                         session_id: session.summary.id.clone(),
                         item,
@@ -3041,6 +3216,8 @@ fn recovery(state: &State, notice: &str) -> Vec<EntityUpdate> {
 
 #[cfg(test)]
 mod continuation_tests;
+#[cfg(test)]
+mod engine_failure_tests;
 #[cfg(test)]
 mod foundation_cost;
 #[cfg(test)]

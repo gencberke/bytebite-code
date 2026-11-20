@@ -16,6 +16,11 @@ Entity updates identify their Session and carry one changed entity. Text and com
 
 A provider terminal event settles a Turn exactly once. Stop requests interruption and shows Stopping until terminal evidence; a completion racing Stop remains completion. Late output and repeated Stop cannot reopen or overwrite a terminal Turn. Launch, protocol or process failure settles failed with a useful error and retains accepted live output; no transport failure may leave a Turn indefinitely active. Requests become unanswerable when their live response path closes. [Codex](codex.md) describes approval and protocol behavior.
 
+The owned launcher starts in the workspace and must connect within 5 seconds.
+If it does not, the launch fails with "Provider runtime launcher did not
+connect. macOS may be asking for access to this folder: allow it and send
+again.", since a macOS folder-access prompt can hold it there.
+
 For Codex and Claude protocol processes, the owned launcher gives the provider
 a separate stderr socket in the private job directory. The host verifies its
 peer alongside stdin and stdout and drains it independently into an 8 KiB
@@ -33,7 +38,7 @@ Source: T3 Code `bbdc7dc`,
 `packages/effect-codex-app-server/src/_internal/stdio.ts` and
 `packages/effect-codex-app-server/src/client.ts`.
 
-Renderer reload restores the same state and continues streaming without relaunching the provider. Explicit Quit (⌘Q or the macOS application menu) rejects new work and awaits owned runtime cleanup and in-flight provider updates, saving truthful interrupted state. On application loss, startup recovery interrupts active Turns and expires live Requests across Sessions, idempotently; completed history remains readable. Owned-runtime recovery precedes new provider work, but does not block reading history. See [durable history](durable-history.md) for persistence and failure guarantees. Prior workspace effects are not undone.
+Renderer reload restores the same state and continues streaming without relaunching the provider. Explicit Quit (⌘Q or the macOS application menu) rejects new work and awaits owned runtime cleanup and in-flight provider updates, saving truthful interrupted state. Owned runtime cleanup is bounded: Quit waits for it at most 10 seconds, extended while accepted installer work runs, then exits, and the next launch reaps what is left as after application loss. On application loss, startup recovery interrupts active Turns and expires live Requests across Sessions, idempotently; completed history remains readable. Owned-runtime recovery precedes new provider work, but does not block reading history. See [durable history](durable-history.md) for persistence and failure guarantees. Prior workspace effects are not undone.
 
 ## Invariants and boundaries
 
@@ -54,6 +59,12 @@ Renderer reload restores the same state and continues streaming without relaunch
   peer only, not engine state.
 - Pending Requests make an unselected Session show attention. UI state derives
   from engine observations, never an invented completion/error to advance a fixture.
+- An internal error ends one command or Turn, never the application. A command
+  that fails internally is refused with "An internal error stopped this
+  command; try it again." An internal error while engine state was being
+  changed leaves that state untrusted: from then on every command is refused
+  with "An internal error stopped the engine; restart the application to
+  continue." Quit still stops and reaps owned work, and writes nothing more.
 - Closing a macOS window is not assumed to quit the application. D-11 background
   window-close behavior belongs to its later domain; current lifetime acceptance
   uses explicit Quit/relaunch.

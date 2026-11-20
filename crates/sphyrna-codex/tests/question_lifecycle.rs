@@ -403,10 +403,6 @@ async fn unsupported_and_unverifiable_requests_fail_without_answering() {
             "Unsupported Codex question without choices",
         ),
         (
-            "question-request-wrong-thread",
-            "Codex event belongs to another thread",
-        ),
-        (
             "question-request-wrong-turn",
             "Codex event belongs to another Turn",
         ),
@@ -487,6 +483,84 @@ async fn nonblocking_question_is_refused_and_the_turn_continues() {
             .unwrap()
             .contains("nonblocking")
     );
+}
+
+#[tokio::test]
+async fn events_from_another_codex_thread_do_not_end_the_turn() {
+    // Codex's own subagents report in other threads; T3 Code ignores those
+    // notifications and refuses their blocking requests (GEN-157).
+    let h = Harness::new("other-thread");
+    h.start().await;
+    let terminal = h.wait(ended).await;
+    let session = &terminal.sessions[0];
+    assert_eq!(session.turns[0].status, TurnStatus::Completed);
+    assert_eq!(session.turns[0].error, None);
+    assert!(session.requests.is_empty());
+    assert!(
+        !session
+            .items
+            .iter()
+            .any(|item| item.text.contains("Subagent"))
+    );
+    h.engine.shutdown().await;
+    let refusals = h.journal("refusal");
+    assert_eq!(refusals.len(), 1);
+    assert_eq!(refusals[0]["id"], "foreign-approval");
+}
+
+#[tokio::test]
+async fn a_question_from_another_thread_is_refused_and_the_turn_continues() {
+    let h = Harness::new("question-request-wrong-thread");
+    h.start().await;
+    timeout(Duration::from_secs(8), async {
+        while h.journal("refusal").is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the foreign question is refused");
+    assert!(h.engine.snapshot().sessions[0].requests.is_empty());
+    h.gate("continue");
+    let completed = h.wait(ended).await;
+    assert_eq!(completed.sessions[0].turns[0].status, TurnStatus::Completed);
+    h.engine.shutdown().await;
+    assert!(h.journal("answer").is_empty());
+}
+
+#[tokio::test]
+async fn a_resolution_from_another_thread_is_ignored() {
+    let h = Harness::new("question-wrong-thread");
+    h.start().await;
+    let pending = h.wait(|s| request_count(s, 1)).await;
+    assert!(h.answer("answer", 0, answers(&pending, 0)).accepted);
+    h.wait(|s| s.sessions[0].requests[0].response_submitted)
+        .await;
+    h.gate("wrong");
+    h.wait(|s| {
+        s.sessions[0]
+            .items
+            .iter()
+            .any(|item| item.text.contains("Wrong notification sent."))
+    })
+    .await;
+    let running = h.engine.snapshot();
+    assert_eq!(running.sessions[0].turns[0].status, TurnStatus::Working);
+    assert_eq!(
+        running.sessions[0].requests[0].status,
+        RequestStatus::Pending
+    );
+    h.gate("resolution");
+    h.gate("continue");
+    let terminal = h.wait(ended).await;
+    assert_eq!(terminal.sessions[0].turns[0].status, TurnStatus::Completed);
+    // The Turn settles the question as an ordinary outcomeless closure does.
+    assert_eq!(
+        terminal.sessions[0].requests[0].status,
+        RequestStatus::Expired
+    );
+    assert!(terminal.sessions[0].requests[0].uncertain);
+    h.engine.shutdown().await;
+    assert_eq!(h.journal("answer").len(), 1);
 }
 
 #[tokio::test]
@@ -580,10 +654,6 @@ async fn cleanup_or_wrong_identity_after_write_leaves_delivery_uncertain() {
         (
             "question-cleanup-exit",
             "Codex exited before the turn finished.",
-        ),
-        (
-            "question-wrong-thread",
-            "Codex event belongs to another thread",
         ),
         ("question-wrong-turn", "Codex event belongs to another Turn"),
     ] {

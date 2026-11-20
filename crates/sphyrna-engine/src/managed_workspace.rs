@@ -21,9 +21,14 @@ impl ManagedWorkspace {
                 root.display()
             )
         };
-        let data_dir =
-            fs::canonicalize(root.parent().expect("scratch root has a parent")).map_err(failure)?;
-        let scratch = data_dir.join(root.file_name().expect("scratch root has a name"));
+        let (Some(parent), Some(name)) = (root.parent(), root.file_name()) else {
+            return Err(format!(
+                "Could not create a managed workspace under {}",
+                root.display()
+            ));
+        };
+        let data_dir = fs::canonicalize(parent).map_err(failure)?;
+        let scratch = data_dir.join(name);
         match fs::create_dir(&scratch) {
             Ok(()) => {}
             Err(error)
@@ -132,10 +137,10 @@ impl Engine {
             && let Some(root) = self.0.managed_workspace_root.as_deref()
         {
             self.validate_launch_setup(state)?;
-            if managed.is_none() {
-                *managed = Some(ManagedWorkspace::claim(root, text)?);
+            if let Some(workspace) = managed.as_ref() {
+                return workspace.path();
             }
-            return managed.as_ref().expect("claimed workspace").path();
+            return managed.insert(ManagedWorkspace::claim(root, text)?).path();
         }
 
         let canonical = fs::canonicalize(workspace)

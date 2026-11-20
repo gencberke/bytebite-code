@@ -173,7 +173,9 @@ impl Engine {
             provider,
             admission,
         ) = {
-            let mut state = inner.state.lock().unwrap();
+            let Ok(mut state) = inner.lock_state() else {
+                return;
+            };
             let Some(session) = state.sessions.get(&session_id) else {
                 return;
             };
@@ -340,7 +342,9 @@ impl Engine {
             AdmissionResult::Unavailable(error) => Err(error),
             AdmissionResult::Cancelled => return,
         };
-        let mut state = self.0.state.lock().unwrap();
+        let Ok(mut state) = self.0.lock_state() else {
+            return;
+        };
         let Some(session) = state.sessions.get(&session_id) else {
             return;
         };
@@ -487,11 +491,10 @@ impl Engine {
         };
         let mut summary = session.summary.clone();
         summary.queue = queue;
-        let reference = session
-            .detail
-            .provider_conversation_reference
-            .clone()
-            .unwrap();
+        // The refusal above already requires a confirmed conversation.
+        let Some(reference) = session.detail.provider_conversation_reference.clone() else {
+            return;
+        };
         let timestamp = now();
         let turn_id = id();
         let modes = entry.work_modes.clone().or_else(|| {
@@ -534,7 +537,8 @@ impl Engine {
         summary.latest_model_selection = entry.model_selection.clone();
         summary.last_activity_at_ms = timestamp;
         let request = StartRequest {
-            attachments: attached.expect("attachment refusal was handled"),
+            // An attachment refusal returned above.
+            attachments: attached.unwrap_or_default(),
             work_modes: modes,
             workspace,
             text: entry.text,

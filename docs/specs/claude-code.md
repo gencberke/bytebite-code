@@ -279,7 +279,7 @@ labels.
 | `initialize` error or unknown reply shape | Turn fails before any user message; message names the version. |
 | Workspace or model mismatch in `system/init` | Interrupt, fail the Turn with both values, keep the text. |
 | Malformed or oversized frame | Protocol error; Turn fails; process cleaned up. Frame limit as for Codex. |
-| Process exits without `result` | Turn fails ("ended without a result"); pending Requests expire. |
+| Process exits without `result` | Turn fails ("ended without a result"); pending Requests expire. This holds when a descendant keeps the output open: the Turn fails about a second after the Claude process exits. |
 | App quits or crashes mid-Turn | On relaunch, the owned runtime is reaped before any send; the Turn is interrupted; the Session stays continuable. Claude Code leaves that Turn unfinished in its transcript. |
 | Conversation missing on resume | Observed: exit 1, `No conversation found with session ID`, an error `result`. Failed Turn, text kept, no replacement. |
 | Workspace deleted mid-Turn | The provider warns and shell commands fail; the adapter shows the warning; the Turn settles from `result`. |

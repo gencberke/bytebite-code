@@ -187,7 +187,12 @@ impl Engine {
                 "Wait for the provider update to finish before changing its installation.".into(),
             );
         }
-        let profile_id = profile.as_ref().or(previous.as_ref()).unwrap().id.clone();
+        let profile_id = profile
+            .as_ref()
+            .or(previous.as_ref())
+            .ok_or("Provider profile not found")?
+            .id
+            .clone();
         let prior_binding = previous
             .as_ref()
             .map(|prior| prior.provider_instance.clone());

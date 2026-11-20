@@ -59,8 +59,7 @@ impl Engine {
             });
         }
         if promote {
-            for id in &state.order {
-                let session = &state.sessions[id];
+            for session in state.order.iter().filter_map(|id| state.sessions.get(id)) {
                 if session.summary.project_id.is_none() && session.summary.workspace == root {
                     let mut summary = session.summary.clone();
                     summary.project_id = Some(project.id.clone());
@@ -105,7 +104,10 @@ impl Engine {
                     receipt.error = Some("Project position is out of range".into());
                     return;
                 }
-                let old = all.iter().position(|p| p.id == project_id).unwrap();
+                let Some(old) = all.iter().position(|p| p.id == project_id) else {
+                    receipt.error = Some("Project not found".into());
+                    return;
+                };
                 let moved = all.remove(old);
                 all.insert(position as usize, moved);
                 for (position, mut item) in all.into_iter().enumerate() {
@@ -131,8 +133,8 @@ impl Engine {
             receipt.error = Some("Project not found".into());
             return;
         };
-        for id in &state.order {
-            let mut session = state.sessions[id].summary.clone();
+        for session in state.order.iter().filter_map(|id| state.sessions.get(id)) {
+            let mut session = session.summary.clone();
             if session.project_id.as_ref() == Some(&project_id) {
                 session.project_id = None;
                 changes.push(EntityUpdate::SessionChanged { session });

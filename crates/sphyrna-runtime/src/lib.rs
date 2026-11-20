@@ -584,7 +584,11 @@ mod mac {
                     )
                 })
                 .await
-                .map_err(|_| "Provider runtime launcher did not connect".to_string())?
+                // The launcher starts in the workspace; macOS can hold it there
+                // behind a folder-access prompt (GEN-157).
+                .map_err(|_| {
+                    "Provider runtime launcher did not connect. macOS may be asking for access to this folder: allow it and send again.".to_string()
+                })?
                 .map_err(|e| e.to_string())?;
             let peer = input.peer_cred().map_err(|e| e.to_string())?;
             let output_peer = output.peer_cred().map_err(|e| e.to_string())?;
