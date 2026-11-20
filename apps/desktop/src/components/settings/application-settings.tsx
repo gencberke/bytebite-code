@@ -9,11 +9,11 @@ import type { ApplicationSettingsView, ErrorLogView } from './application-settin
 
 type Props = {
   view: ApplicationSettingsView
-  onKeepRunning(value: boolean): void
+  onKeepRunning?(value: boolean): void
   onAutoContinue(value: boolean): void
-  onTitleModel(id: string): void
-  onTitleEffort(effort: string): void
-  onEditor(value: ApplicationSettingsView['editor']): void
+  onTitleModel?(id: string): void
+  onTitleEffort?(effort: string): void
+  onEditor?(value: NonNullable<ApplicationSettingsView['editor']>): void
   onOpenLog?: () => void
 }
 
@@ -27,19 +27,22 @@ export function ApplicationSettings({
   onEditor,
   onOpenLog
 }: Props) {
+  const { title, editor } = view
   return (
     <>
       <SettingsGroup title="Sessions">
-        <SettingsRow
-          label="Keep sessions running when the window closes"
-          description="Work continues in the background. Quitting the application still stops it."
-        >
-          <Switch
-            aria-label="Keep sessions running when the window closes"
-            checked={view.keepRunning}
-            onCheckedChange={onKeepRunning}
-          />
-        </SettingsRow>
+        {view.keepRunning !== undefined && onKeepRunning ? (
+          <SettingsRow
+            label="Keep sessions running when the window closes"
+            description="Work continues in the background. Quitting the application still stops it."
+          >
+            <Switch
+              aria-label="Keep sessions running when the window closes"
+              checked={view.keepRunning}
+              onCheckedChange={onKeepRunning}
+            />
+          </SettingsRow>
+        ) : null}
         <SettingsRow
           label="Continue interrupted turns automatically"
           description="After a restart, eligible interrupted work continues after a 10-second countdown. You can cancel it."
@@ -51,59 +54,63 @@ export function ApplicationSettings({
           />
         </SettingsRow>
       </SettingsGroup>
-      <SettingsGroup
-        title="Session titles"
-        description="One model generates titles across all Sessions. It does not change the model used for your conversation."
-      >
-        <SettingsRow label="Title model">
-          <NativeSelect
-            aria-label="Title model"
-            className="w-64 shrink-0"
-            value={view.title.selected}
-            onChange={(event) => onTitleModel(event.target.value)}
-          >
-            {view.title.choices.map((choice) => (
-              <option key={choice.id} value={choice.id}>
-                {choice.label}
-              </option>
-            ))}
-          </NativeSelect>
-        </SettingsRow>
-        {view.title.efforts.length ? (
-          <SettingsRow label="Reasoning effort">
+      {title && onTitleModel && onTitleEffort ? (
+        <SettingsGroup
+          title="Session titles"
+          description="One model generates titles across all Sessions. It does not change the model used for your conversation."
+        >
+          <SettingsRow label="Title model">
             <NativeSelect
-              aria-label="Title reasoning effort"
+              aria-label="Title model"
               className="w-64 shrink-0"
-              value={view.title.effort ?? ''}
-              onChange={(event) => onTitleEffort(event.target.value)}
+              value={title.selected}
+              onChange={(event) => onTitleModel(event.target.value)}
             >
-              {view.title.efforts.map((effort) => (
-                <option key={effort} value={effort}>
-                  {effort.charAt(0).toUpperCase() + effort.slice(1)}
+              {title.choices.map((choice) => (
+                <option key={choice.id} value={choice.id}>
+                  {choice.label}
                 </option>
               ))}
             </NativeSelect>
           </SettingsRow>
-        ) : null}
-        <SettingsNote>
-          {view.title.notice ??
-            'If this model is unavailable, the first message supplies the title. Manual titles are preserved.'}
-        </SettingsNote>
-      </SettingsGroup>
-      <SettingsGroup title="Editor">
-        <SettingsRow label="Open file links in" description="Used for file and line references in a conversation.">
-          <SettingsChoice
-            label="Preferred editor"
-            value={view.editor}
-            choices={[
-              { value: 'system', label: 'System' },
-              { value: 'vscode', label: 'VS Code' },
-              { value: 'cursor', label: 'Cursor' }
-            ]}
-            onValueChange={onEditor}
-          />
-        </SettingsRow>
-      </SettingsGroup>
+          {title.efforts.length ? (
+            <SettingsRow label="Reasoning effort">
+              <NativeSelect
+                aria-label="Title reasoning effort"
+                className="w-64 shrink-0"
+                value={title.effort ?? ''}
+                onChange={(event) => onTitleEffort(event.target.value)}
+              >
+                {title.efforts.map((effort) => (
+                  <option key={effort} value={effort}>
+                    {effort.charAt(0).toUpperCase() + effort.slice(1)}
+                  </option>
+                ))}
+              </NativeSelect>
+            </SettingsRow>
+          ) : null}
+          <SettingsNote>
+            {title.notice ??
+              'If this model is unavailable, the first message supplies the title. Manual titles are preserved.'}
+          </SettingsNote>
+        </SettingsGroup>
+      ) : null}
+      {editor && onEditor ? (
+        <SettingsGroup title="Editor">
+          <SettingsRow label="Open file links in" description="Used for file and line references in a conversation.">
+            <SettingsChoice
+              label="Preferred editor"
+              value={editor}
+              choices={[
+                { value: 'system', label: 'System' },
+                { value: 'vscode', label: 'VS Code' },
+                { value: 'cursor', label: 'Cursor' }
+              ]}
+              onValueChange={onEditor}
+            />
+          </SettingsRow>
+        </SettingsGroup>
+      ) : null}
       {onOpenLog ? (
         <SettingsGroup title="Diagnostics">
           <SettingsRow label="Local error log" description="Inspect application errors stored on this computer.">
@@ -127,10 +134,18 @@ export function SettingsSaveStatus({ view, onRetry }: { view: ApplicationSetting
       // The height of its one action, so a failed save does not push the page down.
       className="flex min-h-control-xs flex-wrap items-center gap-2 px-1 text-xs text-muted-foreground"
     >
-      {view.status === 'saving' ? (
+      {view.status === 'saving' || view.status === 'loading' ? (
         <>
           <Spinner className="size-3.5" />
-          Saving…
+          {view.status === 'loading' ? 'Reading settings…' : 'Saving…'}
+        </>
+      ) : view.status === 'read-error' ? (
+        <>
+          <CircleAlert className="size-3.5 shrink-0 text-destructive" />
+          <span>{view.error ?? 'Settings could not be read.'}</span>
+          <Button variant="outline" size="xs" onClick={onRetry}>
+            Retry reading settings
+          </Button>
         </>
       ) : view.status === 'error' ? (
         <>

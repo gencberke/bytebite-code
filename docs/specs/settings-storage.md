@@ -1,8 +1,8 @@
 # Settings storage
 
 Status: draft. The settings mechanism and the `sessionView` data contract are
-implemented. `appearance` and `sidePanels` are connected end to end. Session view
-still needs its real UI connection. The [mock-first plan](../archive/mock-first-m1-run.md)
+implemented. `appearance` and `sidePanels` are connected end to end. The desktop settings
+source connects `sessionView` and `general.autoContinue` to the same store. The [mock-first plan](../archive/mock-first-m1-run.md)
 authorizes the storage foundation; individual settings and their meaning remain
 to be specified by the relevant journeys. This is not owner acceptance of the
 UI-facing contract.
@@ -71,8 +71,11 @@ or enforce that restriction on arbitrary values.
     `settingChanged` and `settingRemoved` against the snapshot sequence.
     Changes autosave when chosen. Keep the last committed preferences in use
     while saving, preserve a failed edit for Retry, and show the save failure.
-    Reconcile an uncertain response before writing again. A startup read
-    failure remains visible and retryable, separate from a missing key.
+    Serialize saves. After an uncertain response, Retry replays the same
+    command id to resolve its receipt before sending newer edits. Accepted
+    writes reconcile through a sequence-fenced settings read, including
+    accepted no-ops. A startup read failure remains visible and retryable,
+    separate from a missing key.
     When SQLite rejects a write and the engine enters its storage-error state,
     writing can succeed again after storage recovers and the engine reopens.
   - Source: the existing
@@ -114,7 +117,9 @@ stored values.
 The global title model is defined with its consumer in
 [GEN-26](https://linear.app/gencberke/issue/GEN-26). Automatic restart continuation
 is M1 under [D-39](../decisions.md#d-39-m1-mock-coverage-and-owner-refinements).
-The boolean `general.autoContinue` defaults to false. The engine applies it to
+The General page autosaves the boolean `general.autoContinue` with the same
+committed-value and Retry behavior as Session view. An absent or invalid value
+defaults to false. The engine applies it to
 [eligible interrupted Turns](session-continuation.md) after recovery and keeps
 held queues waiting for explicit Resume. Window-close behavior and
 Activity view belong to M2.

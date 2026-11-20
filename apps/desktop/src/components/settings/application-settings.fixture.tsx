@@ -1,5 +1,6 @@
 import { defineFixture } from '@/fixtures/define-fixture'
 import { SettingsPage } from './settings-page'
+import { SessionViewSettings } from './settings-sections'
 import { ApplicationSettings, ErrorLogDialog, SettingsSaveStatus } from './application-settings'
 import { applicationSettings, errorLog } from './application-settings-samples'
 import type { ApplicationSettingsView } from './application-settings-view'
@@ -28,6 +29,36 @@ function Sample({ view = applicationSettings }: { view?: ApplicationSettingsView
   )
 }
 export const general = defineFixture({ render: () => <Sample /> })
+// The connected rollout uses the selected General anatomy with the capabilities backed by the engine.
+function ConnectedSample({ page, failed = false }: { page: 'general' | 'session-view'; failed?: boolean }) {
+  return (
+    <SettingsPage
+      className="h-dvh w-dvw"
+      pageId={page}
+      pages={['general', 'appearance', 'session-view', 'providers']}
+      onPageChange={() => {}}
+      onClose={() => {}}
+      responsive
+    >
+      <SettingsSaveStatus
+        view={failed ? { status: 'error', error: 'Settings write test failure' } : { status: 'saved' }}
+        onRetry={() => {}}
+      />
+      {page === 'general' ? (
+        <ApplicationSettings view={{ autoContinue: true, save: { status: 'saved' } }} onAutoContinue={() => {}} />
+      ) : (
+        <SessionViewSettings
+          detail={{ reasoning: 'folded', toolCalls: failed ? 'folded' : 'open', commandOutput: 'open' }}
+          onDetailChange={() => {}}
+        />
+      )}
+    </SettingsPage>
+  )
+}
+export const connectedGeneral = defineFixture({ render: () => <ConnectedSample page="general" /> })
+export const connectedSessionView = defineFixture({ render: () => <ConnectedSample page="session-view" /> })
+export const connectedSaveFailed = defineFixture({ render: () => <ConnectedSample page="session-view" failed /> })
+
 export const saving = defineFixture({
   render: () => <Sample view={{ ...applicationSettings, save: { status: 'saving' } }} />
 })

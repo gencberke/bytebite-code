@@ -12,6 +12,7 @@ import { ClaudeApp } from './claude-app.mjs'
 import { claudeTurnProgress, codexTurnProgress } from './turn-progress.mjs'
 import { providerState } from './provider-state.mjs'
 import { appearanceSettings } from './appearance-settings.mjs'
+import { applicationSettings } from './application-settings.mjs'
 import { largeFileDiff, unavailableFileDiff } from './file-diff.mjs'
 import { chatScroll } from './chat-scroll.mjs'
 import { pagingSmoke } from './paging-smoke.mjs'
@@ -39,6 +40,7 @@ import { questionAnswers, questionExpiry, questionRestart, questionStop } from '
 import { externalToolActivity } from './tool-activity.mjs'
 
 const VIEWPORT = { width: 1280, height: 850 }
+const settingsNarrow = { width: 800, height: 700 }
 const themes = ['light', 'dark']
 
 // Native portions of PH1–PH9. Real-store decode/rollback measurements remain
@@ -542,8 +544,9 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     const { browser } = app
     const origin = await browser.getUrl()
     try {
-      const fixture = async (file, state) => {
-        const name = `${file.replaceAll('/', '_')}-${state}`
+      const fixture = async (file, state, frame = VIEWPORT, suffix = '') => {
+        const name = `${file.replaceAll('/', '_')}-${state}${suffix}`
+        await viewport(browser, frame.width, frame.height)
         await browser.url(
           new URL(`/fixtures.html?file=components/${file}&state=${state}&bare=1&motion=reduced`, origin).href
         )
@@ -592,7 +595,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           const root = document.querySelector('[data-fixture-root] > *')
           return Math.ceil(Math.max(root?.scrollHeight ?? 0, root?.getBoundingClientRect().bottom ?? 0))
         })
-        if (content > VIEWPORT.height) await viewport(browser, VIEWPORT.width, content)
+        if (content > frame.height) await viewport(browser, frame.width, content)
         for (const theme of themes) {
           await browser.execute((theme) => document.documentElement.classList.toggle('dark', theme === 'dark'), theme)
           await settle(browser)
@@ -600,7 +603,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         }
         const rects = await measure(browser, { root: '[data-fixture-root] > *', ...regions })
         if (rects.root) rects.root.height = Math.max(rects.root.height, content - rects.root.y)
-        if (content > VIEWPORT.height) await viewport(browser, VIEWPORT.width, VIEWPORT.height)
+        if (content > frame.height) await viewport(browser, frame.width, frame.height)
         app.result.captures.push({ name, rects })
         if (selection === 'workspace' && state === 'currentChanges') {
           for (const [variant, selectors] of [
@@ -674,19 +677,25 @@ export async function runUiParityCapture({ service, binary, run, only }) {
                     ]
                   : fixtureStates
       const progress = progressComparisons[selection]
-      const selectedFixtures =
-        progress?.fixtures ??
-        (selection === 'mcp'
-          ? [mcpApprovalFixture]
-          : selection === 'broken-version'
-            ? brokenVersionFixtures
-            : selection === 'external-tools'
-              ? externalToolFixtures
-              : states)
-      for (const [file, state] of selectedFixtures) await fixture(file, state)
+      if (selection === 'settings') {
+        for (const state of ['connectedGeneral', 'connectedSessionView', 'connectedSaveFailed'])
+          await fixture(settingsFixture, state)
+        await fixture(settingsFixture, 'connectedGeneral', settingsNarrow, '-narrow')
+      } else {
+        const selectedFixtures =
+          progress?.fixtures ??
+          (selection === 'mcp'
+            ? [mcpApprovalFixture]
+            : selection === 'broken-version'
+              ? brokenVersionFixtures
+              : selection === 'external-tools'
+                ? externalToolFixtures
+                : states)
+        for (const [file, state] of selectedFixtures) await fixture(file, state)
+      }
       if (
         !progress &&
-        !['all', 'mcp', 'provider-version-pairs', 'broken-version', 'external-tools'].includes(selection)
+        !['all', 'mcp', 'settings', 'provider-version-pairs', 'broken-version', 'external-tools'].includes(selection)
       )
         return
 
@@ -697,15 +706,17 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await mkdir(join(run, 'pairs'), { recursive: true })
       const selectedPairs =
         progress?.pairs ??
-        (selection === 'mcp'
-          ? [mcpApprovalPair]
-          : selection === 'provider-version-pairs'
-            ? providerVersionPairs
-            : selection === 'broken-version'
-              ? brokenVersionPairs
-              : selection === 'external-tools'
-                ? externalToolPairs
-                : pairs)
+        (selection === 'settings'
+          ? settingsPairs
+          : selection === 'mcp'
+            ? [mcpApprovalPair]
+            : selection === 'provider-version-pairs'
+              ? providerVersionPairs
+              : selection === 'broken-version'
+                ? brokenVersionPairs
+                : selection === 'external-tools'
+                  ? externalToolPairs
+                  : pairs)
       for (const pair of selectedPairs) {
         const sides = [pair.design, pair.app].map(([name, region]) => ({ name, region, capture: captures[name] }))
         if (sides.some((side) => !side.capture?.rects[side.region])) {
@@ -757,6 +768,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
             images,
             [
               progress ||
+              selection === 'settings' ||
               pair === mcpApprovalPair ||
               providerVersionPairs.includes(pair) ||
               externalToolPairs.includes(pair)
@@ -779,7 +791,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           await browser.saveScreenshot(join(run, 'pairs', `${pair.id}-${theme}.png`))
         }
       }
-      if ((progress || selection === 'broken-version') && app.result.missingPairs?.length)
+      if ((progress || selection === 'settings' || selection === 'broken-version') && app.result.missingPairs?.length)
         throw new Error(`Missing ${selection} pairs: ${app.result.missingPairs.join(', ')}`)
     } finally {
       await browser.setWindowSize(VIEWPORT.width, VIEWPORT.height)
@@ -919,6 +931,21 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     undefined,
     ClaudeApp
   )
+  if (only === 'application-settings') {
+    await scenario('application-settings', 'ordinary', async (app) => {
+      await applicationSettings(app, {
+        general: () => shot(app, 'settings-general'),
+        sessionView: () => shot(app, 'settings-session-view'),
+        narrow: async () => {
+          await viewport(app.browser, settingsNarrow.width, settingsNarrow.height)
+          await shot(app, 'settings-general-narrow')
+          await viewport(app.browser, VIEWPORT.width, VIEWPORT.height)
+        },
+        failed: () => shot(app, 'settings-save-failed')
+      })
+      await captureFixtures(app, 'settings')
+    })
+  }
   await scenario('fixtures', 'fixture-only', captureFixtures)
   if (only === 'history-fixtures')
     await scenario('history-fixtures', 'fixture-only', (app) => captureFixtures(app, 'history'))
@@ -1047,6 +1074,18 @@ const externalToolPairs = externalToolFixtures.map(([file, state], index) => {
   const id = index === 0 ? 'external-tools-running' : 'external-tools-settled'
   return { id, design: [shotName(file, state), 'toolRun'], app: [id, 'toolRun'] }
 })
+
+const settingsFixture = 'settings/application-settings'
+const settingsPairs = [
+  ['settings-general', 'connectedGeneral'],
+  ['settings-general-narrow', 'connectedGeneral', '-narrow'],
+  ['settings-session-view', 'connectedSessionView'],
+  ['settings-save-failed', 'connectedSaveFailed']
+].map(([id, state, suffix = '']) => ({
+  id,
+  design: [`${shotName(settingsFixture, state)}${suffix}`, 'root'],
+  app: [id, 'window']
+}))
 
 /** Pair id → [design capture, region] and [app capture, region]. */
 const providerVersionPairs = [

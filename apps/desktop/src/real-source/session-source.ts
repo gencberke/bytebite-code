@@ -9,6 +9,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { RealWorkspaceChanges } from './workspace-changes-source'
 import { RealAppearance } from './appearance-source'
 import { RealSidePanels } from './side-panel-source'
+import { RealSettings } from './settings-source'
 
 export function createRealSessionSource(): SessionSource & { appearance: RealAppearance } {
   let closed = false
@@ -38,8 +39,14 @@ export function createRealSessionSource(): SessionSource & { appearance: RealApp
     () => invoke('read_settings'),
     () => crypto.randomUUID()
   )
+  const settings = new RealSettings(
+    submit,
+    () => invoke('read_settings'),
+    () => crypto.randomUUID()
+  )
   return {
     appearance,
+    settings,
     sidePanels,
     historyReader: realHistoryReader,
     providers,
@@ -56,8 +63,13 @@ export function createRealSessionSource(): SessionSource & { appearance: RealApp
     submit,
     connect(observer) {
       if (closed) throw new Error('Session source is closed.')
+      let loadSettings = true
       const connection = connectEngine(
         (snapshot) => {
+          if (loadSettings) {
+            loadSettings = false
+            void settings.load()
+          }
           fixtureFolder ??= Boolean(
             import.meta.env?.VITE_SPHYRNA_ACCEPTANCE === '1' && snapshot.setup?.workspace && !snapshot.setup.projectId
           )
@@ -71,6 +83,7 @@ export function createRealSessionSource(): SessionSource & { appearance: RealApp
           conversation.publish()
         },
         (event) => {
+          settings.event(event)
           appearance.event(event)
           sidePanels.event(event)
           conversation.event(event)
@@ -78,6 +91,7 @@ export function createRealSessionSource(): SessionSource & { appearance: RealApp
           workspaceChanges.event(event)
         },
         () => {
+          loadSettings = true
           void appearance.load()
           void sidePanels.load()
           conversation.resync()
@@ -96,6 +110,7 @@ export function createRealSessionSource(): SessionSource & { appearance: RealApp
           if (closed) return
           closed = true
           connection.close()
+          settings.close()
           providers.close()
           workControl.close()
           conversation.close()

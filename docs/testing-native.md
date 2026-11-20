@@ -101,6 +101,14 @@ against the design in light and dark.
 
 ## Appearance settings
 
+`pnpm test:native --ui-parity --case application-settings` saves General and
+Session view preferences, checks that the history opens tool output from the
+saved detail level, and Quits and relaunches the real app. A trigger on the
+case's disposable SQLite store tests failed-save feedback and Retry while the
+store remains faulted. After reopening, the original saved Turn uses its
+previous detail preference before a fresh save changes the view. General and Session view captures compare the
+connected capability set to the Application Settings fixture in both themes.
+
 `pnpm test:native --ui-parity --case appearance` changes Motion through the real
 Settings page, checks the working indicator, and verifies the saved choice after
 Quit and restart. It also checks the disabled transparency controls and captures

@@ -35,6 +35,7 @@ export function SettingsScreen({
   const source = controller.source.providers!
   const settings = controller.source.settings
   const settingsState = useSettingsPart(settings)
+  const selectedTitle = settingsState?.draft.titleModel
   const diagnostics = controller.source.diagnostics
   const diagnosticsState = useSettingsPart(diagnostics)
   const view = settingsState ? applicationSettingsView(settingsState, state.providers) : undefined
@@ -47,6 +48,7 @@ export function SettingsScreen({
     'providers'
   ]
   const shown = pages.includes(page) ? page : 'providers'
+  const savedSettingsPage = shown === 'general' || shown === 'session-view'
   return (
     <SettingsPage
       className="h-dvh"
@@ -57,7 +59,7 @@ export function SettingsScreen({
       focusOnMount
       responsive
     >
-      {settings && view && shown !== 'appearance' ? (
+      {settings && view && savedSettingsPage ? (
         <SettingsSaveStatus view={view.save} onRetry={() => settings.retry()} />
       ) : null}
       {appearanceSource && appearance && shown === 'appearance' ? (
@@ -72,7 +74,7 @@ export function SettingsScreen({
           />
         </>
       ) : null}
-      {settings && settingsState && view && shown === 'general' ? (
+      {settings && settingsState && !settingsState.load && view && shown === 'general' ? (
         <ApplicationSettings
           view={view}
           onKeepRunning={(keepRunning) => settings.update({ keepRunning })}
@@ -89,11 +91,13 @@ export function SettingsScreen({
                 })
             }
           }}
-          onTitleEffort={(effort) => settings.update({ titleModel: { ...settingsState.draft.titleModel, effort } })}
+          onTitleEffort={
+            selectedTitle ? (effort) => settings.update({ titleModel: { ...selectedTitle, effort } }) : undefined
+          }
           onOpenLog={diagnostics ? () => diagnostics.openLog() : undefined}
         />
       ) : null}
-      {settings && settingsState && shown === 'session-view' ? (
+      {settings && settingsState && !settingsState.load && shown === 'session-view' ? (
         <SessionViewSettings
           detail={settingsState.draft.detail}
           onDetailChange={(detail) => settings.update({ detail })}

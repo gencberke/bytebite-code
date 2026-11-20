@@ -1,5 +1,5 @@
 import type { ApplicationSettingsView, ErrorLogView } from './application-settings-view'
-export const applicationSettings: ApplicationSettingsView = {
+export const applicationSettings = {
   keepRunning: false,
   autoContinue: false,
   editor: 'system',
@@ -13,7 +13,7 @@ export const applicationSettings: ApplicationSettingsView = {
     efforts: ['low', 'medium', 'high']
   },
   save: { status: 'saved' }
-}
+} satisfies ApplicationSettingsView
 export const errorLog: ErrorLogView = {
   status: 'ready',
   path: '/mock/application/logs/errors.log',

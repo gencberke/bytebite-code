@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { until, waitForHistoryContent } from './codex-app.mjs'
+
+/** A real settings save, Quit/relaunch, and recovery from a failed SQLite write. */
+export async function applicationSettings(app, capture) {
+  const autoLabel = 'Continue interrupted turns automatically'
+  const navigate = async (page) => {
+    const { browser } = app
+    if (!(await browser.$('[data-slot="settings-page"]').isExisting()))
+      await browser.$('button[aria-label="Settings"]').click()
+    await browser.$('aside[aria-label="Settings pages"]').$(`button=${page}`).click()
+    await browser.$(`h1=${page}`).waitForDisplayed()
+  }
+  const closeSettings = () => app.browser.$('button[aria-label="Close settings"]').click()
+  const status = (value) =>
+    until(
+      async () =>
+        (await app.browser.$('[data-slot="settings-save-status"]').getAttribute('data-save-status')) === value,
+      `settings ${value}`
+    )
+  const auto = () => app.browser.$(`button[aria-label="${autoLabel}"]`)
+  const choice = (group, label) => app.browser.$(`[aria-label="${group}"]`).$(`button=${label}`)
+  const assertChoice = (group, label) =>
+    until(async () => (await choice(group, label).getAttribute('data-state')) === 'on', `${group} uses ${label}`)
+  const choose = async (group, label) => {
+    await choice(group, label).click()
+    await assertChoice(group, label)
+  }
+  const preferences = async () => {
+    const [snapshot] = await app.browser.execute(async () => [await window.__TAURI_INTERNALS__.invoke('read_settings')])
+    return Object.fromEntries(snapshot.settings.map(({ key, value }) => [key, value]))
+  }
+  const openHistory = async (session, turn) => {
+    const row = app.browser.$(`[data-session-row-id="${session}"] [role="button"]`)
+    await row.waitForExist({ timeout: 15000 })
+    if ((await row.getAttribute('aria-current')) !== 'true') await row.click()
+    const completed = app.browser.$(
+      `[data-session-id="${session}"][data-turn-id="${turn}"][data-turn-status="completed"]`
+    )
+    // The folded history wrapper may not count as displayed in WebKit; its bar is the visible control.
+    await completed.waitForExist({ timeout: 15000 })
+    await completed.$('button[data-slot="turn-bar"]').waitForDisplayed({ timeout: 15000 })
+  }
+  const openTurn = async () => {
+    const bar = app.browser.$('[data-slot="turn-bar"]')
+    await bar.waitForExist()
+    if ((await bar.getAttribute('aria-expanded')) === 'false') await bar.click()
+    await waitForHistoryContent(app.browser)
+  }
+  const run = () => app.browser.$('[data-slot="tool-run"] > span > button[aria-expanded]')
+  const runIs = (expanded) =>
+    until(async () => (await run().getAttribute('aria-expanded')) === String(expanded), `tool run expanded ${expanded}`)
+  const outputIsOpen = async () => {
+    await runIs(true)
+    await app.browser.$('[data-slot="tool-line"] button[aria-expanded="true"]').waitForDisplayed()
+    await until(
+      async () => (await app.browser.$('[data-slot="tool-line"]').getText()).includes('fixture was read'),
+      'saved detail exposes tool output'
+    )
+  }
+
+  await navigate('General')
+  await status('saved')
+  assert.equal(await auto().getAttribute('aria-checked'), 'false')
+  assert.equal(await app.browser.$('[aria-label="Keep sessions running when the window closes"]').isExisting(), false)
+  await auto().click()
+  await status('saved')
+  assert.equal(await auto().getAttribute('aria-checked'), 'true')
+  assert.equal((await preferences())['general.autoContinue'], true)
+  await capture.general()
+  await closeSettings()
+
+  await app.setup()
+  await app.send('Keep the tool output available in this conversation')
+  await app.gate('continue')
+  await app.terminal('completed', { expand: false })
+  const { session, turn } = await app.identity()
+  await openTurn()
+  await runIs(false)
+
+  await navigate('Session view')
+  await assertChoice('Tool calls', 'Folded')
+  await choose('Tool calls', 'Open')
+  await status('saved')
+  await choose('Command output', 'Open')
+  await status('saved')
+  await capture.sessionView()
+  await closeSettings()
+  await openTurn()
+  await outputIsOpen()
+
+  await app.close()
+  await app.open()
+  // Select the saved Session while the store is writable. Changing the selection
+  // after an injected write fault would itself require another database write.
+  await openHistory(session, turn)
+  await openTurn()
+  await runIs(true)
+  await navigate('General')
+  await status('saved')
+  assert.equal(await auto().getAttribute('aria-checked'), 'true')
+  await capture.narrow()
+  await navigate('Session view')
+  await assertChoice('Tool calls', 'Open')
+  await assertChoice('Command output', 'Open')
+
+  // This is the case's private store. SQLite fails the transaction before the setting or receipt commits.
+  const db = new DatabaseSync(join(app.dataDir, 'history.sqlite3'))
+  try {
+    const stored = db.prepare("SELECT value FROM settings WHERE key = 'sessionView'")
+    const committed = stored.get().value
+    db.exec(`CREATE TRIGGER reject_session_view BEFORE UPDATE ON settings
+      WHEN NEW.key = 'sessionView' BEGIN SELECT RAISE(ABORT, 'Settings write test failure'); END;`)
+    await choose('Tool calls', 'Folded')
+    await status('error')
+    assert.match(
+      await app.browser.$('[data-slot="settings-save-status"]').getText(),
+      /last saved settings are still in use/
+    )
+    assert.equal((await preferences()).sessionView.toolCalls, 'open')
+    assert.equal(stored.get().value, committed)
+    await capture.failed()
+    db.exec('DROP TRIGGER reject_session_view')
+    // A SQLite write fault latches until the engine reopens; Retry must report that it still cannot save.
+    await app.browser.$('button=Retry save').click()
+    await status('error')
+    await assertChoice('Tool calls', 'Folded')
+    assert.equal((await preferences()).sessionView.toolCalls, 'open')
+    assert.equal(stored.get().value, committed)
+  } finally {
+    db.close()
+  }
+  await closeSettings()
+  const storageError = app.browser.$('[data-slot="storage-error"]')
+  await storageError.waitForDisplayed()
+  assert.match(await storageError.getText(), /History unavailable.*History write failed: Settings write test failure/s)
+  assert.equal(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
+  await app.capture('settings-storage-fault')
+
+  // The storage fault also blocks new history reads. Verify the retained preference
+  // against the original Turn after the engine reopens, before making another edit.
+  await app.close()
+  await app.open()
+  await openHistory(session, turn)
+  await openTurn()
+  assert.equal(await app.browser.$('[data-slot="storage-error"]').isExisting(), false)
+  await outputIsOpen()
+  await navigate('Session view')
+  await status('saved')
+  await assertChoice('Tool calls', 'Open')
+  await assertChoice('Command output', 'Open')
+  await choose('Tool calls', 'Folded')
+  await status('saved')
+  assert.equal((await preferences()).sessionView.toolCalls, 'folded')
+  await closeSettings()
+  await openHistory(session, turn)
+  await openTurn()
+  await runIs(false)
+  app.result.assertions.push(
+    'General and Session view autosave through the real engine and survive Quit and relaunch. A SQLite write fault leaves the draft and performs no settings write on save or Retry. History reports the fault until relaunch, when the original Turn opens with the last committed detail choice. A new save then changes the rendered Turn.'
+  )
+}

@@ -1,17 +1,15 @@
-// Provisional mock settings; real persistence and provider validation are separate work.
-export type SettingsDetail = {
-  reasoning: 'hidden' | 'folded' | 'open'
-  toolCalls: 'folded' | 'open'
-  commandOutput: 'folded' | 'open'
-}
+import type { SessionViewPreferences } from '../generated/contracts'
+
+export type SettingsDetail = SessionViewPreferences
 export type TitleModelSelection = { providerInstance: string; model: string; effort: string | null }
 export type EditorPreference = 'vscode' | 'cursor' | 'system'
 export type SettingsValues = {
   autoContinue: boolean
-  keepRunning: boolean
+  keepRunning?: boolean
   detail: SettingsDetail
-  titleModel: TitleModelSelection
-  editor: EditorPreference
+  /** Absent until supported. Null is a supported title setting without a selection. */
+  titleModel?: TitleModelSelection | null
+  editor?: EditorPreference
 }
 export type SettingsPatch = Partial<Omit<SettingsValues, 'detail'>> & { detail?: Partial<SettingsDetail> }
 export type SettingsState = {
@@ -19,6 +17,7 @@ export type SettingsState = {
   committed: SettingsValues
   status: 'saved' | 'saving' | 'error'
   error: string | null
+  load?: { status: 'loading' } | { status: 'error'; error: string }
 }
 
 export interface SettingsSource {
@@ -26,6 +25,5 @@ export interface SettingsSource {
   subscribe(listener: () => void): () => void
   update(patch: SettingsPatch): void
   retry(): void
-  restart(): void
   close(): void
 }

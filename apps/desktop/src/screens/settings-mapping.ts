@@ -6,11 +6,13 @@ export function titleChoiceId(value: Pick<TitleModelSelection, 'providerInstance
   return JSON.stringify([value.providerInstance, value.model])
 }
 
-export function applicationSettingsView(settings: SettingsState, providers?: ProviderState): ApplicationSettingsView {
-  const value = settings.draft
-  const instance = providers?.instances.find((entry) => entry.id === value.titleModel.providerInstance)
-  const model = instance?.models.find((entry) => entry.id === value.titleModel.model)
-  const selected = titleChoiceId(value.titleModel)
+function titleModelView(
+  value: TitleModelSelection,
+  providers?: ProviderState
+): NonNullable<ApplicationSettingsView['title']> {
+  const instance = providers?.instances.find((entry) => entry.id === value.providerInstance)
+  const model = instance?.models.find((entry) => entry.id === value.model)
+  const selected = titleChoiceId(value)
   const choices = (providers?.instances ?? []).flatMap((entry) =>
     entry.models.map((model) => ({
       id: titleChoiceId({ providerInstance: entry.id, model: model.id }),
@@ -20,25 +22,35 @@ export function applicationSettingsView(settings: SettingsState, providers?: Pro
   if (!choices.some((choice) => choice.id === selected))
     choices.unshift({
       id: selected,
-      label: `${instance?.name ?? value.titleModel.providerInstance} · ${value.titleModel.model} (unavailable)`
+      label: `${instance?.name ?? value.providerInstance} · ${value.model} (unavailable)`
     })
   const unavailable =
     !model || !instance || instance.catalogStale || (instance.status !== 'ready' && instance.status !== 'unsupported')
   return {
-    keepRunning: value.keepRunning,
-    autoContinue: value.autoContinue,
-    editor: value.editor,
-    title: {
-      selected,
-      choices,
-      effort: value.titleModel.effort,
-      efforts: model?.efforts ?? [],
-      notice: instance?.titleUnavailableReason
-        ? `${instance.titleUnavailableReason} New Sessions use their first message as a title.`
-        : unavailable
-          ? 'The selected model is unavailable. New Sessions use their first message as a title.'
-          : undefined
-    },
-    save: { status: settings.status, error: settings.error ?? undefined }
+    selected,
+    choices,
+    effort: value.effort,
+    efforts: model?.efforts ?? [],
+    notice: instance?.titleUnavailableReason
+      ? `${instance.titleUnavailableReason} New Sessions use their first message as a title.`
+      : unavailable
+        ? 'The selected model is unavailable. New Sessions use their first message as a title.'
+        : undefined
+  }
+}
+
+export function applicationSettingsView(settings: SettingsState, providers?: ProviderState): ApplicationSettingsView {
+  const { draft, load } = settings
+  return {
+    keepRunning: draft.keepRunning,
+    autoContinue: draft.autoContinue,
+    editor: draft.editor,
+    title: draft.titleModel ? titleModelView(draft.titleModel, providers) : undefined,
+    save:
+      load?.status === 'loading'
+        ? { status: 'loading' }
+        : load?.status === 'error'
+          ? { status: 'read-error', error: load.error }
+          : { status: settings.status, error: settings.error ?? undefined }
   }
 }

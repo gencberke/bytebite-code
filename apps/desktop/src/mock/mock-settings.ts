@@ -7,14 +7,17 @@ import type {
 } from '../app-source/settings-source'
 import type { MockClock } from './mock-clock'
 
+type MockValues = Required<SettingsValues> & { titleModel: TitleModelSelection }
+type MockState = SettingsState & { draft: MockValues; committed: MockValues }
+
 export type SettingsProfile = 'ready' | 'save-failure'
 type Context = {
   clock: MockClock
   validateTitle?(selection: TitleModelSelection): string | undefined
-  onCommitted?(values: SettingsValues): void
+  onCommitted?(values: MockValues): void
 }
 
-const defaults: SettingsValues = {
+const defaults: MockValues = {
   autoContinue: false,
   keepRunning: false,
   detail: { reasoning: 'folded', toolCalls: 'folded', commandOutput: 'folded' },
@@ -25,7 +28,7 @@ const defaults: SettingsValues = {
 function sameTitle(a: TitleModelSelection, b: TitleModelSelection) {
   return a.providerInstance === b.providerInstance && a.model === b.model && a.effort === b.effort
 }
-function sameValues(a: SettingsValues, b: SettingsValues) {
+function sameValues(a: MockValues, b: MockValues) {
   return (
     a.autoContinue === b.autoContinue &&
     a.keepRunning === b.keepRunning &&
@@ -39,7 +42,7 @@ function sameValues(a: SettingsValues, b: SettingsValues) {
 
 /** In-memory autosave simulation; committed settings live only for this mock world. */
 export class MockSettings implements SettingsSource {
-  private state: SettingsState = {
+  private state: MockState = {
     draft: structuredClone(defaults),
     committed: structuredClone(defaults),
     status: 'saved',
@@ -64,7 +67,7 @@ export class MockSettings implements SettingsSource {
   private notify() {
     for (const listener of this.listeners) listener()
   }
-  private titleError(draft: SettingsValues) {
+  private titleError(draft: MockValues) {
     return sameTitle(draft.titleModel, this.state.committed.titleModel)
       ? undefined
       : this.context.validateTitle?.({ ...draft.titleModel })
@@ -96,9 +99,10 @@ export class MockSettings implements SettingsSource {
   }
   update(patch: SettingsPatch) {
     if (this.closed) return
-    const draft: SettingsValues = {
-      ...this.state.draft,
-      ...patch,
+    const draft: MockValues = {
+      autoContinue: patch.autoContinue ?? this.state.draft.autoContinue,
+      keepRunning: patch.keepRunning ?? this.state.draft.keepRunning,
+      editor: patch.editor ?? this.state.draft.editor,
       detail: { ...this.state.draft.detail, ...patch.detail },
       titleModel: { ...(patch.titleModel ?? this.state.draft.titleModel) }
     }

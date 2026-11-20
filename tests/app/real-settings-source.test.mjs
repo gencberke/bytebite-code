@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import { RealSettings } from '../../apps/desktop/src/real-source/settings-source.ts'
+
+const auto = 'general.autoContinue'
+const view = 'sessionView'
+const snapshot = (sequence, settings = {}) => ({
+  sequence,
+  settings: Object.entries(settings).map(([key, value]) => ({ key, value }))
+})
+const changed = (sequence, key, value) => ({ sequence, update: { kind: 'settingChanged', setting: { key, value } } })
+const receipt = (accepted, error = null) => ({ accepted, error })
+
+function source({ read = async () => snapshot(0), submit = async () => receipt(true) } = {}) {
+  let id = 0
+  return new RealSettings(submit, read, () => String(++id))
+}
+
+test('startup read can be retried and each key rejects stale reads, changes and removals independently', async () => {
+  let fail = true
+  const settings = source({
+    read: async () => {
+      if (fail) throw new Error('Read unavailable')
+      return snapshot(4, { [auto]: false, [view]: { reasoning: 'hidden', toolCalls: 'unknown', future: 'ignored' } })
+    }
+  })
+  await settings.load()
+  assert.deepEqual(settings.read().load, { status: 'error', error: 'Read unavailable' })
+  fail = false
+  settings.retry()
+  settings.event(changed(6, auto, true))
+  await setImmediate()
+  assert.equal(settings.read().load, undefined)
+  assert.equal(settings.read().committed.autoContinue, true)
+  assert.deepEqual(settings.read().committed.detail, {
+    reasoning: 'hidden',
+    toolCalls: 'folded',
+    commandOutput: 'folded'
+  })
+  settings.event({ sequence: 5, update: { kind: 'settingRemoved', key: auto } })
+  assert.equal(settings.read().draft.autoContinue, true)
+  settings.event({ sequence: 7, update: { kind: 'settingRemoved', key: auto } })
+  settings.event({ sequence: 8, update: { kind: 'settingRemoved', key: view } })
+  assert.equal(settings.read().draft.autoContinue, false)
+  assert.deepEqual(settings.read().draft.detail, { reasoning: 'folded', toolCalls: 'folded', commandOutput: 'folded' })
+})
+
+test('quick consecutive choices save in order and a stale acknowledgement preserves the newer draft and event', async () => {
+  const writes = []
+  const reads = []
+  const settings = source({
+    read: () => new Promise((resolve) => reads.push(resolve)),
+    submit: (command) => new Promise((resolve) => writes.push({ command, resolve }))
+  })
+  const load = settings.load()
+  reads.shift()(snapshot(1))
+  await load
+  settings.update({ detail: { reasoning: 'hidden' } })
+  settings.update({ detail: { commandOutput: 'open' } })
+  assert.equal(writes.length, 1)
+  assert.equal(settings.read().committed.detail.reasoning, 'folded')
+  assert.equal(settings.read().draft.detail.commandOutput, 'open')
+  writes[0].resolve(receipt(true))
+  await setImmediate()
+  const first = { reasoning: 'hidden', toolCalls: 'folded', commandOutput: 'folded' }
+  reads.shift()(snapshot(2, { [view]: first }))
+  await setImmediate()
+  assert.equal(settings.read().status, 'saving')
+  assert.deepEqual(settings.read().committed.detail, first)
+  const second = { ...first, commandOutput: 'open' }
+  assert.deepEqual(
+    writes.map(({ command }) => command.setting),
+    [
+      { key: view, value: first },
+      { key: view, value: second }
+    ]
+  )
+  writes[1].resolve(receipt(true))
+  await setImmediate()
+  const latest = { ...second, toolCalls: 'open' }
+  settings.event(changed(4, view, latest))
+  reads.shift()(snapshot(3, { [view]: second }))
+  await setImmediate()
+  assert.equal(settings.read().status, 'saved')
+  assert.deepEqual(settings.read().committed.detail, latest)
+  assert.deepEqual(settings.read().draft.detail, latest)
+})
+
+test('a rejected save retains the draft and Retry creates a new command to save it', async () => {
+  let saved = snapshot(1)
+  const writes = []
+  const settings = source({
+    read: async () => saved,
+    submit: async (command) => {
+      writes.push(command)
+      if (writes.length === 1) return receipt(false, 'Read-only storage')
+      saved = snapshot(2, { [auto]: command.setting.value })
+      return receipt(true)
+    }
+  })
+  await settings.load()
+  settings.update({ autoContinue: true })
+  await setImmediate()
+  assert.equal(settings.read().status, 'error')
+  assert.equal(settings.read().error, 'Read-only storage')
+  assert.equal(settings.read().draft.autoContinue, true)
+  assert.equal(settings.read().committed.autoContinue, false)
+  settings.retry()
+  await setImmediate()
+  assert.equal(settings.read().status, 'saved')
+  assert.equal(settings.read().committed.autoContinue, true)
+  assert.deepEqual(
+    writes.map((command) => command.commandId),
+    ['1', '2']
+  )
+})
+
+test('Retry resolves an uncertain receipt using the same command id before it sends a newer edit', async () => {
+  let saved = snapshot(1)
+  const writes = []
+  const settings = source({
+    read: async () => saved,
+    submit: async (command) => {
+      writes.push(command)
+      if (writes.length === 1) {
+        saved = snapshot(2, { [auto]: true })
+        throw new Error('Receipt unavailable')
+      }
+      if (writes.length === 3) saved = snapshot(3, { [auto]: false })
+      return receipt(true)
+    }
+  })
+  await settings.load()
+  settings.update({ autoContinue: true })
+  await setImmediate()
+  assert.equal(settings.read().status, 'error')
+  settings.update({ autoContinue: false })
+  assert.equal(writes.length, 1)
+  settings.retry()
+  await setImmediate()
+  assert.deepEqual(
+    writes.map((command) => [command.commandId, command.setting.value]),
+    [
+      ['1', true],
+      ['1', true],
+      ['2', false]
+    ]
+  )
+  assert.equal(settings.read().status, 'saved')
+  assert.equal(settings.read().committed.autoContinue, false)
+})
