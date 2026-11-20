@@ -8,7 +8,7 @@ The visual language is adapted from Orca (see `orca-reference/` for the upstream
 
 Monochrome and quiet. Neutral grays carry the chrome; color is reserved for state (focus ring, destructive, agent status, diff). The app frames a conversation and the work an agent does, so its own chrome should recede. When in doubt:
 
-- Reach for `muted` / `accent` / `border` before color.
+- Reach for a step of tone before a line, and `muted` / `accent` before color.
 - Reach for a CSS variable before a hex value.
 - Reach for a `components/ui/` primitive before custom CSS.
 
@@ -16,6 +16,12 @@ Two identity exceptions to "color is for state":
 
 - A project's tile uses that project's color from the project palette tokens, and only on the tile.
 - Use the model maker's original mark (such as OpenAI or Claude), monochrome in the surrounding text color. Treat providers equally.
+
+The app's own mark is a hammerhead: Rising, from the art engine of Sphyrna's first app (`gencberke/Sphyrna-v1-archived`, `design/reference-src/shared/iconart.js`), facing right. It is monochrome like everything else:
+
+- In the app it is one still frame of ASCII text (`HammerheadArt` in `components/brand`, the `ascii-art` recipe): a faint `hero` behind the empty New session canvas and a `mark` above the landing's title. It never animates; the first app's live art was removed for its per-frame cost, and a still frame has none.
+- The app icon (`apps/desktop/src-tauri/icons/icon.png`) is the same frame drawn by that engine in near-white on a near-black squircle on Apple's icon grid. A simplified silhouette for 16 and 32px waits until the app is bundled.
+- A project tile's initials are the one text below 12px: a mark drawn to the tile's size, marked `ui-check-ignore`.
 
 ## Layers
 
@@ -43,7 +49,8 @@ Tokens pair a surface with a foreground that meets contrast on it; use them toge
 | Token                                 | Use for                                                           | Not for                                  |
 | ------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------- |
 | `background`                          | App canvas                                                        |                                          |
-| `card`                                | Panels lifted off the canvas                                      |                                          |
+| `card`                                | A card raised a step off the panel: a pending request, a setup prompt (`surface-card`) |                                          |
+| `inset`                               | A well a step below its surface: code, output, a settings group, a box inside a dialog (`surface-inset`) | A control's fill                         |
 | `popover`                             | Floating menus                                                    |                                          |
 | `input`                               | Form field background                                             | Any other surface                        |
 | `primary`                             | The single affirmative action in a flow                           | Decoration, hover, secondary actions     |
@@ -51,7 +58,7 @@ Tokens pair a surface with a foreground that meets contrast on it; use them toge
 | `muted`                               | De-emphasized text, captions, placeholders, disabled chrome       | Body copy                                |
 | `accent`, `accent-pressed`            | The hover/current wash of ghost buttons and rows, and its pressed step | Solid filled buttons (use `secondary`)   |
 | `destructive`                         | Delete, discard, irreversible actions, error states               | Cancel                                   |
-| `border`                              | All hairlines                                                     |                                          |
+| `border`                              | Hairlines: floating surfaces, control edges, and a one-sided rule where two areas of the same tone meet | Boxing a surface (use a tone step)        |
 | `ring`                                | Focus-visible outlines and selection halos                        | Persistent decoration                    |
 | `sidebar*`                            | The window chrome: the sidebar, the window bar and its tabs, the status bar, the margin around the panel | Any surface inside the panel             |
 | `panel`                               | The inset panel: the conversation, the changes panel, the settings pages | The chrome                               |
@@ -75,7 +82,7 @@ Sidebar text has three steps:
 
 | Step | Token | Use for |
 | --- | --- | --- |
-| Primary | `text-sidebar-foreground` | Session titles and project names, at one size and weight. Unread titles are `font-semibold`, not brighter. |
+| Primary | `text-sidebar-foreground` | Session titles and project names, at one size and weight. Unread titles are `font-medium`, not brighter. |
 | Secondary | `text-sidebar-secondary-foreground` | Section labels (as category labels), counts, times, state labels, branch, model. |
 | Faint | `text-muted-foreground` | Previews only. |
 
@@ -95,24 +102,31 @@ Chat type scale, and no other sizes inside the session view:
 | Step             | Size | Use for                                                        |
 | ---------------- | ---- | -------------------------------------------------------------- |
 | `text-sm`        | 14px | Anything read: message prose, activity rows, cards, composer   |
-| `text-xs`        | 12px | Labels, timestamps, counters, secondary lines                  |
-| `text-2xs`       | 11px | Captions, attribution                                          |
-| `text-3xs`       | 10px | Badges and mono pills                                          |
-| `text-chat-code` | 12px | Code blocks, diffs, commands, tool output                      |
+| `text-xs`        | 12px | Labels, timestamps, counters, captions, badges, secondary lines |
+| `text-chat-code` | 12px | Code blocks, diffs, commands, tool output (mono)               |
 
 ## Typography
 
-- Sans is Geist. Mono is `var(--font-mono)` for paths, code, commands and anything literal.
+One family, few sizes, two weights: hierarchy comes from the text color steps and weight, not from size.
+
+| Role | Size | Weight |
+| --- | --- | --- |
+| Interface text: rows, tabs, menus, buttons, fields, card and dialog titles, settings labels | `text-row` 13px | normal; emphasis `font-medium` |
+| Meta: times, project names, model, counts, labels, captions, badges, paths | `text-xs` 12px | normal, in a secondary text step |
+| Reading: message prose, activity rows and cards in the conversation, the composer | `text-sm` 14px | normal |
+| The one title of an empty surface (the landing) | `text-title` 20px | medium |
+
+- Sans is Geist. Mono is `var(--font-mono)` for paths, code, commands and anything literal, at `text-chat-code` (12px) in the conversation and `text-xs` elsewhere; never for interface text.
 - Body letter-spacing is set globally on `body`; do not override per component.
-- Outside the chat: 14px body and default buttons, 13px sidebar items and dense rows (`text-row`), 12px sub-text and paths, 11px status readouts.
-- Use `text-2xs` / `text-3xs`, never `text-[11px]` / `text-[10px]`.
 - Category labels (sidebar sections, panel titles) use `text-label`: 13px medium, in sentence case like a heading. Nothing sets letter-spacing.
-- Three weights: normal, medium, semibold. The scale ends at `text-base` (a dialog title), except the one title of the landing, which is `text-title`: 20px semibold. The New session canvas has no visible title; its texture marks it (`backdrop-dither`).
+- Two weights: normal and medium. Emphasis an author wrote (Markdown bold and headings in a message) keeps its semibold, marked `ui-check-ignore font-weight`; it is content, not interface.
+- No other sizes: not 11 or 10px, not `text-base`. A dialog title is `text-row font-medium`. The New session canvas has no visible title; its hammerhead marks it.
 
 ## Radius and elevation
 
-- Radii derive from `--radius`. Buttons and inputs `rounded-md`; 20 and 24 px controls `rounded-sm`; menus, inset blocks and boxes inside a card or dialog `rounded-lg`; cards, dialogs and the inset panel `rounded-xl`; badges `rounded-full` (the send button and Stop are buttons like the others, `rounded-md`, with the default fill); small marks such as project tiles `rounded-xs`. Do not introduce a new radius.
-- Three elevation levels: (1) `border` hairline, the default; (2) `shadow-xs` plus a border for outline buttons, fields and cards; (3) `shadow-floating` for popovers, menus and dialogs. One card may come forward while it is in use, between (2) and (3): the composer holding the draft (`--elevation-lifted`, through `focus-field-within`). A dialog dims and softly blurs the app behind it (`bg-scrim backdrop-blur-xs`). Nothing else adds a shadow.
+- Three radii, 4px apart like the spacing: `rounded-md` 8px for every control and row (buttons of every size, fields, menu items, sidebar rows, tabs, chips); `rounded-lg` 12px for surfaces (menus, popovers, cards, inset wells, code blocks, boxes inside a dialog); `rounded-xl` 16px for the panel, the composer and dialogs. Badges and pills are `rounded-full`; small marks such as project tiles `rounded-xs` (4px). Nothing else; `rounded-sm` is not a step.
+- Nested shapes are concentric: a surface padded by 4px holds `rounded-md` rows inside `rounded-lg`; padded by 8px, inside `rounded-xl`.
+- Three elevation levels: (1) tone, the default: a surface sits one step off the one beneath it ([Surfaces](#surfaces)); (2) `shadow-xs` with an edge for controls (outline buttons, fields) and raised cards; (3) `shadow-floating` for popovers, menus and dialogs. One card may come forward while it is in use, between (2) and (3): the composer holding the draft (`--elevation-lifted`, through `focus-field-within`). A dialog dims and softly blurs the app behind it (`bg-scrim backdrop-blur-xs`). Nothing else adds a shadow.
 - Two layers: `z-10` inside a surface, `z-50` for floating surfaces.
 
 ## Controls
@@ -128,6 +142,8 @@ Every button, field, toggle and one-line row takes one of five heights (`--spaci
 | `control-2xs` | 20px | Inline with a line of text | `2xs` |
 
 - Write `h-control-sm`, `min-h-control-sm` or `size-control-xs`, never a raw `h-7`. Controls in one row share a step.
+- Controls keep their edge (fields, outline buttons, checkboxes, `Kbd`): it marks something to act on. Surfaces never draw one ([Surfaces](#surfaces)).
+- Spacing moves on 4px steps: `1`, `2`, `3`, `4`, `6`, `8` (4 to 32px) for padding, margins and gaps, then `12`, `16`, `24` for page layout. `0.5` and `1.5` (2 and 6px) only between an icon and its label inside a control. A row's inline padding is `px-2` or `px-3`, so text edges line up down the sidebar, a menu and a card.
 - Bars: the window bar, every panel header and the status bar (the sidebar's foot) are `h-bar` (36px). The status bar holds icons only (`StatusBarIcon`, the 24px step); each names its state in its tooltip.
 - An icon-only control is an `IconButton`. Its `label` is required: it is the accessible name and the tooltip. `hint` adds a `ShortcutHint` after it.
 - A full-width row that acts is a `RowButton`: `wash` in lists, panels and cards, `quiet` for a line of the transcript, `sidebar` on the sidebar, `menu` in a popover that reads as a menu. The caller sets height and padding; hover, pressed, current, focus and disabled come from the primitive.
@@ -161,20 +177,33 @@ The washes are translucent, so one value reads the same on the canvas, a card, a
 
 ## Surfaces
 
+Surfaces separate by tone, as in Capy, and the eye reads the layers without counting lines. Four steps, each a surface sits on the one before it:
+
+| Step | Token | Holds |
+| --- | --- | --- |
+| Chrome | `sidebar` | The sidebar, the window bar and its tabs, the status bar, the margin around the panel |
+| Panel | `panel` (`surface-panel`) | The conversation, the side panel, the settings pages |
+| Raised | `card`, `popover`, the composer | Cards that ask for something, menus, popovers, dialogs, the composer |
+| Inset | `inset` (`surface-inset`) | Wells inside a surface: code, output, a diff, a plan, a settings group, a list or a box inside a dialog |
+
+- A surface differs from the one beneath it by one step, never by a box. `pnpm check:ui` rejects a bare `border` or `divide-*` in a composite (`box`).
+- A line is drawn in three places only: a one-sided rule where two areas of the same tone meet (the side panel beside the conversation, a sticky header over content scrolling under it), an edge on a floating surface or a control, and attention (a pending request, an error, a drop target).
+- Rows inside a well are separated by space, not rules.
+
 | Recipe | Use for |
 | --- | --- |
 | `surface-floating` | Menus, popovers, pickers and the slash menu |
-| `surface-card` | A card lifted off its canvas: a pending request, a settings group |
+| `surface-card` | A card raised off the panel: a pending request, a setup prompt. Its edge shows in light only, where card and panel share a tone; a border color class (`border-agent-question`) turns it into an attention edge. |
 | `surface-glass` | The composer and the task list docked above it: an opaque pane with a light top rim, liquid glass the transcript blurs through under the Glass composer setting (`data-composer-glass`). Nothing else. |
-| `history-fade` | The transcript's scroller: content fades out along the panel's foot under the composer |
-| `surface-inset` | A block set into the conversation: code, a command and its output, a diff, a plan. `BlockHeader` is its title row. |
+| `history-fade` | Content that fades out at its foot instead of being cut: the transcript's scroller under the composer, a folded plan |
+| `surface-inset` | A well one step below its surface, with no edge: code, a command and its output, a diff, a plan, a settings group, a list or a box inside a dialog or card. `BlockHeader` is its title row. |
 | `menu-item`, `menu-label` | Every row and group heading of a menu, picker or command list |
 | `sidebar-row` | A selectable row on the sidebar surface |
-| `rounded-xl border bg-panel` | The inset panel of the shell and of the settings page (`AppShell`, `SettingsPage`); nothing else |
-| `backdrop-dither` | The empty New session canvas only: a still dot texture in the text color |
+| `surface-panel` | The inset panel of the shell and of the settings page (`AppShell`, `SettingsPage`); nothing else. With `data-translucent` it lets the window material through. |
+| `HammerheadArt` | The app's mark: the still ASCII hammerhead (`components/brand`), on the empty New session canvas and the landing |
 | `text-label` | Category labels |
 
-A menu row with a second line (a description under its label) takes `py-1.5`; its leading icon is quiet and sits on the first line. The chosen row of a menu or picker carries a trailing check (`text-current`), as strong as its label. A box inside a dialog or a card (a path, a file list, a log) is `rounded-lg border`. Floating surfaces sit 6px from their trigger, the primitives' default; do not pass another offset.
+A menu row with a second line (a description under its label) takes `py-1.5`; its leading icon is quiet and sits on the first line. The chosen row of a menu or picker carries a trailing check (`text-current`), as strong as its label. A box inside a dialog or a card (a path, a file list, a log) is `surface-inset`. Floating surfaces sit 6px from their trigger, the primitives' default; do not pass another offset.
 
 ## Components
 
@@ -215,7 +244,7 @@ Each composite ships with a fixture (`<name>.fixture.tsx`) that renders it with 
 - **Writing a fixture.** Put `<name>.fixture.tsx` next to the component. Each named export, wrapped in `defineFixture` from `@/fixtures/define-fixture`, is one state. Name exports after the state they show. The gallery lists them alphabetically, not in source order.
 - **Opening the gallery.** Run `pnpm fixtures` in `apps/desktop`. The URL carries the selection (`/fixtures.html?file=components/ui/button&theme=dark`, plus `&palette=warm` or `&palette=cool` for a color theme), so a state can be reopened or captured directly.
 - **Checking motion.** The gallery's Motion switch cycles through `system`, `full` and `reduced` (`&motion=full` in the URL). Check an animated composite at both `full` and `reduced`, whatever the machine's own setting. Use the `motion-safe:` and `motion-reduce:` variants, which honor this override, and `motionReduced()` from `@/lib/motion-preference` in code.
-- **Checking the system.** `pnpm check:ui` reads every class name under `apps/desktop/src` and rejects what this guide forbids: raw colors and arbitrary values, off-scale spacing, raw control heights, hand-built focus rings, bare elements where a primitive exists, hand-spun spinners, extra radii, shadows, weights and layers. It is part of `pnpm check`. A line that must break a rule says why, on the line or the one above it: `// ui-check-ignore raw-button: the thumbnail itself is the control`. The check reads text; it cannot judge a design.
+- **Checking the system.** `pnpm check:ui` reads every class name under `apps/desktop/src` and rejects what this guide forbids: raw colors and arbitrary values, off-scale and off-rhythm spacing, boxes drawn by hand, raw control heights, hand-built focus rings, bare elements where a primitive exists, hand-spun spinners, extra sizes, radii, shadows, weights and layers. It is part of `pnpm check`. A line that must break a rule says why, on the line or the one above it: `// ui-check-ignore raw-button: the thumbnail itself is the control`. The check reads text; it cannot judge a design.
 - **Comparing pictures.** `node scripts/ui-capture.mjs --out artifacts/ui-capture/before` captures every fixture state and the mock app's stages in light and dark; run it again after the change (`--only <part of a fixture path>` narrows it; `--palettes neutral,warm,cool` adds the color themes) and compare the two folders. These are Chrome pictures of a design against itself. They are not parity evidence for the connected app ([UI parity](../workflows/ui-parity.md)).
 
 ## When this guide is silent

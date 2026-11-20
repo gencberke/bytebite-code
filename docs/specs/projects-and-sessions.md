@@ -15,7 +15,7 @@ turns the flat Session list of the foundation into the Project view.
 
 Not here: the Activity view and its orderings, archive, fork and child Sessions
 (M2); worktrees (M2); search (M3); tags (cut); generated titles (roadmap group
-7); the branch name in rows, which arrives with Git support (group 5); provider
+7); a worktree's mark in rows, which arrives with Git support (group 5; a plain branch is not shown in rows); provider
 instance choice (group 3).
 
 ## Entities

@@ -36,6 +36,13 @@ and `components/side-panel/panel-tools` fixtures; every comparison of them below
 predates it. The real status bar now shows Settings only (the working count was
 removed by the owner). Not compared natively; not accepted.
 
+**Tone, type and rhythm revision (2026-11-20, owner-approved direction):** every
+surface's fixture changed: boxes became tone steps (`surface-panel`,
+`surface-inset`, `surface-card`), text moved to four sizes and two weights, radii
+to 8/12/16 px, spacing to 4 px steps; Session rows and Activity cards lost the
+branch line, and the hammerhead replaced the New session dot texture. Every
+comparison below predates it. Not compared natively; not accepted.
+
 On 2026-11-15 the owner chose to deliver that walk-through as an acceptance
 sub-issue of [GEN-63](https://linear.app/gencberke/issue/GEN-63), together with the
 consistent UI system. The shared baseline remains unapproved until that joint
