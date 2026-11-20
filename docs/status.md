@@ -73,12 +73,12 @@ Two things shape every remaining feature:
   on `main`, which is the shared daily checkout and may include uncommitted work.
   Branch and commit rules are in the [working agreement](working-agreement.md#git). Do not
   stash, reset or switch another session's work.
-- **Worktrees:** use `git worktree list` for the current inventory. Three earlier work-mode
-  worktrees under `/private/tmp` (`sphyrna-gen-19-claude`, `-codex`, `-engine`)
-  hold uncommitted changes; do not remove them without checking that work, and
-  note that a temporary folder may not survive a restart.
-  `../sphyrna-v2-gen-47-motion` is clean. The Claude Code engine work
-  ([GEN-15](https://linear.app/gencberke/issue/GEN-15)) is in `main` through `ffc4ea5` and has no worktree left.
+- **Worktrees:** use `git worktree list` for the current inventory. The three
+  GEN-19 work-mode checkouts were retired on 2026-11-20. Their uncommitted
+  changes can be restored from the binary patches in
+  `artifacts/recovery/2026-11-20-engine-closeout/`. Its manifest records the
+  base commit and verified Git tree for each patch. The same directory holds
+  the focused test records from the retired M1 engine checkouts.
   The 27 older worktrees were retired on 2026-11-15. On
   2026-11-16 the branches already contained in `main` were deleted, and so were
   the five `codex/r5-paging-*` checkpoint branches: 97–99% of their added lines
