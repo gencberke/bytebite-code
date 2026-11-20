@@ -2,24 +2,27 @@
  * GEN-62 memory: a completed Turn with a 5 MiB command output. The output is
  * opened and closed repeatedly; host and WebContent resident memory, the
  * retained history cache and DOM nodes are compared before the first opening
- * and after the last closing plus a settling time.
+ * and after the last closing, where RSS is watched for up to a minute for the
+ * time it returns within 10% of before.
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { until } from './codex-app.mjs'
 import { withHistoryResources } from './history-resource-sampling.mjs'
-import { MeasuredApp, lockMetrics, slowestLockSites } from './measurement-app.mjs'
+import { MeasuredApp, lockMetrics, rssReturn, rssReturnMetrics, slowestLockSites } from './measurement-app.mjs'
 import { composerReady } from './measurement-page.mjs'
 
 export const OUTPUT_BYTES = 5 * 1024 * 1024
 export const OPENINGS = 5
 /** RSS from ps lags the allocator; these are settling times, not readiness waits. */
 export const SETTLE_BEFORE_MS = 5000
-export const SETTLE_AFTER_MS = 10000
+export const RETURN_WINDOW_MS = 60000
 
 const line = 'MEMORY output line for the measured five MiB command output. ' + 'x'.repeat(60) + '\n'
 const output = line.repeat(Math.ceil(OUTPUT_BYTES / line.length)).slice(0, OUTPUT_BYTES)
+
+const rss = (phase, role) => phase.resources.samples.at(-1).processes.find((process) => process.role === role).rssBytes
 
 const page = (browser) =>
   browser.execute(() => ({
@@ -68,22 +71,24 @@ export async function memory({ service, binary, root, fixtures, index }) {
         await until(async () => !(await row.$('pre.max-h-64').isExisting()), 'the output closes')
         openings.push({ openToShownMs: shown - started, closeMs: Date.now() - shown })
       }
-      await sleep(SETTLE_AFTER_MS)
     })
-    phases.after = { resources: app.result.resources, page: await page(browser) }
+    phases.cycles = { resources: app.result.resources }
+    const before = Object.fromEntries(['host', 'webContent'].map((role) => [role, rss(phases.before, role)]))
+    phases.return = await rssReturn(app, before, { windowMs: RETURN_WINDOW_MS })
+    phases.after = { page: await page(browser) }
   })
-  const rss = (phase, role) =>
-    phase.resources.samples.at(-1).processes.find((process) => process.role === role).rssBytes
-  const peak = (role) => phases.after.resources.peakRssBytes[role]
+  const peak = (role) => phases.cycles.resources.peakRssBytes[role]
+  const back = phases.return
   const metrics = {
-    'memory.hostBeforeBytes': rss(phases.before, 'host'),
-    'memory.hostAfterBytes': rss(phases.after, 'host'),
+    'memory.hostBeforeBytes': back.host.before,
+    'memory.hostAfterBytes': back.host.last,
     'memory.hostPeakBytes': peak('host'),
-    'memory.hostAfterRatio': rss(phases.after, 'host') / rss(phases.before, 'host'),
-    'memory.webContentBeforeBytes': rss(phases.before, 'webContent'),
-    'memory.webContentAfterBytes': rss(phases.after, 'webContent'),
+    'memory.webContentBeforeBytes': back.webContent.before,
+    'memory.webContentAfterBytes': back.webContent.last,
     'memory.webContentPeakBytes': peak('webContent'),
-    'memory.webContentAfterRatio': rss(phases.after, 'webContent') / rss(phases.before, 'webContent'),
+    // LastRatio is the last sample of the window over before; ReturnMs is
+    // present only when the process came back within 10% inside it.
+    ...rssReturnMetrics('memory', back),
     'memory.retainedBytesBefore': phases.before.page.retained?.bytes,
     'memory.retainedBytesAfter': phases.after.page.retained?.bytes,
     'memory.domNodesBefore': phases.before.page.domNodes,
@@ -99,7 +104,8 @@ export async function memory({ service, binary, root, fixtures, index }) {
       outputBytes: OUTPUT_BYTES,
       openings,
       settleBeforeMs: SETTLE_BEFORE_MS,
-      settleAfterMs: SETTLE_AFTER_MS,
+      returnWindowMs: RETURN_WINDOW_MS,
+      returnOutcome: { host: back.host.outcome, webContent: back.webContent.outcome },
       phases,
       slowestLockSites: slowestLockSites(app.aggregates)
     }

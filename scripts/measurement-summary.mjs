@@ -5,7 +5,7 @@ import { join } from 'node:path'
 // lists the metrics judged against it and those reported apart without a verdict.
 export const BUDGETS = [
   {
-    what: 'Cold start to a usable window, large generated store',
+    what: 'Cold start to a usable window, each large store (usable = later of first paint and renderer.connected)',
     limit: 1000,
     unit: 'ms',
     measured: [/^startup\.(history10x|sessions10x)\.launchToUsableMs$/],
@@ -45,11 +45,15 @@ export const BUDGETS = [
     apart: [/^lock\.waitMaxMs$/]
   },
   {
-    what: 'Memory after a 5 MiB output is shown and closed (after / before)',
+    what: 'Memory after a 5 MiB output is shown and closed (last of 60 s / before; ReturnMs absent = not within 60 s)',
     limit: 1.1,
     unit: 'ratio',
-    measured: [/^memory\.(host|webContent)AfterRatio$/],
-    apart: [/^memory\.(host|webContent)PeakBytes$/, /^memory\.retainedBytes(Before|After)$/]
+    measured: [/^memory\.(host|webContent)LastRatio$/],
+    apart: [
+      /^memory\.(host|webContent)ReturnMs$/,
+      /^memory\.(host|webContent)PeakBytes$/,
+      /^memory\.retainedBytes(Before|After)$/
+    ]
   }
 ]
 

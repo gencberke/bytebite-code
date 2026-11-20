@@ -6,7 +6,9 @@
  */
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { CodexApp, jsonLines, until } from './codex-app.mjs'
+import { withHistoryResources } from './history-resource-sampling.mjs'
 import { installProbe, probeRecord } from './measurement-page.mjs'
 
 export class MeasuredApp extends CodexApp {
@@ -130,4 +132,49 @@ export function worstLockMetrics(apps) {
     for (const [key, value] of Object.entries(lockMetrics(app.aggregates)))
       merged[key] = Math.max(merged[key] ?? 0, value)
   return merged
+}
+
+const rssOf = (sample, role) => sample.processes.find((process) => process.role === role).rssBytes
+
+/**
+ * After a workload, watch host and WebContent RSS for `windowMs` with the
+ * existing sampler (ps every 500 ms) and give, per process, the first time it
+ * is back within `tolerance` of `before`, or no time and the last value. The
+ * kept curve has one sample per `everyMs`.
+ */
+export async function rssReturn(app, before, { windowMs = 60000, everyMs = 2000, tolerance = 0.1 } = {}) {
+  await withHistoryResources(app, () => sleep(windowMs))
+  const samples = app.result.resources.samples
+  const result = { windowMs, tolerance, curve: [] }
+  let next = 0
+  for (const sample of samples)
+    if (sample.elapsedMs >= next || sample === samples.at(-1)) {
+      result.curve.push({
+        elapsedMs: Math.round(sample.elapsedMs),
+        host: rssOf(sample, 'host'),
+        webContent: rssOf(sample, 'webContent')
+      })
+      next = sample.elapsedMs + everyMs
+    }
+  for (const role of ['host', 'webContent']) {
+    const back = samples.find((sample) => rssOf(sample, role) <= before[role] * (1 + tolerance))
+    result[role] = {
+      before: before[role],
+      returnMs: back ? Math.round(back.elapsedMs) : null,
+      last: rssOf(samples.at(-1), role),
+      outcome: back ? 'returned' : `not within ${windowMs / 1000} s`
+    }
+  }
+  return result
+}
+
+/** Metrics of an RSS return under `prefix`: time back within tolerance and last/before. */
+export function rssReturnMetrics(prefix, result) {
+  const metrics = {}
+  for (const role of ['host', 'webContent']) {
+    const entry = result[role]
+    if (entry.returnMs !== null) metrics[`${prefix}.${role}ReturnMs`] = entry.returnMs
+    metrics[`${prefix}.${role}LastRatio`] = entry.last / entry.before
+  }
+  return metrics
 }
