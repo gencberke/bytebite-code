@@ -1,322 +1,424 @@
 import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { ComposerFlow } from '../../apps/desktop/src/app/composer-flow.ts'
-import { SessionController } from '../../apps/desktop/src/app/session-controller.ts'
-import { MockWorld } from '../../apps/desktop/src/mock/mock-world.ts'
-import { createMockSessionSource } from '../../apps/desktop/src/mock/session-source.ts'
-import { RealAttachments } from '../../apps/desktop/src/real-source/attachment-source.ts'
-import { partialWire } from './wire-fixture.ts'
-/** @import { AttachmentDragEvent, AttachmentTarget } from '../../apps/desktop/src/app-source/attachment-source.ts' */
-/** @import { Command, CommandReceipt, MessageAttachment } from '../../apps/desktop/src/generated/contracts.ts' */
 
-const platform = { chooseWorkspace: async () => undefined }
-/** What the Session screen shows: the composer error of the target in view, else the controller's. */
-const shownError = (/** @type {SessionController} */ controller) =>
-  controller.composerStatus.error ?? controller.read().error
+// The real controller, composer, attachment intake and source; only the Tauri
+// transport is replaced by a small engine that answers connect, reads and
+// dispatches, prepares attachments and emits native drop events.
+const sourceRoot = new URL('../../apps/desktop/src/', import.meta.url)
+const core = `
+export class Channel {
+  constructor(callback) { globalThis.composerTargetsEngine.channel = callback }
+}
+export function invoke(name, args) { return globalThis.composerTargetsEngine.invoke(name, args) }
+`
+const event = `
+export async function listen(name, handler) { return globalThis.composerTargetsEngine.listen(name, handler) }
+`
+const stub = (code) => `data:text/javascript,${encodeURIComponent(code)}`
+const hooks = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === '@tauri-apps/api/core') return { url: stub(core), shortCircuit: true }
+    if (specifier === '@tauri-apps/api/event') return { url: stub(event), shortCircuit: true }
+    if (specifier.startsWith('@/')) return nextResolve(new URL(`${specifier.slice(2)}.ts`, sourceRoot).href, context)
+    if (
+      context.parentURL?.startsWith(sourceRoot.href) &&
+      /^\.\.?\//.test(specifier) &&
+      !/\.[cm]?[jt]sx?$/.test(specifier)
+    )
+      return nextResolve(`${specifier}.ts`, context)
+    return nextResolve(specifier, context)
+  }
+})
+const { createRealSessionSource } = await import('../../apps/desktop/src/real-source/session-source.ts')
+const { SessionController } = await import('../../apps/desktop/src/app/session-controller.ts')
+hooks.deregister()
+const { partialWire } = await import('./wire-fixture.ts')
+/** @import { AttachmentDragEvent } from '../../apps/desktop/src/app-source/attachment-source.ts' */
+/** @import { Command, CommandReceipt, HistoryPage, MessageAttachment, ModelSelection, ProviderCheck, SessionControl, SessionSummary, Snapshot, TurnOverview, TurnStatus } from '../../apps/desktop/src/generated/contracts.ts' */
 
-/** @param {(base: ReturnType<typeof createMockSessionSource>) => Partial<ReturnType<typeof createMockSessionSource>>} [wrap] */
-async function mockController(wrap = () => ({})) {
-  const world = new MockWorld(108, 'ready', 'm1')
-  const base = createMockSessionSource(world)
-  const controller = new SessionController({ ...base, ...wrap(base) }, platform)
-  await setImmediate()
+const epoch = 'epoch-1'
+/** @type {ModelSelection} */
+const selection = { provider: 'Codex', model: 'model-a', effort: 'high' }
+/** @type {ProviderCheck} */
+const check = partialWire({
+  providerInstance: 'default',
+  provider: 'Codex',
+  checking: false,
+  error: null,
+  capabilities: { questions: false, steering: true },
+  availability: {
+    executable: 'Codex',
+    version: '1',
+    compatibility: { status: 'supported' },
+    models: [{ id: 'model-a', label: 'A', efforts: ['high'], defaultEffort: 'high', isDefault: true }]
+  },
+  lastSuccessfulCatalog: null
+})
+
+/**
+ * A saved Session as the engine reports it.
+ * @typedef {{ id: string; turn?: TurnStatus; steerableTurnId?: string; interrupted?: boolean }} SessionSpec
+ */
+/** @type {(spec: SessionSpec) => SessionSummary} */
+const summary = ({ id, turn = 'completed', steerableTurnId }) =>
+  partialWire({
+    id,
+    title: id,
+    provider: 'Codex',
+    providerInstance: 'default',
+    latestModelSelection: selection,
+    latestTurnStatus: turn,
+    steerableTurnId: steerableTurnId ?? null,
+    continuationUnavailableReason: null,
+    pendingRequests: 0,
+    pendingQuestions: 0,
+    queue: { entries: [], paused: false, pauseReason: null }
+  })
+/** @type {(spec: SessionSpec) => TurnOverview} */
+const latestTurn = ({ id, turn = 'completed', steerableTurnId }) =>
+  partialWire({ id: steerableTurnId ?? `${id}-turn`, sessionId: id, position: 1, status: turn })
+
+/** @param {SessionSpec[]} specs */
+function startEngine(specs) {
+  /** @type {Map<string, CommandReceipt>} */
+  const receipts = new Map()
+  /** @type {Set<(event: { payload: AttachmentDragEvent }) => void>} */
+  const dropListeners = new Set()
+  const engine = {
+    /** @type {((message: unknown) => void) | undefined} */
+    channel: undefined,
+    /** @type {Snapshot} */
+    snapshot: partialWire({
+      epoch,
+      sequence: 1,
+      projects: [],
+      sessions: specs.map(summary),
+      storage: null,
+      runtimeRecoveryError: null,
+      setup: null,
+      providerChecks: [check]
+    }),
+    /** Every command the host received. */
+    dispatched: /** @type {Command[]} */ ([]),
+    /** @type {(command: Command) => string | undefined} */
+    refuse: () => undefined,
+    /** Holds a dispatch until the test releases it. */
+    /** @type {(command: Command) => boolean} */
+    hold: () => false,
+    /** @type {(() => void)[]} */
+    held: [],
+    /** Attachment names whose preparation waits for `finishPreparing`. */
+    slow: new Set(),
+    /** @type {Map<string, () => void>} */
+    preparing: new Map(),
+    dropListeners,
+    /** @param {AttachmentDragEvent} payload */
+    drop(payload) {
+      for (const listener of dropListeners) listener({ payload })
+    },
+    releaseHeld() {
+      for (const release of engine.held.splice(0)) release()
+    },
+    /** @param {string} name */
+    finishPreparing(name) {
+      engine.preparing.get(name)?.()
+    },
+    /** @returns {SessionControl} */
+    control(sessionId) {
+      const spec = specs.find((entry) => entry.id === sessionId)
+      assert.ok(spec, `unknown Session ${sessionId}`)
+      const turn = latestTurn(spec)
+      return partialWire({
+        epoch,
+        sequence: engine.snapshot.sequence,
+        sessionId,
+        summary: summary(spec),
+        latestTurn: turn,
+        runtimePresent: false,
+        pendingRequests: [],
+        ...(spec.interrupted
+          ? {
+              restartContinuation: {
+                sessionId,
+                turnId: turn.id,
+                reason: 'Work may have taken effect',
+                canContinue: true,
+                autoContinueAt: null
+              }
+            }
+          : {})
+      })
+    },
+    /** @returns {CommandReceipt} */
+    decide(command) {
+      const error = engine.refuse(command)
+      return {
+        commandId: command.commandId,
+        accepted: !error,
+        sessionId: 'sessionId' in command ? command.sessionId : null,
+        turnId: null,
+        projectId: null,
+        error: error ?? null
+      }
+    },
+    /** @param {string} name */
+    listen(name, handler) {
+      assert.equal(name, 'message-attachment-drop')
+      dropListeners.add(handler)
+      return () => dropListeners.delete(handler)
+    },
+    async invoke(name, args) {
+      if (name === 'connect') return engine.snapshot
+      if (name === 'read_session_control') return engine.control(args.sessionId)
+      if (name === 'read_session_history')
+        return /** @type {HistoryPage<TurnOverview>} */ ({
+          epoch,
+          sequence: engine.snapshot.sequence,
+          sessionId: args.sessionId,
+          parentId: null,
+          collectionRevision: null,
+          entries: [],
+          beforeCursor: null,
+          afterCursor: null,
+          hasOlder: false,
+          hasNewer: false
+        })
+      if (name === 'prepare_message_attachment') {
+        const fileName = args.input.kind === 'selectedPath' ? args.input.path.split('/').at(-1) : args.input.name
+        if (engine.slow.has(fileName))
+          await new Promise((resolve) => engine.preparing.set(fileName, () => resolve(undefined)))
+        return /** @type {MessageAttachment} */ ({
+          id: `host-${fileName}`,
+          name: fileName,
+          kind: 'text',
+          mimeType: 'text/plain',
+          sizeBytes: 5
+        })
+      }
+      if (name === 'remove_draft_attachment') return null
+      if (name !== 'dispatch') throw new Error(`Unexpected ${name}`)
+      const { command } = args
+      engine.dispatched.push(command)
+      if (engine.hold(command)) await new Promise((resolve) => engine.held.push(() => resolve(undefined)))
+      if (!receipts.has(command.commandId)) receipts.set(command.commandId, engine.decide(command))
+      return receipts.get(command.commandId)
+    }
+  }
+  globalThis.composerTargetsEngine = engine
+  return engine
+}
+
+const platform = { chooseWorkspace: async () => null }
+const tick = () => setImmediate()
+
+/** @param {SessionSpec[]} specs */
+async function controllerFor(specs) {
+  const engine = startEngine(specs)
+  const source = createRealSessionSource()
+  const controller = new SessionController(source, platform)
+  await tick()
   return {
-    world,
-    base,
+    engine,
+    source,
     controller,
+    /** @param {string} id */
+    async select(id) {
+      await controller.select(id)
+      await tick()
+      assert.equal(controller.read().control?.sessionId, id)
+    },
     close() {
       controller.close()
-      world.close()
+      delete globalThis.composerTargetsEngine
     }
   }
 }
 
+/** What the Session screen shows: the composer error of the target in view, else the controller's. */
+const shownError = (/** @type {InstanceType<typeof SessionController>} */ controller) =>
+  controller.composerStatus.error ?? controller.read().error
+/** @param {string} name */
+const textFile = (name) => new File([name], name, { type: 'text/plain' })
+const of = (/** @type {Command[]} */ commands, /** @type {Command['kind']} */ kind) =>
+  commands.filter((command) => command.kind === kind)
+
 test('a refused send stays with its Session and a later action error in that Session is visible', async () => {
-  const { world, controller, close } = await mockController((base) => ({
-    /** @param {Command} command */
-    submit(command) {
-      if (command.kind === 'sendMessage' && command.sessionId === first)
-        return Promise.resolve(partialWire({ commandId: command.commandId, accepted: false, error: 'Send refused.' }))
-      if (command.kind === 'renameSession')
-        return Promise.resolve(partialWire({ commandId: command.commandId, accepted: false, error: 'Rename refused.' }))
-      return base.submit(command)
-    }
-  }))
-  const first = world.snapshot().sessions[0].id
+  const f = await controllerFor([{ id: 'a' }, { id: 'b' }])
+  f.engine.refuse = (command) =>
+    command.kind === 'sendMessage' && command.sessionId === 'a'
+      ? 'Send refused.'
+      : command.kind === 'renameSession'
+        ? 'Rename refused.'
+        : undefined
   try {
-    await controller.openDraft()
-    controller.setDraft('Start another Session')
-    await controller.send()
-    await setImmediate()
-    const second = controller.read().selected
-    assert.ok(second && second !== first)
-    await controller.select(first)
-    await setImmediate()
-    controller.setDraft('Run the checks')
-    await controller.send()
-    assert.equal(shownError(controller), 'Send refused.')
+    await f.select('a')
+    f.controller.setDraft('Run the checks')
+    await f.controller.send()
+    assert.equal(shownError(f.controller), 'Send refused.')
 
-    await controller.select(second)
-    await setImmediate()
-    assert.equal(shownError(controller), undefined)
+    await f.select('b')
+    assert.equal(shownError(f.controller), undefined)
 
-    await controller.select(first)
-    await setImmediate()
-    assert.equal(shownError(controller), 'Send refused.')
-    await controller.action({ kind: 'renameSession', commandId: controller.commandId(), sessionId: first, title: 'x' })
-    assert.equal(shownError(controller), 'Rename refused.')
-    assert.equal(controller.composer.readDraft(), 'Run the checks')
+    await f.select('a')
+    assert.equal(shownError(f.controller), 'Send refused.')
+    await f.controller.action({
+      kind: 'renameSession',
+      commandId: f.controller.commandId(),
+      sessionId: 'a',
+      title: 'x'
+    })
+    assert.equal(shownError(f.controller), 'Rename refused.')
+    assert.equal(f.controller.composer.readDraft(), 'Run the checks')
   } finally {
-    close()
+    f.close()
   }
 })
 
 test('Continue clicked twice while pending sends once', async () => {
-  /** @type {Command[]} */
-  const sent = []
-  /** @type {(() => void)[]} */
-  const releases = []
-  const { world, controller, close } = await mockController((base) => ({
-    history: undefined,
-    historyReader: {
-      ...base.historyReader,
-      async control(sessionId) {
-        const value = await base.historyReader.control(sessionId)
-        return {
-          ...value,
-          latestTurn: { ...value.latestTurn, status: /** @type {const} */ ('interrupted') },
-          runtimePresent: false,
-          restartContinuation: {
-            sessionId,
-            turnId: value.latestTurn.id,
-            reason: 'Work may have taken effect',
-            canContinue: true,
-            autoContinueAt: null
-          }
-        }
-      }
-    },
-    /** @returns {Promise<CommandReceipt>} */
-    submit(command) {
-      if (command.kind !== 'continueInterruptedTurn') return base.submit(command)
-      sent.push(command)
-      // Like the engine, a second continuation of the same Turn is refused.
-      const accepted = sent.length === 1
-      return new Promise((resolve) => {
-        releases.push(() =>
-          resolve(
-            partialWire({ commandId: command.commandId, accepted, error: accepted ? null : 'Already continued.' })
-          )
-        )
-      })
-    }
-  }))
-  const id = world.snapshot().sessions[0].id
+  const f = await controllerFor([{ id: 'a', turn: 'interrupted', interrupted: true }])
+  f.engine.hold = (command) => command.kind === 'continueInterruptedTurn'
+  // Like the engine, a second continuation of the same Turn is refused.
+  f.engine.refuse = (command) =>
+    command.kind === 'continueInterruptedTurn' && of(f.engine.dispatched, command.kind).length > 1
+      ? 'Already continued.'
+      : undefined
   try {
-    await controller.select(id)
-    await setImmediate()
-    const offer = controller.restartContinuation
+    await f.select('a')
+    const offer = f.controller.restartContinuation
     assert.ok(offer)
-    const first = controller.continueRestart(id, offer.turnId)
-    const second = controller.continueRestart(id, offer.turnId)
-    await setImmediate()
-    for (const release of releases) release()
+    const first = f.controller.continueRestart('a', offer.turnId)
+    const second = f.controller.continueRestart('a', offer.turnId)
+    await tick()
+    f.engine.releaseHeld()
     await Promise.all([first, second])
-    assert.equal(sent.length, 1)
-    assert.equal(shownError(controller), undefined)
+    assert.equal(of(f.engine.dispatched, 'continueInterruptedTurn').length, 1)
+    assert.equal(shownError(f.controller), undefined)
   } finally {
-    close()
+    f.close()
   }
 })
 
 test('steering with a queued message clicked twice while pending sends once', async () => {
-  const calls = []
-  /** @type {((receipt: CommandReceipt) => void)[]} */
-  const resolvers = []
-  const { world, base, controller, close } = await mockController()
-  const id = world.snapshot().sessions[0].id
-  const work = /** @type {any} */ (base.workControl)
-  work.steerQueued = (
-    /** @type {string} */ sessionId,
-    /** @type {string} */ messageId,
-    /** @type {string} */ commandId
-  ) => {
-    calls.push({ sessionId, messageId, commandId })
-    return new Promise((done) => {
-      resolvers.push(done)
-    })
-  }
-  const settleAll = () => {
-    for (const [index, done] of resolvers.entries())
-      done(partialWire({ commandId: calls[index].commandId, accepted: true }))
-  }
+  const f = await controllerFor([{ id: 'a', turn: 'working', steerableTurnId: 't1' }])
+  f.engine.hold = (command) => command.kind === 'steerQueuedMessage'
   try {
-    await controller.select(id)
-    const first = controller.steerQueued(id, 'queued-1', 'turn-1')
-    const second = controller.steerQueued(id, 'queued-1', 'turn-1')
-    await setImmediate()
-    settleAll()
+    await f.select('a')
+    const first = f.controller.steerQueued('a', 'queued-1', 't1')
+    const second = f.controller.steerQueued('a', 'queued-1', 't1')
+    await tick()
+    f.engine.releaseHeld()
     await Promise.all([first, second])
-    assert.equal(calls.length, 1)
+    assert.equal(of(f.engine.dispatched, 'steerQueuedMessage').length, 1)
     // Once settled, steering again is a new deliberate action.
-    const third = controller.steerQueued(id, 'queued-2', 'turn-1')
-    await setImmediate()
-    settleAll()
+    const third = f.controller.steerQueued('a', 'queued-2', 't1')
+    await tick()
+    f.engine.releaseHeld()
     await third
-    assert.equal(calls.length, 2)
+    assert.equal(of(f.engine.dispatched, 'steerQueuedMessage').length, 2)
   } finally {
-    close()
+    f.close()
   }
 })
 
-/** @type {AttachmentTarget} */
-const sessionA = { kind: 'session', id: 'a' }
-/** @type {AttachmentTarget} */
-const sessionB = { kind: 'session', id: 'b' }
-/** @type {(id: string, name: string) => MessageAttachment} */
-const metadata = (id, name) => ({ id, name, kind: 'text', mimeType: 'text/plain', sizeBytes: 5 })
-
-/** A native composer over the real attachment intake; only the host port is replaced. */
-function nativeComposer(
-  /** @type {{ prepare?: (owner: string | null, input: any) => Promise<MessageAttachment> }} */ options = {}
-) {
-  /** @type {Set<(event: AttachmentDragEvent) => void>} */
-  const dragListeners = new Set()
-  let ids = 0
-  const attachments = new RealAttachments(
-    {
-      pick: async () => [],
-      listenDrag: async (listener) => {
-        dragListeners.add(listener)
-        return () => dragListeners.delete(listener)
-      },
-      prepare:
-        options.prepare ??
-        (async (_owner, input) => {
-          const name = input.kind === 'selectedPath' ? (input.path.split('/').at(-1) ?? '') : input.name
-          return metadata(`host-${name}`, name)
-        }),
-      remove: async () => {},
-      readDraft: async () => assert.fail('no previews'),
-      readMessage: async () => assert.fail('no previews'),
-      readQueue: async () => assert.fail('no previews')
-    },
-    () => `client-${++ids}`
-  )
-  /** @type {Command[]} */
-  const submitted = []
-  const state = { target: sessionA }
-  const flow = new ComposerFlow(
-    {
-      attachments,
-      commandId: () => `command-${submitted.length + 1}`,
-      submit: async (command) => {
-        submitted.push(command)
-        return partialWire({ commandId: command.commandId, accepted: true })
-      }
-    },
-    () => ({ target: state.target, beforeSend: () => undefined, firstMessageAccepted: () => {} })
-  )
-  /** @param {AttachmentDragEvent} event */
-  const drag = (event) => {
-    for (const listener of dragListeners) listener(event)
-  }
-  return { attachments, flow, submitted, state, drag, dragListeners }
-}
-
 test('attachment preparation pending in one Session leaves another Session free to send and edit', async () => {
-  /** @type {(value: MessageAttachment) => void} */
-  let finish = () => {}
-  const { attachments, flow, submitted, state } = nativeComposer({
-    prepare: (_owner, input) =>
-      input.name === 'slow.pdf'
-        ? new Promise((done) => {
-            finish = done
-          })
-        : Promise.resolve(metadata(`host-${input.name}`, input.name))
-  })
-  flow.files('paste', [new File(['pdf'], 'slow.pdf', { type: 'application/pdf' })])
-  const sendingA = flow.send()
-  await setImmediate()
-  assert.equal(flow.status(sessionA).sending, true)
+  const f = await controllerFor([{ id: 'a' }, { id: 'b' }])
+  f.engine.slow.add('slow.pdf')
+  const attachments = f.source.attachments
+  try {
+    await f.select('a')
+    f.controller.composer.files('paste', [new File(['pdf'], 'slow.pdf', { type: 'application/pdf' })])
+    const sendingA = f.controller.send()
+    await tick()
+    assert.equal(f.controller.composerStatus.sending, true)
 
-  state.target = sessionB
-  assert.equal(flow.status().sending, undefined)
-  flow.files('paste', [new File(['notes'], 'notes.txt', { type: 'text/plain' })])
-  flow.files('paste', [new File(['extra'], 'extra.txt', { type: 'text/plain' })])
-  await setImmediate()
-  const extra = attachments.draft(sessionB).find((item) => item.name === 'extra.txt')
-  assert.ok(extra)
-  flow.removeAttachment(extra.id)
-  await setImmediate()
-  assert.deepEqual(
-    attachments.draft(sessionB).map((item) => item.name),
-    ['notes.txt']
-  )
-  flow.setDraft('Session B keeps working')
-  await flow.send()
-  assert.deepEqual(
-    submitted.map((command) => [command.kind, command.kind === 'submitAttachedMessage' ? command.target : undefined]),
-    [['submitAttachedMessage', { kind: 'session', sessionId: 'b' }]]
-  )
-  assert.equal(flow.readDraft(sessionB), '')
+    await f.select('b')
+    assert.equal(f.controller.composerStatus.sending, undefined)
+    assert.notEqual(f.controller.block?.kind, 'sending')
+    f.controller.composer.files('paste', [textFile('notes.txt')])
+    f.controller.composer.files('paste', [textFile('extra.txt')])
+    await tick()
+    const target = { kind: /** @type {const} */ ('session'), id: 'b' }
+    const extra = attachments.draft(target).find((item) => item.name === 'extra.txt')
+    assert.ok(extra)
+    f.controller.removeAttachment(extra.id)
+    await tick()
+    assert.deepEqual(
+      attachments.draft(target).map((item) => item.name),
+      ['notes.txt']
+    )
+    f.controller.setDraft('Session B keeps working')
+    await f.controller.send()
+    assert.deepEqual(
+      of(f.engine.dispatched, 'submitAttachedMessage').map((command) =>
+        command.kind === 'submitAttachedMessage' ? [command.target, command.attachmentIds] : undefined
+      ),
+      [[{ kind: 'session', sessionId: 'b' }, ['host-notes.txt']]]
+    )
+    assert.equal(f.controller.composer.readDraft(target), '')
 
-  finish(metadata('host-slow', 'slow.pdf'))
-  await sendingA
-  assert.equal(submitted.length, 2)
-  assert.equal(flow.status(sessionA).sending, false)
-  flow.close()
+    f.engine.finishPreparing('slow.pdf')
+    await sendingA
+    const sent = of(f.engine.dispatched, 'submitAttachedMessage')
+    assert.equal(sent.length, 2)
+    assert.deepEqual(sent[1].kind === 'submitAttachedMessage' && sent[1].target, { kind: 'session', sessionId: 'a' })
+    assert.equal(f.controller.composer.status({ kind: 'session', id: 'a' }).sending, false)
+  } finally {
+    f.close()
+  }
 })
 
 test('a native drop attaches only to a mounted composer that accepts it', async () => {
-  const { attachments, flow, drag, dragListeners } = nativeComposer()
-  const settle = () => setImmediate()
+  const f = await controllerFor([{ id: 'a' }])
+  const attachments = f.source.attachments
+  const target = { kind: /** @type {const} */ ('session'), id: 'a' }
+  const names = () => attachments.draft(target).map((item) => item.name)
+  try {
+    await f.select('a')
 
-  // No composer in view (Settings open): nothing listens and nothing is attached.
-  await settle()
-  drag({ kind: 'enter', id: 1 })
-  drag({ kind: 'drop', id: 1, paths: ['/tmp/ignored.txt'] })
-  await settle()
-  assert.equal(flow.status().dragging, undefined)
-  assert.deepEqual(attachments.draft(sessionA), [])
+    // No composer in view (Settings open): nothing listens and nothing is attached.
+    f.engine.drop({ kind: 'enter', id: 1 })
+    f.engine.drop({ kind: 'drop', id: 1, paths: ['/tmp/ignored.txt'] })
+    await tick()
+    assert.equal(f.controller.composerStatus.dragging, undefined)
+    assert.deepEqual(names(), [])
 
-  // A visible composer takes the drop for the target captured on entry.
-  let accepts = true
-  const release = flow.listenDrag(() => accepts)
-  await settle()
-  drag({ kind: 'enter', id: 2 })
-  assert.equal(flow.status().dragging, true)
-  drag({ kind: 'drop', id: 2, paths: ['/tmp/kept.txt'] })
-  assert.equal(flow.status().dragging, false)
-  await settle()
-  assert.deepEqual(
-    attachments.draft(sessionA).map((item) => item.name),
-    ['kept.txt']
-  )
+    // A visible composer takes the drop for the target captured on entry.
+    let accepts = true
+    const release = f.controller.composer.listenDrag(() => accepts)
+    await tick()
+    f.engine.drop({ kind: 'enter', id: 2 })
+    assert.equal(f.controller.composerStatus.dragging, true)
+    f.engine.drop({ kind: 'drop', id: 2, paths: ['/tmp/kept.txt'] })
+    assert.equal(f.controller.composerStatus.dragging, false)
+    await tick()
+    assert.deepEqual(names(), ['kept.txt'])
 
-  // Covered by a dialog or switching Sessions: no drop indicator and nothing attached.
-  accepts = false
-  drag({ kind: 'enter', id: 3 })
-  assert.equal(flow.status().dragging, false)
-  drag({ kind: 'drop', id: 3, paths: ['/tmp/covered.txt'] })
-  // A dialog that opens mid-gesture also refuses the drop.
-  accepts = true
-  drag({ kind: 'enter', id: 4 })
-  accepts = false
-  drag({ kind: 'drop', id: 4, paths: ['/tmp/late-dialog.txt'] })
-  await settle()
-  assert.equal(attachments.draft(sessionA).length, 1)
+    // Covered by a dialog or switching Sessions: no drop indicator and nothing attached.
+    accepts = false
+    f.engine.drop({ kind: 'enter', id: 3 })
+    assert.equal(f.controller.composerStatus.dragging, false)
+    f.engine.drop({ kind: 'drop', id: 3, paths: ['/tmp/covered.txt'] })
+    // A dialog that opens mid-gesture also refuses the drop.
+    accepts = true
+    f.engine.drop({ kind: 'enter', id: 4 })
+    accepts = false
+    f.engine.drop({ kind: 'drop', id: 4, paths: ['/tmp/late-dialog.txt'] })
+    await tick()
+    assert.deepEqual(names(), ['kept.txt'])
 
-  // Unmounting mid-gesture (Settings opened) clears the indicator and stops listening.
-  accepts = true
-  drag({ kind: 'enter', id: 5 })
-  assert.equal(flow.status().dragging, true)
-  release()
-  assert.equal(flow.status().dragging, false)
-  assert.equal(dragListeners.size, 0)
-  drag({ kind: 'drop', id: 5, paths: ['/tmp/after-unmount.txt'] })
-  await settle()
-  assert.equal(attachments.draft(sessionA).length, 1)
-  flow.close()
+    // Unmounting mid-gesture (Settings opened) clears the indicator and stops listening.
+    accepts = true
+    f.engine.drop({ kind: 'enter', id: 5 })
+    assert.equal(f.controller.composerStatus.dragging, true)
+    release()
+    assert.equal(f.controller.composerStatus.dragging, false)
+    assert.equal(f.engine.dropListeners.size, 0)
+    f.engine.drop({ kind: 'drop', id: 5, paths: ['/tmp/after-unmount.txt'] })
+    await tick()
+    assert.deepEqual(names(), ['kept.txt'])
+  } finally {
+    f.close()
+  }
 })
