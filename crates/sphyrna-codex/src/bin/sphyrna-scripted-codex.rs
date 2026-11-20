@@ -377,8 +377,7 @@ impl MeasureStream {
         let end = (start + self.fragment * self.per_tick).min(self.text.len());
         self.emitted = end;
         let fragment = self.fragment;
-        self.text[start..end]
-            .as_bytes()
+        self.text.as_bytes()[start..end]
             .chunks(fragment)
             .map(|chunk| std::str::from_utf8(chunk).unwrap())
             .collect()
