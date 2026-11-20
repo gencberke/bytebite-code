@@ -73,14 +73,13 @@ and Session-to-Project move retain D-41's unscheduled status.
 | M3: window capture, usage dashboard, Project file tree and Session-created files | [GEN-83](https://linear.app/gencberke/issue/GEN-83), [GEN-84](https://linear.app/gencberke/issue/GEN-84), [GEN-85](https://linear.app/gencberke/issue/GEN-85), [GEN-86](https://linear.app/gencberke/issue/GEN-86) |
 | M3: file mentions, search/find and diff line comments | [GEN-48](https://linear.app/gencberke/issue/GEN-48), [GEN-49](https://linear.app/gencberke/issue/GEN-49), [GEN-50](https://linear.app/gencberke/issue/GEN-50) |
 
-The proposed architecture sizing point is after accepted M1 and before M2
-orchestration: [GEN-66](https://linear.app/gencberke/issue/GEN-66) reconciles the
-delivered source with the remaining structure work and proposes bounded slices.
-M1's feature prerequisites remain in M1. This is not a blanket rewrite or an
-assumption that every proposal will still be needed. The
-[structure revision](plans/structure-revision.md) plan holds the draft of that
-round, written with the owner and critiqued on 2026-11-20; it waits for the
-owner's agreement on scope.
+The [hardening round](plans/structure-revision.md) begins once the assembled
+M1 implementation has been reviewed and the owner has agreed the scope.
+[GEN-66](https://linear.app/gencberke/issue/GEN-66) sizes the remaining work
+against that build. Manual M1 checks can proceed in parallel. Packaging follows
+hardening. Formal [M1 acceptance](https://linear.app/gencberke/issue/GEN-29)
+then uses the native evidence for the acceptance revision and daily use of
+both providers in the installed app before M2 orchestration.
 
 ## M1 delivery order
 

@@ -1,15 +1,14 @@
-# Hardening round after M1
+# Hardening the assembled M1 app before M2
 
-Status: draft
+Status: queued
 
-A proposal for the round between the M1 closeout and M2: make M1 solid, settle
-its code in a clean structure, and leave a base that M2 is built on without
-restructuring. It is not an assignment. The owner asked for it on 2026-11-20
-after the M1 closeout review and agrees the scope before any step starts
-([GEN-66](https://linear.app/gencberke/issue/GEN-66)). A separate agent
-critiqued the first draft the same day;
-[what it changed](#the-critique-and-what-it-changed) is recorded at the end.
-Structure sub-issues stay under
+The owner agreed the scope and order on 2026-11-20 after the M1 closeout
+review and [two reviews of this plan](#the-critique-and-what-it-changed).
+The round starts from the assembled, reviewed M1 implementation. It makes
+daily use more reliable and prepares the code for M2. Packaging and formal
+acceptance of the installed app follow the round. The owner assigns
+implementation separately. [GEN-66](https://linear.app/gencberke/issue/GEN-66)
+owns sizing. Structure sub-issues stay under
 [GEN-55](https://linear.app/gencberke/issue/GEN-55); measurement is
 [GEN-62](https://linear.app/gencberke/issue/GEN-62).
 
@@ -43,11 +42,14 @@ nothing.
 | --- | --- | --- |
 | A message whose reply was lost is sent again under a new command id, so it is queued twice. The engine recognises a repeat only by its id. Settings already retry with the same id | `apps/desktop/src/app/composer-flow.ts:249`, `crates/sphyrna-engine/src/lib.rs:1333` | [GEN-150](https://linear.app/gencberke/issue/GEN-150) |
 | Selecting a Session while the connection renews counts the renewal as finished. A question that reaches that Session meanwhile shows no card until the reader leaves and returns | `apps/desktop/src/app/session-controller.ts:101`, `520` | [GEN-151](https://linear.app/gencberke/issue/GEN-151) |
-| After one failed write the engine refuses every new history read. The spec says saved history stays readable | `crates/sphyrna-engine/src/history_live.rs:73`, `docs/specs/durable-history.md:82` | [GEN-152](https://linear.app/gencberke/issue/GEN-152) |
+| A failed write blocks sidebar navigation, uncached history and saved attachments. Periodic provider installation discovery can still start while the fault is active | `apps/desktop/src/app/session-controller.ts:510`, `crates/sphyrna-engine/src/lib.rs:1376`, `history_live.rs:73`, `attachments.rs:205`, `provider_maintenance.rs:255` | [GEN-152](https://linear.app/gencberke/issue/GEN-152) |
 | Three native migration cases expect schema 8; the app writes 9 | `crates/sphyrna-engine/src/attachments.rs:24`, `tests/native/session-foundation.mjs:99` | [GEN-153](https://linear.app/gencberke/issue/GEN-153) |
 
-The first three have one cause in common: the UI, the engine and the provider
-each count an operation as finished at a different moment.
+At `315af52` the follow-up review reproduced the background check with the
+Rust engine, a temporary SQLite store and a scripted provider. After SQLite
+refused a receipt write, the reviewer advanced the test clock past the discovery
+cache lifetime. Discoveries rose from one to two while the storage fault was
+still present. The installer ran zero times.
 
 ### Engine
 
@@ -113,13 +115,16 @@ each count an operation as finished at a different moment.
 
 ### Tests and evidence
 
-- Native cases exist for two provider processes in two folders, where an
-  approval reaches the right process and Stop on one leaves the other
-  (`tests/native/session-foundation.mjs:250`), and for Claude approval,
-  question and Stop (`tests/native/claude-sessions.mjs:67`). Not covered: three
-  streams at once, Stop while an approval waits, Stop while a child process
-  runs. [GEN-104](https://linear.app/gencberke/issue/GEN-104) is reread
-  against the cases that exist before work starts on it.
+- The two-folder native case routes an approval to the correct provider
+  process and stops one Session while the other continues
+  (`tests/native/session-foundation.mjs:250`). Codex C4 already stops a Turn
+  with a pending approval and verifies cancellation, zero answers sent and no
+  file written (`tests/native/codex-deterministic.mjs:287`). Claude covers
+  approval, question and ordinary Stop (`tests/native/claude-sessions.mjs:67`).
+  Its remaining cases include Stop during a pending approval, Stop while a
+  command has child processes, and a withdrawn request
+  ([GEN-104](https://linear.app/gencberke/issue/GEN-104)). Three simultaneous
+  streams are a separate workload.
 - No engine-level test runs two Sessions at once. `detail-stream-cost`
   measures a mock-world data path, not the engine.
 - Four in-crate test modules reach private engine state
@@ -162,11 +167,10 @@ each count an operation as finished at a different moment.
    effects, the shape `sphyrna-queue` already has. Simple settings commands
    are not reshaped only to turn the command function into a pure router.
 5. **UI state keyed by what it belongs to.** Transient state belongs to a
-   Session or a draft. Each Session keeps a small live record (status and
-   pending requests, not its history); selection chooses which one renders,
-   and a renewed connection rereads the selected Session's answerable
-   requests. Subscriptions are narrow, so a fragment re-renders its row and a
-   keystroke re-renders the composer.
+   Session or a draft. Background Sessions keep their status and pending
+   request count. A renewed connection rereads the selected Session's
+   answerable requests. Subscriptions are narrow, so a fragment re-renders
+   its row and a keystroke re-renders the composer.
 
 This adds two structures (the live-resource owner and the decision functions)
 and removes more than it adds: copies, ad hoc entry paths, single slots and
@@ -186,9 +190,9 @@ needs numbers from the measurement workstream before it is built.
   state library, a repository-trait framework, per-Session actors (see
   direction 1), and any M2 feature.
 
-GEN-66's "Done when" and GEN-55's rules still carry the earlier limits (no
-runtime reuse, no concurrency change). They are rewritten when the owner agrees
-this scope, not before.
+GEN-66 sizes the remaining changes against the reviewed M1 build. GEN-55
+tracks bounded structure changes. D-56 supplies the conditions for storage
+experiments and a separate runtime-reuse spec.
 
 ## Workstreams
 
@@ -197,30 +201,51 @@ a day, medium about a day, large more. They are estimates.
 
 ### Starting state and known defects
 
-First: these are certain, bounded, and the later steps rest on them.
+GEN-150, GEN-151 and GEN-152 are the first implementation work. Each starts
+with a failing regression and passes its focused checks before formal M1
+acceptance. The owner can try the assembled app while these fixes progress.
 
-- The migration cases expect the current schema and still check migrated
-  content, identifiers and receipts (GEN-153). The test inventory is reread
-  against the cases that exist, so later steps ask only for what is missing.
-- A message sent again after a lost reply keeps its command id (GEN-150).
-  A retry shows one message; the same text sent again on purpose shows two.
-- A renewed connection rereads the selected Session's answerable requests
-  (GEN-151). Background Sessions keep summaries only.
-- Saved history stays readable after a failed write; a store that cannot be
-  read keeps its own error (GEN-152).
-- Each fix starts with a test that fails today.
-
-Small to medium; low risk. They do not depend on the rest of the round, so the
-owner may want them before M1 acceptance instead.
+- **Retrying a message (GEN-150).** Retry the original send, queue or steer
+  with its command id, text, attachments and intended target. If the engine
+  committed it and the reply was lost, the retry leaves one message. A
+  definite refusal followed by a successful send also leaves one. Two
+  deliberate, accepted sends of the same text leave two. Cover the first
+  message of a new Session through the real composer and source. If draft A
+  was committed and the user has since configured draft B, resolve A's
+  receipt and preserve B's text and attachments. If A never reached the
+  host, retrying it must never open a Session in B's workspace or with B's
+  provider.
+- **Reconnecting while switching Sessions (GEN-151).** Delay the replacement
+  snapshot, switch from A to B and deliver a request to B during the gap.
+  When the snapshot arrives, B's pending count and answerable card agree
+  without another selection. Only B's controls are reread.
+- **Reading after a failed write (GEN-152).** Save two Sessions, select A
+  and make a settings write fail in SQLite. Without restarting, select B
+  from the sidebar, open an uncached history page and read a saved message
+  and its attachment. Browsing preserves the stored unread flag and writes
+  no receipt. New work and answers stay unavailable. A genuine read failure
+  still reports the affected data as unreadable. With a provider already
+  checked, advance the clock past the discovery cache lifetime while the
+  write fault is active. No new provider probe or job starts and cleanup of
+  previously owned processes can finish.
+- **Migrating old history (GEN-153).** Before the first full native run,
+  bring all three migration cases up to the current schema and verify that
+  content, identifiers and receipts survive. Retain each old-schema fixture.
 
 ### Measurement and safety net
 
 Everything after it depends on its numbers. This is GEN-62 with the tests the
 later workstreams need.
 
-- **Conditions:** a release build, generated stores of fixed size, scripted
-  providers. A normal start and a first start that migrates the schema are
-  measured apart.
+- **Release measurement.** First provide a benchmark command that builds,
+  stages and runs the release-profile host, launcher and scripted providers
+  without packaging. The existing native builder passes `--debug` and its
+  runner stages `target/debug` even with `--built`
+  (`scripts/native-build.mjs:24`, `scripts/native-acceptance.mjs:130`).
+  Record the source revision, build profile, features and hashes of the
+  binaries actually run. Use the same configuration and fixed generated
+  store sizes for paired measurements. Report normal startup and first
+  startup with a schema migration separately.
 - **Single-Session baseline:** cold start to a usable window; a send split
   into app preparation, version probe, provider process start and first
   output; Stop and an answer while a stream runs, from the click to the
@@ -235,10 +260,10 @@ later workstreams need.
   DOM nodes are counted, and host and web-content process memory are watched
   apart with time to settle; the existing sampler reads the operating
   system's figure, which lags (`tests/native/history-resource-sampling.mjs:71`).
-- **Three Sessions at once**, extending the existing two-Session case: three
-  streams, Stop while an approval waits, Stop while a child process runs, a
-  history read under way, and assertions that approvals, Stop, errors and
-  queues stay with their Session.
+- **Three Sessions at once.** Extend the two-Session case with three streams
+  and a history read under way. Check that approvals, Stop, errors and queues
+  stay with their Session. Use the existing Codex approval/Stop case and add
+  the missing Claude cases identified in the test inventory.
 - **Tests that pin today's rules before they move:** each admission-race
   refusal by message, both permits around Stop and answers, queue start
   against a direct send, the update gate for every command it guards.
@@ -415,17 +440,25 @@ small parts. The owner assigns sessions; the lead session is the completion
 owner and reviews each workstream when it ends, not only the round, because
 the closeout review found its defects after every issue was Done.
 
-The round ends with the measurements rerun, the full native run on the final
-tree, and the concurrency decision of direction 1. That closing performance
-decision is separate from M1 acceptance
-([GEN-29](https://linear.app/gencberke/issue/GEN-29)), which judges daily use
-on the installed providers and does not wait for the round.
+At round close, repeat the release measurements, decide whether the single
+lock meets the budgets and run the full native suite on the hardened tree
+with the owner's word. [Packaging](https://linear.app/gencberke/issue/GEN-28)
+follows. [GEN-148](https://linear.app/gencberke/issue/GEN-148) requires
+full native evidence for the source that goes to acceptance. Use the closing
+run if it covers that source. If the acceptance revision changes, obtain the
+required evidence for that revision under D-48.
+
+[Formal M1 acceptance](https://linear.app/gencberke/issue/GEN-29) closes
+after the focused defect checks, packaging and acceptance-tree native evidence.
+The owner accepts the daily workflow in the installed app with both Codex and
+Claude Code. Manual checks can proceed throughout the round.
 
 In Linear the steps become sub-issues of GEN-55, each with its affected
 journeys, checks and owner, as GEN-66 requires.
 
-**Next step:** the owner's agreement on the scope. Apart from the four defect
-issues, nothing is filed or started before that.
+The next implementation assignments are the first three defect fixes. The
+lead records each implementation review against the assembled revision and
+the affected behavior.
 
 ## Budgets
 
@@ -447,8 +480,9 @@ measurement shows to be out of the app's hands goes back to the owner.
 | Work | Where it goes |
 | --- | --- |
 | GEN-144, GEN-145, GEN-138 (In Review), GEN-146, GEN-147 | Before the round; the M1 closeout |
-| GEN-150, GEN-151, GEN-152, GEN-153 | Starting state and known defects; before M1 acceptance if the owner prefers |
-| GEN-148 | Its full native run is the round's closing run, or earlier at the owner's word |
+| GEN-150, GEN-151, GEN-152 | First fixes in the round. Focused behavior checks pass before formal M1 acceptance |
+| GEN-153 | Fix the three migration checks before the first full native run |
+| GEN-148 | Full native evidence on the acceptance revision, with the owner's word |
 | GEN-149 | Crash safety |
 | GEN-111, GEN-53 | Contracts and documents |
 | GEN-62, GEN-101, GEN-103, GEN-104, GEN-105, GEN-106 | Measurement and safety net |
@@ -491,13 +525,18 @@ subagents ([GEN-68](https://linear.app/gencberke/issue/GEN-68)).
 - **Stop** goes from parent to children as separate commands after the
   commit. On some follow-up and answer paths T3 takes the parent's lock before
   the child's, never the reverse (`Orchestrator.ts:14150`, lead).
-- **Another provider** for the child works in both directions; the child's
-  permissions cannot be wider than its parent's. Codex checks network access
-  and sandbox limits, Claude uses permission modes; a mapping that cannot be
-  shown to be equivalent is refused.
+- **Another provider.** For each direction, permit a child mode only when
+  its effective permissions are demonstrably within the parent's permissions.
+  A strictly narrower mode qualifies. Refuse an escalation or a mapping whose
+  bounds cannot be established. T3 can step down an inherited mode and
+  refuses an explicitly requested mode the target does not support
+  (`apps/server/src/mcp/delegatedTaskModes.ts:31`). The first delegation
+  feature verifies file, network and permission behavior with the actual
+  Codex and Claude adapters before enabling either mapping.
 - **Messaging** an independent Session reuses the queue and steer decision of
-  the target. T3 also checks that the calling Session is still active and
-  what the target permits.
+  the target. T3 checks that the calling Session is still active and that
+  the target's runtime and interaction modes are within its authority
+  (`apps/server/src/mcp/OrchestratorMcpService.ts:3175`).
 - **The tools** reach the provider through an HTTP MCP endpoint inside the app
   with a credential per Session, or over the existing pipe (Codex dynamic
   tools, Claude in-process tools), which needs no listener and no credential
@@ -506,8 +545,8 @@ subagents ([GEN-68](https://linear.app/gencberke/issue/GEN-68)).
 Open for M2: D-30 forbids a child in its parent's folder while the parent
 works, so either the child gets a worktree or the rule changes; and which file
 state a child sees. T3's optional worktree starts from the parent's commit
-without uncommitted changes, and a workspace Sphyrna manages may not be a Git
-repository at all.
+and leaves out uncommitted changes (`packages/contracts/src/orchestratorMcp.ts:174`).
+A workspace Sphyrna manages can be a plain directory outside Git.
 
 ## Owner decisions
 
@@ -523,11 +562,10 @@ Decided on 2026-11-20 (D-56):
 - An idle provider runtime may be kept between messages if the start-up share
   of a send proves noticeable, from its own spec (D-31 stands until then).
 
-Still open:
-
-- The scope as a whole.
-- Whether GEN-150, GEN-151 and GEN-152 are fixed before M1 acceptance or as
-  the round's first step.
+After the second review the owner adopted the [delivery order](#order-and-ownership)
+and the [first fixes and their acceptance cases](#starting-state-and-known-defects).
+The assembled M1 review and agreed scope are the prerequisites for hardening.
+The installed-app result belongs to GEN-29 after packaging.
 
 ## The critique and what it changed
 
@@ -557,9 +595,11 @@ lead session reread the cited passages for each point below.
   from the round's closing performance decision; independent Sessions in
   different folders are the first M2 slice.
 
-Taken from the critique without a recheck by the lead: where T3's worktree
-starts, T3's permission checks for messaging, and how Codex sandbox limits map
-to Claude permission modes.
+The follow-up review covered `315af52`. It checked the M1 dependencies in
+Linear, the native build and staging paths, Codex C4, and T3's worktree and
+permission rules at `bbdc7dc`. The [storage-fault observation](#known-defects)
+used the real engine and a scripted provider. Installed-provider delegation
+and release performance still need their own evidence.
 
 ## Acceptance and checks
 
@@ -578,11 +618,13 @@ to Claude permission modes.
   ([testing](../testing.md#focused-engine-commands)) and the native cases of
   the changed flow, announced first (D-48). A structural step changes no
   behavior and no saved data; a step that does names its decision.
-- At the end: the full native run on the final tree, with the owner's word.
+- At round close, record the release measurements and the owner-authorized
+  full native run. GEN-29 uses the installed-app checks and acceptance
+  revision described in [Order and ownership](#order-and-ownership).
 
 ## Implementation review
 
-- **State:** not applicable. This is a proposal; nothing is assigned.
-- **Last review:** none of an implementation. The plan itself was critiqued on
-  2026-11-20 (above).
+- **State:** not applicable. Implementation awaits assignment.
+- **Last review:** the two plan reviews on 2026-11-20 are recorded above.
+  Implementation review begins with the first delivered fix.
 - **Open findings:** not assessed.

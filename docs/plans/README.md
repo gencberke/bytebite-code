@@ -7,11 +7,11 @@ holds the technical detail an issue links to. Historical package assignments are
 
 | Plan | Lifecycle | Purpose |
 | --- | --- | --- |
-| [M1 closeout](m1-closeout.md) | active | The 2026-11-20 assessment of M1 and the order the owner agreed: connection, engine fixes, design parity, packaging, review and acceptance ([GEN-29](https://linear.app/gencberke/issue/GEN-29)). |
+| [M1 closeout](m1-closeout.md) | active | Connect and review the assembled M1 features, then package and accept the hardened app on both providers ([GEN-29](https://linear.app/gencberke/issue/GEN-29)). |
 | [Workspace Changes read boundary](changes-read-boundary.md) | active | Workspace binding, Git configuration isolation, per-file patches and partial results for large status listings (GEN-93, GEN-95, GEN-96, GEN-99). |
 | [History text and recovery](history-recovery.md) | queued | GEN-13 findings on history text and recovery (GEN-94, GEN-97, GEN-98, GEN-100). |
 | [Paged history](paged-history-brief.md) | draft | Technical scope and acceptance matrix for the built paging ([GEN-11](https://linear.app/gencberke/issue/GEN-11)). |
-| [Hardening round after M1](structure-revision.md) | draft | Proposal for the round between M1 and M2: measurement, crash safety, one place per rule, speed by measurement and UI state, with what M2 adds on that base ([GEN-66](https://linear.app/gencberke/issue/GEN-66)). Critiqued on 2026-11-20; awaits the owner's agreement on scope and assigns nothing. |
+| [Hardening the assembled M1 app before M2](structure-revision.md) | queued | Fix retry, reconnect and storage recovery first, measure the release build, and consolidate engine and UI ownership before packaging ([GEN-66](https://linear.app/gencberke/issue/GEN-66)). |
 
 Archived plans (engine checks, Claude engine, M1 investigations, UI system
 acceptance, session work controls, Orca reference captures) are listed in the

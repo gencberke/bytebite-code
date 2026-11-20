@@ -157,33 +157,27 @@ and remaining measurement work. Current state and order are tracked under
 | Provider interface without test providers | Done. `sphyrna-provider` holds only the interface; the fake provider and the scripted Claude peer live in `sphyrna-provider-test-support`, the scripted Codex peer is a binary of `sphyrna-codex`; Codex and Claude use `sphyrna-runtime` for owned processes | [GEN-59](https://linear.app/gencberke/issue/GEN-59) | Claude Code |
 | Queue rules decide from explicit inputs (pilot) | Done. Queue commands and queued-head preparation produce owned proposals in `sphyrna-queue`; the engine retains admission, commit and execution | [GEN-60](https://linear.app/gencberke/issue/GEN-60) | Steer and queue editing |
 | Run one engine test; map changes to checks | Done for the runner: it selects a Cargo suite or one exact test, rejects ambiguous/empty selections and preserves staging/cleanup. Nothing maps a change to its checks automatically; the [testing policy](testing.md#select-checks-by-change-impact) selects them | [GEN-61](https://linear.app/gencberke/issue/GEN-61) | Any time |
-| Measure before optimizing | Open. No baseline for startup, streaming or control delay | [GEN-62](https://linear.app/gencberke/issue/GEN-62) | After M1 unless a problem is named |
+| Measure before optimizing | Open. No baseline for startup, streaming or control delay | [GEN-62](https://linear.app/gencberke/issue/GEN-62) | After the first hardening fixes and before performance changes |
 
-The original proposal keeps the full reasoning, risks and measurement workloads
-as a [historical record](archive/architecture-transition-proposal-2026-11-14.md);
-it is not an instruction. Its excluded items stay excluded: no new state
-library, general event bus, repository-trait framework, runtime reuse or
-database worker. Connecting checkpoint capture to Turns belongs to exact Revert
-([GEN-42](https://linear.app/gencberke/issue/GEN-42)), not to this list.
+The [original proposal](archive/architecture-transition-proposal-2026-11-14.md)
+preserves the reasoning, risks and measurement workloads. Connecting checkpoint
+capture to Turns belongs to [exact Revert](https://linear.app/gencberke/issue/GEN-42).
 
-The proposed M1-to-M2 readiness review is
-[GEN-66](https://linear.app/gencberke/issue/GEN-66): inspect the accepted M1
-source, remove already-solved proposals, and size only the remaining ownership
-changes that M2 orchestration needs. It covers child and independent Sessions,
-background continuation, workspace ownership and window-close lifetime. It does
-not move the prerequisite changes above out of M1 or reactivate the historical
-rewrite. A substantial revision needs a concrete scope agreed with the owner;
-performance changes use GEN-62's measurements. The
-[structure revision](plans/structure-revision.md) plan holds the draft of that
-scope, written with the owner on 2026-11-20; it is not agreed yet, and the
-limits above hold until it is.
+[GEN-66](https://linear.app/gencberke/issue/GEN-66) sizes the remaining
+ownership changes against the assembled, reviewed M1 source. It covers child
+and independent Sessions, background continuation, workspace ownership and
+window-close lifetime. The [hardening plan](plans/structure-revision.md)
+records the agreed scope before packaging. [D-56](decisions.md#d-56-hardening-round-choices-before-the-critique)
+sets the conditions for storage experiments and a separate runtime-reuse spec.
+The round keeps one ordered writer and excludes a general event bus, a new UI
+state library and a repository-trait framework.
 
 ## Current durable-history boundary
 
 The paging engine and the shared history interface are assembled in this
-checkout. Source uses schema v8: normalized Turn/Item headers and
-text parts are canonical, and duplicate legacy Turn/Item payload tables are
-removed transactionally. Sessions, original Requests, command receipts, settings,
+checkout. Schema v8 made normalized Turn/Item headers and text parts canonical
+and removed duplicate legacy payload tables transactionally. Schema v9 added
+stored message attachments. Sessions, original Requests, command receipts, settings,
 Projects and owned-runtime records remain durable. The owning
 [paging specification](specs/paged-history.md) stays draft pending full acceptance;
 selected native first-flow evidence is on the [journey record](journeys.md#a2-first-assembled-native-history-and-message-flow).

@@ -116,8 +116,9 @@ native behavior, fixture parity and owner acceptance distinct.
 
 ### 4. Packaging
 
-[GEN-28](https://linear.app/gencberke/issue/GEN-28), after tracks 1 to 3; the
-owner is indifferent whether it comes before or after the structure revision.
+[GEN-28](https://linear.app/gencberke/issue/GEN-28) packages the hardened
+app for formal M1 acceptance. The [hardening plan](structure-revision.md#order-and-ownership)
+owns the order after the assembled feature review.
 
 - `tauri.conf.json` has `"bundle": { "active": false }`; a build yields a bare
   executable without the runtime launcher.
@@ -142,10 +143,12 @@ the store if made later) and the signing identity.
 
 ### 5. Review, acceptance and what follows
 
-The lead session reviews scope, source and evidence on the assembled app, then
-[GEN-29](https://linear.app/gencberke/issue/GEN-29) runs the daily workflow on
-both installed providers and goes to the owner. After that the owner and the
-lead session shape the [structure revision](structure-revision.md).
+The lead reviews scope, source and evidence on the assembled M1 app. That
+review and the owner's scope agreement let hardening start. Manual checks
+can proceed while fixes are developed. After packaging, the owner closes
+[GEN-29](https://linear.app/gencberke/issue/GEN-29) with the focused recovery
+checks, [native evidence on the acceptance revision](https://linear.app/gencberke/issue/GEN-148)
+and the daily workflow in the installed app with both Codex and Claude Code.
 
 ## Decisions of 2026-11-20
 

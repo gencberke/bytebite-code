@@ -1121,8 +1121,10 @@ Status: accepted
 
 Owner, 2026-11-20, answering the open choices of the draft
 [hardening round](plans/structure-revision.md) plan
-([GEN-66](https://linear.app/gencberke/issue/GEN-66)). The plan's scope as a
-whole is not agreed yet; it waits for a critique by another agent.
+([GEN-66](https://linear.app/gencberke/issue/GEN-66)). These choices preceded
+the two plan reviews. Later that day the owner adopted the
+[delivery order](plans/structure-revision.md#order-and-ownership) from the
+assembled M1 review through hardening, packaging and installed-app acceptance.
 
 1. **The mock world retires.** D-42 stopped it growing; it now goes as a second
    implementation of product behavior. Its useful tests move to the real
