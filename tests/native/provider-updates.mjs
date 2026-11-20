@@ -274,9 +274,13 @@ export async function providerUpdateOutdated(app, capture) {
   assert.ok(await brewCall(app, 'upgrade', 'codex'))
   await capture('provider-updates-outdated')
   await popover(app).$('button=Dismiss').click()
-  await entry(app).waitForExist({ reverse: true })
+  // Dismissing removes only the result; the release the installation still lacks stays offered (T3 Code).
+  await until(async () => {
+    const label = await entry(app).getAttribute('aria-label')
+    return label.includes('Update available') && !label.includes('still needs an update')
+  }, 'the dismissed Outdated notice gives way to the still-available release')
   app.result.assertions.push(
-    'An installer that exits successfully without changing the version leaves an outdated notice with a copyable command and Dismiss.'
+    'An installer that exits successfully without changing the version leaves an outdated notice with a copyable command and Dismiss; dismissing it leaves the release available.'
   )
 }
 

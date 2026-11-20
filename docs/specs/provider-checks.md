@@ -204,9 +204,32 @@ its bounded output. Failed and outdated notices can be retried if their
 installer is runnable, or dismissed. A fallback command can be copied
 from the notice.
 
+One update covers every instance of the provider kind. A request to update
+a provider that is already updating, whether another instance of the same
+kind or a repeated click, is accepted as covered by the running update and
+starts no second installer; so is Update all while an update runs and
+nothing else is eligible. Starting an update cancels any running check of
+those instances and clears its Checking state, so no result from before the
+installer can appear; verification checks again afterwards.
+
+An update result is shown only while it still describes the installation as
+last checked. A newer release replaces any result with that release. A
+Failed or Outdated result disappears, and does not return, once a later
+check verifies a version at or above its target; this is how an Outdated
+caused by a slow or briefly failing verification clears. Updated, Failed
+and Outdated results can be dismissed; the app hides Updated on its own
+after a short time, as T3 Code does. Dismissing removes only that result
+and never hides an available release: if the installation is still below
+the latest release, the Available entry shows and can be updated. A
+dismissed result does not come back, including after a check that fails.
+
 Sources: [GEN-80](https://linear.app/gencberke/issue/GEN-80),
+[GEN-146](https://linear.app/gencberke/issue/GEN-146),
 [D-54](../decisions.md#d-54-provider-versions-follow-t3-code), and T3 Code
 `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`
 (`packages/provider-core/src/server/{maintenanceResolver,ProviderLatestVersions}.ts`,
 `apps/server/src/provider/{providerMaintenanceRunner,ProviderRegistry}.ts`,
-`apps/server/src/provider/Drivers/{ClaudeMaintenance,CodexDriver}.ts`).
+`apps/server/src/provider/Drivers/{ClaudeMaintenance,CodexDriver}.ts`,
+`apps/server/src/provider/providerMaintenanceCommandCoordinator.ts`,
+`apps/web/src/components/ProviderUpdateLaunchNotification.logic.ts`,
+`apps/web/src/components/settings/{ProviderInstanceCard,ProviderSettingsPanel}.tsx`).

@@ -28,6 +28,9 @@ struct Installed {
     calls: AtomicU32,
     discoveries: AtomicU32,
     offline: AtomicU32,
+    failing_checks: AtomicU32,
+    held_checks: AtomicU32,
+    check_gate: Notify,
     hold: Notify,
     release_turn: Notify,
     runs: Mutex<Vec<u32>>,
@@ -134,6 +137,13 @@ impl Provider for Peer {
         _: PathBuf,
         _: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<ProviderAvailability, String> {
+        if take_one(&self.installed.failing_checks) {
+            return Err("The provider check failed once".into());
+        }
+        if take_one(&self.installed.held_checks) {
+            // Only cancellation ends a held check.
+            self.installed.check_gate.notified().await;
+        }
         Ok(ProviderAvailability {
             executable: self.name.into(),
             version: format!("1.0.{}", self.version()),
@@ -174,6 +184,47 @@ impl Provider for Peer {
             .unwrap();
         Ok(())
     }
+}
+
+fn take_one(counter: &AtomicU32) -> bool {
+    counter
+        .try_update(SeqCst, SeqCst, |left| left.checked_sub(1))
+        .is_ok()
+}
+
+fn dismiss(engine: &Engine, id: &str, instance: &str) -> sphyrna_contracts::CommandReceipt {
+    engine.dispatch(Command::DismissProviderUpdate {
+        command_id: id.into(),
+        provider_instance: instance.into(),
+    })
+}
+
+fn recheck(engine: &Engine, id: &str, instance: &str) {
+    let receipt = engine.dispatch(Command::RecheckProvider {
+        command_id: id.into(),
+        provider_instance: instance.into(),
+    });
+    assert!(receipt.accepted, "{:?}", receipt.error);
+}
+
+fn check(engine: &Engine, id: &str) -> sphyrna_contracts::ProviderCheck {
+    engine
+        .subscribe()
+        .snapshot
+        .provider_checks
+        .into_iter()
+        .find(|check| check.provider_instance == id)
+        .unwrap()
+}
+
+fn open_codex(peer: &Peer, store: &tempfile::TempDir, workspace: &tempfile::TempDir) -> Engine {
+    let engine = Engine::open_with_registry(
+        workspace.path().canonicalize().unwrap(),
+        ProviderRegistry::new("codex", Arc::new(peer.clone())).unwrap(),
+        store.path().into(),
+    );
+    engine.start_provider_checks();
+    engine
 }
 
 fn update(engine: &Engine, id: &str, instance: Option<&str>) -> sphyrna_contracts::CommandReceipt {
@@ -567,4 +618,173 @@ async fn a_refused_write_starts_no_installation_discovery_after_the_cache_expire
     timeout(Duration::from_secs(5), engine.shutdown())
         .await
         .expect("owned work still finishes after the write fault");
+}
+
+#[tokio::test]
+async fn a_later_good_check_clears_an_outdated_result_and_updated_can_be_dismissed() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert!(update(&engine, "update", None).accepted);
+    wait(|| (codex.installed.calls.load(SeqCst) == 1).then_some(())).await;
+    // The check right after the installer fails once, so the new version is unverified.
+    codex.installed.failing_checks.store(1, SeqCst);
+    codex.installed.hold.notify_one();
+    let outdated = state(&engine, "codex", ProviderUpdateState::Outdated).await;
+    assert!(
+        outdated
+            .output
+            .as_deref()
+            .is_some_and(|output| output.contains("could not be verified"))
+    );
+
+    recheck(&engine, "recheck", "codex");
+    wait(|| entry(&engine, "codex").is_none().then_some(())).await;
+    let refused = dismiss(&engine, "dismiss-cleared", "codex");
+    assert!(!refused.accepted);
+
+    // A real Updated result is dismissible.
+    codex.installed.version.store(1, SeqCst);
+    recheck(&engine, "back-to-old", "codex");
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert!(update(&engine, "again", Some("codex")).accepted);
+    wait(|| (codex.installed.calls.load(SeqCst) == 2).then_some(())).await;
+    codex.installed.hold.notify_one();
+    state(&engine, "codex", ProviderUpdateState::Updated).await;
+    let dismissed = dismiss(&engine, "dismiss-updated", "codex");
+    assert!(dismissed.accepted, "{:?}", dismissed.error);
+    assert!(entry(&engine, "codex").is_none());
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn dismissing_failed_keeps_the_release_retryable() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    codex.installed.mode.store(1, SeqCst);
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert!(update(&engine, "fail", None).accepted);
+    state(&engine, "codex", ProviderUpdateState::Failed).await;
+    let dismissed = dismiss(&engine, "dismiss", "codex");
+    assert!(dismissed.accepted, "{:?}", dismissed.error);
+    let available = state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert_eq!(available.latest_version, "1.0.2");
+    codex.installed.mode.store(2, SeqCst);
+    let retry = update(&engine, "retry", Some("codex"));
+    assert!(retry.accepted, "{:?}", retry.error);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn dismissing_outdated_leaves_the_release_available_after_a_failing_check() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    // The installer succeeds without changing the version: Outdated.
+    codex.installed.mode.store(2, SeqCst);
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert!(update(&engine, "unchanged", None).accepted);
+    state(&engine, "codex", ProviderUpdateState::Outdated).await;
+    assert!(dismiss(&engine, "dismiss", "codex").accepted);
+    // The installation is still below the latest release.
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+
+    codex.installed.failing_checks.store(1, SeqCst);
+    recheck(&engine, "fails", "codex");
+    wait(|| check(&engine, "codex").error.is_some().then_some(())).await;
+    recheck(&engine, "recovers", "codex");
+    // The dismissed result stays dismissed; the release is offered again.
+    let available = state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert_eq!(available.latest_version, "1.0.2");
+    let retry = update(&engine, "update-again", Some("codex"));
+    assert!(retry.accepted, "{:?}", retry.error);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_second_request_during_an_update_is_covered_by_it() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let profile_home = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    let registry = ProviderRegistry::new("codex", Arc::new(codex.clone()))
+        .unwrap()
+        .with_named_provider_factory({
+            let codex = codex.clone();
+            move |_| Arc::new(codex.clone())
+        });
+    let engine = Engine::open_with_registry(
+        workspace.path().canonicalize().unwrap(),
+        registry,
+        store.path().into(),
+    );
+    engine.start_provider_checks();
+    let add = engine.dispatch(Command::AddProviderProfile {
+        command_id: "add".into(),
+        config: ProviderProfileConfig {
+            driver: ProviderDriver::Codex,
+            display_name: "Second Codex".into(),
+            config_home: profile_home.path().to_string_lossy().into_owned(),
+            executable_path: None,
+        },
+    });
+    assert!(add.accepted, "{:?}", add.error);
+    let second = engine
+        .subscribe()
+        .snapshot
+        .provider_profiles
+        .unwrap()
+        .remove(0)
+        .provider_instance;
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    state(&engine, &second, ProviderUpdateState::Available).await;
+
+    assert!(update(&engine, "first", Some("codex")).accepted);
+    state(&engine, &second, ProviderUpdateState::Updating).await;
+    for (id, instance) in [
+        ("other-instance", Some(second.as_str())),
+        ("repeated-click", Some("codex")),
+        ("update-all", None),
+    ] {
+        let receipt = update(&engine, id, instance);
+        assert!(receipt.accepted, "{id}: {:?}", receipt.error);
+    }
+    wait(|| (codex.installed.calls.load(SeqCst) == 1).then_some(())).await;
+    codex.installed.hold.notify_one();
+    state(&engine, "codex", ProviderUpdateState::Updated).await;
+    state(&engine, &second, ProviderUpdateState::Updated).await;
+    assert_eq!(codex.installed.calls.load(SeqCst), 1);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn starting_an_update_clears_the_check_it_cancels() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    codex.installed.held_checks.store(1, SeqCst);
+    recheck(&engine, "held", "codex");
+    // The check is running inside the provider.
+    wait(|| (codex.installed.held_checks.load(SeqCst) == 0).then_some(())).await;
+    assert!(check(&engine, "codex").checking);
+    assert!(update(&engine, "update", None).accepted);
+    let cancelled = check(&engine, "codex");
+    assert!(!cancelled.checking);
+    assert_eq!(cancelled.availability, None);
+
+    wait(|| (codex.installed.calls.load(SeqCst) == 1).then_some(())).await;
+    codex.installed.hold.notify_one();
+    let updated = state(&engine, "codex", ProviderUpdateState::Updated).await;
+    assert_eq!(updated.current_version, "1.0.2");
+    let verified = check(&engine, "codex");
+    assert!(!verified.checking);
+    assert_eq!(verified.availability.unwrap().version, "1.0.2");
+    engine.shutdown().await;
 }

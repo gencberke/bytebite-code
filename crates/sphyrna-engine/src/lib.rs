@@ -1489,7 +1489,10 @@ impl Engine {
                     provider_instance, ..
                 } => {
                     let targets = self.select_updates(&state, provider_instance.as_deref());
-                    if targets.is_empty() {
+                    if targets.is_empty() && state.update_covers(provider_instance.as_deref()) {
+                        // The running update installs for every instance of the kind.
+                        receipt.accepted = true;
+                    } else if targets.is_empty() {
                         receipt.error = Some("No eligible provider update is available.".into());
                     } else {
                         receipt.accepted = true;
@@ -1503,8 +1506,7 @@ impl Engine {
                         receipt.accepted = true;
                         effect = Some(Effect::DismissProviderUpdate { provider_instance });
                     } else {
-                        receipt.error =
-                            Some("There is no failed or outdated update to dismiss.".into());
+                        receipt.error = Some("There is no update result to dismiss.".into());
                     }
                 }
                 Command::SetProviderUpdateChecks { enabled, .. } => {

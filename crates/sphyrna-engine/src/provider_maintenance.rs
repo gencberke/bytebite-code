@@ -56,7 +56,6 @@ impl ProbeStamp {
 pub(super) struct Maintenance {
     installations: BTreeMap<String, Installation>,
     notices: BTreeMap<String, ProviderUpdate>,
-    dismissed: HashMap<String, String>,
     probing: HashMap<String, JoinHandle<()>>,
     probes: HashMap<String, ProbeStamp>,
     finishing_probes: Vec<JoinHandle<()>>,
@@ -136,12 +135,42 @@ impl State {
         self.maintenance.published = Some(self.provider_updates());
     }
 
+    /// Whether an update result still describes the installation as last checked.
+    /// A newer release supersedes any result, and a Failed or Outdated result no
+    /// longer applies once a check verifies a version at or above its target.
+    fn notice_applies(&self, instance: &str, notice: &ProviderUpdate) -> bool {
+        let Some(installed) = self.maintenance.installations.get(instance) else {
+            return true;
+        };
+        let superseded = installed
+            .latest
+            .as_deref()
+            .is_some_and(|latest| behind(&notice.latest_version, latest));
+        let reached = release(&installed.current).is_some()
+            && !behind(&installed.current, &notice.latest_version);
+        match notice.state {
+            ProviderUpdateState::Available | ProviderUpdateState::Updating => true,
+            ProviderUpdateState::Updated => !superseded,
+            ProviderUpdateState::Failed | ProviderUpdateState::Outdated => !superseded && !reached,
+        }
+    }
+
+    /// Whether a running update already covers this request: the provider kind
+    /// is updating, or for Update all, an update is running and nothing else is eligible.
+    pub(super) fn update_covers(&self, instance: Option<&str>) -> bool {
+        match instance {
+            Some(instance) => self.provider_is_updating(instance),
+            None => !self.maintenance.active.is_empty(),
+        }
+    }
+
     pub(super) fn provider_updates(&self) -> ProviderUpdates {
         let mut entries = Vec::new();
         let mut manual_commands = Vec::new();
         let checks_enabled = self.update_checks_enabled();
         for (instance, check) in &self.provider_checks {
             if let Some(notice) = self.maintenance.notices.get(instance)
+                && self.notice_applies(instance, notice)
                 && (checks_enabled || notice.state != ProviderUpdateState::Available)
             {
                 entries.push(notice.clone());
@@ -163,13 +192,7 @@ impl State {
                 }
                 continue;
             };
-            if self
-                .maintenance
-                .dismissed
-                .get(instance)
-                .is_some_and(|version| version == latest)
-                || !behind(&installed.current, latest)
-            {
+            if !behind(&installed.current, latest) {
                 continue;
             }
             entries.push(ProviderUpdate {
@@ -357,15 +380,19 @@ impl Engine {
                 .probes
                 .insert(key.clone(), ProbeStamp::new(checked, found));
             if let Some(installation) = installed {
-                if state.maintenance.notices.get(&key).is_some_and(|notice| {
-                    installation
-                        .latest
-                        .as_deref()
-                        .is_some_and(|latest| behind(&notice.latest_version, latest))
-                }) {
+                state
+                    .maintenance
+                    .installations
+                    .insert(key.clone(), installation);
+                // A result that no longer applies stays gone even if the version changes back.
+                if state
+                    .maintenance
+                    .notices
+                    .get(&key)
+                    .is_some_and(|notice| !state.notice_applies(&key, notice))
+                {
                     state.maintenance.notices.remove(&key);
                 }
-                state.maintenance.installations.insert(key, installation);
             } else {
                 state.maintenance.installations.remove(&key);
             }
@@ -386,7 +413,6 @@ impl Engine {
         state.maintenance.probes.remove(instance);
         let installation_removed = state.maintenance.installations.remove(instance).is_some();
         let notice_removed = state.maintenance.notices.remove(instance).is_some();
-        state.maintenance.dismissed.remove(instance);
         if installation_removed || notice_removed {
             self.publish_provider_updates(state);
         }
@@ -405,27 +431,23 @@ impl Engine {
         self.publish_provider_updates(state);
     }
 
+    /// Dismissing removes only the result; an available release stays offered.
     pub(super) fn dismiss_provider_update(&self, state: &mut State, instance: &str) {
-        if let Some(notice) = state.maintenance.notices.remove(instance) {
-            state
-                .maintenance
-                .dismissed
-                .insert(instance.into(), notice.latest_version);
+        if state.maintenance.notices.remove(instance).is_some() {
             self.publish_provider_updates(state);
         }
     }
 
     pub(super) fn can_dismiss_provider_update(&self, state: &State, instance: &str) -> bool {
-        state
-            .maintenance
-            .notices
-            .get(instance)
-            .is_some_and(|notice| {
-                matches!(
-                    notice.state,
-                    ProviderUpdateState::Failed | ProviderUpdateState::Outdated
+        state.provider_updates().entries.iter().any(|entry| {
+            entry.provider_instance == instance
+                && matches!(
+                    entry.state,
+                    ProviderUpdateState::Updated
+                        | ProviderUpdateState::Failed
+                        | ProviderUpdateState::Outdated
                 )
-            })
+        })
     }
 
     pub(super) fn select_updates(
@@ -489,7 +511,7 @@ impl Engine {
                 .entry(target.kind.clone())
                 .or_default() += 1;
             for instance in &target.instances {
-                state.cancel_provider_check(instance);
+                self.stop_check_for_update(state, instance);
                 let current = state
                     .maintenance
                     .installations
@@ -508,7 +530,6 @@ impl Engine {
                         fallback_command: None,
                     },
                 );
-                state.maintenance.dismissed.remove(instance);
             }
             let weak = Arc::downgrade(&self.0);
             let (completion, receiver) = watch::channel(false);
@@ -519,6 +540,37 @@ impl Engine {
             });
         }
         self.publish_provider_updates(state);
+    }
+
+    /// Cancels a running check so its result cannot land during the update,
+    /// and clears its Checking state; verification checks again afterwards.
+    fn stop_check_for_update(&self, state: &mut State, instance: &str) {
+        if !state.provider_check_jobs.contains_key(instance) {
+            return;
+        }
+        state.cancel_provider_check(instance);
+        // A check that already returned may be waiting for the lock; abort cannot stop it.
+        *state
+            .provider_check_generations
+            .entry(instance.to_owned())
+            .or_default() += 1;
+        if let Some(mut check) = state
+            .provider_checks
+            .get(instance)
+            .filter(|check| check.checking)
+            .cloned()
+        {
+            check.checking = false;
+            self.publish(state, EntityUpdate::ProviderCheckChanged { check });
+        }
+        if let Some(mut setup) = state
+            .setup
+            .clone()
+            .filter(|setup| setup.provider_instance == instance && setup.checking)
+        {
+            setup.checking = false;
+            self.publish(state, EntityUpdate::DraftChanged { setup: Some(setup) });
+        }
     }
 
     async fn run_provider_update(
