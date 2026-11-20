@@ -184,9 +184,7 @@
 :root {
   --app-font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-sans: var(--app-font-family);
-  --font-mono:
-    'SF Mono', SFMono-Regular, ui-monospace, 'Cascadia Code', Menlo, Consolas, 'Liberation Mono',
-    monospace;
+  --font-mono: 'SF Mono', SFMono-Regular, ui-monospace, 'Cascadia Code', Menlo, Consolas, 'Liberation Mono', monospace;
   --radius: 0.75rem;
   /* Motion steps: state feedback, floating surfaces arriving, panels and dialogs. */
   --motion-fast: 120ms;
@@ -566,11 +564,7 @@
   --panel: var(--chat-canvas);
   --inset: color-mix(in srgb, var(--chat-source-foreground) var(--inset-mix), transparent);
   --chat-pane: var(--panel);
-  --chat-foreground: color-mix(
-    in srgb,
-    var(--chat-source-foreground) var(--chat-foreground-mix),
-    var(--chat-canvas)
-  );
+  --chat-foreground: color-mix(in srgb, var(--chat-source-foreground) var(--chat-foreground-mix), var(--chat-canvas));
   --chat-foreground-strong: color-mix(
     in srgb,
     var(--chat-source-foreground) var(--chat-strong-mix),
@@ -578,11 +572,7 @@
   );
   --chat-foreground-faint: var(
     --chat-muted-foreground,
-    color-mix(
-      in srgb,
-      var(--chat-source-muted-foreground) var(--chat-faint-mix),
-      var(--chat-canvas)
-    )
+    color-mix(in srgb, var(--chat-source-muted-foreground) var(--chat-faint-mix), var(--chat-canvas))
   );
   --chat-user-surface: var(
     --chat-user-message,
@@ -593,11 +583,7 @@
   --chat-code-border: color-mix(in srgb, var(--chat-source-foreground) 7%, transparent);
   --chat-inline-code-surface: var(
     --chat-inline-code,
-    color-mix(
-      in srgb,
-      var(--chat-source-foreground) var(--chat-inline-code-mix),
-      var(--chat-inline-code-base)
-    )
+    color-mix(in srgb, var(--chat-source-foreground) var(--chat-inline-code-mix), var(--chat-inline-code-base))
   );
   --chat-composer-surface: color-mix(
     in srgb,
@@ -615,11 +601,7 @@
   --chat-unread: color-mix(in srgb, var(--callout-note) 70%, var(--chat-source-foreground));
   --chat-diff-added: color-mix(in srgb, var(--diff-added) 70%, var(--chat-source-foreground));
   --chat-diff-removed: color-mix(in srgb, var(--diff-removed) 70%, var(--chat-source-foreground));
-  --chat-link: color-mix(
-    in srgb,
-    var(--text-link, var(--callout-note)) 70%,
-    var(--chat-source-foreground)
-  );
+  --chat-link: color-mix(in srgb, var(--text-link, var(--callout-note)) 70%, var(--chat-source-foreground));
 }
 
 /*
@@ -668,8 +650,8 @@
 }
 
 /*
- * The line that says a turn is at work ("Working for 12s"): a soft light crosses its text, so
- * the wait reads as alive without another spinner. One per turn, never beside a spinner. The
+ * The bar that says a turn is at work ("Working for 12s"): a soft light crosses its text, so
+ * the wait reads as alive. One per turn, never beside a spinner or the working line's ring. The
  * text keeps its own color and contrast; with reduced motion it stands still.
  */
 @utility text-shimmer {
@@ -704,7 +686,7 @@
   transition-timing-function: var(--motion-ease);
 }
 
-/* The one title of an empty surface: the launch view, the landing. Nothing else is this large. */
+/* The one title of an empty surface. Nothing else is this large; no M1 surface uses it since the landing retired. */
 @utility text-title {
   font-size: 1.25rem;
   line-height: 1.75rem;
@@ -1042,14 +1024,7 @@
     padding: 0;
     overflow: hidden;
     height: 100dvh;
-    font-family: var(
-      --app-font-family,
-      'Geist',
-      -apple-system,
-      BlinkMacSystemFont,
-      'Segoe UI',
-      sans-serif
-    );
+    font-family: var(--app-font-family, 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
     letter-spacing: 0.01em;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -1071,4 +1046,3 @@
     cursor: default;
   }
 }
-

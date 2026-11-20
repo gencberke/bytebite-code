@@ -13,15 +13,20 @@ const view = (id: string): SessionTabView => {
   return { id, title: session.title, provider: session.provider }
 }
 
+const noop = () => {}
+
 export function SessionTabsDemo({
   open = ['idempotency', 'engineIpc', 'backpressure'],
   selected: initialSelected = 'idempotency',
-  draft = false
+  draft = false,
+  openMenuId
 }: {
   open?: (SampleId | typeof draftTab)[]
   selected?: SampleId
   /** Open on the New session draft instead. */
   draft?: boolean
+  /** The tab whose "···" menu renders open. */
+  openMenuId?: SampleId
 }) {
   const [selected, setSelected] = useState<string | undefined>(draft ? undefined : initialSelected)
   const tabs = useSessionTabs({
@@ -38,6 +43,15 @@ export function SessionTabsDemo({
       onSelect={tabs.select}
       onClose={tabs.close}
       onNewTab={tabs.openDraftTab}
+      menu={(id) => {
+        const session = sessions[id as SampleId]
+        if (!session) return undefined
+        return {
+          view: { pinned: false, unread: session.unread },
+          actions: { onRename: noop, onTogglePin: noop, onToggleUnread: noop, onFork: noop, onDelete: noop }
+        }
+      }}
+      openMenuId={openMenuId}
     />
   )
 }

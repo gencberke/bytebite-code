@@ -5,10 +5,19 @@ import { SessionTabsDemo } from './session-tabs-demo'
 
 // The window bar over the panel, on the chrome. Select, close and + act on the local selection.
 function Bar({ children }: { children: ReactNode }) {
-  return <div className="flex h-bar items-center rounded-md border bg-sidebar px-2 text-sidebar-foreground">{children}</div>
+  return (
+    <div className="flex h-bar items-center rounded-md border bg-sidebar px-2 text-sidebar-foreground">{children}</div>
+  )
 }
 
-export const openSessions = defineFixture({ width: 900, render: () => <Bar><SessionTabsDemo /></Bar> })
+export const openSessions = defineFixture({
+  width: 900,
+  render: () => (
+    <Bar>
+      <SessionTabsDemo />
+    </Bar>
+  )
+})
 
 export const draftCurrent = defineFixture({
   width: 900,
@@ -20,7 +29,14 @@ export const draftCurrent = defineFixture({
 })
 
 /** The strip is never empty: one draft tab, with nothing to close. */
-export const draftOnly = defineFixture({ width: 900, render: () => <Bar><SessionTabsDemo open={[draftTab]} draft /></Bar> })
+export const draftOnly = defineFixture({
+  width: 900,
+  render: () => (
+    <Bar>
+      <SessionTabsDemo open={[draftTab]} draft />
+    </Bar>
+  )
+})
 
 /** Tabs shrink to their minimum, then the strip scrolls. */
 export const crowded = defineFixture({
@@ -28,8 +44,32 @@ export const crowded = defineFixture({
   render: () => (
     <Bar>
       <SessionTabsDemo
-        open={['idempotency', 'engineIpc', 'backpressure', 'designReference', 'flakyTest', 'outline', 'literature', 'question']}
+        open={[
+          'idempotency',
+          'engineIpc',
+          'backpressure',
+          'designReference',
+          'flakyTest',
+          'outline',
+          'literature',
+          'question'
+        ]}
       />
     </Bar>
+  )
+})
+
+/**
+ * Pending (owner choice 2026-11-20, GEN-130): a Session tab's actions behind its "···", which shows
+ * on hover and focus beside the close button. The window bar keeps no "More" menu of its own.
+ */
+export const tabActionsMenuOpen = defineFixture({
+  width: 900,
+  render: () => (
+    <div className="h-96">
+      <Bar>
+        <SessionTabsDemo openMenuId="engineIpc" />
+      </Bar>
+    </div>
   )
 })

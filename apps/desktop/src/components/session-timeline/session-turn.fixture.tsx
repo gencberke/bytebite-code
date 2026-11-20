@@ -6,7 +6,7 @@ import { SessionTurn } from './session-turn'
 import { TimelineDetailContext, type TimelineDetail } from './timeline-detail'
 import { answer, bars, interimReply, liveRun, prompt, reasoning, settledRun } from './timeline-samples'
 import { ToolRun } from './tool-run'
-import { TurnActivityLine } from './turn-activity-line'
+import { TurnWorkingLine } from './turn-activity-line'
 import { TurnBar } from './turn-bar'
 import { UserMessage } from './user-message'
 
@@ -55,7 +55,7 @@ export const working = defineFixture({
           <>
             <AssistantMessage message={{ ...interimReply, text: "I'll start the command now." }} />
             <ToolRun run={liveRun} />
-            <TurnActivityLine label="Working…" />
+            <TurnWorkingLine />
           </>
         }
       />

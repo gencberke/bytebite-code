@@ -1,5 +1,5 @@
 import { Hourglass } from 'lucide-react'
-import { Spinner } from '@/components/ui/spinner'
+import { Spinner, WorkingRing } from '@/components/ui/spinner'
 
 /** The live line after the last Item while a turn runs: "Thinking", "Working…", "Stopping…". */
 export function TurnActivityLine({ label }: { label: string }) {
@@ -13,6 +13,27 @@ export function TurnActivityLine({ label }: { label: string }) {
       <Spinner className="size-3.5 motion-reduce:hidden" />
       <Hourglass aria-hidden="true" className="hidden size-3.5 motion-reduce:block" />
       <span>{label}</span>
+    </div>
+  )
+}
+
+/**
+ * The line that ends a turn while it works: the ring that marks an agent at work in the sidebar,
+ * then "Working". The owner brought it back without the hourglass and chose the ring
+ * (2026-11-20, GEN-130); with reduced motion the ring stands still.
+ */
+export function TurnWorkingLine() {
+  return (
+    <div
+      data-slot="turn-activity-line"
+      role="status"
+      className="flex min-h-control-sm items-center gap-1 px-1 text-sm text-chat-foreground-faint"
+    >
+      {/* The ring sits in the icon column of the rows above it, so "Working" starts at 24px. */}
+      <span className="flex size-4 shrink-0 items-center justify-center">
+        <WorkingRing />
+      </span>
+      <span>Working</span>
     </div>
   )
 }

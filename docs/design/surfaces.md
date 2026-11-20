@@ -37,7 +37,7 @@ including any existing byte-loss notice. It keeps the bounded inner scroll and
 reserves space for the icon. The command-output success/failure/drop fixtures
 are pending owner acceptance; no body-part navigator is added.
 
-The Session title lives in its sidebar row and its tab, its status in the row. The panel has no header: the side panel, fork and more icons sit at the right end of the window bar; the row menu repeats the actions. Only supported actions appear. The user's message is a borderless bubble. A Turn bar is centered between two hairlines; settled, it shows duration and, when supplied, model and token count; a model switch is a one-line notice. The expired Request receipt says “No longer answerable”. The composer stays below a pending Request; planned queue/steer availability follows provider capabilities and the Request takes focus when it appears. See `components/session-timeline/` and `components/session-requests/` fixtures.
+The Session title lives in its sidebar row and its tab, its status in the row. The panel has no header: the side panel and fork icons sit at the right end of the window bar. A Session's actions are behind the "···" on its tab, shown on hover and focus, and its sidebar row's menus repeat them; Quit is ⌘Q and the app menu (D-55). Only supported actions appear. The user's message is a borderless bubble. A Turn bar is centered between two hairlines; settled, it shows duration and, when supplied, model and token count; a model switch is a one-line notice. The expired Request receipt says “No longer answerable”. The composer stays below a pending Request; planned queue/steer availability follows provider capabilities and the Request takes focus when it appears. See `components/session-timeline/` and `components/session-requests/` fixtures.
 
 The side panel follows T3 Code's right panel, in Capy's frame: its button opens a list of what the panel can show beside the Session, each tool with what it holds now (Changes with its file and line counts) and its letter key. Choosing a tool, or pressing its letter while focus is not in a text field, shows it; the arrow keys move between tools; the tool's back button returns to the list, and its close button closes the panel. Each Session remembers its own panel, open or closed and on which tool, across restarts as T3 Code does: leaving a Session with Changes open and coming back, or relaunching, shows Changes again. ⌘⇧D shows or hides Changes directly. Changes is the only tool: unlike T3 Code, unavailable tools are left out rather than shown disabled. Browser and Files are named for later and appear only in the planned fixture state. See `components/side-panel/` fixtures and the app shell's `sidePanelTools`.
 
@@ -47,6 +47,10 @@ D-43 removes the Current work, Next turn and unavailable-steering explanation
 paragraphs above the composer and the duplicate ordinary Working activity line.
 Keep the Turn status and actionable Stop/queue/Resume and guidance
 receipts; the model/options controls already provide the relevant choices.
+D-55 brings a working line back: a working Turn ends with the sidebar's ring
+and "Working". It also keeps Stop in the composer while a draft is written
+(no separate Stop above it) and drops the launch's Connection details row;
+those two wait for the real app.
 
 New Session uses the empty conversation view with launch controls above the composer, a little above the panel's middle; sending the first message starts it. After Capy it shows no visible title: the app's hammerhead, still and faint in the text color, rises above the launch controls, and gives way on a short window. The send button is a rounded square; Stop takes its place with the same fill. The composer floats over the transcript: the transcript runs on beneath it and fades out along the panel's foot, its end stopping clear of the composer. The composer is a pane with a light rim and sheen along its top, opaque by default; the Glass composer setting (Appearance › Transparency, owner choice 2026-11-20) turns it into liquid glass at the transparency amount. The task list docked above it shares the surface; other docked items keep their card. The model-maker mark appears in the model pill and each picker model; an instance name is a group heading only when multiple instances of that provider exist. Plan mode has a visible toolbar button and shortcut when supported. Typing `/` at the draft start opens provider Skills and Sphyrna commands; a selected skill becomes a pill. The exact Sphyrna commands remain undecided. See `components/new-session/` and `components/composer/` fixtures.
 
@@ -122,11 +126,12 @@ expand the implementation scope above.
   a note says which applies while the switches are off (pending owner acceptance,
   GEN-47).
 - The UI system pass's bolder moves (GEN-63), approved in their fixtures on
-  2026-11-16: an empty surface has one 20px title (the landing; New session gave
-  its title up for the hammerhead in the Capy revision); the
+  2026-11-16: an empty surface has one 20px title (New session gave its title up for
+  the hammerhead in the Capy revision, and the landing that carried the other one
+  retired on 2026-11-20, GEN-130); the
   composer comes forward while it holds focus; a working Turn's "Working for …"
   line carries one soft shimmer; a dialog dims and softly blurs the app behind it;
-  keys are drawn as keycaps (shortcut list, palette footer). The
+  keys are drawn as keycaps (palette footer). The
   [style guide](STYLEGUIDE.md) owns how they are built.
 - New worktree opens a searchable base-branch submenu, current branch first and
   marked current; the main row picks current, another selection closes the menu.

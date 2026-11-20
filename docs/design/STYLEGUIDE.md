@@ -30,7 +30,7 @@ Two identity exceptions to "color is for state":
 
 The app's own mark is a hammerhead: Rising, from the art engine of Sphyrna's first app (`gencberke/Sphyrna-v1-archived`, `design/reference-src/shared/iconart.js`), facing right. It is monochrome like everything else:
 
-- In the app it is one still frame of ASCII text (`HammerheadArt` in `components/brand`, the `ascii-art` recipe): a faint `hero` above the launch controls of the empty New session canvas (it gives way on a short window and never passes behind a control) and a `mark` above the landing's title. It never animates; the first app's live art was removed for its per-frame cost, and a still frame has none.
+- In the app it is one still frame of ASCII text (`HammerheadArt` in `components/brand`, the `ascii-art` recipe): a faint `hero` above the launch controls of the empty New session canvas (it gives way on a short window and never passes behind a control) (the smaller `mark` stood above the landing's title until the landing retired on 2026-11-20). It never animates; the first app's live art was removed for its per-frame cost, and a still frame has none.
 - The app icon (`apps/desktop/src-tauri/icons/icon.png`) is the same frame drawn by that engine in near-white on a near-black squircle on Apple's icon grid. A simplified silhouette for 16 and 32px waits until the app is bundled.
 - A project tile's initials are the one text below 12px: a mark drawn to the tile's size, marked `ui-check-ignore`.
 
@@ -57,26 +57,26 @@ A lower layer never imports a higher one. A visual decision that a composite nee
 
 Tokens pair a surface with a foreground that meets contrast on it; use them together.
 
-| Token                                 | Use for                                                           | Not for                                  |
-| ------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------- |
-| `background`                          | App canvas                                                        |                                          |
-| `card`                                | A card raised a step off the panel: a pending request, a setup prompt (`surface-card`) |                                          |
-| `inset`                               | A well a step below its surface: code, output, a settings group, a box inside a dialog (`surface-inset`) | A control's fill                         |
-| `popover`                             | Floating menus                                                    |                                          |
-| `input`                               | Form field background                                             | Any other surface                        |
-| `primary`                             | The single affirmative action in a flow                           | Decoration, hover, secondary actions     |
-| `secondary`                           | Lower-emphasis sibling of the primary action                      |                                          |
-| `muted`                               | De-emphasized text, captions, placeholders, disabled chrome       | Body copy                                |
-| `accent`, `accent-pressed`            | The hover/current wash of ghost buttons and rows, and its pressed step | Solid filled buttons (use `secondary`)   |
-| `destructive`                         | Delete, discard, irreversible actions, error states               | Cancel                                   |
-| `border`                              | Hairlines: floating surfaces, control edges, and a one-sided rule where two areas of the same tone meet | Boxing a surface (use a tone step)        |
-| `ring`                                | Focus-visible outlines and selection halos                        | Persistent decoration                    |
-| `sidebar*`                            | The window chrome: the sidebar, the window bar and its tabs, the status bar, the margin around the panel | Any surface inside the panel             |
-| `panel`                               | The inset panel: the conversation, the changes panel, the settings pages | The chrome                               |
-| `editor-surface`                      | Diff and code viewer panes                                        | App chrome                               |
-| `agent-working`, `agent-question`     | Agent run state: working, waiting on the user                     | Generic warning or emphasis              |
-| `status-success`, `status-warning`    | Result and needs-attention states                                 | Decoration                               |
-| `git-decoration-*`, `diff-*`          | Git status and diff lines                                         | Any other state                          |
+| Token                              | Use for                                                                                                  | Not for                                |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| `background`                       | App canvas                                                                                               |                                        |
+| `card`                             | A card raised a step off the panel: a pending request, a setup prompt (`surface-card`)                   |                                        |
+| `inset`                            | A well a step below its surface: code, output, a settings group, a box inside a dialog (`surface-inset`) | A control's fill                       |
+| `popover`                          | Floating menus                                                                                           |                                        |
+| `input`                            | Form field background                                                                                    | Any other surface                      |
+| `primary`                          | The single affirmative action in a flow                                                                  | Decoration, hover, secondary actions   |
+| `secondary`                        | Lower-emphasis sibling of the primary action                                                             |                                        |
+| `muted`                            | De-emphasized text, captions, placeholders, disabled chrome                                              | Body copy                              |
+| `accent`, `accent-pressed`         | The hover/current wash of ghost buttons and rows, and its pressed step                                   | Solid filled buttons (use `secondary`) |
+| `destructive`                      | Delete, discard, irreversible actions, error states                                                      | Cancel                                 |
+| `border`                           | Hairlines: floating surfaces, control edges, and a one-sided rule where two areas of the same tone meet  | Boxing a surface (use a tone step)     |
+| `ring`                             | Focus-visible outlines and selection halos                                                               | Persistent decoration                  |
+| `sidebar*`                         | The window chrome: the sidebar, the window bar and its tabs, the status bar, the margin around the panel | Any surface inside the panel           |
+| `panel`                            | The inset panel: the conversation, the changes panel, the settings pages                                 | The chrome                             |
+| `editor-surface`                   | Diff and code viewer panes                                                                               | App chrome                             |
+| `agent-working`, `agent-question`  | Agent run state: working, waiting on the user                                                            | Generic warning or emphasis            |
+| `status-success`, `status-warning` | Result and needs-attention states                                                                        | Decoration                             |
+| `git-decoration-*`, `diff-*`       | Git status and diff lines                                                                                | Any other state                        |
 
 List rows: idle transparent, hover `bg-accent`, the persistent current row is `bg-accent` plus `data-current="true"`. Never invent a "selected" color. `RowButton` carries these states ([Controls](#controls)).
 
@@ -91,11 +91,11 @@ Sidebar structure is drawn by two composites in `components/session-list/session
 
 Sidebar text has three steps:
 
-| Step | Token | Use for |
-| --- | --- | --- |
-| Primary | `text-sidebar-foreground` | Session titles and project names, at one size and weight. Unread titles are `font-medium`, not brighter. |
+| Step      | Token                               | Use for                                                                                                       |
+| --------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Primary   | `text-sidebar-foreground`           | Session titles and project names, at one size and weight. Unread titles are `font-medium`, not brighter.      |
 | Secondary | `text-sidebar-secondary-foreground` | Section labels (as category labels), counts, times, state labels, the model, the project on an Activity card. |
-| Faint | `text-muted-foreground` | The latest-turn preview only. |
+| Faint     | `text-muted-foreground`             | The latest-turn preview only.                                                                                 |
 
 ## Chat surface
 
@@ -110,22 +110,22 @@ The session view is the product's main surface and has its own token family (`ch
 
 The conversation's content uses three sizes and no others. Controls inside the session view (buttons, pickers, menu rows) keep the interface size from [Typography](#typography).
 
-| Step             | Size | Use for                                                        |
-| ---------------- | ---- | -------------------------------------------------------------- |
-| `text-sm`        | 14px | Anything read: message prose, activity rows, cards, composer   |
+| Step             | Size | Use for                                                         |
+| ---------------- | ---- | --------------------------------------------------------------- |
+| `text-sm`        | 14px | Anything read: message prose, activity rows, cards, composer    |
 | `text-xs`        | 12px | Labels, timestamps, counters, captions, badges, secondary lines |
-| `text-chat-code` | 12px | Code blocks, diffs, commands, tool output (mono)               |
+| `text-chat-code` | 12px | Code blocks, diffs, commands, tool output (mono)                |
 
 ## Typography
 
 One family, few sizes, two weights: hierarchy comes from the text color steps and weight, not from size.
 
-| Role | Size | Weight |
-| --- | --- | --- |
-| Interface text: rows, tabs, menus, buttons, fields, card and dialog titles, settings labels | `text-row` 13px | normal; emphasis `font-medium` |
-| Meta: times, model, counts, the project on an Activity card, captions, badges, paths | `text-xs` 12px | normal, in a secondary text step |
-| Reading: message prose, activity rows and cards in the conversation, the composer | `text-sm` 14px | normal |
-| The one title of an empty surface (the landing) | `text-title` 20px | medium |
+| Role                                                                                        | Size              | Weight                           |
+| ------------------------------------------------------------------------------------------- | ----------------- | -------------------------------- |
+| Interface text: rows, tabs, menus, buttons, fields, card and dialog titles, settings labels | `text-row` 13px   | normal; emphasis `font-medium`   |
+| Meta: times, model, counts, the project on an Activity card, captions, badges, paths        | `text-xs` 12px    | normal, in a secondary text step |
+| Reading: message prose, activity rows and cards in the conversation, the composer           | `text-sm` 14px    | normal                           |
+| The one title of an empty surface (none in M1 since the landing retired, 2026-11-20)        | `text-title` 20px | medium                           |
 
 - Sans is Geist. Mono is `var(--font-mono)` for paths, code, commands and anything literal, at `text-chat-code` (12px) in the conversation and `text-xs` elsewhere; never for interface text.
 - Body letter-spacing is set globally on `body`; do not override per component.
@@ -144,13 +144,13 @@ One family, few sizes, two weights: hierarchy comes from the text color steps an
 
 Every button, field, toggle and one-line row takes one of five heights (`--spacing-control-*`). The step follows the control's role, so neighbours line up without anyone choosing a number:
 
-| Step | Height | Role | `Button` size |
-| --- | --- | --- | --- |
-| `control-lg` | 36px | The one prominent action of a surface; the search field of a command list in a picker | `lg` |
-| `control-md` | 32px | Standalone actions and forms: dialog footers, request decisions, fields, the send button. Sidebar rows. | `default` |
-| `control-sm` | 28px | Toolbars and headers: window bar controls and Session tabs, panel headers, launch pickers, notice and settings-row actions. Menu items and transcript lines. | `sm` |
-| `control-xs` | 24px | Inside a dense row, or a block's own header or footer: the composer's toolbar, a code block's header, the status bar's icons | `xs` |
-| `control-2xs` | 20px | Inline with a line of text | `2xs` |
+| Step          | Height | Role                                                                                                                                                         | `Button` size |
+| ------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- |
+| `control-lg`  | 36px   | The one prominent action of a surface; the search field of a command list in a picker                                                                        | `lg`          |
+| `control-md`  | 32px   | Standalone actions and forms: dialog footers, request decisions, fields, the send button. Sidebar rows.                                                      | `default`     |
+| `control-sm`  | 28px   | Toolbars and headers: window bar controls and Session tabs, panel headers, launch pickers, notice and settings-row actions. Menu items and transcript lines. | `sm`          |
+| `control-xs`  | 24px   | Inside a dense row, or a block's own header or footer: the composer's toolbar, a code block's header, the status bar's icons                                 | `xs`          |
+| `control-2xs` | 20px   | Inline with a line of text                                                                                                                                   | `2xs`         |
 
 - Write `h-control-sm`, `min-h-control-sm` or `size-control-xs`, never a raw `h-7`. Controls in one row share a step.
 - Controls keep their edge (fields, outline buttons, checkboxes, `Kbd`): it marks something to act on. Surfaces never draw one ([Surfaces](#surfaces)).
@@ -167,14 +167,14 @@ Every button, field, toggle and one-line row takes one of five heights (`--spaci
 
 One answer per state, on every surface:
 
-| State | Rule |
-| --- | --- |
-| Hover | `bg-accent` on ghost and outline buttons and on rows; a filled button darkens its own fill |
-| Pressed | `bg-accent-pressed`; buttons also settle by `active:scale-97` where motion is allowed |
-| Current, on, open | `bg-accent` through `data-current="true"`, `aria-pressed` or `data-state="on"`. A trigger stays washed while the menu or popover it opened is showing. |
-| Keyboard focus | `focus-ring` outside the control; `focus-ring-inset` for a row that fills a container which would clip it; `focus-field` for a text field (its edge plus a halo); `focus-field-within` for the composer, a card that is itself the field and holds focus most of the time, so its edge firms up and it comes forward (`--elevation-lifted`) |
-| Disabled | `opacity-50` and no pointer events. A control that cannot act says why, in a tooltip or beside it. |
-| Loading | `Spinner` in place of the control's icon; `WorkingRing` only marks an agent at work |
+| State             | Rule                                                                                                                                                                                                                                                                                                                                        |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hover             | `bg-accent` on ghost and outline buttons and on rows; a filled button darkens its own fill                                                                                                                                                                                                                                                  |
+| Pressed           | `bg-accent-pressed`; buttons also settle by `active:scale-97` where motion is allowed                                                                                                                                                                                                                                                       |
+| Current, on, open | `bg-accent` through `data-current="true"`, `aria-pressed` or `data-state="on"`. A trigger stays washed while the menu or popover it opened is showing.                                                                                                                                                                                      |
+| Keyboard focus    | `focus-ring` outside the control; `focus-ring-inset` for a row that fills a container which would clip it; `focus-field` for a text field (its edge plus a halo); `focus-field-within` for the composer, a card that is itself the field and holds focus most of the time, so its edge firms up and it comes forward (`--elevation-lifted`) |
+| Disabled          | `opacity-50` and no pointer events. A control that cannot act says why, in a tooltip or beside it.                                                                                                                                                                                                                                          |
+| Loading           | `Spinner` in place of the control's icon; `WorkingRing` only marks an agent at work                                                                                                                                                                                                                                                         |
 
 The washes are translucent, so one value reads the same on the canvas, a card, a menu and the sidebar, and takes no opacity modifier. A control that floats over content needs an opaque fill (`secondary`). Never assemble a ring by hand (`focus-visible:ring-*`), and never remove an outline without one of the recipes in its place.
 
@@ -183,37 +183,37 @@ The washes are translucent, so one value reads the same on the canvas, a card, a
 - Three durations: `--motion-fast` (120ms) for state feedback, `--motion-base` (160ms) for floating surfaces arriving, `--motion-slow` (240ms) for dialogs and panels. Three curves: `--motion-ease`, `ease-out` for entering, `ease-settle` for a small overshoot (a switch thumb).
 - State changes use `transition-control`. One named property (`transition-colors`, `transition-opacity`) is fine; `transition-all` is not.
 - Menus, popovers and tooltips arrive with `floating-motion`, from the side they are anchored to. Dialogs use `dialog-motion` over `backdrop-motion`.
-- A turn at work says so once: `text-shimmer` passes a soft light over its "Working for 12s" line. One shimmer per turn, never on a line that has a spinner, never for decoration.
+- A turn at work shimmers once: `text-shimmer` passes a soft light over its "Working for 12s" bar. The working line at the turn's end carries the sidebar's ring instead and no shimmer (D-55). One shimmer per turn, never on a line that has a spinner or ring, never for decoration.
 - Reduced motion is honored per element: the recipes do it themselves, anything else uses `motion-safe:` or `motion-reduce:`.
 
 ## Surfaces
 
 Surfaces separate by tone, as in Capy, and the eye reads the layers without counting lines. Four steps, each a surface sits on the one before it:
 
-| Step | Token | Holds |
-| --- | --- | --- |
-| Chrome | `sidebar` | The sidebar, the window bar and its tabs, the status bar, the margin around the panel |
-| Panel | `panel` (`surface-panel`) | The conversation, the side panel, the settings pages |
-| Raised | `card`, `popover`, the composer | Cards that ask for something, menus, popovers, dialogs, the composer |
-| Inset | `inset` (`surface-inset`) | Wells inside a surface: code, output, a diff, a plan, a settings group, a list or a box inside a dialog |
+| Step   | Token                           | Holds                                                                                                   |
+| ------ | ------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Chrome | `sidebar`                       | The sidebar, the window bar and its tabs, the status bar, the margin around the panel                   |
+| Panel  | `panel` (`surface-panel`)       | The conversation, the side panel, the settings pages                                                    |
+| Raised | `card`, `popover`, the composer | Cards that ask for something, menus, popovers, dialogs, the composer                                    |
+| Inset  | `inset` (`surface-inset`)       | Wells inside a surface: code, output, a diff, a plan, a settings group, a list or a box inside a dialog |
 
 - A surface differs from the one beneath it by one step, never by a box. `pnpm check:ui` rejects a bare `border` or `divide-*` in a composite (`box`); primitives and fixture files are exempt, so a fixture's own frame proves nothing about this rule.
 - A line is drawn in five places only: a one-sided rule where two areas of the same tone meet (the side panel beside the conversation, a sticky header over content scrolling under it); the Turn bar's two hairlines, which end a Turn in the transcript; a quiet rail on the left that marks nesting (the calls of a tool run, a request's receipt, a Markdown blockquote); an edge on a floating surface or a control; and attention (a pending request, an error, a drop target).
 - A filled control never sits on a surface of its own tone. An action inside a well or a card is an `outline` button; a track (a segmented choice, an off switch) is a translucent tint, so it stays a step above whatever holds it.
 - Rows inside a well are separated by space, not rules.
 
-| Recipe | Use for |
-| --- | --- |
-| `surface-floating` | Menus, popovers, pickers and the slash menu |
-| `surface-card` | A card raised off the panel: a pending request, a setup prompt. Its edge shows in light only, where card and panel share a tone; a border color class (`border-agent-question`) turns it into an attention edge. |
-| `surface-glass` | The composer and the task list docked above it: an opaque pane with a light top rim, liquid glass the transcript blurs through under the Glass composer setting (`data-composer-glass`). Nothing else. |
-| `history-fade` | Content that fades out at its foot instead of being cut: the transcript's scroller under the composer, a folded plan |
-| `surface-inset` | A well one step below its surface, with no edge: code, a command and its output, a diff, a plan, a settings group, a list or a box inside a dialog or card. `BlockHeader` (`components/session-timeline`) is its title row in the conversation. |
-| `menu-item`, `menu-label` | Every row and group heading of a menu, picker or command list |
-| `sidebar-row` | A selectable row on the sidebar surface |
-| `surface-panel` | The inset panel of the shell and of the settings page (`AppShell`, `SettingsPage`); nothing else. In the shell, with `data-translucent`, it lets the window material through; the settings page stays opaque. |
-| `HammerheadArt` | The app's mark: the still ASCII hammerhead (`components/brand`), above the New session launch controls and the landing's title |
-| `text-label` | Category labels |
+| Recipe                    | Use for                                                                                                                                                                                                                                         |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `surface-floating`        | Menus, popovers, pickers and the slash menu                                                                                                                                                                                                     |
+| `surface-card`            | A card raised off the panel: a pending request, a setup prompt. Its edge shows in light only, where card and panel share a tone; a border color class (`border-agent-question`) turns it into an attention edge.                                |
+| `surface-glass`           | The composer and the task list docked above it: an opaque pane with a light top rim, liquid glass the transcript blurs through under the Glass composer setting (`data-composer-glass`). Nothing else.                                          |
+| `history-fade`            | Content that fades out at its foot instead of being cut: the transcript's scroller under the composer, a folded plan                                                                                                                            |
+| `surface-inset`           | A well one step below its surface, with no edge: code, a command and its output, a diff, a plan, a settings group, a list or a box inside a dialog or card. `BlockHeader` (`components/session-timeline`) is its title row in the conversation. |
+| `menu-item`, `menu-label` | Every row and group heading of a menu, picker or command list                                                                                                                                                                                   |
+| `sidebar-row`             | A selectable row on the sidebar surface                                                                                                                                                                                                         |
+| `surface-panel`           | The inset panel of the shell and of the settings page (`AppShell`, `SettingsPage`); nothing else. In the shell, with `data-translucent`, it lets the window material through; the settings page stays opaque.                                   |
+| `HammerheadArt`           | The app's mark: the still ASCII hammerhead (`components/brand`), above the New session launch controls                                                                                                                                          |
+| `text-label`              | Category labels                                                                                                                                                                                                                                 |
 
 A menu row with a second line (a description under its label) takes `py-1.5`; its leading icon is quiet and sits on the first line. The chosen row of a menu or picker carries a trailing check (`text-current`), as strong as its label. A box inside a dialog or a card (a path, a file list, a log) is `surface-inset`. Floating surfaces sit 6px from their trigger, the primitives' default; do not pass another offset.
 

@@ -53,7 +53,7 @@ import {
   StorageErrorNotice,
   UntestedVersionNotice
 } from '@/components/session-timeline/state-notices'
-import { TurnActivityLine } from '@/components/session-timeline/turn-activity-line'
+import { TurnActivityLine, TurnWorkingLine } from '@/components/session-timeline/turn-activity-line'
 import { HistoryContent } from '@/components/session-timeline/history-content'
 import { SessionActions } from '@/components/session-view/session-actions'
 import { SessionView } from '@/components/session-view/session-view'
@@ -751,13 +751,14 @@ export function SessionScreen({ controller }: { controller: SessionController })
                                   title={request.questions[0]?.prompt ?? 'Question from the agent'}
                                 />
                               ))}
-                              {active &&
-                              !pending.length &&
-                              !pendingQuestions.length &&
-                              (row.status === 'stopping' || progress?.phase === 'finalizing') ? (
-                                <TurnActivityLine
-                                  label={row.status === 'stopping' ? 'Stopping…' : 'Finalizing changes…'}
-                                />
+                              {active && !pending.length && !pendingQuestions.length ? (
+                                row.status === 'stopping' || progress?.phase === 'finalizing' ? (
+                                  <TurnActivityLine
+                                    label={row.status === 'stopping' ? 'Stopping…' : 'Finalizing changes…'}
+                                  />
+                                ) : row.status === 'working' ? (
+                                  <TurnWorkingLine />
+                                ) : null
                               ) : null}
                             </>
                           }
