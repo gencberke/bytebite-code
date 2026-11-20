@@ -13,3 +13,10 @@ pub fn measure_take() -> Aggregates {
 pub fn host_started() {
     measurement::record_event("startup.hostStarted", None, None, None, None);
 }
+
+/// `connect` is returning the engine snapshot to the renderer: at startup and
+/// after every resync reconnect. The first one bounds when the window can show
+/// engine state.
+pub fn renderer_connected() {
+    measurement::record_event("renderer.connected", None, None, None, None);
+}

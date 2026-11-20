@@ -26,7 +26,7 @@ export const WORKLOADS = {
       'Launch to a usable window (engine ready, Sessions listed) on the base, 10x-history and 10x-Session stores, and apart a start that migrates the v6 fixture store',
     stores: ['base', 'history10x', 'sessions10x'],
     parts: [
-      /^startup\.\w+\.(launchToHostStartedMs|hostStartedToStoreOpenStartMs|storeOpenMs|storeOpenedToEngineReadyMs|engineReadyToUsableMs)$/
+      /^startup\.\w+\.(launchToHostStartedMs|hostStartedToStoreOpenStartMs|storeOpenMs|storeOpenedToEngineReadyMs|engineReadyToConnectedMs|connectedToUsableMs)$/
     ]
   },
   send: {

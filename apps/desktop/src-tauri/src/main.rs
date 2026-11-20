@@ -361,6 +361,8 @@ async fn connect(
     if let Some(previous) = forwarding.replace(task) {
         previous.abort();
     }
+    #[cfg(feature = "measure")]
+    measurement::renderer_connected();
     Ok(subscription.snapshot)
 }
 

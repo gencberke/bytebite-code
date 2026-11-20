@@ -65,36 +65,40 @@ export async function startup({ service, binary, root, fixtures, index }) {
       if (Number.isFinite(value)) metrics[key(name)] = value
     }
     // The embedded WebDriver attaches about 1.5 s after launch, usually after the
-    // window is already usable, so its first look is only an upper bound. The
-    // estimate is the first paint once the renderer has its snapshot (its first
-    // command, the startup Session selection, follows the snapshot).
+    // window is already usable, so its first look is only an upper bound. Usable
+    // is the later of the first contentful paint and the host returning the
+    // engine snapshot to the renderer (renderer.connected, measure builds only).
+    // When the paint came first, the paint of engine state follows by an
+    // unmeasured frame.
+    const connected = events.first('renderer.connected', {}, host?.at ?? 0)
     const firstCommand = events.first('command.received', {}, host?.at ?? 0)
     const paint = look?.paint?.find((entry) => entry.name === 'first-contentful-paint') ?? look?.paint?.[0]
-    const estimate =
-      look?.alreadyUsable && paint && firstCommand ? Math.max(paint.at, firstCommand.at) : (usableAt ?? NaN)
-    set('launchToUsableMs', estimate - app.launchAt)
+    const exact = look?.alreadyUsable && paint && connected
+    const usable = exact ? Math.max(paint.at, connected.at) : (usableAt ?? NaN)
+    set('launchToUsableMs', usable - app.launchAt)
     set('launchToUsableUpperBoundMs', usableAt - app.launchAt)
+    set('launchToConnectedMs', connected?.at - app.launchAt)
     set('launchToRendererFirstCommandMs', firstCommand?.at - app.launchAt)
+    set('launchToFirstPaintMs', paint?.at - app.launchAt)
     set('launchToHostStartedMs', host?.at - app.launchAt)
     set('hostStartedToStoreOpenStartMs', store?.at - store?.detail?.ms - host?.at)
     set('storeOpenMs', store?.detail?.ms)
     set('storeOpenedToEngineReadyMs', ready?.at - store?.at)
-    set('engineReadyToUsableMs', estimate - ready?.at)
-    set('launchToFirstPaintMs', paint?.at - app.launchAt)
+    set('engineReadyToConnectedMs', connected?.at - ready?.at)
+    set('connectedToUsableMs', usable - connected?.at)
     raw[variant] = {
       launchAt: app.launchAt,
       sessionAt: app.sessionAt,
       page: look,
-      // True when the window was already usable at the first WebDriver look; the
-      // usable time is then the first-paint estimate, the look its upper bound.
       usableAtFirstLook: look?.alreadyUsable ?? null,
-      usableBasis:
-        look?.alreadyUsable && paint && firstCommand
-          ? 'first paint after the renderer first command'
-          : 'first WebDriver observation',
+      usableBasis: !exact
+        ? 'first WebDriver observation (upper bound)'
+        : paint.at >= connected.at
+          ? 'first contentful paint after renderer.connected'
+          : 'renderer.connected (first paint came earlier)',
       storeOpened: store?.detail,
       engineReady: ready?.detail,
-      events: app.events.filter((event) => event.event.startsWith('startup.')),
+      events: app.events.filter((event) => event.event.startsWith('startup.') || event.event === 'renderer.connected'),
       slowestLockSites: slowestLockSites(app.aggregates)
     }
   }
