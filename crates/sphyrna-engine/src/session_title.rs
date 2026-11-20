@@ -130,7 +130,10 @@ impl Engine {
                 let Ok(mut state) = engine.0.lock_state() else {
                     return;
                 };
-                let Some(job) = state.title_jobs.remove(&target) else {
+                let Some(job) = state
+                    .update_live(&target, |live| live.title_job.take())
+                    .flatten()
+                else {
                     return;
                 };
                 state.retain_finished_title_job(job);
@@ -164,26 +167,21 @@ impl Engine {
                 }
             }
         });
-        state.title_jobs.insert(session_id, job);
+        state.live_mut(&session_id).title_job.replace(job);
     }
 }
 
 impl State {
-    fn retain_finished_title_job(&mut self, job: JoinHandle<()>) {
+    pub(super) fn retain_finished_title_job(&mut self, job: JoinHandle<()>) {
         self.finishing_title_jobs.retain(|job| !job.is_finished());
         self.finishing_title_jobs.push(job);
     }
 
     pub(super) fn cancel_title(&mut self, session_id: &str) {
-        if let Some(job) = self.title_jobs.remove(session_id) {
-            job.abort();
-            self.retain_finished_title_job(job);
-        }
-    }
-
-    pub(super) fn cancel_titles(&mut self) {
-        let jobs = std::mem::take(&mut self.title_jobs);
-        for job in jobs.into_values() {
+        if let Some(job) = self
+            .update_live(session_id, |live| live.title_job.take())
+            .flatten()
+        {
             job.abort();
             self.retain_finished_title_job(job);
         }

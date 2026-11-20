@@ -188,7 +188,7 @@ impl Engine {
                     .turns
                     .last()
                     .is_some_and(|turn| turn.status.is_active())
-                || state.runtimes.contains_key(&session_id)
+                || state.has_runtime(&session_id)
                 || state.finishing_sessions.contains(&session_id)
             {
                 return;
@@ -326,7 +326,7 @@ impl Engine {
             || state.provider_is_updating(&provider_instance)
             || fences.update_changed(&state, &provider_instance)
             || session.summary.queue.paused
-            || state.runtimes.contains_key(&session_id)
+            || state.has_runtime(&session_id)
             || state.finishing_sessions.contains(&session_id)
             || session.detail.provider_instance != provider_instance
             || session

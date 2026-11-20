@@ -86,8 +86,7 @@ impl Engine {
             return None;
         }
         if state
-            .runtimes
-            .get(&session_id)
+            .runtime(&session_id)
             .is_none_or(|runtime| runtime.turn_id != turn.id)
         {
             receipt.error = Some("Provider response path is gone".into());
@@ -161,7 +160,7 @@ impl Engine {
             receipt.error = Some("Invalid approval choice".into());
             return None;
         }
-        if !state.runtimes.contains_key(&session_id) {
+        if !state.has_runtime(&session_id) {
             receipt.error = Some("Provider response path is gone".into());
             return None;
         }

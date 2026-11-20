@@ -28,7 +28,7 @@ impl Engine {
             return;
         }
         if !matches!(event, ProviderEvent::VersionDetected { .. })
-            && let Some(runtime) = state.runtimes.get_mut(session_id)
+            && let Some(runtime) = state.runtime_mut(session_id)
             && runtime.turn_id == turn_id
         {
             runtime.started = true;
@@ -38,8 +38,7 @@ impl Engine {
                 if let Some(session) = state.sessions.get(session_id)
                     && session.summary.latest_turn_status == TurnStatus::Working
                     && state
-                        .runtimes
-                        .get(session_id)
+                        .runtime(session_id)
                         .is_some_and(|runtime| runtime.turn_id == turn_id)
                     && session.summary.steerable_turn_id.is_none()
                 {
@@ -79,7 +78,7 @@ impl Engine {
         }
         if let ProviderEvent::UsageFinalized { usage } = &event {
             if usage.is_valid()
-                && let Some(runtime) = state.runtimes.get_mut(session_id)
+                && let Some(runtime) = state.runtime_mut(session_id)
                 && runtime.turn_id == turn_id
             {
                 runtime.final_usage = Some(*usage);
@@ -90,8 +89,7 @@ impl Engine {
             // A Turn's provider was bound at acceptance. A later draft inspection
             // belongs to a newer generation and must not be overwritten by it.
             let observed = state
-                .runtimes
-                .get(session_id)
+                .runtime(session_id)
                 .filter(|runtime| runtime.turn_id == turn_id)
                 .map(|runtime| (runtime.provider_instance.clone(), runtime.check_generation));
             if let Some((instance, generation)) = observed {
@@ -234,7 +232,7 @@ impl Engine {
                 if let Some(existing) = &session.detail.provider_conversation_reference {
                     if existing != &reference {
                         // Never replace a conversation with another provider handle.
-                        if let Some(runtime) = state.runtimes.get(session_id) {
+                        if let Some(runtime) = state.runtime(session_id) {
                             let _ = runtime.controls.send(ProviderControl::Shutdown);
                         }
                         drop(state);
@@ -443,7 +441,7 @@ impl Engine {
                     return;
                 }
                 if reference.is_empty() || !question::valid_questions(&questions) {
-                    if let Some(runtime) = state.runtimes.get(session_id) {
+                    if let Some(runtime) = state.runtime(session_id) {
                         let _ = runtime.controls.send(ProviderControl::Shutdown);
                     }
                     drop(state);
@@ -553,8 +551,7 @@ impl Engine {
                     }
                 };
                 if let Some(mut usage) = state
-                    .runtimes
-                    .get(session_id)
+                    .runtime(session_id)
                     .filter(|runtime| runtime.turn_id == turn_id)
                     .and_then(|runtime| runtime.final_usage)
                 {
@@ -613,9 +610,8 @@ impl Engine {
             }
             if let Some(request_id) = revoke_request.take()
                 && let Some(permit) = state
-                    .response_permits
-                    .get_mut(session_id)
-                    .and_then(|p| p.remove(&request_id))
+                    .update_live(session_id, |live| live.response_permits.remove(&request_id))
+                    .flatten()
             {
                 permit.revoke();
             }

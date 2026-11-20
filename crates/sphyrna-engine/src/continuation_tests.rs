@@ -81,7 +81,7 @@ async fn wait_for(mut condition: impl FnMut() -> bool) {
 async fn settled(engine: &Engine, session: &str) {
     wait_for(|| {
         let state = engine.0.state.lock().unwrap();
-        !state.runtimes.contains_key(session)
+        !state.has_runtime(session)
             && !state.sessions[session]
                 .detail
                 .turns

@@ -82,14 +82,12 @@ impl State {
         {
             return None;
         }
-        self.restart_offers
-            .get(session_id)
+        self.restart_offer(session_id)
             .map(|offer| offer.view(session_id))
     }
 
     pub(super) fn preparing_restart(&self, session_id: &str, command_id: &str) -> bool {
-        self.restart_offers
-            .get(session_id)
+        self.restart_offer(session_id)
             .is_some_and(|offer| offer.attempt.as_deref() == Some(command_id))
     }
 
@@ -116,25 +114,28 @@ impl Engine {
             return;
         }
         state.restart_ready = true;
-        state.restart_offers.retain(|id, _| {
-            state
+        for id in state.restart_offer_sessions() {
+            if !state
                 .sessions
-                .get(id)
+                .get(&id)
                 .is_some_and(|session| Self::restart_provider_matches(&state.providers, session))
-        });
-        for session_id in state.restart_offers.keys().cloned().collect::<Vec<_>>() {
+            {
+                state.take_restart_offer(&id);
+            }
+        }
+        for session_id in state.restart_offer_sessions() {
             self.schedule_restart(state, &session_id);
         }
     }
 
     pub(super) fn restart_setting_changed(&self, state: &mut State) {
-        if !state.restart_ready || state.closing || state.restart_offers.is_empty() {
+        if !state.restart_ready || state.closing || state.restart_offer_sessions().is_empty() {
             return;
         }
-        for session_id in state.restart_offers.keys().cloned().collect::<Vec<_>>() {
+        for session_id in state.restart_offer_sessions() {
             if state.auto_continue() {
                 self.schedule_restart(state, &session_id);
-            } else if let Some(offer) = state.restart_offers.get_mut(&session_id)
+            } else if let Some(offer) = state.restart_offer_mut(&session_id)
                 && offer.countdown.take().is_some()
             {
                 offer.attempt = None;
@@ -148,7 +149,7 @@ impl Engine {
             && state.sessions.get(session_id).is_none_or(|session| {
                 !state.provider_is_updating(&session.summary.provider_instance)
             });
-        if let Some(offer) = state.restart_offers.get_mut(session_id)
+        if let Some(offer) = state.restart_offer_mut(session_id)
             && enabled
             && !offer.skip_automatic
             && offer.countdown.is_none()
@@ -202,7 +203,7 @@ impl Engine {
     }
 
     pub(super) fn disarm_restart(&self, state: &mut State, session_id: &str) {
-        if let Some(offer) = state.restart_offers.get_mut(session_id) {
+        if let Some(offer) = state.restart_offer_mut(session_id) {
             offer.skip_automatic = true;
             if offer.countdown.take().is_some() || offer.attempt.is_some() {
                 offer.attempt = None;
@@ -212,7 +213,7 @@ impl Engine {
     }
 
     pub(super) fn remove_restart(&self, state: &mut State, session_id: &str) {
-        if state.restart_offers.remove(session_id).is_some() && state.restart_ready {
+        if state.take_restart_offer(session_id).is_some() && state.restart_ready {
             self.publish_restart(state, session_id);
         }
     }
@@ -224,8 +225,7 @@ impl Engine {
         turn_id: &str,
     ) -> bool {
         state
-            .restart_offers
-            .get(session_id)
+            .restart_offer(session_id)
             .is_some_and(|offer| offer.turn_id == turn_id && offer.countdown.is_some())
     }
 
@@ -242,7 +242,7 @@ impl Engine {
             ticket,
             prepared,
         } = attempt;
-        let candidate = state.restart_offers.get(session_id).filter(|offer| {
+        let candidate = state.restart_offer(session_id).filter(|offer| {
             offer.turn_id == turn_id
                 && if prepared {
                     offer.attempt.as_deref() == Some(receipt.command_id.as_str())
@@ -298,7 +298,7 @@ impl Engine {
                     }
                 }
             } else {
-                if let Some(offer) = state.restart_offers.get_mut(session_id) {
+                if let Some(offer) = state.restart_offer_mut(session_id) {
                     offer.attempt = Some(receipt.command_id.clone());
                     if ticket.is_none() {
                         offer.countdown = None;
@@ -322,7 +322,7 @@ impl Engine {
             .sessions
             .get(session_id)
             .is_some_and(|session| state.provider_is_updating(&session.summary.provider_instance));
-        let Some(offer) = state.restart_offers.get_mut(session_id) else {
+        let Some(offer) = state.restart_offer_mut(session_id) else {
             return;
         };
         let owned = offer.attempt.as_deref() == Some(&receipt.command_id)

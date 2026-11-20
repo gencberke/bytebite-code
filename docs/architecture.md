@@ -334,6 +334,9 @@ and limits.
 
 All engine state is one `State` behind one lock in `lib.rs`. Its fields are
 grouped as store, shared data, per-Session data, live handles and fences.
+A Session's live resources (runtime, steer and answer permits, title job,
+restart offer) have one owner, `SessionLive`; workspace claims, finishing
+Sessions, admissions and engine-wide jobs stay in `State`.
 Every saved or published change goes through `Engine::transition` or
 `Engine::publish` in `lib.rs`; a module proposes changes and never writes
 SQLite rows or the sequence itself, except the store modules named below.
@@ -342,21 +345,22 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 
 | Module | Owns | Reads | Writes directly |
 | --- | --- | --- | --- |
-| `lib.rs` | `State`, the lock, the command function, admission and its fences, `transition`/`publish`, effects, shutdown, stopping all live work | everything | everything |
+| `lib.rs` | `State`, the lock, the command function, admission and its fences, `transition`/`publish`, effects, shutdown and its ordering, stopping all live work | everything | everything |
 | `session_state` | One Session's loaded detail and its Turn/Item/Request indexes | its own Session | its own Session |
+| `session_live` | A Session's live resources and stopping that Session's live work (`SessionLive::stop`), used by stop-all and shutdown | live handles | live handles |
 | `continuation` | Building a follow-up Turn (`SendMessage`, continue) | sessions, runtimes, finishing Sessions, recovery state | nothing; proposes changes |
 | `queue` | Queue commands, the queue kick and queued-head admission | sessions, runtimes, providers, recovery state | queue kicks |
-| `steering` | Steer commands and settling a steer | sessions, runtimes, steer permits | steer permits |
+| `steering` | Steer commands and settling a steer | sessions, Session runtimes and steer permits | Session steer permits |
 | `question` | Answering approval Requests and questions | sessions, runtimes | nothing; proposes changes |
-| `restart_continuation` | Restart offers, their countdown and automatic continuation | sessions, settings, providers, closing | restart offers, restart readiness |
-| `session_title` | Generated Session titles and their jobs | sessions, settings, providers | title jobs |
+| `restart_continuation` | Restart offers, their countdown and automatic continuation | sessions, settings, providers, closing | Session restart offers, restart readiness |
+| `session_title` | Generated Session titles and their jobs | sessions, settings, providers | Session title jobs, finishing title jobs |
 | `organization` | Projects, Session order, pin and delete | sessions, projects, runtimes, recovery state | nothing; proposes changes |
 | `setup` | The draft target, model choice and draft inspection | setup, projects, providers, provider checks | setup generation, draft model/effort |
 | `provider_checks` | Provider checks, startup checks, version observation | providers, checks, setup, fences, recovery state | check jobs, check fences, startup waiter |
 | `provider_maintenance` | Provider update notices, probes, installs and the updating gate | providers, checks, maintenance, settings | maintenance, check jobs and fences |
 | `provider_profiles` | Named provider profiles and their binding revisions | providers, fences | check fences, setup generation |
 | `provider_registry` | Provider instances, adapters and profile bindings | its own registry | its own registry |
-| `provider_ingest` | Turning provider events into entity changes | sessions, runtimes, providers | runtimes (usage, start), via `transition` otherwise |
+| `provider_ingest` | Turning provider events into entity changes | sessions, Session runtimes, providers | Session runtimes (usage, start) and answer permits, via `transition` otherwise |
 | `attachments`, `attachment_content` | Attachment intake, storage rows and prepared content | sessions, providers, closing | its own rows inside the commit |
 | `managed_workspace` | Engine-created workspace folders for first messages | setup, providers | nothing |
 | `directory_identity` | Whether a saved directory is unchanged | nothing | nothing |

@@ -3067,7 +3067,7 @@ fn b2_corrupt_turn_projection_rolls_back_stop_receipt_and_effect() {
         let (controls, mut received) = mpsc::unbounded_channel();
         {
             let mut state = engine.0.state.lock().unwrap();
-            state.runtimes.insert(
+            state.insert_runtime(
                 session.clone(),
                 Runtime {
                     controls,
@@ -3173,7 +3173,7 @@ fn b2_corrupt_later_request_projection_publishes_no_partial_stop() {
     {
         let mut state = engine.0.state.lock().unwrap();
         assert_eq!(state.sessions[&session].detail.requests.len(), 1);
-        state.runtimes.insert(
+        state.insert_runtime(
             session.clone(),
             Runtime {
                 controls,
@@ -5399,7 +5399,7 @@ fn steering_stop_before_write_and_crash_after_write_preserve_delivery_truth() {
                 None,
                 true,
             ));
-            state.runtimes.insert(
+            state.insert_runtime(
                 session.clone(),
                 Runtime {
                     controls,
@@ -5498,7 +5498,7 @@ fn turn_usage_stays_partial_after_recovery_without_terminal_settlement() {
         },
     );
     let (controls, _receiver) = mpsc::unbounded_channel();
-    engine.0.state.lock().unwrap().runtimes.insert(
+    engine.0.state.lock().unwrap().insert_runtime(
         session.clone(),
         Runtime {
             controls,
@@ -5515,7 +5515,14 @@ fn turn_usage_stays_partial_after_recovery_without_terminal_settlement() {
     usage.counts.output_tokens = Some(7);
     engine.ingest(&session, &turn_id, ProviderEvent::UsageFinalized { usage });
     assert_eq!(
-        engine.0.state.lock().unwrap().runtimes[&session].final_usage,
+        engine
+            .0
+            .state
+            .lock()
+            .unwrap()
+            .runtime(&session)
+            .unwrap()
+            .final_usage,
         Some(usage),
     );
     drop(engine);

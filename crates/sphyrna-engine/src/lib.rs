@@ -25,6 +25,7 @@ mod provider_registry;
 mod question;
 mod queue;
 mod restart_continuation;
+mod session_live;
 mod session_preview;
 mod session_state;
 mod session_title;
@@ -40,7 +41,6 @@ use session_state::SessionState;
 use sphyrna_contracts::*;
 use sphyrna_provider::{
     Provider, ProviderControl, ProviderVersion, ResponsePermit, RuntimeRegistry, StartRequest,
-    SteerPermit,
     protocol::{Outcome, ProviderEvent},
 };
 use std::{
@@ -140,16 +140,14 @@ struct State {
     sessions: HashMap<String, SessionState>,
     order: Vec<String>,
 
-    // Live handles: running work, keyed by Session where it belongs to one.
-    runtimes: HashMap<String, Runtime>,
+    // Live handles. Each Session's runtime, permits, title job and restart
+    // offer have one owner here; the rest is engine-wide. Admissions are keyed
+    // by admission, not Session: a direct first message has no Session yet.
+    live: HashMap<String, session_live::SessionLive>,
     finishing_runtimes: Vec<JoinHandle<()>>,
     finishing_sessions: HashSet<String>,
     active_workspaces: HashMap<String, String>,
-    response_permits: HashMap<String, HashMap<String, ResponsePermit>>,
-    steer_permits: HashMap<String, SteerPermit>,
-    title_jobs: HashMap<String, JoinHandle<()>>,
     finishing_title_jobs: Vec<JoinHandle<()>>,
-    restart_offers: HashMap<String, restart_continuation::Offer>,
     admissions: HashMap<String, Admission>,
     queue_kicks: Vec<watch::Receiver<bool>>,
     provider_check_jobs: HashMap<String, JoinHandle<()>>,
@@ -163,21 +161,10 @@ struct State {
     provider_check_attempted: HashSet<String>,
 }
 impl State {
-    /// Stop all live work after history can no longer be written: titles,
-    /// answers, steering, provider runtimes, admissions, checks and restart offers.
+    /// Stop all live work after history can no longer be written: each
+    /// Session's live work, then admissions, provider checks and the startup waiter.
     fn stop_live_work(&mut self) {
-        self.cancel_titles();
-        for permits in self.response_permits.values() {
-            for permit in permits.values() {
-                permit.revoke();
-            }
-        }
-        for permit in self.steer_permits.values() {
-            permit.revoke_before_submit();
-        }
-        for runtime in self.runtimes.values() {
-            let _ = runtime.controls.send(ProviderControl::Shutdown);
-        }
+        self.stop_sessions_live_work();
         for admission in self.admissions.values() {
             admission.cancel.send_replace(true);
         }
@@ -187,7 +174,6 @@ impl State {
         if let Some(job) = self.startup_check_waiter.take() {
             job.abort();
         }
-        self.restart_offers.clear();
     }
     fn cancel_provider_check(&mut self, instance: &str) {
         if let Some(job) = self.provider_check_jobs.remove(instance) {
@@ -199,8 +185,8 @@ impl State {
     fn workspace_busy(&self, workspace: &str) -> bool {
         self.active_workspaces.contains_key(workspace)
             || self
-                .runtimes
-                .keys()
+                .runtimes()
+                .map(|(id, _)| id)
                 .chain(self.finishing_sessions.iter())
                 .any(|id| {
                     self.sessions
@@ -731,7 +717,6 @@ impl Engine {
             provider_check_attempted: HashSet::new(),
             provider_check_jobs: HashMap::new(),
             finishing_check_jobs: vec![],
-            title_jobs: HashMap::new(),
             finishing_title_jobs: vec![],
             admissions: HashMap::new(),
             queue_kicks: vec![],
@@ -748,15 +733,12 @@ impl Engine {
                 error: None,
             }),
             storage_write_fault_only: false,
-            runtimes: HashMap::new(),
+            live: HashMap::new(),
             finishing_runtimes: vec![],
             finishing_sessions: HashSet::new(),
             closing: false,
             setup_generation: 0,
-            response_permits: HashMap::new(),
-            steer_permits: HashMap::new(),
             runtime_recovery_error: None,
-            restart_offers: HashMap::new(),
             restart_ready: false,
         };
         let mut owned = vec![];
@@ -775,7 +757,7 @@ impl Engine {
             state.projects=projects;
             state.settings=settings;
             state.sequence=sequence;
-            state.restart_offers=restart_offers;
+            for (session_id, offer) in restart_offers { state.live_mut(&session_id).restart_offer = Some(offer); }
             owned=runtimes;
             for (summary,(next_turn,next_item)) in summaries.into_iter().zip(positions) {
                 state.order.push(summary.id.clone());
@@ -2361,7 +2343,10 @@ impl Engine {
                             receipt.session_id = Some(session_id.clone());
                             receipt.turn_id = Some(turn_id.clone());
                             if turn.status == TurnStatus::Working {
-                                if let Some(permit) = state.steer_permits.get(&session_id) {
+                                if let Some(permit) = state
+                                    .live(&session_id)
+                                    .and_then(|live| live.steer_permit.as_ref())
+                                {
                                     permit.revoke_before_submit();
                                 }
                                 turn.status = TurnStatus::Stopping;
@@ -2776,7 +2761,7 @@ impl Engine {
                     Self::run_provider(engine, provider, target, turn_id, request, control_rx)
                         .await;
                 });
-                state.runtimes.insert(
+                state.insert_runtime(
                     session_id.clone(),
                     Runtime {
                         controls,
@@ -2801,7 +2786,7 @@ impl Engine {
             Effect::Interrupt { session_id } => {
                 revoke(state, &session_id);
                 self.stop_steer(state, &session_id);
-                if let Some(runtime) = state.runtimes.get(&session_id) {
+                if let Some(runtime) = state.runtime(&session_id) {
                     let _ = runtime.controls.send(ProviderControl::Interrupt);
                 }
             }
@@ -2812,11 +2797,10 @@ impl Engine {
                 permit,
             } => {
                 state
+                    .live_mut(&session_id)
                     .response_permits
-                    .entry(session_id.clone())
-                    .or_default()
                     .insert(request_id, permit);
-                if let Some(runtime) = state.runtimes.get(&session_id) {
+                if let Some(runtime) = state.runtime(&session_id) {
                     let _ = runtime.controls.send(control);
                 }
             }
@@ -2887,7 +2871,7 @@ impl Engine {
             // Removing a runtime inside its own task must not detach the
             // remaining task tail from shutdown's cleanup boundary.
             state.finishing_runtimes.retain(|task| !task.is_finished());
-            if let Some(mut runtime) = state.runtimes.remove(&session_id)
+            if let Some(mut runtime) = state.take_runtime(&session_id)
                 && let Some(task) = runtime.task.take()
             {
                 state.finishing_sessions.insert(session_id.clone());
@@ -2948,10 +2932,14 @@ impl Engine {
                 Err(poisoned) => (poisoned.into_inner(), true),
             };
             state.closing = true;
-            for permit in state.steer_permits.values() {
-                permit.revoke_before_submit();
+            // Steer permits are revoked before the recovery transition; the
+            // rest of each Session's live work stops after it.
+            for live in state.live.values() {
+                if let Some(permit) = &live.steer_permit {
+                    permit.revoke_before_submit();
+                }
             }
-            state.restart_offers.clear();
+            state.clear_restart_offers();
             if !failed && !Self::storage_failed(&state) {
                 let changes = recovery(
                     &state,
@@ -2961,12 +2949,10 @@ impl Engine {
                     self.transition(&mut state, changes, None, true);
                 }
             }
-            state.cancel_titles();
-            for permits in state.response_permits.values() {
-                for permit in permits.values() {
-                    permit.revoke();
-                }
-            }
+            // Runtimes move out first, so stopping each Session sends them
+            // nothing here; they are shut down and awaited below, in order.
+            let runtimes = state.take_runtimes();
+            state.stop_sessions_live_work();
             let check_jobs = std::mem::take(&mut state.provider_check_jobs);
             for job in check_jobs.values() {
                 job.abort();
@@ -2980,7 +2966,7 @@ impl Engine {
                 admission.cancel.send_replace(true);
             }
             (
-                std::mem::take(&mut state.runtimes),
+                runtimes,
                 std::mem::take(&mut state.finishing_runtimes),
                 check_jobs,
                 std::mem::take(&mut state.finishing_check_jobs),
@@ -3112,7 +3098,9 @@ enum Effect {
     },
 }
 fn revoke(state: &mut State, session_id: &str) {
-    if let Some(permits) = state.response_permits.remove(session_id) {
+    if let Some(permits) = state.update_live(session_id, |live| {
+        std::mem::take(&mut live.response_permits)
+    }) {
         for permit in permits.values() {
             permit.revoke();
         }

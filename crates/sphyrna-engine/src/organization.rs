@@ -207,7 +207,7 @@ impl Engine {
             return;
         }
         if session.summary.latest_turn_status.is_active()
-            || state.runtimes.contains_key(&session_id)
+            || state.has_runtime(&session_id)
             || state.finishing_sessions.contains(&session_id)
         {
             receipt.error = Some(

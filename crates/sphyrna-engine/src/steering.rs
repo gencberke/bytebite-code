@@ -50,7 +50,7 @@ impl Engine {
             return None;
         };
         if session.summary.provider_instance != provider_instance
-            || state.runtimes.get(&session_id).is_none_or(|runtime| {
+            || state.runtime(&session_id).is_none_or(|runtime| {
                 runtime.turn_id != turn_id || runtime.provider_instance != provider_instance
             })
             || session.summary.latest_turn_status != TurnStatus::Working
@@ -163,10 +163,8 @@ impl Engine {
             return;
         };
         let command_id = command_id.clone();
-        state
-            .steer_permits
-            .insert(session_id.clone(), permit.clone());
-        let sent = match state.runtimes.get(&session_id) {
+        state.live_mut(&session_id).steer_permit = Some(permit.clone());
+        let sent = match state.runtime(&session_id) {
             Some(runtime) => Some((
                 runtime.turn_id.clone(),
                 runtime.controls.send(control).is_ok(),
@@ -195,8 +193,8 @@ impl Engine {
 
     pub(super) fn stop_steer(&self, state: &mut State, session_id: &str) {
         if state
-            .steer_permits
-            .get(session_id)
+            .live(session_id)
+            .and_then(|live| live.steer_permit.as_ref())
             .is_some_and(SteerPermit::revoke_before_submit)
             && let Some(steer) = state
                 .sessions
@@ -230,8 +228,8 @@ impl Engine {
             return;
         };
         let result = if state
-            .steer_permits
-            .get(session_id)
+            .live(session_id)
+            .and_then(|live| live.steer_permit.as_ref())
             .is_some_and(SteerPermit::revoke_before_submit)
         {
             SteerResult::Rejected {
@@ -284,7 +282,7 @@ impl Engine {
             None,
             true,
         ) {
-            state.steer_permits.remove(session_id);
+            state.update_live(session_id, |live| live.steer_permit = None);
         }
     }
 }

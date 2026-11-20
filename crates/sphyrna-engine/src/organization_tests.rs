@@ -42,7 +42,7 @@ async fn wait_settled(engine: &Engine, id: &str) {
         loop {
             let settled = {
                 let state = engine.0.state.lock().unwrap();
-                !state.runtimes.contains_key(id)
+                !state.has_runtime(id)
             };
             if settled {
                 break;
