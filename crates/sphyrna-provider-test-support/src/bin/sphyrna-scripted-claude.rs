@@ -548,6 +548,13 @@ impl Peer {
         .map_err(|e| e.to_string())?;
         fs::write(self.directory.join("user-received"), "received")
             .map_err(|error| format!("record user message: {error}"))?;
+        if frame["message"]["content"].is_array() {
+            fs::write(
+                self.directory.join("attached-user-content"),
+                frame["message"]["content"].to_string(),
+            )
+            .map_err(|error| format!("record attachment blocks: {error}"))?;
+        }
         self.init()?;
         match self.scenario {
             Scenario::Text | Scenario::Resume | Scenario::BadAuth | Scenario::CatalogFailure => {

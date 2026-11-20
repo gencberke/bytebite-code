@@ -84,6 +84,7 @@ async fn detached_work_is_owned_across_reparenting_for_terminal_stop_and_quit() 
         let (controls, rx) = mpsc::unbounded_channel();
         let (events, mut received) = mpsc::unbounded_channel();
         let request = StartRequest {
+            attachments: vec![],
             work_modes: None,
             workspace: dir.path().into(),
             text: "ownership fixture".into(),
@@ -209,6 +210,7 @@ async fn failed_runtime_identity_commit_blocks_provider_execution() {
     let result = provider
         .run(
             StartRequest {
+                attachments: vec![],
                 work_modes: None,
                 workspace: dir.path().into(),
                 text: "must not run".into(),

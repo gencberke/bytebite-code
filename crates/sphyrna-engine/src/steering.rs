@@ -70,6 +70,17 @@ impl Engine {
                     receipt.error = Some("Queued message not found or already dispatched".into());
                     return None;
                 };
+                if entry
+                    .attachments
+                    .as_ref()
+                    .is_some_and(|inputs| !inputs.is_empty())
+                {
+                    receipt.error = Some(
+                        "This Turn accepts text steering only. The message and attachments remain queued."
+                            .into(),
+                    );
+                    return None;
+                }
                 (entry.text.clone(), Some(message_id))
             }
         };
@@ -102,6 +113,7 @@ impl Engine {
             kind: ItemKind::Notice,
             text: notice_text(&steer),
             created_at_ms: timestamp,
+            attachments: None,
             provider_reference: None,
             work: None,
         };

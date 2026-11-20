@@ -1,3 +1,5 @@
+mod attachment_content;
+mod attachments;
 mod continuation;
 mod editor;
 mod history_canonical;
@@ -1347,6 +1349,7 @@ impl Engine {
             }
             _ => {}
         }
+        let (operation, attached) = attachments::message_operation(&command);
         let mut receipt = CommandReceipt {
             provider_profile_id: None,
             project_id: None,
@@ -1356,7 +1359,7 @@ impl Engine {
             turn_id: None,
             error: None,
         };
-        receipt.session_id = match &command {
+        receipt.session_id = match operation.as_ref() {
             Command::ConfigureSessionModel { session_id, .. }
             | Command::SteerTurn { session_id, .. }
             | Command::SteerQueuedMessage { session_id, .. }
@@ -1389,7 +1392,7 @@ impl Engine {
             receipt.error = Some("Continuation is already being prepared.".into());
             return receipt;
         }
-        let needs_latest = match &command {
+        let needs_latest = match operation.as_ref() {
             Command::SendMessage { session_id, .. }
             | Command::ContinueInterruptedTurn { session_id, .. }
             | Command::QueueMessage { session_id, .. }
@@ -1428,10 +1431,22 @@ impl Engine {
         let mut effect = None;
         let mut next_selection = None;
         let was_auto_continue = state.auto_continue();
-        if state.closing {
-            receipt.error = Some("Application is shutting down".into());
+        let prepared_attachments = if state.closing {
+            Err("Application is shutting down".into())
+        } else if let Some((target, ids, text)) = attached {
+            self.load_message_attachments(&state, target, ids, text)
+                .map(Some)
         } else {
-            match command.clone() {
+            Ok(None)
+        };
+        if let Err(error) = prepared_attachments {
+            receipt.error = Some(error);
+        } else {
+            let prepared_attachments = prepared_attachments.unwrap();
+            match operation.as_ref().clone() {
+                Command::SubmitAttachedMessage { .. } => {
+                    unreachable!("normalized attached operation")
+                }
                 Command::RecheckProvider {
                     provider_instance, ..
                 } => {
@@ -1833,6 +1848,7 @@ impl Engine {
                         &mut changes,
                         session_id.clone(),
                         text,
+                        prepared_attachments.as_ref(),
                     );
                     if effect.is_some() && prepared.is_none() {
                         self.disarm_restart(&mut state, &session_id);
@@ -1880,6 +1896,9 @@ impl Engine {
                         &mut changes,
                         session_id,
                         sphyrna_queue::Command::Enqueue {
+                            attachments: prepared_attachments
+                                .as_ref()
+                                .and_then(attachments::LoadAttachments::summaries),
                             entry_id: id(),
                             text,
                             selection: model_selection,
@@ -1924,7 +1943,7 @@ impl Engine {
                 Command::StartSession { text, .. } => {
                     if let Some(error) = &state.runtime_recovery_error {
                         receipt.error = Some(error.clone());
-                    } else if text.trim().is_empty() {
+                    } else if text.trim().is_empty() && prepared_attachments.is_none() {
                         receipt.error = Some("Enter a message".into());
                     } else {
                         let workspace = match self.first_session_workspace(
@@ -1995,7 +2014,15 @@ impl Engine {
                                 pinned: false,
                                 unread: false,
                                 id: session_id.clone(),
-                                title: session_title::fallback(&text),
+                                title: if text.trim().is_empty() {
+                                    prepared_attachments
+                                        .as_ref()
+                                        .and_then(|attachments| attachments.metadata.first())
+                                        .map(|attachment| session_title::fallback(&attachment.name))
+                                        .unwrap_or_else(|| "Attachments".into())
+                                } else {
+                                    session_title::fallback(&text)
+                                },
                                 workspace: workspace.clone(),
                                 provider: descriptor.name,
                                 provider_instance: provider_instance.clone(),
@@ -2037,6 +2064,9 @@ impl Engine {
                                 settled_at_ms: None,
                             };
                             let item = Item {
+                                attachments: prepared_attachments
+                                    .as_ref()
+                                    .and_then(attachments::LoadAttachments::summaries),
                                 id: id(),
                                 session_id: session_id.clone(),
                                 turn_id: turn_id.clone(),
@@ -2068,6 +2098,9 @@ impl Engine {
                                 turn_id,
                                 provider_instance: provider_instance.clone(),
                                 request: StartRequest {
+                                    attachments: prepared_attachments
+                                        .map(|attachments| attachments.input)
+                                        .unwrap_or_default(),
                                     work_modes: modes,
                                     workspace: PathBuf::from(workspace),
                                     text,
@@ -2171,10 +2204,19 @@ impl Engine {
                 request.runtime_registry.clone(),
                 request.work_modes.clone(),
                 request.model_selection.clone(),
+                !request.attachments.is_empty(),
             )),
             _ => None,
         };
-        if let Some((provider_instance, workspace, registry, work_modes, model_selection)) = start {
+        if let Some((
+            provider_instance,
+            workspace,
+            registry,
+            work_modes,
+            model_selection,
+            has_attachments,
+        )) = start
+        {
             let Some(preflight) = prepared.as_ref() else {
                 let provider = state
                     .providers
@@ -2245,7 +2287,7 @@ impl Engine {
                         .into(),
                 );
             } else if preflight.provider_instance != provider_instance
-                || ((matches!(command, Command::StartSession { .. })
+                || ((matches!(operation.as_ref(), Command::StartSession { .. })
                     || state
                         .setup
                         .as_ref()
@@ -2256,6 +2298,8 @@ impl Engine {
                     "Provider setup changed while checking its version. Send the message again."
                         .to_string(),
                 );
+            } else if has_attachments && !preflight.provider.descriptor().capabilities.attachments {
+                refusal = Some("This provider cannot send attachments.".into());
             } else if let AdmissionResult::Cancelled = &preflight.result {
                 refusal = Some("Provider version check cancelled".to_string());
             } else if let AdmissionResult::Unavailable(error) = &preflight.result {
@@ -2274,7 +2318,7 @@ impl Engine {
                         turn_id,
                         ..
                     }),
-                ) = (&command, &effect)
+                ) = (operation.as_ref(), &effect)
                 {
                     let timestamp = now();
                     let turn = changes
@@ -2328,7 +2372,7 @@ impl Engine {
                 next_selection = None;
                 receipt.accepted = false;
                 receipt.turn_id = None;
-                receipt.session_id = match &command {
+                receipt.session_id = match operation.as_ref() {
                     Command::SendMessage { session_id, .. }
                     | Command::ContinueInterruptedTurn { session_id, .. } => {
                         Some(session_id.clone())
@@ -2396,7 +2440,7 @@ impl Engine {
             self.finish_restart(&mut state, session_id, &receipt, restart_ticket.as_deref());
         }
         if receipt.accepted {
-            match &command {
+            match operation.as_ref() {
                 Command::SendMessage { session_id, .. }
                 | Command::DeleteSession { session_id, .. }
                 | Command::QueueMessage { session_id, .. } => {
@@ -2408,7 +2452,7 @@ impl Engine {
                 }
                 _ => {}
             }
-            match &command {
+            match operation.as_ref() {
                 Command::RenameSession { session_id, .. }
                 | Command::DeleteSession { session_id, .. } => {
                     state.cancel_title(session_id);
@@ -2477,10 +2521,9 @@ impl Engine {
                 provider_instance,
                 request,
             } => {
-                let title_seed = request
-                    .conversation_reference
-                    .is_none()
-                    .then(|| request.text.clone());
+                let title_seed = (request.conversation_reference.is_none()
+                    && !request.text.trim().is_empty())
+                .then(|| request.text.clone());
                 let (controls, control_rx) = mpsc::unbounded_channel();
                 let engine = Arc::downgrade(&self.0);
                 let prepared = prepared.expect("Start was prepared before commit");

@@ -17,6 +17,11 @@ libc = "0.2"
 chrono = { version = "0.4", default-features = false, features = ["now"] }
 serde.workspace = true
 serde_json.workspace = true
+base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+lopdf = { version = "0.47", default-features = false }
+quick-xml = "0.42"
+zip = { version = "2.4.2", default-features = false, features = ["deflate"] }
 rusqlite = { version = "=0.41.1", features = ["bundled"] }
 
 [dev-dependencies]

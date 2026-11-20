@@ -50,12 +50,13 @@ impl Engine {
         changes: &mut Vec<EntityUpdate>,
         session_id: String,
         text: String,
+        attachments: Option<&attachments::LoadAttachments>,
     ) -> Option<Effect> {
         if let Some(error) = &state.runtime_recovery_error {
             receipt.error = Some(error.clone());
             return None;
         }
-        if text.trim().is_empty() {
+        if text.trim().is_empty() && attachments.is_none() {
             receipt.error = Some("Enter a message".into());
             return None;
         }
@@ -171,6 +172,7 @@ impl Engine {
             settled_at_ms: None,
         };
         let item = Item {
+            attachments: attachments.and_then(attachments::LoadAttachments::summaries),
             position: item_position,
             completed: true,
             id: id(),
@@ -205,6 +207,9 @@ impl Engine {
             turn_id,
             provider_instance: session.detail.provider_instance.clone(),
             request: StartRequest {
+                attachments: attachments
+                    .map(|attachments| attachments.input.clone())
+                    .unwrap_or_default(),
                 work_modes: modes,
                 workspace,
                 text,

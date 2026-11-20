@@ -267,6 +267,7 @@ impl Provider for CodexProvider {
             runtime_mode: "workspace-write · on-request · user approvals".into(),
             capabilities: sphyrna_contracts::ProviderCapabilities {
                 title_generation: Some(true),
+                attachments: true,
                 continuation: true,
                 interrupt: true,
                 approvals: true,
@@ -562,7 +563,7 @@ impl Provider for CodexProvider {
                     && resumed_mode["settings"].get("reasoning_effort") == Some(&json!(request.model_selection.effort))
                     && thread.get("reasoningEffort") == Some(&json!(request.model_selection.effort));
                 runtime.early.retain(|message| message["method"] != "thread/settings/updated");
-                let turn=runtime.rpc("sphyrna:turn","turn/start",json!({"threadId":thread_id,"cwd":request.workspace,"model":request.model_selection.model,"effort":request.model_selection.effort,"approvalPolicy":selected_policy.approval,"approvalsReviewer":"user","sandboxPolicy":thread["sandbox"],"collaborationMode":{"mode":interaction,"settings":{"model":request.model_selection.model,"reasoning_effort":request.model_selection.effort}},"input":[{"type":"text","text":request.text,"text_elements":[]}]})).await?;
+                let turn=runtime.rpc("sphyrna:turn","turn/start",json!({"threadId":thread_id,"cwd":request.workspace,"model":request.model_selection.model,"effort":request.model_selection.effort,"approvalPolicy":selected_policy.approval,"approvalsReviewer":"user","sandboxPolicy":thread["sandbox"],"collaborationMode":{"mode":interaction,"settings":{"model":request.model_selection.model,"reasoning_effort":request.model_selection.effort}},"input":sphyrna_provider::attached_input::codex_content(&request.text, &request.attachments)})).await?;
                 Ok::<_,String>((thread_id,str_field(&turn["turn"],"id")?.to_string(),turn["turn"]["status"] == "inProgress",settings_confirmed,predecessor))
             };
             tokio::pin!(prepare);

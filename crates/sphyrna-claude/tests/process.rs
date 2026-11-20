@@ -3,6 +3,7 @@ use sphyrna_claude::{ClaudeProvider, ExecutableSearch};
 use sphyrna_contracts::{InteractionMode, ModelSelection, WorkModes, WorkStatus};
 use sphyrna_provider::{
     Provider, ProviderControl, ResponsePermit, StartRequest,
+    attached_input::PreparedAttachment,
     protocol::{Outcome, ProviderEvent},
 };
 use std::{os::unix::fs::PermissionsExt, path::PathBuf, sync::Arc, time::Duration};
@@ -73,7 +74,7 @@ exec {} "$@"
         mpsc::UnboundedReceiver<ProviderEvent>,
         tokio::task::JoinHandle<Result<(), String>>,
     ) {
-        self.start_turn(self.provider.clone(), work_modes, None)
+        self.start_turn(self.provider.clone(), work_modes, None, vec![])
     }
 
     fn start_turn(
@@ -81,6 +82,7 @@ exec {} "$@"
         provider: Arc<dyn Provider>,
         work_modes: Option<WorkModes>,
         conversation_reference: Option<String>,
+        attachments: Vec<PreparedAttachment>,
     ) -> (
         mpsc::UnboundedSender<ProviderControl>,
         mpsc::UnboundedReceiver<ProviderEvent>,
@@ -89,6 +91,7 @@ exec {} "$@"
         let (ct, cr) = mpsc::unbounded_channel();
         let (et, er) = mpsc::unbounded_channel();
         let request = StartRequest {
+            attachments,
             work_modes,
             workspace: self.root.join("workspace"),
             text: "Hello".into(),
@@ -459,6 +462,7 @@ async fn unsupported_effort_is_rejected_before_user_message() {
     let (_ct, cr) = mpsc::unbounded_channel();
     let (et, _er) = mpsc::unbounded_channel();
     let request = StartRequest {
+        attachments: vec![],
         work_modes: None,
         workspace: f.root.join("workspace"),
         text: "Hello".into(),
@@ -554,6 +558,7 @@ async fn untested_version_requires_exact_acknowledgement() {
     let script=std::fs::read_to_string(&executable).unwrap().replacen("#!/bin/sh\n", "#!/bin/sh\nif [ \"${1:-}\" = '--version' ]; then echo '2.1.999 (Claude Code)'; exit 0; fi\n",1);
     std::fs::write(&executable, script).unwrap();
     let request = |acknowledged_versions| StartRequest {
+        attachments: vec![],
         work_modes: None,
         workspace: f.root.join("workspace"),
         text: "Hello".into(),
@@ -993,7 +998,7 @@ async fn configured_home_reaches_claude_checks_admission_and_turns() {
             .prepare_version_owned(workspace, None)
             .await
             .unwrap();
-        let (_controls, mut events, task) = f.start_turn(first, None, None);
+        let (_controls, mut events, task) = f.start_turn(first, None, None, vec![]);
         timeout(Duration::from_secs(20), task)
             .await
             .unwrap()
@@ -1005,7 +1010,8 @@ async fn configured_home_reaches_claude_checks_admission_and_turns() {
                 _ => None,
             })
             .unwrap();
-        let (_controls, _events, task) = f.start_turn(provider.for_turn(), None, Some(reference));
+        let (_controls, _events, task) =
+            f.start_turn(provider.for_turn(), None, Some(reference), vec![]);
         timeout(Duration::from_secs(20), task)
             .await
             .unwrap()
@@ -1033,4 +1039,40 @@ async fn configured_home_reaches_claude_checks_admission_and_turns() {
         inherited
     );
     assert_eq!(std::env::var("HOME").unwrap_or_default(), os_home);
+}
+
+#[tokio::test]
+async fn sends_native_image_and_document_text_blocks() {
+    let fixture = Fixture::new("text");
+    let (_controls, _events, task) = fixture.start_turn(
+        fixture.provider.clone(),
+        None,
+        None,
+        vec![
+            PreparedAttachment::Image {
+                mime_type: "image/png".into(),
+                bytes: vec![1, 2, 3],
+            },
+            PreparedAttachment::Text {
+                name: "document.docx".into(),
+                text: "extracted DOCX text".into(),
+            },
+        ],
+    );
+    timeout(Duration::from_secs(10), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let content: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(fixture.root.join("attached-user-content")).unwrap())
+            .unwrap();
+    assert_eq!(
+        content,
+        serde_json::json!([
+            {"type":"text","text":"Hello"},
+            {"type":"image","source":{"type":"base64","media_type":"image/png","data":"AQID"}},
+            {"type":"text","text":"Attached file: document.docx\nextracted DOCX text"},
+        ])
+    );
 }

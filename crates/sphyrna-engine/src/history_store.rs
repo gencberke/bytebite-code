@@ -100,9 +100,9 @@ impl HistoryStore {
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .map_err(|e| e.to_string())?;
-        if version > 8 {
+        if version > 9 {
             return Err(format!(
-                "History schema {version} is newer than supported schema 8"
+                "History schema {version} is newer than supported schema 9"
             ));
         }
         if version == 0 {
@@ -186,6 +186,8 @@ impl HistoryStore {
                 .map_err(|e| e.to_string())?;
             super::history_index::migrate(&tx)?;
             super::history_canonical::migrate(&tx)?;
+            tx.execute_batch(super::attachments::SCHEMA)
+                .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 2 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
@@ -199,6 +201,8 @@ impl HistoryStore {
                 .map_err(|e| e.to_string())?;
             super::history_index::migrate(&tx)?;
             super::history_canonical::migrate(&tx)?;
+            tx.execute_batch(super::attachments::SCHEMA)
+                .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 3 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
@@ -210,6 +214,8 @@ impl HistoryStore {
                 .map_err(|e| e.to_string())?;
             super::history_index::migrate(&tx)?;
             super::history_canonical::migrate(&tx)?;
+            tx.execute_batch(super::attachments::SCHEMA)
+                .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 4 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
@@ -219,6 +225,8 @@ impl HistoryStore {
                 .map_err(|e| e.to_string())?;
             super::history_index::migrate(&tx)?;
             super::history_canonical::migrate(&tx)?;
+            tx.execute_batch(super::attachments::SCHEMA)
+                .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 5 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
@@ -226,17 +234,34 @@ impl HistoryStore {
                 .map_err(|e| e.to_string())?;
             super::history_index::migrate(&tx)?;
             super::history_canonical::migrate(&tx)?;
+            tx.execute_batch(super::attachments::SCHEMA)
+                .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 6 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
             super::history_index::migrate(&tx)?;
             super::history_canonical::migrate(&tx)?;
+            tx.execute_batch(super::attachments::SCHEMA)
+                .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 7 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
             super::history_canonical::migrate(&tx)?;
+            tx.execute_batch(super::attachments::SCHEMA)
+                .map_err(|e| e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())?;
+        } else if version == 8 {
+            let tx = connection.transaction().map_err(|e| e.to_string())?;
+            tx.execute_batch(super::attachments::SCHEMA)
+                .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
         }
+        // Unsent drafts are scoped to an application run. Queued and
+        // message-owned files remain durable.
+        connection.execute(
+            "DELETE FROM message_attachments WHERE item_id IS NULL AND queued_message_id IS NULL",
+            [],
+        ).map_err(|error| error.to_string())?;
         connection
             .pragma_update(None, "journal_mode", "DELETE")
             .map_err(|e| e.to_string())?;
@@ -379,6 +404,7 @@ impl HistoryStore {
             write_current_update(&tx, update)?;
             super::history_index::index_update(&tx, update)?;
         }
+        super::attachments::claim(&tx, &updates)?;
         if let Some(receipt) = receipt {
             tx.execute(
                 "INSERT INTO receipts(command_id,payload,session_id) VALUES (?1,?2,?3)",
@@ -829,7 +855,7 @@ mod tests {
                     .connection
                     .pragma_query_value(None, "user_version", |r| r.get(0))
                     .unwrap();
-                assert_eq!(version, 8);
+                assert_eq!(version, 9);
             }
         }
     }
@@ -897,7 +923,7 @@ mod tests {
                     .connection
                     .pragma_query_value(None, "user_version", |r| r.get(0))
                     .unwrap();
-                assert_eq!(migrated, 8);
+                assert_eq!(migrated, 9);
             }
         }
     }
@@ -981,7 +1007,7 @@ mod tests {
                 .connection
                 .pragma_query_value(None, "user_version", |r| r.get(0))
                 .unwrap();
-            assert_eq!(version, 8);
+            assert_eq!(version, 9);
             for table in ["projection", "events", "effects"] {
                 assert!(
                     store

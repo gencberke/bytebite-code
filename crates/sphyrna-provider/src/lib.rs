@@ -1,3 +1,4 @@
+pub mod attached_input;
 pub mod protocol;
 pub mod title;
 use async_trait::async_trait;
@@ -16,6 +17,7 @@ use tokio::sync::mpsc;
 
 #[derive(Clone)]
 pub struct StartRequest {
+    pub attachments: Vec<attached_input::PreparedAttachment>,
     pub work_modes: Option<WorkModes>,
     pub workspace: PathBuf,
     pub text: String,

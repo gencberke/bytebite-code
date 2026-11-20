@@ -205,6 +205,13 @@ impl Engine {
             };
             let unavailable = if let Some(error) = &state.runtime_recovery_error {
                 Some(error.clone())
+            } else if entry
+                .attachments
+                .as_ref()
+                .is_some_and(|inputs| !inputs.is_empty())
+                && !owner.descriptor().capabilities.attachments
+            {
+                Some("The original provider cannot send the queued attachments.".into())
             } else if !workspace.is_dir()
                 || std::fs::canonicalize(&workspace).ok().as_ref() != Some(&workspace)
             {
@@ -327,6 +334,32 @@ impl Engine {
             return;
         }
         let workspace = PathBuf::from(&session.detail.workspace);
+        let head = &session.summary.queue.entries[0];
+        let attached = if let Some(expected) = &head.attachments {
+            if !provider.descriptor().capabilities.attachments {
+                Err("The original provider cannot send the queued attachments.".into())
+            } else {
+                attachments::load(
+                    &state,
+                    Some(&session_id),
+                    Some(&entry_id),
+                    &expected
+                        .iter()
+                        .map(|attachment| attachment.id.clone())
+                        .collect::<Vec<_>>(),
+                    &head.text,
+                )
+                .and_then(|loaded| {
+                    if loaded.metadata == *expected {
+                        Ok(loaded.input)
+                    } else {
+                        Err("The queued attachment metadata changed.".into())
+                    }
+                })
+            }
+        } else {
+            Ok(vec![])
+        };
         let refusal = if state
             .setup
             .as_ref()
@@ -378,7 +411,7 @@ impl Engine {
         } else {
             None
         };
-        if let Some(reason) = refusal {
+        if let Some(reason) = refusal.or_else(|| attached.as_ref().err().cloned()) {
             let mut summary = session.summary.clone();
             summary.queue = sphyrna_queue::paused(&summary.queue, reason);
             let mut changes = vec![EntityUpdate::SessionChanged { session: summary }];
@@ -439,7 +472,7 @@ impl Engine {
                 message,
                 turn_position,
                 item_position,
-            } => (queue, message, turn_position, item_position),
+            } => (queue, *message, turn_position, item_position),
         };
         let mut summary = session.summary.clone();
         summary.queue = queue;
@@ -473,6 +506,7 @@ impl Engine {
             settled_at_ms: None,
         };
         let item = Item {
+            attachments: entry.attachments.clone(),
             position: item_position,
             completed: true,
             id: id(),
@@ -488,6 +522,7 @@ impl Engine {
         summary.latest_model_selection = entry.model_selection.clone();
         summary.last_activity_at_ms = timestamp;
         let request = StartRequest {
+            attachments: attached.expect("attachment refusal was handled"),
             work_modes: modes,
             workspace,
             text: entry.text,

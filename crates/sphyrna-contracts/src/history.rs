@@ -103,6 +103,9 @@ pub struct HistoryWorkItem {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub attachments: Option<Vec<super::MessageAttachment>>,
     pub id: String,
     pub session_id: String,
     pub turn_id: String,

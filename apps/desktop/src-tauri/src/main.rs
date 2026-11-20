@@ -24,6 +24,7 @@ use std::{
 use tauri::{Manager, State, ipc::Channel};
 use tokio::sync::Mutex;
 
+mod attachment_commands;
 mod editor;
 mod named_provider;
 mod window_appearance;
@@ -457,6 +458,8 @@ fn main() {
     // Test scenario selection and gates are deliberately unavailable to ordinary builds.
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(attachment_commands::AttachmentSelections::default())
+        .on_webview_event(attachment_commands::on_webview_event)
         .setup(move |app| {
             #[cfg(not(feature = "acceptance"))]
             let directory = app.path().app_local_data_dir().map_err(|e| e.to_string());
@@ -516,6 +519,12 @@ fn main() {
         })
         .manage(RendererConnection::default())
         .invoke_handler(tauri::generate_handler![
+            attachment_commands::pick_attachment_files,
+            attachment_commands::prepare_message_attachment,
+            attachment_commands::remove_draft_attachment,
+            attachment_commands::read_draft_attachment,
+            attachment_commands::read_message_attachment,
+            attachment_commands::read_queued_attachment,
             dispatch,
             read_workspace_changes,
             read_session_control,

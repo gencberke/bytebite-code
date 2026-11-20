@@ -3,7 +3,7 @@
 
 extern crate alloc;
 
-use alloc::string::String;
+use alloc::{boxed::Box, string::String, vec::Vec};
 use sphyrna_contracts::{
     MessageQueue, ModelInfo, ModelSelection, QueuedMessage, TurnStatus, WorkModes,
 };
@@ -19,6 +19,7 @@ pub struct Input<'a> {
 
 pub enum Command {
     Enqueue {
+        attachments: Option<Vec<sphyrna_contracts::MessageAttachment>>,
         entry_id: String,
         text: String,
         selection: ModelSelection,
@@ -48,12 +49,13 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
     let mut last_activity_at_ms = None;
     let effect = match command {
         Command::Enqueue {
+            attachments,
             entry_id,
             text,
             selection,
             timestamp,
         } => {
-            if text.trim().is_empty() {
+            if text.trim().is_empty() && attachments.as_ref().is_none_or(Vec::is_empty) {
                 return Err("Enter a message");
             }
             if selection.provider != input.provider || selection.model.trim().is_empty() {
@@ -65,6 +67,7 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
                 return Err("Choose a supported model and reasoning effort");
             }
             queue.entries.push(QueuedMessage {
+                attachments,
                 work_modes: input.work_modes.cloned(),
                 id: entry_id,
                 text,
@@ -110,7 +113,7 @@ pub enum Dispatch {
     Pause(MessageQueue),
     Start {
         queue: MessageQueue,
-        message: QueuedMessage,
+        message: Box<QueuedMessage>,
         turn_position: u32,
         item_position: u32,
     },
@@ -127,7 +130,7 @@ pub fn prepare_dispatch(queue: &MessageQueue, next_turn: u64, next_item: u64) ->
     let message = queue.entries.remove(0);
     Dispatch::Start {
         queue,
-        message,
+        message: Box::new(message),
         turn_position,
         item_position,
     }

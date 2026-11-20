@@ -44,6 +44,7 @@ async fn run(
     reference: Option<String>,
 ) -> (Result<(), String>, Vec<ProviderEvent>) {
     let request = StartRequest {
+        attachments: vec![],
         work_modes: Some(WorkModes {
             runtime_mode: mode.into(),
             interaction_mode: interaction,
@@ -59,6 +60,13 @@ async fn run(
         acknowledged_versions: vec![],
         runtime_registry: None,
     };
+    run_request(provider, request).await
+}
+
+async fn run_request(
+    provider: &dyn Provider,
+    request: StartRequest,
+) -> (Result<(), String>, Vec<ProviderEvent>) {
     let (_control, controls) = mpsc::unbounded_channel();
     let (events, mut receiver) = mpsc::unbounded_channel();
     let result = timeout(
@@ -361,4 +369,54 @@ async fn configured_home_rejects_removal_and_symlink_substitution() {
         "{error}"
     );
     assert_eq!(std::fs::read_to_string(&launches).unwrap(), before);
+}
+
+#[tokio::test]
+async fn sends_native_image_and_document_text_blocks() {
+    use sphyrna_provider::attached_input::PreparedAttachment;
+    let (dir, provider) = setup("modes-ok");
+    let (result, _) = run_request(
+        &provider,
+        StartRequest {
+            attachments: vec![
+                PreparedAttachment::Image {
+                    mime_type: "image/png".into(),
+                    bytes: vec![1, 2, 3],
+                },
+                PreparedAttachment::Text {
+                    name: "document.pdf".into(),
+                    text: "extracted PDF text".into(),
+                },
+            ],
+            work_modes: Some(WorkModes {
+                runtime_mode: "workspace-write".into(),
+                interaction_mode: InteractionMode::Default,
+            }),
+            workspace: dir.path().canonicalize().unwrap(),
+            text: "read these files".into(),
+            model_selection: ModelSelection {
+                provider: "Codex".into(),
+                model: "scripted-model".into(),
+                effort: Some("low".into()),
+            },
+            conversation_reference: None,
+            acknowledged_versions: vec![],
+            runtime_registry: None,
+        },
+    )
+    .await;
+    result.unwrap();
+    let records = journal(dir.path());
+    let frame = records
+        .iter()
+        .find(|e| e["stage"] == "received" && e["value"]["method"] == "turn/start")
+        .unwrap();
+    assert_eq!(
+        frame["value"]["params"]["input"],
+        serde_json::json!([
+            {"type":"text","text":"read these files","text_elements":[]},
+            {"type":"image","url":"data:image/png;base64,AQID"},
+            {"type":"text","text":"Attached file: document.pdf\nextracted PDF text","text_elements":[]},
+        ])
+    );
 }

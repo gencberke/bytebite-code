@@ -370,6 +370,7 @@ impl Provider for ClaudeProvider {
             runtime_mode: self.mode.label().into(),
             capabilities: ProviderCapabilities {
                 title_generation: Some(true),
+                attachments: true,
                 continuation: true,
                 interrupt: true,
                 approvals: true,
@@ -668,7 +669,7 @@ async fn run_turn(
     {
         return Err("Selected Claude effort is unavailable".into());
     }
-    rt.write(&json!({"type":"user","message":{"role":"user","content":request.text},"parent_tool_use_id":null})).await?;
+    rt.write(&json!({"type":"user","message":{"role":"user","content":sphyrna_provider::attached_input::claude_content(&request.text, &request.attachments)},"parent_tool_use_id":null})).await?;
     let mut verified = false;
     let mut pending = request::Requests::new();
     let mut submitted: HashMap<String, request::Submitted> = HashMap::new();

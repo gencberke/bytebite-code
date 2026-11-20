@@ -660,6 +660,7 @@ fn referenced_item(
         return Err("Completed assistant work is missing from provider state".into());
     }
     Ok(Some(Item {
+        attachments: None,
         id: saved.id.clone(),
         session_id: saved.session_id.clone(),
         turn_id: saved.turn_id.clone(),
@@ -747,6 +748,7 @@ fn new_item(
     provider_reference: Option<String>,
 ) -> Result<Item, String> {
     Ok(Item {
+        attachments: None,
         completed: false,
         id: id(),
         session_id: session.summary.id.clone(),

@@ -173,6 +173,7 @@ pub(super) fn item(db: &Connection, id: &str) -> Result<Item, String> {
         None
     };
     Ok(Item {
+        attachments: header.attachments,
         id: id.into(),
         session_id: session,
         turn_id: turn,

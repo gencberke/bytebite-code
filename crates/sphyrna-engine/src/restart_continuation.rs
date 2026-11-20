@@ -270,7 +270,14 @@ impl Engine {
             None
         };
 
-        let effect = self.send_message(state, receipt, changes, session_id.into(), PROMPT.into());
+        let effect = self.send_message(
+            state,
+            receipt,
+            changes,
+            session_id.into(),
+            PROMPT.into(),
+            None,
+        );
         if effect.is_some() {
             if prepared {
                 for change in changes {

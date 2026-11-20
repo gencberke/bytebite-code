@@ -1,3 +1,5 @@
+mod attachments;
+pub use attachments::*;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -87,6 +89,9 @@ pub struct MessageQueue {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct QueuedMessage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub attachments: Option<Vec<MessageAttachment>>,
     #[serde(default)]
     pub work_modes: Option<WorkModes>,
     pub id: String,
@@ -154,6 +159,9 @@ pub enum ItemKind {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Item {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub attachments: Option<Vec<MessageAttachment>>,
     #[serde(default)]
     pub position: u32,
     pub completed: bool,
@@ -760,6 +768,12 @@ pub enum Command {
         session_id: String,
         turn_id: String,
     },
+    SubmitAttachedMessage {
+        command_id: String,
+        target: AttachedMessageTarget,
+        text: String,
+        attachment_ids: Vec<String>,
+    },
     SendMessage {
         command_id: String,
         session_id: String,
@@ -815,6 +829,7 @@ impl Command {
             | Self::ResumeQueue { command_id, .. }
             | Self::ContinueInterruptedTurn { command_id, .. }
             | Self::CancelRestartContinuation { command_id, .. }
+            | Self::SubmitAttachedMessage { command_id, .. }
             | Self::SendMessage { command_id, .. }
             | Self::AcknowledgeVersion { command_id, .. }
             | Self::StartSession { command_id, .. }
@@ -1031,6 +1046,11 @@ pub struct ApprovalRequest {
 pub fn typescript() -> String {
     let config = ts_rs::Config::default();
     let declarations = [
+        MessageAttachmentKind::decl(&config),
+        MessageAttachment::decl(&config),
+        MessageAttachmentInput::decl(&config),
+        AttachedMessageTarget::decl(&config),
+        MessageAttachmentContent::decl(&config),
         StorageState::decl(&config),
         LocalErrorLogSnapshot::decl(&config),
         Setting::decl(&config),

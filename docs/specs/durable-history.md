@@ -2,7 +2,7 @@
 
 Status: implemented. Current schema and behavior are described here; [testing](../testing.md) records prior evidence and limits. This documentation change is not a fresh acceptance run.
 
-The accepted baseline uses one local SQLite store with schema v4: Projects, Sessions, Turns, Items, Requests, command receipts, owned-runtime records and sequence metadata. The provisional [settings storage](settings-storage.md) and [provider registry](provider-registry.md) foundations extended the source to schema v6 (the current source is schema v8, below); their engine evidence and connected acceptance are separate from that baseline. One application owns a store at a time. The host supplies the application-local data directory; UI and adapters do not write it. There is no stored event log or process-bound effect-intent outbox (D-27). A2 changes the current source to schema v8 normalized history with summary/indexed-recovery startup and bounded control/page/text reads. The [paged-history extension](paged-history.md) stays draft: selected real native first-flow verification is recorded, while its full acceptance remains open. The prior eager full-history read boundary is historical.
+The accepted baseline uses one local SQLite store with schema v4: Projects, Sessions, Turns, Items, Requests, command receipts, owned-runtime records and sequence metadata. The provisional [settings storage](settings-storage.md) and [provider registry](provider-registry.md) foundations extended the source to schema v6 (the current source is schema v9, below); their engine evidence and connected acceptance are separate from that baseline. One application owns a store at a time. The host supplies the application-local data directory; UI and adapters do not write it. There is no stored event log or process-bound effect-intent outbox (D-27). A2 introduced schema v8 normalized history with summary/indexed-recovery startup and bounded control/page/text reads. The [paged-history extension](paged-history.md) stays draft: selected real native first-flow verification is recorded, while its full acceptance remains open. The prior eager full-history read boundary is historical.
 
 ## Entities and ownership
 
@@ -98,6 +98,10 @@ Bound startup ownership and write waits so failure becomes an error, not an
 indefinite frozen window. Ordinary development defaults to its own application
 store; every acceptance scenario uses an explicitly isolated disposable store.
 The normal app has no test-only data-path selector, failure injection or listener.
+
+Schema v9 adds the original bytes and prepared content for
+[message attachments](message-attachments.md). Attachment ownership commits with
+the message or queued entry. Startup reclaims unclaimed draft data.
 
 ## Invariants and acceptance
 
