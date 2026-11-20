@@ -1,9 +1,11 @@
 # Capy appearance study
 
-Draft for owner review. This study proposes a visual direction for Sphyrna's
-existing components. Compare the candidate with the current appearance using
-the same Session data. The design walk-through and native comparison are tracked
-in [GEN-30](https://linear.app/gencberke/issue/GEN-30).
+The owner examined the installed Capy Mac app as a second visual reference and,
+on 2026-11-20, chose its frame and distribution for Sphyrna. The first candidate
+only recolored the existing shell; the connected revision below changes the
+shared composites, so the fixtures and the real app move together. It is
+provisional until the owner accepts its pairs in the design walk-through
+([GEN-30](https://linear.app/gencberke/issue/GEN-30)).
 
 ## What Capy showed
 
@@ -34,21 +36,32 @@ Stopping a Luna turn returned the composer to its ready state. Haiku's first
 turn showed 14 seconds live and 5 seconds after reopening. Treat the labels as
 observations of the UI for those turns.
 
-## The Sphyrna candidate
+## Owner choices
 
-| Area | Direction in the fixture |
+- **Taken:** Capy's frame and distribution: a darker chrome under the sidebar and
+  window bar, one inset panel with rounded corners for the work, the sidebar's
+  icons on the window bar, sentence-case section headings with their action,
+  a soft current row, the status bar as the sidebar's foot, a borderless user
+  bubble, the centered Turn bar, a rounded-square send button and the empty
+  New session texture.
+- **Color:** Sphyrna stays monochrome. Capy's orange accent is not taken; the
+  texture is ink of the text color.
+- **Tabs:** one Session tab strip, after Capy's window tabs. Capy's second, inner
+  strip of thread tools is not taken: Changes stays the right side of the panel.
+- **Kept from Sphyrna:** the model picker with its effort and options panel, the
+  launch pickers, the Turn receipt and every conversation composite.
+
+## The connected revision
+
+| Area | What changed |
 | --- | --- |
-| Shell | Keep `AppShell`, the Project tree, Pinned and Recents, the two-line Session rows and the status bar. Add one compact strip for open Sessions and the New Session draft. Find Projects in the sidebar or launch controls and open Changes from the Session actions. |
-| New Session | Keep the Project, provider and worktree controls above the existing composer. A faint, stationary texture and a raised composer distinguish the empty state. |
-| Conversation | Keep `SessionView`, the Turn receipt, the scroll and reading behavior, structured output, code and file cards. Use an inset canvas and quiet surface borders. Reserve the indigo action fill for an enabled Send button. |
-| Model and work modes | Keep Sphyrna's model search followed by its effort and options panel, with the existing provider context, permission control and Plan affordance. |
-| Requests and Changes | Keep the visible approval choices and receipt. Changes displays uncommitted workspace files with the existing Pierre diff. Both use the current controls and status colors. |
-
-The candidate derives fixture-scoped colors from the existing palette and uses
-the existing control sizes, type, focus, elevation and motion recipes. In a
-narrow browser preview the sidebar and Changes can open over the conversation.
-That layout makes the fixture usable inside Codex's preview pane. The native
-window layout is a separate design and parity check. [Sphyrna style guide](STYLEGUIDE.md)
+| Shell | `AppShell` paints the chrome (`sidebar` tokens) and puts the conversation and the right panel into one `rounded-xl border bg-panel` panel. The window bar carries the traffic lights, the sidebar toggle, Search and New session (`SidebarActions`), the tabs (`SessionTabStrip`) and the Session's actions. The status bar is the sidebar's foot. |
+| Sidebar | `SessionSection` headings are sentence case (`text-label`) with an optional action; the real Projects heading adds a project. The current row is a soft fill. |
+| Tabs | `components/session-tabs/`: the strip follows the app's selection ([Projects and Sessions](../specs/projects-and-sessions.md#ui)). |
+| Conversation | Borderless user bubble, Turn bar centered between hairlines, rounded-square send button. |
+| New Session | No visible title; `backdrop-dither` marks the empty canvas. |
+| Settings | `SettingsPage` uses the same frame: the page list on the chrome, the page in the panel, the breadcrumb on the window bar. |
+| Tokens | Dark chrome `#0f0f0f`, panel about `#1b1b1b`, cards and menus a step above it; the light chrome is `#f3f3f3` under a white panel. Warm and Cool keep the same steps. |
 
 ## What Captain suggests for Bots
 
@@ -67,21 +80,10 @@ Bot design. [Bot glossary entry](../glossary.md#agents)
 
 ## Compare the fixtures
 
-Run `pnpm --dir apps/desktop fixtures` and select
-`components/app-shell/capy-appearance/appearance-study` in the gallery. The
-[named exports](../../apps/desktop/src/components/app-shell/capy-appearance/appearance-study.fixture.tsx)
-run with fixed Session data and local UI interactions.
-
-| Compare | Existing appearance | Candidate |
-| --- | --- | --- |
-| New Session | `currentNewSession` | `newSession` |
-| Conversation | `currentConversation` | `conversation` |
-| Picker, approval, Changes, and 760 px width | | `modelPicker`, `awaitingApproval`, `changesOpen`, `narrowConversation` |
-
-Inspect the pairs at matching widths and in light and dark with Neutral, Warm
-and Cool palettes. The original study worktree has local [New Session](../../artifacts/capy-design-study/new-session-comparison.png)
-and [conversation](../../artifacts/capy-design-study/conversation-comparison.png)
-comparison captures. For a new capture, use the repository's
-`ui-capture.mjs` runner with `--only capy-appearance --palettes neutral,warm,cool`.
-Record owner choices in the design walk-through and use the parity workflow for
-any connected implementation. [UI parity](../workflows/ui-parity.md)
+Run `pnpm --dir apps/desktop fixtures`. The shell states are in
+`components/app-shell/app-shell` (settled, working with an approval, collapsed,
+New session, Changes open, landing and the translucent states) and the strip
+alone in `components/session-tabs/session-tab-strip`. The first, recolor-only
+candidate fixture was removed once the direction was chosen; its commit is
+`b7c1121`. Compare in light and dark with Neutral, Warm and Cool, and follow the
+[parity workflow](../workflows/ui-parity.md) for the assembled app.

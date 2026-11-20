@@ -2,7 +2,7 @@
 
 Rules for every UI change. Token values live in `apps/desktop/src/styles/main.css` (canonical); this file documents roles and rules, not values.
 
-The visual language is adapted from Orca (see `orca-reference/` for the upstream documents). We take Orca's look: tokens, type, density, primitives, UX rules. We do not take its screen structure: Orca is organized around worktrees and terminals, Sphyrna around projects, sessions and turns.
+The visual language is adapted from Orca (see `orca-reference/` for the upstream documents). We take Orca's look: tokens, type, density, primitives, UX rules. We do not take its screen structure: Orca is organized around worktrees and terminals, Sphyrna around projects, sessions and turns. The window's frame follows the Capy desktop app instead ([Capy appearance study](capy-appearance-study.md)): a darker chrome holds the sidebar and the window bar, and one inset panel with rounded corners holds the work.
 
 ## Identity
 
@@ -53,7 +53,8 @@ Tokens pair a surface with a foreground that meets contrast on it; use them toge
 | `destructive`                         | Delete, discard, irreversible actions, error states               | Cancel                                   |
 | `border`                              | All hairlines                                                     |                                          |
 | `ring`                                | Focus-visible outlines and selection halos                        | Persistent decoration                    |
-| `sidebar*`                            | The project/session sidebar only                                   | Any other panel                          |
+| `sidebar*`                            | The window chrome: the sidebar, the window bar and its tabs, the status bar, the margin around the panel | Any surface inside the panel             |
+| `panel`                               | The inset panel: the conversation, the changes panel, the settings pages | The chrome                               |
 | `editor-surface`                      | Diff and code viewer panes                                        | App chrome                               |
 | `agent-working`, `agent-question`     | Agent run state: working, waiting on the user                     | Generic warning or emphasis              |
 | `status-success`, `status-warning`    | Result and needs-attention states                                 | Decoration                               |
@@ -61,14 +62,14 @@ Tokens pair a surface with a foreground that meets contrast on it; use them toge
 
 List rows: idle transparent, hover `bg-accent`, the persistent current row is `bg-accent` plus `data-current="true"`. Never invent a "selected" color. `RowButton` carries these states ([Controls](#controls)).
 
-The sidebar is the exception. It is a lifted surface (`bg-sidebar`), and its rows use the `sidebar-row-*` tokens:
+The chrome is the exception. The sidebar sits on it (`bg-sidebar`), a step darker than the panel in light and dark, and its rows use the `sidebar-row-*` tokens:
 
 - Hover: `bg-sidebar-row-hover`.
-- Current row (`data-current="true"`): a translucent wash and a faint border, `bg-sidebar-row-current border-sidebar-row-current-border shadow-xs`.
+- Current row (`data-current="true"`): a soft fill, `bg-sidebar-row-current`, with no border or shadow. A Session tab on the window bar takes the same two steps.
 
 The shared shape lives in `components/session-list/session-surface.tsx`.
 
-Sidebar structure is drawn by two composites in `components/session-list/session-list-groups.tsx`: `SessionSection` (category label and space above; no rule between sections) and `ProjectGroup` (project header; its rows take `underProject` so titles start where the project name starts). Build sidebar lists from them rather than spacing headers by hand.
+Sidebar structure is drawn by two composites in `components/session-list/session-list-groups.tsx`: `SessionSection` (a sentence-case heading, an optional action such as Add project at its end, and space above; no rule between sections) and `ProjectGroup` (project header; its rows take `underProject` so titles start where the project name starts). Build sidebar lists from them rather than spacing headers by hand.
 
 Sidebar text has three steps:
 
@@ -95,7 +96,7 @@ Chat type scale, and no other sizes inside the session view:
 | ---------------- | ---- | -------------------------------------------------------------- |
 | `text-sm`        | 14px | Anything read: message prose, activity rows, cards, composer   |
 | `text-xs`        | 12px | Labels, timestamps, counters, secondary lines                  |
-| `text-2xs`       | 11px | Captions, attribution, uppercase category labels               |
+| `text-2xs`       | 11px | Captions, attribution                                          |
 | `text-3xs`       | 10px | Badges and mono pills                                          |
 | `text-chat-code` | 12px | Code blocks, diffs, commands, tool output                      |
 
@@ -103,14 +104,14 @@ Chat type scale, and no other sizes inside the session view:
 
 - Sans is Geist. Mono is `var(--font-mono)` for paths, code, commands and anything literal.
 - Body letter-spacing is set globally on `body`; do not override per component.
-- Outside the chat: 14px body and default buttons, 13px sidebar items and dense rows (`text-row`), 12px sub-text and paths, 11px uppercase meta.
+- Outside the chat: 14px body and default buttons, 13px sidebar items and dense rows (`text-row`), 12px sub-text and paths, 11px status readouts.
 - Use `text-2xs` / `text-3xs`, never `text-[11px]` / `text-[10px]`.
-- Category labels (sidebar sections, panel titles) use `text-label`: 11px, semibold, uppercase, tracked. Nothing else sets letter-spacing.
-- Three weights: normal, medium, semibold. The scale ends at `text-base` (a dialog title), except the one title of an empty surface (the launch view, the landing), which is `text-title`: 20px semibold.
+- Category labels (sidebar sections, panel titles) use `text-label`: 13px medium, in sentence case like a heading. Nothing sets letter-spacing.
+- Three weights: normal, medium, semibold. The scale ends at `text-base` (a dialog title), except the one title of the landing, which is `text-title`: 20px semibold. The New session canvas has no visible title; its texture marks it (`backdrop-dither`).
 
 ## Radius and elevation
 
-- Radii derive from `--radius`. Buttons and inputs `rounded-md`; 20 and 24 px controls `rounded-sm`; menus, inset blocks and boxes inside a card or dialog `rounded-lg`; cards and dialogs `rounded-xl`; badges and the send button `rounded-full`; small marks such as project tiles `rounded-xs`. Do not introduce a new radius.
+- Radii derive from `--radius`. Buttons and inputs `rounded-md`; 20 and 24 px controls `rounded-sm`; menus, inset blocks and boxes inside a card or dialog `rounded-lg`; cards, dialogs and the inset panel `rounded-xl`; badges `rounded-full` (the send button is a button like the others, `rounded-md`); small marks such as project tiles `rounded-xs`. Do not introduce a new radius.
 - Three elevation levels: (1) `border` hairline, the default; (2) `shadow-xs` plus a border for outline buttons, fields and cards; (3) `shadow-floating` for popovers, menus and dialogs. One card may come forward while it is in use, between (2) and (3): the composer holding the draft (`--elevation-lifted`, through `focus-field-within`). A dialog dims and softly blurs the app behind it (`bg-scrim backdrop-blur-xs`). Nothing else adds a shadow.
 - Two layers: `z-10` inside a surface, `z-50` for floating surfaces.
 
@@ -127,7 +128,7 @@ Every button, field, toggle and one-line row takes one of five heights (`--spaci
 | `control-2xs` | 20px | Inline with a line of text; the status bar | `2xs` |
 
 - Write `h-control-sm`, `min-h-control-sm` or `size-control-xs`, never a raw `h-7`. Controls in one row share a step.
-- Bars: the titlebar and every panel header are `h-bar` (36px); the status bar is `h-bar-sm` (28px).
+- Bars: the window bar, every panel header and the status bar (the sidebar's foot) are `h-bar` (36px). The status bar's readouts take the 20px step.
 - An icon-only control is an `IconButton`. Its `label` is required: it is the accessible name and the tooltip. `hint` adds a `ShortcutHint` after it.
 - A full-width row that acts is a `RowButton`: `wash` in lists, panels and cards, `quiet` for a line of the transcript, `sidebar` on the sidebar, `menu` in a popover that reads as a menu. The caller sets height and padding; hover, pressed, current, focus and disabled come from the primitive.
 - Forms: `Field` puts one label size and one gap above a control. `Input` for text, `NativeSelect` (the platform's select with the field's look) for a short list of plain values, `Switch` for on/off, `ToggleGroup` for one of a few named values.
@@ -167,6 +168,8 @@ The washes are translucent, so one value reads the same on the canvas, a card, a
 | `surface-inset` | A block set into the conversation: code, a command and its output, a diff, a plan. `BlockHeader` is its title row. |
 | `menu-item`, `menu-label` | Every row and group heading of a menu, picker or command list |
 | `sidebar-row` | A selectable row on the sidebar surface |
+| `rounded-xl border bg-panel` | The inset panel of the shell and of the settings page (`AppShell`, `SettingsPage`); nothing else |
+| `backdrop-dither` | The empty New session canvas only: a still dot texture in the text color |
 | `text-label` | Category labels |
 
 A menu row with a second line (a description under its label) takes `py-1.5`; its leading icon is quiet and sits on the first line. The chosen row of a menu or picker carries a trailing check (`text-current`), as strong as its label. A box inside a dialog or a card (a path, a file list, a log) is `rounded-lg border`. Floating surfaces sit 6px from their trigger, the primitives' default; do not pass another offset.

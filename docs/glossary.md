@@ -16,6 +16,7 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Turn           | One user-to-agent cycle: a user message, the agent's work, and the follow-up work that settles it.        | T3 Code's contracts call this a Run. Sphyrna uses Turn (D-12). |
 | Attempt        | One execution of a turn by a provider. A turn gets a new attempt when it is retried or restarted.         | T3 Code: RunAttempt.                                                                  |
 | Item           | One entry in a session's timeline: user message, assistant message, reasoning, tool call, command, file change, approval request, checkpoint, notice, error. | T3 Code: TurnItem.                              |
+| Session tab    | A tab on the window bar showing an open Session, or the New session draft. It is view state of the window, not a stored record. | T3 Code has no tabs; Sphyrna takes Capy's window tabs (one strip). |
 | Request        | Something the agent is waiting on from the user: an approval or a question. It is pending, resolved, expired or cancelled. | T3 Code: RuntimeRequest.                                             |
 
 ## Providers

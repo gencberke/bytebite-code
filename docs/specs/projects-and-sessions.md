@@ -90,7 +90,8 @@ its Project, pinned and unread. Changes to any of these arrive as live updates.
 
 ## UI
 
-- Sidebar: the Project view above, with group headers, the Pinned section and collapse. The session row menu and the titlebar menu offer Rename (in place), Pin, Mark read or unread and Delete; Fork and Archive stay hidden until their packages.
+- Sidebar: the Project view above, with group headers, the Pinned section and collapse; the Projects heading ends with Add project. New session sits on the window bar. The session row menu and the window bar's More menu offer Rename (in place), Pin, Mark read or unread and Delete; Fork and Archive stay hidden until their packages.
+- Session tabs: the window bar shows open Sessions as tabs, and the New session draft as one tab at most. Selecting a Session anywhere (sidebar, ⌘↑/⌘↓, the draft's first message) shows it in its open tab, otherwise in place of the current tab; + opens the draft in a new tab beside the current one. Closing the current tab selects the tab that takes its place, else the one before it; closing the last tab leaves the draft's tab, which has no close button while it is alone. A deleted Session's tab goes away. Tabs are view state of the window: nothing is stored, and a relaunch opens with the selected Session in one tab.
 - New session: the Project picker with existing Projects, "Without a project…" (folder dialog, recent folders) and "Add project…"; a "+" on each group header starts a draft in that Project.
 - A Session without a Project offers "Make this folder a project".
 - Shortcuts from answer 13 that this screen layer now owns: ⌘N new session, ⌘↑ and ⌘↓ previous and next Session in list order.

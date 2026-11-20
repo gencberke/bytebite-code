@@ -2,12 +2,16 @@
 
 These are the owner's current surface choices. The [style guide](STYLEGUIDE.md) owns general visual rules; the [parity checkpoint](ui-implementation-checkpoint.md) records what is actually verified. A fixture is a design reference, not proof that a capability works. The original answers and their revisions are preserved in [the archive](../archive/ui-design-answers-2026-11-13.md).
 
-The [Capy appearance study](capy-appearance-study.md) records a second visual
-reference and its comparison fixture as a draft for review.
+On 2026-11-20 the owner chose the Capy desktop app's frame and distribution for
+Sphyrna, keeping Sphyrna monochrome and its model picker, with one Session tab
+strip ([Capy appearance study](capy-appearance-study.md)). The revision below is
+provisional until the owner accepts its pairs.
 
 ## Shell and sidebar
 
-The shell has a sidebar, conversation and optional changes panel. The sidebar uses Orca's lifted look: the current row has a translucent wash and faint border. Search and fixed navigation precede the scrolling list; New session is first. Project tiles use initials and a fixed token palette. Project view has a pinned section, project groups in manual order (pinned projects first), and projectless Sessions below in a Recents section (D-37). Sessions within groups are newest started first; activity does not reorder them. Project names and Session titles share size, weight and indentation; space separates groups without guide lines. Top-level sections use uppercase category labels and spacing, not hairlines.
+The shell follows Capy's frame. A darker chrome holds the window bar and the sidebar; the conversation and the optional changes panel share one inset panel with rounded corners and a hairline edge, set off the chrome by a small margin. The window bar runs across the top: the traffic lights, the sidebar toggle, Search and New session over the sidebar (they stay beside the traffic lights when the sidebar is hidden), then the Session tabs and the Session's actions over the panel. The sidebar's current row is a soft fill without a border. Project tiles use initials and a fixed token palette. Project view has a pinned section, project groups in manual order (pinned projects first), and projectless Sessions below in a Recents section (D-37). Sessions within groups are newest started first; activity does not reorder them. Project names and Session titles share size, weight and indentation; space separates groups without guide lines. Top-level sections use sentence-case headings and spacing, not hairlines; the Projects heading ends with Add project. The status bar is the sidebar's foot; with the sidebar hidden it runs along the bottom of the window.
+
+The Session tabs are one strip, after Capy's window tabs; Capy's second, inner strip is not taken. A tab shows the Session's title, and in place of its icon the state that asks for attention or shows work; the New session draft is one tab at most. Choosing a Session anywhere shows it in its open tab, otherwise in place of the current tab; + opens the draft in a new tab beside it. Closing the current tab selects the tab that takes its place, else the one before; the strip is never empty. Tabs are view state ([Projects and Sessions](../specs/projects-and-sessions.md#ui)).
 
 A Session row has title, state and relative activity time on the first line; branch/worktree identity, child count, model and model-maker mark on the second. Idle has no state icon. Pinned rows omit the Project. A Project group header is tile and name only, with no count or chevron; clicking it folds the group, and the tile aligns with the section label ([D-37](../decisions.md#d-37-project-groups-recents-approval-options-and-launch-connection)). Sessions without a Project sit in a Recents section below Projects. New projectless Sessions use app-managed workspaces without a folder picker (D-39); existing workspaces remain. Adoption into an existing Project previews and merges files into its root with conflict choices. The connected move design is still pending; the center action bar stays title-less.
 
@@ -20,7 +24,7 @@ including any existing byte-loss notice. It keeps the bounded inner scroll and
 reserves space for the icon. The command-output success/failure/drop fixtures
 are pending owner acceptance; no body-part navigator is added.
 
-The Session title and status live in its sidebar row. The center has a thin, **title-less** action bar with right-aligned changes, fork and more icons; the row menu repeats the actions. Only supported actions appear. A settled Turn bar shows duration and, when supplied, model and token count; a model switch is a one-line notice. The expired Request receipt says “No longer answerable”. The composer stays below a pending Request; planned queue/steer availability follows provider capabilities and the Request takes focus when it appears. See `components/session-timeline/` and `components/session-requests/` fixtures.
+The Session title and status live in its sidebar row and its tab. The panel has no header: the changes, fork and more icons sit at the right end of the window bar; the row menu repeats the actions. Only supported actions appear. The user's message is a borderless bubble. A Turn bar is centered between two hairlines; settled, it shows duration and, when supplied, model and token count; a model switch is a one-line notice. The expired Request receipt says “No longer answerable”. The composer stays below a pending Request; planned queue/steer availability follows provider capabilities and the Request takes focus when it appears. See `components/session-timeline/` and `components/session-requests/` fixtures.
 
 ## New Session and composer
 
@@ -29,7 +33,7 @@ paragraphs above the composer and the duplicate ordinary Working activity line.
 Keep the Turn status and actionable Stop/queue/Resume and guidance
 receipts; the model/options controls already provide the relevant choices.
 
-New Session uses the empty conversation view with launch controls above the composer; sending the first message starts it. The model-maker mark appears in the model pill and each picker model; an instance name is a group heading only when multiple instances of that provider exist. Plan mode has a visible toolbar button and shortcut when supported. Typing `/` at the draft start opens provider Skills and Sphyrna commands; a selected skill becomes a pill. The exact Sphyrna commands remain undecided. See `components/new-session/` and `components/composer/` fixtures.
+New Session uses the empty conversation view with launch controls above the composer, a little above the panel's middle; sending the first message starts it. After Capy it shows no visible title: a faint, still dot texture in the text color fades out from the top corner. The send button is a rounded square. The model-maker mark appears in the model pill and each picker model; an instance name is a group heading only when multiple instances of that provider exist. Plan mode has a visible toolbar button and shortcut when supported. Typing `/` at the draft start opens provider Skills and Sphyrna commands; a selected skill becomes a pill. The exact Sphyrna commands remain undecided. See `components/new-session/` and `components/composer/` fixtures.
 
 The connected mode controls use provider-native choices under D-44. Selection
 applies to the next accepted message; an in-flight change disables the controls
@@ -52,7 +56,7 @@ visual review; it does not replace the approved baseline.
 ## Planned surfaces and choices
 
 - Changes shows current uncommitted workspace changes with compact Staged/Unstaged/New file labels, no Turn scope picker or rollup (D-43). The real read-only query/panel is connected; provider cards are separate receipts. Open/reopen, Refresh and settled work refresh the list; external edits are not continuously watched. Non-Git remains usable with an honest state; Initialize Git and detailed Git/branch actions are later. New workspace-changes fixtures are pending acceptance. Search is a centered ⌘K palette with recent Sessions when empty and Session/message results while typing.
-- A thin status bar's chosen anatomy is settings and CPU/memory with a per-Session breakdown on the left, working Session count and Keep computer awake (On, Agent, Off) on the right. Resource usage (X16) and Keep awake (R7) are M2 under D-39; measurement and native lifecycle remain to be specified. M1 keeps settings access and working count.
+- The status bar (the sidebar's foot) keeps its chosen anatomy: settings and CPU/memory with a per-Session breakdown on the left, working Session count and Keep computer awake (On, Agent, Off) on the right. Resource usage (X16) and Keep awake (R7) are M2 under D-39; measurement and native lifecycle remain to be specified. M1 keeps settings access and working count.
 - Appearance is connected; its choices are under [Retained detailed choices](#retained-detailed-choices). Accent choice is later. A new worktree chooses its base branch, defaulting to current. Provider-supported restart continuation is off by default and offers Continue now and Cancel during its countdown.
 - Shortcuts: ⌘N new Session, ⌘K search, ⌘B sidebar, ⌘, settings, ⌘⇧D changes, ⇧⌘P plan mode, ⌘↑/⌘↓ previous/next Session, ⌘1/⌘2 sidebar view, Esc stop; Ctrl replaces ⌘ off macOS. Only implemented capabilities are offered.
 - Session tags were dropped. The [inventory](../reference/t3code-inventory.md), specs and the Linear issues ([old identifier map](../backlog.md#old-identifiers)) govern scope and outstanding work; fixtures do not authorize future functionality.
@@ -69,8 +73,9 @@ expand the implementation scope above.
   description and skill scope. Arrows navigate, Enter/Tab chooses, Escape dismisses
   for that draft; Backspace at the start removes the last selected skill pill.
   Sphyrna commands (R8) are designed with Skills in M2; samples are not the final command set.
-- Settings is a full page with General, Appearance, Session view, Notifications
-  and Providers navigation, a breadcrumb/header close action and Escape dismissal.
+- Settings is a full page in the shell's frame: General, Appearance, Session view,
+  Notifications and Providers navigation on the chrome, the page in the inset panel,
+  the breadcrumb and close action on the window bar, and Escape dismissal.
   General contains sidebar view/order and separately specified Session policies.
   Session detail levels are reasoning Hidden/Folded/Open, tools and command output
   Folded/Open. Notifications has a master switch plus Work completes/Input is
@@ -91,7 +96,8 @@ expand the implementation scope above.
   joined M1 in D-47. While both surfaces are opaque, a note says Amount and Material
   apply once one of them is translucent (pending owner acceptance, GEN-47).
 - The UI system pass's bolder moves (GEN-63), approved in their fixtures on
-  2026-11-16: an empty surface (the landing, New session) has one 20px title; the
+  2026-11-16: an empty surface has one 20px title (the landing; New session gave
+  its title up for the texture in the Capy revision); the
   composer comes forward while it holds focus; a working Turn's "Working for …"
   line carries one soft shimmer; a dialog dims and softly blurs the app behind it;
   keys are drawn as keycaps (shortcut list, palette footer). The
