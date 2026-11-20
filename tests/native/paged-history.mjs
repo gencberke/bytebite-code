@@ -33,9 +33,37 @@ const traffic = async (app) =>
     )
     .map((r) => r.message.method)
 
-async function completed(app, prompt) {
+const workspaceBusy = (app) =>
+  app.browser.execute(() => /already active in|active or cleaning up in this workspace/.test(document.body.innerText))
+
+/**
+ * One active Turn per workspace, cleanup included (D-30): a new Session's first message in
+ * the same folder is refused while the previous Turn's provider process is still exiting,
+ * and the draft stays. Each refusal is answered by sending the kept draft again.
+ */
+async function sendInSameWorkspace(app, prompt) {
+  await app.browser.$('textarea[aria-label="Message"]').setValue(prompt)
+  await app.browser.$('button[aria-label="Send"]').click()
+  await until(
+    async () => {
+      if (await app.browser.$('[data-turn-status]').isExisting()) return true
+      if (!(await workspaceBusy(app))) return false
+      await app.browser.$('button[aria-label="Send"]').click()
+      await until(
+        async () => (await app.browser.$('[data-turn-status]').isExisting()) || !(await workspaceBusy(app)),
+        'the resend answered',
+        5000
+      ).catch(() => {})
+      return false
+    },
+    'first Turn created once the workspace is free',
+    45000
+  )
+}
+
+async function completed(app, prompt, { sameWorkspace = false } = {}) {
   const before = (await app.records()).filter((r) => r.direction === 'out' && r.message.method === 'turn/start').length
-  await app.send(prompt)
+  await (sameWorkspace ? sendInSameWorkspace(app, prompt) : app.send(prompt))
   await until(
     async () =>
       (await lastStatus(app)) === 'completed' &&
@@ -301,6 +329,11 @@ export async function historyResync(app) {
   await app.send('Request approval while I read older saved history.')
   await until(async () => (await lastStatus(app)) === 'working', 'current work before its approval')
   await position(app, 0)
+  // The top edge reads the older Turns by itself; content readiness alone can pass before that read lands.
+  await until(
+    async () => !(await app.browser.$$('[data-slot="history-edge"]')).length,
+    'older saved Turns read to the start'
+  )
   await ready(app)
   const before = await position(app, 20)
   const beforeTraffic = await traffic(app)
@@ -523,7 +556,7 @@ export async function historySelection(app) {
   const a = (await app.identity()).session
   await app.newSession()
   const sentinel = 'Other Session sentinel'
-  await completed(app, sentinel)
+  await completed(app, sentinel, { sameWorkspace: true })
   const b = (await app.identity()).session
   const baseline = await traffic(app)
   const holdBody = async () => {
@@ -660,10 +693,21 @@ export async function historyNestedResync(app) {
     await position(app, 0)
     await until(() => shows('0000'), 'the open run read back to its first call', 45000)
     await ready(app)
-    for (let step = 0; step < 40 && !(await shows('0180')); step++) {
+    // A gap whose upper edge has passed above the view fills above it, keeping the rows in
+    // view in place, so the walk turns back when it has passed call 180.
+    for (let step = 0; step < 60 && !(await shows('0180')); step++) {
       await app.browser.executeAsync((done) => {
         const el = document.querySelector('[data-slot="history-scroll"]')
-        el.scrollTop += el.clientHeight / 2
+        const box = el.getBoundingClientRect()
+        const parts = [...el.querySelectorAll('[data-slot="tool-line"]')]
+          .filter((row) => {
+            const rect = row.getBoundingClientRect()
+            return rect.bottom > box.top && rect.top < box.bottom
+          })
+          .map((row) => Number(/history part (\d{4})/.exec(row.textContent)?.[1]))
+          .filter((part) => Number.isFinite(part))
+        const past = parts.length > 0 && Math.min(...parts) > 180
+        el.scrollTop += (past ? -1 : 1) * (el.clientHeight / 2)
         el.dispatchEvent(new Event('scroll'))
         requestAnimationFrame(() => requestAnimationFrame(done))
       })
@@ -683,7 +727,8 @@ export async function historyNestedResync(app) {
     await app.browser.execute((id) => {
       const row = document.querySelector(`[data-item-id="${id}"]`)
       const outer = document.querySelector('[data-slot="history-scroll"]')
-      outer.scrollTop += row.getBoundingClientRect().top - outer.getBoundingClientRect().top
+      // Round up, so a fractional layout cannot leave the row above overlapping the top edge.
+      outer.scrollTop += Math.ceil(row.getBoundingClientRect().top - outer.getBoundingClientRect().top)
       const pre = row.querySelector('pre.max-h-64')
       pre.scrollTop = 160
       window.__nestedOutput = pre
