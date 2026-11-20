@@ -19,19 +19,13 @@ struct NativeQuestion {
     other: bool,
 }
 
-fn object_with_keys<'a>(
-    value: &'a Value,
-    allowed: &[&str],
-) -> Result<&'a Map<String, Value>, String> {
-    let object = value
+fn object(value: &Value) -> Result<&Map<String, Value>, String> {
+    value
         .as_object()
-        .ok_or("Codex question: expected an object")?;
-    if object.keys().any(|key| !allowed.contains(&key.as_str())) {
-        return Err("Codex question: unsupported field".into());
-    }
-    Ok(object)
+        .ok_or_else(|| "Codex question: expected an object".into())
 }
-fn nonempty<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
+
+fn nonempty<'a>(value: &'a Map<String, Value>, key: &str) -> Result<&'a str, String> {
     value
         .get(key)
         .and_then(Value::as_str)
@@ -45,17 +39,15 @@ pub(crate) fn normalize(
     thread_id: &str,
     turn_id: &str,
 ) -> Result<(String, Request, ProviderEvent), String> {
-    object_with_keys(
-        params,
-        &[
-            "threadId",
-            "turnId",
-            "itemId",
-            "isBlocking",
-            "autoResolutionMs",
-            "questions",
-        ],
-    )?;
+    let params = object(params)?;
+    if params.keys().any(|key| {
+        !matches!(
+            key.as_str(),
+            "threadId" | "turnId" | "itemId" | "isBlocking" | "autoResolutionMs" | "questions"
+        )
+    }) {
+        return Err("Codex question: unsupported field".into());
+    }
     if nonempty(params, "threadId")? != thread_id || nonempty(params, "turnId")? != turn_id {
         return Err("Codex question belongs to another thread or Turn".into());
     }
@@ -78,10 +70,7 @@ pub(crate) fn normalize(
     let mut native_questions = Vec::new();
     let mut questions = Vec::new();
     for raw in raw_questions {
-        object_with_keys(
-            raw,
-            &["id", "header", "question", "options", "isOther", "isSecret"],
-        )?;
+        let raw = object(raw)?;
         let question_id = nonempty(raw, "id")?.to_string();
         if !question_ids.insert(question_id.clone()) {
             return Err("Codex question: duplicate question id".into());
@@ -104,7 +93,7 @@ pub(crate) fn normalize(
         let mut choices = HashMap::new();
         let mut options = Vec::new();
         for (index, raw_option) in raw_options.iter().enumerate() {
-            object_with_keys(raw_option, &["label", "description"])?;
+            let raw_option = object(raw_option)?;
             let label = nonempty(raw_option, "label")?;
             if !labels.insert(label.trim().to_string()) {
                 return Err("Codex question: ambiguous duplicate option label".into());

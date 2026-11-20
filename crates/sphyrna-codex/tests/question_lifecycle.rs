@@ -163,10 +163,17 @@ fn ended(snapshot: &Snapshot) -> bool {
 
 #[tokio::test]
 async fn preserves_exact_answers_without_claiming_outcomeless_closure_confirms_delivery() {
-    for scenario in ["question-number", "question-string"] {
+    for scenario in ["question-number", "question-string", "question-unknown"] {
         let h = Harness::new(scenario);
         h.start().await;
-        let pending = h.wait(|s| request_count(s, 1)).await;
+        let pending = h.wait(|s| request_count(s, 1) || ended(s)).await;
+        let turn = &pending.sessions[0].turns[0];
+        assert_eq!(
+            turn.status,
+            TurnStatus::Working,
+            "{scenario}: {:?}",
+            turn.error
+        );
         let request = &pending.sessions[0].requests[0];
         let reference: Value = serde_json::from_str(&request.provider_reference).unwrap();
         assert_eq!(reference["turnId"], "native-turn");
@@ -337,19 +344,59 @@ async fn reused_native_rpc_id_is_refused_instead_of_misrouting_a_late_resolution
 
 #[tokio::test]
 async fn unsupported_and_unverifiable_requests_fail_without_answering() {
-    for scenario in [
-        "question-secret",
-        "question-unverifiable-secret",
-        "question-duplicate-label",
-        "question-duplicate-id",
-        "question-missing-item",
-        "question-not-live",
-        "question-fractional-id",
-        "question-auto",
-        "question-unknown",
-        "question-null-options",
-        "question-request-wrong-thread",
-        "question-request-wrong-turn",
+    for (scenario, error) in [
+        (
+            "question-secret",
+            "Unsupported Codex secret or unverifiable question",
+        ),
+        (
+            "question-unverifiable-secret",
+            "Unsupported Codex secret or unverifiable question",
+        ),
+        (
+            "question-unverifiable-other",
+            "Codex question: unverifiable Other support",
+        ),
+        (
+            "question-duplicate-label",
+            "Codex question: ambiguous duplicate option label",
+        ),
+        (
+            "question-missing-option-description",
+            "Codex question: missing option description",
+        ),
+        (
+            "question-duplicate-id",
+            "Codex question: duplicate question id",
+        ),
+        (
+            "question-missing-item",
+            "Codex question: missing or empty itemId",
+        ),
+        (
+            "question-not-live",
+            "Codex question arrived without a confirmed live Turn",
+        ),
+        (
+            "question-fractional-id",
+            "Codex request id must be an integer or string",
+        ),
+        (
+            "question-auto",
+            "Unsupported Codex question with automatic resolution",
+        ),
+        (
+            "question-null-options",
+            "Unsupported Codex question without choices",
+        ),
+        (
+            "question-request-wrong-thread",
+            "Codex event belongs to another thread",
+        ),
+        (
+            "question-request-wrong-turn",
+            "Codex event belongs to another Turn",
+        ),
     ] {
         let h = Harness::new(scenario);
         h.start().await;
@@ -357,6 +404,11 @@ async fn unsupported_and_unverifiable_requests_fail_without_answering() {
         assert_eq!(
             snapshot.sessions[0].turns[0].status,
             TurnStatus::Failed,
+            "{scenario}"
+        );
+        assert_eq!(
+            snapshot.sessions[0].turns[0].error.as_deref(),
+            Some(error),
             "{scenario}"
         );
         assert!(snapshot.sessions[0].requests.is_empty(), "{scenario}");

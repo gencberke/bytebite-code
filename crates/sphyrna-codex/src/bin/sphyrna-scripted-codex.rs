@@ -596,7 +596,12 @@ async fn main() {
                             "question-duplicate-id"=>params["questions"][1]["id"]=json!("color"),
                             "question-missing-item"=>{params.as_object_mut().unwrap().remove("itemId");},
                             "question-auto"=>params["autoResolutionMs"]=json!(10),
-                            "question-unknown"=>params["questions"][0]["multiSelect"]=json!(true),
+                            "question-unknown"=>{
+                                params["questions"][0]["uiHint"]=json!({"style":"compact"});
+                                params["questions"][0]["options"][0]["badge"]=json!("recommended");
+                            },
+                            "question-unverifiable-other"=>{params["questions"][0].as_object_mut().unwrap().remove("isOther");},
+                            "question-missing-option-description"=>{params["questions"][0]["options"][0].as_object_mut().unwrap().remove("description");},
                             "question-null-options"=>params["questions"][0]["options"]=Value::Null,
                             "question-request-wrong-thread"=>params["threadId"]=json!("another-thread"),
                             "question-request-wrong-turn"=>params["turnId"]=json!("another-turn"),

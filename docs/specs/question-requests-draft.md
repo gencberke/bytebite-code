@@ -77,10 +77,11 @@ by this slice.
 
 The adapter requires the current native thread and a Turn whose start response
 confirmed `inProgress`, a nonempty item ID, explicit blocking and non-secret
-flags, nonempty choices with distinct labels,
-and an explicit Other flag. It refuses unknown fields, automatic resolution,
-missing or malformed identities/fields, secret, null/empty choices, duplicate
-IDs or labels and other unverifiable blocking forms; these fail the Turn.
+flags, an explicit Boolean Other flag and nonempty choices with distinct
+labels and string descriptions. It ignores extra fields in question and option
+objects. Unknown fields in the RPC envelope, automatic resolution, missing or
+malformed identities or required fields, secret input, null or empty choices,
+duplicate IDs or labels and other unverifiable blocking forms fail the Turn.
 A correlated nonblocking request is refused with an RPC error, records a notice
 and leaves the Turn running. Diagnostic tracing omits payloads marked secret or
 without a verifiable non-secret flag. The adapter preserves string versus
