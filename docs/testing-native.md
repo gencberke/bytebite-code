@@ -554,8 +554,11 @@ and stale delayed reads that native input cannot deterministically schedule.
 The [journey record](journeys.md#a3-current-uncommitted-workspace-changes) records actual
 runs, comparison and remaining limits; no broader paging/live/M1 pass is implied.
 
-The workspace case applies the actual copied executable/symlink patches in a
-second disposable repository and checks mode, type and bytes. It also checks
+The workspace case applies OS clipboard patches in a second disposable
+repository. It checks executable and symlink modes, file/directory replacements
+one row at a time, and both sections of a tracked file changing to a symlink.
+It exercises custom diff prefixes and compares both rendered lines with the
+pending `trackedTypeChange` fixture. It also checks
 that unavailable counts do not say zero in accessible disclosure text. The
 focused rendered-content regression is
 `pnpm --dir apps/desktop exec tsx --tsconfig tsconfig.app.json --test tests/changed-file-counts.test.tsx`.

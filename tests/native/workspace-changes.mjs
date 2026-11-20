@@ -6,12 +6,16 @@ import { tmpdir } from 'node:os'
 import { until } from './codex-app.mjs'
 
 // Git mutations below only prepare this scenario's disposable external workspace.
-function git(app, ...args) {
+function runGit(workspace, args, input) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')))
-  return execFileSync('git', ['-C', app.workspace, '-c', 'core.hooksPath=/dev/null', ...args], {
+  return execFileSync('git', ['-C', workspace, '-c', 'core.hooksPath=/dev/null', ...args], {
     env: { ...env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
-    encoding: 'utf8'
+    encoding: 'utf8',
+    input
   })
+}
+function git(app, ...args) {
+  return runGit(app.workspace, args)
 }
 async function identity(app) {
   return {
@@ -36,19 +40,25 @@ async function refresh(app, count) {
   await panel(app).$('button[aria-label="Refresh changes"]').click()
   if (count !== undefined) await loaded(app, count)
 }
-async function rows(app, path, layer) {
+async function signedRows(app, path, layer) {
   return app.browser.execute(
     (path, layer) => {
       const file = [...document.querySelectorAll('[data-change-path]')].find(
         (node) => node.dataset.changePath === path && node.dataset.changeLayer === layer
       )
-      return [...(file?.querySelector('diffs-container')?.shadowRoot?.querySelectorAll('[data-line]') ?? [])].map(
-        (node) => node.textContent.replace(/\n$/, '')
+      return [...(file?.querySelectorAll('diffs-container') ?? [])].flatMap((container) =>
+        [...(container.shadowRoot?.querySelectorAll('[data-line]') ?? [])].map((line) => {
+          const indicator = getComputedStyle(line, '::before').content
+          return [indicator === '"+"' ? '+' : indicator === '"-"' ? '-' : ' ', line.textContent.replace(/\n$/, '')]
+        })
       )
     },
     path,
     layer
   )
+}
+async function rows(app, path, layer) {
+  return (await signedRows(app, path, layer)).map(([, line]) => line)
 }
 async function expand(app, path, layer) {
   const file = section(app, path, layer)
@@ -56,23 +66,156 @@ async function expand(app, path, layer) {
   if ((await disclosure.getAttribute('aria-expanded')) !== 'true') await disclosure.click()
   return file
 }
-async function copy(app, path, layer, expected) {
+async function copiedDiff(app, path, layer) {
   const previous = execFileSync('/usr/bin/pbpaste')
   try {
     const button = section(app, path, layer).$('button[aria-label="Copy diff"]')
     await button.click()
     await until(async () => (await button.getAttribute('aria-label')) === 'Copied', 'workspace diff copied')
-    assert.equal(execFileSync('/usr/bin/pbpaste', { encoding: 'utf8' }), expected)
-    app.result.assertions.push(`Exact OS clipboard for ${layer} ${path}`)
+    return execFileSync('/usr/bin/pbpaste', { encoding: 'utf8' })
   } finally {
     execFileSync('/usr/bin/pbcopy', { input: previous })
   }
+}
+async function copy(app, path, layer, expected) {
+  assert.equal(await copiedDiff(app, path, layer), expected)
+  app.result.assertions.push(`Exact OS clipboard for ${layer} ${path}`)
 }
 async function quiet(app) {
   const text = await panel(app).getText()
   assert.match(text, /Uncommitted/)
   assert.doesNotMatch(text, /All changes|Turn \d|Revert|Initialize Git|checkpoint/i)
   assert.equal(await panel(app).$('button[aria-haspopup="menu"]').isExisting(), false)
+}
+
+const typeChangePath = 'tracked-type.txt'
+const oldTypeContent = 'regular file before'
+const linkTarget = 'new-target.txt'
+const typeChangeRows = [
+  ['-', oldTypeContent],
+  ['+', linkTarget]
+]
+
+async function writeReplacementBaseline(workspace) {
+  await writeFile(join(workspace, typeChangePath), `${oldTypeContent}\n`)
+  await writeFile(join(workspace, 'file-to-directory'), 'original parent file\n')
+  await mkdir(join(workspace, 'directory-to-file'))
+  await writeFile(join(workspace, 'directory-to-file/child.txt'), 'original child file\n')
+}
+
+async function expectStagedRows(app, path, expected) {
+  const file = await expand(app, path, 'staged')
+  await file.scrollIntoView({ block: 'center' })
+  const visible = await until(async () => {
+    const lines = await signedRows(app, path, 'staged')
+    return lines.length >= expected.length && lines
+  }, `Pierre rows for ${path}`)
+  assert.deepEqual(visible, expected)
+}
+
+async function applyCopiedPatches(app) {
+  const applied = await mkdtemp(join(tmpdir(), 'sphyrna-patch-copy-'))
+  try {
+    runGit(applied, ['init', '-q'])
+    await writeReplacementBaseline(applied)
+    runGit(applied, ['add', '.'])
+
+    await writeFile(join(app.workspace, 'run.sh'), '#!/bin/sh\necho exact\n')
+    await chmod(join(app.workspace, 'run.sh'), 0o755)
+    await symlink('run.sh', join(app.workspace, 'shortcut'))
+    await refresh(app, 2)
+    for (const path of ['run.sh', 'shortcut']) {
+      await expand(app, path, 'untracked')
+      runGit(applied, ['apply', '--index', '-'], await copiedDiff(app, path, 'untracked'))
+    }
+    assert.notEqual((await lstat(join(applied, 'run.sh'))).mode & 0o111, 0)
+    assert.equal(await readFile(join(applied, 'run.sh'), 'utf8'), '#!/bin/sh\necho exact\n')
+    assert.ok((await lstat(join(applied, 'shortcut'))).isSymbolicLink())
+    assert.equal(await readlink(join(applied, 'shortcut')), 'run.sh')
+    await app.appearance('workspace-mode-preserving-copy')
+    app.result.assertions.push(
+      'Actual OS clipboard patches preserve executable permission and symlink type when applied in a disposable repository; unavailable counts are not announced as zero'
+    )
+    await rm(join(app.workspace, 'shortcut'))
+    await rm(join(app.workspace, 'run.sh'))
+
+    git(app, 'config', 'diff.srcprefix', 'source tree:')
+    git(app, 'config', 'diff.dstprefix', 'destination tree:')
+    git(app, 'config', 'diff.noprefix', 'false')
+    await rm(join(app.workspace, typeChangePath))
+    await symlink(linkTarget, join(app.workspace, typeChangePath))
+    git(app, 'add', typeChangePath)
+    await refresh(app, 1)
+    await expectStagedRows(app, typeChangePath, typeChangeRows)
+    await app.appearance('workspace-type-change')
+    const typePatch = await copiedDiff(app, typeChangePath, 'staged')
+    assert.equal(
+      typePatch,
+      git(
+        app,
+        'diff',
+        '--cached',
+        '--no-color',
+        '--no-ext-diff',
+        '--no-textconv',
+        '--no-renames',
+        '--src-prefix=a/',
+        '--dst-prefix=b/',
+        '--',
+        typeChangePath
+      )
+    )
+    runGit(applied, ['apply', '--index', '-'], typePatch)
+    assert.equal(await readlink(join(applied, typeChangePath)), linkTarget)
+    app.result.assertions.push(
+      'Both tracked type-change sections render and apply from the OS clipboard with configured prefixes'
+    )
+
+    git(app, 'config', 'diff.noprefix', 'true')
+    await rm(join(app.workspace, 'file-to-directory'))
+    await mkdir(join(app.workspace, 'file-to-directory'))
+    await writeFile(join(app.workspace, 'file-to-directory/child.txt'), 'replacement child file\n')
+    await rm(join(app.workspace, 'directory-to-file'), { recursive: true })
+    await writeFile(join(app.workspace, 'directory-to-file'), 'replacement parent file\n')
+    git(app, 'add', '-A', '--', 'file-to-directory', 'directory-to-file')
+    await refresh(app, 5)
+
+    for (const [path, sign, line] of [
+      ['file-to-directory', '-', 'original parent file'],
+      ['file-to-directory/child.txt', '+', 'replacement child file'],
+      ['directory-to-file/child.txt', '-', 'original child file'],
+      ['directory-to-file', '+', 'replacement parent file']
+    ]) {
+      await expectStagedRows(app, path, [[sign, line]])
+      runGit(applied, ['apply', '--index', '-'], await copiedDiff(app, path, 'staged'))
+      if (sign === '-') await assert.rejects(lstat(join(applied, path)), { code: 'ENOENT' })
+      else assert.equal(await readFile(join(applied, path), 'utf8'), `${line}\n`)
+    }
+    app.result.assertions.push(
+      'Staged file/directory replacements render and apply one exact path at a time with diff.noprefix'
+    )
+  } finally {
+    await rm(applied, { recursive: true, force: true })
+  }
+}
+
+async function captureTypeChangeFixture(app) {
+  const origin = await app.browser.getUrl()
+  try {
+    await app.browser.url(
+      new URL(
+        '/fixtures.html?file=components/changes-panel/workspace-changes&state=trackedTypeChange&bare=1&motion=reduced',
+        origin
+      ).href
+    )
+    await app.browser.$('[data-fixture-root]').waitForExist({ timeout: 15000 })
+    await section(app, typeChangePath, 'staged').waitForDisplayed({ timeout: 15000 })
+    await expectStagedRows(app, typeChangePath, typeChangeRows)
+    await app.appearance('fixture-workspace-type-change')
+  } finally {
+    await app.browser.url(origin)
+    await app.browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
+  }
 }
 
 export async function workspaceChanges(app) {
@@ -84,6 +227,7 @@ export async function workspaceChanges(app) {
   await writeFile(join(app.workspace, '.gitignore'), '.codex/\nignored.txt\n')
   await writeFile(join(app.workspace, 'same.txt'), 'original\n')
   await writeFile(join(app.workspace, 'deleted.txt'), 'deleted original\n')
+  await writeReplacementBaseline(app.workspace)
   git(app, 'add', '.')
   git(app, 'commit', '-qm', 'Native disposable baseline')
   await writeFile(join(app.workspace, 'same.txt'), 'staged\n')
@@ -277,35 +421,9 @@ export async function workspaceChanges(app) {
   }
   await panel(app).$('button=Retry').click()
   await loaded(app, 0)
-  await writeFile(join(app.workspace, 'run.sh'), '#!/bin/sh\necho exact\n')
-  await chmod(join(app.workspace, 'run.sh'), 0o755)
-  await symlink('run.sh', join(app.workspace, 'shortcut'))
-  await refresh(app, 2)
-  const applied = await mkdtemp(join(tmpdir(), 'sphyrna-patch-copy-'))
-  const previousClipboard = execFileSync('/usr/bin/pbpaste')
-  try {
-    execFileSync('git', ['-C', applied, 'init', '-q'])
-    for (const path of ['run.sh', 'shortcut']) {
-      await expand(app, path, 'untracked')
-      const button = section(app, path, 'untracked').$('button[aria-label="Copy diff"]')
-      await button.click()
-      await until(async () => (await button.getAttribute('aria-label')) === 'Copied', 'mode-preserving patch copied')
-      const patch = execFileSync('/usr/bin/pbpaste')
-      execFileSync('git', ['-C', applied, 'apply', '-'], { input: patch })
-    }
-    assert.notEqual((await lstat(join(applied, 'run.sh'))).mode & 0o111, 0)
-    assert.equal(await readFile(join(applied, 'run.sh'), 'utf8'), '#!/bin/sh\necho exact\n')
-    assert.ok((await lstat(join(applied, 'shortcut'))).isSymbolicLink())
-    assert.equal(await readlink(join(applied, 'shortcut')), 'run.sh')
-    await app.appearance('workspace-mode-preserving-copy')
-    app.result.assertions.push(
-      'Actual OS clipboard patches preserve executable permission and symlink type when applied in a disposable repository; unavailable counts are not announced as zero'
-    )
-  } finally {
-    execFileSync('/usr/bin/pbcopy', { input: previousClipboard })
-    await rm(applied, { recursive: true, force: true })
-  }
+  await applyCopiedPatches(app)
   app.result.assertions.push(
     'No Git, configured filter, actual Git failure, missing folder, Retry and clean are distinct visible states'
   )
+  await captureTypeChangeFixture(app)
 }

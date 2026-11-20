@@ -78,6 +78,7 @@ mod current {
         path: String,
         old: Option<String>,
         new: Option<String>,
+        type_changed: bool,
     }
     fn invalid(message: &str) -> CheckpointError {
         CheckpointError::Invalid(message.into())
@@ -173,6 +174,7 @@ mod current {
                     path: path.to_str().unwrap().into(),
                     old: if submodule { None } else { old },
                     new: if submodule { None } else { new },
+                    type_changed: code == b'T',
                 });
             };
             if conflict {
@@ -259,6 +261,40 @@ mod current {
         value.message = Some(message.into());
         value.patch = None;
     }
+    fn exclude_descendants(path: &str) -> String {
+        // Git's literal pathspec also matches descendants. Exclude everything
+        // below the exact path before Git loads any of those file bodies.
+        let mut pattern = String::from(":(top,exclude,glob)");
+        for character in path.chars() {
+            if matches!(character, '*' | '?' | '[' | '\\') {
+                pattern.push('\\');
+            }
+            pattern.push(character);
+        }
+        pattern.push_str("/**");
+        pattern
+    }
+
+    fn type_change_counts(body: &str) -> Option<(u32, u32)> {
+        // Git emits a deletion and an addition but computes numstat by comparing
+        // the two blobs directly. Count the actual hunk lines across both sections.
+        let (mut additions, mut deletions) = (0, 0);
+        let mut in_hunk = false;
+        for line in body.split('\n') {
+            if line.starts_with("diff --git ") {
+                in_hunk = false;
+            } else if line.starts_with("@@ ") {
+                in_hunk = true;
+            } else if in_hunk {
+                additions += u32::from(line.starts_with('+'));
+                deletions += u32::from(line.starts_with('-'));
+            } else if line.starts_with("Binary files ") {
+                return None;
+            }
+        }
+        Some((additions, deletions))
+    }
+
     fn patch(entry: &mut Entry, output: ReadOutput) -> Result<()> {
         if output.limited {
             mark(
@@ -269,14 +305,18 @@ mod current {
             return Ok(());
         }
         let data = git_read::checked(output)?;
-        let Some(end) = data.iter().position(|byte| *byte == 0) else {
+        if data.is_empty() {
             mark(
                 &mut entry.file,
                 Availability::Metadata,
                 "No line diff for this file metadata change.",
             );
             return Ok(());
-        };
+        }
+        let end = data
+            .iter()
+            .position(|byte| *byte == 0)
+            .ok_or_else(|| invalid("Missing Git diff counts"))?;
         let mut stats = data[..end].splitn(3, |byte| *byte == b'\t');
         let added = stats
             .next()
@@ -284,6 +324,10 @@ mod current {
         let removed = stats
             .next()
             .ok_or_else(|| invalid("Invalid Git diff counts"))?;
+        let body = data[end + 1..]
+            .strip_prefix(&[0])
+            .filter(|_| stats.next() == Some(entry.path.as_bytes()))
+            .ok_or_else(|| invalid("Git returned a diff for an unexpected path"))?;
         if added == b"-" || removed == b"-" {
             mark(
                 &mut entry.file,
@@ -292,15 +336,34 @@ mod current {
             );
             return Ok(());
         }
-        entry.file.additions = text(added)?
-            .parse()
-            .map_err(|_| invalid("Invalid Git addition count"))?;
-        entry.file.deletions = text(removed)?
-            .parse()
-            .map_err(|_| invalid("Invalid Git deletion count"))?;
-        let body = data[end + 1..]
-            .strip_prefix(&[0])
-            .unwrap_or(&data[end + 1..]);
+        let Ok(body) = std::str::from_utf8(body) else {
+            mark(
+                &mut entry.file,
+                Availability::Binary,
+                "Binary or non-UTF-8 file.",
+            );
+            return Ok(());
+        };
+        (entry.file.additions, entry.file.deletions) = if entry.type_changed {
+            let Some(counts) = type_change_counts(body) else {
+                mark(
+                    &mut entry.file,
+                    Availability::Binary,
+                    "Binary file changed.",
+                );
+                return Ok(());
+            };
+            counts
+        } else {
+            (
+                text(added)?
+                    .parse()
+                    .map_err(|_| invalid("Invalid Git addition count"))?,
+                text(removed)?
+                    .parse()
+                    .map_err(|_| invalid("Invalid Git deletion count"))?,
+            )
+        };
         if entry.file.additions == 0 && entry.file.deletions == 0 {
             mark(
                 &mut entry.file,
@@ -309,15 +372,7 @@ mod current {
             );
             return Ok(());
         }
-        if let Ok(body) = std::str::from_utf8(body) {
-            entry.file.patch = Some(body.to_owned());
-        } else {
-            mark(
-                &mut entry.file,
-                Availability::Binary,
-                "Binary or non-UTF-8 file.",
-            );
-        }
+        entry.file.patch = Some(body.to_owned());
         Ok(())
     }
     fn untracked(entry: &mut Entry, file: working_file::WorkingFile) -> Result<()> {
@@ -547,7 +602,9 @@ mod current {
                         }
                     }
                 }
-                let mut args = vec!["diff"];
+                let pathspec = format!(":(top,literal){}", entry.path);
+                let exclude = exclude_descendants(&entry.path);
+                let mut args = vec!["--no-literal-pathspecs", "diff"];
                 if entry.file.layer == Layer::Staged {
                     args.push("--cached");
                 }
@@ -560,8 +617,11 @@ mod current {
                     "--no-color",
                     "--no-renames",
                     "--ignore-submodules=dirty",
+                    "--src-prefix=a/",
+                    "--dst-prefix=b/",
                     "--",
-                    &entry.path,
+                    &pathspec,
+                    &exclude,
                 ]);
                 patch(entry, git.run(&args, None, PATCH_BYTES, deadline)?)?;
             }

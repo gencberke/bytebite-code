@@ -234,6 +234,11 @@ timing, conflict/partial-list native images and physical input/motion are open.
 The readable narrow capture uses the existing Hide sidebar action; it does not
 pass automatic shared-shell responsiveness with both sidebars open.
 
+The pending `workspace-changes/trackedTypeChange` fixture uses the existing
+Changes row for a tracked file replaced by a symlink. Both patch sections are
+visible in the expanded row. Owner acceptance is tracked in
+[GEN-96](https://linear.app/gencberke/issue/GEN-96).
+
 ## A4 ordinary-message prepend anchor — 2026-11-14
 
 The [A4 record](../journeys.md#a4-older-message-reading-position) pins source,

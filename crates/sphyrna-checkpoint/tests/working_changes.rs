@@ -1,6 +1,7 @@
 use sphyrna_checkpoint::read_workspace_changes;
 use sphyrna_contracts::{
-    WorkspaceChangeLayer as Layer, WorkspaceChangesData, WorkspacePatchAvailability as Availability,
+    WorkspaceChangeLayer as Layer, WorkspaceChangesData, WorkspaceFileChange,
+    WorkspacePatchAvailability as Availability,
 };
 use std::{fs, path::Path, process::Command};
 
@@ -44,6 +45,212 @@ fn identity(root: &Path) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         git(root, &["rev-parse", "HEAD"]),
         git(root, &["for-each-ref"]),
     )
+}
+
+fn row<'a>(
+    changes: &'a [WorkspaceFileChange],
+    path: &str,
+    layer: Layer,
+) -> &'a WorkspaceFileChange {
+    changes
+        .iter()
+        .find(|file| file.path == path && file.layer == layer)
+        .unwrap_or_else(|| panic!("Missing {layer:?} row for {path:?}"))
+}
+
+fn apply_row(
+    destination: &Path,
+    file: &WorkspaceFileChange,
+    expected_stats: &[(u32, u32)],
+    repo_path: &str,
+) {
+    assert_eq!(file.availability, Availability::Ready, "{file:?}");
+    assert_eq!(
+        (file.additions, file.deletions),
+        (
+            expected_stats.iter().map(|(add, _)| add).sum::<u32>(),
+            expected_stats.iter().map(|(_, del)| del).sum::<u32>(),
+        ),
+        "{file:?}"
+    );
+    let patch = tempfile::NamedTempFile::new().unwrap();
+    fs::write(patch.path(), file.patch.as_ref().unwrap()).unwrap();
+    let patch = patch.path().to_str().unwrap();
+    let expected: String = expected_stats
+        .iter()
+        .map(|(add, del)| format!("{add}\t{del}\t{repo_path}\0"))
+        .collect();
+    assert_eq!(
+        git(destination, &["apply", "--numstat", "-z", patch]),
+        expected.as_bytes()
+    );
+    git(destination, &["apply", patch]);
+}
+
+#[test]
+fn staged_file_directory_replacements_copy_only_the_selected_path() {
+    let source = repo();
+    let destination = repo();
+    let root = source.path();
+    let applied = destination.path();
+    let old = "selected/Ω* [x]?\t\n\"\\";
+    let old_child = format!("{old}/child");
+    let new = "selected/dir";
+    let new_child = "selected/dir/old";
+    for dir in [root, applied] {
+        fs::create_dir_all(dir.join(new)).unwrap();
+        fs::write(dir.join(old), "old parent\n").unwrap();
+        fs::write(dir.join(new_child), "old child\ntwo\n").unwrap();
+        git(dir, &["add", "-A"]);
+        git(dir, &["commit", "-qm", "baseline"]);
+    }
+    fs::remove_file(root.join(old)).unwrap();
+    fs::create_dir(root.join(old)).unwrap();
+    fs::write(root.join(&old_child), "new child\n").unwrap();
+    fs::write(root.join(old).join("binary"), [0, 1, 2]).unwrap();
+    fs::write(
+        root.join(old).join("too-large"),
+        vec![b'x'; 1024 * 1024 + 1],
+    )
+    .unwrap();
+    fs::remove_dir_all(root.join(new)).unwrap();
+    fs::write(root.join(new), "new parent\ntwo\nthree\n").unwrap();
+    git(root, &["add", "-A"]);
+    let before = identity(root);
+    let changes = files(&root.join("selected"));
+    assert_eq!(identity(root), before);
+    assert_eq!(changes.len(), 6);
+    let staged = |path: &str| {
+        row(
+            &changes,
+            path.strip_prefix("selected/").unwrap(),
+            Layer::Staged,
+        )
+    };
+    apply_row(applied, staged(old), &[(0, 1)], old);
+    assert!(!applied.join(old).exists());
+    apply_row(applied, staged(&old_child), &[(1, 0)], &old_child);
+    apply_row(applied, staged(new_child), &[(0, 2)], new_child);
+    apply_row(applied, staged(new), &[(3, 0)], new);
+    for path in [old_child.as_str(), new] {
+        assert_eq!(
+            fs::read(applied.join(path)).unwrap(),
+            fs::read(root.join(path)).unwrap()
+        );
+    }
+    let binary = format!("{old}/binary");
+    let large = format!("{old}/too-large");
+    assert_eq!(staged(&binary).availability, Availability::Binary);
+    assert!(staged(&binary).patch.is_none());
+    assert_eq!(staged(&large).availability, Availability::Large);
+    assert!(staged(&large).patch.is_none());
+}
+
+#[test]
+fn unstaged_file_directory_replacements_copy_only_the_selected_layer() {
+    let source = repo();
+    let destination = repo();
+    let root = source.path();
+    let applied = destination.path();
+    for dir in [root, applied] {
+        fs::create_dir(dir.join("dir")).unwrap();
+        fs::write(dir.join("dir/old"), "old child\n").unwrap();
+        fs::write(dir.join("file"), "old parent\n").unwrap();
+        git(dir, &["add", "-A"]);
+        git(dir, &["commit", "-qm", "baseline"]);
+    }
+    fs::remove_file(root.join("file")).unwrap();
+    fs::create_dir(root.join("file")).unwrap();
+    fs::write(root.join("file/new"), "new child\n").unwrap();
+    fs::remove_dir_all(root.join("dir")).unwrap();
+    fs::write(root.join("dir"), "new parent\n").unwrap();
+    let changes = files(root);
+    assert_eq!(changes.len(), 4);
+    for (path, layer, stats) in [
+        ("file", Layer::Unstaged, (0, 1)),
+        ("file/new", Layer::Untracked, (1, 0)),
+        ("dir/old", Layer::Unstaged, (0, 1)),
+        ("dir", Layer::Untracked, (1, 0)),
+    ] {
+        apply_row(applied, row(&changes, path, layer), &[stats], path);
+    }
+    for path in ["dir", "file/new"] {
+        assert_eq!(
+            fs::read(applied.join(path)).unwrap(),
+            fs::read(root.join(path)).unwrap()
+        );
+    }
+}
+
+#[test]
+fn tracked_copy_uses_standard_prefixes_despite_repository_settings() {
+    let source = repo();
+    let destination = repo();
+    let root = source.path();
+    let applied = destination.path();
+    let path = ":literal *[a]?";
+    for dir in [root, applied] {
+        fs::write(dir.join(path), "before\n").unwrap();
+        fs::write(dir.join(":literal matcha!"), "neighbor before\n").unwrap();
+        git(dir, &["add", "-A"]);
+        git(dir, &["commit", "-qm", "baseline"]);
+    }
+    fs::write(root.join(path), "after\n").unwrap();
+    fs::write(root.join(":literal matcha!"), "neighbor after\n").unwrap();
+    git(root, &["config", "diff.srcPrefix", "original/from/"]);
+    git(root, &["config", "diff.dstPrefix", "changed/to/"]);
+    for config in [None, Some("diff.mnemonicPrefix"), Some("diff.noPrefix")] {
+        if let Some(key) = config {
+            git(root, &["config", key, "true"]);
+        }
+        let changes = files(root);
+        let file = row(&changes, path, Layer::Unstaged);
+        let patch = file.patch.as_deref().unwrap();
+        assert!(patch.starts_with(&format!("diff --git a/{path} b/{path}\n")));
+        apply_row(applied, file, &[(1, 1)], path);
+        assert_eq!(fs::read(applied.join(path)).unwrap(), b"after\n");
+        assert_eq!(
+            fs::read(applied.join(":literal matcha!")).unwrap(),
+            b"neighbor before\n"
+        );
+        git(applied, &["restore", "--", "."]);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn tracked_type_transitions_copy_both_sections_and_count_each_hunk() {
+    use std::os::unix::fs::symlink;
+    let source = repo();
+    let destination = repo();
+    let root = source.path();
+    let applied = destination.path();
+    let path = "shortcut";
+    let target = "same content";
+    for dir in [root, applied] {
+        symlink(target, dir.join(path)).unwrap();
+        git(dir, &["add", path]);
+        git(dir, &["commit", "-qm", "baseline"]);
+    }
+    fs::remove_file(root.join(path)).unwrap();
+    fs::write(root.join(path), target).unwrap();
+    git(root, &["add", path]);
+    fs::remove_file(root.join(path)).unwrap();
+    symlink("another target", root.join(path)).unwrap();
+    let changes = files(root);
+    assert_eq!(changes.len(), 2);
+    for layer in [Layer::Staged, Layer::Unstaged] {
+        let file = row(&changes, path, layer);
+        apply_row(applied, file, &[(0, 1), (1, 0)], path);
+        if file.layer == Layer::Staged {
+            assert!(fs::symlink_metadata(applied.join(path)).unwrap().is_file());
+            assert_eq!(fs::read_to_string(applied.join(path)).unwrap(), target);
+        }
+    }
+    assert_eq!(
+        fs::read_link(applied.join(path)).unwrap(),
+        Path::new("another target")
+    );
 }
 
 #[test]

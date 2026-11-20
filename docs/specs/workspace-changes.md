@@ -25,6 +25,10 @@ while opening the resolved path.
 - Keep staged and unstaged comparisons separate, with stable layer+path identity
   and visible compact labels. HEAD=A/index=B/worktree=A remains two changes.
   A staged deletion and a recreated untracked file also remain separate entries.
+- Each row describes exactly its own repository path and layer. When a file is
+  replaced by a directory or vice versa, each descendant has its own row. A
+  tracked file changing to or from a symlink keeps both Git patch sections in
+  the same row. Its counts include the lines removed and added in those sections.
 - Read the selected folder only, including a folder nested within a repository.
   Renames are represented as deletion/addition in this initial view.
 - Git without an initial commit is supported. No Git, missing workspace, query
@@ -69,7 +73,9 @@ resync/epoch replacement and disposal fence stale responses.
 
 The real Changes panel has no Turn scope, checkpoint notice, Initialize Git or
 Revert action. Preserve file disclosure/counts and line wrapping, with real
-Pierre bodies and exact copy of complete raw patches. New-file patches
+Pierre bodies and exact copy of complete raw patches. Both the display and
+the clipboard use standard Git `a/` and `b/` prefixes, including in
+repositories that customize or omit them. New-file patches
 include Git file-mode headers, preserving executable permission and symlink
 type when applied. Duplicate layer entries
 must have independent identities and the file count counts unique paths.
