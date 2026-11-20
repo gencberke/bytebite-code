@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { until } from './codex-app.mjs'
+import { showChanges, until } from './codex-app.mjs'
 
 // Git mutations below only prepare this scenario's disposable external workspace.
 function git(app, ...args) {
@@ -98,7 +98,7 @@ export async function workspaceChanges(app) {
   await app.partial()
   const session = (await app.identity()).session
   const before = await identity(app)
-  await app.browser.$('button[aria-label="Show changes"]').click()
+  await showChanges(app.browser)
   await loaded(app, 6)
   await quiet(app)
   assert.match(await panel(app).getText(), /5 files/)
@@ -184,7 +184,7 @@ export async function workspaceChanges(app) {
   await app.browser.$('button[aria-label="Show sidebar"]').click()
   await panel(app).$('button[aria-label="Close changes"]').click()
   await writeFile(join(app.workspace, 'reopened.txt'), 'Read on reopen\n')
-  await app.browser.$('button[aria-label="Show changes"]').click()
+  await showChanges(app.browser)
   await loaded(app, 7)
 
   // The terminal event refreshes the already-open panel after actual provider file work.
@@ -200,7 +200,7 @@ export async function workspaceChanges(app) {
   await app.close()
   await app.open()
   await app.selectSession(session)
-  await app.browser.$('button[aria-label="Show changes"]').click()
+  await showChanges(app.browser)
   await loaded(app, 8)
   await quiet(app)
   app.result.assertions.push('Restart reloads current Git state for the persisted Session')
@@ -215,14 +215,14 @@ export async function workspaceChanges(app) {
   await app.setup()
   await app.send('Open a different non-Git workspace')
   await app.terminal('completed')
-  await app.browser.$('button[aria-label="Show changes"]').click()
+  await showChanges(app.browser)
   await until(
     async () => (await panel(app).getText()).includes('This folder is not a Git repository.'),
     'other Session workspace'
   )
   assert.equal(await section(app, 'same.txt', 'staged').isExisting(), false)
   await app.selectSession(session)
-  if (!(await panel(app).isExisting())) await app.browser.$('button[aria-label="Show changes"]').click()
+  if (!(await panel(app).isExisting())) await showChanges(app.browser)
   await loaded(app, 8)
   app.workspace = originalWorkspace
   app.result.assertions.push('Switching actual Sessions shows the selected workspace and clears previous files')

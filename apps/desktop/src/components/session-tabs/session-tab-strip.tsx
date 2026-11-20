@@ -1,6 +1,6 @@
 import { MessageSquare, Plus, SquarePen, X } from 'lucide-react'
-import { SessionStateIcon } from '@/components/session-list/session-state-icon'
-import type { SessionState } from '@/components/session-list/session-list-view'
+import { ProviderMark } from '@/components/session-list/provider-mark'
+import type { ProviderView } from '@/components/session-list/session-list-view'
 import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
 import { cn } from '@/lib/class-names'
@@ -10,7 +10,8 @@ export type SessionTabView = {
   title: string
   /** The New session draft rather than a Session. */
   draft?: boolean
-  state?: SessionState
+  /** The Session's provider, whose mark leads the tab. */
+  provider?: ProviderView
 }
 
 type SessionTabStripProps = {
@@ -24,9 +25,9 @@ type SessionTabStripProps = {
 
 /**
  * The open Sessions along the window bar, after Capy's window tabs: one strip, on the chrome
- * above the panel. A tab names its Session and shows the state the sidebar row shows; its close
- * button appears on hover, on focus and on the current tab. The last tab, when it is the draft,
- * has nothing to close.
+ * above the panel. A tab names its Session after its provider's mark; state stays in the sidebar.
+ * Its close button appears on hover, on focus and on the current tab. The last tab, when it is the
+ * draft, has nothing to close.
  */
 export function SessionTabStrip({ tabs, currentId, onSelect, onClose, onNewTab }: SessionTabStripProps) {
   const lone = tabs.length === 1 && tabs[0]?.draft
@@ -39,7 +40,6 @@ export function SessionTabStrip({ tabs, currentId, onSelect, onClose, onNewTab }
       {tabs.map((tab) => {
         const current = tab.id === currentId
         const Icon = tab.draft ? SquarePen : MessageSquare
-        // A state that asks for attention or shows work takes the icon's place, so it reads first.
         return (
           <div
             key={tab.id}
@@ -54,7 +54,11 @@ export function SessionTabStrip({ tabs, currentId, onSelect, onClose, onNewTab }
               onClick={() => onSelect(tab.id)}
               className={cn('h-full gap-2 pl-2.5 text-row', lone ? 'pr-2.5' : 'pr-7')}
             >
-              {tab.state ? <SessionStateIcon state={tab.state} /> : <Icon className="size-4 shrink-0" />}
+              {tab.provider?.mark ? (
+                <ProviderMark provider={tab.provider} className="size-4 items-center justify-center" />
+              ) : (
+                <Icon className="size-4 shrink-0" />
+              )}
               <span className="min-w-0 flex-1 truncate">{tab.title}</span>
             </RowButton>
             {lone ? null : (

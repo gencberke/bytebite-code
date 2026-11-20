@@ -6,6 +6,8 @@ import { HistoryEdge, type HistoryEdgeView } from './history-edge'
 import { HistoryLayout, historyEntryBounds, traceHistoryLayout } from './history-layout'
 
 const FOLLOW_THRESHOLD = 48
+/** The space between the transcript's end and the composer's top edge. */
+const END_GAP = 40
 export type HistoryViewport = {
   visibleIds: string[]
   anchorId?: string
@@ -40,6 +42,7 @@ type Anchor = {
 export function SessionView({ timeline, dock, composer, history }: SessionViewProps) {
   const scroller = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
+  const bottom = useRef<HTMLDivElement>(null)
   const following = useRef(true)
   const previousTop = useRef(0)
   const previousGeometry = useRef({ height: 0, client: 0 })
@@ -223,6 +226,20 @@ export function SessionView({ timeline, dock, composer, history }: SessionViewPr
     observer.observe(element)
     return () => observer.disconnect()
   }, [settleLayout, reportViewport])
+  // The transcript runs on beneath the composer's glass; its end clears the composer by END_GAP.
+  // Measured before paint, so the first frame already ends above the composer.
+  useLayoutEffect(() => {
+    const element = bottom.current,
+      history = scroller.current
+    if (!element || !history) return
+    const observer = new ResizeObserver(() => {
+      history.style.paddingBottom = `${element.offsetHeight + END_GAP}px`
+      settleLayout()
+      reportViewport()
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [settleLayout, reportViewport])
   return (
     <HistoryLayout.Provider value={layout}>
       <div data-slot="session-view" className="relative flex min-h-0 flex-1 flex-col text-chat-foreground">
@@ -242,7 +259,7 @@ export function SessionView({ timeline, dock, composer, history }: SessionViewPr
             )
               history?.onLoadNewer?.()
           }}
-          className={`scrollbar-stable min-h-0 flex-1 overflow-y-auto px-3 pt-10 pb-10${history ? ' scroll-anchor-manual' : ''}`}
+          className={`scrollbar-stable history-fade min-h-0 flex-1 overflow-y-auto px-3 pt-10 pb-10${history ? ' scroll-anchor-manual' : ''}`}
         >
           <div ref={content} className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-5">
             {history ? <HistoryEdge view={{ ...history, onLoad: loadOlder }} /> : null}
@@ -255,9 +272,9 @@ export function SessionView({ timeline, dock, composer, history }: SessionViewPr
             ) : null}
           </div>
         </div>
-        <div className="relative shrink-0 px-3 pb-3">
+        <div ref={bottom} className="pointer-events-none absolute inset-x-0 bottom-0 px-3 pb-3">
           {awayFromEnd || history?.hasNewer ? (
-            <div className="absolute inset-x-0 -top-12 flex justify-center">
+            <div className="absolute inset-x-0 -top-12 flex justify-center *:pointer-events-auto">
               <JumpToLatest
                 onJump={() => {
                   following.current = true
@@ -269,7 +286,7 @@ export function SessionView({ timeline, dock, composer, history }: SessionViewPr
               />
             </div>
           ) : null}
-          <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2">
+          <div className="pointer-events-auto mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2">
             {dock}
             {composer}
           </div>

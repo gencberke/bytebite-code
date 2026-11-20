@@ -40,7 +40,7 @@ export function WorkControlDock({
       {view.steer ? (
         <div
           data-steer-status={view.steer.status}
-          className="flex items-start gap-1.5 rounded-lg border px-3 py-2"
+          className="flex items-start gap-1.5 rounded-lg border bg-card px-3 py-2"
           role="status"
         >
           {view.steer.status === 'submitting' ? (

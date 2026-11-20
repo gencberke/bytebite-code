@@ -19,6 +19,15 @@ export async function until(check, description, timeout = 15000) {
   throw new Error(`Timed out: ${description}${last ? ` (${last})` : ''}`)
 }
 /** Wait for visible lazy history reads; an error is evidence, not a settled capture. */
+/** Opens Changes in the side panel: the panel button, then Changes when the panel opens on its tool list. */
+export async function showChanges(browser) {
+  await browser.$('button[aria-label="Show side panel"]').click()
+  const tools = browser.$('[data-slot="panel-tools"]')
+  const changes = browser.$('[data-slot="changes-panel"]')
+  await until(async () => (await tools.isExisting()) || (await changes.isExisting()), 'side panel')
+  if (await tools.isExisting()) await tools.$('button*=Changes').click()
+}
+
 export async function waitForHistoryContent(browser) {
   // Native windows may be occluded while tests run. Drain the current task;
   // readiness below is based on visible content, not foreground animation frames.
@@ -130,7 +139,7 @@ export class CodexApp {
     await this.expandWork()
   }
   async newSession() {
-    await this.browser.$('nav[aria-label="Sidebar"]').$('button[aria-label="New session"]').click()
+    await this.browser.$('nav[aria-label="Sidebar"]').$('button*=New session').click()
     await until(async () => !(await this.browser.$('[data-turn-status]').isExisting()), 'new-session view')
   }
   async connectionDetails() {

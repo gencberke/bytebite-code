@@ -18,7 +18,6 @@ type SettingsPageProps = {
   pageId: SettingsPageId
   pages?: SettingsPageId[]
   className?: string
-  footer?: ReactNode
   responsive?: boolean
   focusOnMount?: boolean
   onPageChange: (id: SettingsPageId) => void
@@ -37,7 +36,6 @@ export function SettingsPage({
   pageId,
   pages,
   className,
-  footer,
   responsive = false,
   focusOnMount = false,
   onPageChange,
@@ -115,7 +113,6 @@ export function SettingsPage({
           </main>
         </div>
       </div>
-      {footer}
     </div>
   )
 }

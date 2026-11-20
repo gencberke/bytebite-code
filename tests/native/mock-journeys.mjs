@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { CodexApp, until } from './codex-app.mjs'
+import { CodexApp, showChanges, until } from './codex-app.mjs'
 
 function savedState(app) {
   const db = new DatabaseSync(join(app.dataDir, 'history.sqlite3'), { readOnly: true })
@@ -1087,7 +1087,7 @@ async function runChanges({ service, binary, run }) {
       await browser.setWindowSize(2560 - inner.width, 1700 - inner.height)
       const saved = await browser.$('[data-session-row-id]').getAttribute('data-session-row-id')
       await app.selectSession(saved)
-      await browser.$('button[aria-label="Show changes"]').click()
+      await showChanges(browser)
       await panel().$('section[aria-label="src/workspace-7.ts"]').waitForDisplayed()
       assert.equal((await panel().$$('section')).length, 7)
       await capture(app, 'aggregate-baseline')
@@ -1251,7 +1251,6 @@ async function runSettings({ service, binary, run }) {
       await app.send('Inspect settings while the work continues')
       const active = (await app.identity()).session
       await open()
-      assert.match(await browser.$('[data-slot="working-sessions-count"]').getText(), /1 working/)
       assert.equal(await browser.$('button=Appearance').isExisting(), false)
       assert.equal(await browser.$('button=Notifications').isExisting(), false)
       await capture(app, 'general-working')
@@ -1669,7 +1668,7 @@ async function runRevert({ service, binary, run }) {
       await browser.$('textarea[aria-label="Message"]').setValue('Keep this draft after Revert')
       const originalTurns = await turnIds()
       assert.equal(originalTurns.length, 3)
-      await browser.$('button[aria-label="Show changes"]').click()
+      await showChanges(browser)
       await panel().$('section[aria-label="src/workspace-7.ts"]').waitForDisplayed()
       await scope('Turn 6')
       await panel().$('button=Revert…').click()

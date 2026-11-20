@@ -1,8 +1,9 @@
-import { Plus } from 'lucide-react'
+import { Plus, SquarePen } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { usePresentationTime } from '@/lib/presentation-clock'
 import type { Command, Project, SessionSummary } from '@/generated/contracts'
 import { SidebarContent } from '@/components/app-shell/sidebar-content'
+import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
 import { ProjectGroup, SessionSection } from '@/components/session-list/session-list-groups'
 import { RemoveProjectDialog } from '@/components/session-list/remove-project-dialog'
 import { SessionContextMenu, SessionMenuButton, type SessionMenuActions } from '@/components/session-list/session-menu'
@@ -100,7 +101,17 @@ export function SessionSidebar({
     )
   }
   return (
-    <SidebarContent>
+    <SidebarContent
+      nav={
+        <SidebarNavButton
+          icon={SquarePen}
+          label="New session"
+          shortcut="new-session"
+          current={!selected}
+          onSelect={() => onNew()}
+        />
+      }
+    >
       {pinned.length ? (
         <SessionSection label="Pinned" count={pinned.length}>
           {pinned.map((session) => renderSession(session))}

@@ -52,7 +52,7 @@ async function add(app, path) {
   const responsePath = process.env.SPHYRNA_PICKER_RESPONSE
   const bundlePath = process.env.SPHYRNA_PICKER_BUNDLE
   if (!requestPath || !responsePath || !bundlePath) throw new Error('Manual picker staging paths are missing')
-  await app.browser.$('nav[aria-label="Sidebar"]').$('button[aria-label="New session"]').click()
+  await app.browser.$('nav[aria-label="Sidebar"]').$('button*=New session').click()
   await app.browser.$('button[aria-label="Project"]').click()
   await app.browser.$('[role="option"]*=Add project').click()
   const request = { requestId: randomUUID(), case: app.id, folder: path, bundlePath, status: 'pending' }

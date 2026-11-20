@@ -465,7 +465,7 @@ export async function runUiFocusAcceptance({ service, binary, run, only }) {
         'F6',
         theme,
         motion,
-        async ({ app, browser, fixture, focusEvidence, hoverEvidence, capture, focused }) => {
+        async ({ browser, fixture, focusEvidence, hoverEvidence, capture, focused }) => {
           const section = await fixture('status-bar/status-bar', 'working')
           const settings = section.$('button[aria-label="Settings"]')
           await hoverEvidence('settings-hover', settings)
@@ -502,10 +502,6 @@ export async function runUiFocusAcceptance({ service, binary, run, only }) {
             awake,
             'Component synthetic Escape handling returns focus to menu trigger'
           )
-          app.result.workingAnimation = await section
-            .$('[data-slot="working-sessions-count"] .animate-spin')
-            .getCSSProperty('animation-name')
-          assert.equal(app.result.workingAnimation.value === 'none', motion === 'reduced')
         }
       )
   }

@@ -8,9 +8,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
-import { Tooltip, TooltipContent, TooltipHint, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/class-names'
-import { StatusBarSegment } from './status-bar-segment'
+import { StatusBarIcon } from './status-bar'
 import type { KeepAwakeMode, KeepAwakeView } from './status-bar-view'
 
 const modes: { value: KeepAwakeMode; label: string; description: string }[] = [
@@ -28,30 +27,33 @@ type KeepAwakeMenuProps = {
   defaultOpen?: boolean
 }
 
-/** Keeps the computer from sleeping, after Orca's status bar segment (orca-screens.md, answer 15). */
+/**
+ * Keeps the computer from sleeping (orca-screens.md, answer 15), as a coffee cup in the status
+ * bar after Capy. The cup brightens and carries a dot while the computer is kept awake; the
+ * tooltip and the menu name the mode.
+ */
 export function KeepAwakeMenu({ keepAwake, onModeChange, defaultOpen }: KeepAwakeMenuProps) {
   const status = `${modeLabel[keepAwake.mode]} · ${keepAwake.active ? 'Active' : 'Inactive'}`
   return (
     <DropdownMenu modal={false} defaultOpen={defaultOpen}>
-      <Tooltip>
-        {/* The menu trigger wraps the tooltip trigger, so the button keeps the menu's open state. */}
-        <DropdownMenuTrigger asChild>
-          <TooltipTrigger asChild>
-            <StatusBarSegment aria-label={`Keep computer awake, ${status}`}>
-              <Coffee className={cn(keepAwake.active && 'text-sidebar-foreground')} aria-hidden="true" />
-              <span className="font-medium">{modeLabel[keepAwake.mode]}</span>
+      <DropdownMenuTrigger asChild>
+        <StatusBarIcon
+          label={`Keep computer awake, ${status}`}
+          tooltip="Keep computer awake"
+          hint={status}
+          className={cn(keepAwake.active && 'text-sidebar-foreground')}
+        >
+          <span className="relative flex">
+            <Coffee />
+            {keepAwake.active ? (
               <span
                 aria-hidden="true"
-                className={cn('size-1.5 rounded-full', keepAwake.active ? 'bg-sidebar-foreground' : 'bg-sidebar-secondary-foreground/40')}
+                className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-sidebar-foreground"
               />
-            </StatusBarSegment>
-          </TooltipTrigger>
-        </DropdownMenuTrigger>
-        <TooltipContent side="top">
-          Keep computer awake
-          <TooltipHint>{status}</TooltipHint>
-        </TooltipContent>
-      </Tooltip>
+            ) : null}
+          </span>
+        </StatusBarIcon>
+      </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="end" className="w-72" onFocusOutside={defaultOpen ? stayOpen : undefined}>
         <DropdownMenuLabel className="flex items-center justify-between gap-3">
           <span className="whitespace-nowrap">Keep computer awake</span>

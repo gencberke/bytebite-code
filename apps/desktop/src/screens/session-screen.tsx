@@ -22,7 +22,6 @@ import type { SessionController } from '@/app/session-controller'
 import { usePresentationTime } from '@/lib/presentation-clock'
 import { AppShell } from '@/components/app-shell/app-shell'
 import { QuitMenuItem } from '@/components/app-shell/quit-menu-item'
-import { SidebarActions } from '@/components/app-shell/sidebar-actions'
 import { SessionTabStrip } from '@/components/session-tabs/session-tab-strip'
 import { useSessionTabs } from '@/components/session-tabs/use-session-tabs'
 import { Composer } from '@/components/composer/composer'
@@ -59,7 +58,9 @@ import { HistoryContent } from '@/components/session-timeline/history-content'
 import { SessionActions } from '@/components/session-view/session-actions'
 import { SessionView } from '@/components/session-view/session-view'
 import { StatusBar } from '@/components/status-bar/status-bar'
-import { WorkingSessionsCount } from '@/components/status-bar/working-sessions-count'
+import { PanelTools } from '@/components/side-panel/panel-tools'
+import { useSidePanel } from '@/components/side-panel/use-side-panel'
+import { changesTool } from './side-panel-mapping'
 import { DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import type { SessionSummary } from '@/generated/contracts'
 import { useShortcuts } from '@/lib/use-shortcuts'
@@ -107,7 +108,6 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const [deleting, setDeleting] = useState<SessionSummary>()
   const [adopting, setAdopting] = useState<SessionSummary>()
   const [collapsed, setCollapsed] = useState(false)
-  const [changesOpen, setChangesOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [attachmentPickerTarget, setAttachmentPickerTarget] = useState<AttachmentTarget>()
   const [inspectingAttachment, setInspectingAttachment] = useState<string>()
@@ -146,10 +146,12 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const changes = selected ? state.changes?.sessions[selected] : undefined
   const boundary = changes ? changesBoundary(changes) : undefined
   const workspaceChanges = controller.source.workspaceChanges
+  const sidePanel = useSidePanel(selected)
+  // The tool list reads the Changes summary, so the query opens with the panel, not with Changes.
   useEffect(() => {
-    workspaceChanges?.open(changesOpen ? selected : undefined)
+    workspaceChanges?.open(sidePanel.open ? selected : undefined)
     return () => workspaceChanges?.open()
-  }, [workspaceChanges, changesOpen, selected])
+  }, [workspaceChanges, sidePanel.open, selected])
   useEffect(() => {
     if (selected && !changes) controller.source.changes?.selectScope(selected, 'all')
   }, [controller, selected, changes])
@@ -213,9 +215,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
           ? () => configureModes({ interactionMode: controlModes.interactionMode === 'plan' ? 'default' : 'plan' })
           : undefined,
       'toggle-changes':
-        selected && (controller.source.changes || workspaceChanges)
-          ? () => setChangesOpen((value) => !value)
-          : undefined,
+        selected && (controller.source.changes || workspaceChanges) ? () => sidePanel.toggleTool('changes') : undefined,
       'new-session': () => {
         void openDraft()
       },
@@ -416,9 +416,6 @@ export function SessionScreen({ controller }: { controller: SessionController })
         path: workspace,
         managed: workspace === controller.source.workspaces?.managedWorkspace
       }
-  const working = allSessions.filter(
-    (row) => row.latestTurnStatus === 'working' || row.latestTurnStatus === 'stopping'
-  ).length
   const quit = () => void controller.quit()
   const managed = !!controller.source.workspaces?.managedLaunch
   const managedDraft = managed && !currentProject && workspace === controller.source.workspaces?.managedWorkspace
@@ -467,14 +464,6 @@ export function SessionScreen({ controller }: { controller: SessionController })
               commandId={controller.commandId}
             />
           }
-          sidebarActions={
-            <SidebarActions
-              newSessionCurrent={!selected}
-              onNewSession={() => {
-                void openDraft()
-              }}
-            />
-          }
           tabs={
             <SessionTabStrip
               tabs={sessionTabs(tabs.ids, allSessions)}
@@ -486,9 +475,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
           }
           titlebarActions={
             <SessionActions
-              changesOpen={changesOpen}
-              onChangesOpenChange={
-                selected && (controller.source.changes || workspaceChanges) ? setChangesOpen : undefined
+              sidePanelOpen={sidePanel.open}
+              onSidePanelOpenChange={
+                selected && (controller.source.changes || workspaceChanges) ? sidePanel.toggle : undefined
               }
               moreMenu={
                 <>
@@ -507,7 +496,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
             />
           }
           rightPanel={
-            changesOpen && selected && workspaceChanges ? (
+            !sidePanel.open || !selected || !(workspaceChanges || changes) ? undefined : sidePanel.tool === 'changes' &&
+              workspaceChanges ? (
               <ChangesPanel
                 key={`workspace:${selected}`}
                 workspace
@@ -515,32 +505,44 @@ export function SessionScreen({ controller }: { controller: SessionController })
                   state.workspaceChanges?.sessionId === selected ? state.workspaceChanges : undefined
                 )}
                 refreshing={state.workspaceChanges?.sessionId !== selected || state.workspaceChanges.pending}
-                onClose={() => setChangesOpen(false)}
+                onBack={sidePanel.showTools}
+                onClose={sidePanel.close}
                 onRefresh={workspaceChanges.refresh}
                 onRetry={workspaceChanges.refresh}
               />
-            ) : changesOpen && selected && changes ? (
+            ) : sidePanel.tool === 'changes' && changes ? (
               <ChangesPanel
                 key={selected}
                 state={changesView(changes)}
                 scopes={changesScopes(changes)}
                 scopeId={changes.selectedScope}
                 notice={boundary ? <ChangesBoundary view={boundary} /> : undefined}
-                onClose={() => setChangesOpen(false)}
+                onBack={sidePanel.showTools}
+                onClose={sidePanel.close}
                 onScopeChange={(scope) => controller.source.changes!.selectScope(selected, scope)}
                 onInitializeGit={() => controller.source.changes!.initializeGit(selected)}
                 onRetry={canRetryCapture(changes) ? () => controller.source.changes!.retry(selected) : undefined}
                 onLoadDiff={(path) => controller.source.changes!.loadLargeFile(selected, path)}
                 onInspectRevert={controller.source.revert ? controller.previewRevert : undefined}
               />
-            ) : undefined
+            ) : (
+              <PanelTools
+                tools={[
+                  changesTool(
+                    workspaceChanges
+                      ? workspaceChangesView(
+                          state.workspaceChanges?.sessionId === selected ? state.workspaceChanges : undefined
+                        )
+                      : changes && changesView(changes),
+                    !!workspaceChanges
+                  )
+                ]}
+                onOpen={sidePanel.showTool}
+                onClose={sidePanel.close}
+              />
+            )
           }
-          statusBar={
-            <StatusBar
-              onOpenSettings={controller.source.providers ? () => openSettings() : undefined}
-              trailing={<WorkingSessionsCount count={working} />}
-            />
-          }
+          statusBar={<StatusBar onOpenSettings={controller.source.providers ? () => openSettings() : undefined} />}
         >
           <>
             {state.revert?.operation ? (
@@ -764,7 +766,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                                   view={captureFailureView}
                                   onReview={() => {
                                     controller.source.changes!.selectScope(row.sessionId, row.id)
-                                    setChangesOpen(true)
+                                    sidePanel.showTool('changes')
                                   }}
                                 />
                               ) : null}

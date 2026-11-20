@@ -10,8 +10,7 @@ type SampleId = keyof typeof sessions
 const view = (id: string): SessionTabView => {
   if (id === draftTab) return { id, title: 'New session', draft: true }
   const session = sessions[id as SampleId]
-  const state = session.state === 'idle' || session.state === 'done' ? undefined : session.state
-  return { id, title: session.title, state }
+  return { id, title: session.title, provider: session.provider }
 }
 
 export function SessionTabsDemo({

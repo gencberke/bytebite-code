@@ -2,7 +2,7 @@ import { Cpu } from 'lucide-react'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { RowButton } from '@/components/ui/row-button'
-import { StatusBarSegment } from './status-bar-segment'
+import { StatusBarIcon } from './status-bar'
 import type { ResourceUsageView } from './status-bar-view'
 
 type ResourceUsageIndicatorProps = {
@@ -12,21 +12,24 @@ type ResourceUsageIndicatorProps = {
   defaultOpen?: boolean
 }
 
-/** `CPU · memory` in the status bar; the popover breaks it down per session. */
+/** A CPU icon in the status bar; its tooltip reads `CPU · memory`, the popover breaks it down per session. */
 export function ResourceUsageIndicator({ usage, onOpenSession, defaultOpen }: ResourceUsageIndicatorProps) {
   return (
     <Popover defaultOpen={defaultOpen}>
       <PopoverTrigger asChild>
-        <StatusBarSegment aria-label={`Resource usage: CPU ${usage.cpuLabel}, memory ${usage.memoryLabel}`}>
-          <Cpu aria-hidden="true" />
-          <span>{usage.cpuLabel}</span>
-          <span aria-hidden="true" className="opacity-50">
-            ·
-          </span>
-          <span>{usage.memoryLabel}</span>
-        </StatusBarSegment>
+        <StatusBarIcon
+          label={`Resource usage: CPU ${usage.cpuLabel}, memory ${usage.memoryLabel}`}
+          tooltip={`Resources · CPU ${usage.cpuLabel} · ${usage.memoryLabel}`}
+        >
+          <Cpu />
+        </StatusBarIcon>
       </PopoverTrigger>
-      <PopoverContent side="top" align="start" className="w-80 p-0 text-xs" onFocusOutside={defaultOpen ? stayOpen : undefined}>
+      <PopoverContent
+        side="top"
+        align="end"
+        className="w-80 p-0 text-xs"
+        onFocusOutside={defaultOpen ? stayOpen : undefined}
+      >
         <div className="flex items-baseline justify-between gap-3 border-b px-3 py-2">
           <span className="font-medium text-foreground">Resources</span>
           <span className="text-muted-foreground tabular-nums">

@@ -172,7 +172,7 @@ export function Composer({
       data-slot="composer"
       className={cn(
         // The card is the field: its edge firms up while the draft inside it has focus.
-        'relative flex flex-col rounded-xl border border-chat-composer-border bg-chat-composer-surface p-1.5 shadow-xs transition-control focus-field-within',
+        'flex flex-col rounded-xl p-1.5 surface-glass transition-control focus-field-within',
         className
       )}
     >

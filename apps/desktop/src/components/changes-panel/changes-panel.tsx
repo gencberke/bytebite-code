@@ -1,5 +1,6 @@
 import {
   ChevronDown,
+  ChevronLeft,
   ChevronsDownUp,
   ChevronsUpDown,
   CircleAlert,
@@ -20,6 +21,7 @@ import {
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
 import { IconButton } from '@/components/ui/icon-button'
+import { cn } from '@/lib/class-names'
 import { Spinner } from '@/components/ui/spinner'
 import { ChangedFileSection } from './changed-file-section'
 import type { ChangeScopeView, ChangesState } from './changes-view'
@@ -35,6 +37,8 @@ type ChangesPanelProps = {
   refreshing?: boolean
   onRefresh?: () => void
   onClose: () => void
+  /** Back to the side panel's tool list. */
+  onBack?: () => void
   onRevert?: (scopeId: string) => void
   onInspectRevert?: (scopeId: string) => void
   onInitializeGit?: () => void
@@ -52,6 +56,7 @@ export function ChangesPanel({
   scopeId,
   onScopeChange,
   onClose,
+  onBack,
   onRevert,
   onInspectRevert,
   onInitializeGit,
@@ -81,7 +86,15 @@ export function ChangesPanel({
 
   return (
     <div data-slot="changes-panel" className="flex min-h-0 flex-1 flex-col">
-      <header data-tauri-drag-region className="flex h-bar shrink-0 items-center gap-1 pr-1.5 pl-3">
+      <header
+        data-tauri-drag-region
+        className={cn('flex h-bar shrink-0 items-center gap-1 pr-1.5', onBack ? 'pl-1.5' : 'pl-3')}
+      >
+        {onBack ? (
+          <PanelIconButton size="sm" label="Side panel tools" onClick={onBack}>
+            <ChevronLeft />
+          </PanelIconButton>
+        ) : null}
         <span className="text-label text-sidebar-secondary-foreground">Changes</span>
         {workspace ? <span className="ml-1 text-xs text-sidebar-secondary-foreground">Uncommitted</span> : null}
         {workspace || state.kind === 'no-git' || !scope || !onScopeChange ? null : (

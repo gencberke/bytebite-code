@@ -14,21 +14,36 @@ import { AssistantMessage } from '@/components/session-timeline/assistant-messag
 import { manyFiles } from '@/components/session-timeline/diff-samples'
 import { ReasoningRow } from '@/components/session-timeline/reasoning-row'
 import { SessionTurn } from '@/components/session-timeline/session-turn'
-import { answer, bars, interimReply, liveRun, longPrompt, prompt, reasoning, richAnswer, settledRun, taskList } from '@/components/session-timeline/timeline-samples'
+import {
+  answer,
+  bars,
+  interimReply,
+  liveRun,
+  longPrompt,
+  prompt,
+  reasoning,
+  richAnswer,
+  settledRun,
+  taskList
+} from '@/components/session-timeline/timeline-samples'
 import { DockedTaskList } from '@/components/session-timeline/docked-task-list'
 import { ToolRun } from '@/components/session-timeline/tool-run'
 import { TurnChangesCard } from '@/components/session-timeline/turn-changes-card'
 import { UserMessage } from '@/components/session-timeline/user-message'
 import { ChangesDemo } from '@/components/changes-panel/changes-demo'
+import { PanelTools } from '@/components/side-panel/panel-tools'
+import { changesTool } from '@/components/side-panel/side-panel-samples'
+import { useSidePanel } from '@/components/side-panel/use-side-panel'
 import { NewSessionDemo } from '@/components/new-session/new-session-demo'
 import { gitProject } from '@/components/new-session/new-session-samples'
+import { SquarePen } from 'lucide-react'
 import desktopBackdrop from '@/fixtures/assets/desktop-backdrop.svg'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { useShortcuts } from '@/lib/use-shortcuts'
 import { AppShell, type TransparencyLevel } from './app-shell'
 import { Landing } from './landing'
-import { SidebarActions } from './sidebar-actions'
 import { SidebarContent } from './sidebar-content'
+import { SidebarNavButton } from './sidebar-nav-button'
 import { SessionTabsDemo } from '@/components/session-tabs/session-tabs-demo'
 import { StatusBarDemo } from '@/components/status-bar/status-bar-demo'
 
@@ -36,7 +51,8 @@ type ScreenProps = {
   sidebar: ReactNode
   collapsed?: boolean
   newSessionOpen?: boolean
-  changes?: boolean
+  /** The side panel open on its tool list or on Changes. */
+  sidePanel?: 'tools' | 'changes'
   /** Bind ⌘B and ⌘⇧D on this screen. Only one screen on the page takes the keys. */
   shortcuts?: boolean
   /** Both transparency settings on. In the browser the gallery page shows through, not the desktop. */
@@ -47,24 +63,49 @@ type ScreenProps = {
   | { center: ReactNode; timeline?: never; dock?: never; composer?: never }
 )
 
-function SessionScreen({ sidebar, timeline, dock, composer, center, collapsed = false, newSessionOpen = false, changes = false, shortcuts = false, translucent, transparency }: ScreenProps) {
+function SessionScreen({
+  sidebar,
+  timeline,
+  dock,
+  composer,
+  center,
+  collapsed = false,
+  newSessionOpen = false,
+  sidePanel: initialPanel,
+  shortcuts = false,
+  translucent,
+  transparency
+}: ScreenProps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(collapsed)
-  const [changesOpen, setChangesOpen] = useState(changes)
+  const panel = useSidePanel(
+    'fixture',
+    initialPanel ? { fixture: { open: true, tool: initialPanel === 'changes' ? 'changes' : undefined } } : {}
+  )
   // Which scope the panel opens on: the turn whose card asked for it, or all changes.
   const [changesScope, setChangesScope] = useState('all')
   const openTurnChanges = (scopeId: string) => {
     setChangesScope(scopeId)
-    setChangesOpen(true)
+    panel.showTool('changes')
   }
   useShortcuts(
-    { 'toggle-sidebar': () => setSidebarCollapsed((value) => !value), 'toggle-changes': () => setChangesOpen((value) => !value) },
+    {
+      'toggle-sidebar': () => setSidebarCollapsed((value) => !value),
+      'toggle-changes': () => panel.toggleTool('changes')
+    },
     shortcuts
   )
 
   return (
     <div className="relative h-200 overflow-hidden rounded-md border">
       {/* The browser has no window material: a blurred desktop stands in for it. */}
-      {translucent ? <img src={desktopBackdrop} alt="" aria-hidden="true" className="absolute inset-0 size-full scale-110 object-cover blur-2xl" /> : null}
+      {translucent ? (
+        <img
+          src={desktopBackdrop}
+          alt=""
+          aria-hidden="true"
+          className="absolute inset-0 size-full scale-110 object-cover blur-2xl"
+        />
+      ) : null}
       <AppShell
         className="relative"
         sidebarCollapsed={sidebarCollapsed}
@@ -72,38 +113,62 @@ function SessionScreen({ sidebar, timeline, dock, composer, center, collapsed = 
         translucentSidebar={translucent !== undefined}
         translucentConversation={translucent === 'both'}
         transparency={transparency}
-        sidebar={<SidebarContent>{sidebar}</SidebarContent>}
-        sidebarActions={
-          <SidebarActions onOpenSearch={() => undefined} newSessionCurrent={newSessionOpen} onNewSession={() => undefined} />
+        sidebar={
+          <SidebarContent
+            onOpenSearch={() => undefined}
+            nav={
+              <SidebarNavButton
+                icon={SquarePen}
+                label="New session"
+                shortcut="new-session"
+                current={newSessionOpen}
+                onSelect={() => undefined}
+              />
+            }
+          >
+            {sidebar}
+          </SidebarContent>
         }
         tabs={center && !newSessionOpen ? undefined : <SessionTabsDemo draft={newSessionOpen} />}
         titlebarActions={
           center ? undefined : (
-          <SessionActions
-            changesOpen={changesOpen}
-            onChangesOpenChange={setChangesOpen}
-            onFork={() => undefined}
-            moreMenu={
-              <SessionDropdownMenuItems
-                view={{ pinned: false, unread: false }}
-                actions={{
-                  onRename: () => undefined,
-                  onTogglePin: () => undefined,
-                  onToggleUnread: () => undefined,
-                  onFork: () => undefined,
-                  onArchive: () => undefined,
-                  onDelete: () => undefined
-                }}
-              />
-            }
-          />
+            <SessionActions
+              sidePanelOpen={panel.open}
+              onSidePanelOpenChange={panel.toggle}
+              onFork={() => undefined}
+              moreMenu={
+                <SessionDropdownMenuItems
+                  view={{ pinned: false, unread: false }}
+                  actions={{
+                    onRename: () => undefined,
+                    onTogglePin: () => undefined,
+                    onToggleUnread: () => undefined,
+                    onFork: () => undefined,
+                    onArchive: () => undefined,
+                    onDelete: () => undefined
+                  }}
+                />
+              }
+            />
           )
         }
-        rightPanel={changesOpen && !center ? <ChangesDemo key={changesScope} scopeId={changesScope} onClose={() => setChangesOpen(false)} /> : undefined}
+        rightPanel={
+          !panel.open || center ? undefined : panel.tool === 'changes' ? (
+            <ChangesDemo key={changesScope} scopeId={changesScope} onBack={panel.showTools} onClose={panel.close} />
+          ) : (
+            <PanelTools tools={[changesTool]} onOpen={panel.showTool} onClose={panel.close} />
+          )
+        }
         statusBar={<StatusBarDemo />}
       >
         <OpenTurnChanges.Provider value={openTurnChanges}>
-          {center ?? <SessionView timeline={timeline} dock={dock} composer={<ComposerDemo usage={contextUsage} {...composer} />} />}
+          {center ?? (
+            <SessionView
+              timeline={timeline}
+              dock={dock}
+              composer={<ComposerDemo usage={contextUsage} {...composer} />}
+            />
+          )}
         </OpenTurnChanges.Provider>
       </AppShell>
     </div>
@@ -189,35 +254,76 @@ export const sidebarCollapsed = defineFixture({
 
 export const landing = defineFixture({
   width: 1280,
-  render: () => <SessionScreen sidebar={<ProjectViewSample withCurrent={false} />} center={<Landing onNewSession={() => undefined} onAddProject={() => undefined} />} />
+  render: () => (
+    <SessionScreen
+      sidebar={<ProjectViewSample withCurrent={false} />}
+      center={<Landing onNewSession={() => undefined} onAddProject={() => undefined} />}
+    />
+  )
 })
 
 export const newSession = defineFixture({
   width: 1280,
-  render: () => <SessionScreen sidebar={<ProjectViewSample withCurrent={false} />} center={<NewSessionDemo location={gitProject} />} newSessionOpen />
+  render: () => (
+    <SessionScreen
+      sidebar={<ProjectViewSample withCurrent={false} />}
+      center={<NewSessionDemo location={gitProject} />}
+      newSessionOpen
+    />
+  )
 })
 
 export const changesOpen = defineFixture({
   width: 1280,
-  render: () => <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} changes />
+  render: () => (
+    <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} sidePanel="changes" />
+  )
+})
+
+/** The panel button opens the tool list; Changes is the only tool the app has. */
+export const sidePanelTools = defineFixture({
+  width: 1280,
+  render: () => (
+    <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} sidePanel="tools" />
+  )
 })
 
 export const translucentSidebar = defineFixture({
   width: 1280,
-  render: () => <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} translucent="sidebar" />
+  render: () => (
+    <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} translucent="sidebar" />
+  )
 })
 
 export const translucentSidebarAndConversation = defineFixture({
   width: 1280,
-  render: () => <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} translucent="both" />
+  render: () => (
+    <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} translucent="both" />
+  )
 })
 
 export const translucentLow = defineFixture({
   width: 1280,
-  render: () => <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} translucent="both" transparency="low" />
+  render: () => (
+    <SessionScreen
+      sidebar={<ProjectViewSample />}
+      timeline={settledTurns}
+      composer={{}}
+      translucent="both"
+      transparency="low"
+    />
+  )
 })
 
 export const translucentHigh = defineFixture({
   width: 1280,
-  render: () => <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} translucent="both" transparency="high" />
+  render: () => (
+    <SessionScreen
+      sidebar={<ProjectViewSample />}
+      timeline={settledTurns}
+      composer={{}}
+      translucent="both"
+      transparency="high"
+    />
+  )
 })

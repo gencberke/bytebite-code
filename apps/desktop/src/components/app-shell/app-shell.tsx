@@ -10,10 +10,8 @@ const SIDEBAR = { initial: 280, min: 220, max: 500 }
 const RIGHT_PANEL = { initial: 480, min: 320, max: 900 }
 
 type AppShellProps = {
-  /** The sidebar's scrolling list. */
+  /** The sidebar under the window bar: search, New session and the session list. */
   sidebar: ReactNode
-  /** Controls after the sidebar toggle on the window bar: search and New session. */
-  sidebarActions?: ReactNode
   /** The window bar's tabs, over the panel. */
   tabs?: ReactNode
   /** Controls at the right end of the window bar, such as the session's actions. */
@@ -43,12 +41,11 @@ export type TransparencyLevel = 'low' | 'medium' | 'high'
 /**
  * The window, after Capy: everything sits on the chrome (the sidebar surface) except one inset
  * panel with rounded corners, which holds the conversation and the optional right panel. The
- * window bar runs across the top: the traffic lights, the sidebar toggle and its actions over the
- * sidebar, then the tabs and the session's actions over the panel. The bar drags the window.
+ * window bar runs across the top: the traffic lights and the sidebar toggle over the sidebar, then
+ * the tabs and the session's actions over the panel. The bar drags the window.
  */
 export function AppShell({
   sidebar,
-  sidebarActions,
   tabs,
   titlebarActions,
   children,
@@ -76,7 +73,11 @@ export function AppShell({
         className
       )}
     >
-      <header data-tauri-drag-region data-translucent={translucentSidebar || undefined} className="flex h-bar shrink-0 items-center">
+      <header
+        data-tauri-drag-region
+        data-translucent={translucentSidebar || undefined}
+        className="flex h-bar shrink-0 items-center"
+      >
         <div
           data-tauri-drag-region
           style={sidebarCollapsed ? undefined : { width: sidebarWidth }}
@@ -85,9 +86,11 @@ export function AppShell({
           <WindowControlsInset />
           {sidebarCollapsed ? null : <div data-tauri-drag-region className="flex-1 self-stretch" />}
           <SidebarToggle collapsed={sidebarCollapsed} onToggle={() => onSidebarCollapsedChange(!sidebarCollapsed)} />
-          {sidebarActions}
         </div>
-        <div data-tauri-drag-region className={cn('flex h-full min-w-0 flex-1 items-center gap-1 pr-2', sidebarCollapsed && 'pl-1')}>
+        <div
+          data-tauri-drag-region
+          className={cn('flex h-full min-w-0 flex-1 items-center gap-1 pr-2', sidebarCollapsed && 'pl-1')}
+        >
           {tabs ?? <div data-tauri-drag-region className="flex-1 self-stretch" />}
           {titlebarActions}
         </div>
@@ -103,7 +106,14 @@ export function AppShell({
           >
             <div className="flex min-h-0 flex-1 flex-col">{sidebar}</div>
             {statusBar}
-            <PanelResizeHandle edge="right" label="Resize sidebar" width={sidebarWidth} min={SIDEBAR.min} max={SIDEBAR.max} onWidthChange={setSidebarWidth} />
+            <PanelResizeHandle
+              edge="right"
+              label="Resize sidebar"
+              width={sidebarWidth}
+              min={SIDEBAR.min}
+              max={SIDEBAR.max}
+              onWidthChange={setSidebarWidth}
+            />
           </aside>
         )}
 
@@ -119,7 +129,14 @@ export function AppShell({
             <main className="flex min-w-0 flex-1 flex-col">{children}</main>
             {rightPanel ? (
               <aside style={{ width: rightWidth }} className="relative flex shrink-0 flex-col border-l">
-                <PanelResizeHandle edge="left" label="Resize panel" width={rightWidth} min={RIGHT_PANEL.min} max={RIGHT_PANEL.max} onWidthChange={setRightWidth} />
+                <PanelResizeHandle
+                  edge="left"
+                  label="Resize panel"
+                  width={rightWidth}
+                  min={RIGHT_PANEL.min}
+                  max={RIGHT_PANEL.max}
+                  onWidthChange={setRightWidth}
+                />
                 {rightPanel}
               </aside>
             ) : null}

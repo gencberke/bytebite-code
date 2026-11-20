@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile, writeFile, access } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ClaudeApp } from './claude-app.mjs'
-import { until, alive } from './codex-app.mjs'
+import { until, alive, showChanges } from './codex-app.mjs'
 import { inspect, captureStore } from './durable-history.mjs'
 
 const exists = (path) =>
@@ -226,7 +226,7 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
             await readFile(join(app.workspace, 'result.txt'), 'utf8'),
             'SPHYRNA Claude: SPHYRNA fixture 42\n'
           )
-          await app.browser.$('button[aria-label="Show changes"]').click()
+          await showChanges(app.browser)
           const changes = app.browser.$('[data-slot="changes-panel"]')
           await until(
             async () => (await changes.getText()).includes('result.txt'),

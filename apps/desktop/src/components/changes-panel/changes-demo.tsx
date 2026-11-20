@@ -5,7 +5,17 @@ import { ChangesPanel } from './changes-panel'
 import { filesByScope, scopes } from './changes-samples'
 import type { ChangesState } from './changes-view'
 
-export function ChangesDemo({ state, scopeId = 'all', onClose }: { state?: ChangesState; scopeId?: string; onClose?: () => void }) {
+export function ChangesDemo({
+  state,
+  scopeId = 'all',
+  onBack,
+  onClose
+}: {
+  state?: ChangesState
+  scopeId?: string
+  onBack?: () => void
+  onClose?: () => void
+}) {
   const [scope, setScope] = useState(scopeId)
   return (
     <ChangesPanel
@@ -13,6 +23,7 @@ export function ChangesDemo({ state, scopeId = 'all', onClose }: { state?: Chang
       scopes={scopes}
       scopeId={scope}
       onScopeChange={setScope}
+      onBack={onBack}
       onClose={onClose ?? (() => undefined)}
       onRevert={() => undefined}
       onInitializeGit={() => undefined}

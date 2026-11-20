@@ -1,40 +1,47 @@
 import { Settings } from 'lucide-react'
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { IconButton } from '@/components/ui/icon-button'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
+import { cn } from '@/lib/class-names'
 
 type StatusBarProps = {
   onOpenSettings?: () => void
-  /** Left of the bar, after the settings button: the resource indicator (orca-screens.md, answer 15). */
+  /** The readouts at the right, icon only: usage, resources, Keep computer awake. */
   children?: ReactNode
-  /** Right of the bar: the working-session count and Keep computer awake. */
-  trailing?: ReactNode
 }
 
 /**
- * The sidebar's foot, on the chrome (after Capy's sidebar footer); with the sidebar hidden it
- * runs along the bottom of the window. Settings leads; the readouts take the 20 px step.
+ * The sidebar's foot, on the chrome, after Capy's sidebar footer: one row of icons. Settings
+ * leads at the left; the readouts sit at the right and name their state in the tooltip. With
+ * the sidebar hidden it runs along the bottom of the window.
  */
-export function StatusBar({ onOpenSettings, children, trailing }: StatusBarProps) {
+export function StatusBar({ onOpenSettings, children }: StatusBarProps) {
   return (
     <footer
       data-slot="status-bar"
-      className="flex h-bar shrink-0 items-center gap-1 border-t border-sidebar-border px-2 text-2xs text-sidebar-secondary-foreground"
+      className="flex h-bar shrink-0 items-center gap-0.5 border-t border-sidebar-border px-2 text-sidebar-secondary-foreground"
     >
       {onOpenSettings ? (
-        <IconButton
-          size="xs"
-          side="top"
-          label="Settings"
-          hint={<ShortcutHint id="open-settings" />}
-          onClick={onOpenSettings}
-          className="hover:text-sidebar-foreground"
-        >
+        <StatusBarIcon label="Settings" hint={<ShortcutHint id="open-settings" />} onClick={onOpenSettings}>
           <Settings />
-        </IconButton>
+        </StatusBarIcon>
       ) : null}
-      {children}
-      <div className="ml-auto flex items-center gap-1">{trailing}</div>
+      <div className="ml-auto flex items-center gap-0.5">{children}</div>
     </footer>
+  )
+}
+
+/** An icon in the status bar: the 24 px step, brightening on hover and while its menu is open. */
+export function StatusBarIcon({ className, ...props }: ComponentProps<typeof IconButton>) {
+  return (
+    <IconButton
+      size="xs"
+      side="top"
+      className={cn(
+        'hover:text-sidebar-foreground data-[state=open]:bg-sidebar-row-hover data-[state=open]:text-sidebar-foreground',
+        className
+      )}
+      {...props}
+    />
   )
 }

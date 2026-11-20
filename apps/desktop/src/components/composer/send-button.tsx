@@ -43,13 +43,7 @@ export function SendButton({
   if (turn !== 'idle' && (!hasDraft || disabledReason !== undefined)) {
     const stopping = turn === 'stopping'
     return (
-      <Button
-        size="icon"
-        variant="secondary"
-        disabled={stopping}
-        aria-label={stopping ? 'Stopping…' : 'Stop the agent'}
-        onClick={onStop}
-      >
+      <Button size="icon" disabled={stopping} aria-label={stopping ? 'Stopping…' : 'Stop the agent'} onClick={onStop}>
         {stopping ? <Spinner /> : <Square className="size-3.5 fill-current" />}
       </Button>
     )

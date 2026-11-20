@@ -4,8 +4,6 @@ import { ProviderManagement } from '@/components/settings/provider-management'
 import { ApplicationSettings, ErrorLogDialog, SettingsSaveStatus } from '@/components/settings/application-settings'
 import { AppearanceSettings, SessionViewSettings } from '@/components/settings/settings-sections'
 import type { SettingsPageId } from '@/components/settings/settings-view'
-import { StatusBar } from '@/components/status-bar/status-bar'
-import { WorkingSessionsCount } from '@/components/status-bar/working-sessions-count'
 import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
 import { providerEntry } from './provider-mapping'
 import { applicationSettingsView, titleChoiceId } from './settings-mapping'
@@ -37,10 +35,6 @@ export function SettingsScreen({
     'providers'
   ]
   const shown = pages.includes(page) ? page : 'providers'
-  const working =
-    state.snapshot?.sessions.filter(
-      (session) => session.latestTurnStatus === 'working' || session.latestTurnStatus === 'stopping'
-    ).length ?? 0
   return (
     <SettingsPage
       className="h-dvh"
@@ -50,7 +44,6 @@ export function SettingsScreen({
       onClose={onClose}
       focusOnMount
       responsive
-      footer={<StatusBar trailing={<WorkingSessionsCount count={working} />} />}
     >
       {settings && view && shown !== 'appearance' ? (
         <SettingsSaveStatus view={view.save} onRetry={() => settings.retry()} />
