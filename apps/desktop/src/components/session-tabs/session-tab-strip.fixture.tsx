@@ -60,7 +60,7 @@ export const crowded = defineFixture({
 })
 
 /**
- * Pending (owner choice 2026-11-20, GEN-130): a Session tab's actions behind its "···", which shows
+ * Owner approved (2026-11-20, GEN-130, D-55): a Session tab's actions behind its "···", which shows
  * on hover and focus beside the close button. The window bar keeps no "More" menu of its own.
  */
 export const tabActionsMenuOpen = defineFixture({

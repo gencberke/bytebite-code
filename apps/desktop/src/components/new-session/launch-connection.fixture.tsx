@@ -41,7 +41,7 @@ export const missingCli = defineFixture({
   )
 })
 
-/** Pending (GEN-130): Codex is installed but signed out, in the engine's words. */
+/** Codex is installed but signed out, in the engine's words. Owner approved (2026-11-20, GEN-130). */
 export const signedOut = defineFixture({
   width: 680,
   render: () => (
