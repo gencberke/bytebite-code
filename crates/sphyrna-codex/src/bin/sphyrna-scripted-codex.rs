@@ -318,6 +318,76 @@ fn emit_failure_stderr(dir: &std::path::Path) {
     eprintln!("\x1b[31mError: permission denied while loading fixture 私\x1b[0m\n    at startup");
 }
 
+/// The `measure-stream` scenario (GEN-62 measurement runs): one agent message
+/// carrying a generated text cut into equal fragments, so many small and few
+/// large fragments deliver byte-identical text. `measure-stream.json` in the
+/// control folder sets `totalBytes`, `fragments`, `perTick` (fragments per 10 ms
+/// tick), `intervalMs` (least time between emitting ticks) and `approval`; the
+/// text is written to `measure-stream-text.txt`.
+struct MeasureStream {
+    text: String,
+    fragment: usize,
+    per_tick: usize,
+    interval: Duration,
+    last: Option<std::time::Instant>,
+    emitted: usize,
+    approval: bool,
+}
+
+impl MeasureStream {
+    fn load(dir: &std::path::Path) -> Self {
+        let spec: Value = std::fs::read_to_string(dir.join("measure-stream.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_else(|| json!({}));
+        let number =
+            |key: &str, default: u64| spec[key].as_u64().unwrap_or(default).max(1) as usize;
+        let total = number("totalBytes", 64 * 1024);
+        let fragments = number("fragments", 64);
+        const WORDS: [&str; 8] = [
+            "stream", "fragment", "measure", "budget", "frame", "item", "text", "row",
+        ];
+        let mut text = String::with_capacity(total + 16);
+        let mut word = 0;
+        while text.len() < total {
+            text.push_str(WORDS[(word * 7 + word / 5) % WORDS.len()]);
+            text.push_str(if word % 64 == 63 { "\n\n" } else { " " });
+            word += 1;
+        }
+        // ASCII only, so every byte offset is a fragment boundary.
+        text.truncate(total);
+        std::fs::write(dir.join("measure-stream-text.txt"), &text).unwrap();
+        Self {
+            fragment: total.div_ceil(fragments),
+            per_tick: number("perTick", 1),
+            interval: Duration::from_millis(spec["intervalMs"].as_u64().unwrap_or(0)),
+            last: None,
+            approval: spec["approval"] == true,
+            emitted: 0,
+            text,
+        }
+    }
+    /// The next fragments for this tick, or none once the whole text is out.
+    fn next(&mut self) -> Vec<&str> {
+        if self.last.is_some_and(|last| last.elapsed() < self.interval) {
+            return Vec::new();
+        }
+        self.last = Some(std::time::Instant::now());
+        let start = self.emitted.min(self.text.len());
+        let end = (start + self.fragment * self.per_tick).min(self.text.len());
+        self.emitted = end;
+        let fragment = self.fragment;
+        self.text[start..end]
+            .as_bytes()
+            .chunks(fragment)
+            .map(|chunk| std::str::from_utf8(chunk).unwrap())
+            .collect()
+    }
+    fn finished(&self) -> bool {
+        self.emitted >= self.text.len()
+    }
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let scenario = std::env::var("SPHYRNA_CODEX_SCENARIO").unwrap_or_else(|_| "ordinary".into());
@@ -400,6 +470,8 @@ async fn main() {
     let mut pressure_source_emitted = false;
     let mut pressure_more_emitted = false;
     let mut streamed_more = false;
+    let mut measure: Option<MeasureStream> = None;
+    let mut measure_emitted = false;
     let approval_kind = if scenario.contains("file") {
         "fileChange"
     } else if scenario.contains("permission") {
@@ -560,6 +632,13 @@ async fn main() {
                             if dir.join("live-diff").exists() {
                                 notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":paging_file(&workspace, 0)})).await;
                             }
+                        }
+                        if scenario == "measure-stream" {
+                            measure = Some(MeasureStream::load(&dir));
+                            measure_emitted = false;
+                            approval_sent = false;
+                            answered = None;
+                            request_closed = false;
                         }
                         if scenario == "continuation-output" {
                             notify("item/started",json!({"threadId":thread,"turnId":turn,"item":{"id":"new-kind","type":"futureActivity","summary":"fixture activity"}})).await;
@@ -847,6 +926,38 @@ async fn main() {
                         journal(&dir,"pressure-more-emitted",json!({"bytes":3*1024*1024/2}));
                     }
                     if pressure_source_emitted { continue; }
+                }
+                if let Some(stream) = measure.as_mut() {
+                    if stream.approval && !approval_sent && dir.join("measure-approval").exists() {
+                        send(json!({"id":approval_id,"method":"item/commandExecution/requestApproval","params":{
+                            "threadId":thread,"turnId":turn,"itemId":"work","startedAtMs":0,
+                            "reason":"Measured answer during a stream","command":"measure answer","cwd":workspace,"kind":"command"
+                        }})).await;
+                        approval_sent=true;journal(&dir,"approval",json!({"id":approval_id,"kind":"commandExecution"}));
+                    }
+                    // The provider confirms an answer as soon as it arrives.
+                    if answered.is_some() && !request_closed {
+                        notify("serverRequest/resolved",json!({"threadId":thread,"requestId":approval_id})).await;
+                        request_closed=true;
+                    }
+                    if !dir.join("measure-hold").exists() {
+                        for delta in stream.next() {
+                            notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":delta})).await;
+                        }
+                    }
+                    if stream.finished() && !measure_emitted {
+                        measure_emitted=true;
+                        journal(&dir,"measure-stream-emitted",json!({"bytes":stream.text.len(),"fragmentBytes":stream.fragment}));
+                    }
+                    if dir.join("continue").exists() {
+                        notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("work","commandExecution",&workspace,"completed")})).await;
+                        let mut reply=item("assistant","agentMessage",&workspace,"completed");
+                        reply["text"]=json!(format!("{}{}",STREAMED_CHUNKS[0],&stream.text[..stream.emitted]));
+                        notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":reply})).await;
+                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
+                        active=false;journal(&dir,"terminal",json!("completed"));
+                    }
+                    continue;
                 }
                 if scenario=="streamed" {
                     if !streamed_more && dir.join("more").exists() {
