@@ -195,3 +195,28 @@ remain with the owner.
 The starting assessment above predates the integration.
 [GEN-29](https://linear.app/gencberke/issue/GEN-29) records the assembled
 review, its observed checks and any remaining owner acceptance.
+
+- **State:** findings open.
+- **Last review:** 2026-11-20, the lead session (Claude Fable 5.2, Claude Code,
+  session `51faf28f-98d0-4eee-a1a9-71f67dc650d7`) with seven Claude Opus 5.5
+  subagents; none of them built tracks 1 to 3. Scope: the 42 commits
+  `545370a..c2c9494` (engine, adapters, runtime, host, real sources, screens,
+  tests, recorded evidence and documents), read from source on a clean tree.
+  `pnpm check --quick` passed 15 of 15
+  (`artifacts/check/2026-11-20T15-29-17.143Z`). The app was not launched and no
+  native case was run; the visual pairs were the owner's acceptance on GEN-130,
+  not part of this review. No crash, data-loss or blocking defect was found.
+- **Open findings:** before acceptance
+  [GEN-144](https://linear.app/gencberke/issue/GEN-144) (a Codex request the app
+  cannot answer ends the Turn),
+  [GEN-145](https://linear.app/gencberke/issue/GEN-145) (a refused setting stops
+  later settings from saving) and
+  [GEN-148](https://linear.app/gencberke/issue/GEN-148) (no native case ran on
+  the final tree); then
+  [GEN-146](https://linear.app/gencberke/issue/GEN-146) (provider update
+  feedback) and [GEN-147](https://linear.app/gencberke/issue/GEN-147) (composer
+  errors and the sending lock cross Sessions). Unscheduled:
+  [GEN-149](https://linear.app/gencberke/issue/GEN-149) (installer edge cases),
+  [GEN-138](https://linear.app/gencberke/issue/GEN-138) (the same consent gap
+  for Claude Code) and the stale documents on
+  [GEN-111](https://linear.app/gencberke/issue/GEN-111).

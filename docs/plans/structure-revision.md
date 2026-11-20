@@ -17,6 +17,40 @@ measured: every performance statement is presumed until
 [GEN-62](https://linear.app/gencberke/issue/GEN-62) has a baseline. Line
 numbers describe that commit.
 
+## Changes since this scan
+
+The M1 closeout (`545370a..c2c9494`) changed some of what follows, and its
+review on 2026-11-20 added candidates. Line numbers in the later sections still
+describe `5ae29b7`; rescan before sizing a step.
+
+- **No longer true:** possible defects 1 and 2 are gone, because D-54 removed
+  the per-version acknowledgement code. Provider standard error is kept now
+  ([GEN-133](https://linear.app/gencberke/issue/GEN-133)). D-54 reshaped the
+  "version observed" copies; they need a fresh count.
+- **Grown:** `crates/sphyrna-engine/src/provider_maintenance.rs` is new at 712
+  lines with one 160-line update function.
+  `apps/desktop/src/screens/session-screen.tsx` is 1,035 lines. The Codex
+  adapter's request handler is about 400 lines.
+- **Shrunk:** the shared controller is 826 lines. Drafts, attachments and send
+  moved to `apps/desktop/src/app/composer-flow.ts` (GEN-58); settings and
+  diagnostics have their own subscriptions (GEN-57).
+
+Candidates from the review, none measured or sized:
+
+| Change | Where | Why |
+| --- | --- | --- |
+| One admission gate for "this provider is updating" | About ten call sites in the engine's send, queue, steering, continuation and title paths | A new command has to remember the check |
+| One fence value in place of four | `PreparedVersion`: `generation`, `check_generation`, `binding_revision`, `update_revision` | Each fence is another race to test |
+| One source of truth for update state, keyed by provider kind | `provider_maintenance.rs`: stored notices override the computed entries, and state is keyed by the display name | Cause of the notice that does not clear ([GEN-146](https://linear.app/gencberke/issue/GEN-146)) |
+| One place that decides whether an unanswerable provider request is declined or fails the Turn | Codex request handler, `approval.rs`, `mcp_approval.rs`, `question.rs` | [GEN-144](https://linear.app/gencberke/issue/GEN-144) |
+| Installer ownership as pure path logic, apart from probing and running | `crates/sphyrna-runtime/src/provider_installation.rs` | Ownership rules become testable without launching anything ([GEN-149](https://linear.app/gencberke/issue/GEN-149)) |
+| Job cleanup off the async workers | Runtime `Job`; the update probes now run it on every cycle | Same item as in the adapters table, now more frequent |
+| Composer state per draft, and the drop subscription owned by a mounted composer | `composer-flow.ts`; the controller's `block` | [GEN-147](https://linear.app/gencberke/issue/GEN-147) |
+| One settings store with a view per domain | Appearance, side panels and settings each read and fence `read_settings` | Three sequence fences; the write queue of [GEN-145](https://linear.app/gencberke/issue/GEN-145) lives here |
+| The engine's draft identity for unsent attachments | The renderer builds draft keys; the host sees one bucket | Unsent attachments of another draft count against the host limit |
+| Keep copy and loaders out of `screens/`, checked by `pnpm check:ui` | `settings-screen.tsx`, `settings-mapping.ts`, `provider-mapping.ts`, `session-screen.tsx`, `native-attachment-preview.tsx`, `session-editor-notice.tsx` | The rule is in `AGENTS.md`; nothing checks it |
+| Native evidence records its commit; every case is in the full run | `tests/native`, `scripts/native-acceptance.mjs` | [GEN-148](https://linear.app/gencberke/issue/GEN-148) |
+
 ## What the earlier research said, and where it stands
 
 The [2026-11-14 proposal](../archive/architecture-transition-proposal-2026-11-14.md)
