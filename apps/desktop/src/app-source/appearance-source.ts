@@ -24,7 +24,7 @@ export const defaultAppearance: AppearancePreferences = {
   translucentComposer: false,
   transparency: 'medium',
   material: 'frosted',
-  motion: 'system'
+  motion: 'full'
 }
 
 const choices = {

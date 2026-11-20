@@ -49,8 +49,8 @@ pub enum WindowMaterial {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum MotionPreference {
-    #[default]
     System,
+    #[default]
     Full,
     Reduced,
 }
@@ -135,11 +135,23 @@ mod tests {
         );
         assert_eq!(
             AppearancePreferences::from_setting(&json!({"motion": "slow"})).motion,
-            MotionPreference::System
+            MotionPreference::Full
         );
         assert_eq!(
             AppearancePreferences::from_setting(&json!("dark")),
             AppearancePreferences::default()
+        );
+    }
+
+    #[test]
+    fn full_motion_is_the_default_and_a_saved_system_choice_is_preserved() {
+        assert_eq!(
+            AppearancePreferences::from_setting(&json!({"mode": "dark"})).motion,
+            MotionPreference::Full
+        );
+        assert_eq!(
+            AppearancePreferences::from_setting(&json!({"motion": "system"})).motion,
+            MotionPreference::System
         );
     }
 }

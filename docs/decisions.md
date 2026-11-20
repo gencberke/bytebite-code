@@ -863,6 +863,11 @@ Owner, 2026-11-16, answering GEN-47's open questions: the Motion setting joins M
   the `appearance` setting and applied to the whole page. This moves X20's motion part
   from M3 and replaces D-46's "keeps its M3 place" for it; tracked in
   [GEN-47](https://linear.app/gencberke/issue/GEN-47).
+- On 2026-11-20 the owner kept all three choices for
+  [GEN-142](https://linear.app/gencberke/issue/GEN-142). Full is the default when
+  no Motion preference is saved, including when macOS Reduce motion is on.
+  System follows macOS and Reduced reduces movement in Sphyrna. Saved choices
+  carry forward.
 - The same answer accepts the deeper amber "working" color in Neutral light, which
   reaches 3:1.
 - Dragging the window by a header is marked OK for now on the owner's word, without a

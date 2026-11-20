@@ -21,7 +21,7 @@ export async function appearanceSettings(app) {
     await option.click()
     await until(async () => (await option.getAttribute('data-state')) === 'on', `${label} motion selected`)
     await saved()
-    assert.equal(await browser.execute(() => document.documentElement.dataset.motion), value)
+    assert.equal(await browser.execute(() => document.documentElement.dataset.motion ?? null), value)
   }
   const closeSettings = () => browser.$('button[aria-label="Close settings"]').click()
   const captureTransparency = async (name) => {
@@ -44,7 +44,8 @@ export async function appearanceSettings(app) {
   }
 
   await openAppearance()
-  assert.equal(await browser.execute(() => document.documentElement.dataset.motion ?? null), null)
+  assert.equal(await browser.$('[aria-label="Motion"]').$('button=Full').getAttribute('data-state'), 'on')
+  assert.equal(await browser.execute(() => document.documentElement.dataset.motion), 'full')
   const note = browser.$(
     'p=Amount applies once a surface is translucent; Material once the sidebar or the conversation is.'
   )
@@ -64,6 +65,12 @@ export async function appearanceSettings(app) {
   const spinner = () => browser.$('[data-slot="session-state-icon"] .animate-spin')
   await spinner().waitForExist()
   assert.equal((await spinner().getCSSProperty('animation-name')).value, 'none')
+  const systemReduced = await browser.execute(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
+  app.result.systemReducedMotion = systemReduced
+  await openAppearance()
+  await chooseMotion('System', null)
+  await closeSettings()
+  assert.equal((await spinner().getCSSProperty('animation-name')).value === 'none', systemReduced)
   await openAppearance()
   await chooseMotion('Full', 'full')
   await closeSettings()
@@ -111,6 +118,6 @@ export async function appearanceSettings(app) {
   await browser.url(origin)
   await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
   app.result.assertions.push(
-    'Motion applies to the real working indicator, persists across app restart and leaves the transparency controls truthful; matching fixture and app transparency states are captured in light and dark'
+    'Full is the default. System follows the webview media query, Full and Reduced override it on the working indicator, and Reduced persists across restart. Transparency controls match in light and dark.'
   )
 }

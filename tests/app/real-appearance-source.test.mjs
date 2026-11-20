@@ -41,7 +41,7 @@ test('a saved value from another version keeps the fields it can read and defaul
     colorTheme: 'neutral',
     transparency: 'medium',
     material: 'frosted',
-    motion: 'system'
+    motion: 'full'
   })
   assert.deepEqual(source.read().draft, source.read().committed)
 })
