@@ -239,7 +239,11 @@ revision or the reader's newer position.
 ### Confirmed top-edge interaction
 
 `latest` opens the most recent three Turn overviews (or fewer if unavailable).
-At the loaded top edge, `before` reads the single preceding Turn. Use a small
+At the loaded top edge, `before` reads the single preceding Turn. An edge
+already in view counts as reached: when the loaded Turns do not fill the view,
+the preceding Turn is read without reader input, one at a time until the view
+overflows; a read that adds nothing or fails is not repeated without reader
+input (GEN-159). Use a small
 spinner/short loading message at that edge while pending. Do not replace the
 conversation or introduce a full-pane loading screen. Install the older Turn
 in canonical order while restoring the previously visible entity and its pixel

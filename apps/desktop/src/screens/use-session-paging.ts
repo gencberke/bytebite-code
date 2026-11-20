@@ -20,7 +20,10 @@ export function useSessionPaging(
   )
   const latestIntent = useRef<{ view: SessionHistoryState; done: Promise<void> } | undefined>(undefined)
   const following = useRef(true)
+  // The older cursor already read without reader input; a read that adds nothing never repeats itself.
+  const inViewCursor = useRef<string | undefined>(undefined)
   const [pending, setPending] = useState<'before' | 'after' | 'latest'>()
+  const [, setEdgeCheck] = useState(0)
   const [failure, setFailure] = useState<{ kind: 'before' | 'after' | 'latest'; message: string }>()
   const load = useCallback(
     async (window: HistoryWindow, replace = false) => {
@@ -67,6 +70,7 @@ export function useSessionPaging(
   )
   useEffect(() => {
     running.current = undefined
+    inViewCursor.current = undefined
     setPending(undefined)
     setFailure(undefined)
     // A same-Session resync preserves the reader's following/anchor intent.
@@ -92,6 +96,17 @@ export function useSessionPaging(
   const loadOlder = useCallback(() => {
     if (first?.hasOlder && first.beforeCursor) void load({ kind: 'before', cursor: first.beforeCursor })
   }, [first?.hasOlder, first?.beforeCursor, load])
+  /** The loaded top edge is in view: read the preceding Turn once per edge cursor. */
+  const loadOlderInView = useCallback(() => {
+    const cursor = first?.hasOlder ? first.beforeCursor : null
+    if (!cursor || inViewCursor.current === cursor) return
+    const window: HistoryWindow = { kind: 'before', cursor }
+    const active = running.current?.view === history ? running.current : undefined
+    void load(window)
+    if (running.current?.window === window) inViewCursor.current = cursor
+    // Held back by a read still settling: look at the edge again once it has.
+    else if (active) void active.settled.then(() => setEdgeCheck((count) => count + 1))
+  }, [history, first?.hasOlder, first?.beforeCursor, load])
   const loadNewer = useCallback(() => {
     if (failure?.kind === 'latest') {
       void jumpLatest()
@@ -124,6 +139,7 @@ export function useSessionPaging(
         newerLoading: pending === 'after' || pending === 'latest',
         newerError: failure && failure.kind !== 'before' ? failure.message : undefined,
         onLoad: loadOlder,
+        onLoadInView: loadOlderInView,
         onLoadNewer: loadNewer,
         onLatest: jumpLatest,
         onViewport

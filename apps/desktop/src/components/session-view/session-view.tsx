@@ -6,6 +6,8 @@ import { HistoryEdge, type HistoryEdgeView } from './history-edge'
 import { HistoryLayout, historyEntryBounds, traceHistoryLayout } from './history-layout'
 
 const FOLLOW_THRESHOLD = 48
+/** The loaded top edge counts as reached within this distance of the scroll top. */
+const EDGE_THRESHOLD = 8
 /** The space between the transcript's end and the composer's top edge. */
 const END_GAP = 40
 export type HistoryViewport = {
@@ -20,6 +22,8 @@ type HistoryNavigation = HistoryEdgeView & {
   newerLoading?: boolean
   newerError?: string
   onLoadNewer?(): void
+  /** Reads the preceding Turn when the loaded top edge is already in view, without reader input. */
+  onLoadInView?(): void
   onLatest?(): Promise<void>
   onViewport?(view: HistoryViewport): void
 }
@@ -132,6 +136,16 @@ export function SessionView({ timeline, dock, composer, history }: SessionViewPr
     setAwayFromEnd(true)
     history.onLoad()
   }, [rememberAnchor])
+  // With nothing above to scroll to (short content, or the reader resting at the top after
+  // layout), the edge rule applies by itself: one Turn per settled layout until the view overflows.
+  const loadOlderInView = useCallback(() => {
+    const element = scroller.current,
+      history = latestHistory.current
+    if (!element || !history?.onLoadInView || !history.hasOlder || history.loading || history.error) return
+    if (element.scrollTop > EDGE_THRESHOLD) return
+    if (!following.current) rememberAnchor()
+    history.onLoadInView()
+  }, [rememberAnchor])
   const recordGeometryClamp = useCallback((element: HTMLElement) => {
     const changed =
       previousGeometry.current.height !== element.scrollHeight ||
@@ -168,8 +182,8 @@ export function SessionView({ timeline, dock, composer, history }: SessionViewPr
     setAwayFromEnd(!following.current)
     if (!following.current) rememberAnchor()
     reportViewport()
-    if (upward && element.scrollTop <= 8 && !history?.error) loadOlder()
-    if (downward && distance <= 8 && !history?.newerError) history?.onLoadNewer?.()
+    if (upward && element.scrollTop <= EDGE_THRESHOLD && !history?.error) loadOlder()
+    if (downward && distance <= EDGE_THRESHOLD && !history?.newerError) history?.onLoadNewer?.()
   }, [rememberAnchor, reportViewport, loadOlder, recordGeometryClamp])
   const scrollToEnd = useCallback((smooth: boolean) => {
     const element = scroller.current
@@ -215,6 +229,7 @@ export function SessionView({ timeline, dock, composer, history }: SessionViewPr
   useLayoutEffect(() => {
     settleLayout()
     reportViewport()
+    loadOlderInView()
   })
   useEffect(() => {
     const element = content.current
@@ -222,10 +237,11 @@ export function SessionView({ timeline, dock, composer, history }: SessionViewPr
     const observer = new ResizeObserver(() => {
       settleLayout()
       reportViewport()
+      loadOlderInView()
     })
     observer.observe(element)
     return () => observer.disconnect()
-  }, [settleLayout, reportViewport])
+  }, [settleLayout, reportViewport, loadOlderInView])
   // The transcript runs on beneath the composer's glass; its end clears the composer by END_GAP.
   // Measured before paint, so the first frame already ends above the composer.
   useLayoutEffect(() => {
@@ -236,10 +252,11 @@ export function SessionView({ timeline, dock, composer, history }: SessionViewPr
       history.style.paddingBottom = `${element.offsetHeight + END_GAP}px`
       settleLayout()
       reportViewport()
+      loadOlderInView()
     })
     observer.observe(element)
     return () => observer.disconnect()
-  }, [settleLayout, reportViewport])
+  }, [settleLayout, reportViewport, loadOlderInView])
   return (
     <HistoryLayout.Provider value={layout}>
       <div data-slot="session-view" className="relative flex min-h-0 flex-1 flex-col text-chat-foreground">
@@ -251,10 +268,10 @@ export function SessionView({ timeline, dock, composer, history }: SessionViewPr
             automaticTop.current = undefined
             const element = scroller.current
             if (!element) return
-            if (event.deltaY < 0 && element.scrollTop <= 8 && !history?.error) loadOlder()
+            if (event.deltaY < 0 && element.scrollTop <= EDGE_THRESHOLD && !history?.error) loadOlder()
             if (
               event.deltaY > 0 &&
-              element.scrollHeight - element.scrollTop - element.clientHeight <= 8 &&
+              element.scrollHeight - element.scrollTop - element.clientHeight <= EDGE_THRESHOLD &&
               !history?.newerError
             )
               history?.onLoadNewer?.()
