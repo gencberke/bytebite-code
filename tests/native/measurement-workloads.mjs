@@ -1,0 +1,78 @@
+/**
+ * GEN-62 measurement workloads, in run order. Each runs one or more windows on
+ * the staged measurement build and returns named numbers (`metrics`) and the
+ * raw samples behind them. `parts` name the metrics that are one step of a
+ * larger path; the summary ranks them to show where time goes.
+ */
+import { controls } from './measurement-controls.mjs'
+import { memory } from './measurement-memory.mjs'
+import { navigation } from './measurement-navigation.mjs'
+import { send } from './measurement-send.mjs'
+import { startup } from './measurement-startup.mjs'
+import { reconnect, streamShape } from './measurement-streaming.mjs'
+
+/** Generated stores: written once per series through the engine's commit path. */
+export const STORES = {
+  base: { sessions: 20, turns: 10, items: 10, textBytes: 2048, seed: 1 },
+  history10x: { sessions: 20, turns: 100, items: 10, textBytes: 2048, seed: 2 },
+  sessions10x: { sessions: 200, turns: 10, items: 10, textBytes: 2048, seed: 3 },
+  stream2000: { sessions: 1, turns: 200, items: 10, textBytes: 2048, seed: 4 }
+}
+
+export const WORKLOADS = {
+  startup: {
+    run: startup,
+    measures:
+      'Launch to a usable window (engine ready, Sessions listed) on the base, 10x-history and 10x-Session stores, and apart a start that migrates the v6 fixture store',
+    stores: ['base', 'history10x', 'sessions10x'],
+    parts: [
+      /^startup\.\w+\.(launchToHostStartedMs|hostStartedToStoreOpenStartMs|storeOpenMs|storeOpenedToEngineReadyMs|engineReadyToUsableMs)$/
+    ]
+  },
+  send: {
+    run: send,
+    measures:
+      'Three sends in new Sessions: click to durable acceptance (own share) split into dispatch, version probe and commit; provider process start and first output apart',
+    stores: [],
+    parts: [
+      /^send\.\d\.(clickToDispatchMs|dispatchToReceivedMs|receivedToVersionProbeMs|versionProbeMs|versionProbeToDurableMs|receivedToDurableMs|durableToShownMs|durableToProviderStartedMs|providerProcessStartMs|providerFirstOutputMs)$/
+    ]
+  },
+  navigation: {
+    run: navigation,
+    measures:
+      'Alternate two Sessions ten times, then visit all 20 of the base store: click to loaded history, reads per selection, retained cache and RSS',
+    stores: ['base'],
+    parts: [/^navigation\.(alternate|visit)MedianMs$/]
+  },
+  'stream-shape': {
+    run: streamShape,
+    measures:
+      'Longest frame (requestAnimationFrame deltas) while 256 KiB streams into a 2,000-item Session as 4,096 small or 16 large fragments; drawn rows and resident history counted apart',
+    stores: ['stream2000'],
+    parts: [/^stream\.\w+\.longestFrameMs$/]
+  },
+  controls: {
+    run: controls,
+    measures:
+      'With three Sessions streaming: two answers and a Stop, click to durable acceptance and to acceptance on screen; provider confirmation apart',
+    stores: [],
+    parts: [/^controls\.[\w.]+\.(clickToDispatchMs|clickToDurableMs|durableToShownMs|durableToProviderConfirmedMs)$/]
+  },
+  reconnect: {
+    run: reconnect,
+    measures:
+      'Pause the host receiver until 2,048 fragments overflow the engine broadcast, then resume: time to reconnect and to the exact content, resync count, exact final text',
+    stores: [],
+    parts: [/^reconnect\.unpauseTo\w+Ms$/]
+  },
+  memory: {
+    run: memory,
+    measures:
+      'A 5 MiB command output opened and closed five times: host and WebContent RSS before and after a 10 s settle, retained history bytes and DOM nodes',
+    stores: [],
+    parts: [/^memory\.openToShownMedianMs$/]
+  }
+}
+
+export const WORKLOAD_IDS = Object.keys(WORKLOADS)
