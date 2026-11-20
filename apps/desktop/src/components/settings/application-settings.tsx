@@ -99,12 +99,19 @@ export function ApplicationSettings({
           </SettingsNote>
         </SettingsGroup>
       ) : null}
-      {editor && onEditor ? (
+      {editor !== undefined && onEditor ? (
         <SettingsGroup title="Editor">
-          <SettingsRow label="Open file links in" description="Used for file and line references in a conversation.">
+          <SettingsRow
+            label="Open file links in"
+            description={
+              editor === null
+                ? 'The saved editor is unrecognized. Choose an editor.'
+                : 'Used for file and line references in a conversation.'
+            }
+          >
             <SettingsChoice
               label="Preferred editor"
-              value={editor}
+              value={editor ?? undefined}
               choices={[
                 { value: 'system', label: 'System' },
                 { value: 'vscode', label: 'VS Code' },

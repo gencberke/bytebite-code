@@ -1,10 +1,6 @@
-import type { AttachmentInput, DraftAttachment, EditorAttempt, SavedAttachment } from '@/app-source/attachment-source'
+import type { AttachmentInput, DraftAttachment, SavedAttachment } from '@/app-source/attachment-source'
 import type { AttachmentView } from '@/components/composer/composer-view'
-import type {
-  AttachmentChoiceView,
-  AttachmentDetailView,
-  EditorAttemptView
-} from '@/components/attachments/attachment-view'
+import type { AttachmentChoiceView, AttachmentDetailView } from '@/components/attachments/attachment-view'
 
 function sizeLabel(bytes: number) {
   return bytes < 1024
@@ -44,13 +40,5 @@ export function attachmentChoice(item: AttachmentInput, index: number): Attachme
     name: item.name,
     detail: `${item.type || 'File'} · ${sizeLabel(item.size)}`,
     kind: item.type.startsWith('image/') ? 'image' : 'file'
-  }
-}
-export function editorAttempt(attempt: EditorAttempt): EditorAttemptView {
-  return {
-    status: attempt.status,
-    editor: attempt.editor === 'vscode' ? 'VS Code' : attempt.editor === 'cursor' ? 'Cursor' : 'System editor',
-    target: `${attempt.target.path}${attempt.target.line ? `:${attempt.target.line}` : ''}${attempt.target.column ? `:${attempt.target.column}` : ''}`,
-    error: attempt.error
   }
 }

@@ -1,7 +1,7 @@
 # Editor links
 
-Status: draft. The host operation and saved preference are implemented. The
-desktop link action, visible feedback and native acceptance are pending.
+Status: implemented with pending native and owner review. General saves the
+preferred editor and file links in a saved Session call the host operation.
 
 Source: [GEN-24](https://linear.app/gencberke/issue/GEN-24),
 [GEN-119](https://linear.app/gencberke/issue/GEN-119),
@@ -14,8 +14,9 @@ documents the ambiguity of colons in positioned paths.
 
 ## Preference and request
 
-The global `editor` setting stores `system`, `vscode` or `cursor` as a JSON
-string. An absent setting selects System. An unrecognized saved value asks the
+The **Preferred editor** control in General autosaves `system`, `vscode`
+or `cursor` as the `editor` setting. A failed save keeps the committed choice
+in use and exposes Retry. An absent setting selects System. An unrecognized saved value asks the
 user to choose an editor in Settings. Editor selection survives restart and
 continues to refer to the same choice if its application becomes unavailable.
 
@@ -26,6 +27,12 @@ uses the saved workspace for relative references and the specified path for
 absolute references. A relative reference requires the workspace to exist at its
 recorded location. The host resolves file symlinks and opens existing regular
 files, including absolute files outside the workspace.
+
+Markdown file links may use a basename with a line, such as `README.md:42`,
+or a path with a line and column. A `#L42` anchor selects line 42. The renderer
+decodes encoded filename characters after separating the position so spaces,
+colons and hash signs reach the host as part of the literal path. Web links
+continue through the Markdown URL filter.
 
 ## Launch and feedback
 
@@ -51,9 +58,15 @@ files, including absolute files outside the workspace.
   position and include any explanation. The editor can still decide how to
   display the file. The saved choice is preserved after success or failure.
 
+The notice beside the composer belongs to the Session whose link was activated.
+It shows the request while the editor is opening and explains a launcher
+failure or position limitation when the host returns one. Retry opens the same
+path and position for that Session using the current committed editor.
+
 ## Evidence
 
 The host process tests exercise scripted launchers with exact argument capture
 and without opening an editor. The engine test reopens the real store and checks
-the Session workspace and saved choice. The assembled desktop still needs a
-link click and visible feedback check for each editor path.
+the Session workspace and saved choice. The focused desktop case exercises a
+real System open, missing file recovery through Retry, and position limitation
+feedback. Installed named editors and owner review remain separate evidence.

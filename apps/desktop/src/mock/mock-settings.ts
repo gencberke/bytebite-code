@@ -1,5 +1,6 @@
 import {
   sameTitleModel,
+  type EditorPreference,
   type SettingsPatch,
   type SettingsSource,
   type SettingsState,
@@ -8,7 +9,7 @@ import {
 } from '../app-source/settings-source.ts'
 import type { MockClock } from './mock-clock'
 
-type MockValues = Required<SettingsValues>
+type MockValues = Required<SettingsValues> & { editor: EditorPreference }
 type MockState = SettingsState & { draft: MockValues; committed: MockValues }
 
 export type SettingsProfile = 'ready' | 'save-failure'

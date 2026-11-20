@@ -50,7 +50,7 @@ export function SettingsChoice<T extends string>({
   disabled
 }: {
   label: string
-  value: T
+  value: T | undefined
   choices: ChoiceView<T>[]
   onValueChange: (value: T) => void
   disabled?: boolean
@@ -59,7 +59,7 @@ export function SettingsChoice<T extends string>({
     <ToggleGroup
       type="single"
       aria-label={label}
-      value={value}
+      value={value ?? ''}
       disabled={disabled}
       onValueChange={(next) => {
         const choice = choices.find((candidate) => candidate.value === next)

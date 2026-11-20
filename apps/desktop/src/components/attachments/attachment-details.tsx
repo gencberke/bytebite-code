@@ -161,9 +161,11 @@ export function EditorAttemptNotice({ view, onRetry }: { view: EditorAttemptView
       )}
       <span className="min-w-0 flex-1 break-words">
         {view.status === 'pending'
-          ? `Opening in ${view.editor}…`
+          ? view.editor
+            ? `Opening in ${view.editor}…`
+            : 'Opening file…'
           : view.status === 'success'
-            ? `Opened in ${view.editor}`
+            ? (view.notice ?? (view.editor ? `Opened in ${view.editor}` : 'The editor was asked to open the file.'))
             : view.error}
         <span className="block font-mono text-xs">{view.target}</span>
       </span>

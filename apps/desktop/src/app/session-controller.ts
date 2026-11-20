@@ -13,14 +13,14 @@ import type { ProviderState } from '../app-source/provider-source'
 import type { ChangesSourceState } from '../app-source/changes-source'
 import type { WorkspaceChangesState } from '../app-source/workspace-changes-source'
 import type { HistoryState } from '../app-source/history-source'
+import type { EditorTarget } from '../app-source/editor-source'
 import type { RevertState } from '../app-source/revert-source'
 import type {
   AttachmentDestination,
   AttachmentInput,
   AttachmentOrigin,
   AttachmentState,
-  AttachmentTarget,
-  EditorTarget
+  AttachmentTarget
 } from '../app-source/attachment-source'
 
 export type QuestionDraft = { step: number; answers: QuestionAnswer[] }
@@ -490,28 +490,12 @@ export class SessionController {
   }
   savedAttachments = (destination: AttachmentDestination) => this.source.attachments?.savedForMessage(destination) ?? []
   openEditor = (target: EditorTarget) => {
-    const source = this.source.attachments
-    if (this.closed || !source) return
-    const { selected, control } = this.state
-    const workspace = selected && control?.sessionId === selected ? control.summary.workspace : undefined
-    const error = !workspace?.trim()
-      ? 'Open a Session with a workspace before opening a file.'
-      : !target.path?.trim()
-        ? 'The file target is invalid.'
-        : undefined
-    if (error) {
-      source.reportEditorError(target, error)
-      return
-    }
-    const absolute = target.path.startsWith('/') || /^[a-z]:[\\/]/i.test(target.path) || target.path.startsWith('\\\\')
-    source.openEditor({
-      ...target,
-      path: absolute ? target.path : `${workspace!.replace(/[\\/]+$/, '')}/${target.path}`
-    })
+    const { selected, selectionPending } = this.state
+    if (!this.closed && !selectionPending && selected) this.source.editor?.open(selected, target)
   }
   retryEditor = () => {
-    const target = this.source.attachments?.read().editor.attempt?.target
-    if (!this.closed && target) this.openEditor(target)
+    const { selected, selectionPending } = this.state
+    if (!this.closed && !selectionPending && selected) this.source.editor?.retry(selected)
   }
   editWorkspace = (value: string) => {
     this.desiredProjectId = null
@@ -519,6 +503,7 @@ export class SessionController {
   }
 
   private removed(id: string) {
+    this.source.editor?.remove(id)
     if (id in this.state.drafts) {
       const drafts = { ...this.state.drafts }
       delete drafts[id]

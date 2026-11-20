@@ -215,10 +215,8 @@ export function MockDevelopmentPanel({
                 <select
                   aria-label="Editor scenario"
                   className="w-full rounded-md border bg-input px-2 py-1"
-                  defaultValue={world.attachments.editorProfileFor()}
-                  onChange={(event) =>
-                    world.attachments!.setEditorProfile(event.target.value as 'ready' | 'unavailable')
-                  }
+                  defaultValue={world.editors?.profileFor()}
+                  onChange={(event) => world.editors?.setProfile(event.target.value as 'ready' | 'unavailable')}
                 >
                   <option value="ready">Editor opens target</option>
                   <option value="unavailable">Editor is unavailable</option>

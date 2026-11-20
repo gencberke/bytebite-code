@@ -12,6 +12,7 @@ import type { SidePanelSource } from './side-panel-source'
 import type { DiagnosticsSource } from './diagnostics-source'
 import type { HistorySource } from './history-source'
 import type { AttachmentSource } from './attachment-source'
+import type { EditorSource } from './editor-source'
 import type { RevertSource } from './revert-source'
 
 export type SessionMessageCommand = Extract<Command, { kind: 'startSession' | 'sendMessage' }>
@@ -48,6 +49,7 @@ export interface SessionSource {
   readonly diagnostics?: DiagnosticsSource
   readonly history?: HistorySource
   readonly attachments?: AttachmentSource
+  readonly editor?: EditorSource
   readonly revert?: RevertSource
   connect(observer: SessionObserver): SessionConnection
   submit(command: Command): Promise<CommandReceipt>

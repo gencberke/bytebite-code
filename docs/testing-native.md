@@ -99,6 +99,16 @@ in the composer and compact Providers with focus return. The synthetic release
 shipped policy's broken-version list is empty. The case captures both states
 against the design in light and dark.
 
+## Editor links
+
+`pnpm test:native --built --ui-parity --case editor-links` saves the real
+preferred editor and clicks actual file links in a scripted Codex reply. It
+checks a missing literal path, creates that file in the disposable workspace,
+then uses Retry to ask macOS to open it in the default text editor. The case
+opens an editor window. It captures failure and successful position-limitation
+notices against pending fixtures in light and dark. Existing host tests verify
+exact line and column launch arguments for named editors.
+
 ## Session titles
 
 `pnpm test:native --built --ui-parity --case titles` drives General settings and

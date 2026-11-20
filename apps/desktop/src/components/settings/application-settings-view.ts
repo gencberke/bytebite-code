@@ -2,7 +2,7 @@ export type TitleChoiceView = { id: string; label: string }
 export type ApplicationSettingsView = {
   keepRunning?: boolean
   autoContinue: boolean
-  editor?: 'system' | 'vscode' | 'cursor'
+  editor?: 'system' | 'vscode' | 'cursor' | null
   title?: { selected: string; choices: TitleChoiceView[]; effort: string | null; efforts: string[]; notice?: string }
   save: { status: 'saved' | 'saving' | 'error' | 'loading' | 'read-error'; error?: string }
 }

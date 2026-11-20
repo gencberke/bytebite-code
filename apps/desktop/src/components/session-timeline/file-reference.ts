@@ -1,39 +1,49 @@
 import { createContext } from 'react'
 
-/** A file, and optionally a line, that a reply points at (X21). */
+/** A literal file path and optional one-based position. */
 export type FileReference = { path: string; line?: number; column?: number }
-
-/**
- * Opens a file reference in the user's editor (CL11). The screen provides it; without one,
- * references still read as links but do nothing.
- */
 export const OpenFileContext = createContext<((reference: FileReference) => void) | undefined>(undefined)
 
-/** A markdown link target that is not a web or mail address: `src/a.rs`, `src/a.rs#L42`, `src/a.rs:42`. */
+const urlScheme = /^[a-z][a-z0-9+.-]*:/i
+const nonLocal = (value: string) => /^\s*[/\\]{2}/.test(value) || value.includes('://')
+const position = (value: string) => {
+  const number = Number(value)
+  return number > 0 && number <= 0xffff_ffff ? number : undefined
+}
+
+function withPosition(path: string, lineText: string, columnText?: string): FileReference | undefined {
+  const line = position(lineText)
+  const column = columnText === undefined ? undefined : position(columnText)
+  if (line === undefined || (columnText !== undefined && column === undefined)) return undefined
+  return { path, line, ...(column === undefined ? {} : { column }) }
+}
+
+/** Markdown destinations can encode literal colons, hash signs and spaces in the filesystem path. */
 export function parseFileHref(href: string | undefined): FileReference | undefined {
-  // `README.md:3` looks like a scheme to a URL parser, so only real address forms are excluded.
-  if (!href || href.includes('://') || /^(mailto|tel):/i.test(href) || href.startsWith('#')) return undefined
-  let decoded: string
+  if (!href || /^\s*#/.test(href) || nonLocal(href)) return undefined
+  const anchor = /^(.*)#L(\d+)(?:-L?\d+)?$/.exec(href)
+  const suffix = /^(.*?):(\d+)(?::(\d+))?$/.exec(href)
+  // A position on a dotted basename (README.md:42) also looks like a URL scheme.
+  if (urlScheme.test(href) && (!suffix || !/\.[a-z\d_+-]+$/i.test(suffix[1] ?? ''))) return undefined
+
+  const pathText = anchor?.[1] ?? suffix?.[1] ?? href
+  let path: string
   try {
-    decoded = decodeURI(href)
+    path = decodeURIComponent(pathText)
   } catch {
     return undefined
   }
-  const anchor = /^(.*)#L(\d+)(?:-L?\d+)?$/.exec(decoded)
-  if (anchor?.[1]) return { path: anchor[1], line: Number(anchor[2]) }
-  return parsePathWithLine(decoded) ?? { path: decoded }
+  if (!path || nonLocal(path) || path.includes('\0')) return undefined
+  if (anchor?.[2]) return withPosition(path, anchor[2])
+  if (suffix?.[2]) return withPosition(path, suffix[2], suffix[3])
+  return { path }
 }
 
-/**
- * Inline code that is a path with a line, as Codex writes them: `src/a.rs:42` or `src/a.rs:42:7`.
- * Only a path with an extension and a line counts, so ordinary code stays code.
- */
+/** Inline code must look like a filename with a position. Its text is already literal. */
 export function parsePathWithLine(text: string): FileReference | undefined {
-  if (text.includes('://')) return undefined
+  if (nonLocal(text)) return undefined
   const match = /^(\S[^\r\n]*\.\w+):(\d+)(?::(\d+))?$/.exec(text)
-  return match?.[1]
-    ? { path: match[1], line: Number(match[2]), ...(match[3] ? { column: Number(match[3]) } : {}) }
-    : undefined
+  return match?.[1] && match[2] ? withPosition(match[1], match[2], match[3]) : undefined
 }
 
 export function fileReferenceLabel({ path, line, column }: FileReference): string {

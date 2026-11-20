@@ -22,6 +22,7 @@ export function createMockSessionSource(world: MockWorld): SessionSource {
     changes: world.changes,
     providers: world.providers,
     attachments: world.attachments,
+    editor: world.editors?.attempts,
     revert: world.revert,
     commandId: world.id,
     submit: world.submit,

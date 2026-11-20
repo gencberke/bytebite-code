@@ -1,9 +1,15 @@
 import { createContext, useContext, type ComponentProps, type ReactNode } from 'react'
-import Markdown, { type Components } from 'react-markdown'
+import Markdown, { defaultUrlTransform, type Components, type UrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { cn } from '@/lib/class-names'
 import { ChatCodeBlock } from './chat-code-block'
-import { fileReferenceLabel, OpenFileContext, parseFileHref, parsePathWithLine, type FileReference } from './file-reference'
+import {
+  fileReferenceLabel,
+  OpenFileContext,
+  parseFileHref,
+  parsePathWithLine,
+  type FileReference
+} from './file-reference'
 import { rehypeWordSpans } from './rehype-word-spans'
 
 // Headings stay inside the chat type scale (STYLEGUIDE, Chat surface): weight and
@@ -25,8 +31,15 @@ const components: Components = {
   a: ({ node: _node, href, children, ...props }) => {
     const reference = parseFileHref(href)
     if (reference) return <FileLink reference={reference}>{children}</FileLink>
+    if (!href) return <span>{children}</span>
     return (
-      <a className={cn(linkClass, 'rounded-xs transition-control focus-ring')} href={href} target="_blank" rel="noreferrer" {...props}>
+      <a
+        className={cn(linkClass, 'rounded-xs transition-control focus-ring')}
+        href={href}
+        target="_blank"
+        rel="noreferrer"
+        {...props}
+      >
         {children}
       </a>
     )
@@ -67,6 +80,14 @@ const components: Components = {
   }
 }
 
+// File destinations become buttons with structured local requests. Everything rendered
+// as an actual URL still passes through react-markdown's default protocol filter.
+const chatUrlTransform: UrlTransform = (url, key, node) => {
+  if (key !== 'href' || node.tagName !== 'a') return defaultUrlTransform(url)
+  if (parseFileHref(url)) return url
+  return /^\s*(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(url) ? defaultUrlTransform(url) : ''
+}
+
 const InsideFileLink = createContext(false)
 
 const linkClass = 'break-words text-chat-link underline decoration-chat-link/40 underline-offset-4 hover:decoration-chat-link'
@@ -83,7 +104,10 @@ function FileLink({ reference, children }: { reference: FileReference; children:
       aria-label={openFile ? title : undefined}
       disabled={!openFile}
       onClick={() => openFile?.(reference)}
-      className={cn(linkClass, 'cursor-pointer rounded-xs text-left transition-control focus-ring disabled:cursor-default')}
+      className={cn(
+        linkClass,
+        'cursor-pointer rounded-xs text-left transition-control focus-ring disabled:cursor-default'
+      )}
     >
       <InsideFileLink.Provider value>{children}</InsideFileLink.Provider>
     </button>
@@ -109,6 +133,7 @@ export function ChatMarkdown({ text, className, fadeWords }: ChatMarkdownProps) 
         remarkPlugins={[remarkGfm]}
         rehypePlugins={fadeWords ? [rehypeWordSpans] : []}
         components={components}
+        urlTransform={chatUrlTransform}
       >
         {text}
       </Markdown>

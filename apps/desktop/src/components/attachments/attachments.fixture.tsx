@@ -65,3 +65,33 @@ export const drop = defineFixture({
 export const editorFailed = defineFixture({
   render: () => frame(<EditorAttemptNotice view={failedEditor} onRetry={() => {}} />)
 })
+
+// Pending native comparison states for GEN-24; the earlier mock fixture stays available.
+const positionedTarget = 'specs/field notes:phase#draft.txt:7:3'
+export const editorMissingFile = defineFixture({
+  render: () =>
+    frame(
+      <EditorAttemptNotice
+        view={{
+          status: 'error',
+          target: positionedTarget,
+          error: 'Could not find or access the referenced file: No such file or directory (os error 2)'
+        }}
+        onRetry={() => {}}
+      />
+    )
+})
+export const editorSystemPosition = defineFixture({
+  render: () =>
+    frame(
+      <EditorAttemptNotice
+        view={{
+          status: 'success',
+          target: positionedTarget,
+          notice:
+            'The system text editor was asked to open the file. macOS cannot pass it a line or column from this link.'
+        }}
+        onRetry={() => {}}
+      />
+    )
+})

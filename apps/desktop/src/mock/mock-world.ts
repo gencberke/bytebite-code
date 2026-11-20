@@ -29,6 +29,7 @@ import { MockProviders } from './mock-providers.ts'
 import { MockSettings } from './mock-settings.ts'
 import { MockDiagnostics } from './mock-diagnostics.ts'
 import { MockAttachments } from './mock-attachments.ts'
+import { MockEditors } from './mock-editors.ts'
 import { MockRevert } from './mock-revert.ts'
 import { mockAttachmentChoices } from './attachment-samples.ts'
 import type { AttachmentDraftContext, SessionMessageCommand } from '../app-source/session-source'
@@ -54,6 +55,7 @@ export class MockWorld {
   readonly settings?: MockSettings
   readonly diagnostics?: MockDiagnostics
   readonly attachments?: MockAttachments
+  readonly editors?: MockEditors
   readonly revert?: MockRevert
   recoveryProfile: 'ready' | 'storage-failure' | 'runtime-loss' | 'read-only' | 'provider-unavailable' = 'ready'
   private listeners = new Set<(events: EngineEvent[]) => void>()
@@ -127,6 +129,7 @@ export class MockWorld {
       error: profile === 'unavailable' ? 'Codex is unavailable in this scenario. Retry the check.' : null
     }
     if (scenario === 'm1') {
+      this.editors = new MockEditors(this.clock, (sessionId) => this.sessions.get(sessionId)?.workspace)
       this.attachments = new MockAttachments({ clock: this.clock, id: this.id, choices: mockAttachmentChoices })
       this.providers = new MockProviders({
         clock: this.clock,
@@ -142,7 +145,7 @@ export class MockWorld {
         validateTitle: (selection) => this.titleIdentityReason(selection),
         onCommitted: (values) => {
           this.history?.setAutoContinue(values.autoContinue)
-          this.attachments?.setEditorPreference(values.editor)
+          this.editors?.setPreference(values.editor)
           if (this.closedWindowStopsWork) this.cancelRecoveryCountdowns()
         }
       })
@@ -1256,6 +1259,7 @@ export class MockWorld {
   close() {
     this.revert?.close()
     this.attachments?.close()
+    this.editors?.attempts.close()
     this.settings?.close()
     this.diagnostics?.close()
     this.changes?.close()

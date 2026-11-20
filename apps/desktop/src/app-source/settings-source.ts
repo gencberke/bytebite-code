@@ -15,9 +15,13 @@ export type SettingsValues = {
   detail: SettingsDetail
   /** Absent until supported. Null is a supported title setting without a selection. */
   titleModel?: TitleModelSelection | null
+  /** Null represents an unrecognized persisted editor and prompts for a replacement. */
+  editor?: EditorPreference | null
+}
+export type SettingsPatch = Partial<Omit<SettingsValues, 'detail' | 'editor'>> & {
+  detail?: Partial<SettingsDetail>
   editor?: EditorPreference
 }
-export type SettingsPatch = Partial<Omit<SettingsValues, 'detail'>> & { detail?: Partial<SettingsDetail> }
 export type SettingsState = {
   draft: SettingsValues
   committed: SettingsValues

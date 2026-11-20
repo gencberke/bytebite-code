@@ -30,3 +30,20 @@ test('encoded spaces in a file target retain line and column separately', () => 
   assert.deepEqual(parseFileHref('notes%20today.md:3'), { path: 'notes today.md', line: 3 })
   assert.equal(parsePathWithLine('https://example.com/file.rs:42'), undefined)
 })
+
+test('Markdown file targets retain encoded delimiters and keep web or executable schemes out of file handling', () => {
+  assert.deepEqual(parseFileHref('doc%20space/route%3Aold%23L13.md%20:7:2'), {
+    path: 'doc space/route:old#L13.md ',
+    line: 7,
+    column: 2
+  })
+  assert.deepEqual(parseFileHref('notes%3A42'), { path: 'notes:42' })
+  assert.deepEqual(parseFileHref('README.md:17'), { path: 'README.md', line: 17 })
+  assert.deepEqual(parsePathWithLine('./report%20draft.md:19'), { path: './report%20draft.md', line: 19 })
+  assert.equal(parseFileHref('javascript:alert(1)'), undefined)
+  assert.equal(parseFileHref('javascript:42'), undefined)
+  assert.equal(parseFileHref('data:text/html;base64,test'), undefined)
+  assert.equal(parseFileHref('//example.invalid/test.md:4'), undefined)
+  assert.equal(parseFileHref('README.md:0'), undefined)
+  assert.equal(parseFileHref('README.md:4294967296'), undefined)
+})

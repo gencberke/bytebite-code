@@ -5,13 +5,9 @@ import { revertView } from './revert-mapping'
 import type { AttachmentTarget } from '@/app-source/attachment-source'
 import { AttachmentIntake } from '@/components/attachments/attachment-intake'
 import { AttachmentPicker } from '@/components/attachments/attachment-picker'
-import {
-  AttachmentFeedback,
-  AttachmentPreview,
-  SavedAttachments,
-  EditorAttemptNotice
-} from '@/components/attachments/attachment-details'
-import { attachmentChip, attachmentChoice, attachmentDetail, editorAttempt } from './attachment-mapping'
+import { AttachmentFeedback, AttachmentPreview, SavedAttachments } from '@/components/attachments/attachment-details'
+import { attachmentChip, attachmentChoice, attachmentDetail } from './attachment-mapping'
+import { SessionEditorNotice } from './session-editor-notice'
 import { OpenFileContext } from '@/components/session-timeline/file-reference'
 import { workspaceChangesView } from './workspace-changes-mapping'
 import { ChangesPanel } from '@/components/changes-panel/changes-panel'
@@ -453,7 +449,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
 
   return (
     <TimelineDetailSettings source={controller.source.settings}>
-      <OpenFileContext.Provider value={attachmentSource ? controller.openEditor : undefined}>
+      <OpenFileContext.Provider
+        value={controller.source.editor && selected && !state.selectionPending ? controller.openEditor : undefined}
+      >
         <AppShell
           className="h-dvh"
           translucentSidebar={appearance?.translucentSidebar}
@@ -826,9 +824,10 @@ export function SessionScreen({ controller }: { controller: SessionController })
                     {state.historyRead ? (
                       <HistoryContent view={state.historyRead} onRetry={controller.reloadHistory} />
                     ) : null}
-                    {state.attachments?.editor.attempt ? (
-                      <EditorAttemptNotice
-                        view={editorAttempt(state.attachments.editor.attempt)}
+                    {controller.source.editor && selected && !state.selectionPending ? (
+                      <SessionEditorNotice
+                        source={controller.source.editor}
+                        sessionId={selected}
                         onRetry={controller.retryEditor}
                       />
                     ) : null}

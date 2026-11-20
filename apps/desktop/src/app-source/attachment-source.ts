@@ -36,19 +36,9 @@ export type SavedAttachment = PreparedAttachment & AttachmentDestination & { dra
 export type AttachmentSendOutcome = { accepted: false } | ({ accepted: true } & AttachmentDestination)
 export type AttachmentSettlement = { accepted: boolean; saved: SavedAttachment[] }
 
-export type EditorPreference = 'system' | 'vscode' | 'cursor'
-export type EditorTarget = { path: string; line?: number; column?: number }
-export type EditorAttempt = {
-  id: string
-  editor: EditorPreference
-  target: EditorTarget
-  status: 'pending' | 'success' | 'error'
-  error?: string
-}
 export type AttachmentState = {
   drafts: Record<string, DraftAttachment[]>
   saved: SavedAttachment[]
-  editor: { preference: EditorPreference; attempt?: EditorAttempt }
 }
 
 /** Stable key for a composer draft or a Session's independent draft. */
@@ -71,7 +61,4 @@ export interface AttachmentSource {
   /** Settle the captured send only after the caller knows whether it was accepted. */
   settleSend(snapshotId: string, outcome: AttachmentSendOutcome): AttachmentSettlement | undefined
   savedForMessage(destination: AttachmentDestination): SavedAttachment[]
-  reportEditorError(target: EditorTarget, reason: string): void
-  openEditor(target: EditorTarget): void
-  retryEditor(): void
 }

@@ -15,7 +15,8 @@ export type AttachmentDetailView = {
 export type AttachmentChoiceView = { id: string; name: string; detail: string; kind: 'image' | 'file' }
 export type EditorAttemptView = {
   status: 'pending' | 'success' | 'error'
-  editor: string
+  editor?: string
   target: string
+  notice?: string
   error?: string
 }

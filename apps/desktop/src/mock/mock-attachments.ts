@@ -11,8 +11,6 @@ import type {
   AttachmentState,
   AttachmentTarget,
   DraftAttachment,
-  EditorPreference,
-  EditorTarget,
   PreparedAttachment,
   SavedAttachment
 } from '../app-source/attachment-source'
@@ -26,7 +24,6 @@ type Capture = {
   attachments: { attachment: PreparedAttachment; generation: number }[]
   settlement?: AttachmentSettlement
 }
-type EditorProfile = 'ready' | 'unavailable'
 
 const imageTypes = new Set([
   'image/png',
@@ -109,14 +106,12 @@ function classify(input: AttachmentInput): { kind: 'image' | 'file'; supported: 
 export class MockAttachments implements AttachmentSource {
   readonly selectionNotice = 'Mock files. Choose a sample without opening your workspace.'
   private choices: AttachmentInput[]
-  private state: AttachmentState = { drafts: {}, saved: [], editor: { preference: 'system' } }
+  private state: AttachmentState = { drafts: {}, saved: [] }
   private listeners = new Set<() => void>()
   private inputs = new Map<string, AttachmentInput>()
   private profiles = new Map<string, AttachmentProfile>()
   private generations = new Map<string, number>()
   private captures = new Map<string, Capture>()
-  private editorProfile: EditorProfile = 'ready'
-  private editorGeneration = 0
   private live = true
   private context: Context
 
@@ -353,79 +348,8 @@ export class MockAttachments implements AttachmentSource {
     this.state = { ...this.state, saved }
     this.publish()
   }
-  setEditorPreference = (preference: EditorPreference) => {
-    if (!this.live || !(['system', 'vscode', 'cursor'] as const).includes(preference)) return
-    if (this.state.editor.preference === preference) return
-    this.state = { ...this.state, editor: { ...this.state.editor, preference } }
-    this.publish()
-  }
-  /** Change the simulated result of the next editor attempt. */
-  setEditorProfile(profile: EditorProfile) {
-    if (this.live) this.editorProfile = profile
-  }
-  editorProfileFor() {
-    return this.editorProfile
-  }
-  reportEditorError = (target: EditorTarget, reason: string) => {
-    if (!this.live) return
-    this.editorGeneration++
-    this.state = {
-      ...this.state,
-      editor: {
-        ...this.state.editor,
-        attempt: {
-          id: this.context.id(),
-          editor: this.state.editor.preference,
-          target: structuredClone(target),
-          status: 'error',
-          error: reason
-        }
-      }
-    }
-    this.publish()
-  }
-  openEditor = (target: EditorTarget) => {
-    if (!this.live) return
-    const generation = ++this.editorGeneration
-    const profile = this.editorProfile
-    const attempt = {
-      id: this.context.id(),
-      editor: this.state.editor.preference,
-      target: structuredClone(target),
-      status: 'pending' as const
-    }
-    this.state = { ...this.state, editor: { ...this.state.editor, attempt } }
-    this.context.clock.schedule(500, () => {
-      if (!this.live || generation !== this.editorGeneration) return
-      const validPosition = (position: number | undefined) =>
-        position === undefined || (Number.isInteger(position) && position > 0)
-      const error =
-        typeof attempt.target.path !== 'string' ||
-        !attempt.target.path.trim() ||
-        !validPosition(attempt.target.line) ||
-        !validPosition(attempt.target.column)
-          ? 'The file target is invalid.'
-          : profile === 'unavailable'
-            ? 'The selected editor is unavailable in the mock. Retry or choose another editor.'
-            : undefined
-      this.state = {
-        ...this.state,
-        editor: {
-          ...this.state.editor,
-          attempt: error ? { ...attempt, status: 'error', error } : { ...attempt, status: 'success' }
-        }
-      }
-      this.publish()
-    })
-    this.publish()
-  }
-  retryEditor = () => {
-    const attempt = this.state.editor.attempt
-    if (this.live && attempt) this.openEditor(attempt.target)
-  }
   close() {
     this.live = false
-    this.editorGeneration++
     this.listeners.clear()
   }
 }

@@ -192,3 +192,25 @@ test('title choice is opt-in, remains committed on failed clear, and reconciles 
     { kind: 'clearSetting', commandId: '3', key }
   ])
 })
+
+test('a corrupt saved editor stays unselected until the user commits System', async () => {
+  const writes = []
+  let current = snapshot(1, { editor: 'unknown' })
+  const settings = source({
+    read: async () => current,
+    submit: async (command) => {
+      writes.push(command)
+      current = snapshot(2, { editor: command.setting.value })
+      return receipt(true)
+    }
+  })
+  await settings.load()
+  assert.equal(settings.read().committed.editor, null)
+  settings.update({ editor: 'system' })
+  await setImmediate()
+  assert.deepEqual(
+    writes.map((command) => command.setting),
+    [{ key: 'editor', value: 'system' }]
+  )
+  assert.equal(settings.read().committed.editor, 'system')
+})

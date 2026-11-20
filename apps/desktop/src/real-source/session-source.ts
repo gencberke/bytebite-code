@@ -10,6 +10,7 @@ import { RealWorkspaceChanges } from './workspace-changes-source'
 import { RealAppearance } from './appearance-source'
 import { RealSidePanels } from './side-panel-source'
 import { RealSettings } from './settings-source'
+import { EditorAttempts } from '@/app/editor-attempts'
 
 export function createRealSessionSource(): SessionSource & { appearance: RealAppearance } {
   let closed = false
@@ -44,8 +45,10 @@ export function createRealSessionSource(): SessionSource & { appearance: RealApp
     () => invoke('read_settings'),
     () => crypto.randomUUID()
   )
+  const editor = new EditorAttempts((request) => invoke('open_editor', { request }))
   return {
     appearance,
+    editor,
     settings,
     sidePanels,
     historyReader: realHistoryReader,
@@ -111,6 +114,7 @@ export function createRealSessionSource(): SessionSource & { appearance: RealApp
           closed = true
           connection.close()
           settings.close()
+          editor.close()
           providers.close()
           workControl.close()
           conversation.close()
