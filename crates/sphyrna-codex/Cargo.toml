@@ -13,6 +13,7 @@ sphyrna-runtime = { path = "../sphyrna-runtime" }
 sphyrna-contracts = { path = "../sphyrna-contracts" }
 sphyrna-provider = { path = "../sphyrna-provider" }
 async-trait.workspace = true
+base64 = "0.22"
 serde_json.workspace = true
 tokio.workspace = true
 

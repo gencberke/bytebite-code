@@ -13,7 +13,7 @@ use sphyrna_contracts::{
 use sphyrna_engine::Engine;
 use sphyrna_provider::{
     Provider, ProviderControl, ProviderDescriptor, RuntimeRegistry, StartRequest,
-    attached_input::{claude_content, codex_content},
+    attached_input::PreparedAttachment,
     protocol::{Outcome, ProviderEvent},
 };
 use std::{
@@ -259,28 +259,23 @@ async fn originals_and_prepared_content_are_claimed_once_and_reopen_with_the_mes
     {
         let requests = peer.requests.lock().unwrap();
         let request = &requests[0];
-        let codex = codex_content(&request.text, &request.attachments);
-        assert_eq!(codex.len(), 4);
-        assert!(
-            codex[0]["text"]
-                .as_str()
-                .unwrap()
-                .contains("fn attachment()")
-        );
-        assert!(codex[1]["text"].as_str().unwrap().contains("PDF payload"));
-        assert!(
-            codex[2]["text"]
-                .as_str()
-                .unwrap()
-                .contains("DOCX payload & examples")
-        );
-        assert_eq!(
-            codex[3]["url"],
-            format!("data:image/png;base64,{}", STANDARD.encode(&original_png))
-        );
-        let claude = claude_content(&request.text, &request.attachments);
-        assert_eq!(claude[3]["source"]["media_type"], "image/png");
-        assert_eq!(claude[3]["source"]["data"], STANDARD.encode(&original_png));
+        assert!(request.text.is_empty());
+        assert_eq!(request.attachments.len(), 4);
+        let document = |index: usize| match &request.attachments[index] {
+            PreparedAttachment::Text { name, text } => (name.as_str(), text.as_str()),
+            PreparedAttachment::Image { .. } => panic!("attachment {index} is not text"),
+        };
+        assert!(document(0).1.contains("fn attachment()"));
+        assert!(document(1).1.contains("PDF payload"));
+        assert!(document(2).1.contains("DOCX payload & examples"));
+        assert_eq!(document(0).0, "content.rs");
+        match &request.attachments[3] {
+            PreparedAttachment::Image { mime_type, bytes } => {
+                assert_eq!(mime_type, "image/png");
+                assert_eq!(bytes, &original_png);
+            }
+            PreparedAttachment::Text { .. } => panic!("attachment 3 is not an image"),
+        }
     }
     wait(|| {
         engine

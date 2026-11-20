@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+base64 = "0.22"
 serde_json.workspace = true
 uuid.workspace = true
 tokio.workspace = true

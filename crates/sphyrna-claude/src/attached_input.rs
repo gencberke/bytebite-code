@@ -1,0 +1,26 @@
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde_json::{Value, json};
+use sphyrna_provider::attached_input::{PreparedAttachment, attached_file_text};
+
+/// Format the content as separate native blocks. Only attached input changes the
+/// Claude CLI's historical string envelope.
+pub(crate) fn claude_content(text: &str, attachments: &[PreparedAttachment]) -> Value {
+    if attachments.is_empty() {
+        return json!(text);
+    }
+    let mut blocks = Vec::new();
+    if !text.trim().is_empty() {
+        blocks.push(json!({"type":"text","text":text}));
+    }
+    for attachment in attachments {
+        blocks.push(match attachment {
+            PreparedAttachment::Text { name, text } => {
+                json!({"type":"text","text":attached_file_text(name, text)})
+            }
+            PreparedAttachment::Image { mime_type, bytes } => {
+                json!({"type":"image","source":{"type":"base64","media_type":mime_type,"data":STANDARD.encode(bytes)}})
+            }
+        });
+    }
+    Value::Array(blocks)
+}

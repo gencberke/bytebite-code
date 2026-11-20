@@ -3682,6 +3682,7 @@ name = "sphyrna-claude"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "serde_json",
  "sphyrna-contracts",
  "sphyrna-engine",
@@ -3697,6 +3698,7 @@ name = "sphyrna-codex"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "libc",
  "rusqlite",
  "serde_json",
@@ -3769,7 +3771,6 @@ name = "sphyrna-provider"
 version = "0.0.0"
 dependencies = [
  "async-trait",
- "base64 0.22.1",
  "serde",
  "serde_json",
  "sphyrna-contracts",

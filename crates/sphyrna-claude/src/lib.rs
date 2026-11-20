@@ -1,3 +1,4 @@
+mod attached_input;
 mod compatibility;
 mod mcp_approval;
 mod request;
@@ -762,7 +763,7 @@ async fn run_turn(
     {
         return Err("Selected Claude effort is unavailable".into());
     }
-    rt.write(&json!({"type":"user","message":{"role":"user","content":sphyrna_provider::attached_input::claude_content(&request.text, &request.attachments)},"parent_tool_use_id":null})).await?;
+    rt.write(&json!({"type":"user","message":{"role":"user","content":attached_input::claude_content(&request.text, &request.attachments)},"parent_tool_use_id":null})).await?;
     let mut verified = false;
     let mut pending = request::Requests::new();
     let mut submitted: HashMap<String, request::Submitted> = HashMap::new();
