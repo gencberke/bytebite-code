@@ -1022,7 +1022,8 @@ This approves the direction and the look of its fixtures as surface choices
 ([surfaces](design/surfaces.md)); states the GEN-30 checklist still lists as
 pending keep that status. It does not verify the real app: matching every
 connected surface and pinning the baseline with the owner's acceptance of the
-native pairs is [GEN-130](https://linear.app/gencberke/issue/GEN-130). The
+native pairs is [GEN-130](https://linear.app/gencberke/issue/GEN-130); the owner
+accepted those pairs on 2026-11-20, which pinned the baseline. The
 product summary's "look from Orca" now means Orca's primitives, density and UX
 rules inside this frame.
 

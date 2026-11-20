@@ -13,8 +13,9 @@ of boxes, four type sizes and two weights, one radius and spacing rhythm, a
 Session row without the branch line, and the hammerhead as the app's mark. After
 an independent design review the owner approved the resulting fixtures
 ([D-53](../decisions.md#d-53-capys-frame-and-a-tone-based-design-system)). The
-real app is not compared with them yet: that, and pinning the baseline, is
-[GEN-130](https://linear.app/gencberke/issue/GEN-130).
+real app was compared with them natively and the owner accepted the pairs on
+2026-11-20, pinning them as the baseline
+([GEN-130](https://linear.app/gencberke/issue/GEN-130)).
 
 ## Shell and sidebar
 
@@ -39,7 +40,7 @@ with the Turn in saved history.
 Expanded command output has a quiet Copy output icon for the full retained value,
 including any existing byte-loss notice. It keeps the bounded inner scroll and
 reserves space for the icon. The command-output success/failure/drop fixtures
-are pending owner acceptance; no body-part navigator is added.
+are part of the baseline the owner accepted on 2026-11-20; no body-part navigator is added.
 
 The Session title lives in its sidebar row and its tab, its status in the row. The panel has no header: the side panel and fork icons sit at the right end of the window bar. A Session's actions are behind the "···" on its tab, shown on hover and focus, and its sidebar row's menus repeat them; Quit is ⌘Q and the app menu (D-55). Only supported actions appear. The user's message is a borderless bubble. A Turn bar is centered between two hairlines; settled, it shows duration and, when supplied, model and token count; a model switch is a one-line notice. The expired Request receipt says “No longer answerable”. The composer stays below a pending Request; planned queue/steer availability follows provider capabilities and the Request takes focus when it appears. See `components/session-timeline/` and `components/session-requests/` fixtures.
 
@@ -64,8 +65,8 @@ and Send until its engine receipt arrives. Codex Plan retains its selected
 sandbox. Claude Plan labels the effective permission as Plan and explains the
 saved execution permission inside the menu. Selecting an execution permission
 leaves Claude Plan. The existing Plan button and ⇧⌘P shortcut use the same
-configuration command. New work-mode fixtures remain provisional pending owner
-acceptance; comparison evidence is in the [checkpoint](ui-implementation-checkpoint.md#gen-15-and-gen-19-work-mode-controls).
+configuration command. The work-mode fixtures were accepted with the
+baseline on 2026-11-20 (GEN-19); comparison evidence is in the [checkpoint](ui-implementation-checkpoint.md#gen-15-and-gen-19-work-mode-controls).
 
 ## Paging interactions and visual drafts
 
@@ -78,7 +79,7 @@ visual review; it does not replace the approved baseline.
 
 ## Planned surfaces and choices
 
-- Changes shows current uncommitted workspace changes with compact Staged/Unstaged/New file labels, no Turn scope picker or rollup (D-43). The real read-only query/panel is connected; provider cards are separate receipts. Open/reopen, Refresh and settled work refresh the list; external edits are not continuously watched. Non-Git remains usable with an honest state; Initialize Git and detailed Git/branch actions are later. New workspace-changes fixtures are pending acceptance. Search is a centered ⌘K palette with recent Sessions when empty and Session/message results while typing.
+- Changes shows current uncommitted workspace changes with compact Staged/Unstaged/New file labels, no Turn scope picker or rollup (D-43). The real read-only query/panel is connected; provider cards are separate receipts. Open/reopen, Refresh and settled work refresh the list; external edits are not continuously watched. Non-Git remains usable with an honest state; Initialize Git and detailed Git/branch actions are later. The workspace-changes fixtures were accepted with the baseline on 2026-11-20. Search is a centered ⌘K palette with recent Sessions when empty and Session/message results while typing.
 - The status bar (the sidebar's foot) is a row of icons after Capy (owner choice 2026-11-20): Settings at the left, then provider updates; Usage, Resources and Keep computer awake at the right, each naming its state in its tooltip. Provider updates (D-54) is one icon that is there only while a provider has something to say: an arrow for a newer version, a spinner while an installer runs, then a green check, a red mark for a failure or an amber one for a version still old after updating. Its tooltip names the providers and versions; its popover lists them, offers one action that names what it updates, the command for an install Sphyrna cannot update, and says that running turns finish on the current version while new messages to that provider wait for its update. The owner approved these states on 2026-11-20 ([GEN-137](https://linear.app/gencberke/issue/GEN-137)); the real app shows them once GEN-80 and GEN-136 connect them. Keep awake is a coffee cup that brightens and carries a dot while the computer is kept awake. The working Session count is gone. Usage (provider usage limits) is pending design with no engine source; Resource usage (X16) and Keep awake (R7) are M2 under D-39. The real app shows only the icons it can back, so today only Settings.
 - Appearance is connected; its choices are under [Retained detailed choices](#retained-detailed-choices). Accent choice is later. A new worktree chooses its base branch, defaulting to current. Provider-supported restart continuation is off by default and offers Continue now and Cancel during its countdown.
 - Shortcuts: ⌘N new Session, ⌘K search, ⌘B sidebar, ⌘, settings, ⌘⇧D changes, ⇧⌘P plan mode, ⌘↑/⌘↓ previous/next Session, ⌘1/⌘2 sidebar view, Esc stop; Ctrl replaces ⌘ off macOS. Only implemented capabilities are offered.
@@ -127,7 +128,7 @@ expand the implementation scope above.
   sidebar, conversation and Glass composer switches, the amount and the material) is
   saved and applied by the real app; Motion joined M1 in D-47. The amount applies to
   every translucent surface, the material only to the sidebar and the conversation;
-  a note says which applies while the switches are off (pending owner acceptance,
+  a note says which applies while the switches are off (accepted 2026-11-20,
   GEN-47).
 - The UI system pass's bolder moves (GEN-63), approved in their fixtures on
   2026-11-16: an empty surface has one 20px title (New session gave its title up for

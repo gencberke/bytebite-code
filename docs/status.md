@@ -51,9 +51,9 @@ Two things shape every remaining feature:
   is compared with ([checkpoint](design/ui-implementation-checkpoint.md)). The
   approval covers their look. The owner's choices from the native comparison
   ([GEN-130](https://linear.app/gencberke/issue/GEN-130)) are
-  [D-55](decisions.md#d-55-design-parity-choices-from-the-first-native-comparison);
-  the owner accepts the baseline with native fixture/app pairs
-  ([UI parity](workflows/ui-parity.md)).
+  [D-55](decisions.md#d-55-design-parity-choices-from-the-first-native-comparison).
+  The owner accepted the native fixture/app pairs on 2026-11-20, so these
+  fixtures are the approved baseline ([UI parity](workflows/ui-parity.md)).
 - **Code structure:** the structure changes from the architecture plan are tracked
   under [GEN-55](https://linear.app/gencberke/issue/GEN-55). Each one is the first step of the feature it blocks
   ([architecture](architecture.md#planned-structure-changes)). The larger

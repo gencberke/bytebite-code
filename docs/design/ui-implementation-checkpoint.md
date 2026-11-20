@@ -13,10 +13,11 @@ says when a feature may close. Open work is in Linear.
 compared with the fixtures as merged into `main` in `e2ce4c6`: the redesign the
 owner approved in [D-53](../decisions.md#d-53-capys-frame-and-a-tone-based-design-system)
 ([Capy appearance study](capy-appearance-study.md), [style guide](STYLEGUIDE.md),
-[surfaces](surfaces.md)). The owner approved the look of these fixtures. The
-[design review](https://linear.app/gencberke/issue/GEN-130) records the native
-comparisons and the owner’s decisions as each surface is connected. States
-pending on the GEN-30 checklist keep that status. The surface table and the
+[surfaces](surfaces.md)). The owner accepted the native fixture/app pairs and
+their listed differences on 2026-11-20, which pins this revision as the
+approved baseline ([GEN-130](https://linear.app/gencberke/issue/GEN-130), with
+the GEN-30 checklist). A later visible change is compared with it and needs its
+own acceptance. The surface table and the
 [mock-first register](mock-first-baseline.md) below describe earlier builds.
 
 **States built with the M1 connections:** `new-session/new-session:managedPickerOpen`,
