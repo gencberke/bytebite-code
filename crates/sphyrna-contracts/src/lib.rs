@@ -3,9 +3,11 @@ use ts_rs::TS;
 
 mod appearance;
 mod history;
+mod session_view;
 mod workspace_changes;
 pub use appearance::*;
 pub use history::*;
+pub use session_view::*;
 pub use workspace_changes::*;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -834,6 +836,9 @@ pub fn typescript() -> String {
         WindowMaterial::decl(&config),
         MotionPreference::decl(&config),
         AppearancePreferences::decl(&config),
+        ReasoningDetail::decl(&config),
+        ToolDetail::decl(&config),
+        SessionViewPreferences::decl(&config),
         ProviderCapabilities::decl(&config),
         ModelInfo::decl(&config),
         ProviderAvailability::decl(&config),

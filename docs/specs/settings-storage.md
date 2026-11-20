@@ -1,7 +1,8 @@
 # Settings storage
 
-Status: draft; the E1 mechanism is implemented provisionally; only the
-`appearance` key below is connected end to end. The [mock-first plan](../archive/mock-first-m1-run.md)
+Status: draft. The settings mechanism and the `sessionView` data contract are
+implemented. `appearance` is connected end to end. Session view still needs
+its real UI connection. The [mock-first plan](../archive/mock-first-m1-run.md)
 authorizes the storage foundation; individual settings and their meaning remain
 to be specified by the relevant journeys. This is not owner acceptance of the
 UI-facing contract.
@@ -14,8 +15,8 @@ historical scope/evidence only, not current execution or acceptance authority.
 
 The engine owns a durable collection of settings in the same SQLite store as
 history. A setting has a non-blank string key and a JSON value. An absent key is
-distinct from a stored JSON null. No keys, defaults, validation of individual
-values, or provider side effects are defined here. Settings definitions must not
+distinct from a stored JSON null. The generic store does not validate or apply
+individual setting values. Settings definitions must not
 put provider credentials or private CLI configuration in this store, consistent
 with [durable history](durable-history.md); the generic E1 seam cannot identify
 or enforce that restriction on arbitrary values.
@@ -51,6 +52,34 @@ or enforce that restriction on arbitrary values.
   startup and on every change to set the window's light/dark and the native material.
   A late result from an older save cannot replace a newer pending draft or its feedback.
   No secrets.
+- `sessionView` ([GEN-25](https://linear.app/gencberke/issue/GEN-25), engine
+  [GEN-116](https://linear.app/gencberke/issue/GEN-116)): the typed
+  `SessionViewPreferences` value in `sphyrna-contracts`. `reasoning` accepts
+  `hidden`, `folded` or `open`. `toolCalls` and `commandOutput` accept `folded`
+  or `open`. Each field defaults to `folded` when absent or invalid, including
+  when the whole value is absent or is not an object. Unknown fields do not
+  affect the display. Only the three typed display choices are written by the
+  Session view settings. They apply to the timeline without changing history
+  or starting provider work.
+  - The desktop reads the saved value through `readSettings` and reconciles
+    `settingChanged` and `settingRemoved` against the snapshot sequence.
+    Changes autosave when chosen. Keep the last committed preferences in use
+    while saving, preserve a failed edit for Retry, and show the save failure.
+    Reconcile an uncertain response before writing again. A startup read
+    failure remains visible and retryable, separate from a missing key.
+    When SQLite rejects a write and the engine enters its storage-error state,
+    writing can succeed again after storage recovers and the engine reopens.
+  - Source: the existing
+    [timeline detail controls](../../apps/desktop/src/components/session-timeline/timeline-detail.ts),
+    [GEN-25](https://linear.app/gencberke/issue/GEN-25) for visible retry, and
+    T3 Code `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`
+    (`apps/web/src/components/settings/SettingsPanels.tsx`,
+    `apps/web/src/components/settings/useScopedSettings.ts`,
+    `apps/web/src/hooks/useSettings.ts`, `packages/contracts/src/settings.ts`)
+    for saving on selection and hydrating from defaults. T3 Code's single
+    tool-call visibility control has different display modes. Its local
+    client write errors go to the log, and its server setting failures show
+    feedback. GEN-25 requires visible feedback and Retry for this local save.
 
 ## Integration and open choices
 
@@ -58,9 +87,17 @@ The generic key/value seam is provisional. Each setting's owning journey must
 define its key, value validation, default, behavior, applicable secrets boundary
 and UI before it is connected. A typed whole-settings contract is an alternative;
 the seam can be replaced or constrained during integration without changing the
-stored values. No settings screen or automatic provider-check behavior is claimed
-by this foundation.
+stored values.
+
+The preferred editor and global title model are defined with their consumers in
+[GEN-24](https://linear.app/gencberke/issue/GEN-24) and
+[GEN-26](https://linear.app/gencberke/issue/GEN-26). Automatic restart continuation
+is M1 under [D-39](../decisions.md#d-39-m1-mock-coverage-and-owner-refinements).
+It defaults to off and requires a provider eligibility and held-queue policy
+before its setting can control real continuation. Window-close behavior and
+Activity view belong to M2.
 
 Real-store checks cover v4 migration and migration rollback, saved and cleared
-values across restart, receipts and write rollback. Native interaction and owner
+values across restart, receipts, write rollback and the Session view value
+with missing or older fields. Native interaction and owner
 acceptance remain separate evidence.

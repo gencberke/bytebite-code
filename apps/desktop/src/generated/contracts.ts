@@ -17,6 +17,12 @@ export type MotionPreference = "system" | "full" | "reduced";
 
 export type AppearancePreferences = { mode: AppearanceMode, colorTheme: ColorTheme, translucentSidebar: boolean, translucentConversation: boolean, transparency: TransparencyLevel, material: WindowMaterial, motion: MotionPreference, };
 
+export type ReasoningDetail = "hidden" | "folded" | "open";
+
+export type ToolDetail = "folded" | "open";
+
+export type SessionViewPreferences = { reasoning: ReasoningDetail, toolCalls: ToolDetail, commandOutput: ToolDetail, };
+
 export type ProviderCapabilities = { continuation: boolean, interrupt: boolean, approvals: boolean, steering: boolean, questions: boolean, rollback: boolean, fork: boolean, attachments: boolean, };
 
 export type ModelInfo = { id: string, label: string, efforts: Array<string>, defaultEffort: string, isDefault: boolean, };
