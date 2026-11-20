@@ -81,6 +81,11 @@ or enforce that restriction on arbitrary values.
     client write errors go to the log, and its server setting failures show
     feedback. GEN-25 requires visible feedback and Retry for this local save.
 
+- `editor` ([GEN-24](https://linear.app/gencberke/issue/GEN-24)): the
+  [editor links preference](editor-links.md), stored as the string `system`,
+  `vscode` or `cursor`. The host defaults to System when this key is absent and
+  reports an unrecognized saved editor when a file link is opened.
+
 ## Integration and open choices
 
 The generic key/value seam is provisional. Each setting's owning journey must
@@ -89,8 +94,7 @@ and UI before it is connected. A typed whole-settings contract is an alternative
 the seam can be replaced or constrained during integration without changing the
 stored values.
 
-The preferred editor and global title model are defined with their consumers in
-[GEN-24](https://linear.app/gencberke/issue/GEN-24) and
+The global title model is defined with its consumer in
 [GEN-26](https://linear.app/gencberke/issue/GEN-26). Automatic restart continuation
 is M1 under [D-39](../decisions.md#d-39-m1-mock-coverage-and-owner-refinements).
 It defaults to off and requires a provider eligibility and held-queue policy

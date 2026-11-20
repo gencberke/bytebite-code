@@ -1,4 +1,5 @@
 mod continuation;
+mod editor;
 mod history_canonical;
 mod history_index;
 mod history_live;

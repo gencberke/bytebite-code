@@ -14,7 +14,8 @@ Implemented identifies a domain with an accepted implementation baseline, not a 
 | [Codex](codex.md) | implemented | Setup, protocol, approvals, version policy and C/L obligations. |
 | [Claude Code](claude-code.md) | agreed (D-44); built and connected, owner acceptance pending ([GEN-15](https://linear.app/gencberke/issue/GEN-15)) | Native CLI over stream-JSON with stdio approvals, one runtime per Turn, verification order, runtime modes and capability table. |
 | [Durable history](durable-history.md) | implemented | Completed content, transactions, migration and H obligations. Accepted at schema v4; the current source is schema v8. |
-| [Settings storage](settings-storage.md) | draft, provisional engine foundation | Schema v5 settings table and key-agnostic read/write seam. The `appearance` key is connected end to end; General settings keys are not defined yet. |
+| [Settings storage](settings-storage.md) | draft, provisional engine foundation | Schema v5 settings table and key-agnostic read/write seam. Appearance is connected. Session view and editor have typed saved values. |
+| [Editor links](editor-links.md) | draft, host operation implemented | Saved editor choice, Session file resolution, positioned launch and failure feedback. |
 | [Provider registry](provider-registry.md) | draft, provisional engine foundation | Instance-keyed routing, capability data and schema v6 runtime ownership; no instance management UI. |
 | [Passive provider checks](provider-checks.md) | draft, provisional engine foundation | Startup, workspace, retry, instance fencing and check failures, connected for Codex and Claude; rechecking when provider settings change remains open. |
 | [Session continuation](session-continuation.md) | implemented | Fresh-runtime resume, ownership recovery and T/LT obligations. |

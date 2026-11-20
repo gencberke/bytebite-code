@@ -23,6 +23,12 @@ export type ToolDetail = "folded" | "open";
 
 export type SessionViewPreferences = { reasoning: ReasoningDetail, toolCalls: ToolDetail, commandOutput: ToolDetail, };
 
+export type EditorPreference = "system" | "vscode" | "cursor";
+
+export type EditorOpenRequest = { sessionId: string, path: string, line?: number, column?: number, };
+
+export type EditorOpenResult = { positionForwarded: boolean, notice: string | null, };
+
 export type ProviderCapabilities = { continuation: boolean, interrupt: boolean, approvals: boolean, steering: boolean, questions: boolean, rollback: boolean, fork: boolean, attachments: boolean, };
 
 export type ModelInfo = { id: string, label: string, efforts: Array<string>, defaultEffort: string, isDefault: boolean, };

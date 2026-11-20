@@ -2,10 +2,12 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod appearance;
+mod editor;
 mod history;
 mod session_view;
 mod workspace_changes;
 pub use appearance::*;
+pub use editor::*;
 pub use history::*;
 pub use session_view::*;
 pub use workspace_changes::*;
@@ -869,6 +871,9 @@ pub fn typescript() -> String {
         ReasoningDetail::decl(&config),
         ToolDetail::decl(&config),
         SessionViewPreferences::decl(&config),
+        EditorPreference::decl(&config),
+        EditorOpenRequest::decl(&config),
+        EditorOpenResult::decl(&config),
         ProviderCapabilities::decl(&config),
         ModelInfo::decl(&config),
         ProviderAvailability::decl(&config),

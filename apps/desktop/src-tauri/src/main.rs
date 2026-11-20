@@ -4,10 +4,11 @@ use sphyrna_claude::ExecutableSearch as ClaudeExecutableSearch;
 use sphyrna_codex::{CodexProvider, ExecutableSearch};
 use sphyrna_contracts::WorkspaceChangesSnapshot;
 use sphyrna_contracts::{
-    Command, CommandReceipt, ConnectionEvent, HistoryFileChange, HistoryItem,
-    HistoryItemCollection, HistoryPage, HistoryQuestionAnswer, HistoryQuestionSelection,
-    HistoryReadError, HistoryReadErrorCode, HistoryRequest, HistoryTextChunk, HistoryTextRef,
-    HistoryTextWindow, HistoryWindow, SessionControl, SettingsSnapshot, Snapshot, TurnOverview,
+    Command, CommandReceipt, ConnectionEvent, EditorOpenRequest, EditorOpenResult,
+    HistoryFileChange, HistoryItem, HistoryItemCollection, HistoryPage, HistoryQuestionAnswer,
+    HistoryQuestionSelection, HistoryReadError, HistoryReadErrorCode, HistoryRequest,
+    HistoryTextChunk, HistoryTextRef, HistoryTextWindow, HistoryWindow, SessionControl,
+    SettingsSnapshot, Snapshot, TurnOverview,
 };
 use sphyrna_engine::{Engine, ProviderRegistry};
 use sphyrna_provider::Provider;
@@ -23,6 +24,7 @@ use std::{
 use tauri::{Manager, State, ipc::Channel};
 use tokio::sync::Mutex;
 
+mod editor;
 mod window_appearance;
 
 #[derive(Default)]
@@ -87,6 +89,18 @@ async fn dispatch(engine: State<'_, Engine>, command: Command) -> Result<Command
     tauri::async_runtime::spawn_blocking(move || engine.dispatch(command))
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn open_editor(
+    engine: State<'_, Engine>,
+    request: EditorOpenRequest,
+) -> Result<EditorOpenResult, String> {
+    let engine = engine.inner().clone();
+    let launch = tauri::async_runtime::spawn_blocking(move || editor::prepare(&engine, &request))
+        .await
+        .map_err(|_| "Editor launch preparation failed".to_owned())??;
+    launch.run().await
 }
 
 #[tauri::command]
@@ -459,6 +473,7 @@ fn main() {
             read_item_changes,
             read_history_text,
             read_settings,
+            open_editor,
             connect,
             quit_app
         ]);
