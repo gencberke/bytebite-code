@@ -1,7 +1,10 @@
 import { Hourglass } from 'lucide-react'
 import { Spinner, WorkingRing } from '@/components/ui/spinner'
 
-/** The live line after the last Item while a turn runs: "Thinking", "Working…", "Stopping…". */
+/**
+ * The live line after the last Item while a turn winds down: "Stopping…" or "Finalizing changes…".
+ * A turn at work ends with `TurnWorkingLine` instead (D-55).
+ */
 export function TurnActivityLine({ label }: { label: string }) {
   return (
     <div
