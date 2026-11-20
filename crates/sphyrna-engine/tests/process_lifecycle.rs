@@ -39,6 +39,7 @@ impl Harness {
         self.engine.dispatch(Command::StartSession {
             command_id: id.into(),
             text: "First real child-process message".into(),
+            expected_draft_revision: None,
         })
     }
     fn release(&self, gate: &str) {
@@ -407,7 +408,8 @@ async fn recorded_duplicate_receipt_survives_restart_without_starting_again() {
     assert_eq!(
         restored.dispatch(Command::StartSession {
             command_id: "durable-duplicate".into(),
-            text: "different retry payload".into()
+            text: "different retry payload".into(),
+            expected_draft_revision: None,
         }),
         receipt
     );

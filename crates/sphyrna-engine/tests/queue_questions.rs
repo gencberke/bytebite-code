@@ -69,6 +69,7 @@ impl Harness {
         self.engine.dispatch(Command::StartSession {
             command_id: "start".into(),
             text: text.into(),
+            expected_draft_revision: None,
         })
     }
     fn queue(&self, command: &str, session: &str, text: &str, model: &str) -> CommandReceipt {
@@ -822,6 +823,7 @@ async fn version_fixture() -> (TempDir, Arc<VersionGate>, Arc<VersionPeer>, Engi
     let first = engine.dispatch(Command::StartSession {
         command_id: "start".into(),
         text: "first".into(),
+        expected_draft_revision: None,
     });
     let session = first.session_id.unwrap();
     timeout(Duration::from_secs(5), async {

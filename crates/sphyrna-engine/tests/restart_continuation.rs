@@ -181,6 +181,7 @@ impl Fixture {
         let receipt = engine.dispatch(Command::StartSession {
             command_id: "first".into(),
             text: text.into(),
+            expected_draft_revision: None,
         });
         assert!(receipt.accepted, "{receipt:?}");
         let session = receipt.session_id.unwrap();

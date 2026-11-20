@@ -163,6 +163,7 @@ fn direct_admission_uses_workspace_instead_of_host_directory() {
             let receipt = engine.dispatch(Command::StartSession {
                 command_id: "start".into(),
                 text: "hello".into(),
+                expected_draft_revision: None,
             });
             assert!(receipt.accepted, "{receipt:?}");
             let cwds = std::fs::read_to_string(control.join("cwds")).unwrap();
@@ -200,6 +201,7 @@ async fn failed_and_oversized_versions_are_refused_before_acceptance() {
     let refused = engine.dispatch(Command::StartSession {
         command_id: "bad-exit".into(),
         text: "not accepted".into(),
+        expected_draft_revision: None,
     });
     assert!(!refused.accepted);
     assert!(refused.error.unwrap().contains("Could not determine"));
@@ -214,6 +216,7 @@ async fn failed_and_oversized_versions_are_refused_before_acceptance() {
             worker_engine.dispatch(Command::StartSession {
                 command_id: "oversized".into(),
                 text: "not accepted".into(),
+                expected_draft_revision: None,
             })
         }),
     )
@@ -236,6 +239,7 @@ async fn missing_executable_preserves_explicit_followup_as_failed_history() {
     let first = engine.dispatch(Command::StartSession {
         command_id: "first".into(),
         text: "first message".into(),
+        expected_draft_revision: None,
     });
     let session_id = first.session_id.expect("first Turn accepted");
     wait(|| engine.detail(&session_id).unwrap().session.turns[0].status == TurnStatus::Completed)
@@ -336,6 +340,7 @@ async fn timed_out_followup_cleans_owned_probe_before_saving_failure() {
     let first = engine.dispatch(Command::StartSession {
         command_id: "first".into(),
         text: "first".into(),
+        expected_draft_revision: None,
     });
     let session = first.session_id.expect("first Turn accepted");
     wait(|| engine.detail(&session).unwrap().session.turns[0].status == TurnStatus::Completed)
@@ -401,6 +406,7 @@ async fn shutdown_joins_inflight_admission_and_reaps_detached_work() {
         dispatch_engine.dispatch(Command::StartSession {
             command_id: "pending".into(),
             text: "not accepted".into(),
+            expected_draft_revision: None,
         })
     });
     wait(|| pid_written(&control.join("child.pid"))).await;
@@ -442,6 +448,7 @@ async fn storage_failure_cancels_and_reaps_inflight_admission() {
         dispatch_engine.dispatch(Command::StartSession {
             command_id: "pending".into(),
             text: "not accepted".into(),
+            expected_draft_revision: None,
         })
     });
     wait(|| pid_written(&control.join("child.pid"))).await;
@@ -483,6 +490,7 @@ async fn failed_cleanup_keeps_admission_record_for_restart_recovery() {
         dispatch_engine.dispatch(Command::StartSession {
             command_id: "pending".into(),
             text: "not accepted".into(),
+            expected_draft_revision: None,
         })
     });
     wait(|| pid_written(&control.join("child.pid"))).await;
@@ -541,6 +549,7 @@ async fn admission_timeout_reaps_detached_work_before_refusal() {
         dispatch_engine.dispatch(Command::StartSession {
             command_id: "timeout".into(),
             text: "not accepted".into(),
+            expected_draft_revision: None,
         })
     });
     wait(|| pid_written(&control.join("child.pid"))).await;
@@ -570,6 +579,7 @@ async fn paused_queue_cancels_its_owned_admission_and_can_resume() {
     let first = engine.dispatch(Command::StartSession {
         command_id: "start".into(),
         text: "first".into(),
+        expected_draft_revision: None,
     });
     let session = first.session_id.expect("first Turn accepted");
     wait(|| {
@@ -660,6 +670,7 @@ fn crashed_host_recovers_inflight_admission() {
                 dispatch_engine.dispatch(Command::StartSession {
                     command_id: "crash".into(),
                     text: "not accepted".into(),
+                    expected_draft_revision: None,
                 })
             });
             wait(|| pid_written(&control.join("child.pid"))).await;
@@ -718,6 +729,7 @@ async fn codex_sends_selected_options_and_dispatches_captured_options() {
     let first = engine.dispatch(Command::StartSession {
         command_id: "start".into(),
         text: "first".into(),
+        expected_draft_revision: None,
     });
     assert!(first.accepted, "{first:?}");
     let session = first.session_id.unwrap();
@@ -937,6 +949,7 @@ async fn start_steerable(engine: &Engine) -> (String, String) {
     let started = engine.dispatch(Command::StartSession {
         command_id: "start".into(),
         text: "Start working".into(),
+        expected_draft_revision: None,
     });
     assert!(started.accepted, "{started:?}");
     let (session, turn) = (started.session_id.unwrap(), started.turn_id.unwrap());
@@ -1195,6 +1208,7 @@ async fn codex_ignores_late_steer_response_and_plan_has_no_steering_path() {
     let plan = engine.dispatch(Command::StartSession {
         command_id: "start-plan".into(),
         text: "Plan".into(),
+        expected_draft_revision: None,
     });
     assert!(plan.accepted, "{plan:?}");
     let plan_session = plan.session_id.unwrap();
@@ -1231,6 +1245,7 @@ async fn codex_turn_progress_fences_prior_usage_and_keeps_plan_and_tasks_after_r
     let started = engine.dispatch(Command::StartSession {
         command_id: "start-progress".into(),
         text: "report a plan and tasks".into(),
+        expected_draft_revision: None,
     });
     assert!(started.accepted, "{started:?}");
     let session = started.session_id.unwrap();
@@ -1346,6 +1361,7 @@ async fn codex_titles_use_a_dedicated_read_only_request_and_keep_fallback_on_inv
     let command = Command::StartSession {
         command_id: "first-title".into(),
         text: "Explain the transaction boundaries".into(),
+        expected_draft_revision: None,
     };
     let receipt = engine.dispatch(command.clone());
     assert!(receipt.accepted, "{receipt:?}");
@@ -1411,6 +1427,7 @@ async fn codex_titles_use_a_dedicated_read_only_request_and_keep_fallback_on_inv
     let second = engine.dispatch(Command::StartSession {
         command_id: "invalid-title".into(),
         text: original,
+        expected_draft_revision: None,
     });
     assert!(second.accepted, "{second:?}");
     let second = second.session_id.unwrap();

@@ -809,6 +809,7 @@ pub enum Command {
     StartSession {
         command_id: String,
         text: String,
+        expected_draft_revision: Option<String>,
     },
     Interrupt {
         command_id: String,

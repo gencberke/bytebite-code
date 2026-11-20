@@ -38,7 +38,9 @@ pub enum MessageAttachmentInput {
     rename_all_fields = "camelCase"
 )]
 pub enum AttachedMessageTarget {
-    Draft,
+    Draft {
+        expected_draft_revision: Option<String>,
+    },
     Session {
         session_id: String,
     },

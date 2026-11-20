@@ -23,6 +23,20 @@ export type AttachedDraftDispatch = (
 export type SessionMessageCommand = Extract<Command, { kind: 'startSession' | 'sendMessage' }>
 export type AttachmentDraftContext = { workspace: string; projectId: string | null }
 
+/**
+ * A message command whose dispatch failed without a receipt. The engine may have
+ * committed it, so it is sent again unchanged: the engine answers a repeated
+ * command id with its saved receipt instead of accepting the message twice.
+ */
+export class UnconfirmedCommand extends Error {
+  readonly command: Command
+
+  constructor(command: Command, cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause })
+    this.command = command
+  }
+}
+
 export interface SessionObserver {
   snapshot(value: Snapshot): void
   event(value: EngineEvent): void

@@ -109,6 +109,7 @@ async fn actual_provider_storage_and_recovery_failures_are_classified_across_reo
     let receipt = engine.dispatch(Command::StartSession {
         command_id: "turn".into(),
         text: PRIVATE.into(),
+        expected_draft_revision: None,
     });
     assert!(receipt.accepted, "{receipt:?}");
     let session = receipt.session_id.unwrap();

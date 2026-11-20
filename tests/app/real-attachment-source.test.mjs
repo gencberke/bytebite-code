@@ -178,7 +178,7 @@ test('attachment-only Send waits for the capture and does not follow a changed d
     {
       kind: 'submitAttachedMessage',
       commandId: 'submit',
-      target: { kind: 'draft' },
+      target: { kind: 'draft', expectedDraftRevision: null },
       text: '',
       attachmentIds: ['parent']
     }

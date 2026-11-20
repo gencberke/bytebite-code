@@ -1932,12 +1932,28 @@ impl Engine {
                         sphyrna_queue::Command::Resume,
                     );
                 }
-                Command::StartSession { text, .. } => {
+                Command::StartSession {
+                    text,
+                    expected_draft_revision,
+                    ..
+                } => {
                     let provider_instance = state.setup.as_ref().map_or_else(
                         || state.providers.primary_id(),
                         |setup| setup.provider_instance.as_str(),
                     );
-                    if state.provider_is_updating(provider_instance) {
+                    // A retried first message must not start in a target or provider the
+                    // renderer never saw; the saved receipt above still answers repeats.
+                    if expected_draft_revision.as_deref().is_some_and(|expected| {
+                        state
+                            .setup
+                            .as_ref()
+                            .is_none_or(|setup| setup.work_mode_revision != expected)
+                    }) {
+                        receipt.error = Some(
+                            "The draft changed before this message was sent. Send it again from the current draft."
+                                .into(),
+                        );
+                    } else if state.provider_is_updating(provider_instance) {
                         receipt.error = Some(provider_maintenance::update_wait_message());
                     } else if let Some(error) = &state.runtime_recovery_error {
                         receipt.error = Some(error.clone());

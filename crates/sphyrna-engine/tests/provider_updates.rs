@@ -237,6 +237,7 @@ async fn running_turn_and_queued_followup_straddle_update_without_reconfiguratio
     let first = engine.dispatch(Command::StartSession {
         command_id: "first".into(),
         text: "hold original Turn".into(),
+        expected_draft_revision: None,
     });
     assert!(first.accepted, "{:?}", first.error);
     let session = first.session_id.unwrap();

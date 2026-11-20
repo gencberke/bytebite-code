@@ -132,6 +132,7 @@ async fn prepared_session() -> (TempDir, Probe, Engine, String) {
     let start = engine.dispatch(Command::StartSession {
         command_id: "first".into(),
         text: "first".into(),
+        expected_draft_revision: None,
     });
     assert!(start.accepted, "{start:?}");
     let session = start.session_id.unwrap();

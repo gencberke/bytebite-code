@@ -59,6 +59,7 @@ fn start(engine: &Engine) -> CommandReceipt {
     engine.dispatch(Command::StartSession {
         command_id: "start".into(),
         text: "first".into(),
+        expected_draft_revision: None,
     })
 }
 fn send(engine: &Engine, id: &str, session: &str) -> CommandReceipt {

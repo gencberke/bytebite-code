@@ -1,6 +1,7 @@
 use serde_json::json;
 use sphyrna_contracts::{
-    Command, ConnectionEvent, ProviderCapabilities, SettingsSnapshot, Snapshot,
+    AttachedMessageTarget, Command, ConnectionEvent, ProviderCapabilities, SettingsSnapshot,
+    Snapshot,
 };
 
 #[test]
@@ -73,6 +74,35 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
         })
         .unwrap(),
         json!({"epoch":"run-1","providerChecks":[],"projects":[],"runtimeRecoveryError":null,"storage":null, "sequence": 4294967295_u32, "sessions": [], "setup":null})
+    );
+}
+
+#[test]
+fn first_messages_carry_the_draft_revision_and_accept_older_payloads() {
+    for wire in [
+        json!({"kind":"startSession","commandId":"s","text":"hi","expectedDraftRevision":"rev"}),
+        json!({"kind":"submitAttachedMessage","commandId":"a","target":{"kind":"draft","expectedDraftRevision":"rev"},"text":"","attachmentIds":["x"]}),
+    ] {
+        let command: Command = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(command).unwrap(), wire);
+    }
+    // Payloads from before the field existed still read as an unchecked first message.
+    let older: Command =
+        serde_json::from_value(json!({"kind":"startSession","commandId":"s","text":"hi"})).unwrap();
+    assert_eq!(
+        older,
+        Command::StartSession {
+            command_id: "s".into(),
+            text: "hi".into(),
+            expected_draft_revision: None,
+        }
+    );
+    let older: AttachedMessageTarget = serde_json::from_value(json!({"kind":"draft"})).unwrap();
+    assert_eq!(
+        older,
+        AttachedMessageTarget::Draft {
+            expected_draft_revision: None
+        }
     );
 }
 

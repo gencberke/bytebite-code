@@ -105,6 +105,7 @@ async fn all_organization_commands_are_idempotent_and_delete_receipt_survives_re
     let started = engine.dispatch(Command::StartSession {
         command_id: "start".into(),
         text: "hello".into(),
+        expected_draft_revision: None,
     });
     let session = started.session_id.unwrap();
     wait_settled(&engine, &session).await;
@@ -224,6 +225,7 @@ async fn failed_promotion_rolls_back_project_all_sessions_and_receipt() {
         let receipt = engine.dispatch(Command::StartSession {
             command_id: format!("start-{n}"),
             text: "work".into(),
+            expected_draft_revision: None,
         });
         let id = receipt.session_id.unwrap();
         wait_settled(&engine, &id).await;
@@ -315,6 +317,7 @@ async fn concurrent_pin_move_and_selection_settlement_remain_consistent() {
     let start = engine.dispatch(Command::StartSession {
         command_id: "start".into(),
         text: "work".into(),
+        expected_draft_revision: None,
     });
     let session = start.session_id.unwrap();
     let turn = start.turn_id.unwrap();
@@ -394,6 +397,7 @@ async fn concurrent_pin_move_and_selection_settlement_remain_consistent() {
     let receipt = selected.dispatch(Command::StartSession {
         command_id: "quit-start".into(),
         text: "working".into(),
+        expected_draft_revision: None,
     });
     let selected_id = receipt.session_id.unwrap();
     selected.shutdown().await;

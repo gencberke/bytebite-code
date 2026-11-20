@@ -69,6 +69,7 @@ mod tests {
         let receipt = engine.dispatch(Command::StartSession {
             command_id: "start".into(),
             text: "Open a file from this workspace".into(),
+            expected_draft_revision: None,
         });
         assert!(receipt.accepted, "{receipt:?}");
         let session = receipt.session_id.unwrap();

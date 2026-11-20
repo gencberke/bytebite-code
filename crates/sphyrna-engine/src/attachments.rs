@@ -373,9 +373,12 @@ pub(super) fn message_operation(
         return (Cow::Borrowed(command), None);
     };
     let operation = match target {
-        AttachedMessageTarget::Draft => Command::StartSession {
+        AttachedMessageTarget::Draft {
+            expected_draft_revision,
+        } => Command::StartSession {
             command_id: command_id.clone(),
             text: text.clone(),
+            expected_draft_revision: expected_draft_revision.clone(),
         },
         AttachedMessageTarget::Session { session_id } => Command::SendMessage {
             command_id: command_id.clone(),
@@ -407,7 +410,7 @@ impl Engine {
             return Err("Select an attachment before sending.".into());
         }
         let (session_id, provider_id) = match target {
-            AttachedMessageTarget::Draft => (
+            AttachedMessageTarget::Draft { .. } => (
                 None,
                 Some(
                     state

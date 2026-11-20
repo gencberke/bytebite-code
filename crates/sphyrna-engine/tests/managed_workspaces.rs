@@ -46,6 +46,7 @@ fn first(command_id: &str, text: &str) -> Command {
     Command::StartSession {
         command_id: command_id.into(),
         text: text.into(),
+        expected_draft_revision: None,
     }
 }
 
@@ -389,5 +390,77 @@ async fn managed_draft_checks_neutrally_and_starts_with_the_selected_model() {
     assert_eq!(inputs.len(), 1);
     assert_eq!(inputs[0]["model_selection"]["model"], "chosen");
     assert_eq!(inputs[0]["model_selection"]["effort"], "high");
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn first_message_is_refused_after_its_draft_moves_but_a_saved_receipt_still_answers() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let store = root.join("store");
+    let scratch = store.join("scratch");
+    let project_dir = root.join("project");
+    fs::create_dir(&project_dir).unwrap();
+    let peer = Arc::new(SetupPeer {
+        process: process_peer(&root),
+        check_paths: Arc::default(),
+        admission_paths: Arc::default(),
+        refuse_admission: Arc::default(),
+    });
+    let engine = open_managed(&store, peer.clone());
+    let setup = || engine.subscribe().snapshot.setup.unwrap();
+    engine.start_provider_checks();
+    wait(|| setup().selection.is_some()).await;
+    let project = engine.dispatch(Command::AddProject {
+        command_id: "add project".into(),
+        folder: project_dir.to_string_lossy().into(),
+    });
+    let in_project = |id: &str| configure(id, "", project.project_id.clone(), false);
+    assert!(engine.dispatch(in_project("project")).accepted);
+    wait(|| setup().selection.is_some()).await;
+    let project_revision = setup().work_mode_revision;
+
+    // The renderer read the Project draft; the draft then moved to a managed workspace.
+    assert!(
+        engine
+            .dispatch(configure("managed", "", None, false))
+            .accepted
+    );
+    wait(|| setup().selection.is_some()).await;
+    let managed_revision = setup().work_mode_revision;
+    assert_ne!(managed_revision, project_revision);
+    let message = |command_id: &str, revision: &str| Command::StartSession {
+        command_id: command_id.into(),
+        text: "Draft message".into(),
+        expected_draft_revision: Some(revision.into()),
+    };
+    let stale = engine.dispatch(message("stale", &project_revision));
+    assert!(!stale.accepted);
+    assert_eq!(
+        stale.error.as_deref(),
+        Some(
+            "The draft changed before this message was sent. Send it again from the current draft."
+        )
+    );
+    assert!(stale.session_id.is_none());
+    assert!(engine.subscribe().snapshot.sessions.is_empty());
+    assert!(!scratch.exists());
+    assert!(peer.admission_paths.lock().unwrap().is_empty());
+    assert!(!root.join("peer.jsonl").exists());
+
+    let current = message("current", &managed_revision);
+    let accepted = engine.dispatch(current.clone());
+    let session_id = accepted_id(&accepted).to_owned();
+
+    // A lost reply retried after the draft moved again still gets its saved receipt.
+    assert!(engine.dispatch(in_project("project again")).accepted);
+    wait(|| setup().selection.is_some()).await;
+    assert_ne!(setup().work_mode_revision, managed_revision);
+    assert_eq!(engine.dispatch(current), accepted);
+    let sessions = engine.subscribe().snapshot.sessions;
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].id, session_id);
+    complete(&engine, &session_id, "Draft message", &root).await;
+    assert_eq!(inputs(&root).len(), 1);
     engine.shutdown().await;
 }

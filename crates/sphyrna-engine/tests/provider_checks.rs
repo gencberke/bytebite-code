@@ -297,6 +297,7 @@ async fn invalid_workspace_remains_invalid_during_successful_provider_checks() {
             .dispatch(Command::StartSession {
                 command_id: "invalid-start".into(),
                 text: "start".into(),
+                expected_draft_revision: None,
             })
             .accepted
     );
@@ -342,6 +343,7 @@ async fn delayed_preflight_cannot_replace_a_newer_check() {
     let first = engine.dispatch(Command::StartSession {
         command_id: "first".into(),
         text: "first".into(),
+        expected_draft_revision: None,
     });
     assert!(first.accepted, "{first:?}");
     let session = first.session_id.unwrap();
@@ -553,6 +555,7 @@ async fn last_successful_catalog_is_display_only_and_scoped_to_the_current_run()
             .dispatch(Command::StartSession {
                 command_id: "while-checking".into(),
                 text: "start".into(),
+                expected_draft_revision: None,
             })
             .accepted
     );
@@ -571,6 +574,7 @@ async fn last_successful_catalog_is_display_only_and_scoped_to_the_current_run()
             .dispatch(Command::StartSession {
                 command_id: "after-failure".into(),
                 text: "start".into(),
+                expected_draft_revision: None,
             })
             .accepted
     );
@@ -931,6 +935,7 @@ async fn late_check_cannot_replace_a_version_observed_by_a_concurrent_turn() {
     let first = engine.dispatch(Command::StartSession {
         command_id: "first".into(),
         text: "first".into(),
+        expected_draft_revision: None,
     });
     assert!(first.accepted);
     let session = first.session_id.unwrap();
@@ -1141,6 +1146,7 @@ async fn version_change_automatically_refreshes_the_catalog() {
     let first = engine.dispatch(Command::StartSession {
         command_id: "first".into(),
         text: "first".into(),
+        expected_draft_revision: None,
     });
     assert!(first.accepted, "{first:?}");
     let session = first.session_id.unwrap();
@@ -1211,6 +1217,7 @@ async fn older_nonprimary_turn_cannot_invalidate_a_newer_instance_check() {
         .dispatch(Command::StartSession {
             command_id: "first".into(),
             text: "first".into(),
+            expected_draft_revision: None,
         })
         .session_id
         .unwrap();

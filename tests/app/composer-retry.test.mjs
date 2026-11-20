@@ -1,0 +1,343 @@
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+
+// The real composer, controller and source; only the Tauri transport is replaced
+// by a small engine that, like the real one, answers a repeated command id with
+// its saved receipt.
+const sourceRoot = new URL('../../apps/desktop/src/', import.meta.url)
+const core = `
+export class Channel {
+  constructor(callback) { globalThis.composerRetryEngine.channel = callback }
+}
+export function invoke(name, args) { return globalThis.composerRetryEngine.invoke(name, args) }
+`
+const event = 'export async function listen() { return () => {} }'
+const stub = (code) => `data:text/javascript,${encodeURIComponent(code)}`
+const hooks = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === '@tauri-apps/api/core') return { url: stub(core), shortCircuit: true }
+    if (specifier === '@tauri-apps/api/event') return { url: stub(event), shortCircuit: true }
+    if (specifier.startsWith('@/')) return nextResolve(new URL(`${specifier.slice(2)}.ts`, sourceRoot).href, context)
+    if (
+      context.parentURL?.startsWith(sourceRoot.href) &&
+      /^\.\.?\//.test(specifier) &&
+      !/\.[cm]?[jt]sx?$/.test(specifier)
+    )
+      return nextResolve(`${specifier}.ts`, context)
+    return nextResolve(specifier, context)
+  }
+})
+const { createRealSessionSource } = await import('../../apps/desktop/src/real-source/session-source.ts')
+const { SessionController } = await import('../../apps/desktop/src/app/session-controller.ts')
+const { ComposerFlow } = await import('../../apps/desktop/src/app/composer-flow.ts')
+hooks.deregister()
+
+const selection = { provider: 'Codex', model: 'model-a', effort: 'high' }
+const models = [
+  { id: 'model-a', label: 'A', efforts: ['high'], defaultEffort: 'high', isDefault: true },
+  { id: 'model-b', label: 'B', efforts: ['high'], defaultEffort: 'high', isDefault: false }
+]
+const check = (providerInstance, provider) => ({
+  providerInstance,
+  provider,
+  checking: false,
+  error: null,
+  capabilities: { questions: false, steering: true },
+  availability: { executable: provider, version: '1', compatibility: { status: 'supported' }, models },
+  lastSuccessfulCatalog: null
+})
+const session = {
+  id: 's1',
+  provider: 'Codex',
+  providerInstance: 'default',
+  latestModelSelection: selection,
+  latestTurnStatus: 'working',
+  steerableTurnId: 't1',
+  queue: { entries: [], paused: false, pauseReason: null }
+}
+const setup = (workspace, revision, providerInstance = 'default') => ({
+  workModeRevision: revision,
+  workModes: null,
+  providerInstance,
+  projectId: null,
+  workspace,
+  provider: providerInstance === 'default' ? 'Codex' : 'Claude',
+  checking: false,
+  availability: null,
+  selection,
+  error: null,
+  runtimeMode: 'Default'
+})
+
+function startEngine({ sessions = [], draft } = {}) {
+  const receipts = new Map()
+  const attempts = new Map()
+  let revisions = 0
+  const engine = {
+    channel: undefined,
+    snapshot: {
+      sequence: 1,
+      projects: [],
+      sessions,
+      storage: null,
+      runtimeRecoveryError: null,
+      setup: draft,
+      providerChecks: [check('default', 'Codex'), check('other', 'Claude')]
+    },
+    /** Every dispatch the host received, including repeats. */
+    dispatched: [],
+    /** Messages the engine accepted: one entry per committed command. */
+    messages: [],
+    unreachable: () => false,
+    loseReply: () => false,
+    refuse: () => undefined,
+    emit(update) {
+      engine.snapshot = { ...engine.snapshot, sequence: engine.snapshot.sequence + 1 }
+      engine.channel({ kind: 'update', event: { sequence: engine.snapshot.sequence, update } })
+    },
+    changeDraft(patch) {
+      engine.snapshot.setup = { ...engine.snapshot.setup, ...patch, workModeRevision: `changed-${++revisions}` }
+      engine.emit({ kind: 'draftChanged', setup: engine.snapshot.setup })
+    },
+    decide(command) {
+      const receipt = { commandId: command.commandId, accepted: true, sessionId: null, turnId: null, projectId: null }
+      if (command.kind === 'configure') engine.changeDraft({ workspace: command.workspace, projectId: null })
+      else if (command.kind === 'selectProvider') engine.changeDraft({ providerInstance: command.providerInstance })
+      else if (command.kind === 'startSession') {
+        const current = engine.snapshot.setup
+        if (command.expectedDraftRevision !== current.workModeRevision)
+          return { ...receipt, accepted: false, error: 'The draft changed before this message was sent.' }
+        const sessionId = `started-${engine.messages.length + 1}`
+        engine.messages.push({ ...command, workspace: current.workspace, providerInstance: current.providerInstance })
+        return { ...receipt, sessionId }
+      } else if (['sendMessage', 'queueMessage', 'steerTurn', 'submitAttachedMessage'].includes(command.kind)) {
+        const error = engine.refuse(command)
+        if (error) return { ...receipt, accepted: false, error, sessionId: command.sessionId }
+        engine.messages.push(command)
+        return { ...receipt, sessionId: command.sessionId }
+      }
+      return receipt
+    },
+    async invoke(name, args) {
+      if (name === 'connect') return engine.snapshot
+      if (name === 'prepare_message_attachment')
+        return {
+          id: `host-${args.input.name}`,
+          name: args.input.name,
+          mimeType: 'text/plain',
+          kind: 'text',
+          sizeBytes: 5
+        }
+      if (name !== 'dispatch') throw new Error(`Unexpected ${name}`)
+      const { command } = args
+      engine.dispatched.push(command)
+      const attempt = (attempts.get(command.commandId) ?? 0) + 1
+      attempts.set(command.commandId, attempt)
+      if (engine.unreachable(command, attempt)) throw new Error('The host could not be reached')
+      if (!receipts.has(command.commandId)) receipts.set(command.commandId, engine.decide(command))
+      if (engine.loseReply(command, attempt)) throw new Error('The reply was lost')
+      return receipts.get(command.commandId)
+    }
+  }
+  globalThis.composerRetryEngine = engine
+  return engine
+}
+
+async function composerFor(engine, context) {
+  const source = createRealSessionSource()
+  const connection = source.connect({ snapshot() {}, event() {}, resync() {}, error() {} })
+  await setImmediate()
+  const flow = new ComposerFlow(source, () => ({
+    beforeSend: () => undefined,
+    firstMessageAccepted: () => assert.fail('not a first message'),
+    ...context()
+  }))
+  return {
+    source,
+    flow,
+    close() {
+      flow.close()
+      connection.close()
+      delete globalThis.composerRetryEngine
+    }
+  }
+}
+
+const target = { kind: 'session', id: 's1' }
+
+for (const mode of ['send', 'queue', 'steer']) {
+  test(`a ${mode} whose reply was lost is delivered once when sent again`, async () => {
+    const engine = startEngine({ sessions: [session] })
+    engine.loseReply = (command, attempt) => attempt === 1
+    const { flow, close } = await composerFor(engine, () => ({
+      target,
+      turnId: 't1',
+      block: mode === 'send' ? undefined : { kind: 'turn-working' }
+    }))
+    try {
+      flow.setDraft('Check the failing test')
+      await flow.send(mode)
+      assert.equal(engine.messages.length, 1)
+      assert.match(flow.read().error, /may not have been sent/)
+      assert.equal(flow.readDraft(), 'Check the failing test')
+
+      // A later change to the next model must not alter the message being resolved.
+      engine.emit({
+        kind: 'sessionChanged',
+        session: { ...session, nextModelSelection: { ...selection, model: 'model-b' } }
+      })
+      await flow.send(mode)
+      assert.equal(engine.messages.length, 1)
+      assert.equal(engine.dispatched.length, 2)
+      assert.deepEqual(engine.dispatched[1], engine.dispatched[0])
+      assert.equal(flow.read().error, undefined)
+      assert.equal(flow.readDraft(), '')
+    } finally {
+      close()
+    }
+  })
+}
+
+test('an attached message whose reply was lost keeps its attachments until the resend is accepted', async () => {
+  const engine = startEngine({ sessions: [session] })
+  engine.loseReply = (command, attempt) => attempt === 1
+  const { source, flow, close } = await composerFor(engine, () => ({ target }))
+  try {
+    flow.setDraft('See the notes')
+    flow.files('paste', [new File(['notes'], 'notes.txt', { type: 'text/plain' })])
+    await setImmediate()
+    await flow.send()
+    assert.match(flow.read().error, /may not have been sent/)
+    assert.equal(source.attachments.draft(target).length, 1)
+
+    await flow.send()
+    assert.equal(engine.messages.length, 1)
+    assert.deepEqual(engine.dispatched[1], engine.dispatched[0])
+    assert.deepEqual(engine.dispatched[0].attachmentIds, ['host-notes.txt'])
+    assert.equal(source.attachments.draft(target).length, 0)
+    assert.equal(flow.readDraft(), '')
+  } finally {
+    close()
+  }
+})
+
+test('a refusal and then a successful send leave one message; deliberate repeats and edits are new messages', async () => {
+  const engine = startEngine({ sessions: [session] })
+  engine.refuse = () => (engine.dispatched.length === 1 ? 'The provider is updating.' : undefined)
+  const { flow, close } = await composerFor(engine, () => ({ target }))
+  try {
+    flow.setDraft('Same words')
+    await flow.send()
+    assert.equal(flow.read().error, 'The provider is updating.')
+    assert.equal(flow.readDraft(), 'Same words')
+    // The engine saved the refusal under the first command id, so this Send needs a new one.
+    await flow.send()
+    assert.equal(engine.messages.length, 1)
+    assert.notEqual(engine.dispatched[1].commandId, engine.dispatched[0].commandId)
+    assert.equal(flow.readDraft(), '')
+
+    flow.setDraft('Same words')
+    await flow.send()
+    assert.equal(engine.messages.length, 2)
+
+    engine.loseReply = (command, attempt) => attempt === 1
+    flow.setDraft('Fix the typo')
+    await flow.send()
+    assert.match(flow.read().error, /may not have been sent/)
+    flow.setDraft('Fix the typo, please')
+    await flow.send()
+    assert.equal(engine.messages.length, 4)
+    assert.equal(engine.messages[3].text, 'Fix the typo, please')
+    assert.notEqual(engine.messages[3].commandId, engine.messages[2].commandId)
+  } finally {
+    close()
+  }
+})
+
+async function controllerFor() {
+  const source = createRealSessionSource()
+  const controller = new SessionController(source, { chooseWorkspace: async () => null, quit: async () => {} })
+  await setImmediate()
+  return {
+    source,
+    controller,
+    close() {
+      controller.close()
+      delete globalThis.composerRetryEngine
+    }
+  }
+}
+
+test('a first message committed before its reply was lost resolves its receipt and leaves the next draft alone', async () => {
+  const engine = startEngine({ draft: setup('/a', 'first') })
+  engine.loseReply = (command, attempt) => command.kind === 'startSession' && attempt === 1
+  const { source, controller, close } = await controllerFor()
+  const draftB = { kind: 'draft', id: 'workspace:/b' }
+  try {
+    controller.setDraft('Plan the release')
+    await controller.send()
+    assert.equal(engine.messages.length, 1)
+    assert.match(controller.composer.read().error, /may not have been sent/)
+
+    await controller.chooseTarget('/b', null)
+    controller.setDraft('Draft B text')
+    controller.composer.files('paste', [new File(['notes'], 'notes.txt', { type: 'text/plain' })])
+    await setImmediate()
+    assert.deepEqual(
+      source.attachments.draft(draftB).map((item) => [item.name, item.status]),
+      [['notes.txt', 'ready']]
+    )
+    await controller.chooseTarget('/a', null)
+    assert.equal(controller.composer.readDraft(), 'Plan the release')
+
+    await controller.send()
+    const starts = engine.dispatched.filter((command) => command.kind === 'startSession')
+    assert.equal(starts.length, 2)
+    assert.deepEqual(starts[1], starts[0])
+    assert.equal(starts[0].expectedDraftRevision, 'first')
+    assert.equal(engine.messages.length, 1)
+    assert.equal(engine.messages[0].workspace, '/a')
+    assert.equal(controller.composer.readDraft({ kind: 'draft', id: 'workspace:/a' }), '')
+    assert.equal(controller.composer.readDraft(draftB), 'Draft B text')
+    assert.deepEqual(
+      source.attachments.draft(draftB).map((item) => [item.name, item.status]),
+      [['notes.txt', 'ready']]
+    )
+  } finally {
+    close()
+  }
+})
+
+test('a first message that never reached the host cannot start a Session with the provider chosen since', async () => {
+  const engine = startEngine({ draft: setup('/a', 'first') })
+  const firstStart = (command) => engine.dispatched.find((sent) => sent.kind === 'startSession') === command
+  engine.unreachable = (command, attempt) => firstStart(command) && attempt === 1
+  const { source, controller, close } = await controllerFor()
+  try {
+    controller.setDraft('Plan the release')
+    await controller.send()
+    assert.equal(engine.messages.length, 0)
+    assert.match(controller.composer.read().error, /may not have been sent/)
+
+    await source.providers.select('other', 'choose-other')
+    await setImmediate()
+    assert.equal(controller.composer.readDraft(), 'Plan the release')
+    await controller.send()
+    const starts = engine.dispatched.filter((command) => command.kind === 'startSession')
+    assert.equal(starts.length, 2)
+    assert.deepEqual(starts[1], starts[0])
+    assert.equal(engine.messages.length, 0)
+    assert.match(controller.composer.read().error, /draft changed/)
+    assert.equal(controller.composer.readDraft(), 'Plan the release')
+
+    // Only a deliberate new Send uses the provider the user chose.
+    await controller.send()
+    assert.equal(engine.messages.length, 1)
+    assert.equal(engine.messages[0].providerInstance, 'other')
+    assert.notEqual(engine.messages[0].commandId, starts[0].commandId)
+  } finally {
+    close()
+  }
+})

@@ -671,6 +671,7 @@ export class SessionController {
       isCurrent: currentTarget,
       canSubmitDraft: () => currentTarget() && configureGeneration === this.configureGeneration,
       draft: selected ? undefined : { workspace: workspaceDraft.value, projectId: draftProjectId },
+      draftRevision: selected ? undefined : (this.state.snapshot?.setup?.workModeRevision ?? null),
       turnId: control?.latestTurn?.id,
       block: this.block,
       beforeSend: () => {

@@ -299,6 +299,7 @@ fn start(engine: &Engine, id: &str) -> sphyrna_contracts::CommandReceipt {
     engine.dispatch(Command::StartSession {
         command_id: id.into(),
         text: "first".into(),
+        expected_draft_revision: None,
     })
 }
 fn send(engine: &Engine, id: &str, session: &str) -> sphyrna_contracts::CommandReceipt {

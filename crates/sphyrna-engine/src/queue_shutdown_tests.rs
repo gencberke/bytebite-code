@@ -57,6 +57,7 @@ async fn shutdown_waits_for_queue_kick_before_releasing_store() {
     let first = engine.dispatch(Command::StartSession {
         command_id: "first".into(),
         text: "first".into(),
+        expected_draft_revision: None,
     });
     assert!(first.accepted);
     tokio::task::spawn_blocking(move || entered_rx.recv_timeout(Duration::from_secs(5)).unwrap())

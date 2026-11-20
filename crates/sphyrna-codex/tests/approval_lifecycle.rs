@@ -77,7 +77,8 @@ impl Harness {
             self.engine
                 .dispatch(Command::StartSession {
                     command_id: "submit".into(),
-                    text: "fixture".into()
+                    text: "fixture".into(),
+                    expected_draft_revision: None,
                 })
                 .accepted
         );
@@ -692,7 +693,8 @@ async fn sqlite_answer_failure_preserves_pending_selection_and_never_sends_respo
         restored
             .dispatch(Command::StartSession {
                 command_id: "submit".into(),
-                text: "duplicate after restart".into()
+                text: "duplicate after restart".into(),
+                expected_draft_revision: None,
             })
             .accepted
     );

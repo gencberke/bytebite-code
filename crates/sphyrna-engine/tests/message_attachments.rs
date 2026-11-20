@@ -6,19 +6,19 @@ use lopdf::{
     dictionary,
 };
 use sphyrna_contracts::{
-    AttachedMessageTarget, Command, HistoryWindow, MessageAttachment, ProviderCapabilities,
-    TurnStatus,
+    AttachedMessageTarget, Command, HistoryWindow, MessageAttachment, ModelInfo,
+    ProviderAvailability, ProviderCapabilities, TurnStatus,
 };
 use sphyrna_engine::Engine;
 use sphyrna_provider::{
-    Provider, ProviderControl, ProviderDescriptor, StartRequest,
+    Provider, ProviderControl, ProviderDescriptor, RuntimeRegistry, StartRequest,
     attached_input::{claude_content, codex_content},
     protocol::{Outcome, ProviderEvent},
 };
 use std::{
     fs,
     io::{Cursor, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -35,6 +35,7 @@ struct Peer {
     accepts_attachments: Arc<AtomicBool>,
     requests: Arc<Mutex<Vec<StartRequest>>>,
     finish: Arc<Notify>,
+    requires_setup: bool,
 }
 
 impl Default for Peer {
@@ -43,6 +44,7 @@ impl Default for Peer {
             accepts_attachments: Arc::new(AtomicBool::new(true)),
             requests: Arc::default(),
             finish: Arc::default(),
+            requires_setup: false,
         }
     }
 }
@@ -54,13 +56,14 @@ impl Provider for Peer {
             accepts_attachments: self.accepts_attachments.clone(),
             requests: self.requests.clone(),
             finish: self.finish.clone(),
+            requires_setup: self.requires_setup,
         })
     }
 
     fn descriptor(&self) -> ProviderDescriptor {
         ProviderDescriptor {
             name: "Scripted attachment provider".into(),
-            requires_setup: false,
+            requires_setup: self.requires_setup,
             runtime_mode: "scripted".into(),
             capabilities: ProviderCapabilities {
                 attachments: self.accepts_attachments.load(Ordering::Relaxed),
@@ -69,6 +72,26 @@ impl Provider for Peer {
                 ..Default::default()
             },
         }
+    }
+
+    async fn inspect(
+        &self,
+        _: PathBuf,
+        _: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<ProviderAvailability, String> {
+        Ok(ProviderAvailability {
+            executable: "scripted peer".into(),
+            title_unavailable_reason: None,
+            version: "1".into(),
+            compatibility: Default::default(),
+            models: vec![ModelInfo {
+                id: "default".into(),
+                label: "default".into(),
+                efforts: vec!["medium".into()],
+                default_effort: "medium".into(),
+                is_default: true,
+            }],
+        })
     }
 
     async fn run(
@@ -204,7 +227,9 @@ async fn originals_and_prepared_content_are_claimed_once_and_reopen_with_the_mes
 
     let invalid = engine.dispatch(Command::SubmitAttachedMessage {
         command_id: "unfinished".into(),
-        target: AttachedMessageTarget::Draft,
+        target: AttachedMessageTarget::Draft {
+            expected_draft_revision: None,
+        },
         text: "Keep this draft".into(),
         attachment_ids: vec![code.id.clone(), "preparation-in-flight".into()],
     });
@@ -214,7 +239,13 @@ async fn originals_and_prepared_content_are_claimed_once_and_reopen_with_the_mes
     assert!(engine.read_draft_attachment(None, &code.id).is_ok());
 
     let selected = vec![code, pdf, docx, image.clone()];
-    let command = attached("send", AttachedMessageTarget::Draft, &selected);
+    let command = attached(
+        "send",
+        AttachedMessageTarget::Draft {
+            expected_draft_revision: None,
+        },
+        &selected,
+    );
     let receipt = engine.dispatch(command.clone());
     assert!(receipt.accepted, "{receipt:?}");
     assert_eq!(engine.dispatch(command.clone()), receipt);
@@ -327,6 +358,7 @@ async fn queued_attachment_holds_then_transfers_to_a_followup_in_the_original_se
     let first = engine.dispatch(Command::StartSession {
         command_id: "first".into(),
         text: "first".into(),
+        expected_draft_revision: None,
     });
     let session = first.session_id.as_deref().unwrap();
     wait(|| {
@@ -346,7 +378,9 @@ async fn queued_attachment_holds_then_transfers_to_a_followup_in_the_original_se
     );
     let wrong = engine.dispatch(attached(
         "other draft",
-        AttachedMessageTarget::Draft,
+        AttachedMessageTarget::Draft {
+            expected_draft_revision: None,
+        },
         std::slice::from_ref(&attachment),
     ));
     assert!(!wrong.accepted);
@@ -546,7 +580,9 @@ async fn receipt_write_failure_rolls_back_the_message_and_attachment_claim() {
     .unwrap();
     let refused = engine.dispatch(attached(
         "save",
-        AttachedMessageTarget::Draft,
+        AttachedMessageTarget::Draft {
+            expected_draft_revision: None,
+        },
         std::slice::from_ref(&original),
     ));
     assert!(!refused.accepted);
@@ -558,5 +594,57 @@ async fn receipt_write_failure_rolls_back_the_message_and_attachment_claim() {
         [&original.id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))
     ).unwrap();
     assert_eq!(state, (false, false, true));
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn attached_first_message_is_refused_after_its_draft_moves() {
+    let folder = TempDir::new().unwrap();
+    let other = TempDir::new().unwrap();
+    let peer = Arc::new(Peer {
+        requires_setup: true,
+        ..Peer::default()
+    });
+    let engine = open(folder.path(), peer.clone());
+    let setup = || engine.subscribe().snapshot.setup.unwrap();
+    engine.start_provider_checks();
+    wait(|| setup().selection.is_some()).await;
+    let attachment = attach(&engine, None, "note.txt", b"draft attachment");
+    let read = setup().work_mode_revision;
+    let moved = engine.dispatch(Command::Configure {
+        command_id: "elsewhere".into(),
+        workspace: other.path().to_string_lossy().into(),
+        project_id: None,
+        model: None,
+        effort: None,
+    });
+    assert!(moved.accepted, "{moved:?}");
+    wait(|| setup().selection.is_some()).await;
+    assert_ne!(setup().work_mode_revision, read);
+    let send = |command_id: &str, revision: String| {
+        engine.dispatch(attached(
+            command_id,
+            AttachedMessageTarget::Draft {
+                expected_draft_revision: Some(revision),
+            },
+            std::slice::from_ref(&attachment),
+        ))
+    };
+
+    let stale = send("stale", read);
+    assert!(!stale.accepted);
+    assert_eq!(
+        stale.error.as_deref(),
+        Some(
+            "The draft changed before this message was sent. Send it again from the current draft."
+        )
+    );
+    assert!(engine.subscribe().snapshot.sessions.is_empty());
+    assert!(peer.requests.lock().unwrap().is_empty());
+    assert!(engine.read_draft_attachment(None, &attachment.id).is_ok());
+
+    let current = send("current", setup().work_mode_revision);
+    assert!(current.accepted, "{current:?}");
+    wait(|| peer.requests.lock().unwrap().len() == 1).await;
     engine.shutdown().await;
 }

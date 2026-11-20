@@ -100,6 +100,7 @@ async fn concurrent_shutdowns_both_wait_for_admission_cleanup() {
             engine.dispatch(Command::StartSession {
                 command_id: "start".into(),
                 text: "work".into(),
+                expected_draft_revision: None,
             })
         }
     });
@@ -234,6 +235,7 @@ async fn shutdown_waits_until_a_finished_runtime_releases_its_engine_state() {
     let receipt = engine.dispatch(Command::StartSession {
         command_id: "start".into(),
         text: "work".into(),
+        expected_draft_revision: None,
     });
     assert!(receipt.accepted, "{receipt:?}");
     timeout(Duration::from_secs(5), async {
@@ -403,6 +405,7 @@ async fn queue_and_new_work_wait_for_the_finishing_provider_task() {
         .dispatch(Command::StartSession {
             command_id: "first".into(),
             text: "first".into(),
+            expected_draft_revision: None,
         })
         .session_id
         .unwrap();
@@ -425,6 +428,7 @@ async fn queue_and_new_work_wait_for_the_finishing_provider_task() {
     let other = engine.dispatch(Command::StartSession {
         command_id: "same-workspace".into(),
         text: "other".into(),
+        expected_draft_revision: None,
     });
     let queued = engine.dispatch(Command::QueueMessage {
         command_id: "queue".into(),

@@ -79,7 +79,8 @@ impl Harness {
             self.engine
                 .dispatch(Command::StartSession {
                     command_id: "submit".into(),
-                    text: "fixture".into()
+                    text: "fixture".into(),
+                    expected_draft_revision: None,
                 })
                 .accepted
         );

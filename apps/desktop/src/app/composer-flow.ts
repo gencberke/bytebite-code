@@ -9,9 +9,9 @@ import type {
   AttachmentTarget,
   NativeAttachmentSource
 } from '../app-source/attachment-source'
-import type { AttachmentDraftContext, SessionSource } from '../app-source/session-source'
+import { UnconfirmedCommand, type AttachmentDraftContext, type SessionSource } from '../app-source/session-source.ts'
 import type { ComposerBlock } from '../components/composer/composer-availability'
-import type { AttachedMessageTarget, CommandReceipt } from '../generated/contracts'
+import type { AttachedMessageTarget, Command, CommandReceipt } from '../generated/contracts'
 
 export type ComposerSendMode = 'send' | 'queue' | 'steer'
 export type ComposerFlowState = {
@@ -25,12 +25,22 @@ export type ComposerFlowState = {
 type ComposerContext = {
   target: AttachmentTarget
   draft?: AttachmentDraftContext
+  /** The engine's draft revision a first message is written against. */
+  draftRevision?: string | null
   turnId?: string
   block?: ComposerBlock
   isCurrent?: () => boolean
   canSubmitDraft?: () => boolean
   beforeSend(): string | undefined
   firstMessageAccepted(sessionId: string): void
+}
+
+/** A send whose receipt never arrived. Sending the same draft again resends this exact command. */
+type UnconfirmedSend = {
+  command: Command
+  text: string
+  attachmentIds: string[]
+  consumeIds?: string[]
 }
 
 type ComposerSource = Pick<
@@ -46,6 +56,7 @@ export class ComposerFlow {
   private readonly stopAttachments?: () => void
   private stopDrag?: () => void
   private drop?: { id: number; target: AttachmentTarget; isCurrent: () => boolean }
+  private readonly unconfirmed = new Map<string, UnconfirmedSend>()
   private readonly source: ComposerSource
   private readonly context: () => ComposerContext
 
@@ -114,6 +125,7 @@ export class ComposerFlow {
   removeSession(sessionId: string) {
     this.native?.removeSession(sessionId)
     const key = attachmentTargetKey({ kind: 'session', id: sessionId })
+    this.unconfirmed.delete(key)
     if (!(key in this.state.drafts)) return
     const drafts = { ...this.state.drafts }
     delete drafts[key]
@@ -198,7 +210,13 @@ export class ComposerFlow {
 
   send = async (mode: ComposerSendMode = 'send', expectedTurnId?: string) => {
     if (this.closed || this.state.sending) return
-    const { target, draft, turnId, block, canSubmitDraft, beforeSend, firstMessageAccepted } = this.context()
+    const context = this.context()
+    const { target, draft, turnId, block, canSubmitDraft, beforeSend, draftRevision = null } = context
+    const key = attachmentTargetKey(target)
+    const unconfirmed = this.unconfirmed.get(key)
+    if (unconfirmed && this.unchanged(target, unconfirmed)) return this.resend(unconfirmed, context)
+    // An edited draft is a new message with its own command id.
+    this.unconfirmed.delete(key)
     const selected = target.kind === 'session' ? target.id : undefined
     const work = this.source.workControl
     if (mode !== 'send' && (!selected || !work)) {
@@ -211,7 +229,6 @@ export class ComposerFlow {
       return
     }
     if (block && !(block.kind === 'turn-working' && mode !== 'send' && work)) return
-    const key = attachmentTargetKey(target)
     const capturedText = this.state.drafts[key]
     const text = capturedText?.text ?? ''
     const attachmentSource = this.source.attachments
@@ -244,6 +261,7 @@ export class ComposerFlow {
       snapshotId = admission.snapshot.id
     }
     this.update({ sending: true, error: undefined })
+    let consumeIds: string[] | undefined
     try {
       let receipt: CommandReceipt
       const commandId = this.source.commandId()
@@ -254,7 +272,7 @@ export class ComposerFlow {
             ? { kind: 'queue', sessionId: selected, modelSelection }
             : selected
               ? { kind: 'session', sessionId: selected }
-              : { kind: 'draft' }
+              : { kind: 'draft', expectedDraftRevision: draftRevision }
         if (mode === 'queue' && submission.kind !== 'queue') {
           this.update({ error: 'The current model is unavailable for queued work.' })
           return
@@ -284,8 +302,8 @@ export class ComposerFlow {
           text,
           attachmentIds: prepared.attachmentIds
         } as const
+        consumeIds = prepared.clientIds
         receipt = await (launch ? launch(command, canSubmitDraft ?? (() => true)) : this.source.submit(command))
-        if (receipt.accepted) native.consume(target, prepared.clientIds)
       } else if (selected && mode !== 'send' && work) {
         receipt = await (mode === 'steer'
           ? work.steer!(selected, text, commandId, steerTurnId!)
@@ -293,25 +311,73 @@ export class ComposerFlow {
       } else {
         const message = selected
           ? ({ kind: 'sendMessage', commandId, sessionId: selected, text } as const)
-          : ({ kind: 'startSession', commandId, text } as const)
+          : ({ kind: 'startSession', commandId, text, expectedDraftRevision: draftRevision } as const)
         receipt = snapshotId
           ? await this.source.submitWithAttachments!(message, snapshotId, draft)
           : await this.source.submit(message)
       }
-      if (!receipt.accepted) {
-        if (snapshotId) mock?.settleSend(snapshotId, { accepted: false })
-        this.update({ error: receipt.error ?? 'Message was rejected' })
-        return
-      }
-      const current = this.state.drafts
-      if (capturedText && current[key] === capturedText) this.update({ drafts: { ...current, [key]: { text: '' } } })
-      if (!this.closed && !selected && receipt.sessionId) firstMessageAccepted(receipt.sessionId)
+      if (!receipt.accepted && snapshotId) mock?.settleSend(snapshotId, { accepted: false })
+      this.settle(receipt, context, capturedText, consumeIds)
     } catch (error) {
       if (snapshotId) mock?.settleSend(snapshotId, { accepted: false })
-      this.update({ error: String(error) })
+      if (error instanceof UnconfirmedCommand)
+        this.unconfirmed.set(key, {
+          command: error.command,
+          text,
+          attachmentIds: attachments.map((item) => item.id),
+          consumeIds
+        })
+      this.update({ error: sendErrorText(error) })
     } finally {
       this.update({ sending: false })
     }
+  }
+
+  private unchanged(target: AttachmentTarget, unconfirmed: UnconfirmedSend) {
+    const ids = this.source.attachments?.draft(target).map((item) => item.id) ?? []
+    return (
+      (this.readDraft(target) ?? '') === unconfirmed.text &&
+      ids.length === unconfirmed.attachmentIds.length &&
+      ids.every((id, index) => id === unconfirmed.attachmentIds[index])
+    )
+  }
+
+  /** Resolve an unconfirmed send with its original command id, content and target. */
+  private async resend(unconfirmed: UnconfirmedSend, context: ComposerContext) {
+    const crossFeatureBlock = context.beforeSend()
+    if (crossFeatureBlock) {
+      this.update({ error: crossFeatureBlock })
+      return
+    }
+    const key = attachmentTargetKey(context.target)
+    const capturedText = this.state.drafts[key]
+    this.update({ sending: true, error: undefined })
+    try {
+      const receipt = await this.source.submit(unconfirmed.command)
+      if (this.unconfirmed.get(key) === unconfirmed) this.unconfirmed.delete(key)
+      this.settle(receipt, context, capturedText, unconfirmed.consumeIds)
+    } catch (error) {
+      this.update({ error: sendErrorText(error) })
+    } finally {
+      this.update({ sending: false })
+    }
+  }
+
+  private settle(
+    receipt: CommandReceipt,
+    { target, firstMessageAccepted }: ComposerContext,
+    capturedText: { text: string } | undefined,
+    consumeIds: string[] | undefined
+  ) {
+    if (!receipt.accepted) {
+      this.update({ error: receipt.error ?? 'Message was rejected' })
+      return
+    }
+    if (consumeIds) this.native?.consume(target, consumeIds)
+    const key = attachmentTargetKey(target)
+    const current = this.state.drafts
+    if (capturedText && current[key] === capturedText) this.update({ drafts: { ...current, [key]: { text: '' } } })
+    if (!this.closed && target.kind !== 'session' && receipt.sessionId) firstMessageAccepted(receipt.sessionId)
   }
 
   close() {
@@ -320,4 +386,10 @@ export class ComposerFlow {
     this.stopDrag?.()
     this.listeners.clear()
   }
+}
+
+function sendErrorText(error: unknown) {
+  return error instanceof UnconfirmedCommand
+    ? `The message may not have been sent (${error.message}). Send again to retry it.`
+    : String(error)
 }

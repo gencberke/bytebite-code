@@ -1,4 +1,4 @@
-import type { AttachedDraftDispatch, SessionSource } from '@/app-source/session-source'
+import { UnconfirmedCommand, type AttachedDraftDispatch, type SessionSource } from '@/app-source/session-source'
 import type { Command, CommandReceipt } from '@/generated/contracts'
 import { connectEngine, dispatch } from './engine-connection'
 import { RealProviders } from './provider-source'
@@ -15,6 +15,15 @@ import { RealSidePanels } from './side-panel-source'
 import { RealSettings } from './settings-source'
 import { RealDiagnostics } from './diagnostics-source'
 import { EditorAttempts } from '@/app/editor-attempts'
+
+// The composer's message commands. A failed dispatch leaves their outcome unknown.
+const messageCommands = new Set<Command['kind']>([
+  'startSession',
+  'sendMessage',
+  'queueMessage',
+  'steerTurn',
+  'submitAttachedMessage'
+])
 
 export function createRealSessionSource(): SessionSource & { appearance: RealAppearance } {
   let closed = false
@@ -39,7 +48,11 @@ export function createRealSessionSource(): SessionSource & { appearance: RealApp
           projectId: null,
           error: 'Session source is closed.'
         })
-      : dispatch(command)
+      : messageCommands.has(command.kind)
+        ? dispatch(command).catch((error: unknown) => {
+            throw new UnconfirmedCommand(command, error)
+          })
+        : dispatch(command)
   const submit = (command: Command) => {
     if (
       command.kind === 'configure' ||

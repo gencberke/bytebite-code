@@ -77,6 +77,7 @@ async fn process_stderr_stays_with_failed_turn_and_owned_children_are_reaped() {
         let receipt = engine.dispatch(Command::StartSession {
             command_id: "fixture-turn".into(),
             text: "Run fixture".into(),
+            expected_draft_revision: None,
         });
         assert!(receipt.accepted, "{name}: {receipt:?}");
         let session = receipt.session_id.unwrap();

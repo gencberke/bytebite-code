@@ -616,6 +616,7 @@ async fn recheck_does_not_interrupt_a_bound_active_turn() {
     let start = engine.dispatch(Command::StartSession {
         command_id: "start".into(),
         text: "scripted".into(),
+        expected_draft_revision: None,
     });
     assert!(start.accepted, "{start:?}");
     let session = start.session_id.unwrap();
@@ -665,6 +666,7 @@ async fn older_version_accepts_work_and_refreshes_the_catalog() {
     let receipt = engine.dispatch(Command::StartSession {
         command_id: "send-on-older-release".into(),
         text: "first message".into(),
+        expected_draft_revision: None,
     });
     assert!(receipt.accepted, "{receipt:?}");
     wait(|| {

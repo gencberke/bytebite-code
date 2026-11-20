@@ -129,6 +129,7 @@ fn start(engine: &Engine) -> String {
     let receipt = engine.dispatch(Command::StartSession {
         command_id: "first".into(),
         text: "first message".into(),
+        expected_draft_revision: None,
     });
     assert!(receipt.accepted, "{receipt:?}");
     receipt.session_id.unwrap()
@@ -879,6 +880,7 @@ async fn global_title_binding_is_independent_and_same_text_manual_rename_wins() 
     let delayed = engine.dispatch(Command::StartSession {
         command_id: "delayed-title".into(),
         text: "Keep this manual title".into(),
+        expected_draft_revision: None,
     });
     assert!(delayed.accepted, "{delayed:?}");
     let delayed = delayed.session_id.unwrap();
@@ -903,6 +905,7 @@ async fn global_title_binding_is_independent_and_same_text_manual_rename_wins() 
     let deleted = engine.dispatch(Command::StartSession {
         command_id: "delete-title".into(),
         text: "Delete the Session during generation".into(),
+        expected_draft_revision: None,
     });
     assert!(deleted.accepted, "{deleted:?}");
     let deleted = deleted.session_id.unwrap();
@@ -925,6 +928,7 @@ async fn global_title_binding_is_independent_and_same_text_manual_rename_wins() 
     let shutdown = engine.dispatch(Command::StartSession {
         command_id: "shutdown-title".into(),
         text: "Keep this shutdown title".into(),
+        expected_draft_revision: None,
     });
     assert!(shutdown.accepted, "{shutdown:?}");
     let shutdown = shutdown.session_id.unwrap();
@@ -988,6 +992,7 @@ async fn global_title_binding_is_independent_and_same_text_manual_rename_wins() 
     let fallback = without_title_provider.dispatch(Command::StartSession {
         command_id: "unavailable-title".into(),
         text: "Fallback from the first message".into(),
+        expected_draft_revision: None,
     });
     assert!(fallback.accepted, "{fallback:?}");
     let fallback = fallback.session_id.unwrap();
