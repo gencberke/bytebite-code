@@ -22,7 +22,13 @@ export type SessionWorkControl = {
   paused: boolean
   pausedReason?: string
   selectionReason?: string
-  steer?: { text: string; status: 'submitting' | 'applied' | 'rejected' | 'uncertain'; reason?: string }
+  steer?: {
+    turnId?: string
+    text: string
+    status: 'submitting' | 'applied' | 'rejected' | 'uncertain'
+    reason?: string
+  }
+  steerableTurnId?: string
   canSteer: boolean
 }
 export type WorkControlState = {
@@ -40,6 +46,6 @@ export interface WorkControlSource {
   enqueue(sessionId: string, text: string, commandId: string): Promise<CommandReceipt>
   remove(sessionId: string, messageId: string, commandId: string): Promise<CommandReceipt>
   resume(sessionId: string, commandId: string): Promise<CommandReceipt>
-  steer?(sessionId: string, text: string, commandId: string): Promise<CommandReceipt>
-  steerQueued?(sessionId: string, messageId: string, commandId: string): Promise<CommandReceipt>
+  steer?(sessionId: string, text: string, commandId: string, expectedTurnId: string): Promise<CommandReceipt>
+  steerQueued?(sessionId: string, messageId: string, commandId: string, expectedTurnId: string): Promise<CommandReceipt>
 }

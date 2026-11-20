@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { until } from './codex-app.mjs'
-import { passiveStartup } from './durable-history.mjs'
+import { inspect, passiveStartup } from './durable-history.mjs'
 
 /** Real UI/IPC/engine; only the external Codex peer controls check outcomes. */
 export async function providerState(app) {
@@ -96,6 +96,7 @@ export async function providerState(app) {
     false
   )
   await close()
+  await app.gate('extended-model-catalog')
   await app.setup()
   assert.equal(await browser.$('[data-slot="provider-version-notice"]').isExisting(), false)
   assert.match(await browser.$('button[aria-label="Model and options, Codex"]').getText(), /Scripted Codex model/)
@@ -103,7 +104,19 @@ export async function providerState(app) {
   await app.partial()
   await app.gate('continue')
   await app.terminal('completed')
+  const modelPicker = browser.$('button[aria-label="Model and options, Codex"]')
+  await modelPicker.click()
+  const search = browser.$('input[placeholder="Search models"]')
+  await search.waitForDisplayed()
+  await search.setValue('Alternate')
+  await browser.$('[role="option"]*=Alternate').click()
+  await browser.$('[role="slider"][aria-label="Effort"]').waitForDisplayed()
+  await until(
+    () => inspect(app).history.sessions[0]?.nextModelSelection?.model === 'alternate',
+    'saved Session selects the next model on the newer provider version'
+  )
+  await browser.keys('Escape')
   app.result.assertions.push(
-    'Automatic check, stale catalog on failed refresh, retry, and supported/older-version states in compact Providers settings. Invalid workspace stays refused. The newer release clears the warning and can start with its reported model. No work begins before Send.'
+    'Automatic check, stale catalog on failed refresh, retry, and supported/older-version states in compact Providers settings. Invalid workspace stays refused. The newer release clears the warning and can start with its reported model. No work begins before Send. The saved Session can choose its next model on the newer release.'
   )
 }

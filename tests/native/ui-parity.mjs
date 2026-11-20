@@ -32,7 +32,7 @@ import {
 } from './paged-history.mjs'
 import { withHistoryResources } from './history-resource-sampling.mjs'
 import { historyPressure, historyPressureFixtures } from './history-pressure.mjs'
-import { queuedRecovery, queuedWork } from './queued-work.mjs'
+import { captureSteeringReceiptFixtures, nextModel, queuedRecovery, queuedWork } from './queued-work.mjs'
 import { questionAnswers, questionExpiry, questionRestart, questionStop } from './question-requests.mjs'
 
 const VIEWPORT = { width: 1280, height: 850 }
@@ -64,6 +64,7 @@ export async function runPagedHistoryAcceptance({ service, binary, run, only }) 
 const controlCases = [
   'providers',
   'workspace-changes',
+  'next-model',
   'queue',
   'queue-recovery',
   'questions',
@@ -325,6 +326,10 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     (app) => withHistoryResources(app, historyTraversal),
     prepareLargeHistory
   )
+  await scenario('next-model', 'ordinary', nextModel, async (app) => {
+    await mkdir(app.control, { recursive: true })
+    await app.gate('extended-model-catalog')
+  })
   await scenario('queue', 'ordinary', queuedWork)
   await scenario('queue-recovery', 'ordinary', queuedRecovery)
   await scenario('questions', 'question-number', questionAnswers)
@@ -843,6 +848,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await scenario('workspace-fixtures', 'fixture-only', (app) => captureFixtures(app, 'workspace'))
   if (only === 'provider-version-fixtures')
     await scenario('provider-version-fixtures', 'fixture-only', (app) => captureFixtures(app, 'provider-version'))
+  if (only === 'steering-receipt-fixtures')
+    await scenario('steering-receipt-fixtures', 'fixture-only', captureSteeringReceiptFixtures)
   if (only === 'output-fixtures')
     await scenario('output-fixtures', 'fixture-only', (app) => captureFixtures(app, 'output'))
   if (only && !results.length) throw new Error(`Unknown UI parity case: ${only}`)

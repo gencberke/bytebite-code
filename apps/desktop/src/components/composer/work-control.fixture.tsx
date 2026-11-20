@@ -18,3 +18,24 @@ export const uncertain = defineFixture({
     </ChatFrame>
   )
 })
+
+const steeringReceipt = (status: 'applied' | 'rejected', reason?: string) =>
+  defineFixture({
+    render: () => (
+      <ChatFrame>
+        <WorkControlDock
+          view={{
+            messages: [],
+            canSteer: true,
+            active: true,
+            stopVisible: false,
+            steer: { text: 'Apply this queued guidance now', status, reason }
+          }}
+          {...actions}
+        />
+      </ChatFrame>
+    )
+  })
+
+export const applied = steeringReceipt('applied')
+export const rejected = steeringReceipt('rejected', 'Codex refused the steer: scripted steer refused')

@@ -67,7 +67,8 @@ after a failed refresh, retry, an older release with an invalid typed workspace,
 and a newer release with successful first work after correcting the workspace.
 Only the external peer is scripted. The case captures light/dark, full/reduced
 motion and a 760-pixel narrow view. It verifies that the newer release clears
-the warning and no provider work begins before Send. Use `--ui-parity --case
+the warning, the saved Session can select its next model on that release and no
+provider work begins before Send. Use `--ui-parity --case
 version` to capture the composer advisory and compact Providers row against
 the pending fixtures, or `--ui-parity --case provider-version-fixtures` to
 capture those fixtures without the scripted peer. Compare the matching
@@ -187,7 +188,7 @@ Run from the repository root:
 | `pnpm test:app` | Shared controller/world checks for ordering, background consistency, reset and cancellation. |
 | `pnpm test:native --mock` | All ten mock journeys through the shared UI in the isolated native webview; captures, unchanged host store and zero provider traffic. The acceptance-only mock host mode suppresses automatic provider checks; ordinary builds and real native cases always check. Separate from real acceptance. |
 | `pnpm check` | Sixteen steps: documentation structure, Rust boundaries, tooling tests, `cargo fmt --check`, Prettier format, clippy, normal host compile without acceptance, UI typecheck, lint, `check:ui`, generated-type freshness, app tests, rendered-component tests, engine and checkpoint integration and wire serialization, the detail-stream cost check, then the default `pnpm test:native` run (it builds the native app first). Every step runs even after a failure. `--quick` omits only that last step and opens no windows; the full command opens test windows and needs the owner's word ([testing](testing.md#command-routes)). The native build runs the UI typecheck and Vite production build, including the fixture gallery. |
-| `pnpm test:native` | Builds the external peers and the real Tauri binary, then drives the A, C, deterministic H, N, PH, T and PJ suites, the controls cases (provider state, workspace Changes, queue and questions), scripted Claude `CS1`–`CS5` and the scripted work modes through the bundled frontend with embedded WebDriver. Every suite runs all of its cases even after a failure. Exit 0 passed, 1 failed, 3 when nothing failed but physical input was not exercised; `results.json` starts as `running` and a run that ends without an outcome is recorded as failed. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
+| `pnpm test:native` | Builds the external peers and the real Tauri binary, then drives the A, C, deterministic H, N, PH, T and PJ suites, the controls cases (provider state, workspace Changes, next-message model, queue and questions), scripted Claude `CS1`–`CS5` and the scripted work modes through the bundled frontend with embedded WebDriver. Every suite runs all of its cases even after a failure. Exit 0 passed, 1 failed, 3 when nothing failed but physical input was not exercised; `results.json` starts as `running` and a run that ends without an outcome is recorded as failed. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
 | `pnpm test:engine` | Real-process lifecycle/approval/discovery/ownership regressions, real SQLite rollback/restart invariants and contract wire serialization. |
 | `pnpm test:codex:native` | Build and run only C1, C2-command, C2-file, C2-permission, C3, C4, C5-exit, C5-capability and C6 with the production Codex adapter and external native-protocol peer. |
 | `pnpm test:codex:live` | Explicit L1–L4 against installed Codex and existing sign-in; bounded model calls in disposable folders. `--built` reuses the acceptance binary for a matched deterministic/live delivery. |
@@ -462,6 +463,24 @@ fixture control, not a production lifecycle change.
 A command's retained output is capped at 8 MiB; the drop count saturates at u32
 maximum and the UI then says "at least". A single JSON protocol frame over 8 MiB
 still fails the transport guard; this is distinct from cumulative command output.
+
+## Next-message model and effort
+
+`pnpm test:native --built --ui-parity --case next-model` selects a saved
+Codex Session's next model and effort, sends a follow-up, queues a message with
+different effort and confirms the captured selections on the provider wire.
+The next selection survives relaunch. Scripted Claude case CS1 checks the
+selected model and effort in a resumed CLI process. The Codex admission suite
+checks stale catalog rejection at the engine boundary.
+
+The `queue` control case steers draft text and a queued message during a
+scripted Codex Default Turn, checks applied and rejected receipts, and verifies
+that Codex Plan queues without Steer. Scripted Claude case CS5 verifies the same
+omission while Claude works. The Codex admission suite exercises Stop during
+an in-flight steer, uncertain delivery and late acknowledgements.
+Use `--built --ui-parity --case steering-receipt-fixtures` for the pending
+applied and rejected work-dock fixture captures. Pair them with the app
+receipt captures from the `queue` case.
 
 ## Projects and Sessions acceptance
 

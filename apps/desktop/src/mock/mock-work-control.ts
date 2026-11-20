@@ -60,9 +60,11 @@ export class MockWorkControl implements WorkControlSource {
     )
   }
   private update(sessionId: string, value: MockSessionWorkControl) {
+    const steerableTurnId =
+      value.canSteer && value.steer?.status !== 'submitting' ? this.active(sessionId)?.id : undefined
     this.state = {
       ...this.state,
-      sessions: { ...this.state.sessions, [sessionId]: { ...value, paused: !!value.pausedReason } }
+      sessions: { ...this.state.sessions, [sessionId]: { ...value, steerableTurnId, paused: !!value.pausedReason } }
     }
     for (const listener of this.listeners) listener()
   }
@@ -255,7 +257,7 @@ export class MockWorkControl implements WorkControlSource {
     }
     return this.receipt(commandId, sessionId, error)
   }
-  private submitSteer(sessionId: string, text: string, commandId: string, queuedId?: string) {
+  private submitSteer(sessionId: string, text: string, commandId: string, expectedTurnId?: string, queuedId?: string) {
     const prior = this.existing(commandId)
     if (prior) return prior
     const current = this.state.sessions[sessionId]
@@ -265,14 +267,14 @@ export class MockWorkControl implements WorkControlSource {
         ? 'Session not found.'
         : !text.trim()
           ? 'Write an instruction first.'
-          : !turn || !this.capability(sessionId)
+          : !turn || (expectedTurnId !== undefined && turn.id !== expectedTurnId) || !this.capability(sessionId)
             ? 'Steering is unavailable.'
             : current.steer?.status === 'submitting'
               ? 'An instruction is already submitting.'
               : undefined
     if (error || !current || !turn) return this.receipt(commandId, sessionId, error)
     const generation = this.generation(sessionId)
-    this.update(sessionId, { ...current, steer: { text, status: 'submitting' } })
+    this.update(sessionId, { ...current, steer: { turnId: turn.id, text, status: 'submitting' } })
     this.context.clock.schedule(400, () => {
       if (!this.live || this.generations.get(sessionId) !== generation) return
       const latest = this.state.sessions[sessionId]
@@ -289,7 +291,7 @@ export class MockWorkControl implements WorkControlSource {
         status === 'applied' && queuedId ? latest.queue.filter((entry) => entry.id !== queuedId) : latest.queue
       this.update(sessionId, {
         ...latest,
-        steer: { text, status, reason },
+        steer: { turnId: turn.id, text, status, reason },
         appliedGuidance: status === 'applied' ? [...latest.appliedGuidance, text] : latest.appliedGuidance,
         pausedReason: !queue.length
           ? undefined
@@ -302,15 +304,15 @@ export class MockWorkControl implements WorkControlSource {
     })
     return this.receipt(commandId, sessionId, undefined, turn.id)
   }
-  async steer(sessionId: string, text: string, commandId: string) {
-    return this.submitSteer(sessionId, text, commandId)
+  async steer(sessionId: string, text: string, commandId: string, expectedTurnId?: string) {
+    return this.submitSteer(sessionId, text, commandId, expectedTurnId)
   }
-  async steerQueued(sessionId: string, messageId: string, commandId: string) {
+  async steerQueued(sessionId: string, messageId: string, commandId: string, expectedTurnId?: string) {
     const prior = this.existing(commandId)
     if (prior) return prior
     const entry = this.state.sessions[sessionId]?.queue.find((item) => item.id === messageId)
     return entry
-      ? this.submitSteer(sessionId, entry.text, commandId, messageId)
+      ? this.submitSteer(sessionId, entry.text, commandId, expectedTurnId, messageId)
       : this.receipt(commandId, sessionId, 'Queued message not found.')
   }
   private fence(sessionId: string, reason: string) {

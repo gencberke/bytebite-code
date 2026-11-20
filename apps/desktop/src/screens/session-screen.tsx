@@ -82,7 +82,7 @@ import { useAppearance } from './use-appearance'
 import type { SettingsPageId } from '@/components/settings/settings-view'
 import { TimelineDetailContext, defaultTimelineDetail } from '@/components/session-timeline/timeline-detail'
 import { providerChoice, providerMark } from './provider-mapping'
-import { workControlView, providerWorkModes } from './work-control-mapping'
+import { canSteerTurn, workControlView, providerWorkModes } from './work-control-mapping'
 
 /** Legacy sources without the provider projection expose the original default. */
 const codexInstance = { id: 'default', provider: { name: 'Codex', mark: 'codex' as const } }
@@ -317,10 +317,10 @@ export function SessionScreen({ controller }: { controller: SessionController })
       onDraftChange={setDraft}
       turn={composerTurn(storageError ? undefined : turn)}
       sendMode={queueMode ? 'queue' : 'send'}
-      alternateMode={workSource?.steer && control?.canSteer && turn?.status === 'working' ? 'steer' : undefined}
+      alternateMode={workSource?.steer && canSteerTurn(control, turn) ? 'steer' : undefined}
       disabledReason={
         state.workControl?.configuring
-          ? 'Updating work mode…'
+          ? 'Updating work settings…'
           : block
             ? composerBlockText(block)
             : (attachmentReason ?? (queueMode ? control?.selectionReason : undefined))
@@ -383,7 +383,13 @@ export function SessionScreen({ controller }: { controller: SessionController })
               }
               onModelChange={(model) =>
                 control && workSource?.configure && workSource.canConfigureSelection !== false
-                  ? controller.configureWork({ selection: { ...control.next.selection, model } })
+                  ? controller.configureWork({
+                      selection: {
+                        ...control.next.selection,
+                        model,
+                        effort: catalog.find((choice) => choice.id === model)?.defaultEffort ?? null
+                      }
+                    })
                   : configure(model)
               }
               onEffortChange={(effort) =>
@@ -406,7 +412,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
           </>
         ) : undefined
       }
-      onSend={(mode) => void send(mode)}
+      onSend={(mode) => void send(mode, turn?.id)}
       onStop={() => void stop()}
       autoFocus
     />
@@ -843,11 +849,12 @@ export function SessionScreen({ controller }: { controller: SessionController })
                             controller.source.workControl!.remove(selected, id, controller.commandId())
                           )
                         }
-                        onSteer={(id) =>
-                          void controller.workAction(() =>
-                            workSource!.steerQueued!(selected, id, controller.commandId())
-                          )
-                        }
+                        onSteer={(id) => {
+                          if (turn && workSource?.steerQueued)
+                            void controller.workAction(() =>
+                              workSource.steerQueued!(selected, id, controller.commandId(), turn.id)
+                            )
+                        }}
                         onStop={() => void stop()}
                       />
                     ) : null}

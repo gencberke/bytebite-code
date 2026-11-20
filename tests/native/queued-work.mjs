@@ -30,8 +30,157 @@ async function resize(app, width, height) {
   await app.browser.setWindowSize(width * 2 - inner.width, height * 2 - inner.height)
 }
 
+async function chooseModel(app, label) {
+  await app.browser.$('button[aria-label="Model and options, Codex"]').click()
+  await app.browser.$('input[placeholder="Search models"]').waitForDisplayed()
+  await app.browser.$(`[role="option"]*=${label}`).click()
+}
+
+export async function nextModel(app) {
+  await app.setup()
+  await app.gate('continue')
+  await app.send('Start with the default model')
+  await lastTurn(app, 1, 'completed')
+  await rm(join(app.control, 'continue'))
+  const id = (await app.identity()).session
+  const trigger = app.browser.$('button[aria-label="Model and options, Codex"]')
+  const slider = () => app.browser.$('[role="slider"][aria-label="Effort"]')
+  const selected = (model, effort) => {
+    const value = stored(app, id)?.nextModelSelection
+    return value?.model === model && value.effort === effort
+  }
+
+  await chooseModel(app, 'Alternate')
+  await until(() => selected('alternate', 'low'), 'model change uses the new catalog default')
+  await slider().waitForDisplayed()
+  await slider().click()
+  await app.browser.keys('End')
+  await until(() => selected('alternate', 'high'), 'next effort saved')
+  await until(async () => (await slider().getAttribute('aria-valuetext')) === 'High', 'new reasoning effort shown')
+  await app.appearance('saved-session-new-effort')
+  await app.browser.keys('Escape')
+  await until(async () => (await trigger.getText()).includes('High'), 'picker shows the committed next effort')
+
+  await app.send('Direct follow-up with Alternate high')
+  await lastTurn(app, 2, 'working')
+  await chooseModel(app, 'Alternate')
+  await slider().waitForDisplayed()
+  await slider().click()
+  await app.browser.keys('Home')
+  await until(() => selected('alternate', 'low'), 'next effort saved while work runs')
+  await app.browser.keys('Escape')
+  await enqueue(app, 'Queued follow-up with Alternate low', 1)
+  const accepted = stored(app, id).queue.entries[0]
+  assert.equal(accepted.modelSelection.model, 'alternate')
+  assert.equal(accepted.modelSelection.effort, 'low')
+  assert.match(await queue(app).getText(), /Alternate · low/)
+
+  await chooseModel(app, 'Scripted Codex model')
+  await until(() => selected('scripted-model', 'low'), 'future sends return to the original model')
+  assert.deepEqual(stored(app, id).queue.entries, [accepted])
+  await app.gate('continue')
+  await lastTurn(app, 3, 'completed')
+  assert.deepEqual(
+    (await starts(app)).map(({ message: { params } }) => [params.model, params.effort]),
+    [
+      ['scripted-model', 'low'],
+      ['alternate', 'high'],
+      ['alternate', 'low']
+    ]
+  )
+  assert.ok(selected('scripted-model', 'low'))
+  await app.close()
+  await app.open()
+  await app.selectSession(id)
+  assert.match(
+    await app.browser.$('button[aria-label="Model and options, Codex"]').getText(),
+    /Scripted Codex model · Low/
+  )
+  assert.ok(selected('scripted-model', 'low'))
+  app.result.assertions.push(
+    'Saved Session chooses the next model and effort independently of active and accepted queued work',
+    'Ordinary follow-up and queued follow-up reach the peer with separate captured model and effort, and the latest selection survives relaunch'
+  )
+}
+
+async function steerReceipt(app, status, text) {
+  const receipt = app.browser.$(`[data-steer-status="${status}"]`)
+  await until(
+    async () => (await receipt.isDisplayed()) && (await receipt.getText()).includes(text),
+    `${status} steer receipt`
+  )
+}
+
+const modelPopover = '[data-slot="popover-content"]'
+const queuePanel = '[data-slot="queued-messages"]'
+const fixtureStates = [
+  ['model-effort', 'codexSessionEffortPanel', modelPopover],
+  ['queue-steer', 'workingQueueAndSteer', queuePanel],
+  ['queue-only', 'workingQueueWithoutSteer', queuePanel]
+]
+
+async function captureRegion(app, id, selector, source = 'app') {
+  const { browser } = app
+  await browser.$(selector).waitForDisplayed()
+  for (const theme of ['light', 'dark']) {
+    const bounds = await browser.execute(
+      (selector, dark) => {
+        document.documentElement.classList.toggle('dark', dark)
+        document.documentElement.dataset.motion = 'reduced'
+        for (const animation of document.getAnimations()) {
+          if (animation.effect?.getTiming().iterations !== Infinity) {
+            try {
+              animation.finish()
+            } catch {
+              // Detached element.
+            }
+          }
+        }
+        const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect()
+        return { rect: { x, y, width, height }, viewport: { width: innerWidth, height: innerHeight } }
+      },
+      selector,
+      theme === 'dark'
+    )
+    const name = `gen19-${source}-${id}-${theme}`
+    app.result.gen19Captures ??= {}
+    app.result.gen19Captures[`${name}.png`] = bounds
+    await app.capture(name)
+  }
+}
+
+async function captureWorkControlFixtures(app, file = 'composer', states = fixtureStates) {
+  const { browser } = app
+  const origin = await browser.getUrl()
+  try {
+    for (const [id, fixture, selector] of states) {
+      const url = new URL('/fixtures.html', origin)
+      url.search = new URLSearchParams({
+        file: `components/composer/${file}`,
+        state: fixture,
+        bare: '1',
+        motion: 'reduced'
+      })
+      await browser.url(url.href)
+      await browser.$('[data-fixture-root]').waitForExist()
+      await captureRegion(app, id, selector, 'fixture')
+    }
+  } finally {
+    await browser.url(origin)
+    await browser.$('[data-engine-ready="true"]').waitForExist()
+  }
+}
+
+export function captureSteeringReceiptFixtures(app) {
+  return captureWorkControlFixtures(app, 'work-control', [
+    ['steer-applied', 'applied', '[data-steer-status="applied"]'],
+    ['steer-rejected', 'rejected', '[data-steer-status="rejected"]']
+  ])
+}
+
 /** UI commands, durable store and real Codex adapter; only the external peer is scripted. */
 export async function queuedWork(app) {
+  await app.gate('extended-model-catalog')
   await app.setup()
   await app.send('Start the queue fixture')
   await app.partial()
@@ -55,7 +204,37 @@ export async function queuedWork(app) {
   assert.deepEqual(stored(app, id).queue.entries, expected)
   assert.ok((await queue(app).getText()).includes(`Scripted Codex model · ${before.turns[0].modelSelection.effort}`))
   assert.ok((await queue(app).getText()).includes(before.turns[0].runtimeMode))
-  assert.equal(await queue(app).$('button=Steer').isExisting(), false)
+  await until(() => queue(app).$('button=Steer').isDisplayed(), 'Codex is ready to steer the active Turn')
+  const guidance = 'Limit the work to the current file'
+  await message(app).setValue(guidance)
+  await app.browser.keys(['Meta', 'Enter'])
+  await steerReceipt(app, 'applied', guidance)
+  assert.equal(await message(app).getValue(), '', 'admitted steering clears only the submitted draft')
+  assert.deepEqual(stored(app, id).queue.entries, expected)
+
+  const promoted = 'Apply this queued guidance now'
+  await enqueue(app, promoted, 3)
+  const withPromotion = stored(app, id).queue.entries
+  const promote = () => queue(app).$(`li*=${promoted}`).$('button=Steer')
+  await app.gate('steer-refuse')
+  await promote().click()
+  await steerReceipt(app, 'rejected', promoted)
+  await captureRegion(app, 'steer-rejected', '[data-steer-status="rejected"]')
+  assert.deepEqual(stored(app, id).queue.entries, withPromotion, 'a rejected steer keeps the queued entry')
+  await rm(join(app.control, 'steer-refuse'))
+  await promote().click()
+  await steerReceipt(app, 'applied', promoted)
+  assert.deepEqual(stored(app, id).queue.entries, expected, 'applied steering consumes precisely the promoted entry')
+  const steerTraffic = (await app.records()).filter(
+    (record) => record.direction === 'out' && record.message.method === 'turn/steer'
+  )
+  const start = (await starts(app))[0].message.params
+  assert.deepEqual(
+    steerTraffic.map(({ message: { params } }) => [params.threadId, params.expectedTurnId, params.input[0].text]),
+    [guidance, promoted, promoted].map((text) => [start.threadId, 'native-turn', text])
+  )
+  assert.equal((await starts(app)).length, 1, 'steering never starts a new Turn')
+  await captureRegion(app, 'steer-applied', '[data-steer-status="applied"]')
   const permissions = app.browser.$('button[aria-label^="Permissions:"]')
   assert.equal(await permissions.isEnabled(), true)
   assert.equal(await app.browser.$('button=Plan').isEnabled(), true)
@@ -66,11 +245,14 @@ export async function queuedWork(app) {
   await readOnly.click()
   await until(() => stored(app, id).nextWorkModes?.runtimeMode === 'read-only', 'next-message read-only mode')
   assert.deepEqual(stored(app, id).queue.entries, expected, 'next mode preserves accepted entries')
-  await app.browser.$('button[aria-label="Model and options, Codex"]').click()
-  assert.match(await app.browser.$('[data-slot="popover-content"]').getText(), /Set when the session starts/)
-  assert.equal(await app.browser.$('input[placeholder="Search models"]').isExisting(), false)
+  await chooseModel(app, 'Alternate')
+  await app.browser.$('[role="slider"][aria-label="Effort"]').waitForDisplayed()
+  await captureRegion(app, 'model-effort', modelPopover)
   await app.browser.keys('Escape')
+  await chooseModel(app, 'Scripted Codex model')
+  await until(() => stored(app, id).nextModelSelection?.model === 'scripted-model', 'original model restored')
   await message(app).setValue('Preserve this unsent draft')
+  await captureRegion(app, 'queue-steer', queuePanel)
   await app.appearance('queue-captured')
   await resize(app, 760, 850)
   await app.appearance('queue-narrow')
@@ -101,8 +283,31 @@ export async function queuedWork(app) {
   for (const start of traffic) assert.equal(start.message.params.sandboxPolicy.type, 'workspaceWrite')
   await app.appearance('queue-completed')
   await writeFile(join(app.output, 'durable-fifo.json'), JSON.stringify(inspect(app), null, 2))
+
+  await rm(join(app.control, 'continue'))
+  const plan = app.browser.$('button[aria-pressed]=Plan')
+  await plan.click()
+  await until(async () => (await plan.getAttribute('aria-pressed')) === 'true', 'next message uses Plan')
+  await app.send('Start a Plan without steering')
+  await lastTurn(app, 4, 'working')
+  await message(app).setValue('Queue this while Plan works')
+  await app.browser.keys(['Meta', 'Enter'])
+  await until(async () => (await queue(app).$$('li')).length === 1, 'Plan needs queued follow-up')
+  assert.equal(await queue(app).$('button=Steer').isExisting(), false)
+  await captureRegion(app, 'queue-only', queuePanel)
+  assert.equal(
+    (await app.records()).filter((record) => record.direction === 'out' && record.message.method === 'turn/steer')
+      .length,
+    steerTraffic.length
+  )
+  await app.gate('continue')
+  await lastTurn(app, 5, 'completed')
+  await captureWorkControlFixtures(app)
+
   app.result.assertions.push(
-    'Native enqueue/delete captures durable selection and work modes; changing next permission mode preserves accepted entries and their provider policy; FIFO creates exactly one Turn per retained message while Settings is open; navigation and background completion preserve unsent drafts'
+    'Native enqueue/delete captures durable selection and work modes; changing next permission mode preserves accepted entries and their provider policy; FIFO creates exactly one Turn per retained message while Settings is open; navigation and background completion preserve unsent drafts',
+    'Codex Default steers a draft and a queued message on the exact active Turn; rejection keeps the queue and acceptance removes precisely the promoted message',
+    'Codex Plan queues a draft and shows no Steer action'
   )
 }
 

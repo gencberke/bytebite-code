@@ -19,6 +19,7 @@ const snapshot = () => ({
   providerChecks: [
     {
       providerInstance: 'codex',
+      catalogRevision: 'catalog-a',
       provider: 'Codex',
       checking: false,
       error: null,
@@ -70,9 +71,7 @@ test('engine snapshots own queued settings and pause while receipts do not mutat
   assert.equal(source.read().sessions.s2.paused, true)
   assert.equal(source.read().sessions.s2.pausedReason, undefined)
   assert.equal(first.canSteer, false)
-  assert.equal(source.canConfigureSelection, false)
-  assert.equal(source.steer, undefined)
-  assert.equal(source.steerQueued, undefined)
+  assert.equal(source.canConfigureSelection, true)
 
   assert.equal((await source.enqueue('s2', 'Next', 'c1')).accepted, true)
   assert.equal((await source.remove('s1', 'q1', 'c2')).accepted, false)
@@ -130,6 +129,126 @@ test('enqueue requires the bound provider and a current catalog with the actual 
   assert.match((await source.enqueue('s1', 'Next', 'selection')).error, /provider/i)
   assert.match((await source.enqueue('missing', 'Next', 'missing')).error, /not found/i)
   assert.deepEqual(commands, [])
+})
+
+test('saved selection uses the bound catalog revision and queue admission uses published next settings', async () => {
+  const commands = []
+  const catalogRevision = 'catalog-b'
+  let rejectModes = false
+  const source = createRealWorkControlSource(async (command) => {
+    commands.push(command)
+    if (command.kind === 'configureSessionModel' && command.expectedCatalogRevision !== catalogRevision)
+      return { ...receipt(command, false), error: 'The provider model catalog changed; choose the model again' }
+    if (command.kind === 'configureWorkModes' && rejectModes)
+      return { ...receipt(command, false), error: 'Work mode is no longer available.' }
+    return receipt(command)
+  })
+  const data = snapshot()
+  const modelSelection = { ...selection, model: 'model-b', effort: null }
+  data.providerChecks[0].availability.models.push({ id: modelSelection.model, efforts: ['low'] })
+  data.providerChecks[0].workModeCatalog = {
+    defaultModes: { runtimeMode: 'workspace-write', interactionMode: 'default' }
+  }
+  source.update(data)
+  const patch = { selection: modelSelection, runtimeMode: 'read-only' }
+  const stale = await source.configure('s1', patch, 'stale')
+  assert.equal(stale.accepted, false)
+  assert.match(stale.error, /catalog changed/)
+  assert.equal(commands.length, 1, 'a rejected selection does not send the mode command')
+  assert.equal(source.read().configuring, false)
+  assert.deepEqual(source.read().sessions.s1.next.selection, selection)
+
+  data.providerChecks[0].catalogRevision = catalogRevision
+  source.update(data)
+  assert.equal((await source.configure('s1', patch, 'update')).accepted, true)
+  assert.deepEqual(commands.slice(1), [
+    {
+      kind: 'configureSessionModel',
+      commandId: 'update:model',
+      sessionId: 's1',
+      expectedProviderInstance: 'codex',
+      expectedCatalogRevision: 'catalog-b',
+      modelSelection
+    },
+    {
+      kind: 'configureWorkModes',
+      commandId: 'update',
+      sessionId: 's1',
+      expectedProviderInstance: 'codex',
+      expectedDraftRevision: null,
+      modes: { runtimeMode: 'read-only', interactionMode: 'default' }
+    }
+  ])
+  assert.deepEqual(source.read().sessions.s1.next.selection, selection, 'a receipt does not replace engine state')
+  const nextSelection = { ...modelSelection, effort: 'low' }
+  data.sessions[0].nextModelSelection = nextSelection
+  source.update(data)
+  assert.deepEqual(source.read().sessions.s1.next.selection, nextSelection)
+  assert.equal((await source.enqueue('s1', 'Later with the next model', 'queue')).accepted, true)
+  assert.deepEqual(commands.at(-1).modelSelection, nextSelection)
+  assert.deepEqual(source.read().sessions.s1.queue[0].options.selection, queue.entries[0].modelSelection)
+
+  rejectModes = true
+  const partial = await source.configure('s1', patch, 'partial')
+  assert.equal(partial.commandId, 'partial')
+  assert.equal(partial.accepted, false)
+  assert.match(partial.error, /The next model was saved. Work mode is no longer available/)
+  assert.deepEqual(
+    commands.slice(-2).map((command) => command.commandId),
+    ['partial:model', 'partial']
+  )
+})
+
+test('steering is fenced to the offered Turn and admission never removes a queued message', async () => {
+  const commands = []
+  const source = createRealWorkControlSource(async (command) => {
+    commands.push(command)
+    return { ...receipt(command), turnId: command.expectedTurnId }
+  })
+  const data = snapshot()
+  data.sessions[0].latestTurnStatus = 'working'
+  data.sessions[0].steerableTurnId = 't1'
+  source.update(data)
+  assert.equal(source.read().sessions.s1.canSteer, true)
+  assert.equal((await source.steer('s1', 'Follow the active plan', 'guide', 't1')).accepted, true)
+  assert.equal((await source.steerQueued('s1', 'q1', 'promote', 't1')).accepted, true)
+  assert.deepEqual(commands, [
+    {
+      kind: 'steerTurn',
+      commandId: 'guide',
+      sessionId: 's1',
+      expectedTurnId: 't1',
+      expectedProviderInstance: 'codex',
+      text: 'Follow the active plan'
+    },
+    {
+      kind: 'steerQueuedMessage',
+      commandId: 'promote',
+      sessionId: 's1',
+      expectedTurnId: 't1',
+      expectedProviderInstance: 'codex',
+      messageId: 'q1'
+    }
+  ])
+  assert.equal(source.read().sessions.s1.queue.length, 1)
+  const outcome = { turnId: 't1', text: 'Later', status: 'submitting', reason: null }
+  data.sessions[0].latestSteer = outcome
+  source.update(data)
+  assert.equal(source.read().sessions.s1.steer.status, 'submitting')
+  assert.equal((await source.steerQueued('s1', 'q1', 'duplicate', 't1')).accepted, false)
+  data.sessions[0].latestSteer = { ...outcome, status: 'uncertain', reason: 'Delivery unconfirmed.' }
+  data.sessions[0].latestTurnStatus = 'stopping'
+  source.update(data)
+  assert.equal(source.read().sessions.s1.steer.reason, 'Delivery unconfirmed.')
+  assert.equal((await source.steer('s1', 'Stop race', 'stopping', 't1')).accepted, false)
+  data.sessions[0].steerableTurnId = 't2'
+  data.sessions[0].latestTurnStatus = 'working'
+  source.update(data)
+  assert.equal((await source.steer('s1', 'Different Turn', 'stale', 't1')).accepted, false)
+  data.providerChecks[0].capabilities = { steering: false }
+  source.update(data)
+  assert.equal((await source.steer('s1', 'Unsupported', 'unsupported', 't2')).accepted, false)
+  assert.equal(commands.length, 2, 'no stale, stopping or unsupported steer reached the engine')
 })
 
 test('close fences later snapshots, notifications, subscriptions and queue dispatch', async () => {

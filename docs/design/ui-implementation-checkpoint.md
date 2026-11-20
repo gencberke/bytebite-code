@@ -28,6 +28,10 @@ composites, pending owner acceptance in [GEN-18](https://linear.app/gencberke/is
 provisional state of the shared approval card, pending owner acceptance in
 [GEN-131](https://linear.app/gencberke/issue/GEN-131).
 
+**Steering receipts:** `composer/work-control:applied` and `rejected` are
+provisional states of the existing work dock for
+[GEN-19](https://linear.app/gencberke/issue/GEN-19).
+
 **GEN-130 comparison (2026-11-20):** the surfaces connected today (shell, sidebar and tabs, New session, Session view with composer and request cards, Changes, Settings Appearance and Providers) are compared natively with this revision; the pairs and listed differences are on [GEN-130](https://linear.app/gencberke/issue/GEN-130). Not accepted. States built since: the provider update and version states of `status-bar/status-bar`, `settings/provider-management` and `composer/composer` (owner approved 2026-11-20, [GEN-137](https://linear.app/gencberke/issue/GEN-137)), and the compact Providers page with its management actions (pending, GEN-130).
 
 **What is connected (code scan, 2026-11-20):** entries below that call these

@@ -105,6 +105,39 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           app.result.assertions.push(
             'Provider picker switches actual engine drafts; first Session is stored against Claude'
           )
+          const first = inspect(app).history.sessions[0]
+          const model = app.browser.$('button[aria-label="Model and options, Claude"]')
+          await model.click()
+          await app.browser.$('input[placeholder="Search models"]').waitForDisplayed()
+          await app.browser.$('[role="option"]*=Haiku').click()
+          const effort = app.browser.$('[role="slider"][aria-label="Effort"]')
+          await effort.waitForDisplayed()
+          await effort.click()
+          const current = () => inspect(app).history.sessions[0]
+          for (const [key, name] of [
+            ['Home', 'Low'],
+            ['ArrowRight', 'Medium'],
+            ['ArrowRight', 'High']
+          ]) {
+            await app.browser.keys(key)
+            await until(async () => (await effort.getAttribute('aria-valuetext')) === name, `Claude ${name} effort`)
+          }
+          await app.browser.keys('Escape')
+          assert.deepEqual(current().nextModelSelection, { provider: 'Claude', model: 'haiku', effort: 'high' })
+          await app.send('Continue in Haiku with high effort.')
+          await until(() => current().turns.length === 2, 'Claude follow-up recorded')
+          await until(async () => (await app.browser.$$('[data-turn-status]')).length === 2, 'Claude follow-up shown')
+          await app.terminal('completed')
+          assert.deepEqual(current().turns[0].modelSelection, first.turns[0].modelSelection)
+          assert.deepEqual(current().turns[1].modelSelection, current().nextModelSelection)
+          const resumed = (await app.records())
+            .filter((record) => record.direction === 'spawn' && record.message.args.includes('--resume'))
+            .at(-1)?.message.args
+          assert.ok(resumed, 'Claude resumes the original Session')
+          assert.equal(resumed[resumed.indexOf('--resume') + 1], first.providerConversationReference)
+          assert.equal(resumed[resumed.indexOf('--model') + 1], 'haiku')
+          assert.equal(resumed[resumed.indexOf('--effort') + 1], 'high')
+          app.result.assertions.push('Saved Claude model and effort reach the resumed CLI process')
           await app.newSession()
           await app.browser.$('button[aria-label="Provider"]').click()
           await app.browser.keys('ArrowDown')
@@ -207,6 +240,14 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
             async () => (await app.text()).includes('Hello,') && (await app.state()) === 'working',
             'Turn busy with streamed text'
           )
+          await app.browser.$('textarea[aria-label="Message"]').setValue('Queue while Claude works')
+          await app.browser.keys(['Meta', 'Enter'])
+          const queue = app.browser.$('[data-slot="queued-messages"]')
+          await queue.waitForDisplayed()
+          assert.equal(await queue.$('button=Steer').isExisting(), false)
+          await queue.$('button[aria-label="Delete queued message"]').click()
+          await until(async () => !(await queue.isExisting()), 'queued Claude message removed')
+          app.result.assertions.push('Claude queues a draft during active work and shows no Steer action')
           await app.capture('before-stop')
           await app.browser.$('button[aria-label="Stop the agent"]').click()
           await until(

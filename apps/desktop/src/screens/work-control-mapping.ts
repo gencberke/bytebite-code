@@ -49,9 +49,12 @@ export function workOptionsLabel(
     .filter(Boolean)
     .join(' · ')
 }
+export function canSteerTurn(control: SessionWorkControl | undefined, turn?: Pick<Turn, 'id' | 'status'>) {
+  return !!control?.canSteer && turn?.status === 'working' && control.steerableTurnId === turn.id
+}
 export function workControlView(
   control: SessionWorkControl,
-  turn: Pick<Turn, 'status'> | undefined,
+  turn: Pick<Turn, 'id' | 'status'> | undefined,
   modelLabel: (id: string) => string,
   draft: string
 ): WorkControlView {
@@ -62,11 +65,11 @@ export function workControlView(
       text: message.text,
       settingsLabel: workOptionsLabel(message.options, modelLabel, control.catalog)
     })),
-    canSteer: control.canSteer,
+    canSteer: canSteerTurn(control, turn),
     paused: control.paused,
     pausedReason: control.pausedReason,
     active,
-    steer: control.steer,
+    steer: control.steer?.turnId === turn?.id ? control.steer : undefined,
     stopVisible: turn?.status === 'working' && !!draft.trim()
   }
 }

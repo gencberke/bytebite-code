@@ -18,7 +18,7 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
     const sessions: WorkControlState['sessions'] = {}
     for (const session of snapshot.sessions) {
       const check = snapshot.providerChecks.find((item) => item.providerInstance === session.providerInstance)
-      const selection = session.latestModelSelection
+      const selection = session.nextModelSelection ?? session.latestModelSelection
       const model = check?.availability?.models.find((item) => item.id === selection.model)
       let selectionReason: string | undefined
       if (!check || check.provider !== session.provider || check.checking || check.error || !check.availability) {
@@ -32,6 +32,9 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
       }
       const catalog = check?.workModeCatalog ?? undefined
       const modes = session.nextWorkModes ?? catalog?.defaultModes
+      const latestSteer = session.latestSteer
+      const steerableTurnId =
+        check?.capabilities.steering && session.latestTurnStatus === 'working' ? session.steerableTurnId : undefined
       sessions[session.id] = {
         catalog,
         next: { selection: { ...selection }, ...modes },
@@ -44,7 +47,17 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
         pausedReason: session.queue.pauseReason ?? undefined,
         selectionReason,
         appliedGuidance: [],
-        canSteer: false
+        steerableTurnId,
+        canSteer:
+          !!steerableTurnId && !(latestSteer?.turnId === steerableTurnId && latestSteer?.status === 'submitting'),
+        steer: latestSteer
+          ? {
+              turnId: latestSteer.turnId,
+              text: latestSteer.text,
+              status: latestSteer.status,
+              reason: latestSteer.reason ?? undefined
+            }
+          : undefined
       }
     }
     const draftCatalog =
@@ -65,20 +78,58 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
     return undefined
   }
 
-  async function configureModes(command: Command): Promise<CommandReceipt> {
-    if (state.configuring) return refused('', command.commandId, 'Wait for the work mode change to finish.')
+  async function configureWork(command: Command, followingMode?: Command): Promise<CommandReceipt> {
+    const sessionId = 'sessionId' in command ? (command.sessionId ?? '') : ''
+    if (state.configuring) return refused(sessionId, command.commandId, 'Wait for the work settings change to finish.')
     state = { ...state, configuring: true }
     publish()
     try {
-      return await submit(command)
+      const receipt = await submit(command)
+      if (!followingMode) return receipt
+      if (!receipt.accepted) return { ...receipt, commandId: followingMode.commandId }
+      if (closed)
+        return refused(sessionId, followingMode.commandId, 'The next model was saved. Work control is closed.')
+      try {
+        const modes = await submit(followingMode)
+        return modes.accepted
+          ? modes
+          : { ...modes, error: `The next model was saved. ${modes.error ?? 'The work mode change was rejected.'}` }
+      } catch (error) {
+        return refused(
+          sessionId,
+          followingMode.commandId,
+          `The next model was saved. The work mode change could not be confirmed: ${String(error)}`
+        )
+      }
     } finally {
       state = { ...state, configuring: false }
       publish()
     }
   }
 
+  function steer(
+    sessionId: string,
+    commandId: string,
+    expectedTurnId: string,
+    input: { kind: 'steerTurn'; text: string } | { kind: 'steerQueuedMessage'; messageId: string }
+  ) {
+    const error = unavailable(sessionId, commandId)
+    if (error) return Promise.resolve(error)
+    const current = state.sessions[sessionId]!
+    if (!current.canSteer || current.steerableTurnId !== expectedTurnId)
+      return Promise.resolve(refused(sessionId, commandId, 'Steering is unavailable for this Turn.'))
+    const session = snapshotTarget!.sessions.find((entry) => entry.id === sessionId)!
+    return submit({
+      ...input,
+      commandId,
+      sessionId,
+      expectedTurnId,
+      expectedProviderInstance: session.providerInstance
+    })
+  }
+
   const source: WorkControlSource = {
-    canConfigureSelection: false,
+    canConfigureSelection: true,
     read: () => state,
     subscribe(listener) {
       if (closed) return () => {}
@@ -88,7 +139,7 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
     configureDraft(patch, commandId) {
       if (closed || !state.draft || !state.draftCatalog)
         return Promise.resolve(refused('', commandId, 'Work modes are unavailable.'))
-      return configureModes({
+      return configureWork({
         kind: 'configureWorkModes',
         commandId,
         sessionId: null,
@@ -100,24 +151,48 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
     configure(sessionId, patch, commandId) {
       const error = unavailable(sessionId, commandId)
       if (error) return Promise.resolve(error)
-      const next = state.sessions[sessionId]!.next
-      if (!state.sessions[sessionId]!.catalog || !next.runtimeMode || !next.interactionMode)
-        return Promise.resolve(refused(sessionId, commandId, 'Work modes are unavailable.'))
-      if (patch.selection)
-        return Promise.resolve(refused(sessionId, commandId, 'Changing the model is not supported here.'))
-      const modes: WorkModes = {
-        runtimeMode: patch.runtimeMode ?? next.runtimeMode,
-        interactionMode: patch.interactionMode ?? next.interactionMode
+      const session = snapshotTarget!.sessions.find((entry) => entry.id === sessionId)!
+      const expectedProviderInstance = session.providerInstance
+      const current = state.sessions[sessionId]!
+      let modeCommand: Command | undefined
+      if (!patch.selection || patch.runtimeMode !== undefined || patch.interactionMode !== undefined) {
+        const { runtimeMode, interactionMode } = current.next
+        if (!current.catalog || !runtimeMode || !interactionMode)
+          return Promise.resolve(refused(sessionId, commandId, 'Work modes are unavailable.'))
+        const modes: WorkModes = {
+          runtimeMode: patch.runtimeMode ?? runtimeMode,
+          interactionMode: patch.interactionMode ?? interactionMode
+        }
+        modeCommand = {
+          kind: 'configureWorkModes',
+          commandId,
+          sessionId,
+          expectedProviderInstance,
+          expectedDraftRevision: null,
+          modes
+        }
       }
-      return configureModes({
-        kind: 'configureWorkModes',
-        commandId,
-        sessionId,
-        expectedProviderInstance: snapshotTarget!.sessions.find((session) => session.id === sessionId)!
-          .providerInstance,
-        expectedDraftRevision: null,
-        modes
-      })
+      if (!patch.selection) return configureWork(modeCommand!)
+      const check = snapshotTarget!.providerChecks.find((entry) => entry.providerInstance === expectedProviderInstance)
+      if (
+        !check?.catalogRevision ||
+        check.provider !== session.provider ||
+        check.checking ||
+        check.error ||
+        !check.availability
+      )
+        return Promise.resolve(refused(sessionId, commandId, 'Provider model catalog is unavailable.'))
+      return configureWork(
+        {
+          kind: 'configureSessionModel',
+          commandId: modeCommand ? `${commandId}:model` : commandId,
+          sessionId,
+          expectedProviderInstance,
+          expectedCatalogRevision: check.catalogRevision,
+          modelSelection: { ...patch.selection }
+        },
+        modeCommand
+      )
     },
     enqueue(sessionId, text, commandId) {
       const error = unavailable(sessionId, commandId)
@@ -131,6 +206,12 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
         text,
         modelSelection: { ...session.next.selection }
       })
+    },
+    steer(sessionId, text, commandId, expectedTurnId) {
+      return steer(sessionId, commandId, expectedTurnId, { kind: 'steerTurn', text })
+    },
+    steerQueued(sessionId, messageId, commandId, expectedTurnId) {
+      return steer(sessionId, commandId, expectedTurnId, { kind: 'steerQueuedMessage', messageId })
     },
     remove(sessionId, messageId, commandId) {
       const error = unavailable(sessionId, commandId)
