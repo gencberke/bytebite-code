@@ -1,39 +1,15 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
+import { connectTransport, disconnectTransport, importRealSource } from './scripted-engine-connection.ts'
 
 // The real controller, composer, attachment intake and source; only the Tauri
 // transport is replaced by a small engine that answers connect, reads and
 // dispatches, prepares attachments and emits native drop events.
-const sourceRoot = new URL('../../apps/desktop/src/', import.meta.url)
-const core = `
-export class Channel {
-  constructor(callback) { globalThis.composerTargetsEngine.channel = callback }
-}
-export function invoke(name, args) { return globalThis.composerTargetsEngine.invoke(name, args) }
-`
-const event = `
-export async function listen(name, handler) { return globalThis.composerTargetsEngine.listen(name, handler) }
-`
-const stub = (code) => `data:text/javascript,${encodeURIComponent(code)}`
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === '@tauri-apps/api/core') return { url: stub(core), shortCircuit: true }
-    if (specifier === '@tauri-apps/api/event') return { url: stub(event), shortCircuit: true }
-    if (specifier.startsWith('@/')) return nextResolve(new URL(`${specifier.slice(2)}.ts`, sourceRoot).href, context)
-    if (
-      context.parentURL?.startsWith(sourceRoot.href) &&
-      /^\.\.?\//.test(specifier) &&
-      !/\.[cm]?[jt]sx?$/.test(specifier)
-    )
-      return nextResolve(`${specifier}.ts`, context)
-    return nextResolve(specifier, context)
-  }
-})
-const { createRealSessionSource } = await import('../../apps/desktop/src/real-source/session-source.ts')
-const { SessionController } = await import('../../apps/desktop/src/app/session-controller.ts')
-hooks.deregister()
+const { createRealSessionSource, SessionController } = await importRealSource(async () => ({
+  ...(await import('../../apps/desktop/src/real-source/session-source.ts')),
+  ...(await import('../../apps/desktop/src/app/session-controller.ts'))
+}))
 const { partialWire } = await import('./wire-fixture.ts')
 /** @import { AttachmentDragEvent } from '../../apps/desktop/src/app-source/attachment-source.ts' */
 /** @import { Command, CommandReceipt, HistoryPage, MessageAttachment, ModelSelection, ProviderCheck, SessionControl, SessionSummary, Snapshot, TurnOverview, TurnStatus } from '../../apps/desktop/src/generated/contracts.ts' */
@@ -206,7 +182,7 @@ function startEngine(specs) {
       return receipts.get(command.commandId)
     }
   }
-  globalThis.composerTargetsEngine = engine
+  connectTransport(engine)
   return engine
 }
 
@@ -231,7 +207,7 @@ async function controllerFor(specs) {
     },
     close() {
       controller.close()
-      delete globalThis.composerTargetsEngine
+      disconnectTransport()
     }
   }
 }

@@ -1,34 +1,14 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
+import { connectTransport, disconnectTransport, importRealSource } from './scripted-engine-connection.ts'
 import { partialWire } from './wire-fixture.ts'
 
 // Keep the real controller, source and connection; replace only Tauri transport.
-const sourceRoot = new URL('../../apps/desktop/src/', import.meta.url)
-const core = `
-export class Channel {
-  constructor(callback) { globalThis.questionConnectionTransport.channel = callback }
-}
-export function invoke(name, args) { return globalThis.questionConnectionTransport.invoke(name, args) }
-`
-const coreUrl = `data:text/javascript,${encodeURIComponent(core)}`
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === '@tauri-apps/api/core') return { url: coreUrl, shortCircuit: true }
-    if (specifier.startsWith('@/')) return nextResolve(new URL(`${specifier.slice(2)}.ts`, sourceRoot).href, context)
-    if (
-      context.parentURL?.startsWith(sourceRoot.href) &&
-      /^\.\.?\//.test(specifier) &&
-      !/\.[cm]?[jt]sx?$/.test(specifier)
-    )
-      return nextResolve(`${specifier}.ts`, context)
-    return nextResolve(specifier, context)
-  }
-})
-const { createRealSessionSource } = await import('../../apps/desktop/src/real-source/session-source.ts')
-const { SessionController } = await import('../../apps/desktop/src/app/session-controller.ts')
-hooks.deregister()
+const { createRealSessionSource, SessionController } = await importRealSource(async () => ({
+  ...(await import('../../apps/desktop/src/real-source/session-source.ts')),
+  ...(await import('../../apps/desktop/src/app/session-controller.ts'))
+}))
 /** @import { ApprovalRequest, CommandReceipt, EngineUpdate, HistoryPage, HistoryRequest, HistoryTextValue, Question, QuestionAnswer, SessionControl, SessionSummary, Snapshot, TurnOverview } from '../../apps/desktop/src/generated/contracts.ts' */
 
 const epoch = 'epoch-1'
@@ -192,7 +172,7 @@ function fixture(initial, controls) {
       this.channel({ kind: 'resyncRequired' })
     }
   }
-  globalThis.questionConnectionTransport = transport
+  connectTransport(transport)
   const source = createRealSessionSource()
   const controller = new SessionController(source, platform)
   return {
@@ -203,7 +183,7 @@ function fixture(initial, controls) {
     reads,
     close() {
       controller.close()
-      delete globalThis.questionConnectionTransport
+      disconnectTransport()
     }
   }
 }

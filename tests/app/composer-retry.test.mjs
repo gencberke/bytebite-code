@@ -1,38 +1,16 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
+import { connectTransport, disconnectTransport, importRealSource } from './scripted-engine-connection.ts'
 
 // The real composer, controller and source; only the Tauri transport is replaced
 // by a small engine that, like the real one, answers a repeated command id with
 // its saved receipt.
-const sourceRoot = new URL('../../apps/desktop/src/', import.meta.url)
-const core = `
-export class Channel {
-  constructor(callback) { globalThis.composerRetryEngine.channel = callback }
-}
-export function invoke(name, args) { return globalThis.composerRetryEngine.invoke(name, args) }
-`
-const event = 'export async function listen() { return () => {} }'
-const stub = (code) => `data:text/javascript,${encodeURIComponent(code)}`
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === '@tauri-apps/api/core') return { url: stub(core), shortCircuit: true }
-    if (specifier === '@tauri-apps/api/event') return { url: stub(event), shortCircuit: true }
-    if (specifier.startsWith('@/')) return nextResolve(new URL(`${specifier.slice(2)}.ts`, sourceRoot).href, context)
-    if (
-      context.parentURL?.startsWith(sourceRoot.href) &&
-      /^\.\.?\//.test(specifier) &&
-      !/\.[cm]?[jt]sx?$/.test(specifier)
-    )
-      return nextResolve(`${specifier}.ts`, context)
-    return nextResolve(specifier, context)
-  }
-})
-const { createRealSessionSource } = await import('../../apps/desktop/src/real-source/session-source.ts')
-const { SessionController } = await import('../../apps/desktop/src/app/session-controller.ts')
-const { ComposerFlow } = await import('../../apps/desktop/src/app/composer-flow.ts')
-hooks.deregister()
+const { createRealSessionSource, SessionController, ComposerFlow } = await importRealSource(async () => ({
+  ...(await import('../../apps/desktop/src/real-source/session-source.ts')),
+  ...(await import('../../apps/desktop/src/app/session-controller.ts')),
+  ...(await import('../../apps/desktop/src/app/composer-flow.ts'))
+}))
 const { partialWire } = await import('./wire-fixture.ts')
 /** @import { AttachmentTarget } from '../../apps/desktop/src/app-source/attachment-source.ts' */
 /** @import { ComposerSendMode } from '../../apps/desktop/src/app/composer-flow.ts' */
@@ -168,7 +146,7 @@ function startEngine({ sessions = [], draft } = {}) {
       return receipts.get(command.commandId)
     }
   }
-  globalThis.composerRetryEngine = engine
+  connectTransport(engine)
   return engine
 }
 
@@ -187,7 +165,7 @@ async function composerFor(engine, context) {
     close() {
       flow.close()
       connection.close()
-      delete globalThis.composerRetryEngine
+      disconnectTransport()
     }
   }
 }
@@ -293,7 +271,7 @@ async function controllerFor() {
     controller,
     close() {
       controller.close()
-      delete globalThis.composerRetryEngine
+      disconnectTransport()
     }
   }
 }

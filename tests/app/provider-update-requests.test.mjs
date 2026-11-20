@@ -1,39 +1,19 @@
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
+import { connectTransport, disconnectTransport, importRealSource } from './scripted-engine-connection.ts'
 
 // GEN-146: the real controller, provider source and update requests; only the Tauri
 // transport is replaced by a small engine that, like the real one, accepts a request for a
 // provider that is already updating as covered and refuses to dismiss a result it no longer has.
-const sourceRoot = new URL('../../apps/desktop/src/', import.meta.url)
-const core = `
-export class Channel {
-  constructor(callback) { globalThis.providerUpdateEngine.channel = callback }
-}
-export function invoke(name, args) { return globalThis.providerUpdateEngine.invoke(name, args) }
-`
-const event = 'export async function listen() { return () => {} }'
-const stub = (code) => `data:text/javascript,${encodeURIComponent(code)}`
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === '@tauri-apps/api/core') return { url: stub(core), shortCircuit: true }
-    if (specifier === '@tauri-apps/api/event') return { url: stub(event), shortCircuit: true }
-    if (specifier.startsWith('@/')) return nextResolve(new URL(`${specifier.slice(2)}.ts`, sourceRoot).href, context)
-    if (
-      context.parentURL?.startsWith(sourceRoot.href) &&
-      /^\.\.?\//.test(specifier) &&
-      !/\.[cm]?[jt]sx?$/.test(specifier)
-    )
-      return nextResolve(`${specifier}.ts`, context)
-    return nextResolve(specifier, context)
-  }
-})
-const { createRealSessionSource } = await import('../../apps/desktop/src/real-source/session-source.ts')
-const { SessionController } = await import('../../apps/desktop/src/app/session-controller.ts')
-const { ProviderUpdateRequests } = await import('../../apps/desktop/src/app/provider-update-requests.ts')
-const { providerEntry } = await import('../../apps/desktop/src/screens/provider-mapping.ts')
-hooks.deregister()
+const { createRealSessionSource, SessionController, ProviderUpdateRequests, providerEntry } = await importRealSource(
+  async () => ({
+    ...(await import('../../apps/desktop/src/real-source/session-source.ts')),
+    ...(await import('../../apps/desktop/src/app/session-controller.ts')),
+    ...(await import('../../apps/desktop/src/app/provider-update-requests.ts')),
+    ...(await import('../../apps/desktop/src/screens/provider-mapping.ts'))
+  })
+)
 const { partialWire } = await import('./wire-fixture.ts')
 /** @import { Command, CommandReceipt, ProviderCheck, ProviderUpdate, Snapshot } from '../../apps/desktop/src/generated/contracts.ts' */
 
@@ -125,7 +105,7 @@ function startEngine(entries) {
       return engine.decide(args.command)
     }
   }
-  globalThis.providerUpdateEngine = engine
+  connectTransport(engine)
   return engine
 }
 
@@ -145,7 +125,7 @@ async function open(entries) {
     requests,
     close() {
       controller.close()
-      delete globalThis.providerUpdateEngine
+      disconnectTransport()
     }
   }
 }
