@@ -641,14 +641,22 @@ and release performance still need their own evidence.
   mock-world app tests report on their own line) and the Rust parts of
   [GEN-101](https://linear.app/gencberke/issue/GEN-101) and
   [GEN-106](https://linear.app/gencberke/issue/GEN-106) (`7af47fd`).
-  The measurement build landed (`98cae9d`); the baseline harness and runs
-  and the native parts of the suite-trust issues remain. The owner took
+  The measurement build landed (`98cae9d`) and the baseline harness is
+  being built. GEN-106's native settled waits and port check landed
+  (`861a320`); its ten-run series waits for
+  [GEN-160](https://linear.app/gencberke/issue/GEN-160), the middle of a
+  long tool run that never loads, found with
+  [GEN-159](https://linear.app/gencberke/issue/GEN-159) (older Turns that
+  never loaded while the latest fit in the view; fixed in `8868145`). The owner took
   GEN-146 and GEN-147 into the round on 2026-11-20: both are In Review
   (GEN-147 `ce38d42`, `b802e10`; GEN-146 `afb853b`, `f36d3b3`), as is
   [GEN-111](https://linear.app/gencberke/issue/GEN-111)'s code part
-  (`ffed978`). Crash safety started as
-  [GEN-157](https://linear.app/gencberke/issue/GEN-157), with
-  [GEN-149](https://linear.app/gencberke/issue/GEN-149) next.
+  (`ffed978`). Crash safety: [GEN-157](https://linear.app/gencberke/issue/GEN-157)
+  landed (`f83fd0e`) and is In Review for its new refusal texts;
+  [GEN-149](https://linear.app/gencberke/issue/GEN-149), the installer,
+  is under way. Decisions as functions part 2 is
+  [GEN-158](https://linear.app/gencberke/issue/GEN-158), with its three
+  uneven rules settled against T3 Code and the specs.
 - **Last review:** the four defects closed on the assembled tree at
   `3c4465c`, each with a regression test that failed before its fix:
   [GEN-150](https://linear.app/gencberke/issue/GEN-150) (`e92f766`; a first
