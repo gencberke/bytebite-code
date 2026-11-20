@@ -641,10 +641,14 @@ and release performance still need their own evidence.
   mock-world app tests report on their own line) and the Rust parts of
   [GEN-101](https://linear.app/gencberke/issue/GEN-101) and
   [GEN-106](https://linear.app/gencberke/issue/GEN-106) (`7af47fd`).
-  Instrumentation, the baseline runs and the native parts of the
-  suite-trust issues remain. The owner took GEN-146 and GEN-147 into the
-  round on 2026-11-20: GEN-147 is In Review (`ce38d42`, `b802e10`) and
-  GEN-146's engine part landed (`afb853b`).
+  The measurement build landed (`98cae9d`); the baseline harness and runs
+  and the native parts of the suite-trust issues remain. The owner took
+  GEN-146 and GEN-147 into the round on 2026-11-20: both are In Review
+  (GEN-147 `ce38d42`, `b802e10`; GEN-146 `afb853b`, `f36d3b3`), as is
+  [GEN-111](https://linear.app/gencberke/issue/GEN-111)'s code part
+  (`ffed978`). Crash safety started as
+  [GEN-157](https://linear.app/gencberke/issue/GEN-157), with
+  [GEN-149](https://linear.app/gencberke/issue/GEN-149) next.
 - **Last review:** the four defects closed on the assembled tree at
   `3c4465c`, each with a regression test that failed before its fix:
   [GEN-150](https://linear.app/gencberke/issue/GEN-150) (`e92f766`; a first
