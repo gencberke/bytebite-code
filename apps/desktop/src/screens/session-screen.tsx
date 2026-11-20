@@ -81,6 +81,7 @@ import { useProviders } from './use-providers'
 import type { SettingsPageId } from '@/components/settings/settings-view'
 import { TimelineDetailSettings } from './timeline-detail-settings'
 import { providerChoice, providerMark, providerUpdatesView } from './provider-mapping'
+import { ProviderUpdateRequests } from '@/app/provider-update-requests'
 import { canSteerTurn, workControlView, providerWorkModes } from './work-control-mapping'
 
 /** Legacy sources without the provider projection expose the original default. */
@@ -92,6 +93,12 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const appearance = useAppearance(controller.source.appearance)?.draft
   const { snapshot, selected, draftProjectId, workspaceDraft } = state
   const composerState = useSyncExternalStore(controller.composer.subscribe, controller.composer.read)
+  const updateRequests = useMemo(
+    () =>
+      new ProviderUpdateRequests(controller.action, controller.commandId, () => controller.source.providers?.read()),
+    [controller]
+  )
+  useSyncExternalStore(updateRequests.subscribe, updateRequests.read)
   // The composer in view shows only its own target's state. Another action's
   // newer error replaces it (SessionController.setError), so the latest error shows.
   const composerStatus = controller.composerStatus
@@ -286,13 +293,10 @@ export function SessionScreen({ controller }: { controller: SessionController })
       {recoveryError ? <RuntimeRecoveryNotice error={recoveryError} /> : null}
     </>
   )
-  const updateProviders = (providerInstance: string | null) =>
-    action({ kind: 'updateProviders', commandId: controller.commandId(), providerInstance })
   const latestUpdates = providerUpdatesView(providers)
-  const retryUpdates =
-    providerUpdates?.entries.filter((entry) => entry.state === 'failed' && !entry.manualCommand) ?? []
-  const dismissibleUpdates =
-    providerUpdates?.entries.filter((entry) => entry.state === 'failed' || entry.state === 'outdated') ?? []
+  const retryable = providerUpdates?.entries.some(
+    (entry) => (entry.state === 'failed' || entry.state === 'outdated') && !entry.manualCommand
+  )
   const versionNotice =
     providerUpdate?.state === 'updating' ? (
       <ProviderUpdatingNotice provider={provider} version={providerUpdate.latestVersion} />
@@ -307,7 +311,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
             ? providerUpdate.latestVersion
             : undefined
         }
-        onUpdate={providerUpdate ? () => void updateProviders(providerUpdate.providerInstance) : undefined}
+        onUpdate={providerUpdate ? () => void updateRequests.update(providerUpdate.providerInstance) : undefined}
         onOpenSettings={
           controller.source.providers
             ? () => openProviderSettings('[data-slot="provider-version-notice"] button:first-child')
@@ -554,6 +558,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
         page={settingsPage}
         onPageChange={setSettingsPage}
         onClose={closeSettings}
+        updateRequests={updateRequests}
       />
     )
 
@@ -669,28 +674,12 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 providerUpdates ? (
                   <ProviderUpdateIndicator
                     updates={latestUpdates}
-                    onUpdate={() => void updateProviders(null)}
-                    onRetry={
-                      retryUpdates.length
-                        ? async () => {
-                            for (const entry of retryUpdates) {
-                              if (!(await updateProviders(entry.providerInstance))) break
-                            }
-                          }
-                        : undefined
-                    }
-                    onDismiss={async () => {
-                      for (const entry of dismissibleUpdates) {
-                        if (
-                          !(await action({
-                            kind: 'dismissProviderUpdate',
-                            commandId: controller.commandId(),
-                            providerInstance: entry.providerInstance
-                          }))
-                        )
-                          break
-                      }
-                    }}
+                    onUpdate={() => void updateRequests.update(null)}
+                    onRetry={retryable ? () => void updateRequests.retry() : undefined}
+                    onDismiss={() => void updateRequests.dismiss(['failed', 'outdated'])}
+                    onUpdatedSeen={() => void updateRequests.dismiss(['updated'])}
+                    updatePending={updateRequests.updatePending()}
+                    dismissPending={updateRequests.dismissPending()}
                     onOpenSettings={() => openProviderSettings('[aria-label^="Provider updates,"]')}
                   />
                 ) : undefined

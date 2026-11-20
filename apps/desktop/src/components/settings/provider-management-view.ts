@@ -29,11 +29,14 @@ export type ProviderEntryView = ProviderEntryInput & {
 
 export type ProviderEntryUpdateView = {
   latestVersion: string
-  state: 'available' | 'updating' | 'failed'
+  /** `outdated`: the installer finished but the provider still reports the old version (GEN-146). */
+  state: 'available' | 'updating' | 'failed' | 'outdated'
+  /** An update or retry of this provider waits for its receipt; its button is disabled meanwhile. */
+  pending?: boolean
   /** The installer's latest line while it runs, or its last output after a failure. */
   output?: string
   /** Set when Sphyrna cannot run the update itself: the command the user runs instead. */
   manualCommand?: string
-  /** An alternative after an updatable install failed. Retry remains available. */
+  /** An alternative after an updatable install failed or stayed outdated. Retry remains available. */
   fallbackCommand?: string
 }

@@ -79,7 +79,7 @@ type Props = {
   onRemove?(instance: ProviderEntryView): Promise<string | undefined>
   onCheck(id: string): void
   onRetryCheck?(id: string): void
-  /** Runs this instance's update, or tries a failed one again (GEN-80). */
+  /** Runs this instance's update, or tries a failed or still-outdated one again (GEN-80, GEN-146). */
   onUpdate?(id: string): void
   updateChecks?: { enabled: boolean; onChange(enabled: boolean): void }
 }
@@ -138,7 +138,7 @@ export function ProviderManagement({
               onUpdate &&
               instance.update &&
               !instance.update.manualCommand &&
-              (instance.update.state === 'failed' || instance.update.state === 'available')
+              instance.update.state !== 'updating'
             return (
               <div key={instance.id} data-provider-instance={instance.id} data-provider-status={instance.status}>
                 <SettingsRow
@@ -182,10 +182,15 @@ export function ProviderManagement({
                               </Button>
                             ) : null}
                             {updatable ? (
-                              <Button variant="outline" size="xs" onClick={() => onUpdate(instance.id)}>
-                                {instance.update!.state === 'failed'
-                                  ? 'Try again'
-                                  : `Update to ${instance.update!.latestVersion}`}
+                              <Button
+                                variant="outline"
+                                size="xs"
+                                disabled={instance.update!.pending}
+                                onClick={() => onUpdate(instance.id)}
+                              >
+                                {instance.update!.state === 'available'
+                                  ? `Update to ${instance.update!.latestVersion}`
+                                  : 'Try again'}
                               </Button>
                             ) : null}
                           </span>
@@ -459,8 +464,8 @@ export function ProviderInstanceEditor({
 
 /**
  * Where this instance's update stands, under its details (GEN-137): a newer version, the
- * installer's latest line while it runs, its last output after a failure, or the command to run
- * for an install Sphyrna cannot update.
+ * installer's latest line while it runs, its last output after a failure, a version still old
+ * after updating (GEN-146), or the command to run for an install Sphyrna cannot update.
  */
 function UpdateStatus({ update, provider }: { update: ProviderEntryUpdateView; provider: string }) {
   const command = update.manualCommand ?? update.fallbackCommand
@@ -471,6 +476,8 @@ function UpdateStatus({ update, provider }: { update: ProviderEntryUpdateView; p
           <Spinner className="size-3.5" />
         ) : update.state === 'failed' ? (
           <CircleAlert className="size-3.5 text-destructive" />
+        ) : update.state === 'outdated' ? (
+          <TriangleAlert className="size-3.5 text-status-warning-text" />
         ) : (
           <CircleArrowUp className="size-3.5" />
         )}
@@ -478,7 +485,9 @@ function UpdateStatus({ update, provider }: { update: ProviderEntryUpdateView; p
           ? `Updating to ${update.latestVersion}`
           : update.state === 'failed'
             ? `Update to ${update.latestVersion} failed`
-            : `Update available: ${update.latestVersion}`}
+            : update.state === 'outdated'
+              ? `${provider} still needs an update`
+              : `Update available: ${update.latestVersion}`}
       </p>
       {update.state === 'updating' && update.output ? (
         <p className="truncate font-mono text-muted-foreground" aria-live="polite">
@@ -495,17 +504,21 @@ function UpdateStatus({ update, provider }: { update: ProviderEntryUpdateView; p
         </pre>
       ) : null}
       {command && update.state !== 'updating' ? (
-        <UpdateCommand provider={provider} command={command} failed={update.state === 'failed'} />
+        <UpdateCommand
+          provider={provider}
+          command={command}
+          fallback={update.state === 'failed' || (update.state === 'outdated' && !update.manualCommand)}
+        />
       ) : null}
     </div>
   )
 }
 
-function UpdateCommand({ provider, command, failed }: { provider: string; command: string; failed?: boolean }) {
+function UpdateCommand({ provider, command, fallback }: { provider: string; command: string; fallback?: boolean }) {
   return (
     <div className="flex flex-col gap-1 text-xs">
       <span className="text-muted-foreground">
-        {failed ? 'Update it with its installer:' : 'Sphyrna cannot update this install. Run:'}
+        {fallback ? 'Update it with its installer:' : 'Sphyrna cannot update this install. Run:'}
       </span>
       <div className="surface-inset flex min-w-0 items-center gap-1 py-0.5 pr-0.5 pl-3">
         <code className="min-w-0 flex-1 py-1 font-mono wrap-anywhere text-foreground">{command}</code>

@@ -218,6 +218,12 @@ export async function providerUpdates(app, capture) {
   await openUpdate(app, 'Codex updated: 0.170.0')
   await capture('provider-updates-updated')
   await browser.keys('Escape')
+  // Updated passes on its own once it has shown for three seconds with the window focused (T3 Code, GEN-146).
+  // Claude's release stays offered: Update all ran only the automatic installer.
+  await until(async () => {
+    const label = (await entry(app).isExisting()) ? await entry(app).getAttribute('aria-label') : ''
+    return !label.includes('Codex updated') && label.includes('Update available: Claude 2.1.320')
+  }, 'the Updated notice passes on its own and leaves the Claude release offered')
   await until(
     () => browser.$('button[aria-label="Send"]').isEnabled(),
     'same draft can send after update without setup'
@@ -233,7 +239,7 @@ export async function providerUpdates(app, capture) {
     ['codex', 'codex']
   )
   app.result.assertions.push(
-    'Update all runs only automatic installers. Codex fails with installer output, retries, blocks new text while preserving its draft, lets old-version work finish and Claude start, then runs the next Codex Turn on the new version without setup.'
+    'Update all runs only automatic installers. Codex fails with installer output, retries, blocks new text while preserving its draft, lets old-version work finish and Claude start, shows Updated briefly and lets it pass on its own, then runs the next Codex Turn on the new version without setup.'
   )
 }
 
@@ -270,9 +276,19 @@ export async function providerUpdateOutdated(app, capture) {
   await openUpdate(app, 'Codex still needs an update')
   assert.match(await popover(app).getText(), /Codex still reports 0\.167\.0 after updating/)
   await popover(app).$('button[aria-label="Copy the Codex update command"]').waitForDisplayed()
+  assert.match(await popover(app).getText(), /Update it with its installer:/)
   assert.equal(await exists(join(modes.get(app), 'swapped')), false)
   assert.ok(await brewCall(app, 'upgrade', 'codex'))
   await capture('provider-updates-outdated')
+  // Sphyrna runs this installer, so a still-outdated update can be tried again (GEN-146).
+  await popover(app).$('button=Try again').click()
+  await until(
+    async () =>
+      (await jsonLines(join(modes.get(app), 'brew.jsonl'))).filter((call) => call.task === 'upgrade').length === 2,
+    'the second installer run'
+  )
+  await openUpdate(app, 'Codex still needs an update')
+  assert.equal(await app.browser.$('*=Could not complete the action').isExisting(), false)
   await popover(app).$('button=Dismiss').click()
   // Dismissing removes only the result; the release the installation still lacks stays offered (T3 Code).
   await until(async () => {
@@ -280,7 +296,7 @@ export async function providerUpdateOutdated(app, capture) {
     return label.includes('Update available') && !label.includes('still needs an update')
   }, 'the dismissed Outdated notice gives way to the still-available release')
   app.result.assertions.push(
-    'An installer that exits successfully without changing the version leaves an outdated notice with a copyable command and Dismiss; dismissing it leaves the release available.'
+    'An installer that exits successfully without changing the version leaves an outdated notice with a copyable command, Try again and Dismiss; trying again runs the installer once more without an error, and dismissing it leaves the release available.'
   )
 }
 

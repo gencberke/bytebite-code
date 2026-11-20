@@ -919,6 +919,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           const labels = [
             (comparison && !providerUpdateComparisons[selection]) ||
             pair.id === 'provider-updates-checks' ||
+            // GEN-146: the app's Outdated offers Try again and the installer fallback; no approved design has it yet.
+            pair.id === 'provider-updates-outdated' ||
             pair.id === 'composer-idle' ||
             selection === 'settings' ||
             selection === 'titles' ||

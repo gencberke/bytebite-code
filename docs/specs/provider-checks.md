@@ -218,7 +218,11 @@ Failed or Outdated result disappears, and does not return, once a later
 check verifies a version at or above its target; this is how an Outdated
 caused by a slow or briefly failing verification clears. Updated, Failed
 and Outdated results can be dismissed; the app hides Updated on its own
-after a short time, as T3 Code does. Dismissing removes only that result
+after a short time, as T3 Code does. Updated passes after it has shown for
+three seconds, counting only while the window is visible and focused and the
+update popover is closed. Update and Try again buttons are disabled from the
+click until the receipt, in the status bar and in Settings, and trying again
+sends one request per provider kind. Dismissing removes only that result
 and never hides an available release: if the installation is still below
 the latest release, the Available entry shows and can be updated. A
 dismissed result does not come back, including after a check that fails.

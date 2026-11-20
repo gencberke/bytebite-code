@@ -1,0 +1,258 @@
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import test, { type TestContext } from 'node:test'
+import { JSDOM } from 'jsdom'
+
+// Vite serves the provider marks' SVG files as URLs; here they are empty ones.
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith('.svg')) return { format: 'module', source: 'export default ""', shortCircuit: true }
+    return nextLoad(url, context)
+  }
+})
+
+// GEN-146: the status bar's update indicator and the Settings provider card offer only what is
+// true. Rendered with the real components; the screen's request guard is covered by
+// tests/app/provider-update-requests.test.mjs.
+async function withDom(t: TestContext, run: (window: JSDOM['window']) => Promise<void>) {
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+    url: 'http://localhost/',
+    pretendToBeVisual: true
+  })
+  const window = dom.window
+  const names = [
+    'window',
+    'document',
+    'navigator',
+    'Node',
+    'Element',
+    'HTMLElement',
+    'HTMLButtonElement',
+    'SVGElement',
+    'Document',
+    'DocumentFragment',
+    'ShadowRoot',
+    'MutationObserver',
+    'NodeFilter',
+    'KeyboardEvent',
+    'MouseEvent',
+    'PointerEvent',
+    'Event',
+    'CustomEvent',
+    'FocusEvent',
+    'DOMRect',
+    'getComputedStyle',
+    'requestAnimationFrame',
+    'cancelAnimationFrame'
+  ] as const
+  const previous = new Map<string, PropertyDescriptor | undefined>()
+  const define = (name: string, value: unknown) => {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+  for (const name of names) define(name, (window as unknown as Record<string, unknown>)[name])
+  define(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  )
+  define('IS_REACT_ACT_ENVIRONMENT', true)
+  try {
+    await run(window)
+  } finally {
+    t.mock.timers.reset()
+    window.close()
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+  }
+}
+
+const frame = () => new Promise((resolve) => setTimeout(resolve, 30))
+const button = (root: ParentNode, text: string) =>
+  [...root.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === text)
+
+test('Updated passes after three seconds in view, counting only while the window is focused', async (t) => {
+  await withDom(t, async (window) => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { ProviderUpdateIndicator } = await import('../src/components/status-bar/provider-update-indicator')
+    const { StatusBar } = await import('../src/components/status-bar/status-bar')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const { updateFinished } = await import('../src/components/status-bar/status-bar-samples')
+
+    let focused = true
+    document.hasFocus = () => focused
+    let seen = 0
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000 })
+    const container = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(container)
+    await React.act(async () =>
+      root.render(
+        <TooltipProvider>
+          <StatusBar
+            leading={
+              <ProviderUpdateIndicator
+                updates={updateFinished}
+                onUpdate={() => undefined}
+                onDismiss={() => undefined}
+                onUpdatedSeen={() => seen++}
+              />
+            }
+          />
+        </TooltipProvider>
+      )
+    )
+    try {
+      await React.act(async () => t.mock.timers.tick(2_000))
+      assert.equal(seen, 0)
+      // Away from the window the time does not count.
+      focused = false
+      await React.act(async () => window.dispatchEvent(new window.FocusEvent('blur')))
+      await React.act(async () => t.mock.timers.tick(10_000))
+      assert.equal(seen, 0, 'time away from the window does not count')
+      focused = true
+      await React.act(async () => window.dispatchEvent(new window.FocusEvent('focus')))
+      await React.act(async () => t.mock.timers.tick(999))
+      assert.equal(seen, 0)
+      await React.act(async () => t.mock.timers.tick(1))
+      assert.equal(seen, 1, 'dismissed once it has shown for three seconds')
+      await React.act(async () => t.mock.timers.tick(10_000))
+      assert.equal(seen, 1)
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  })
+})
+
+test('the status bar offers Try again on a still-outdated update it can run, and holds actions while pending', async (t) => {
+  await withDom(t, async () => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { ProviderUpdateIndicator } = await import('../src/components/status-bar/provider-update-indicator')
+    const { StatusBar } = await import('../src/components/status-bar/status-bar')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+
+    const outdated = {
+      entries: [
+        {
+          provider: { name: 'Codex', mark: 'codex' as const },
+          instanceId: 'default',
+          state: 'outdated' as const,
+          currentVersion: '0.167.0',
+          latestVersion: '0.170.0',
+          fallbackCommand: 'brew upgrade --cask codex'
+        }
+      ]
+    }
+    const calls: string[] = []
+    const container = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(container)
+    const render = (updates: typeof outdated, pending = false) =>
+      React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <StatusBar
+              onOpenSettings={() => undefined}
+              leading={
+                <ProviderUpdateIndicator
+                  updates={updates}
+                  onUpdate={() => calls.push('update')}
+                  onRetry={() => calls.push('retry')}
+                  onDismiss={() => calls.push('dismiss')}
+                  updatePending={pending}
+                  dismissPending={pending}
+                  defaultOpen
+                />
+              }
+            />
+          </TooltipProvider>
+        )
+      )
+    try {
+      await render(outdated)
+      const popover = () => document.querySelector('[aria-label="Provider updates"][role="dialog"]')!
+      assert.ok(popover(), 'popover open')
+      assert.match(popover().textContent ?? '', /Update it with its installer:/)
+      assert.match(popover().textContent ?? '', /brew upgrade --cask codex/)
+      await React.act(async () => button(popover(), 'Try again')!.click())
+      assert.deepEqual(calls, ['retry'])
+
+      await render(outdated, true)
+      assert.equal(button(popover(), 'Try again')!.disabled, true)
+      assert.equal(button(popover(), 'Dismiss')!.disabled, true)
+      await React.act(async () => button(popover(), 'Try again')!.click())
+      assert.deepEqual(calls, ['retry'], 'a pending request takes no second click')
+
+      // A manual install still offers its command and no Try again.
+      await render({
+        entries: [
+          { ...outdated.entries[0]!, fallbackCommand: undefined, manualCommand: 'brew upgrade --cask codex' } as never
+        ]
+      })
+      assert.equal(button(popover(), 'Try again'), undefined)
+
+      // When the last notice is dismissed, focus moves to Settings, not the page.
+      await render(outdated)
+      button(popover(), 'Dismiss')!.focus()
+      await render({ entries: [] })
+      await React.act(frame)
+      assert.equal(document.activeElement?.getAttribute('aria-label'), 'Settings')
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  })
+})
+
+test('the Settings card tries a still-outdated update again and disables it while pending', async (t) => {
+  await withDom(t, async () => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { ProviderManagement } = await import('../src/components/settings/provider-management')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const { providerEntries } = await import('../src/components/settings/provider-management-samples')
+
+    const codex = providerEntries[0]!
+    const updated: string[] = []
+    const container = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(container)
+    const render = (pending: boolean) =>
+      React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <ProviderManagement
+              instances={[
+                {
+                  ...codex,
+                  update: {
+                    state: 'outdated',
+                    latestVersion: '0.170.0',
+                    fallbackCommand: 'brew upgrade --cask codex',
+                    pending
+                  }
+                }
+              ]}
+              onCheck={() => undefined}
+              onUpdate={(id) => updated.push(id)}
+            />
+          </TooltipProvider>
+        )
+      )
+    try {
+      await render(false)
+      const row = container.querySelector('[data-provider-instance="default"]')!
+      assert.match(row.textContent ?? '', /Codex still needs an update/)
+      assert.match(row.textContent ?? '', /Update it with its installer:/)
+      await React.act(async () => button(row, 'Try again')!.click())
+      assert.deepEqual(updated, ['default'])
+      await render(true)
+      assert.equal(button(row, 'Try again')!.disabled, true)
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  })
+})

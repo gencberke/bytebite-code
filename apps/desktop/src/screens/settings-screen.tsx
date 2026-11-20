@@ -13,6 +13,7 @@ import { applicationSettingsView, titleChoiceId } from './settings-mapping'
 import { appearanceSettingsValue, appearanceFromSettings } from './appearance-mapping'
 import { useAppearance } from './use-appearance'
 import { useProviders } from './use-providers'
+import type { ProviderUpdateRequests } from '@/app/provider-update-requests'
 
 function useSettingsPart<State>(
   source: { read(): State; subscribe(listener: () => void): () => void } | undefined
@@ -40,17 +41,21 @@ export function SettingsScreen({
   state,
   page,
   onPageChange,
-  onClose
+  onClose,
+  updateRequests
 }: {
   controller: SessionController
   state: SessionControllerState
   page: SettingsPageId
   onPageChange(page: SettingsPageId): void
   onClose(): void
+  /** The session screen's update requests, so a pending one stays pending across Settings and the status bar. */
+  updateRequests: ProviderUpdateRequests
 }) {
   const source = controller.source.providers!
   const providers = useProviders(source)
   const updates = providers?.updates
+  useSyncExternalStore(updateRequests.subscribe, updateRequests.read)
   const checkProvider = (id: string) => void controller.workAction(() => source.recheck(id, controller.commandId()))
   const settings = controller.source.settings
   const settingsState = useSettingsPart(settings)
@@ -129,7 +134,7 @@ export function SettingsScreen({
         <ProviderManagement
           namedProfiles={source.namedProfiles}
           instances={(providers?.instances ?? []).map((instance) =>
-            providerEntry(instance, state.snapshot?.sessions ?? [], updates)
+            providerEntry(instance, state.snapshot?.sessions ?? [], updates, updateRequests.updatePending(instance.id))
           )}
           onSave={
             source.create && source.edit
@@ -151,17 +156,7 @@ export function SettingsScreen({
           }
           onCheck={checkProvider}
           onRetryCheck={source.namedProfiles ? checkProvider : undefined}
-          onUpdate={
-            updates
-              ? (id) => {
-                  void controller.action({
-                    kind: 'updateProviders',
-                    commandId: controller.commandId(),
-                    providerInstance: id
-                  })
-                }
-              : undefined
-          }
+          onUpdate={updates ? (id) => void updateRequests.update(id) : undefined}
           updateChecks={
             updates
               ? {

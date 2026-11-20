@@ -25,7 +25,9 @@ export function providerChoice(instance: ProviderInstance, source: ProviderSourc
 export function providerEntry(
   instance: ProviderInstance,
   sessions: SessionSummary[],
-  updates?: ProviderUpdates
+  updates?: ProviderUpdates,
+  /** Whether an update of this instance's provider waits for its receipt. */
+  updatePending = false
 ): ProviderEntryView {
   const update = updates?.entries.find((entry) => entry.providerInstance === instance.id)
   return {
@@ -35,14 +37,12 @@ export function providerEntry(
     reason: instance.reason ?? undefined,
     catalog: instance.models.map((model) => model.label),
     identityLocked: sessions.some((session) => session.providerInstance === instance.id),
+    // Updated is the status bar's passing notice; the card shows what still needs the user.
     update:
-      update && update.state !== 'updated' && update.state !== 'outdated'
-        ? { ...updateDetails(update), state: update.state }
+      update && update.state !== 'updated'
+        ? { ...updateDetails(update), state: update.state, pending: updatePending }
         : undefined,
-    manualUpdateCommand:
-      update?.state === 'outdated'
-        ? (update.manualCommand ?? update.fallbackCommand)
-        : updates?.manualCommands?.find((entry) => entry.providerInstance === instance.id)?.command,
+    manualUpdateCommand: updates?.manualCommands?.find((entry) => entry.providerInstance === instance.id)?.command,
     capabilities: [
       instance.capabilities.questions ? 'Questions' : 'Questions unavailable',
       instance.capabilities.plan ? 'Plan' : 'Plan unavailable',
