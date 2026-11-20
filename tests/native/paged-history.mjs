@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { until } from './codex-app.mjs'
 import { copyFileDiff } from './file-diff.mjs'
-import { crash, inspect, passiveStartup } from './durable-history.mjs'
+import { crash, inspect, passiveStartup, currentHistorySchema } from './durable-history.mjs'
 import { gateRead, releaseRead, clearRead } from './history-read-retry.mjs'
 
 const scroll = '[data-slot="history-scroll"]'
@@ -1002,7 +1002,7 @@ export async function historyMigration(app) {
   await passiveStartup(app, [])
   const baseline = await traffic(app)
   const after = inspect(app)
-  assert.equal(after.schema, 8)
+  assert.equal(after.schema, currentHistorySchema)
   assert.deepEqual(
     after.history.sessions.map((s) => s.id),
     app.migrationBefore.history.sessions.map((s) => s.id)

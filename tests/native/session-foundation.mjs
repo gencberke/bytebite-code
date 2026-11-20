@@ -4,7 +4,7 @@ import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { CodexApp, until, jsonLines } from './codex-app.mjs'
-import { inspect, crash, passiveStartup } from './durable-history.mjs'
+import { inspect, crash, passiveStartup, currentHistorySchema } from './durable-history.mjs'
 
 const dbPath = (app) => join(app.dataDir, 'history.sqlite3')
 async function fixture(app, kind, conflict = false) {
@@ -96,7 +96,7 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
         const checked = await passiveStartup(app, [])
         const old = app.old.projection.sessions[0]
         const migrated = await save(app, 'migrated')
-        assert.equal(migrated.schema, 8)
+        assert.equal(migrated.schema, currentHistorySchema)
         // Mounting the screen now records its explicit new-draft selection.
         const oldReceiptIds = new Set(app.old.receipts.map((row) => row.command_id))
         const keptReceipts = migrated.receipts.filter((row) => oldReceiptIds.has(row.command_id))

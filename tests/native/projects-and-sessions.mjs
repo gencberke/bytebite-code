@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { CodexApp, exists, until } from './codex-app.mjs'
-import { inspect, passiveStartup } from './durable-history.mjs'
+import { inspect, passiveStartup, currentHistorySchema } from './durable-history.mjs'
 
 const dbPath = (app) => join(app.dataDir, 'history.sqlite3')
 const sessions = (app) => inspect(app).history.sessions
@@ -340,7 +340,7 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     async (app) => {
       const checked = await passiveStartup(app, [])
       const after = await saved(app, 'migrated')
-      assert.equal(after.schema, 8)
+      assert.equal(after.schema, currentHistorySchema)
       assert.deepEqual(after.projects, [])
       // Mounting the screen now records its explicit new-draft selection.
       const oldReceiptIds = new Set(app.before.receipts.map((row) => row.command_id))
@@ -364,10 +364,22 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
       assert.equal(after.history.sessions.length, 2)
       for (const old of app.before.history.sessions) {
         const actual = after.history.sessions.find((s) => s.id === old.id)
+        // Every v3 field survives unchanged; later schemas only add summary fields.
+        const kept = Object.fromEntries(Object.keys(old).map((key) => [key, actual[key]]))
         assert.deepEqual(
-          { ...actual, projectId: undefined, pinned: undefined, unread: undefined },
+          { ...kept, projectId: undefined, pinned: undefined, unread: undefined },
           { ...old, projectId: undefined, pinned: undefined, unread: undefined }
         )
+        assert.deepEqual(
+          Object.keys(actual)
+            .filter((key) => !(key in old) && !['projectId', 'pinned', 'unread'].includes(key))
+            .sort(),
+          ['latestTurnPreview', 'nextWorkModes', 'pendingQuestions', 'providerConfigHome', 'queue']
+        )
+        assert.equal(actual.nextWorkModes, null)
+        assert.equal(actual.pendingQuestions, 0)
+        assert.deepEqual(actual.queue, { entries: [], paused: false, pauseReason: null })
+        assert.equal(typeof actual.providerConfigHome, 'string')
         assert.equal(actual.projectId ?? null, null)
         assert.equal(actual.pinned ?? false, false)
         assert.equal(actual.unread ?? false, false)
