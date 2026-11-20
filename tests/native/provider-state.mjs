@@ -3,6 +3,7 @@ import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { until } from './codex-app.mjs'
 import { inspect, passiveStartup } from './durable-history.mjs'
+import { closeProviders, openProviders } from './provider-profiles.mjs'
 
 /** Real UI/IPC/engine; only the external Codex peer controls check outcomes. */
 export async function providerState(app) {
@@ -12,11 +13,8 @@ export async function providerState(app) {
   const checkAgain = () => browser.$('section[aria-label="Providers"] header').$('button*=Check')
   const state = (value) =>
     until(async () => (await row().getAttribute('data-provider-status')) === value, `provider ${value}`)
-  const settings = async () => {
-    await browser.$('button[aria-label="Settings"]').click()
-    await browser.$('[data-slot="settings-page"]').waitForDisplayed()
-  }
-  const close = () => browser.$('button[aria-label="Close settings"]').click()
+  const settings = () => openProviders(app)
+  const close = () => closeProviders(app)
   await until(
     async () => (await browser.$('[data-slot="provider-setup"]').getText()).includes('Checking Codex'),
     'automatic launch check'

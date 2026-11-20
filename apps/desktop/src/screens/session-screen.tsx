@@ -742,9 +742,11 @@ export function SessionScreen({ controller }: { controller: SessionController })
                       workspace={workspace}
                       onWorkspaceChange={controller.editWorkspace}
                       onRefresh={() =>
-                        mockWorkspaces && controller.source.providers && providers
+                        controller.source.providers &&
+                        providers &&
+                        (mockWorkspaces || (workspaceDraft.checked && workspace === setup.workspace))
                           ? void controller.workAction(() =>
-                              controller.source.providers!.recheck(providers!.selectedId, controller.commandId())
+                              controller.source.providers!.recheck(providers.selectedId, controller.commandId())
                             )
                           : void configure()
                       }

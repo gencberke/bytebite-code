@@ -9,13 +9,14 @@ const actions = {
   onCheck() {},
   onUpdate() {}
 }
-function page(instances: ProviderEntryView[], checksEnabled?: boolean) {
+function page(instances: ProviderEntryView[], checksEnabled?: boolean, retryFailedCheck = false) {
   return (
     <div className="h-150">
       <SettingsPage pageId="providers" pages={['providers']} onPageChange={() => {}} onClose={() => {}}>
         <ProviderManagement
           instances={instances}
           {...actions}
+          onRetryCheck={retryFailedCheck ? actions.onCheck : undefined}
           updateChecks={checksEnabled === undefined ? undefined : { enabled: checksEnabled, onChange: () => undefined }}
         />
       </SettingsPage>
@@ -220,3 +221,26 @@ export const brokenVersion = defineFixture({
 })
 
 export const updateChecks = defineFixture({ width: 1100, render: () => page(providerEntries, true) })
+
+export const profileCheckFailed = defineFixture({
+  width: 1100,
+  render: () =>
+    page(
+      [
+        codex,
+        claude,
+        {
+          ...claude,
+          id: 'isolated-claude',
+          name: 'Isolated Claude',
+          configDirectory: '/Users/example/.claude-work',
+          status: 'signed-out',
+          version: undefined,
+          catalog: [],
+          reason: 'Claude Code is not signed in; sign in using the CLI and retry'
+        }
+      ],
+      true,
+      true
+    )
+})

@@ -12,6 +12,12 @@ import { ClaudeApp } from './claude-app.mjs'
 import { claudeTurnProgress, codexTurnProgress } from './turn-progress.mjs'
 import { providerState } from './provider-state.mjs'
 import { providerProfiles } from './provider-profiles.mjs'
+import { prepareProviderChecks, providerChecks } from './provider-checks.mjs'
+import {
+  InstalledProviderChecksApp,
+  installedProviderChecks,
+  prepareInstalledProviderChecks
+} from './provider-checks-installed.mjs'
 import {
   prepareProviderUpdateOffline,
   prepareProviderUpdateOutdated,
@@ -130,6 +136,7 @@ const regions = {
   providerNotice: '[data-slot="provider-version-notice"][data-compatibility="unsupported"]',
   providerRow: '[data-provider-instance="default"]',
   profileDialog: '[role="dialog"]',
+  profileCheckRow: '[data-provider-status="signed-out"]',
   titleSettings: 'section[aria-label="Session titles"]',
   logDialog: '[data-slot="dialog-content"]',
   editorNotice: '[data-slot="editor-attempt"]',
@@ -725,6 +732,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         providerUpdateComparisons[selection] ??
         (selection === 'local-error-log' ? logComparison : undefined) ??
         (selection === 'provider-profiles' ? providerProfilesComparison : undefined) ??
+        (selection === 'provider-checks' ? providerChecksComparison : undefined) ??
         (selection === 'restart-continuation' ? restartPairs : undefined)
       if (selection === 'settings') {
         for (const state of ['connectedGeneral', 'connectedSessionView', 'connectedSaveFailed'])
@@ -1028,6 +1036,26 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     undefined,
     ClaudeApp
   )
+  if (only === 'provider-checks-installed') {
+    await scenario(
+      'provider-checks-installed',
+      'installed-passive',
+      installedProviderChecks,
+      prepareInstalledProviderChecks,
+      InstalledProviderChecksApp
+    )
+  }
+  if (only === 'provider-checks') {
+    await scenario(
+      'provider-checks',
+      'ordinary',
+      async (app) => {
+        await providerChecks(app, (name) => shot(app, name))
+        await captureFixtures(app, 'provider-checks')
+      },
+      prepareProviderChecks
+    )
+  }
   if (only === 'provider-profiles') {
     await scenario('provider-profiles', 'ordinary', async (app) => {
       await providerProfiles(app, (name) => shot(app, name, { keepFocus: true }))
@@ -1290,6 +1318,17 @@ const providerVersionPairs = [
     app: ['version-settings', 'providerRow']
   }
 ]
+
+const providerChecksComparison = {
+  fixtures: [['settings/provider-management', 'profileCheckFailed']],
+  pairs: [
+    {
+      id: 'profile-check-failed',
+      design: [shotName('settings/provider-management', 'profileCheckFailed'), 'profileCheckRow'],
+      app: ['profile-check-failed', 'profileCheckRow']
+    }
+  ]
+}
 
 const profileFixtureStates = [
   ['profile-add', 'addProfile'],

@@ -51,6 +51,7 @@ export function SettingsScreen({
   const source = controller.source.providers!
   const providers = useProviders(source)
   const updates = providers?.updates
+  const checkProvider = (id: string) => void controller.workAction(() => source.recheck(id, controller.commandId()))
   const settings = controller.source.settings
   const settingsState = useSettingsPart(settings)
   const selectedTitle = settingsState?.draft.titleModel
@@ -148,7 +149,8 @@ export function SettingsScreen({
                 }
               : undefined
           }
-          onCheck={(id) => void controller.workAction(() => source.recheck(id, controller.commandId()))}
+          onCheck={checkProvider}
+          onRetryCheck={source.namedProfiles ? checkProvider : undefined}
           onUpdate={
             updates
               ? (id) => {

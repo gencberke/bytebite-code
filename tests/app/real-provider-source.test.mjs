@@ -237,3 +237,27 @@ test('named profile edits use the dialog revision and never save the discovered 
     config: { driver: 'claude', displayName: 'Other', configHome: '/fixture/claude', executablePath: null }
   })
 })
+
+test('known auth and executable failures retain the stale catalog and retry only the requested instance', async () => {
+  const sent = []
+  const source = new RealProviders(async (command) => {
+    sent.push(command)
+    return { accepted: true }
+  })
+  const auth = 'Claude Code is not signed in; sign in using the CLI and retry'
+  source.update({
+    providerChecks: [
+      { ...check, availability: null, error: 'Codex is not available in PATH or supported install locations.' },
+      { ...check, provider: 'Claude', providerInstance: 'claude', availability: null, error: auth }
+    ]
+  })
+  const [codex, claude] = source.read().instances
+  assert.equal(codex.status, 'missing')
+  assert.equal(claude.status, 'signed-out')
+  assert.equal(claude.reason, auth)
+  assert.deepEqual(claude.models, [model])
+  assert.equal(claude.catalogStale, true)
+  assert.equal(source.defaultSelection('claude'), undefined)
+  await source.recheck('claude', 'retry')
+  assert.deepEqual(sent, [{ kind: 'recheckProvider', commandId: 'retry', providerInstance: 'claude' }])
+})

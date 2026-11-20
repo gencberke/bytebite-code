@@ -38,7 +38,23 @@ export async function addProfile(app, { name, home, provider = 'Codex' }) {
   await app.browser.$('button=Add instance').click()
   const editor = dialog(app)
   await editor.waitForDisplayed()
-  await editor.$('[aria-label="Instance provider"]').selectByVisibleText(provider)
+  const selector = 'select[aria-label="Instance provider"]'
+  // WebKit's option element click did not commit the controlled select's change.
+  // Use the real select and its normal form change and save handlers.
+  const changed = await app.browser.execute(
+    (selector, value) => {
+      const select = document.querySelector(`[role="dialog"] ${selector}`)
+      if (!(select instanceof HTMLSelectElement) || select.disabled) return false
+      if (!Array.from(select.options).some((option) => option.value === value && !option.disabled)) return false
+      select.value = value
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+      return select.value === value
+    },
+    selector,
+    provider
+  )
+  assert.ok(changed, `Could not select instance provider ${provider}`)
+  assert.equal(await editor.$(selector).getValue(), provider)
   await editor.$('[aria-label="Instance name"]').setValue(name)
   await editor.$('[aria-label="Configuration directory"]').setValue(home)
   await editor.$('button=Save instance').click()

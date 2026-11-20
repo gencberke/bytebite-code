@@ -99,6 +99,19 @@ in the composer and compact Providers with focus return. The synthetic release
 shipped policy's broken-version list is empty. The case captures both states
 against the design in light and dark.
 
+`pnpm test:native --built --ui-parity --case provider-checks` registers scripted
+Codex and Claude adapters and adds a named profile for each. It checks passive
+startup and relaunch, a named Claude auth failure, its instance-scoped retry,
+and a pending light/dark comparison of the signed-out row. The separate
+`providers` case still covers stale catalogs and invalid workspaces.
+
+Use `pnpm test:native --built --ui-parity --case provider-checks-installed`
+only for an explicitly authorized installed check. This opens a disposable
+store with release lookups off, reads the installed Codex and Claude readiness
+in Providers, and checks each one in a disposable workspace. It sends no
+model prompt. `SPHYRNA_INSTALLED_CODEX` and `SPHYRNA_INSTALLED_CLAUDE` can
+select absolute executable paths. Installed account responses are not traced.
+
 `pnpm test:native --built --ui-parity --case provider-profiles` adds a named
 Codex profile through Settings after a validation error, uses it for a real
 saved Session, edits its name, verifies the binding after relaunch and removes

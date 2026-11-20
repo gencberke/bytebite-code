@@ -3,7 +3,8 @@ import type {
   ProviderInput,
   ProviderInstance,
   ProviderSource,
-  ProviderState
+  ProviderState,
+  ProviderStatus
 } from '../app-source/provider-source'
 import type {
   Command,
@@ -27,17 +28,32 @@ function config(input: ProviderInput): ProviderProfileConfig {
   }
 }
 
+function checkFailure(reason: string): ProviderStatus {
+  if (reason.startsWith('Codex is not signed in.') || reason.startsWith('Claude Code is not signed in;'))
+    return 'signed-out'
+  if (
+    reason.startsWith('Codex is not available in PATH') ||
+    reason.startsWith('Codex is not available. Install Codex') ||
+    reason.startsWith('Claude Code is not available in PATH')
+  )
+    return 'missing'
+  return 'failed'
+}
+
 function instance(id: string, check?: ProviderCheck, profile?: ProviderProfile): ProviderInstance | undefined {
   const provider = profile ? (profile.driver === 'codex' ? 'Codex' : 'Claude') : check?.provider
   if (provider !== 'Codex' && provider !== 'Claude') return undefined
   const availability = check?.availability
   const compatibility = availability?.compatibility
+  const lastCatalog = check?.lastSuccessfulCatalog
+  const stale = !!lastCatalog && (!availability || !!check.checking || !!check.error)
   return {
     id,
     profile: profile
       ? { id: profile.id, revision: profile.revision, executablePath: profile.executablePath }
       : undefined,
     provider,
+    canCheck: check?.checkRequired ?? false,
     name: profile?.displayName ?? 'Default',
     command: availability?.executable ?? profile?.executablePath ?? provider.toLowerCase(),
     configDirectory: profile?.configHome ?? '',
@@ -46,15 +62,15 @@ function instance(id: string, check?: ProviderCheck, profile?: ProviderProfile):
       : compatibility?.status === 'broken'
         ? 'incompatible'
         : check?.error
-          ? 'failed'
+          ? checkFailure(check.error)
           : compatibility?.status === 'unsupported'
             ? 'unsupported'
             : availability
               ? 'ready'
               : 'unchecked',
     version: availability?.version ?? check?.lastSuccessfulCatalog?.version ?? null,
-    models: availability?.models ?? check?.lastSuccessfulCatalog?.models ?? [],
-    catalogStale: !availability && !!check?.lastSuccessfulCatalog,
+    models: (stale ? lastCatalog?.models : availability?.models) ?? [],
+    catalogStale: stale,
     reason: check?.error ?? (compatibility && 'message' in compatibility ? compatibility.message : null),
     titleUnavailableReason: availability?.titleUnavailableReason,
     capabilities: {
@@ -123,7 +139,7 @@ export class RealProviders implements ProviderSource {
     if (!instance) return 'Provider instance is unavailable.'
     if (instance.status === 'checking') return 'Checking provider availability.'
     if (instance.status === 'unchecked') return 'Provider availability has not been checked.'
-    if (instance.status === 'failed' || instance.status === 'incompatible' || instance.catalogStale)
+    if (!['ready', 'unsupported'].includes(instance.status) || instance.catalogStale)
       return instance.reason ?? 'Check provider availability before starting work.'
     return undefined
   }
@@ -183,8 +199,9 @@ export class RealProviders implements ProviderSource {
     })
   }
   async recheck(instanceId: string, commandId: string) {
-    if (this.closed || !this.state.instances.some((entry) => entry.id === instanceId))
-      return this.refused(commandId, 'Provider instance is unavailable.')
+    const instance = this.state.instances.find((entry) => entry.id === instanceId)
+    if (this.closed || !instance) return this.refused(commandId, 'Provider instance is unavailable.')
+    if (!instance.canCheck) return this.refused(commandId, 'This provider does not expose a passive check.')
     return this.submit({ kind: 'recheckProvider', commandId, providerInstance: instanceId })
   }
   close() {

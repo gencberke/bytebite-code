@@ -78,6 +78,7 @@ type Props = {
   onSave?(instance: ProviderEntryView | undefined, value: ProviderEntryInput): Promise<string | undefined>
   onRemove?(instance: ProviderEntryView): Promise<string | undefined>
   onCheck(id: string): void
+  onRetryCheck?(id: string): void
   /** Runs this instance's update, or tries a failed one again (GEN-80). */
   onUpdate?(id: string): void
   updateChecks?: { enabled: boolean; onChange(enabled: boolean): void }
@@ -89,12 +90,14 @@ export function ProviderManagement({
   onSave,
   onRemove,
   onCheck,
+  onRetryCheck,
   onUpdate,
   updateChecks
 }: Props) {
   const [editing, setEditing] = useState<ProviderEntryView | 'new'>()
   const [removing, setRemoving] = useState<ProviderEntryView>()
-  const checking = instances.some((instance) => instance.status === 'checking')
+  const checkable = instances.filter((instance) => instance.canCheck !== false)
+  const checking = checkable.some((instance) => instance.status === 'checking')
   const updating = instances.some((instance) => instance.update?.state === 'updating')
   return (
     <>
@@ -106,8 +109,8 @@ export function ProviderManagement({
             <Button
               variant="ghost"
               size="sm"
-              disabled={checking || updating}
-              onClick={() => instances.forEach((instance) => onCheck(instance.id))}
+              disabled={!checkable.length || checking || updating}
+              onClick={() => checkable.forEach((instance) => onCheck(instance.id))}
             >
               {checking ? <Spinner /> : <RefreshCw />}
               {checking ? 'Checking…' : 'Check again'}
@@ -126,6 +129,10 @@ export function ProviderManagement({
             const status = statuses[instance.status]
             const StatusIcon = status.icon
             const label = instanceLabel(instance, instances)
+            const retryCheck =
+              onRetryCheck &&
+              instance.canCheck !== false &&
+              ['failed', 'missing', 'signed-out'].includes(instance.status)
             const manageable = !namedProfiles || !!instance.profile
             const updatable =
               onUpdate &&
@@ -162,13 +169,25 @@ export function ProviderManagement({
                         {instance.manualUpdateCommand && !instance.update?.manualCommand ? (
                           <UpdateCommand provider={instance.mark.name} command={instance.manualUpdateCommand} />
                         ) : null}
-                        {updatable ? (
+                        {updatable || retryCheck ? (
                           <span className="flex flex-wrap gap-2">
-                            <Button variant="outline" size="xs" onClick={() => onUpdate(instance.id)}>
-                              {instance.update!.state === 'failed'
-                                ? 'Try again'
-                                : `Update to ${instance.update!.latestVersion}`}
-                            </Button>
+                            {retryCheck ? (
+                              <Button
+                                variant="outline"
+                                size="xs"
+                                disabled={instance.update?.state === 'updating'}
+                                onClick={() => onRetryCheck(instance.id)}
+                              >
+                                Check again
+                              </Button>
+                            ) : null}
+                            {updatable ? (
+                              <Button variant="outline" size="xs" onClick={() => onUpdate(instance.id)}>
+                                {instance.update!.state === 'failed'
+                                  ? 'Try again'
+                                  : `Update to ${instance.update!.latestVersion}`}
+                              </Button>
+                            ) : null}
                           </span>
                         ) : null}
                       </span>

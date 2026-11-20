@@ -18,7 +18,8 @@ startup trigger. A check has an instance ID, provider name, the adapter's declar
 capabilities, whether it is required, checking state, current availability and an
 error. A separate, transient last-successful catalog contains its version and
 models. Both are scoped to that instance; a fresh application run starts with no
-catalog.
+catalog. Availability checks are triggered by startup, settings changes or an
+explicit retry. Installer release lookups use their own schedule and preference.
 
 If no workspace has been selected, a check uses a fresh disposable directory,
 removes it after the provider runtime exits, and leaves the workspace draft empty.
@@ -133,15 +134,19 @@ composite. The real connection applies provider-check updates under its existing
 snapshot/event sequence and reconnect fences. Settings exposes actual checking,
 ready, older, incompatible and failed results with retry. Errors show their
 actual explanation.
-A result not yet checked is labelled Not checked. This is not complete J01 coverage.
+A result not yet checked is labelled Not checked. The adapters' explicit
+missing executable and signed-out explanations have their own labels. Other
+errors show their reason under Check failed. A failed row can retry its own
+check; the Providers header rechecks the checkable instances.
 
 The result for the provider instance determines the version and its warning.
 The last-successful catalog is labelled stale and cannot supply a usable selection.
 Capabilities come from the adapter; plan support comes from its work-mode catalog.
-Instance creation/edit/removal and other unimplemented settings pages are absent
-in real mode. Mock still exposes their simulated M1 experience. The existing
-launch Check action validates the typed workspace. A saved Session can configure
-its next model and options through the engine. Provider success does not validate an invalid workspace.
+Named-profile creation, editing and removal use the same check projection.
+The launch Check action validates an edited or unconfirmed workspace and
+rechecks the chosen provider when the workspace is already confirmed. A saved
+Session can configure its next model and options through the engine. Provider
+success does not validate an invalid workspace.
 
 [Journey evidence](../journeys.md#r5-j01-automatic-provider-state) records the native
 flow and independent code/design review. Visual coverage remains partial and

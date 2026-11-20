@@ -22,6 +22,7 @@ export type ProfileRevision = Pick<ProviderProfile, 'id' | 'revision'>
 export type ProviderInstance = ProviderInput & {
   profile?: ProfileRevision & Pick<ProviderProfile, 'executablePath'>
   id: string
+  canCheck?: boolean
   status: ProviderStatus
   version: string | null
   models: ModelInfo[]
