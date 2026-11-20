@@ -62,7 +62,7 @@ export async function runLiveAcceptance({ service, binary, run, only }) {
       assert.equal(await exists(target), false)
       app.result.protectedTarget = target
       app.result.effectAbsentBeforeApproval = true
-      assert.ok(card.includes('approval') || card.includes('Approval'))
+      assert.ok(card.includes('Run this command?') || /approval/i.test(card))
       const initial = await app.identity()
       const records = await app.records()
       const request = records.findLast(
@@ -70,10 +70,13 @@ export async function runLiveAcceptance({ service, binary, run, only }) {
       )
       assert.ok(request, 'genuine native approval RPC')
       app.result.nativeApproval = request.message
-      const once = (await app.browser.$('button[aria-label="Allow once"]').isExisting())
-        ? 'Allow once'
-        : 'Allow for turn'
-      await app.choose(allow ? once : 'Deny')
+      const isCommand = request.message.method === 'item/commandExecution/requestApproval'
+      const once = isCommand
+        ? 'Run once'
+        : request.message.method === 'item/fileChange/requestApproval'
+          ? 'Allow once'
+          : 'Allow for turn'
+      await app.choose(allow ? once : isCommand ? 'Decline' : 'Deny')
       await app.terminal('completed')
       await app.browser.$('[data-slot="request-receipt"]').waitForDisplayed({ timeout: 15000 })
       app.result.receipt = await app.browser.$('[data-slot="request-receipt"]').getText()

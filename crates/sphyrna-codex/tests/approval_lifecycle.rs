@@ -298,11 +298,24 @@ async fn native_ids_competing_answers_and_resolution_racing_stop_stay_separate()
     let first = &s.sessions[0].requests[0];
     let second = &s.sessions[0].requests[1];
     assert_ne!(first.id, second.id);
+    assert_eq!(first.title, "Run this command?");
+    assert!(
+        first
+            .scope
+            .contains("Network access: example.invalid (https)")
+    );
+    assert!(first.scope.contains("write access: "));
+    assert!(first.scope.contains("first.txt"));
+    assert!(first.details.is_empty());
     let amendment = first
         .options
         .iter()
         .find(|o| o.label == "Allow matching commands")
         .unwrap();
+    assert_eq!(
+        amendment.detail,
+        "Allow future commands that start with \"fixture-command\" \"--safe\"."
+    );
     let receipt = h.answer("answer-first", &first.id, &amendment.id);
     assert!(receipt.accepted);
     assert_eq!(h.answer("answer-first", &first.id, &amendment.id), receipt);

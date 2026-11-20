@@ -95,7 +95,7 @@ impl Runtime {
             })?;
             if chunk.is_empty() {
                 self.transport_failed = true;
-                return Err("Codex exited or closed stdout without terminal evidence".into());
+                return Err("Codex exited before the turn finished.".into());
             }
             let length = chunk
                 .iter()

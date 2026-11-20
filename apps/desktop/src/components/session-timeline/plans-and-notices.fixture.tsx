@@ -172,7 +172,7 @@ export const providerProcessFailure = defineFixture({
   render: () => (
     <TurnOutcomeNotice
       status="failed"
-      error="Codex exited or closed stdout without terminal evidence"
+      error="Codex exited before the turn finished."
       failureDetail="Error: permission denied while loading fixture 私"
       unsavedContent={false}
     />

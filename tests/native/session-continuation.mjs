@@ -144,7 +144,7 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       await app.setup()
       await app.send('First Turn with approval')
       await app.approval()
-      await app.choose('Allow once')
+      await app.choose('Run once')
       await app.gate('resolution')
       await app.terminal('completed')
       const original = inspect(app).history.sessions[0]
@@ -176,7 +176,7 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       await follow(app, 'Continue after relaunch', 2)
       await until(async () => inspect(app).history.sessions[0].requests.length === 2, 'fresh follow-up approval')
       assert.equal((await journal(app)).filter((r) => r.stage === 'answer').length, 1)
-      await app.choose('Allow once')
+      await app.choose('Run once')
       await lastState(app, 'completed')
       assert.deepEqual(inspect(app).history.sessions[0].requests[0], firstRequest)
       const log = await journal(app)
@@ -354,7 +354,7 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       await app.setup()
       await app.send('First approval')
       await app.approval()
-      await app.choose('Allow for this Turn')
+      await app.choose('Allow for this turn')
       await until(
         async () => (await journal(app)).filter((r) => r.stage === 'answer').length === 1,
         'first approval sent'
@@ -385,7 +385,7 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       assert.equal((await journal(app)).filter((r) => r.stage === 'answer').length, 1)
       await follow(app, 'Approve third Turn', 3)
       await until(async () => inspect(app).history.sessions[0].requests.length === 3, 'third approval pending')
-      await app.choose('Allow once')
+      await app.choose('Run once')
       await until(
         async () => (await journal(app)).filter((r) => r.stage === 'answer').length === 2,
         'third approval sent'

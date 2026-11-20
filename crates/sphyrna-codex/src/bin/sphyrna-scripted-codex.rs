@@ -786,6 +786,7 @@ async fn main() {
                     if scenario=="correlation" {
                         params["proposedExecpolicyAmendment"]=json!(["fixture-command","--safe"]);
                         params["proposedNetworkPolicyAmendments"]=json!([{"host":"example.invalid","action":"deny"}]);
+                        params["additionalPermissions"]=json!({"fileSystem":{"write":[workspace.join("first.txt")]}});
                         send(json!({"id":7,"method":"item/commandExecution/requestApproval","params":params})).await;
                         send(json!({"id":"7","method":"item/permissions/requestApproval","params":{"threadId":thread,"turnId":turn,"itemId":"work","startedAtMs":0,"cwd":workspace,"permissions":{"fileSystem":{"write":[workspace.join("second.txt")]}},"reason":"Independent permission request"}})).await;
                     } else {send(json!({"id":approval_id,"method":format!("item/{approval_kind}/requestApproval"),"params":params})).await;}

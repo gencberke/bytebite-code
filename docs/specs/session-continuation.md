@@ -174,7 +174,7 @@ ownership token, and a way to end a runtime from its token alone.
 3. A message is accepted once: a repeated command id returns its receipt and starts nothing, also across restart.
 4. Nothing is replayed. Resuming does not re-run earlier work, re-open or re-answer earlier Requests, or duplicate earlier Items in Sphyrna's history.
 5. At most one runtime works on a conversation. A runtime left by a lost application run is ended by the application before another can start for any Session of this store; runtimes that belong to another store or another application are never touched.
-6. A session-scoped approval is labelled "Allow for this Turn". The observed file grant did not survive a new runtime/resume; the label never promises persistence across Turns. Other approval kinds remain provider-native, with the same conservative lifetime label.
+6. A session-scoped approval is labelled "Allow for this turn". The observed file grant did not survive a new runtime/resume; the label never promises persistence across Turns. Other approval kinds remain provider-native, with the same conservative lifetime label.
 7. Version compatibility follows D-54. Only a known-broken version blocks on version alone. See [provider checks](provider-checks.md#version-compatibility).
 8. Non-blocking unsupported activity and oversized output never fail a Turn; a blocking unsupported request always does.
 9. All durability, ordering, isolation and ownership invariants of [session lifecycle](session-lifecycle.md) and [durable-history.md](durable-history.md) hold for every Turn.

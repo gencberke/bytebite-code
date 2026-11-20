@@ -26,7 +26,10 @@ restrictions and disables permission approval prompts. This is distinct from Cod
 Prompts and paths in messages are not permission grants.
 
 On an approval, display the actual command/path or network target, reason and
-requested scope. Preserve native decisions and parameter payloads, including the
+requested scope. Command approvals use “Run this command?” and list the working
+directory, additional permissions, and network host and protocol when
+supplied. Details explain each decision, including any proposed rule. Preserve
+native decisions and parameter payloads, including the
 scope of an offered session grant or rule amendment. Show their consequences in
 the option labels/details. Never promote a one-time answer into a broader grant,
 invent an allow rule or automatically select the first affirmative option.

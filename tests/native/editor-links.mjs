@@ -33,7 +33,7 @@ export async function editorLinks(app, capture) {
   await app.send('Show the positioned file references')
   // This scripted peer supplies a genuine approval before its final Markdown.
   await app.approval()
-  await app.choose('Allow once')
+  await app.choose('Run once')
   await app.gate('resolution')
   await app.terminal('completed')
   const suffix = ' in your editor'

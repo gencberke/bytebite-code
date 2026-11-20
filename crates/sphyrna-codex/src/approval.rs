@@ -39,22 +39,33 @@ pub(crate) fn normalize(
                 return Err("Unsupported Codex capability: stdin approval".into());
             }
             add(
-                "Allow once".into(),
+                "Run once".into(),
                 "Run this command once with the requested access.".into(),
                 json!({"decision":"accept"}),
             );
             add(
-                "Allow for this Turn".into(),
-                "Use Codex's approval cache for this Turn.".into(),
+                "Allow for this turn".into(),
+                "Allow it again until this turn ends.".into(),
                 json!({"decision":"acceptForSession"}),
             );
-            if let Some(amendment) = p
-                .get("proposedExecpolicyAmendment")
-                .filter(|v| !v.is_null())
+            if let Some((amendment, prefix)) =
+                p.get("proposedExecpolicyAmendment").and_then(|rule| {
+                    let prefix = rule
+                        .as_array()?
+                        .iter()
+                        .map(Value::as_str)
+                        .collect::<Option<Vec<_>>>()?;
+                    (!prefix.is_empty()).then_some((rule, prefix))
+                })
             {
+                let prefix = prefix
+                    .iter()
+                    .map(|argument| format!("{argument:?}"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
                 add(
                     "Allow matching commands".into(),
-                    format!("Apply the exact proposed execution rule: {amendment}"),
+                    format!("Allow future commands that start with {prefix}."),
                     json!({"decision":{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":amendment}}}),
                 );
             }
@@ -63,39 +74,35 @@ pub(crate) fn normalize(
                 .and_then(Value::as_array)
             {
                 for amendment in amendments {
+                    let (Some(action @ ("allow" | "deny")), Some(host)) =
+                        (amendment["action"].as_str(), amendment["host"].as_str())
+                    else {
+                        continue;
+                    };
                     add(
-                        format!("Apply network rule {}", options_label(amendment)),
-                        format!("Persist the provider-proposed network rule: {amendment}"),
+                        format!("Apply network rule ({action})"),
+                        format!("Save a rule to {action} network access to {host}."),
                         json!({"decision":{"applyNetworkPolicyAmendment":{"network_policy_amendment":amendment}}}),
                     );
                 }
             }
             add(
-                "Deny".into(),
-                "Do not run this command; Codex may continue.".into(),
+                "Decline".into(),
+                "Do not run it. The agent may continue.".into(),
                 json!({"decision":"decline"}),
             );
             add(
                 "Cancel turn".into(),
-                "Deny the command and ask Codex to interrupt the Turn.".into(),
+                "Decline and ask Codex to stop this turn.".into(),
                 json!({"decision":"cancel"}),
             );
             (
-                "Command approval",
+                "Run this command?",
                 p.get("command")
                     .and_then(Value::as_str)
                     .unwrap_or("Command not supplied")
                     .to_string(),
-                format!(
-                    "Working directory: {}{}",
-                    p.get("cwd")
-                        .and_then(Value::as_str)
-                        .unwrap_or("not supplied"),
-                    p.get("networkApprovalContext")
-                        .filter(|v| !v.is_null())
-                        .map(|v| format!("; Network access: {v}"))
-                        .unwrap_or_default()
-                ),
+                command_access(p),
             )
         }
         "item/fileChange/requestApproval" => {
@@ -105,7 +112,7 @@ pub(crate) fn normalize(
                 json!({"decision":"accept"}),
             );
             add(
-                "Allow for this Turn".into(),
+                "Allow for this turn".into(),
                 p.get("grantRoot")
                     .and_then(Value::as_str)
                     .map(|root| format!("Grant write access under {root} for this Turn."))
@@ -141,7 +148,7 @@ pub(crate) fn normalize(
                 json!({"permissions":permissions,"scope":"turn"}),
             );
             add(
-                "Allow for this Turn".into(),
+                "Allow for this turn".into(),
                 "Grant exactly the requested permissions for this Turn.".into(),
                 json!({"permissions":permissions,"scope":"session"}),
             );
@@ -207,15 +214,70 @@ pub(crate) fn normalize(
         is_command,
         reason: reason.into(),
         scope,
-        details: serde_json::to_string_pretty(details.as_ref().unwrap_or(p)).unwrap(),
+        details: if is_command {
+            String::new()
+        } else {
+            serde_json::to_string_pretty(details.as_ref().unwrap_or(p)).unwrap()
+        },
         options,
     };
     Ok((Approval { id, choices }, event))
 }
-fn options_label(value: &Value) -> String {
-    value
-        .get("action")
-        .and_then(Value::as_str)
-        .unwrap_or("change")
-        .into()
+
+fn command_access(params: &Value) -> String {
+    let mut targets = Vec::new();
+    if let Some(cwd) = params["cwd"].as_str() {
+        targets.push(format!("Working directory: {cwd}"));
+    }
+    let network = &params["networkApprovalContext"];
+    if let Some(host) = network["host"].as_str() {
+        let target = match network["protocol"].as_str() {
+            Some(protocol) => format!("{host} ({protocol})"),
+            None => host.into(),
+        };
+        targets.push(format!("Network access: {target}"));
+    } else if params["additionalPermissions"]["network"]["enabled"].as_bool() == Some(true) {
+        targets.push("Network access".into());
+    }
+    let files = &params["additionalPermissions"]["fileSystem"];
+    for access in ["read", "write"] {
+        if let Some(paths) = files[access].as_array() {
+            targets.extend(
+                paths
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|path| format!("{access} access: {path}")),
+            );
+        }
+    }
+    if let Some(entries) = files["entries"].as_array() {
+        for entry in entries {
+            let path = &entry["path"];
+            let target = match path["type"].as_str() {
+                Some("path") => path["path"].as_str().map(str::to_owned),
+                Some("glob_pattern") => path["pattern"].as_str().map(str::to_owned),
+                Some("special") => special_access_path(&path["value"]),
+                _ => None,
+            };
+            if let (Some(access), Some(target)) = (entry["access"].as_str(), target) {
+                targets.push(format!("{access} access: {target}"));
+            }
+        }
+    }
+    targets.join(" · ")
+}
+
+fn special_access_path(path: &Value) -> Option<String> {
+    let root = match path["kind"].as_str()? {
+        "root" => "/",
+        "minimal" => "Minimal system paths",
+        "project_roots" => "Project roots",
+        "tmpdir" => "System temporary folder",
+        "slash_tmp" => "/tmp",
+        _ => path["path"].as_str()?,
+    };
+    Some(match path["subpath"].as_str() {
+        Some(subpath) => format!("{root}/{subpath}"),
+        None => root.into(),
+    })
 }

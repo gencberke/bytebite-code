@@ -356,7 +356,7 @@ export async function historyResync(app) {
     assert.equal((await app.browser.$$('[aria-label="Approval request"]')).length, 1)
     assert.deepEqual(await traffic(app), beforeTraffic, 'resync and history reads create no provider/version traffic')
     await app.appearance('resynced-old-reading-approval')
-    await approval.$('button[aria-label="Allow once"]').click()
+    await approval.$('button[aria-label="Run once"]').click()
     await until(
       async () => (await peer(app)).filter((r) => r.stage === 'answer').length === 1,
       'one native approval answer'

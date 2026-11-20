@@ -233,7 +233,7 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
       await app.selectSession(old)
       await app.selectSession(active)
       assert.deepEqual(await app.identity(), before)
-      await app.choose('Allow once')
+      await app.choose('Run once')
       await until(async () => (await answers(app)).length === 1, 'one peer answer')
       await app.gate('resolution')
       await app.terminal('completed')
@@ -275,7 +275,7 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
     const pidA = started.find((r) => r.value.cwd === workspaceA)?.pid
     const pidB = started.find((r) => r.value.cwd === workspaceB)?.pid
     assert.ok(pidA && pidB && pidA !== pidB)
-    await app.choose('Allow once')
+    await app.choose('Run once')
     await until(async () => (await answers(app)).some((r) => r.pid === pidB), 'answer reached workspace B')
     assert.equal((await answers(app)).filter((r) => r.pid === pidA).length, 0)
     await app.selectSession(a)

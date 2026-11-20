@@ -523,6 +523,9 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   })
 
   // A live approval, then its receipt after the provider resolves it.
+    const expanded = await card.getText()
+    assert.match(expanded, /Allow it again until this turn ends/)
+    assert.doesNotMatch(expanded, /"networkApprovalContext"|"threadId"/)
   await scenario('approval', 'approval-command', async (app) => {
     await app.setup()
     await start(app, 'Add a comment to src/a.ts.')
@@ -530,13 +533,19 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await app.approval()
     // The card takes focus when it arrives; its ring is part of the approved state.
     await shot(app, 'approval-pending', { keepFocus: true })
-    const details = app.browser.$('[data-slot="request-card"]').$('button=Details')
+    const card = app.browser.$('[data-slot="request-card"]')
+    const details = card.$('button=Details')
+    const summary = await card.getText()
+    assert.match(summary, /Run this command\?/)
+    assert.match(summary, /Network access: example\.invalid \(https\)/)
+    assert.match(summary, /Allow for this turn/)
+    assert.match(summary, /Decline/)
     await details.click()
     // The card keeps its focus ring in the fixture; the click left focus on Details.
     await app.browser.execute(() => document.querySelector('[data-slot="request-card"]')?.focus())
     await shot(app, 'approval-details-open', { keepFocus: true })
     await details.click()
-    await app.choose('Allow once')
+    await app.choose('Run once')
     await until(async () => app.browser.$('[data-response-submitted="true"]').isExisting(), 'response submitted')
     await shot(app, 'approval-submitted', { keepFocus: true })
     await app.gate('resolution')
@@ -547,7 +556,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     // UI-4: the receipt names what was approved.
     const receipt = await app.browser.$('[data-slot="request-receipt"]').getText()
     assert.match(receipt, /approved\.txt/)
-    assert.match(receipt, /Allow once/)
+    assert.match(receipt, /Run once/)
     app.result.assertions.push(`UI-4: receipt keeps its subject: ${receipt.replaceAll('\n', ' | ')}`)
   })
 
@@ -560,6 +569,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await app.browser.$('button[aria-label="Stop the agent"]').click()
     await until(async () => (await app.state()) === 'stopping', 'Stopping')
     await shot(app, 'stopping')
+    assert.match(app.result.error, /Codex exited before the turn finished\./)
     await app.gate('interrupt-terminal')
     await app.terminal('interrupted', { expand: false })
     await shot(app, 'interrupted-folded')

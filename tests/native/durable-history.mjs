@@ -162,7 +162,7 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     await app.setup()
     await app.send()
     await app.approval()
-    await app.choose('Allow once')
+    await app.choose('Run once')
     await until(async () => await app.browser.$('[data-response-submitted="true"]').isExisting(), 'submitted approval')
     await app.gate('resolution')
     await app.terminal('completed')
@@ -346,7 +346,7 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
       await app.send()
       await app.approval()
       if (selected) {
-        await app.choose('Allow once')
+        await app.choose('Run once')
         await until(
           async () => await app.browser.$('[data-response-submitted="true"]').isExisting(),
           'submitted unresolved answer before crash'
