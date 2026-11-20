@@ -28,6 +28,10 @@ Activity view is planned, not connected: a setting chooses Projects or Activity 
 
 ## Conversation and Requests
 
+The shared approval card displays the app or connector name and the provider's
+message for a supported Codex MCP approval. The connector state is pending
+owner acceptance.
+
 Expanded command output has a quiet Copy output icon for the full retained value,
 including any existing byte-loss notice. It keeps the bounded inner scroll and
 reserves space for the icon. The command-output success/failure/drop fixtures

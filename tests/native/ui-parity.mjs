@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
-import { CodexApp, until, waitForHistoryContent } from './codex-app.mjs'
+import { CodexApp, jsonLines, until, waitForHistoryContent } from './codex-app.mjs'
 import { providerState } from './provider-state.mjs'
 import { appearanceSettings } from './appearance-settings.mjs'
 import { largeFileDiff, unavailableFileDiff } from './file-diff.mjs'
@@ -103,6 +103,7 @@ const regions = {
   center: '[data-slot="app-panel"]',
   timeline: '[data-slot="session-view"] > div:first-child',
   composer: '[data-slot="composer"]',
+  request: '[aria-label="Approval request"]',
   dock: '[data-slot="session-view"] > div:last-child',
   status: '[data-slot="status-bar"]',
   titlebar: '[data-slot="app-shell"] > header'
@@ -625,15 +626,15 @@ export async function runUiParityCapture({ service, binary, run, only }) {
                     ['composer/work-control', 'uncertain']
                   ]
                 : fixtureStates
-      for (const [file, state] of states) await fixture(file, state)
-      if (selection !== 'all') return
+      for (const [file, state] of selection === 'mcp' ? [mcpApprovalFixture] : states) await fixture(file, state)
+      if (selection !== 'all' && selection !== 'mcp') return
 
       const captures = {}
       for (const result of results)
         for (const capture of result.captures ?? []) captures[capture.name] = { ...capture, dir: join(run, result.id) }
       for (const capture of app.result.captures) captures[capture.name] = { ...capture, dir: app.output }
       await mkdir(join(run, 'pairs'), { recursive: true })
-      for (const pair of pairs) {
+      for (const pair of selection === 'mcp' ? [mcpApprovalPair] : pairs) {
         const sides = [pair.design, pair.app].map(([name, region]) => ({ name, region, capture: captures[name] }))
         if (sides.some((side) => !side.capture?.rects[side.region])) {
           app.result.missingPairs ??= []
@@ -682,7 +683,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
               }
             },
             images,
-            ['Approved design', 'App'],
+            [pair === mcpApprovalPair ? 'Pending fixture' : 'Approved design', 'App'],
             theme
           )
           await browser.setWindowSize(Math.max(size.width, 400), Math.max(size.height, 200))
@@ -704,6 +705,34 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
     }
   }
+  await scenario('mcp-approval', 'mcp-approval-string', async (app) => {
+    await app.setup()
+    for (const [index, choice] of ['Allow once', 'Decline'].entries()) {
+      await app.send('Read the calendar.')
+      const card = app.browser.$('[aria-label="Approval request"]')
+      await card.waitForDisplayed({ timeout: 15000 })
+      const shown = await card.getText()
+      assert.match(shown, /MCP approval/)
+      assert.match(shown, /Calendar/)
+      assert.doesNotMatch(shown, /Always allow/)
+      if (index === 0) await shot(app, 'mcp-approval-pending', { keepFocus: true })
+      await app.choose(choice)
+      await app.gate('resolution')
+      await settledTurns(app, index + 1)
+      const turns = await app.browser.$$('[data-turn-status]')
+      assert.equal(await turns.at(-1).getAttribute('data-turn-status'), 'completed')
+      await rm(join(app.control, 'resolution'))
+    }
+    const answers = (await jsonLines(join(app.control, 'peer.jsonl'))).filter((row) => row.stage === 'answer')
+    assert.deepEqual(
+      answers.map((row) => row.value),
+      [{ action: 'accept', content: { approval: 'once' } }, { action: 'decline' }]
+    )
+    app.result.assertions.push(
+      'Calendar connector appears in the approval card, and allow and decline each finish a Turn.'
+    )
+    if (only === 'mcp-approval') await captureFixtures(app, 'mcp')
+  })
   await scenario('fixtures', 'fixture-only', captureFixtures)
   if (only === 'history-fixtures')
     await scenario('history-fixtures', 'fixture-only', (app) => captureFixtures(app, 'history'))
@@ -730,6 +759,8 @@ const historyFixtureStates = [
   ['session-timeline/history-content', 'loading'],
   ['session-timeline/history-content', 'retry']
 ]
+
+const mcpApprovalFixture = ['session-requests/approval-card', 'mcpConnector']
 
 /** Fixture states captured for the pairs. */
 const fixtureStates = [
@@ -766,6 +797,7 @@ const fixtureStates = [
   ['session-timeline/plans-and-notices', 'notices'],
   ['session-requests/approval-card', 'commandWithReasonAndAccess'],
   ['session-requests/approval-card', 'sendingAnswer'],
+  mcpApprovalFixture,
   ['session-requests/request-timeline', 'pendingInPlaceOfComposer'],
   ['session-requests/request-timeline', 'receiptStates'],
   ['new-session/new-session', 'folderWithoutGit'],
@@ -778,8 +810,15 @@ const fixtureStates = [
 
 const shotName = (file, state) => `${file.replaceAll('/', '_')}-${state}`
 
+const mcpApprovalPair = {
+  id: 'mcp-approval',
+  design: [shotName(...mcpApprovalFixture), 'request'],
+  app: ['mcp-approval-pending', 'request']
+}
+
 /** Pair id → [design capture, region] and [app capture, region]. */
 const pairs = [
+  mcpApprovalPair,
   {
     id: 'sidebar-full',
     design: [shotName('app-shell/app-shell', 'settledSession'), 'sidebar'],

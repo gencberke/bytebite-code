@@ -435,7 +435,9 @@ async fn main() {
                         }
                         notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&workspace,"inProgress")})).await;
                         notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":"Codex peer is working."})).await;
-                        notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("work","commandExecution",&workspace,"inProgress")})).await;
+                        if !scenario.starts_with("mcp-approval") {
+                            notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("work","commandExecution",&workspace,"inProgress")})).await;
+                        }
                         if scenario == "paged-history" {
                             if dir.join("pressure-output").exists() {
                                 std::fs::write(dir.join("active-peer.pid"), std::process::id().to_string()).unwrap();
@@ -534,6 +536,35 @@ async fn main() {
                     if !dir.join("interrupt-terminal").exists(){continue;}
                     if scenario=="correlation" {notify("serverRequest/resolved",json!({"threadId":thread,"requestId":"7"})).await;}
                     notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"interrupted","error":null,"items":[]}})).await;active=false;journal(&dir,"terminal",json!("interrupted"));continue;
+                }
+                if scenario.starts_with("mcp-approval") {
+                    if !approval_sent {
+                        let (mode, requested_schema) = match scenario.as_str() {
+                            "mcp-approval-input" => ("form", json!({"type":"object","properties":{"email":{"type":"string","format":"email"}},"required":["email"]})),
+                            "mcp-approval-persistence" => ("openaiForm", json!({"type":"object","properties":{
+                                "remember":{"type":"boolean","default":true},
+                                "persist":{"type":"string","enum":["once","always"],"default":"always"}
+                            },"required":["remember","persist"]})),
+                            _ => ("openai/form", json!({"type":"object","properties":{"approval":{"type":"string","oneOf":[
+                                {"const":"once","title":"Allow once"},
+                                {"const":"always_allow_this_session","title":"Allow for this session"},
+                                {"const":"always","title":"Always allow Calendar"}
+                            ]}},"required":["approval"]})),
+                        };
+                        send(json!({"id":approval_id,"method":"mcpServer/elicitation/request","params":{
+                            "threadId":thread,"turnId":turn,"serverName":"calendar-tools","mode":mode,
+                            "message":"Allow Codex to use Calendar?","requestedSchema":requested_schema,
+                            "_meta":{"app_name":"Calendar","persist":["session","always"]}
+                        }})).await;
+                        approval_sent = true;
+                    }
+                    if answered.is_some() && dir.join("resolution").exists() {
+                        notify("serverRequest/resolved",json!({"threadId":thread,"requestId":approval_id})).await;
+                        notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&workspace,"completed")})).await;
+                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;
+                        active = false;
+                    }
+                    continue;
                 }
                 if scenario=="history-crash" || (scenario=="continuation-detached" && resumed && dir.join("hold-resume").exists()) { continue; }
                 if scenario.starts_with("history-terminal-") {

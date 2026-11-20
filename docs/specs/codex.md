@@ -65,6 +65,32 @@ Pending approval is observable engine state. It makes the UI show attention and
 the approval card while keeping Stop available; it does not settle the Turn.
 The composer follows the Session continuation state.
 
+### MCP connector approvals
+
+Codex's `mcpServer/elicitation/request` appears in the shared approval card
+when it identifies the live thread and Turn and brings a form that an approval
+can answer. The card names the app or connector from the request metadata or
+prompt, with the MCP server name as fallback. It shows the provider's prompt
+and the server, and Details shows which form values the available grants send.
+
+**Allow once** sends `action: accept` with the provider's one-time form values
+and applicable non-persistent defaults. **Allow for this session** appears
+when the provider offers that scope in the form or metadata and a valid
+response can include every required field. It sends the session values and
+`_meta.persist: session`. M1 omits permanent approval ([D-44](../decisions.md#d-44-claude-code-integration-modes-and-sign-in)).
+**Decline** and **Cancel** send `action: decline` and `action: cancel`,
+respectively. The Turn can continue after either decision. The composer keeps
+Stop available while the approval is pending.
+
+URL elicitations, forms requiring input beyond the approval options and other
+unanswerable blocking requests fail the Turn with a reason and no grant. The
+adapter also refuses a request without matching live context or a reused
+native request id. GEN-131 requires that failure to be visible in the Turn.
+
+Source: T3 Code `bbdc7dc`,
+`apps/server/src/provider/CodexMcpElicitation.ts` and
+`apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts`.
+
 ## Active steering
 
 Tested Codex builds advertise live steering after confirming an in-progress

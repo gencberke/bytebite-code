@@ -1,5 +1,6 @@
 mod approval;
 mod executable;
+mod mcp_approval;
 mod question;
 pub use executable::ExecutableSearch;
 mod runtime;
@@ -841,7 +842,18 @@ impl RunState {
                 if seen_question_ids.contains(&key) {
                     return Err("Codex reused a question request id".into());
                 }
-                match approval::normalize(method, id.clone(), p) {
+                let approval = if method == mcp_approval::METHOD
+                    && (!*question_turn_live
+                        || p["threadId"].as_str() != Some(thread_id.as_str())
+                        || p["turnId"].as_str() != Some(turn_id.as_str()))
+                {
+                    Err("Codex MCP request has no matching live Turn".into())
+                } else if method == mcp_approval::METHOD && seen_approval_ids.contains(&key) {
+                    Err("Codex reused an MCP request id that cannot be safely correlated".into())
+                } else {
+                    approval::normalize(method, id.clone(), p)
+                };
+                match approval {
                     Ok((approval, mut event)) => {
                         if stopping {
                             return Ok(None);

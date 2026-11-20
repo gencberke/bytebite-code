@@ -19,6 +19,30 @@ export const commandWithReasonAndAccess = defineFixture({
   )
 })
 
+export const mcpConnector = defineFixture({
+  width: 736,
+  render: () => (
+    <ApprovalCard
+      request={{
+        title: 'MCP approval',
+        subject: 'Calendar',
+        reason: 'Allow Codex to use Calendar?',
+        access: 'calendar-tools',
+        options: [
+          { id: 'once', label: 'Allow once', detail: 'Allow this request once.' },
+          {
+            id: 'session',
+            label: 'Allow for this session',
+            detail: 'Let Codex remember this approval for the current session.'
+          },
+          { id: 'decline', label: 'Decline', detail: 'Do not grant access. Codex may continue.' },
+          { id: 'cancel', label: 'Cancel', detail: 'Cancel this request in Codex.' }
+        ]
+      }}
+    />
+  )
+})
+
 export const optionDescriptionsInDetails = defineFixture({
   render: () => (
     <ChatFrame>

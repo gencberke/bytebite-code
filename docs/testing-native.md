@@ -44,6 +44,11 @@ Implemented commands for this package:
 | `pnpm test:codex:live` | Explicit L scenarios using the real installed Codex and existing account. |
 | `pnpm check` | Continue existing static/engine checks and include required deterministic native scenarios for both adapters; no paid/live calls. |
 
+`pnpm test:native --ui-parity --case mcp-approval` uses the scripted Codex peer
+to submit two Turns in one Session. It verifies the connector name, the exact
+native responses for Allow once and Decline, and completion of both Turns, then
+captures the pending connector fixture and app card in light and dark.
+
 The original first-provider delivery required both deterministic aggregate and
 live evidence; its historical gate does not require every later Codex change to
 rerun either complete suite. Select subsequent checks by impact while retaining
@@ -452,15 +457,15 @@ still fails the transport guard; this is distinct from cumulative command output
 `tests/native/projects-and-sessions.mjs` adds PJ1–PJ6, PJManaged and two genuine v3 migration
 cases to the default native run. Use `pnpm test:native --projects` or
 `--case PJ1` through `PJ6`; `--case PJMigration` runs success and rollback.
+Use `pnpm test:native --built --projects --case PJManaged` for the managed
+workspace launch and relaunch without a preselected workspace. The case uses
+isolated app data outside the checkout and captures the picker, connection
+details and workspace notice alongside their fixtures in light and dark.
 Fixtures under `tests/fixtures/projects-and-sessions/` are an unchanged logical
 dump from the accepted 1b native N2 run, with provenance and hashes.
 
 Project creation needs the real macOS folder chooser, beyond the embedded
 WebDriver's DOM input. `SPHYRNA_MANUAL_PICKER=1 pnpm check` (or the focused native
-Use `pnpm test:native --built --projects --case PJManaged` for the managed
-workspace launch and relaunch without a preselected workspace. The case uses
-isolated app data outside the checkout and captures the picker, connection
-details and workspace notice alongside their fixtures in light and dark.
 command) opts into an actual-input handoff: same-byte executables are linked into
 a temporary copy of the existing acceptance app identity. No signing or OS
 permission change occurs. `artifacts/native/picker-request.json` identifies each

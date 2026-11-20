@@ -24,6 +24,10 @@ the surface table included, predates it and is history, as is the earlier
 `session-list/workspace-session:managed` are provisional states of existing
 composites, pending owner acceptance in [GEN-18](https://linear.app/gencberke/issue/GEN-18).
 
+**MCP connector approval:** `session-requests/approval-card:mcpConnector` is a
+provisional state of the shared approval card, pending owner acceptance in
+[GEN-131](https://linear.app/gencberke/issue/GEN-131).
+
 **What is connected (code scan, 2026-11-20):** entries below that call these
 fixture-only or unconnected are out of date. Connected in the real app: bounded
 paging with the top-edge loader, the queue (add, remove, resume), permission and

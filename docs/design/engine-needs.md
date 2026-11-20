@@ -49,7 +49,7 @@ Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.
 
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
-| Approval | Title, subject (command or path), reason, access scope, raw details, option references and consequence details. | Wired for bounded Codex command/file/permission approvals. Retain native option ids/order when supplied; decision variants use stable references mapped to exact native payloads. |
+| Approval | Title, subject (command, path or connector), reason, access scope, details, option references and consequence details. | Wired for bounded Codex command/file/permission and MCP connector approvals. Retain native option ids/order when supplied; decision variants use stable references mapped to exact native payloads. |
 | Question | One or more questions: prompt, options with descriptions, multi-select, free text allowed, optional. | |
 | Answer | A command with the chosen option ids and free text per question. | |
 | Receipt | After it settles: resolved, cancelled or expired, with the answers worded, and the time it settled. | "No longer answerable" for expired (answer 5). The approval contract has no settle time, so connected receipts omit the time the design shows. |

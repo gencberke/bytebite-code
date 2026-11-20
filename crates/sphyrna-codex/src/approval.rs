@@ -25,6 +25,11 @@ pub(crate) fn normalize(
         choices.push((option_id, response));
     };
     let is_command = method == "item/commandExecution/requestApproval";
+    let mut reason = p
+        .get("reason")
+        .and_then(Value::as_str)
+        .unwrap_or("No reason supplied");
+    let mut details = None;
     let (title, subject, scope) = match method {
         "item/commandExecution/requestApproval" => {
             if p.get("kind")
@@ -156,6 +161,42 @@ pub(crate) fn normalize(
                 ),
             )
         }
+        crate::mcp_approval::METHOD => {
+            let elicitation = crate::mcp_approval::describe(p)?;
+            reason = elicitation.message;
+            let mut form = json!({"once":elicitation.once["content"]});
+            if let Some(response) = &elicitation.session {
+                form["session"] = response["content"].clone();
+            }
+            details = Some(form);
+            add(
+                "Allow once".into(),
+                "Allow this request once.".into(),
+                elicitation.once,
+            );
+            if let Some(response) = elicitation.session {
+                add(
+                    "Allow for this session".into(),
+                    "Let Codex remember this approval for the current session.".into(),
+                    response,
+                );
+            }
+            add(
+                "Decline".into(),
+                "Do not grant access. Codex may continue.".into(),
+                json!({"action":"decline"}),
+            );
+            add(
+                "Cancel".into(),
+                "Cancel this request in Codex.".into(),
+                json!({"action":"cancel"}),
+            );
+            (
+                "MCP approval",
+                elicitation.subject.into(),
+                elicitation.server.into(),
+            )
+        }
         _ => return Err(format!("Unsupported blocking Codex capability: {method}")),
     };
     let event = ProviderEvent::Approval {
@@ -164,13 +205,9 @@ pub(crate) fn normalize(
         title: title.into(),
         subject,
         is_command,
-        reason: p
-            .get("reason")
-            .and_then(Value::as_str)
-            .unwrap_or("No reason supplied")
-            .into(),
+        reason: reason.into(),
         scope,
-        details: serde_json::to_string_pretty(p).unwrap(),
+        details: serde_json::to_string_pretty(details.as_ref().unwrap_or(p)).unwrap(),
         options,
     };
     Ok((Approval { id, choices }, event))

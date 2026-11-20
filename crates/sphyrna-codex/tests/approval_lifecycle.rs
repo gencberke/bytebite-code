@@ -121,6 +121,123 @@ impl Harness {
     }
 }
 
+#[tokio::test]
+async fn mcp_connector_approval_reaches_codex_and_the_turn_finishes() {
+    for (label, response) in [
+        (
+            "Allow once",
+            serde_json::json!({"action":"accept","content":{"approval":"once"}}),
+        ),
+        (
+            "Allow for this session",
+            serde_json::json!({"action":"accept","content":{"approval":"always_allow_this_session"},"_meta":{"persist":"session"}}),
+        ),
+        ("Decline", serde_json::json!({"action":"decline"})),
+        ("Cancel", serde_json::json!({"action":"cancel"})),
+    ] {
+        let h = Harness::new("mcp-approval-string");
+        h.start().await;
+        let pending = h
+            .wait(|s| {
+                s.sessions.first().is_some_and(|session| {
+                    !session.requests.is_empty() || session.turns[0].status == TurnStatus::Failed
+                })
+            })
+            .await;
+        let session = &pending.sessions[0];
+        assert_eq!(
+            session.turns[0].status,
+            TurnStatus::Working,
+            "{:?}",
+            session.turns[0].error
+        );
+        let request = &session.requests[0];
+        assert_eq!(request.status, RequestStatus::Pending);
+        assert_eq!(request.subject, "Calendar");
+        assert_eq!(request.reason, "Allow Codex to use Calendar?");
+        assert!(
+            !request
+                .options
+                .iter()
+                .any(|o| o.label.contains("Always allow Calendar"))
+        );
+        assert!(h.answers().is_empty());
+        let choice = request.options.iter().find(|o| o.label == label).unwrap();
+        assert!(h.answer("mcp-answer", &request.id, &choice.id).accepted);
+        h.gate("resolution");
+        let completed = h
+            .wait(|s| s.sessions[0].turns[0].status == TurnStatus::Completed)
+            .await;
+        assert_eq!(
+            completed.sessions[0].requests[0].status,
+            RequestStatus::Resolved
+        );
+        assert_eq!(h.answers()[0]["value"], response);
+        assert_eq!(h.answers().len(), 1);
+        h.engine.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn mcp_allow_once_overrides_persistent_defaults() {
+    let h = Harness::new("mcp-approval-persistence");
+    h.start().await;
+    let pending = h
+        .wait(|s| {
+            s.sessions
+                .first()
+                .is_some_and(|session| !session.requests.is_empty())
+        })
+        .await;
+    let request = &pending.sessions[0].requests[0];
+    assert_eq!(
+        request
+            .options
+            .iter()
+            .map(|option| option.label.as_str())
+            .collect::<Vec<_>>(),
+        ["Allow once", "Decline", "Cancel"]
+    );
+    assert!(
+        h.answer("mcp-once", &request.id, &request.options[0].id)
+            .accepted
+    );
+    h.gate("resolution");
+    h.wait(|s| s.sessions[0].turns[0].status == TurnStatus::Completed)
+        .await;
+    let answers = h.answers();
+    assert_eq!(answers.len(), 1);
+    assert_eq!(
+        answers[0]["value"],
+        serde_json::json!({"action":"accept","content":{"persist":"once","remember":false}})
+    );
+    h.engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn mcp_form_requiring_input_fails_with_a_clear_error_and_no_approval() {
+    let h = Harness::new("mcp-approval-input");
+    h.start().await;
+    let failed = h
+        .wait(|s| {
+            s.sessions
+                .first()
+                .is_some_and(|session| session.turns[0].status == TurnStatus::Failed)
+        })
+        .await;
+    let session = &failed.sessions[0];
+    assert!(session.requests.is_empty());
+    assert!(
+        session.turns[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("requires form input")
+    );
+    assert!(h.answers().is_empty());
+    h.engine.shutdown().await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn shutdown_releases_a_silent_passive_setup_before_returning_to_the_host() {
     let h = Harness::new("setup-hold");
