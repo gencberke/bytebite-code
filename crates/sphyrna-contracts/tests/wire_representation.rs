@@ -32,6 +32,7 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
         json!({"kind":"pauseQueue","commandId":"14","sessionId":"s"}),
         json!({"kind":"resumeQueue","commandId":"15","sessionId":"s"}),
         json!({"kind":"answerQuestion","commandId":"16","sessionId":"s","requestId":"r","answers":[{"questionId":"q","optionIds":["o"],"text":""}]}),
+        json!({"kind":"addProviderProfile","commandId":"profile","config":{"driver":"claude","displayName":"Work","configHome":"/config","executablePath":null}}),
         json!({"kind":"recheckProvider","commandId":"17","providerInstance":"codex-a"}),
     ] {
         let command: Command = serde_json::from_value(wire.clone()).unwrap();
@@ -57,6 +58,7 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
     );
     assert_eq!(
         serde_json::to_value(Snapshot {
+            provider_profiles: None,
             epoch: "run-1".into(),
             provider_checks: vec![],
             projects: vec![],

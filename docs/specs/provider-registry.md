@@ -1,14 +1,13 @@
 # Provider registry foundation
 
-Status: implemented for the immutable installed Codex and Claude instances.
-Dynamic provider-instance management remains outside this foundation. Individual
-provider behavior remains governed by the existing provider specifications.
+Status: implemented for built-in and named Codex and Claude instances in the engine. The
+provider Settings UI and installed-account acceptance are tracked in GEN-16.
 
 ## Purpose and boundary
 
 An engine run receives a registry keyed by non-blank provider-instance ids. The
 registry has one primary instance for initial new-Session setup and rejects
-duplicate ids. Its entries do not change during the run. Existing single-provider
+duplicate ids. Built-in entries keep their original ids. Existing single-provider
 constructors register the current provider under `default`, preserving the
 existing host path. The ordinary host registers `default` as Codex and `claude`
 as Claude. `SelectProvider` changes the new-Session draft, preserves its target
@@ -55,25 +54,47 @@ Explicit shutdown waits for the startup recovery worker as well as provider
 tasks that have left the active-runtime map but have not finished releasing
 their resources.
 
-## Integration and unresolved choices
+## Named provider profiles
 
-The caller must bind a given instance id to the same provider and account across
-restarts. This foundation does not persist or validate a separate driver/account
-identity and cannot detect a caller remapping an existing id. Before instance
-editing or removal is exposed, specify stable identity, credential/configuration
-isolation, how to identify the correct reaper for old records, and what happens to
-existing Sessions when configuration changes. Do not treat a renamed or missing
-instance as permission to switch providers.
+The desktop host supplies the adapter factory. Adding a profile takes the driver,
+display name, existing configuration directory and an optional absolute executable
+path. The engine resolves the directory at creation. A profile has a stable
+management ID and a separate runtime binding ID. Editing and removing require
+the revision from the snapshot. A failed store write leaves the previous registry,
+receipts and check results intact.
 
-Recommend persisting a separate driver or versioned reaper identity alongside
-the instance before dynamic instance management. This could detect a different
-driver, although account identity still needs its own definition. An alternative
-is to make the registry loader guarantee immutable id-to-driver binding without
-another stored field. Moving between these choices requires an explicit migration
-and safe treatment of unreaped legacy records. The choice remains provisional;
-E2 does not decide the account model.
+Editing the name or executable in the same driver and directory preserves the
+runtime binding. A different driver or directory gets a fresh binding. Removal
+and rebinding keep the old Session history readable and hold queued messages.
+The previous draft needs a new provider choice. A running Turn keeps its
+adapter. Startup can still use a retired binding to reap previously owned work.
+The host never needs the old directory or an authenticated CLI to reap a job.
 
-Headless real-store tests cover migration/backfill and rollback, instance-specific
-runtime record ownership and recovery, missing owners, original-instance
-continuation and acknowledgement isolation. Scripted provider-process regression
-and native/owner acceptance remain separate evidence.
+The active profiles are available in the snapshot and through the sequenced
+`providerProfilesChanged` update. A retired check is removed with
+`providerCheckRemoved`. The UI sends `addProviderProfile`, `editProviderProfile`
+or `removeProviderProfile` and reads the returned profile ID. The dedicated
+commands own the private settings-store row and commit it together with the
+command receipt. Ordinary settings calls cannot read or change that row.
+
+### Named provider directories
+
+[D-52](../decisions.md#d-52-a-provider-login-belongs-to-its-configuration-directory)
+defines continuation identity as the driver and resolved configuration directory.
+A CLI login can change within that directory. Named Codex instances use
+`CODEX_HOME`, and named Claude instances use `CLAUDE_CONFIG_DIR`. The host
+keeps its own environment. A directory identifies the CLI configuration for a
+process and does not certify which person is currently authenticated. A passive
+check, Turn preflight and Turn must use the same binding for that instance.
+
+Built-in Codex and Claude Sessions also record their effective configuration
+directory with the first message. At the first upgrade the store adopts the
+directory currently resolved by the registered driver for each older Session
+without a recorded directory. The previous release cannot identify an earlier
+directory. A later change of directory keeps history readable and refuses
+continuation and queue dispatch. Restoring the original directory permits
+continuation again. A new Session can use the newly configured directory.
+
+Source: T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`,
+`apps/server/src/provider/Drivers/{ClaudeHome,CodexDriver}.ts` and
+`apps/server/src/orchestration-v2/ProviderSessionTransitionPolicy.ts`.

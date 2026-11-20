@@ -73,6 +73,7 @@ fn populated(store: &mut HistoryStore) -> (String, Item, String) {
         ));
     }
     let session = Session {
+        provider_config_home: None,
         next_model_selection: None,
         next_work_modes: None,
         id: session_id.clone(),
@@ -682,6 +683,7 @@ fn receipt_lookup_and_deletion_keep_the_deletion_receipt() {
     let mut store = HistoryStore::memory().unwrap();
     let (session, _, _) = populated(&mut store);
     let first = CommandReceipt {
+        provider_profile_id: None,
         command_id: "prior".into(),
         accepted: true,
         session_id: Some(session.clone()),
@@ -693,6 +695,7 @@ fn receipt_lookup_and_deletion_keep_the_deletion_receipt() {
     assert_eq!(store.receipt("prior").unwrap(), Some(first));
     assert_eq!(store.receipt("missing").unwrap(), None);
     let deleted = CommandReceipt {
+        provider_profile_id: None,
         command_id: "delete".into(),
         accepted: true,
         session_id: Some(session.clone()),
@@ -3482,6 +3485,7 @@ fn b2_cold_positions_continue_after_restart_without_hydrating_items() {
         .unwrap();
         state.sessions.get_mut(&session).unwrap().turn(latest);
         let mut receipt = CommandReceipt {
+            provider_profile_id: None,
             command_id: "probe".into(),
             accepted: false,
             project_id: None,

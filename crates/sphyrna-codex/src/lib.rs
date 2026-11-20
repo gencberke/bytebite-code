@@ -31,6 +31,7 @@ use tokio::{
 pub struct CodexProvider {
     executable: Arc<Mutex<ExecutableSelection>>,
     search: Option<ExecutableSearch>,
+    home: Option<PathBuf>,
     prepared_version: Arc<Mutex<Option<Result<String, String>>>>,
     pub trace_dir: Option<PathBuf>,
 }
@@ -44,6 +45,7 @@ impl CodexProvider {
         Self {
             executable: Arc::new(Mutex::new(ExecutableSelection::default())),
             search: Some(search),
+            home: None,
             prepared_version: Arc::new(Mutex::new(None)),
             trace_dir: None,
         }
@@ -55,10 +57,24 @@ impl CodexProvider {
                 path: Some(executable),
             })),
             search: None,
+            home: None,
             prepared_version: Arc::new(Mutex::new(None)),
             trace_dir: None,
         }
     }
+    /// Select a native Codex config directory for this instance. Pass an absolute, canonical path.
+    pub fn with_home(mut self, home: PathBuf) -> Self {
+        self.home = Some(home);
+        let selection = self.executable.lock().unwrap().clone();
+        self.executable = Arc::new(Mutex::new(selection));
+        self.prepared_version = Arc::new(Mutex::new(None));
+        self
+    }
+
+    fn home_environment(&self) -> Option<(&'static str, &Path)> {
+        self.home.as_deref().map(|home| ("CODEX_HOME", home))
+    }
+
     fn resolve_executable(&self) -> Result<PathBuf, String> {
         let selected = self.executable.lock().unwrap().path.clone();
         match selected {
@@ -84,11 +100,13 @@ async fn version(
     executable: &Path,
     workspace: &Path,
     registry: Option<Arc<dyn RuntimeRegistry>>,
+    home_environment: Option<(&str, &Path)>,
 ) -> Result<String, String> {
     const MAX_VERSION_BYTES: u64 = 64 * 1024;
-    let (mut job, input, output) = runtime_job::Job::spawn_version(executable, workspace, registry)
-        .await
-        .map_err(|error| format!("Could not start owned Codex version check: {error}"))?;
+    let (mut job, input, output) =
+        runtime_job::Job::spawn_version(executable, workspace, registry, home_environment)
+            .await
+            .map_err(|error| format!("Could not start owned Codex version check: {error}"))?;
     drop(input);
     let result = time::timeout(Duration::from_secs(10), async {
         let mut bytes = Vec::new();
@@ -201,6 +219,15 @@ fn str_field<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
 
 #[async_trait]
 impl Provider for CodexProvider {
+    fn configuration_directory(&self, workspace: &std::path::Path) -> Option<PathBuf> {
+        sphyrna_runtime::configuration_directory(
+            self.home.as_deref(),
+            "CODEX_HOME",
+            ".codex",
+            workspace,
+        )
+    }
+
     fn for_turn(&self) -> Arc<dyn Provider> {
         let mut bound = self.clone();
         bound.executable = Arc::new(Mutex::new(self.executable.lock().unwrap().clone()));
@@ -215,7 +242,7 @@ impl Provider for CodexProvider {
         let result = match self.resolve_executable() {
             Ok(executable) => {
                 self.executable.lock().unwrap().path = Some(executable.clone());
-                version(&executable, &workspace, registry).await
+                version(&executable, &workspace, registry, self.home_environment()).await
             }
             Err(error) => Err(error),
         };
@@ -319,7 +346,13 @@ impl Provider for CodexProvider {
             };
             (selected.generation, executable)
         };
-        let version = version(&executable, &workspace, registry.clone()).await?;
+        let version = version(
+            &executable,
+            &workspace,
+            registry.clone(),
+            self.home_environment(),
+        )
+        .await?;
         let mut runtime = Runtime::spawn(
             &executable,
             &workspace,
@@ -327,6 +360,7 @@ impl Provider for CodexProvider {
             registry,
             "workspace-write",
             "on-request",
+            self.home_environment(),
         )
         .await?;
         let result = async {
@@ -434,6 +468,7 @@ impl Provider for CodexProvider {
                     &executable,
                     &request.workspace,
                     request.runtime_registry.clone(),
+                    self.home_environment(),
                 )
                 .await?;
                 (executable, detected)
@@ -460,6 +495,7 @@ impl Provider for CodexProvider {
             request.runtime_registry.clone(),
             selected_policy.sandbox,
             selected_policy.approval,
+            self.home_environment(),
         )
         .await?;
         let mut terminal = None;

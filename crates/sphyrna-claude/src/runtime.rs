@@ -20,8 +20,10 @@ impl Runtime {
         workspace: &Path,
         args: &[&str],
         registry: Option<Arc<dyn RuntimeRegistry>>,
+        home_environment: Option<(&str, &Path)>,
     ) -> Result<Self, String> {
-        let (job, input, output) = Job::spawn(executable, workspace, args, registry).await?;
+        let (job, input, output) =
+            Job::spawn(executable, workspace, args, registry, home_environment).await?;
         Ok(Self {
             job,
             input: Some(input),

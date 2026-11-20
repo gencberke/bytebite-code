@@ -32,6 +32,7 @@ impl Runtime {
         registry: Option<Arc<dyn RuntimeRegistry>>,
         sandbox: &str,
         approval: &str,
+        home_environment: Option<(&str, &Path)>,
     ) -> Result<Self, String> {
         let sandbox_config = format!("sandbox_mode=\"{sandbox}\"");
         let approval_config = format!("approval_policy=\"{approval}\"");
@@ -49,6 +50,7 @@ impl Runtime {
                 "approvals_reviewer=\"user\"",
             ],
             registry,
+            home_environment,
         )
         .await?;
         let root_pid = job.root.pid;

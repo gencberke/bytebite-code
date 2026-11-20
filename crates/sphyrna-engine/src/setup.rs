@@ -11,7 +11,7 @@ impl Engine {
         changes: &mut Vec<EntityUpdate>,
         instance: String,
     ) -> Option<Effect> {
-        let Some(descriptor) = self.0.providers.descriptor(&instance) else {
+        let Some(descriptor) = state.providers.descriptor(&instance) else {
             receipt.error = Some("Provider instance not found".into());
             return None;
         };
@@ -40,8 +40,7 @@ impl Engine {
             .filter(|path| path.is_dir());
         let setup = SetupState {
             work_mode_revision: id(),
-            work_modes: self
-                .0
+            work_modes: state
                 .providers
                 .get(&instance)
                 .and_then(|p| p.work_mode_catalog())
@@ -56,8 +55,7 @@ impl Engine {
             availability: None,
             selection: None,
             error: None,
-            runtime_mode: self
-                .0
+            runtime_mode: state
                 .providers
                 .get(&instance)
                 .and_then(|p| p.work_mode_catalog())
@@ -86,8 +84,16 @@ impl Engine {
             workspace,
             project_id,
         } = target;
-        if state.setup.is_none() {
+        let Some(current_setup) = &state.setup else {
             receipt.error = Some("This provider does not require setup".into());
+            return None;
+        };
+        if state
+            .providers
+            .descriptor(&current_setup.provider_instance)
+            .is_none()
+        {
+            receipt.error = Some("Choose a provider for the draft".into());
             return None;
         }
         let target = if let Some(project_id) = &project_id {

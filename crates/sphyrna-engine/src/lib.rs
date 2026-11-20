@@ -11,6 +11,7 @@ mod managed_workspace;
 mod organization;
 mod provider_checks;
 mod provider_ingest;
+mod provider_profiles;
 mod provider_registry;
 mod question;
 mod queue;
@@ -74,6 +75,7 @@ struct State {
     sessions: HashMap<String, SessionState>,
     projects: HashMap<String, Project>,
     settings: BTreeMap<String, Setting>,
+    providers: ProviderRegistry,
     provider_checks: BTreeMap<String, ProviderCheck>,
     provider_check_generations: HashMap<String, u64>,
     provider_observed_versions: HashMap<String, (u64, String)>,
@@ -134,6 +136,8 @@ impl State {
         Snapshot {
             epoch: self.epoch.clone(),
             provider_checks: self.provider_checks.values().cloned().collect(),
+            provider_profiles: (!self.providers.active_profiles.is_empty())
+                .then(|| self.providers.active_profiles.clone()),
             projects: self.ordered_projects(),
             runtime_recovery_error: self.runtime_recovery_error.clone(),
             sequence: self.sequence,
@@ -148,6 +152,16 @@ impl State {
     }
     fn apply(&mut self, update: &EntityUpdate) {
         match update {
+            EntityUpdate::ProviderProfilesChanged {
+                profiles: active,
+                retired,
+            } => {
+                self.providers
+                    .replace_profiles(active.clone(), retired.clone());
+            }
+            EntityUpdate::ProviderCheckRemoved { provider_instance } => {
+                self.provider_checks.remove(provider_instance);
+            }
             EntityUpdate::ProviderCheckChanged { check } => {
                 self.provider_checks
                     .insert(check.provider_instance.clone(), check.clone());
@@ -257,7 +271,6 @@ struct Inner {
     #[cfg(test)]
     queue_start_hook: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     updates: broadcast::Sender<EngineEvent>,
-    providers: ProviderRegistry,
     recovery_worker: Mutex<Option<std::thread::JoinHandle<()>>>,
     fixture_workspace: PathBuf,
     managed_workspace_root: Option<PathBuf>,
@@ -289,6 +302,7 @@ enum AdmissionResult {
 type AdmissionWorker = std::thread::JoinHandle<AdmissionResult>;
 struct PreparedVersion {
     model_selection: Option<ModelSelection>,
+    binding_revision: Option<String>,
     work_modes: Option<WorkModes>,
     provider: Arc<dyn Provider>,
     provider_instance: String,
@@ -369,8 +383,8 @@ fn now() -> f64 {
 }
 
 impl Engine {
-    fn valid_work_modes(&self, instance: &str, modes: Option<&WorkModes>) -> bool {
-        let Some(provider) = self.0.providers.get(instance) else {
+    fn valid_work_modes(state: &State, instance: &str, modes: Option<&WorkModes>) -> bool {
+        let Some(provider) = state.providers.get(instance) else {
             return false;
         };
         match (provider.work_mode_catalog(), modes) {
@@ -466,28 +480,7 @@ impl Engine {
         managed_workspace_root: Option<PathBuf>,
     ) -> Self {
         let descriptor = providers.primary().descriptor();
-        let provider_checks = providers
-            .entries()
-            .map(|(id, provider)| {
-                let descriptor = provider.descriptor();
-                (
-                    id.to_string(),
-                    ProviderCheck {
-                        catalog_revision: None,
-                        work_mode_catalog: provider.work_mode_catalog(),
-                        provider_instance: id.to_string(),
-                        provider: descriptor.name,
-                        capabilities: descriptor.capabilities,
-                        check_required: descriptor.requires_setup,
-                        acknowledged_versions: Vec::new(),
-                        checking: false,
-                        availability: None,
-                        last_successful_catalog: None,
-                        error: None,
-                    },
-                )
-            })
-            .collect();
+        let provider_checks = providers.checks().collect();
         let setup = descriptor.requires_setup.then(|| SetupState {
             work_mode_revision: id(),
             work_modes: providers
@@ -522,6 +515,7 @@ impl Engine {
             sessions: HashMap::new(),
             projects: HashMap::new(),
             settings: BTreeMap::new(),
+            providers,
             provider_checks,
             provider_check_generations: HashMap::new(),
             provider_observed_versions: HashMap::new(),
@@ -555,10 +549,15 @@ impl Engine {
         let loaded = store.and_then(|mut store| {
             let mut summaries = store.summaries()?;
             let projects = store.projects()?.into_iter().map(|project| (project.id.clone(),project)).collect();
-            let settings = store.settings()?.into_iter().map(|setting| (setting.key.clone(),setting)).collect();
+            let mut settings: BTreeMap<_, _> = store.settings()?.into_iter().map(|setting| (setting.key.clone(),setting)).collect();
+            if let Some(saved) = settings.remove(provider_profiles::SETTING_KEY) {
+                let profiles = provider_profiles::decode(saved.value, &state.providers)?;
+                state.providers.replace_profiles(profiles.active, profiles.retired);
+                state.provider_checks.extend(state.providers.checks());
+            }
             let runtimes = store.owned_runtimes()?;
             let positions = summaries.iter().map(|summary|store.positions(&summary.id)).collect::<Result<Vec<_>,_>>()?;
-            let sequence = history_recovery::startup(&mut store, &mut summaries, "Application lost its live connection. This Turn was interrupted; unfinished content was not saved.", now())?;
+            let sequence = history_recovery::startup_with_registry(&mut store, &mut summaries, Some(&state.providers), "Application lost its live connection. This Turn was interrupted; unfinished content was not saved.", now())?;
             state.projects=projects;
             state.settings=settings;
             state.sequence=sequence;
@@ -588,7 +587,6 @@ impl Engine {
             #[cfg(test)]
             queue_start_hook: Mutex::new(None),
             updates,
-            providers,
             recovery_worker: Mutex::new(None),
             fixture_workspace: workspace,
             managed_workspace_root,
@@ -596,11 +594,11 @@ impl Engine {
         if !owned.is_empty() && engine.0.state.lock().unwrap().store.is_some() {
             // Keep the single-store lock until the recovery worker has finished.
             let inner = engine.0.clone();
-            let providers = engine.0.providers.clone();
+            let providers = engine.0.state.lock().unwrap().providers.clone();
             let worker = std::thread::spawn(move || {
                 for (id, token, provider_instance) in owned {
                     let result = providers
-                        .get(&provider_instance)
+                        .reaper(&provider_instance)
                         .ok_or_else(|| {
                             format!("Provider instance '{provider_instance}' is unavailable")
                         })
@@ -834,6 +832,12 @@ impl Engine {
         state.apply(&update);
         let wire = (|| -> Result<EngineUpdate, String> {
             Ok(match update {
+                EntityUpdate::ProviderProfilesChanged {
+                    profiles: active, ..
+                } => EngineUpdate::ProviderProfilesChanged { profiles: active },
+                EntityUpdate::ProviderCheckRemoved { provider_instance } => {
+                    EngineUpdate::ProviderCheckRemoved { provider_instance }
+                }
                 EntityUpdate::ProviderCheckChanged { check } => {
                     EngineUpdate::ProviderCheckChanged { check }
                 }
@@ -1272,6 +1276,7 @@ impl Engine {
             _ => {}
         }
         let mut receipt = CommandReceipt {
+            provider_profile_id: None,
             project_id: None,
             command_id: command.id().into(),
             accepted: false,
@@ -1351,8 +1356,50 @@ impl Engine {
                         provider_instance,
                     );
                 }
+                Command::AddProviderProfile { config, .. } => {
+                    effect = self.change_provider_profile(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        provider_profiles::ProfileChange::Add(config),
+                    );
+                }
+                Command::EditProviderProfile {
+                    profile_id,
+                    expected_revision,
+                    config,
+                    ..
+                } => {
+                    effect = self.change_provider_profile(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        provider_profiles::ProfileChange::Edit {
+                            profile_id,
+                            expected_revision,
+                            config,
+                        },
+                    );
+                }
+                Command::RemoveProviderProfile {
+                    profile_id,
+                    expected_revision,
+                    ..
+                } => {
+                    effect = self.change_provider_profile(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        provider_profiles::ProfileChange::Remove {
+                            profile_id,
+                            expected_revision,
+                        },
+                    );
+                }
                 Command::SaveSetting { setting, .. } => {
-                    if setting.key.trim().is_empty() {
+                    if setting.key == provider_profiles::SETTING_KEY {
+                        receipt.error = Some("Provider profiles require a provider command".into());
+                    } else if setting.key.trim().is_empty() {
                         receipt.error = Some("Setting key must not be empty".into());
                     } else {
                         if state.settings.get(&setting.key) != Some(&setting) {
@@ -1362,7 +1409,9 @@ impl Engine {
                     }
                 }
                 Command::ClearSetting { key, .. } => {
-                    if key.trim().is_empty() {
+                    if key == provider_profiles::SETTING_KEY {
+                        receipt.error = Some("Provider profiles require a provider command".into());
+                    } else if key.trim().is_empty() {
                         receipt.error = Some("Setting key must not be empty".into());
                     } else {
                         if state.settings.contains_key(&key) {
@@ -1426,7 +1475,7 @@ impl Engine {
                         };
                     let catalog = instance
                         .as_ref()
-                        .and_then(|id| self.0.providers.get(id))
+                        .and_then(|id| state.providers.get(id))
                         .and_then(|p| p.work_mode_catalog());
                     if !target_matches {
                         receipt.error =
@@ -1728,9 +1777,8 @@ impl Engine {
                                 .setup
                                 .as_ref()
                                 .map(|s| s.provider_instance.clone())
-                                .unwrap_or_else(|| self.0.providers.primary_id().to_string());
-                            let descriptor = self
-                                .0
+                                .unwrap_or_else(|| state.providers.primary_id().to_string());
+                            let descriptor = state
                                 .providers
                                 .descriptor(&provider_instance)
                                 .expect("selected provider registered");
@@ -1748,7 +1796,7 @@ impl Engine {
                                 .as_ref()
                                 .and_then(|s| s.work_modes.clone())
                                 .or_else(|| {
-                                    self.0
+                                    state
                                         .providers
                                         .get(&provider_instance)
                                         .and_then(|p| p.work_mode_catalog())
@@ -1761,6 +1809,12 @@ impl Engine {
                             let turn_id = id();
                             let timestamp = now();
                             let summary = SessionSummary {
+                                provider_config_home: state
+                                    .providers
+                                    .adapter(&provider_instance)
+                                    .and_then(|p| {
+                                        p.configuration_directory(std::path::Path::new(&workspace))
+                                    }),
                                 next_model_selection: None,
                                 next_work_modes: modes.clone(),
                                 queue: MessageQueue::default(),
@@ -1795,7 +1849,7 @@ impl Engine {
                                 runtime_mode: modes
                                     .as_ref()
                                     .and_then(|m| {
-                                        self.0
+                                        state
                                             .providers
                                             .get(&provider_instance)
                                             .and_then(|p| p.work_mode_catalog())
@@ -1943,13 +1997,16 @@ impl Engine {
         };
         if let Some((provider_instance, workspace, registry, work_modes, model_selection)) = start {
             let Some(preflight) = prepared.as_ref() else {
-                let provider = self
-                    .0
+                let provider = state
                     .providers
-                    .get(&provider_instance)
+                    .adapter(&provider_instance)
                     .expect("Start requires a registered provider instance")
                     .for_turn();
                 let generation = state.setup_generation;
+                let binding_revision = state
+                    .providers
+                    .binding_revision(&provider_instance)
+                    .map(str::to_owned);
                 let check_generation = state
                     .provider_check_generations
                     .get(&provider_instance)
@@ -1978,6 +2035,7 @@ impl Engine {
                     Some(PreparedVersion {
                         model_selection: Some(model_selection),
                         work_modes,
+                        binding_revision,
                         provider,
                         provider_instance,
                         generation,
@@ -1997,6 +2055,13 @@ impl Engine {
             } else if preflight.model_selection.as_ref() != Some(&model_selection) {
                 refusal = Some(
                     "Model selection changed while checking the provider. Send the message again."
+                        .into(),
+                );
+            } else if preflight.binding_revision.as_deref()
+                != state.providers.binding_revision(&provider_instance)
+            {
+                refusal = Some(
+                    "Provider profile changed while checking its version. Send the message again."
                         .into(),
                 );
             } else if preflight.provider_instance != provider_instance
@@ -2121,6 +2186,7 @@ impl Engine {
         }
         if !self.transition(&mut state, changes, Some(&receipt), true) {
             receipt.accepted = false;
+            receipt.provider_profile_id = None;
             receipt.session_id = None;
             receipt.turn_id = None;
             receipt.error = Some("History write failed; command was not accepted".into());
@@ -2162,13 +2228,16 @@ impl Engine {
     }
     fn execute(&self, state: &mut State, effect: Effect, prepared: Option<PreparedVersion>) {
         match effect {
+            Effect::RefreshProviderProfile { previous, current } => {
+                self.refresh_provider_profile(state, previous, current);
+            }
             Effect::InvalidateTarget => {
                 state.setup_generation += 1;
                 let id = state
                     .setup
                     .as_ref()
                     .map(|s| s.provider_instance.clone())
-                    .unwrap_or_else(|| self.0.providers.primary_id().to_string());
+                    .unwrap_or_else(|| state.providers.primary_id().to_string());
                 *state
                     .provider_check_generations
                     .entry(id.to_string())
@@ -2426,6 +2495,10 @@ impl Engine {
     }
 }
 enum Effect {
+    RefreshProviderProfile {
+        previous: Option<String>,
+        current: Option<String>,
+    },
     InvalidateTarget,
     AcknowledgeVersion {
         provider_instance: String,

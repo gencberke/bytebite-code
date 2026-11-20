@@ -21,6 +21,22 @@ impl Engine {
             receipt.error = Some("Session not found".into());
             return None;
         };
+        if (state
+            .providers
+            .is_retired(&session.summary.provider_instance)
+            || (session.summary.provider_config_home.is_some()
+                && state
+                    .providers
+                    .for_saved_session(&session.summary)
+                    .is_none()))
+            && matches!(
+                &command,
+                sphyrna_queue::Command::Enqueue { .. } | sphyrna_queue::Command::Resume
+            )
+        {
+            receipt.error = Some("The original provider instance is unavailable".into());
+            return None;
+        }
         let latest = session.detail.turns.last();
         let models = if let Some(next) = &session.summary.next_model_selection {
             if let sphyrna_queue::Command::Enqueue { selection, .. } = &command
@@ -46,7 +62,7 @@ impl Engine {
         let enqueue = matches!(&command, sphyrna_queue::Command::Enqueue { .. });
         let catalog = enqueue
             .then(|| {
-                self.0
+                state
                     .providers
                     .get(&session.detail.provider_instance)
                     .and_then(|provider| provider.work_mode_catalog())
@@ -84,12 +100,12 @@ impl Engine {
             }
         };
         if enqueue
-            && self
-                .0
+            && state
                 .providers
                 .get(&session.detail.provider_instance)
                 .is_some()
-            && !self.valid_work_modes(
+            && !Self::valid_work_modes(
+                state,
                 &session.detail.provider_instance,
                 session.summary.next_work_modes.as_ref(),
             )
@@ -135,7 +151,15 @@ impl Engine {
                 hook();
             }
         }
-        let (entry_id, generation, check_generation, provider_instance, provider, admission) = {
+        let (
+            entry_id,
+            generation,
+            check_generation,
+            binding_revision,
+            provider_instance,
+            provider,
+            admission,
+        ) = {
             let mut state = inner.state.lock().unwrap();
             let Some(session) = state.sessions.get(&session_id) else {
                 return;
@@ -159,7 +183,7 @@ impl Engine {
             let entry_id = entry.id.clone();
             let provider_instance = session.detail.provider_instance.clone();
             let workspace = PathBuf::from(&session.detail.workspace);
-            let Some(owner) = inner.providers.get(&provider_instance) else {
+            let Some(owner) = state.providers.for_saved_session(&session.summary) else {
                 let mut summary = session.summary.clone();
                 summary.queue = sphyrna_queue::paused(
                     &summary.queue,
@@ -194,6 +218,10 @@ impl Engine {
                 return;
             }
             let provider = owner.for_turn();
+            let binding_revision = state
+                .providers
+                .binding_revision(&provider_instance)
+                .map(str::to_owned);
             let generation = state.setup_generation;
             let check_generation = state
                 .provider_check_generations
@@ -216,6 +244,7 @@ impl Engine {
                 entry_id,
                 generation,
                 check_generation,
+                binding_revision,
                 provider_instance,
                 provider,
                 admission,
@@ -234,6 +263,7 @@ impl Engine {
                 entry_id,
                 PreparedVersion {
                     model_selection: None,
+                    binding_revision,
                     work_modes: None,
                     generation,
                     check_generation,
@@ -253,6 +283,7 @@ impl Engine {
         prepared: PreparedVersion,
     ) {
         let PreparedVersion {
+            binding_revision,
             generation,
             check_generation,
             provider_instance,
@@ -297,6 +328,10 @@ impl Engine {
             && generation != state.setup_generation
         {
             Some("Provider setup changed while checking its version".into())
+        } else if binding_revision.as_deref()
+            != state.providers.binding_revision(&provider_instance)
+        {
+            Some("Provider profile changed while checking its version".into())
         } else if let Some(error) = &state.runtime_recovery_error {
             Some(error.clone())
         } else if let Err(error) = &result {
@@ -306,9 +341,14 @@ impl Engine {
             && !state.version_acknowledged(&provider_instance, &version.version)
         {
             Some("Acknowledge the untested provider version before resuming".into())
-        } else if self.0.providers.get(&provider_instance).is_none() {
+        } else if state
+            .providers
+            .for_saved_session(&session.summary)
+            .is_none()
+        {
             Some("The original provider instance is unavailable".into())
-        } else if !self.valid_work_modes(
+        } else if !Self::valid_work_modes(
+            &state,
             &provider_instance,
             session
                 .summary
@@ -402,7 +442,7 @@ impl Engine {
         let timestamp = now();
         let turn_id = id();
         let modes = entry.work_modes.clone().or_else(|| {
-            self.0
+            state
                 .providers
                 .get(&provider_instance)
                 .and_then(|p| p.work_mode_catalog())
@@ -501,6 +541,7 @@ impl Engine {
                 },
                 Some(PreparedVersion {
                     model_selection: None,
+                    binding_revision,
                     work_modes: None,
                     provider,
                     provider_instance,

@@ -79,6 +79,10 @@ pub struct ProviderVersion {
 
 #[async_trait]
 pub trait Provider: Send + Sync + 'static {
+    /// The native configuration directory used for a conversation in this workspace.
+    fn configuration_directory(&self, _workspace: &std::path::Path) -> Option<PathBuf> {
+        None
+    }
     fn work_mode_catalog(&self) -> Option<WorkModeCatalog> {
         None
     }

@@ -116,6 +116,7 @@ struct Selection {
 pub struct ClaudeProvider {
     selected: Arc<Mutex<Selection>>,
     search: Option<ExecutableSearch>,
+    home: Option<PathBuf>,
     prepared: Arc<Mutex<Option<Result<String, String>>>>,
     mode: Mode,
 }
@@ -124,6 +125,7 @@ impl ClaudeProvider {
         Self {
             selected: Arc::new(Mutex::new(Selection::default())),
             search: Some(search),
+            home: None,
             prepared: Arc::new(Mutex::new(None)),
             mode: Mode::Manual,
         }
@@ -135,6 +137,7 @@ impl ClaudeProvider {
                 path: Some(executable),
             })),
             search: None,
+            home: None,
             prepared: Arc::new(Mutex::new(None)),
             mode: Mode::Manual,
         }
@@ -143,6 +146,19 @@ impl ClaudeProvider {
         self.mode = mode;
         self
     }
+    /// Select a native Claude config directory for this instance. Pass an absolute, canonical path.
+    pub fn with_home(mut self, home: PathBuf) -> Self {
+        self.home = Some(home);
+        let selection = self.selected.lock().unwrap().clone();
+        self.selected = Arc::new(Mutex::new(selection));
+        self.prepared = Arc::new(Mutex::new(None));
+        self
+    }
+
+    fn home_environment(&self) -> Option<(&'static str, &Path)> {
+        self.home.as_deref().map(|home| ("CLAUDE_CONFIG_DIR", home))
+    }
+
     fn executable(&self) -> Result<PathBuf, String> {
         let path = self.selected.lock().unwrap().path.clone();
         match path {
@@ -159,8 +175,10 @@ async fn probe(
     workspace: &Path,
     args: &[&str],
     registry: Option<Arc<dyn RuntimeRegistry>>,
+    home_environment: Option<(&str, &Path)>,
 ) -> Result<Vec<u8>, String> {
-    let (mut job, input, output) = Job::spawn_probe(executable, workspace, args, registry).await?;
+    let (mut job, input, output) =
+        Job::spawn_probe(executable, workspace, args, registry, home_environment).await?;
     drop(input);
     let result = time::timeout(Duration::from_secs(10), async {
         let mut data = vec![];
@@ -197,8 +215,16 @@ async fn version(
     executable: &Path,
     workspace: &Path,
     registry: Option<Arc<dyn RuntimeRegistry>>,
+    home_environment: Option<(&str, &Path)>,
 ) -> Result<String, String> {
-    let data = probe(executable, workspace, &["--version"], registry).await?;
+    let data = probe(
+        executable,
+        workspace,
+        &["--version"],
+        registry,
+        home_environment,
+    )
+    .await?;
     let v = String::from_utf8(data)
         .map_err(|_| "Claude version is not UTF-8")?
         .trim()
@@ -260,6 +286,15 @@ fn models(init: &Value) -> Result<Vec<ModelInfo>, String> {
 }
 #[async_trait]
 impl Provider for ClaudeProvider {
+    fn configuration_directory(&self, workspace: &std::path::Path) -> Option<PathBuf> {
+        sphyrna_runtime::configuration_directory(
+            self.home.as_deref(),
+            "CLAUDE_CONFIG_DIR",
+            ".claude",
+            workspace,
+        )
+    }
+
     fn for_turn(&self) -> Arc<dyn Provider> {
         let mut p = self.clone();
         p.selected = Arc::new(Mutex::new(self.selected.lock().unwrap().clone()));
@@ -274,7 +309,7 @@ impl Provider for ClaudeProvider {
         let result = match self.executable() {
             Ok(path) => {
                 self.selected.lock().unwrap().path = Some(path.clone());
-                version(&path, &workspace, registry).await
+                version(&path, &workspace, registry, self.home_environment()).await
             }
             Err(e) => Err(e),
         };
@@ -365,12 +400,13 @@ impl Provider for ClaudeProvider {
             };
             (selected.generation, path)
         };
-        let v = version(&path, &workspace, registry.clone()).await?;
+        let v = version(&path, &workspace, registry.clone(), self.home_environment()).await?;
         let auth = probe(
             &path,
             &workspace,
             &["auth", "status", "--json"],
             registry.clone(),
+            self.home_environment(),
         )
         .await?;
         let auth: Value =
@@ -397,6 +433,7 @@ impl Provider for ClaudeProvider {
                 "manual",
             ],
             registry,
+            self.home_environment(),
         )
         .await?;
         let result = async {
@@ -430,7 +467,15 @@ impl Provider for ClaudeProvider {
         let path = self.executable()?;
         let v = match prepared {
             Some(v) => v?,
-            None => version(&path, &request.workspace, request.runtime_registry.clone()).await?,
+            None => {
+                version(
+                    &path,
+                    &request.workspace,
+                    request.runtime_registry.clone(),
+                    self.home_environment(),
+                )
+                .await?
+            }
         };
         let is_tested = tested(&v);
         events
@@ -488,6 +533,7 @@ impl Provider for ClaudeProvider {
             &request.workspace,
             &args,
             request.runtime_registry.clone(),
+            self.home_environment(),
         )
         .await?;
         let outcome = run_turn(

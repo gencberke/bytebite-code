@@ -1,5 +1,5 @@
 #![cfg(target_os = "macos")]
-use sphyrna_claude::ClaudeProvider;
+use sphyrna_claude::{ClaudeProvider, ExecutableSearch};
 use sphyrna_contracts::{InteractionMode, ModelSelection, WorkModes, WorkStatus};
 use sphyrna_provider::{
     Provider, ProviderControl, ResponsePermit, StartRequest,
@@ -34,7 +34,22 @@ impl Fixture {
         });
         let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
         let executable = root.join("claude");
-        std::fs::write(&executable,format!("#!/bin/sh\nexport SPHYRNA_CLAUDE_SCENARIO={}\nexport SPHYRNA_CLAUDE_CONTROL_DIR={}\nexec {} \"$@\"\n",quote(scenario),quote(root.to_str().unwrap()),quote(&peer))).unwrap();
+        let script = format!(
+            r#"#!/bin/sh
+export SPHYRNA_CLAUDE_SCENARIO={}
+export SPHYRNA_CLAUDE_CONTROL_DIR={}
+phase="$1"
+for arg do
+  case "$arg" in --safe-mode|--session-id|--resume) phase="$arg";; esac
+done
+printf '%s\t%s\t%s\n' "$phase" "${{CLAUDE_CONFIG_DIR-}}" "${{HOME-}}" >> "$SPHYRNA_CLAUDE_CONTROL_DIR/launches"
+exec {} "$@"
+"#,
+            quote(scenario),
+            quote(root.to_str().unwrap()),
+            quote(&peer)
+        );
+        std::fs::write(&executable, script).unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
         Self {
             root,
@@ -58,9 +73,21 @@ impl Fixture {
         mpsc::UnboundedReceiver<ProviderEvent>,
         tokio::task::JoinHandle<Result<(), String>>,
     ) {
+        self.start_turn(self.provider.clone(), work_modes, None)
+    }
+
+    fn start_turn(
+        &self,
+        provider: Arc<dyn Provider>,
+        work_modes: Option<WorkModes>,
+        conversation_reference: Option<String>,
+    ) -> (
+        mpsc::UnboundedSender<ProviderControl>,
+        mpsc::UnboundedReceiver<ProviderEvent>,
+        tokio::task::JoinHandle<Result<(), String>>,
+    ) {
         let (ct, cr) = mpsc::unbounded_channel();
         let (et, er) = mpsc::unbounded_channel();
-        let p = self.provider.clone();
         let request = StartRequest {
             work_modes,
             workspace: self.root.join("workspace"),
@@ -70,14 +97,14 @@ impl Fixture {
                 model: "scripted-model".into(),
                 effort: Some("medium".into()),
             },
-            conversation_reference: None,
+            conversation_reference,
             acknowledged_versions: vec![],
             runtime_registry: None,
         };
         (
             ct,
             er,
-            tokio::spawn(async move { p.run(request, cr, et).await }),
+            tokio::spawn(async move { provider.run(request, cr, et).await }),
         )
     }
 }
@@ -924,4 +951,86 @@ async fn rejected_full_access_never_sends_user_message() {
         .unwrap_err();
     assert!(error.contains("permission mode mismatch"), "{error}");
     assert!(!f.root.join("user-received").exists());
+}
+
+#[tokio::test]
+async fn configured_home_reaches_claude_checks_admission_and_turns() {
+    let inherited = std::env::var("CLAUDE_CONFIG_DIR").unwrap_or_default();
+    let os_home = std::env::var("HOME").unwrap_or_default();
+    let default = Fixture::new("text");
+    default
+        .provider
+        .inspect(default.root.join("workspace"), None)
+        .await
+        .unwrap();
+    let expected: String = ["--version", "auth", "--safe-mode"]
+        .into_iter()
+        .map(|command| format!("{command}\t{inherited}\t{os_home}\n"))
+        .collect();
+    assert_eq!(
+        std::fs::read_to_string(default.root.join("launches")).unwrap(),
+        expected
+    );
+
+    let expected_os_home = os_home.as_str();
+    let exercise = |installed| async move {
+        let f = Fixture::new("text");
+        let root = f.root.canonicalize().unwrap();
+        let workspace = root.join("workspace");
+        let home = root.join("separate Claude account");
+        std::fs::create_dir(&home).unwrap();
+        let provider = if installed {
+            ClaudeProvider::installed(ExecutableSearch::new(vec![root.clone()], None, vec![]))
+        } else {
+            ClaudeProvider::new(root.join("claude"))
+        }
+        .with_home(home.clone());
+        provider.inspect(workspace.clone(), None).await.unwrap();
+
+        let first = provider.for_turn();
+        first
+            .clone()
+            .prepare_version_owned(workspace, None)
+            .await
+            .unwrap();
+        let (_controls, mut events, task) = f.start_turn(first, None, None);
+        timeout(Duration::from_secs(20), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let reference = std::iter::from_fn(|| events.try_recv().ok())
+            .find_map(|event| match event {
+                ProviderEvent::ConversationConfirmed { reference } => Some(reference),
+                _ => None,
+            })
+            .unwrap();
+        let (_controls, _events, task) = f.start_turn(provider.for_turn(), None, Some(reference));
+        timeout(Duration::from_secs(20), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+
+        let launches = std::fs::read_to_string(root.join("launches")).unwrap();
+        let expected: String = [
+            "--version",
+            "auth",
+            "--safe-mode", // passive setup
+            "--version",
+            "--session-id", // prepared admission and first Turn
+            "--version",
+            "--resume", // version fallback and resumed Turn
+        ]
+        .into_iter()
+        .map(|command| format!("{command}\t{}\t{expected_os_home}\n", home.display()))
+        .collect();
+        assert_eq!(launches, expected);
+    };
+    tokio::join!(exercise(false), exercise(true));
+    assert_eq!(
+        std::env::var("CLAUDE_CONFIG_DIR").unwrap_or_default(),
+        inherited
+    );
+    assert_eq!(std::env::var("HOME").unwrap_or_default(), os_home);
 }

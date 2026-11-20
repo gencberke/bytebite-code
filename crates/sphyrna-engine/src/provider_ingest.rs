@@ -171,7 +171,9 @@ impl Engine {
                     return;
                 }
                 summary.provider_conversation_reference = Some(reference);
-                summary.continuation_unavailable_reason = None;
+                if !state.providers.is_retired(&summary.provider_instance) {
+                    summary.continuation_unavailable_reason = None;
+                }
                 summary.last_activity_at_ms = now();
                 self.transition(
                     &mut state,

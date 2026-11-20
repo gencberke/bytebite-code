@@ -23,7 +23,7 @@ or enforce that restriction on arbitrary values.
 
 ## Read, write and recovery
 
-- Reading returns all saved settings in key order with the engine sequence at
+- Reading returns public saved settings in key order with the engine sequence at
   the read. Clients subscribe and use the sequence fence to reconcile changes
   around a read, as for Session detail.
 - Saving replaces one value; clearing removes one key. Clearing an absent key
@@ -105,3 +105,10 @@ Real-store checks cover v4 migration and migration rollback, saved and cleared
 values across restart, receipts, write rollback and the Session view value
 with missing or older fields. Native interaction and owner
 acceptance remain separate evidence.
+
+
+The provider registry owns the reserved `sphyrna.providerProfiles` row.
+Public settings reads omit it. Save and Clear reject that key. The typed
+[provider registry](provider-registry.md) commands atomically change its
+profile metadata and command receipt. Credentials and CLI settings stay in
+the provider's native configuration.

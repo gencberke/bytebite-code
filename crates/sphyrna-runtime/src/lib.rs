@@ -9,6 +9,25 @@ use std::{
     sync::Arc,
 };
 
+/// Resolve the native CLI home in the same working directory as its process.
+pub fn configuration_directory(
+    configured: Option<&Path>,
+    variable: &str,
+    default_folder: &str,
+    workspace: &Path,
+) -> Option<PathBuf> {
+    let path = configured
+        .map(Path::to_owned)
+        .or_else(|| {
+            std::env::var_os(variable)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        })
+        .or_else(|| std::env::home_dir().map(|home| home.join(default_folder)))?;
+    let absolute = workspace.join(path);
+    Some(absolute.canonicalize().unwrap_or(absolute))
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Identity {
     pub pid: u32,
@@ -42,6 +61,7 @@ pub struct VersionStatus {
 mod mac {
     use super::*;
     use std::{
+        collections::BTreeMap,
         ffi::{CStr, OsString},
         fs::OpenOptions,
         io::{self, Read, Write},
@@ -351,15 +371,33 @@ mod mac {
             workspace: &Path,
             arguments: &[&str],
             registry: Option<Arc<dyn RuntimeRegistry>>,
+            home_environment: Option<(&str, &Path)>,
         ) -> Result<(Self, Input, Output), String> {
-            Self::spawn_mode(executable, workspace, arguments, registry, false).await
+            Self::spawn_mode(
+                executable,
+                workspace,
+                arguments,
+                registry,
+                home_environment,
+                false,
+            )
+            .await
         }
         pub async fn spawn_version(
             executable: &Path,
             workspace: &Path,
             registry: Option<Arc<dyn RuntimeRegistry>>,
+            home_environment: Option<(&str, &Path)>,
         ) -> Result<(Self, Input, Output), String> {
-            Self::spawn_mode(executable, workspace, &["--version"], registry, true).await
+            Self::spawn_mode(
+                executable,
+                workspace,
+                &["--version"],
+                registry,
+                home_environment,
+                true,
+            )
+            .await
         }
         /// Run a bounded, noninteractive probe and retain its exit status.
         pub async fn spawn_probe(
@@ -367,14 +405,24 @@ mod mac {
             workspace: &Path,
             arguments: &[&str],
             registry: Option<Arc<dyn RuntimeRegistry>>,
+            home_environment: Option<(&str, &Path)>,
         ) -> Result<(Self, Input, Output), String> {
-            Self::spawn_mode(executable, workspace, arguments, registry, true).await
+            Self::spawn_mode(
+                executable,
+                workspace,
+                arguments,
+                registry,
+                home_environment,
+                true,
+            )
+            .await
         }
         async fn spawn_mode(
             executable: &Path,
             workspace: &Path,
             arguments: &[&str],
             registry: Option<Arc<dyn RuntimeRegistry>>,
+            home_environment: Option<(&str, &Path)>,
             version_probe: bool,
         ) -> Result<(Self, Input, Output), String> {
             let own = identity(std::process::id())
@@ -477,10 +525,23 @@ mod mac {
             }
             job.root = root;
             job.record()?;
+            // Send the child environment through the existing private socket, not the job plist.
+            let mut environment: BTreeMap<_, _> = std::env::vars_os().collect();
+            if let Some((key, home)) = home_environment {
+                // Recheck the configured path immediately before authorizing the launcher.
+                if !home
+                    .canonicalize()
+                    .is_ok_and(|resolved| resolved == home && resolved.is_dir())
+                {
+                    return Err("The configured provider directory is missing or has changed. Restore it and retry.".into());
+                }
+                environment.insert(key.into(), home.as_os_str().to_owned());
+            }
             let bootstrap = Bootstrap {
                 executable: executable.as_os_str().as_bytes().to_vec(),
                 arguments: arguments.iter().map(|a| a.as_bytes().to_vec()).collect(),
-                environment: std::env::vars_os()
+                environment: environment
+                    .into_iter()
                     .map(|(k, v)| (k.as_bytes().to_vec(), v.as_bytes().to_vec()))
                     .collect(),
                 version_probe,
@@ -720,6 +781,7 @@ mod unsupported {
             _: &Path,
             _: &[&str],
             _: Option<Arc<dyn RuntimeRegistry>>,
+            _: Option<(&str, &Path)>,
         ) -> Result<(Self, Input, Output), String> {
             Err("Provider runtime ownership is currently supported only on macOS".into())
         }
@@ -727,6 +789,7 @@ mod unsupported {
             _: &Path,
             _: &Path,
             _: Option<Arc<dyn RuntimeRegistry>>,
+            _: Option<(&str, &Path)>,
         ) -> Result<(Self, Input, Output), String> {
             Err("Provider runtime ownership is currently supported only on macOS".into())
         }
@@ -735,6 +798,7 @@ mod unsupported {
             _: &Path,
             _: &[&str],
             _: Option<Arc<dyn RuntimeRegistry>>,
+            _: Option<(&str, &Path)>,
         ) -> Result<(Self, Input, Output), String> {
             Err("Provider runtime ownership is currently supported only on macOS".into())
         }

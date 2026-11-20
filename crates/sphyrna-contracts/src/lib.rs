@@ -161,6 +161,9 @@ pub struct Item {
 pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub provider_config_home: Option<std::path::PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub next_model_selection: Option<ModelSelection>,
     #[serde(default)]
     pub next_work_modes: Option<WorkModes>,
@@ -192,6 +195,9 @@ pub struct Session {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub provider_config_home: Option<std::path::PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub next_model_selection: Option<ModelSelection>,
@@ -238,6 +244,7 @@ impl Session {
     pub fn summary(&self) -> SessionSummary {
         let turn = self.turns.last().expect("Session has a Turn");
         SessionSummary {
+            provider_config_home: self.provider_config_home.clone(),
             next_model_selection: self.next_model_selection.clone(),
             next_work_modes: self.next_work_modes.clone(),
             queue: self.queue.clone(),
@@ -313,9 +320,40 @@ pub struct SettingsSnapshot {
     pub settings: Vec<Setting>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderDriver {
+    Codex,
+    Claude,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderProfileConfig {
+    pub driver: ProviderDriver,
+    pub display_name: String,
+    pub config_home: String,
+    pub executable_path: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderProfile {
+    pub id: String,
+    pub revision: String,
+    pub provider_instance: String,
+    pub driver: ProviderDriver,
+    pub display_name: String,
+    pub config_home: String,
+    pub executable_path: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub provider_profiles: Option<Vec<ProviderProfile>>,
     pub epoch: String,
     #[serde(default)]
     pub provider_checks: Vec<ProviderCheck>,
@@ -342,6 +380,13 @@ pub struct EngineEvent {
     rename_all_fields = "camelCase"
 )]
 pub enum EntityUpdate {
+    ProviderProfilesChanged {
+        profiles: Vec<ProviderProfile>,
+        retired: Vec<ProviderProfile>,
+    },
+    ProviderCheckRemoved {
+        provider_instance: String,
+    },
     ProviderCheckChanged {
         check: ProviderCheck,
     },
@@ -402,6 +447,12 @@ pub enum EntityUpdate {
     rename_all_fields = "camelCase"
 )]
 pub enum EngineUpdate {
+    ProviderProfilesChanged {
+        profiles: Vec<ProviderProfile>,
+    },
+    ProviderCheckRemoved {
+        provider_instance: String,
+    },
     ProviderCheckChanged {
         check: ProviderCheck,
     },
@@ -488,6 +539,21 @@ pub enum Command {
         expected_provider_instance: String,
         expected_catalog_revision: String,
         model_selection: ModelSelection,
+    },
+    AddProviderProfile {
+        command_id: String,
+        config: ProviderProfileConfig,
+    },
+    EditProviderProfile {
+        command_id: String,
+        profile_id: String,
+        expected_revision: String,
+        config: ProviderProfileConfig,
+    },
+    RemoveProviderProfile {
+        command_id: String,
+        profile_id: String,
+        expected_revision: String,
     },
     ConfigureWorkModes {
         command_id: String,
@@ -626,6 +692,9 @@ impl Command {
     pub fn id(&self) -> &str {
         match self {
             Self::ConfigureSessionModel { command_id, .. }
+            | Self::AddProviderProfile { command_id, .. }
+            | Self::EditProviderProfile { command_id, .. }
+            | Self::RemoveProviderProfile { command_id, .. }
             | Self::ConfigureWorkModes { command_id, .. }
             | Self::RecheckProvider { command_id, .. }
             | Self::SaveSetting { command_id, .. }
@@ -660,6 +729,9 @@ impl Command {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandReceipt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub provider_profile_id: Option<String>,
     #[serde(default)]
     pub project_id: Option<String>,
     pub command_id: String,
@@ -874,6 +946,9 @@ pub fn typescript() -> String {
         EditorPreference::decl(&config),
         EditorOpenRequest::decl(&config),
         EditorOpenResult::decl(&config),
+        ProviderDriver::decl(&config),
+        ProviderProfileConfig::decl(&config),
+        ProviderProfile::decl(&config),
         ProviderCapabilities::decl(&config),
         ModelInfo::decl(&config),
         ProviderAvailability::decl(&config),

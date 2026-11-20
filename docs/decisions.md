@@ -953,3 +953,21 @@ ordering and recovery. Normal completion advances queued work in FIFO order.
 Stop, failure and app restart hold remaining entries and their captured choices
 until the user resumes the queue. The [queue spec](specs/queued-messages-draft.md)
 defines the dispatch and recovery boundaries.
+
+## D-52: A provider login belongs to its configuration directory
+
+Status: accepted
+
+Owner, 2026-11-20, [GEN-16](https://linear.app/gencberke/issue/GEN-16).
+For continuation, the provider driver and its configuration directory identify
+the login context. If the user signs out of the CLI and signs in to another
+account in the same directory, an existing Session may continue there. Sphyrna
+does not require a durable personal account identifier from either CLI. A
+different driver or directory cannot silently resume the old conversation.
+See the [provider registry](specs/provider-registry.md).
+
+
+The owner delegated the legacy migration choice. At the first upgrade each
+pre-existing built-in Session adopts the CLI directory resolved at that time.
+New Sessions capture the directory on creation. Older releases recorded no
+directory with which to check the initial adoption.

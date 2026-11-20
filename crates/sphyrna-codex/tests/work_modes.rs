@@ -1,5 +1,5 @@
 #![cfg(unix)]
-use sphyrna_codex::CodexProvider;
+use sphyrna_codex::{CodexProvider, ExecutableSearch};
 use sphyrna_contracts::{InteractionMode, ItemKind, ModelSelection, WorkModes};
 use sphyrna_provider::{Provider, StartRequest, protocol::ProviderEvent};
 use std::{path::Path, time::Duration};
@@ -22,12 +22,22 @@ fn setup(scenario: &str) -> (TempDir, CodexProvider) {
     .canonicalize()
     .unwrap();
     let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
-    std::fs::write(&exe, format!("#!/bin/sh\nexport SPHYRNA_CODEX_SCENARIO='{scenario}'\nexport SPHYRNA_CODEX_CONTROL_DIR={}\nexec {} \"$@\"\n", quote(dir.path()), quote(&binary))).unwrap();
+    let script = format!(
+        r#"#!/bin/sh
+export SPHYRNA_CODEX_SCENARIO='{scenario}'
+export SPHYRNA_CODEX_CONTROL_DIR={}
+printf '%s\t%s\n' "$1" "${{CODEX_HOME-}}" >> "$SPHYRNA_CODEX_CONTROL_DIR/launches"
+exec {} "$@"
+"#,
+        quote(dir.path()),
+        quote(&binary)
+    );
+    std::fs::write(&exe, script).unwrap();
     std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
     (dir, CodexProvider::new(exe))
 }
 async fn run(
-    provider: &CodexProvider,
+    provider: &dyn Provider,
     path: &Path,
     mode: &str,
     interaction: InteractionMode,
@@ -229,4 +239,126 @@ async fn resume_requires_matching_mode_or_a_fresh_settings_acknowledgement() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn configured_home_reaches_codex_checks_admission_and_turns() {
+    let inherited = std::env::var("CODEX_HOME").unwrap_or_default();
+    let (dir, default) = setup("modes-ok");
+    let workspace = dir.path().canonicalize().unwrap();
+    default.inspect(workspace.clone(), None).await.unwrap();
+
+    let launches = dir.path().join("launches");
+    assert_eq!(
+        std::fs::read_to_string(&launches).unwrap(),
+        format!("--version\t{inherited}\napp-server\t{inherited}\n")
+    );
+
+    let exercise = |installed| async move {
+        let (dir, fixed) = setup("modes-ok");
+        let workspace = dir.path().canonicalize().unwrap();
+        let home = workspace.join("separate Codex account");
+        std::fs::create_dir(&home).unwrap();
+        let provider = if installed {
+            CodexProvider::installed(ExecutableSearch::new(vec![workspace.clone()], None, vec![]))
+        } else {
+            fixed
+        }
+        .with_home(home.clone());
+        provider.inspect(workspace.clone(), None).await.unwrap();
+        let first = provider.for_turn();
+        first
+            .clone()
+            .prepare_version_owned(workspace.clone(), None)
+            .await
+            .unwrap();
+        let (result, events) = run(
+            first.as_ref(),
+            &workspace,
+            "workspace-write",
+            InteractionMode::Default,
+            None,
+        )
+        .await;
+        result.unwrap();
+        let reference = events
+            .into_iter()
+            .find_map(|event| match event {
+                ProviderEvent::ConversationConfirmed { reference } => Some(reference),
+                _ => None,
+            })
+            .unwrap();
+        let (result, _) = run(
+            provider.for_turn().as_ref(),
+            &workspace,
+            "workspace-write",
+            InteractionMode::Default,
+            Some(reference),
+        )
+        .await;
+        result.unwrap();
+
+        let launches = std::fs::read_to_string(workspace.join("launches")).unwrap();
+        let expected: String = [
+            "--version",
+            "app-server", // passive setup
+            "--version",
+            "app-server", // prepared admission and first Turn
+            "--version",
+            "app-server", // version fallback and resumed Turn
+        ]
+        .into_iter()
+        .map(|command| format!("{command}\t{}\n", home.display()))
+        .collect();
+        assert_eq!(launches, expected);
+        assert!(journal(&workspace).iter().any(|event| {
+            event["stage"] == "received" && event["value"]["method"] == "thread/resume"
+        }));
+    };
+    tokio::join!(exercise(false), exercise(true));
+    assert_eq!(std::env::var("CODEX_HOME").unwrap_or_default(), inherited);
+}
+
+#[tokio::test]
+async fn configured_home_rejects_removal_and_symlink_substitution() {
+    let (dir, provider) = setup("modes-ok");
+    let workspace = dir.path().canonicalize().unwrap();
+    let home = workspace.join("account");
+    std::fs::create_dir(&home).unwrap();
+    let provider = provider.with_home(home.clone());
+    let bound = provider.for_turn();
+    bound
+        .clone()
+        .prepare_version_owned(workspace.clone(), None)
+        .await
+        .unwrap();
+
+    let launches = workspace.join("launches");
+    let before = std::fs::read_to_string(&launches).unwrap();
+    assert_eq!(before, format!("--version\t{}\n", home.display()));
+    std::fs::remove_dir(&home).unwrap();
+    let error = provider.inspect(workspace.clone(), None).await.unwrap_err();
+    assert!(
+        error.contains("configured provider directory is missing or has changed"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read_to_string(&launches).unwrap(), before);
+
+    let replacement = workspace.join("different account");
+    std::fs::create_dir(&replacement).unwrap();
+    std::os::unix::fs::symlink(replacement, home).unwrap();
+    let (result, _) = run(
+        bound.as_ref(),
+        &workspace,
+        "workspace-write",
+        InteractionMode::Default,
+        None,
+    )
+    .await;
+    let error = result.unwrap_err();
+    assert!(
+        error.contains("configured provider directory is missing or has changed"),
+        "{error}"
+    );
+    assert_eq!(std::fs::read_to_string(&launches).unwrap(), before);
 }

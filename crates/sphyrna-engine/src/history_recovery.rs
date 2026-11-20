@@ -38,9 +38,20 @@ struct ActiveTurn {
     pending: Vec<PendingRequest>,
 }
 
+#[cfg(test)]
 pub(super) fn startup(
     store: &mut HistoryStore,
     summaries: &mut [SessionSummary],
+    notice: &str,
+    timestamp: f64,
+) -> Result<u32, String> {
+    startup_with_registry(store, summaries, None, notice, timestamp)
+}
+
+pub(super) fn startup_with_registry(
+    store: &mut HistoryStore,
+    summaries: &mut [SessionSummary],
+    registry: Option<&super::ProviderRegistry>,
     notice: &str,
     timestamp: f64,
 ) -> Result<u32, String> {
@@ -322,8 +333,32 @@ pub(super) fn startup(
     let mut summary_updates = Vec::new();
     for (index, original) in summaries.iter().enumerate() {
         let changed = interrupted.contains(&original.id);
-        if changed || (!original.queue.entries.is_empty() && !original.queue.paused) {
-            let mut summary = original.clone();
+        let mut summary = original.clone();
+        let current_home = registry
+            .and_then(|registry| registry.adapter(&original.provider_instance))
+            .and_then(|provider| {
+                provider.configuration_directory(std::path::Path::new(&original.workspace))
+            });
+        let bound_legacy = original.provider_config_home.is_none() && current_home.is_some();
+        if bound_legacy {
+            summary.provider_config_home = current_home.clone();
+        }
+        const DIRECTORY_CHANGED: &str =
+            "Restore the original provider configuration directory to continue this Session";
+        if let Some(saved) = &summary.provider_config_home
+            && registry
+                .is_some_and(|registry| registry.adapter(&original.provider_instance).is_some())
+        {
+            if current_home.as_ref() != Some(saved) {
+                summary.continuation_unavailable_reason = Some(DIRECTORY_CHANGED.into());
+            } else if summary.continuation_unavailable_reason.as_deref() == Some(DIRECTORY_CHANGED)
+                && summary.provider_conversation_reference.is_some()
+            {
+                summary.continuation_unavailable_reason = None;
+            }
+        }
+        let hold = changed || (!original.queue.entries.is_empty() && !original.queue.paused);
+        if hold {
             if changed {
                 summary.latest_turn_status = TurnStatus::Interrupted;
             }
@@ -333,6 +368,11 @@ pub(super) fn startup(
             summary.pending_requests = 0;
             summary.pending_questions = 0;
             summary.last_activity_at_ms = timestamp;
+        }
+        if hold
+            || bound_legacy
+            || original.continuation_unavailable_reason != summary.continuation_unavailable_reason
+        {
             let update = EntityUpdate::SessionChanged {
                 session: summary.clone(),
             };

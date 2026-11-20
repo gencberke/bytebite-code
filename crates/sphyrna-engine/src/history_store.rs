@@ -285,6 +285,7 @@ impl HistoryStore {
                 Some(&summary.id),
             )?;
             sessions.push(Session {
+                provider_config_home: summary.provider_config_home,
                 next_model_selection: summary.next_model_selection,
                 next_work_modes: summary.next_work_modes,
                 queue: summary.queue,
@@ -518,6 +519,10 @@ fn read_ids(connection: &Connection, sql: &str, id: &str) -> Result<Vec<String>,
 }
 fn write_update(tx: &Transaction<'_>, update: &EntityUpdate) -> Result<(), String> {
     let result = match update {
+        EntityUpdate::ProviderProfilesChanged { profiles: active, retired } => tx.execute(
+            "INSERT INTO settings VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![super::provider_profiles::SETTING_KEY, json(&serde_json::json!({ "active": active, "retired": retired }))?],
+        ),
         EntityUpdate::SettingChanged { setting } => tx.execute("INSERT INTO settings VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![setting.key, json(&setting.value)?]),
         EntityUpdate::SettingRemoved { key } => tx.execute("DELETE FROM settings WHERE key=?1", [key]),
         EntityUpdate::ProjectChanged { project } => tx.execute("INSERT INTO projects VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET root=excluded.root,position=excluded.position,payload=excluded.payload", params![project.id, project.root, project.position, json(project)?]),

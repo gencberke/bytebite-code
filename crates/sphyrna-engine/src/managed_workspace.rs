@@ -171,11 +171,13 @@ impl Engine {
         let Some(setup) = state.setup.as_ref() else {
             return Ok(());
         };
-        if !self.valid_work_modes(&setup.provider_instance, setup.work_modes.as_ref()) {
+        if state.providers.get(&setup.provider_instance).is_none() {
+            return Err("The selected provider instance is unavailable".into());
+        }
+        if !Self::valid_work_modes(state, &setup.provider_instance, setup.work_modes.as_ref()) {
             return Err("The selected work mode is no longer supported".into());
         }
-        let requires_setup = self
-            .0
+        let requires_setup = state
             .providers
             .descriptor(&setup.provider_instance)
             .is_some_and(|descriptor| descriptor.requires_setup);

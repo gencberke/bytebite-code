@@ -11,10 +11,13 @@ impl Engine {
         selection: ModelSelection,
     ) -> Result<(), String> {
         let session = state.sessions.get(session_id).ok_or("Session not found")?;
-        if session.summary.provider_instance != expected_provider_instance
+        if state
+            .providers
+            .for_saved_session(&session.summary)
+            .is_none()
+            || session.summary.provider_instance != expected_provider_instance
             || session.summary.provider != selection.provider
-            || self
-                .0
+            || state
                 .providers
                 .descriptor(expected_provider_instance)
                 .is_none_or(|descriptor| descriptor.name != selection.provider)
@@ -69,10 +72,9 @@ impl Engine {
             receipt.error = Some("This Session cannot be continued because its provider conversation was not confirmed. Start a new session.".into());
             return None;
         };
-        if self
-            .0
+        if state
             .providers
-            .get(&session.detail.provider_instance)
+            .for_saved_session(&session.summary)
             .is_none()
         {
             receipt.error = Some("The original provider instance is unavailable".into());
@@ -89,7 +91,8 @@ impl Engine {
             receipt.error = Some("This Session is still working or cleaning up".into());
             return None;
         }
-        if !self.valid_work_modes(
+        if !Self::valid_work_modes(
+            state,
             &session.detail.provider_instance,
             session.summary.next_work_modes.as_ref(),
         ) {
@@ -137,7 +140,7 @@ impl Engine {
         let timestamp = now();
         let turn_id = id();
         let modes = session.summary.next_work_modes.clone().or_else(|| {
-            self.0
+            state
                 .providers
                 .get(&session.detail.provider_instance)
                 .and_then(|p| p.work_mode_catalog())
@@ -153,7 +156,7 @@ impl Engine {
             runtime_mode: modes
                 .as_ref()
                 .and_then(|m| {
-                    self.0
+                    state
                         .providers
                         .get(&session.detail.provider_instance)
                         .and_then(|p| p.work_mode_catalog())

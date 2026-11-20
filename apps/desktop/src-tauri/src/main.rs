@@ -25,6 +25,7 @@ use tauri::{Manager, State, ipc::Channel};
 use tokio::sync::Mutex;
 
 mod editor;
+mod named_provider;
 mod window_appearance;
 
 #[derive(Default)]
@@ -409,6 +410,7 @@ fn main() {
         }
         providers
     };
+    let providers = providers.with_named_provider_factory(named_provider::create);
     // Test scenario selection and gates are deliberately unavailable to ordinary builds.
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
