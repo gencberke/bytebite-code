@@ -2,12 +2,32 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { PlainNotice, TonedNotice } from './notice-row'
 
-/** The history store cannot be read or written; nothing can be sent until it can. */
-export function StorageErrorNotice({ error, path }: { error: string; path?: string }) {
+/**
+ * The history store failed; nothing can be sent until restart. After a refused write saved history
+ * stays readable, so the notice says that saving stopped rather than that history is unavailable.
+ */
+export function StorageErrorNotice({
+  error,
+  path,
+  savingStopped = false
+}: {
+  error: string
+  path?: string
+  savingStopped?: boolean
+}) {
+  const detail = path ? `${error} · ${path}` : error
   return (
     <div data-slot="storage-error">
       <TonedNotice
-        notice={{ tone: 'error', title: 'History unavailable', body: path ? `${error} · ${path}` : error }}
+        notice={
+          savingStopped
+            ? {
+                tone: 'error',
+                title: 'Saving stopped',
+                body: `Saved history can still be read. Restart Sphyrna to save new work. ${detail}`
+              }
+            : { tone: 'error', title: 'History unavailable', body: detail }
+        }
       />
     </div>
   )

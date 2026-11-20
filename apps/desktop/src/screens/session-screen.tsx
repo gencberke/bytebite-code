@@ -288,7 +288,13 @@ export function SessionScreen({ controller }: { controller: SessionController })
     : modelLabeller(setup)
   const notices = (
     <>
-      {storageError ? <StorageErrorNotice error={storageError} path={snapshot?.storage?.path} /> : null}
+      {storageError ? (
+        <StorageErrorNotice
+          error={storageError}
+          path={snapshot?.storage?.path}
+          savingStopped={snapshot?.storage?.fault === 'writeFailed'}
+        />
+      ) : null}
       {recoveryError ? <RuntimeRecoveryNotice error={recoveryError} /> : null}
     </>
   )

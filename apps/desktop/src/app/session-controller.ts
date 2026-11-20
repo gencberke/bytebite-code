@@ -753,7 +753,8 @@ export class SessionController {
       ? snapshot?.sessions.find((row) => row.id === selected)?.continuationUnavailableReason
       : undefined
     if (!snapshot) return { kind: 'connecting' }
-    if (snapshot.storage?.error) return { kind: 'history-unavailable' }
+    if (snapshot.storage?.error)
+      return { kind: snapshot.storage.fault === 'writeFailed' ? 'saving-stopped' : 'history-unavailable' }
     if (snapshot.runtimeRecoveryError)
       return { kind: 'engine', reason: snapshot.runtimeRecoveryError, continuable: true }
     if (selectionPending) return { kind: 'switching' }

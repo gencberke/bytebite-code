@@ -148,6 +148,19 @@ export const stateNotices = defineFixture({
   )
 })
 
+/** GEN-154: after a refused write saved history stays readable; pending owner approval. */
+export const savingStopped = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <StorageErrorNotice
+        savingStopped
+        error="History write failed: disk I/O error"
+        path="~/Library/Application Support/Sphyrna/history.sqlite3"
+      />
+    </ChatFrame>
+  )
+})
+
 export const turnOutcomes = defineFixture({
   render: () => (
     <ChatFrame>

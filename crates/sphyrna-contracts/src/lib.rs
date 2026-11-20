@@ -359,6 +359,18 @@ pub struct SessionDetail {
 pub struct StorageState {
     pub path: String,
     pub error: Option<String>,
+    /// What still works while `error` is exposed; `None` exactly when storage is healthy.
+    pub fault: Option<StorageFault>,
+}
+
+/// The kind of storage fault, so the renderer words it without reading the error text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum StorageFault {
+    /// Saved history cannot be opened or read.
+    Unreadable,
+    /// A write was refused; saved history stays readable, new work is refused until restart.
+    WriteFailed,
 }
 
 /// A stored value has no product meaning until its key is defined by a domain.
@@ -1189,6 +1201,7 @@ pub fn typescript() -> String {
         MessageAttachmentInput::decl(&config),
         AttachedMessageTarget::decl(&config),
         MessageAttachmentContent::decl(&config),
+        StorageFault::decl(&config),
         StorageState::decl(&config),
         LocalErrorLogSnapshot::decl(&config),
         Setting::decl(&config),

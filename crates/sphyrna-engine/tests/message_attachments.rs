@@ -8,7 +8,7 @@ use lopdf::{
 use sphyrna_contracts::{
     AttachedMessageTarget, Command, HistoryReadErrorCode, HistoryTextWindow, HistoryWindow,
     MessageAttachment, ModelInfo, ModelSelection, ProviderAvailability, ProviderCapabilities,
-    Setting, TurnStatus,
+    Setting, StorageFault, TurnStatus,
 };
 use sphyrna_engine::Engine;
 use sphyrna_provider::{
@@ -714,6 +714,8 @@ async fn saved_history_stays_readable_and_navigable_after_a_refused_settings_wri
     assert!(!fault.accepted);
     let storage_error = || engine.subscribe().snapshot.storage.unwrap().error;
     let write_error = storage_error().expect("the write fault is exposed");
+    let storage_fault = || engine.subscribe().snapshot.storage.unwrap().fault;
+    assert_eq!(storage_fault(), Some(StorageFault::WriteFailed));
     let stored = |sql: &str, session: &str| -> i64 {
         db.query_row(sql, [session], |row| row.get(0)).unwrap()
     };
@@ -812,6 +814,7 @@ async fn saved_history_stays_readable_and_navigable_after_a_refused_settings_wri
         HistoryReadErrorCode::StorageUnavailable
     );
     assert_eq!(storage_error().as_deref(), Some(write_error.as_str()));
+    assert_eq!(storage_fault(), Some(StorageFault::Unreadable));
     assert!(
         engine
             .read_session_history(&b, HistoryWindow::Latest)
@@ -849,6 +852,7 @@ fn an_unreadable_store_keeps_its_own_error_and_refuses_navigation() {
     let engine = open(folder.path(), Arc::new(Peer::default()));
     let storage = engine.subscribe().snapshot.storage.unwrap();
     let error = storage.error.expect("the open failure is exposed");
+    assert_eq!(storage.fault, Some(StorageFault::Unreadable));
     assert!(
         !engine
             .dispatch(Command::SelectSession {

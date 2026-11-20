@@ -120,10 +120,9 @@ struct State {
     store: Option<HistoryStore>,
     epoch: String,
     sequence: u32,
+    // `fault` tells a refused write (committed history stays readable and navigation
+    // stays available, but nothing new is persisted) from unreadable storage.
     storage: Option<StorageState>,
-    // Set while the only storage fault is a refused write: committed history stays
-    // readable and navigation stays available, but nothing new is persisted.
-    storage_write_fault_only: bool,
 
     // Shared data: what every Session and the draft read.
     projects: HashMap<String, Project>,
@@ -735,8 +734,8 @@ impl Engine {
             storage: path.as_ref().map(|p| StorageState {
                 path: p.clone(),
                 error: None,
+                fault: None,
             }),
-            storage_write_fault_only: false,
             live: HashMap::new(),
             finishing_runtimes: vec![],
             finishing_sessions: HashSet::new(),
@@ -779,6 +778,7 @@ impl Engine {
                 state.storage = Some(StorageState {
                     path: path.unwrap_or_else(|| ":memory:".into()),
                     error: Some(error),
+                    fault: Some(StorageFault::Unreadable),
                 })
             }
         }
@@ -915,6 +915,7 @@ impl Engine {
                         .map(|s| s.path.clone())
                         .unwrap_or_else(|| ":memory:".into()),
                     error: Some(format!("History diagnostic read failed: {error}")),
+                    fault: Some(StorageFault::Unreadable),
                 }),
             ),
             Err(_) => (vec![], s.storage.clone()),
@@ -970,26 +971,41 @@ impl Engine {
     }
     /// Committed history may be read: storage is healthy or only a write was refused.
     fn history_readable(state: &State) -> bool {
-        !Self::storage_failed(state) || state.storage_write_fault_only
+        state
+            .storage
+            .as_ref()
+            .is_none_or(|s| s.error.is_none() || s.fault == Some(StorageFault::WriteFailed))
     }
     fn fail_storage(&self, state: &mut State, error: &str) {
         self.record_local_error(LocalError::StorageWrite);
-        let write_fault_only = Self::history_readable(state);
-        self.fail_storage_operation(state, "write", error);
-        state.storage_write_fault_only = write_fault_only;
+        // A write refused after history became unreadable leaves it unreadable.
+        let fault = if Self::history_readable(state) {
+            StorageFault::WriteFailed
+        } else {
+            StorageFault::Unreadable
+        };
+        self.fail_storage_operation(state, "write", error, fault);
     }
     fn fail_storage_read(&self, state: &mut State, error: &str) {
         self.record_local_error(LocalError::StorageRead);
-        self.fail_storage_operation(state, "read", error);
-        state.storage_write_fault_only = false;
+        self.fail_storage_operation(state, "read", error, StorageFault::Unreadable);
     }
     /// A read failed while a write fault is already exposed: keep that error and
     /// stop serving history, as a read failure on healthy storage would.
     fn fail_storage_read_after_write(&self, state: &mut State) {
         self.record_local_error(LocalError::StorageRead);
-        state.storage_write_fault_only = false;
+        if let Some(mut storage) = state.storage.clone() {
+            storage.fault = Some(StorageFault::Unreadable);
+            self.publish(state, EntityUpdate::StorageChanged { storage });
+        }
     }
-    fn fail_storage_operation(&self, state: &mut State, operation: &str, error: &str) {
+    fn fail_storage_operation(
+        &self,
+        state: &mut State,
+        operation: &str,
+        error: &str,
+        fault: StorageFault,
+    ) {
         let storage = StorageState {
             path: state
                 .storage
@@ -997,6 +1013,7 @@ impl Engine {
                 .map(|s| s.path.clone())
                 .unwrap_or_else(|| ":memory:".into()),
             error: Some(format!("History {operation} failed: {error}")),
+            fault: Some(fault),
         };
         state.stop_live_work();
         self.publish(state, EntityUpdate::StorageChanged { storage });
@@ -1015,7 +1032,6 @@ impl Engine {
         }
     }
     fn sequence_exhausted(state: &mut State) {
-        state.storage_write_fault_only = false;
         state.storage = Some(StorageState {
             path: state
                 .storage
@@ -1023,6 +1039,7 @@ impl Engine {
                 .map(|storage| storage.path.clone())
                 .unwrap_or_else(|| ":memory:".into()),
             error: Some("History sequence exhausted".into()),
+            fault: Some(StorageFault::Unreadable),
         });
         state.stop_live_work();
     }

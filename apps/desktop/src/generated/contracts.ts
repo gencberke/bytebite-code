@@ -9,7 +9,13 @@ export type AttachedMessageTarget = { "kind": "draft", expectedDraftRevision: st
 
 export type MessageAttachmentContent = { attachment: MessageAttachment, dataBase64: string, textPreview: string | null, };
 
-export type StorageState = { path: string, error: string | null, };
+export type StorageFault = "unreadable" | "writeFailed";
+
+export type StorageState = { path: string, error: string | null, 
+/**
+ * What still works while `error` is exposed; `None` exactly when storage is healthy.
+ */
+fault: StorageFault | null, };
 
 export type LocalErrorLogSnapshot = { path: string, content: string, warning: string | null, };
 

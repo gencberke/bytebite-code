@@ -127,7 +127,7 @@ fn entity_updates_keep_their_discriminators_and_fragment_boundary() {
         json!({"kind":"contentAppended","sessionId":"s","itemId":"i","field":"output","fragment":"next output","trimStartBytes":6}),
         json!({"kind":"draftChanged","setup":null}),
         json!({"kind":"runtimeRecoveryChanged","error":"Recovering owned runtimes"}),
-        json!({"kind":"storageChanged","storage":{"path":"/history.sqlite3","error":"write failed"}}),
+        json!({"kind":"storageChanged","storage":{"path":"/history.sqlite3","error":"write failed","fault":"writeFailed"}}),
     ];
     for update in cases {
         if update["kind"] == "sessionChanged" {

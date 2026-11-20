@@ -2,11 +2,12 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { SessionController } from '../../apps/desktop/src/app/session-controller.ts'
+import { composerBlockText } from '../../apps/desktop/src/components/composer/composer-availability.ts'
 import { RealProviders } from '../../apps/desktop/src/real-source/provider-source.ts'
 import { createRealWorkControlSource } from '../../apps/desktop/src/real-source/work-control-source.ts'
 import { partialWire } from './wire-fixture.ts'
 /** @import { HistoryReader } from '../../apps/desktop/src/app-source/history-reader.ts' */
-/** @import { CommandReceipt, ModelInfo, ModelSelection, SessionSummary, Snapshot } from '../../apps/desktop/src/generated/contracts.ts' */
+/** @import { CommandReceipt, ModelInfo, ModelSelection, SessionSummary, Snapshot, StorageFault } from '../../apps/desktop/src/generated/contracts.ts' */
 
 /** @type {ModelSelection} */
 const selection = { provider: 'Codex', model: 'model-a', effort: 'high' }
@@ -231,6 +232,25 @@ test('queue does not bypass storage, continuation or provider version blocks', a
     f.emit(initial)
     await f.controller.send('queue')
     assert.equal(f.commands.at(-1).kind, 'queueMessage')
+  } finally {
+    f.close()
+  }
+})
+
+test('the composer says saving stopped after a refused write, and history unavailable when it cannot be read', async () => {
+  const f = await fixture()
+  try {
+    const initial = f.readSnapshot()
+    const path = '/data/history.sqlite3'
+    /** @type {[StorageFault, string][]} */
+    const cases = [
+      ['writeFailed', 'Saving stopped. Restart Sphyrna to send'],
+      ['unreadable', 'History is unavailable']
+    ]
+    for (const [fault, text] of cases) {
+      f.emit({ ...initial, storage: { path, error: 'History write failed: disk I/O error', fault } })
+      assert.equal(composerBlockText(f.controller.block), text)
+    }
   } finally {
     f.close()
   }

@@ -4,6 +4,8 @@
 export type ComposerBlock =
   | { kind: 'connecting' }
   | { kind: 'history-unavailable' }
+  /** A write was refused: saved history stays readable, but nothing new is saved until restart. */
+  | { kind: 'saving-stopped' }
   | { kind: 'switching' }
   | { kind: 'updating-target' }
   | { kind: 'sending' }
@@ -22,6 +24,8 @@ export function composerBlockText(block: ComposerBlock): string {
       return 'Connecting to the engine…'
     case 'history-unavailable':
       return 'History is unavailable'
+    case 'saving-stopped':
+      return 'Saving stopped. Restart Sphyrna to send'
     case 'switching':
       return 'Switching session…'
     case 'updating-target':

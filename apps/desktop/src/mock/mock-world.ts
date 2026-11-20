@@ -441,7 +441,8 @@ export class MockWorld {
         this.recoveryProfile === 'storage-failure'
           ? {
               path: '/mock/application/history.sqlite3',
-              error: 'Simulated storage read failed. Restore storage and retry.'
+              error: 'Simulated storage read failed. Restore storage and retry.',
+              fault: 'unreadable'
             }
           : null,
       runtimeRecoveryError:

@@ -133,8 +133,13 @@ export async function applicationSettings(app, capture) {
   await closeSettings()
   const storageError = app.browser.$('[data-slot="storage-error"]')
   await storageError.waitForDisplayed()
-  assert.match(await storageError.getText(), /History unavailable.*History write failed: Settings write test failure/s)
-  assert.equal(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
+  assert.match(
+    await storageError.getText(),
+    /Saving stopped.*Saved history can still be read\. Restart Sphyrna to save new work\..*History write failed: Settings write test failure/s
+  )
+  const message = app.browser.$('textarea[aria-label="Message"]')
+  assert.equal(await message.getProperty('readOnly'), true)
+  assert.equal(await message.getAttribute('placeholder'), 'Saving stopped. Restart Sphyrna to send')
   await app.capture('settings-storage-fault')
 
   // Committed history stays readable while the write fault latches. Leaving the Session
