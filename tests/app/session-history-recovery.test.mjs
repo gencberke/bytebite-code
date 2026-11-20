@@ -442,6 +442,10 @@ test('an open output whose Turn folds across a gap releases its budget for anoth
     // The frozen view's output unmounts; the folded Turn mounts no output in its place.
     before.close()
     await settle()
+    // The controller releases unclaimed bodies on a timer set when it published the
+    // replacement; a timer set now runs after it (setImmediate turns can all finish
+    // before that timer is due, which made this test pass or fail by chance).
+    await new Promise((resolve) => setTimeout(resolve))
     const lease = await open(replacement, next.output, 'i2')
     assert.equal(lease.read().error, undefined)
     assert.equal(lease.read().text, next.body, 'another large output opens within the same budget')
