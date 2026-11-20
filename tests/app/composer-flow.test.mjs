@@ -5,10 +5,10 @@ import { ComposerFlow } from '../../apps/desktop/src/app/composer-flow.ts'
 
 const ready = (extra = {}) => ({ commandId: 'saved', accepted: true, sessionId: null, ...extra })
 
-test('a pending send keeps drafts and receipts with the Session that submitted them', async () => {
+test('a pending send keeps drafts and receipts with its Session and leaves other Sessions free to send', async () => {
   /** @type {AttachmentTarget} */
   let target = { kind: 'session', id: 'first' }
-  let resolve
+  const resolvers = []
   const calls = []
   const flow = new ComposerFlow(
     {
@@ -16,7 +16,7 @@ test('a pending send keeps drafts and receipts with the Session that submitted t
       submit: (command) => {
         calls.push(command)
         return new Promise((done) => {
-          resolve = done
+          resolvers.push(done)
         })
       }
     },
@@ -24,16 +24,28 @@ test('a pending send keeps drafts and receipts with the Session that submitted t
   )
   flow.setDraft('first draft')
   const pending = flow.send()
-  assert.equal(flow.read().sending, true)
+  assert.equal(flow.status().sending, true)
+  // Within one Session the lock holds.
+  await Promise.race([flow.send(), Promise.resolve()])
+  assert.equal(calls.length, 1)
+
   target = { kind: 'session', id: 'second' }
+  assert.equal(flow.status().sending, undefined)
   flow.setDraft('second draft')
-  await flow.send()
-  assert.deepEqual(calls, [{ kind: 'sendMessage', commandId: 'saved', sessionId: 'first', text: 'first draft' }])
-  resolve(ready())
+  const second = flow.send()
+  assert.deepEqual(calls, [
+    { kind: 'sendMessage', commandId: 'saved', sessionId: 'first', text: 'first draft' },
+    { kind: 'sendMessage', commandId: 'saved', sessionId: 'second', text: 'second draft' }
+  ])
+  resolvers[0](ready())
   await pending
-  assert.equal(flow.read().sending, false)
+  assert.equal(flow.status({ kind: 'session', id: 'first' }).sending, false)
+  assert.equal(flow.status().sending, true)
   assert.equal(flow.readDraft({ kind: 'session', id: 'first' }), '')
   assert.equal(flow.readDraft({ kind: 'session', id: 'second' }), 'second draft')
+  resolvers[1](ready())
+  await second
+  assert.equal(flow.readDraft({ kind: 'session', id: 'second' }), '')
   flow.close()
 })
 

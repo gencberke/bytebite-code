@@ -169,13 +169,15 @@ test('attachment-only Send waits for the capture and does not follow a changed d
   flow.files('paste', [text])
   const sending = flow.send()
   await setImmediate()
-  assert.equal(flow.read().sending, true)
+  assert.equal(flow.status().sending, true)
   assert.deepEqual(calls, [])
   target = other
   flow.setDraft('keep this separate draft')
   complete(metadata('parent'))
   await sending
-  assert.match(flow.read().error, /draft changed/)
+  // The refusal belongs to the draft that sent, not to the draft in view.
+  assert.equal(flow.status().error, undefined)
+  assert.match(flow.status(draft).error, /draft changed/)
   assert.deepEqual(calls, [])
   assert.equal(flow.readDraft(), 'keep this separate draft')
   assert.equal(source.draft(draft).length, 1)
@@ -231,7 +233,7 @@ test('an attached queue entry keeps captured settings and never uses the steerin
   flow.setDraft('follow up')
   flow.files('paste', [text])
   await flow.send('steer')
-  assert.match(flow.read().error, /cannot steer/)
+  assert.match(flow.status().error, /cannot steer/)
   const queuing = flow.send('queue')
   await setImmediate()
   next = { ...next, model: 'later' }

@@ -137,7 +137,7 @@ test('unsupported steering and configuration cannot fall through to a fresh Turn
     f.controller.setDraft('Keep this instruction')
     const before = f.commands.length
     await f.controller.send('steer')
-    assert.match(f.controller.composer.read().error, /steering is unavailable/i)
+    assert.match(f.controller.composer.status().error, /steering is unavailable/i)
     f.controller.configureWork({ runtimeMode: 'read-only' })
     await setImmediate()
     assert.equal(f.commands.length, before)
@@ -164,14 +164,14 @@ test('queue preserves per-Session drafts through refusal, lost receipt and navig
     f.controller.setDraft('For the first Session')
     f.setQueue(async (command) => receipt(command, false, 'Queue refused'))
     await f.controller.send('queue')
-    assert.match(f.controller.composer.read().error, /queue refused/i)
+    assert.match(f.controller.composer.status().error, /queue refused/i)
     assert.equal(f.controller.composer.readDraft({ kind: 'session', id: 's1' }), 'For the first Session')
 
     f.setQueue(async () => {
       throw new Error('Receipt lost')
     })
     await f.controller.send('queue')
-    assert.match(f.controller.composer.read().error, /receipt lost/i)
+    assert.match(f.controller.composer.status().error, /receipt lost/i)
     assert.equal(f.controller.composer.readDraft({ kind: 'session', id: 's1' }), 'For the first Session')
 
     let settle

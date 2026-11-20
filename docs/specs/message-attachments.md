@@ -83,7 +83,16 @@ entry, and attachment identity.
   main Tauri window receives native file drops and forwards them as
   `message-attachment-drop` enter/leave/drop events with one drag identity.
   The composer captures its target on entry, before the host grants dropped
-  paths. A stale gesture does not attach files to the next draft.
+  paths. A stale gesture does not attach files to the next draft. Only a
+  mounted, visible composer listens. While Settings or a modal dialog covers
+  it, or a Session switch is in progress, a drop shows no drop indicator,
+  attaches nothing and shows no message, as in T3 Code, whose drop target is
+  the mounted chat view.
+- Sending, send errors and the drop indicator belong to the draft or Session
+  that started them. Preparing or sending in one Session leaves other drafts
+  and Sessions free to send, continue, revert and remove attachments. A
+  newer error from another action replaces the composer error of the target
+  in view.
 - `prepare_message_attachment` takes optional `draftSessionId` and an
   `input` of kind `selectedPath` with `path`, or `bytes` with `name`
   and `dataBase64`. It returns the attachment's ID, name, kind, canonical

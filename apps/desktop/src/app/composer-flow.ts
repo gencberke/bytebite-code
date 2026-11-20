@@ -14,13 +14,15 @@ import type { ComposerBlock } from '../components/composer/composer-availability
 import type { AttachedMessageTarget, Command, CommandReceipt } from '../generated/contracts'
 
 export type ComposerSendMode = 'send' | 'queue' | 'steer'
+/** Transient composer state of one draft or Session, keyed like its draft. */
+export type ComposerTargetStatus = { sending?: boolean; error?: string; dragging?: boolean }
 export type ComposerFlowState = {
   drafts: Record<string, { text: string }>
-  sending: boolean
+  /** Sending, errors and drags belong to the target that started them, never to the composer in view. */
+  targets: Record<string, ComposerTargetStatus>
   attachments?: AttachmentState
-  error?: string
-  dragging?: boolean
 }
+const idle: ComposerTargetStatus = Object.freeze({})
 
 type ComposerContext = {
   target: AttachmentTarget
@@ -54,8 +56,7 @@ export class ComposerFlow {
   private closed = false
   private readonly listeners = new Set<() => void>()
   private readonly stopAttachments?: () => void
-  private stopDrag?: () => void
-  private drop?: { id: number; target: AttachmentTarget; isCurrent: () => boolean }
+  private readonly dragOwners = new Set<() => void>()
   private readonly unconfirmed = new Map<string, UnconfirmedSend>()
   private readonly source: ComposerSource
   private readonly context: () => ComposerContext
@@ -63,17 +64,10 @@ export class ComposerFlow {
   constructor(source: ComposerSource, context: () => ComposerContext) {
     this.source = source
     this.context = context
-    this.state = { drafts: {}, sending: false, attachments: source.attachments?.read() }
+    this.state = { drafts: {}, targets: {}, attachments: source.attachments?.read() }
     this.stopAttachments = source.attachments?.subscribe(() => {
       this.update({ attachments: source.attachments?.read() })
     })
-    this.native?.listenDrag(this.drag).then(
-      (stop) => {
-        if (this.closed) stop()
-        else this.stopDrag = stop
-      },
-      (error: unknown) => this.update({ error: String(error) })
-    )
   }
 
   read = () => this.state
@@ -86,6 +80,19 @@ export class ComposerFlow {
     if (this.closed) return
     this.state = { ...this.state, ...patch }
     for (const listener of this.listeners) listener()
+  }
+
+  private patch(key: string, patch: ComposerTargetStatus) {
+    this.update({ targets: { ...this.state.targets, [key]: { ...this.state.targets[key], ...patch } } })
+  }
+
+  /** The sending, error and drag state of a target; the composer in view by default. */
+  status = (target = this.target): ComposerTargetStatus => this.state.targets[attachmentTargetKey(target)] ?? idle
+
+  /** A newer error from another action replaces this target's composer error. */
+  dismissError(target = this.target) {
+    const key = attachmentTargetKey(target)
+    if (this.state.targets[key]?.error !== undefined) this.patch(key, { error: undefined })
   }
 
   get native(): NativeAttachmentSource | undefined {
@@ -126,24 +133,26 @@ export class ComposerFlow {
     this.native?.removeSession(sessionId)
     const key = attachmentTargetKey({ kind: 'session', id: sessionId })
     this.unconfirmed.delete(key)
-    if (!(key in this.state.drafts)) return
+    if (!(key in this.state.drafts) && !(key in this.state.targets)) return
     const drafts = { ...this.state.drafts }
+    const targets = { ...this.state.targets }
     delete drafts[key]
-    this.update({ drafts })
+    delete targets[key]
+    this.update({ drafts, targets })
   }
 
   intake = (origin: AttachmentOrigin, inputs: AttachmentInput[], target = this.target) => {
     if (this.closed) return []
     if (attachmentTargetKey(target) !== attachmentTargetKey(this.target)) {
-      this.update({ error: 'Attachment target changed. Choose files again.' })
+      this.patch(attachmentTargetKey(this.target), { error: 'Attachment target changed. Choose files again.' })
       return []
     }
     const source = this.source.attachments
     return source && 'intake' in source ? source.intake(target, origin, inputs) : []
   }
 
-  private showIntake({ reason }: AttachmentIntakeResult) {
-    this.update({ error: reason })
+  private showIntake(target: AttachmentTarget, { reason }: AttachmentIntakeResult) {
+    this.patch(attachmentTargetKey(target), { error: reason })
   }
 
   pick = async () => {
@@ -151,15 +160,16 @@ export class ComposerFlow {
     try {
       if (this.native && !this.closed) {
         const result = await this.native.pick(target, isCurrent)
-        if (isCurrent() && (result.ids.length || result.reason)) this.showIntake(result)
+        if (isCurrent() && (result.ids.length || result.reason)) this.showIntake(target, result)
       }
     } catch (error) {
-      if (isCurrent()) this.update({ error: String(error) })
+      if (isCurrent()) this.patch(attachmentTargetKey(target), { error: String(error) })
     }
   }
 
   files = (origin: 'drop' | 'paste', files: File[]) => {
-    if (this.native && !this.closed) this.showIntake(this.native.files(this.target, origin, files))
+    const target = this.target
+    if (this.native && !this.closed) this.showIntake(target, this.native.files(target, origin, files))
   }
 
   pasteText = (text: string) => {
@@ -172,24 +182,60 @@ export class ComposerFlow {
     return true
   }
 
-  private drag = (event: AttachmentDragEvent) => {
-    if (!this.native || this.closed) return
-    if (event.kind === 'enter') {
-      const { target, isCurrent = () => true } = this.context()
-      this.drop = { id: event.id, target, isCurrent }
-      this.update({ dragging: true })
-    } else if (this.drop?.id === event.id) {
-      const { target, isCurrent } = this.drop
-      this.drop = undefined
-      this.update({ dragging: false })
-      if (event.kind === 'drop' && isCurrent()) this.showIntake(this.native.paths(target, 'drop', event.paths))
+  /**
+   * Native file drops for a mounted, visible composer. Nothing listens while no
+   * composer is in view, and `accepts` refuses a gesture while the composer is
+   * covered or switching, so such a drop attaches nothing. Returns the release.
+   */
+  listenDrag = (accepts: () => boolean) => {
+    const native = this.native
+    if (!native || this.closed) return () => {}
+    let owned = true
+    let stopListening: (() => void) | undefined
+    let drop: { id: number; target: AttachmentTarget; isCurrent: () => boolean } | undefined
+    const end = () => {
+      if (drop) this.patch(attachmentTargetKey(drop.target), { dragging: false })
+      drop = undefined
     }
+    const onDrag = (event: AttachmentDragEvent) => {
+      if (!owned || this.closed) return
+      if (event.kind === 'enter') {
+        end()
+        if (!accepts()) return
+        const { target, isCurrent = () => true } = this.context()
+        drop = { id: event.id, target, isCurrent }
+        this.patch(attachmentTargetKey(target), { dragging: true })
+      } else if (drop?.id === event.id) {
+        const { target, isCurrent } = drop
+        end()
+        if (event.kind === 'drop' && accepts() && isCurrent())
+          this.showIntake(target, native.paths(target, 'drop', event.paths))
+      }
+    }
+    const release = () => {
+      owned = false
+      this.dragOwners.delete(release)
+      stopListening?.()
+      end()
+    }
+    this.dragOwners.add(release)
+    native.listenDrag(onDrag).then(
+      (stop) => {
+        if (owned) stopListening = stop
+        else stop()
+      },
+      (error: unknown) => {
+        if (owned) this.patch(attachmentTargetKey(this.target), { error: String(error) })
+      }
+    )
+    return release
   }
 
   removeAttachment = (id: string) => {
-    if (this.closed || this.state.sending) return
-    const result = this.source.attachments?.remove(this.target, id)
-    if (result) void result.catch((error: unknown) => this.update({ error: String(error) }))
+    const target = this.target
+    if (this.closed || this.status(target).sending) return
+    const result = this.source.attachments?.remove(target, id)
+    if (result) void result.catch((error: unknown) => this.patch(attachmentTargetKey(target), { error: String(error) }))
   }
 
   retryAttachment = (id: string) => {
@@ -198,7 +244,7 @@ export class ComposerFlow {
     const source = this.source.attachments
     if (source && 'pick' in source)
       void source.retry(target, id, isCurrent).catch((error: unknown) => {
-        if (isCurrent()) this.update({ error: String(error) })
+        if (isCurrent()) this.patch(attachmentTargetKey(target), { error: String(error) })
       })
     else source?.retry(target, id)
   }
@@ -209,10 +255,12 @@ export class ComposerFlow {
   }
 
   send = async (mode: ComposerSendMode = 'send', expectedTurnId?: string) => {
-    if (this.closed || this.state.sending) return
     const context = this.context()
     const { target, draft, turnId, block, canSubmitDraft, beforeSend, draftRevision = null } = context
     const key = attachmentTargetKey(target)
+    // One send at a time per target; other drafts and Sessions stay usable.
+    if (this.closed || this.status(target).sending) return
+    const fail = (error: string | undefined) => this.patch(key, { error })
     const unconfirmed = this.unconfirmed.get(key)
     if (unconfirmed && this.unchanged(target, unconfirmed)) return this.resend(unconfirmed, context)
     // An edited draft is a new message with its own command id.
@@ -220,12 +268,12 @@ export class ComposerFlow {
     const selected = target.kind === 'session' ? target.id : undefined
     const work = this.source.workControl
     if (mode !== 'send' && (!selected || !work)) {
-      this.update({ error: 'Work control is unavailable for this Session.' })
+      fail('Work control is unavailable for this Session.')
       return
     }
     const steerTurnId = expectedTurnId ?? turnId
     if (mode === 'steer' && (!work?.steer || !steerTurnId)) {
-      this.update({ error: 'Steering is unavailable for this Session.' })
+      fail('Steering is unavailable for this Session.')
       return
     }
     if (block && !(block.kind === 'turn-working' && mode !== 'send' && work)) return
@@ -235,32 +283,30 @@ export class ComposerFlow {
     const attachments = attachmentSource?.draft(target) ?? []
     const native = this.native
     if (attachments.length && (mode === 'steer' || (mode === 'queue' && !native))) {
-      this.update({
-        error: native ? 'Messages with attachments can be queued but cannot steer a Turn.' : this.attachmentQueueReason
-      })
+      fail(native ? 'Messages with attachments can be queued but cannot steer a Turn.' : this.attachmentQueueReason)
       return
     }
     if (!text.trim() && !attachments.length) return
     const crossFeatureBlock = beforeSend()
     if (crossFeatureBlock) {
-      this.update({ error: crossFeatureBlock })
+      fail(crossFeatureBlock)
       return
     }
     let snapshotId: string | undefined
     const mock = attachmentSource && 'admit' in attachmentSource ? attachmentSource : undefined
     if (!native && attachments.length) {
       if (!this.source.submitWithAttachments || !mock) {
-        this.update({ error: 'Attachments are unavailable for this Session.' })
+        fail('Attachments are unavailable for this Session.')
         return
       }
       const admission = mock.admit(target)
       if (!admission.ready) {
-        this.update({ error: admission.reason })
+        fail(admission.reason)
         return
       }
       snapshotId = admission.snapshot.id
     }
-    this.update({ sending: true, error: undefined })
+    this.patch(key, { sending: true, error: undefined })
     let consumeIds: string[] | undefined
     try {
       let receipt: CommandReceipt
@@ -274,7 +320,7 @@ export class ComposerFlow {
               ? { kind: 'session', sessionId: selected }
               : { kind: 'draft', expectedDraftRevision: draftRevision }
         if (mode === 'queue' && submission.kind !== 'queue') {
-          this.update({ error: 'The current model is unavailable for queued work.' })
+          fail('The current model is unavailable for queued work.')
           return
         }
         const launch = submission.kind === 'draft' ? this.source.captureAttachedDraft?.() : undefined
@@ -284,15 +330,13 @@ export class ComposerFlow {
         )
         if (this.closed) return
         if (!prepared.ready) {
-          this.update({ error: prepared.reason })
+          fail(prepared.reason)
           return
         }
         // A new draft has no saved Session identifier at the host. Refuse a
         // delayed Send if navigation or reconfiguration replaced that target.
         if (!selected && canSubmitDraft && !canSubmitDraft()) {
-          this.update({
-            error: 'The draft changed before its attachments were ready. Send again from the intended draft.'
-          })
+          fail('The draft changed before its attachments were ready. Send again from the intended draft.')
           return
         }
         const command = {
@@ -327,9 +371,10 @@ export class ComposerFlow {
           attachmentIds: attachments.map((item) => item.id),
           consumeIds
         })
-      this.update({ error: sendErrorText(error) })
+      fail(sendErrorText(error))
     } finally {
-      this.update({ sending: false })
+      // A Session removed meanwhile keeps no state.
+      if (key in this.state.targets) this.patch(key, { sending: false })
     }
   }
 
@@ -344,22 +389,23 @@ export class ComposerFlow {
 
   /** Resolve an unconfirmed send with its original command id, content and target. */
   private async resend(unconfirmed: UnconfirmedSend, context: ComposerContext) {
+    const key = attachmentTargetKey(context.target)
     const crossFeatureBlock = context.beforeSend()
     if (crossFeatureBlock) {
-      this.update({ error: crossFeatureBlock })
+      this.patch(key, { error: crossFeatureBlock })
       return
     }
-    const key = attachmentTargetKey(context.target)
     const capturedText = this.state.drafts[key]
-    this.update({ sending: true, error: undefined })
+    this.patch(key, { sending: true, error: undefined })
     try {
       const receipt = await this.source.submit(unconfirmed.command)
       if (this.unconfirmed.get(key) === unconfirmed) this.unconfirmed.delete(key)
       this.settle(receipt, context, capturedText, unconfirmed.consumeIds)
     } catch (error) {
-      this.update({ error: sendErrorText(error) })
+      this.patch(key, { error: sendErrorText(error) })
     } finally {
-      this.update({ sending: false })
+      // A Session removed meanwhile keeps no state.
+      if (key in this.state.targets) this.patch(key, { sending: false })
     }
   }
 
@@ -369,21 +415,21 @@ export class ComposerFlow {
     capturedText: { text: string } | undefined,
     consumeIds: string[] | undefined
   ) {
+    const key = attachmentTargetKey(target)
     if (!receipt.accepted) {
-      this.update({ error: receipt.error ?? 'Message was rejected' })
+      this.patch(key, { error: receipt.error ?? 'Message was rejected' })
       return
     }
     if (consumeIds) this.native?.consume(target, consumeIds)
-    const key = attachmentTargetKey(target)
     const current = this.state.drafts
     if (capturedText && current[key] === capturedText) this.update({ drafts: { ...current, [key]: { text: '' } } })
     if (!this.closed && target.kind !== 'session' && receipt.sessionId) firstMessageAccepted(receipt.sessionId)
   }
 
   close() {
+    for (const release of [...this.dragOwners]) release()
     this.closed = true
     this.stopAttachments?.()
-    this.stopDrag?.()
     this.listeners.clear()
   }
 }

@@ -72,6 +72,8 @@ export class SessionController {
   private desiredProjectId: string | null = null
   private inFlightSelection?: { id?: string; removed: boolean }
   private knownProjects = new Set<string>()
+  /** Continue and queued-message steering in flight, per Session. */
+  private readonly pendingWork = new Set<string>()
   /** The Session of each question draft, so deletion can discard drafts of unselected Sessions. */
   private questionDraftSessions = new Map<string, string>()
   private stopConversation?: () => void
@@ -407,7 +409,21 @@ export class SessionController {
     this.state = { ...this.state, ...value }
     for (const notify of this.listeners) notify()
   }
-  setError = (error?: string) => this.update({ error })
+  /** A newer error replaces the composer error of the target in view, so the latest error is the one shown. */
+  setError = (error?: string) => {
+    if (error !== undefined) this.composer.dismissError(this.composerTarget())
+    this.update({ error })
+  }
+  /** Runs one action per key at a time, so a repeated click while it is pending sends nothing. */
+  private once = async (key: string, run: () => Promise<unknown>) => {
+    if (this.closed || this.pendingWork.has(key)) return
+    this.pendingWork.add(key)
+    try {
+      await run()
+    } finally {
+      this.pendingWork.delete(key)
+    }
+  }
   questionDraft = (request: QuestionRequest): QuestionDraft => {
     const draft = this.state.questionDrafts[request.id]
     if (draft && !request.submitting) return draft
@@ -453,6 +469,10 @@ export class SessionController {
   setDraft = (value: string) => this.composer.setDraft(value)
   get attachmentTarget() {
     return this.composer.target
+  }
+  /** Sending, error and drag state of the composer target in view. */
+  get composerStatus() {
+    return this.composer.status(this.composerTarget())
   }
   get draftAttachments() {
     return this.composer.draftAttachments
@@ -550,14 +570,14 @@ export class SessionController {
     }
   }
   previewRevert = (turnId: string) => {
-    if (!this.closed && !this.state.selectionPending && !this.composer.read().sending && this.state.selected)
+    if (!this.closed && !this.state.selectionPending && !this.composerStatus.sending && this.state.selected)
       this.source.revert?.preview(this.state.selected, turnId)
   }
   cancelRevert = () => {
     if (!this.closed) this.source.revert?.cancel()
   }
   confirmRevert = () => {
-    if (!this.closed && !this.state.selectionPending && !this.composer.read().sending) this.source.revert?.confirm()
+    if (!this.closed && !this.state.selectionPending && !this.composerStatus.sending) this.source.revert?.confirm()
   }
   dismissRevert = () => {
     if (!this.closed) this.source.revert?.dismiss()
@@ -583,11 +603,21 @@ export class SessionController {
     const offer = this.restartContinuation
     if (this.closed || offer?.sessionId !== sessionId || offer.turnId !== turnId || !offer.canContinue || this.block)
       return
-    if (this.source.history) {
-      const history = this.source.history
-      return this.workAction(() => history.continue(sessionId, this.commandId()))
-    }
-    return this.action({ kind: 'continueInterruptedTurn', commandId: this.commandId(), sessionId, turnId })
+    const history = this.source.history
+    return this.once(`continue:${sessionId}`, () =>
+      history
+        ? this.workAction(() => history.continue(sessionId, this.commandId()))
+        : this.action({ kind: 'continueInterruptedTurn', commandId: this.commandId(), sessionId, turnId })
+    )
+  }
+
+  /** Steer the current Turn with a queued message; a repeated click while it is pending sends nothing. */
+  steerQueued = (sessionId: string, messageId: string, expectedTurnId: string) => {
+    const work = this.source.workControl
+    if (this.closed || !work?.steerQueued) return
+    return this.once(`steer:${sessionId}:${messageId}`, () =>
+      this.workAction(() => work.steerQueued!(sessionId, messageId, this.commandId(), expectedTurnId))
+    )
   }
 
   cancelRestart = (sessionId: string, turnId: string) => {
@@ -618,7 +648,7 @@ export class SessionController {
       return { kind: 'engine', reason: snapshot.runtimeRecoveryError, continuable: true }
     if (selectionPending) return { kind: 'switching' }
     if (configurePending) return { kind: 'updating-target' }
-    if (this.composer.read().sending) return { kind: 'sending' }
+    if (this.composerStatus.sending) return { kind: 'sending' }
     if (selected && !control) return { kind: 'loading-session' }
     const workspaceReason = !selected
       ? this.source.mockWorkspaces?.workspaceUnavailableReason(workspaceDraft.value)

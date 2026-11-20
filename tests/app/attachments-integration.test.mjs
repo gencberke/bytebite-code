@@ -102,7 +102,7 @@ test('preparation failure and rejected send retain text and all attachments unti
     controller.setDraft('Keep this text')
     world.clock.advance(500)
     await controller.send()
-    assert.match(controller.composer.read().error, /retry or remove/i)
+    assert.match(controller.composer.status().error, /retry or remove/i)
     assert.deepEqual(
       controller.draftAttachments.map((item) => item.id),
       [ready, bad]
@@ -113,7 +113,7 @@ test('preparation failure and rejected send retain text and all attachments unti
     world.clock.advance(500)
     world.profile = 'unavailable'
     await controller.send()
-    assert.match(controller.composer.read().error, /unavailable/i)
+    assert.match(controller.composer.status().error, /unavailable/i)
     assert.equal(controller.composer.readDraft({ kind: 'draft', id: 'new' }), 'Keep this text')
     assert.deepEqual(
       controller.draftAttachments.map((item) => item.id),
@@ -185,9 +185,9 @@ test('queue and steering with attachments explain the limitation and preserve th
     controller.setDraft('Keep for later')
     assert.match(controller.attachmentQueueReason, /cannot be queued or sent as steering/i)
     await controller.send('queue')
-    assert.equal(controller.composer.read().error, controller.attachmentQueueReason)
+    assert.equal(controller.composer.status().error, controller.attachmentQueueReason)
     await controller.send('steer')
-    assert.equal(controller.composer.read().error, controller.attachmentQueueReason)
+    assert.equal(controller.composer.status().error, controller.attachmentQueueReason)
     assert.equal(controller.composer.readDraft({ kind: 'session', id: id }), 'Keep for later')
     assert.equal(controller.draftAttachments[0].id, attachment)
     assert.equal(controller.read().workControl.sessions[id].queue.length, 0)
@@ -403,8 +403,10 @@ test('a delayed first send cannot move captured attachments into a newly selecte
     release()
     await sending
     assert.equal(world.snapshot().sessions.length, 1)
-    assert.match(controller.composer.read().error, /capture is unavailable/i)
+    // The refusal belongs to the project draft that sent, not to the draft in view.
+    assert.equal(controller.composerStatus.error, undefined)
     await controller.openDraft(project)
+    assert.match(controller.composerStatus.error, /capture is unavailable/i)
     assert.equal(controller.draftAttachments[0].id, attachment)
     assert.equal(controller.composer.readDraft({ kind: 'draft', id: 'project:ledger' }), 'Send to the ledger project')
     assert.deepEqual(controller.composer.read().attachments.saved, [])
@@ -459,7 +461,7 @@ test('a picker bound to an earlier composer cannot attach to a new selection', a
     await controller.select(controller.read().snapshot.sessions[0].id)
     assert.deepEqual(controller.intakeAttachments('select', [file('wrong-target.txt')], target), [])
     assert.deepEqual(controller.draftAttachments, [])
-    assert.match(controller.composer.read().error, /attachment target changed/i)
+    assert.match(controller.composer.status().error, /attachment target changed/i)
   } finally {
     close()
   }

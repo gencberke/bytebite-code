@@ -75,6 +75,7 @@ import {
 } from './session-list-mapping'
 import { contextUsageView, conversationArtifacts, turnTaskList, turnTokensLabel } from './conversation-mapping'
 import { SettingsScreen } from './settings-screen'
+import { ComposerDropOwner } from './composer-drop-owner'
 import { useAppearance } from './use-appearance'
 import { useProviders } from './use-providers'
 import type { SettingsPageId } from '@/components/settings/settings-view'
@@ -91,7 +92,10 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const appearance = useAppearance(controller.source.appearance)?.draft
   const { snapshot, selected, draftProjectId, workspaceDraft } = state
   const composerState = useSyncExternalStore(controller.composer.subscribe, controller.composer.read)
-  const error = composerState.error ?? state.error
+  // The composer in view shows only its own target's state. Another action's
+  // newer error replaces it (SessionController.setError), so the latest error shows.
+  const composerStatus = controller.composerStatus
+  const error = composerStatus.error ?? state.error
   const { select, action, configure, openDraft, chooseTarget, addProject, answer, send, stop, setDraft } = controller
   const [renaming, setRenaming] = useState<string>()
   const [deleting, setDeleting] = useState<SessionSummary>()
@@ -392,7 +396,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
             ? () => setAttachmentPickerTarget(attachmentTarget)
             : undefined
       }
-      onRemoveAttachment={attachmentSource && !composerState.sending ? controller.removeAttachment : undefined}
+      onRemoveAttachment={attachmentSource && !composerStatus.sending ? controller.removeAttachment : undefined}
       onInspectAttachment={
         native
           ? (attachmentId) => setNativeInspection({ kind: 'draft', target: attachmentTarget, attachmentId })
@@ -504,9 +508,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
       autoFocus
     />
   )
-  const composer = attachmentSource ? (
+  const intake = attachmentSource ? (
     <AttachmentIntake
-      nativeDragging={composerState.dragging}
+      nativeDragging={composerStatus.dragging}
       onTextPaste={native ? controller.composer.pasteText : undefined}
       onFiles={(origin, files) => {
         if (native) controller.composer.files(origin, files)
@@ -521,6 +525,13 @@ export function SessionScreen({ controller }: { controller: SessionController })
     </AttachmentIntake>
   ) : (
     composerContent
+  )
+  const composer = native ? (
+    <ComposerDropOwner listenDrag={controller.composer.listenDrag} accepts={() => !controller.read().selectionPending}>
+      {intake}
+    </ComposerDropOwner>
+  ) : (
+    intake
   )
   const workspaceSource = controller.source.workspaces
   const mockWorkspaces = controller.source.mockWorkspaces
@@ -969,10 +980,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                             : undefined
                         }
                         onSteer={(id) => {
-                          if (turn && workSource?.steerQueued)
-                            void controller.workAction(() =>
-                              workSource.steerQueued!(selected, id, controller.commandId(), turn.id)
-                            )
+                          if (turn) void controller.steerQueued(selected, id, turn.id)
                         }}
                       />
                     ) : null}

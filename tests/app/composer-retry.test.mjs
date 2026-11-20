@@ -208,7 +208,7 @@ for (const mode of /** @type {ComposerSendMode[]} */ (['send', 'queue', 'steer']
       flow.setDraft('Check the failing test')
       await flow.send(mode)
       assert.equal(engine.messages.length, 1)
-      assert.match(flow.read().error, /may not have been sent/)
+      assert.match(flow.status().error, /may not have been sent/)
       assert.equal(flow.readDraft(), 'Check the failing test')
 
       // A later change to the next model must not alter the message being resolved.
@@ -220,7 +220,7 @@ for (const mode of /** @type {ComposerSendMode[]} */ (['send', 'queue', 'steer']
       assert.equal(engine.messages.length, 1)
       assert.equal(engine.dispatched.length, 2)
       assert.deepEqual(engine.dispatched[1], engine.dispatched[0])
-      assert.equal(flow.read().error, undefined)
+      assert.equal(flow.status().error, undefined)
       assert.equal(flow.readDraft(), '')
     } finally {
       close()
@@ -237,7 +237,7 @@ test('an attached message whose reply was lost keeps its attachments until the r
     flow.files('paste', [new File(['notes'], 'notes.txt', { type: 'text/plain' })])
     await setImmediate()
     await flow.send()
-    assert.match(flow.read().error, /may not have been sent/)
+    assert.match(flow.status().error, /may not have been sent/)
     assert.equal(source.attachments.draft(target).length, 1)
 
     await flow.send()
@@ -258,7 +258,7 @@ test('a refusal and then a successful send leave one message; deliberate repeats
   try {
     flow.setDraft('Same words')
     await flow.send()
-    assert.equal(flow.read().error, 'The provider is updating.')
+    assert.equal(flow.status().error, 'The provider is updating.')
     assert.equal(flow.readDraft(), 'Same words')
     // The engine saved the refusal under the first command id, so this Send needs a new one.
     await flow.send()
@@ -273,7 +273,7 @@ test('a refusal and then a successful send leave one message; deliberate repeats
     engine.loseReply = (command, attempt) => attempt === 1
     flow.setDraft('Fix the typo')
     await flow.send()
-    assert.match(flow.read().error, /may not have been sent/)
+    assert.match(flow.status().error, /may not have been sent/)
     flow.setDraft('Fix the typo, please')
     await flow.send()
     assert.equal(engine.messages.length, 4)
@@ -308,7 +308,7 @@ test('a first message committed before its reply was lost resolves its receipt a
     controller.setDraft('Plan the release')
     await controller.send()
     assert.equal(engine.messages.length, 1)
-    assert.match(controller.composer.read().error, /may not have been sent/)
+    assert.match(controller.composer.status().error, /may not have been sent/)
 
     await controller.chooseTarget('/b', null)
     controller.setDraft('Draft B text')
@@ -348,7 +348,7 @@ test('a first message that never reached the host cannot start a Session with th
     controller.setDraft('Plan the release')
     await controller.send()
     assert.equal(engine.messages.length, 0)
-    assert.match(controller.composer.read().error, /may not have been sent/)
+    assert.match(controller.composer.status().error, /may not have been sent/)
 
     await source.providers.select('other', 'choose-other')
     await setImmediate()
@@ -358,7 +358,7 @@ test('a first message that never reached the host cannot start a Session with th
     assert.equal(starts.length, 2)
     assert.deepEqual(starts[1], starts[0])
     assert.equal(engine.messages.length, 0)
-    assert.match(controller.composer.read().error, /draft changed/)
+    assert.match(controller.composer.status().error, /draft changed/)
     assert.equal(controller.composer.readDraft(), 'Plan the release')
 
     // Only a deliberate new Send uses the provider the user chose.
