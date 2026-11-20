@@ -91,7 +91,7 @@ provider pauses the queue without changing ownership; an unsupported captured
 mode is refused rather than replaced. Draft commands are fenced by provider and
 draft revision. Model/effort changing, steering and queue editing/reordering are
 not added by this extension. Assembled evidence is in the
-[mode extension plan](../plans/claude-engine.md#provider-mode-extension-2026-11-16).
+[mode extension plan](../archive/claude-engine-2026-11-20.md#provider-mode-extension-2026-11-16).
 
 ## Captured model and reasoning effort
 

@@ -1,5 +1,7 @@
 # Brief: screenshots of Orca for Sphyrna's design reference
 
+> Archived 2026-11-20. Historical record, not a current plan or authority. A reference capture brief, not a current assignment; the captures are mapped in [Orca screens](../reference/orca-screens.md).
+
 Status: queued (partial historical execution; remaining reference coverage is not verified). This plan is not a current capture assignment. Use the [reference map](../reference/orca-screens.md) and [current designs](../design/surfaces.md) to identify what is still needed before resuming.
 
 A self-contained task for an agent (or a person) with access to a running Orca desktop app.

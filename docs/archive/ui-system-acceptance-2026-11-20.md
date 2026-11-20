@@ -1,5 +1,7 @@
 # UI system and design acceptance
 
+> Archived 2026-11-20. Historical record, not a current plan or authority. Superseded by the D-53 redesign and the native fixture/app comparison in [GEN-130](https://linear.app/gencberke/issue/GEN-130).
+
 Status: queued
 
 Prepare comparable fixture and native evidence for the

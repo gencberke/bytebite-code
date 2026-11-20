@@ -11,6 +11,17 @@ checkout may need a transfer or rerun. The recorded result and build identity
 remain useful provenance; absence is never a fresh pass. A later correction is
 a dated annotation or successor link, not silent rewriting of an observation.
 
+## Plans archived 2026-11-20
+
+Finished or superseded plans from the M1 work, kept with their original context:
+
+- [Claude engine](claude-engine-2026-11-20.md) (result: GEN-15).
+- [M1 investigations](m1-investigations-2026-11-20.md) (GEN-14 done; packaging is GEN-28).
+- [UI system and design acceptance](ui-system-acceptance-2026-11-20.md) (superseded by GEN-130).
+- [Session work controls](session-work-controls-2026-11-20.md) (GEN-19 built).
+- [Orca reference captures](orca-screenshot-brief-2026-11-20.md).
+- [Engine checks](engine-checks-2026-11-16.md), archived 2026-11-16 (GEN-64/61).
+
 ## Tracking before Linear
 
 Task tracking moved to Linear on 2026-11-15 ([tracking](../workflows/tracking.md)).

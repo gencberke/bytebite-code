@@ -1,5 +1,7 @@
 # Claude Code engine integration
 
+> Archived 2026-11-20. Historical record, not a current plan or authority. The Claude engine work is merged and connected; current facts are in [Claude Code](../specs/claude-code.md) and the result in [GEN-15](https://linear.app/gencberke/issue/GEN-15).
+
 Status: active
 
 ## Goal and authority

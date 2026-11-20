@@ -373,8 +373,7 @@ T3 Code has three separate mechanisms. Switching providers inside a session is d
 Checkpoint detection and initial baselines for folders that become Git repositories
 and worktree management remain open. Claude protocol decisions are agreed (D-44)
 and the Claude adapter runs through the provider boundary in the production
-host; the owner's acceptance of connected Claude Sessions is
-[GEN-15](https://linear.app/gencberke/issue/GEN-15).
+host ([GEN-15](https://linear.app/gencberke/issue/GEN-15)).
 
 ## Paged history
 

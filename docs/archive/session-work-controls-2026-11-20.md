@@ -1,5 +1,7 @@
 # Session work controls
 
+> Archived 2026-11-20. Historical record, not a current plan or authority. GEN-19 is built and connected; current behavior is in [session continuation](../specs/session-continuation.md), [queued messages](../specs/queued-messages-draft.md) and [Codex](../specs/codex.md).
+
 Status: draft
 
 [GEN-19](https://linear.app/gencberke/issue/GEN-19) lets a saved Session choose

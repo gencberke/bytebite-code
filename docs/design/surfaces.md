@@ -53,8 +53,8 @@ Keep the Turn status and actionable Stop/queue/Resume and guidance
 receipts; the model/options controls already provide the relevant choices.
 D-55 brings a working line back: a working Turn ends with the sidebar's ring
 and "Working". It also keeps Stop in the composer while a draft is written
-(no separate Stop above it) and drops the launch's Connection details row;
-those two wait for the real app.
+(no separate Stop above it) and drops the launch's Connection details row
+([GEN-140](https://linear.app/gencberke/issue/GEN-140)).
 
 New Session uses the empty conversation view with launch controls above the composer, a little above the panel's middle; sending the first message starts it. After Capy it shows no visible title: the app's hammerhead, still and faint in the text color, rises above the launch controls, and gives way on a short window. The send button is a rounded square; Stop takes its place with the same fill. The composer floats over the transcript: the transcript runs on beneath it and fades out along the panel's foot, its end stopping clear of the composer. The composer is a pane with a light rim and sheen along its top, opaque by default; the Glass composer setting (Appearance › Transparency, owner choice 2026-11-20) turns it into liquid glass at the transparency amount. The task list docked above it shares the surface; other docked items keep their card. The model-maker mark appears in the model pill and each picker model; an instance name is a group heading only when multiple instances of that provider exist. Plan mode has a visible toolbar button and shortcut when supported. Typing `/` at the draft start opens provider Skills and Sphyrna commands; a selected skill becomes a pill. The exact Sphyrna commands remain undecided. See `components/new-session/` and `components/composer/` fixtures.
 

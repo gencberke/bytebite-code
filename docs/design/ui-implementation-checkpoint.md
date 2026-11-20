@@ -19,43 +19,17 @@ comparisons and the owner’s decisions as each surface is connected. States
 pending on the GEN-30 checklist keep that status. The surface table and the
 [mock-first register](mock-first-baseline.md) below describe earlier builds.
 
-**Managed workspace launch:** `new-session/new-session:managedPickerOpen`,
+**States built with the M1 connections:** `new-session/new-session:managedPickerOpen`,
 `new-session/launch-connection:managedDetailsOpen` and
-`session-list/workspace-session:managed` are provisional states of existing
-composites, pending owner acceptance in [GEN-18](https://linear.app/gencberke/issue/GEN-18).
+`session-list/workspace-session:managed` ([GEN-18](https://linear.app/gencberke/issue/GEN-18));
+`session-requests/approval-card:mcpConnector` ([GEN-131](https://linear.app/gencberke/issue/GEN-131));
+`session-timeline/plans-and-notices:providerProcessFailure` ([GEN-133](https://linear.app/gencberke/issue/GEN-133));
+`session-timeline/tool-run:externalToolsRunning` and `externalToolsSettled`
+([GEN-134](https://linear.app/gencberke/issue/GEN-134)); `composer/work-control:applied`
+and `rejected` ([GEN-19](https://linear.app/gencberke/issue/GEN-19)). Whether each is
+accepted is on its issue.
 
-**MCP connector approval:** `session-requests/approval-card:mcpConnector` is a
-provisional state of the shared approval card, pending owner acceptance in
-[GEN-131](https://linear.app/gencberke/issue/GEN-131).
-
-**Provider process failure:** `session-timeline/plans-and-notices:providerProcessFailure`
-is a provisional state of the Turn outcome notice, pending owner acceptance in
-[GEN-133](https://linear.app/gencberke/issue/GEN-133).
-
-**Codex tool activity:** `session-timeline/tool-run:externalToolsRunning` and
-`externalToolsSettled` are provisional tool-run states for
-[GEN-134](https://linear.app/gencberke/issue/GEN-134).
-
-**Steering receipts:** `composer/work-control:applied` and `rejected` are
-provisional states of the existing work dock for
-[GEN-19](https://linear.app/gencberke/issue/GEN-19).
-
-**GEN-130 comparison (2026-11-20):** the surfaces connected today (shell, sidebar and tabs, New session, Session view with composer and request cards, Changes, Settings Appearance and Providers) are compared natively with this revision; the pairs and listed differences are on [GEN-130](https://linear.app/gencberke/issue/GEN-130). Not accepted. States built since: the provider update and version states of `status-bar/status-bar`, `settings/provider-management` and `composer/composer` (owner approved 2026-11-20, [GEN-137](https://linear.app/gencberke/issue/GEN-137)), and the compact Providers page with its management actions (pending, GEN-130). From the owner's D-55 choices: the Session tab's "···" menu (`session-tabs/session-tab-strip:tabActionsMenuOpen`) and the signed-out setup (`new-session/launch-connection:signedOut`), owner approved 2026-11-20 with their listed differences; the working line with the sidebar's ring as the owner chose it (in the app); the idle Codex composer reference (`composer/work-modes:codexIdle`, pending); the landing fixture is retired.
-
-The native app now keeps Stop in the composer while a draft is typed, opens
-Session actions on the chosen tab, and uses the macOS application menu to
-quit. The comparisons and remaining visible differences are recorded on
-[GEN-19](https://linear.app/gencberke/issue/GEN-19).
-
-**What is connected (code scan, 2026-11-20):** entries below that call these
-fixture-only or unconnected are out of date. Connected in the real app: bounded
-paging with the top-edge loader, the queue (add, remove, resume), permission and
-Plan modes, the read-only composer when a Session cannot continue, the storage,
-runtime-recovery and action error notices, and the Motion setting. A host hook
-for forcing a resync exists in acceptance builds. Not connected: steering, model
-and option changes, Fork, attachments, the slash menu, search, the Activity
-view, question Cancel, and the restart Continue/Cancel notice. This is what the
-source contains, not a visual comparison.
+**GEN-130 comparison (2026-11-20):** every M1 surface connected at `e3ae7b6` is compared natively with this revision; the pairs and listed differences are on [GEN-130](https://linear.app/gencberke/issue/GEN-130). States built since: the provider update and version states of `status-bar/status-bar`, `settings/provider-management` and `composer/composer` ([GEN-137](https://linear.app/gencberke/issue/GEN-137)), the compact Providers page with its management actions, and from the owner's D-55 choices the Session tab's "···" menu (`session-tabs/session-tab-strip:tabActionsMenuOpen`), the signed-out setup (`new-session/launch-connection:signedOut`), the working line with the sidebar's ring and the idle Codex composer reference (`composer/work-modes:codexIdle`). The landing fixture is retired.
 
 **Where the design contract stood (2026-11-15, superseded by the current working revision above):** no fixture revision was
 approved as the baseline yet, and no parity pass has been accepted. The owner
@@ -127,18 +101,18 @@ First parity pass, 2026-11-13, dirty tree on HEAD `eb28811`. Evidence: [`artifac
 | Collapsed Project group, Project bar | Clicking the Project bar folds the group (D-37). It has `aria-expanded`/`aria-controls`, hover and open-menu backgrounds, and gets focus back after a rename. | Folding verified. Focus after rename was not exercised natively. | `sidebar-collapsed-group` against pending `projectGroupFolded`. With no chevron, only the missing rows show that a group is folded (owner's choice). The rename field shifts the name about 7 px. | Not accepted. |
 | Session row menu, Remove Project dialog | `SessionMenuButton` and `RemoveProjectDialog` composites. Project menu has icons and a separator before Remove. | Verified (open, rename, pin, remove). | `sidebar-row-menu` matches pending `rowActionsMenuOpen`. The keyboard-opened menu highlights "Rename" (capture method). Project menu (`main/project-menu-*`) has no fixture. | Not accepted. |
 | Status bar | Working-Session count only. | Verified. | `status-bar`: CPU/memory and keep-awake are absent (unsupported). The bar is empty when nothing is working. | Not accepted. |
-| Composer in a Session: idle, working, stopping, working draft | `ComposerBlock` reasons in the composite. Typing is allowed while working (UI-3). Drafts are kept per Session (UI-5). | UI-3 and UI-5 asserted in the main case. The UI-5 send/switch race was not exercised. | `composer-idle` matches pending `work-modes:codexIdle`; `composer-working`, `composer-working-draft`, `composer-stopping` match pending `codexSession*` (the working draft keeps a separate Stop until D-55 item 3 lands). | Not accepted. |
+| Composer in a Session: idle, working, stopping, working draft | `ComposerBlock` reasons in the composite. Typing is allowed while working (UI-3). Drafts are kept per Session (UI-5). | UI-3 and UI-5 asserted in the main case. The UI-5 send/switch race was not exercised. | `composer-idle` matches pending `work-modes:codexIdle`; `composer-working`, `composer-working-draft`, `composer-stopping` match pending `codexSession*`. | Not accepted. |
 | Composer that cannot continue | Read-only with an engine reason and a "New session" action. | Not reached in a native case. | Fixture only (pending `codexSessionCannotContinue`). | Not accepted. |
 | Model picker | Unchanged. | Verified. | `composer-model-open` matches `modelPickerOpen` in anatomy. Rows have no descriptions because the contract carries none ([engine needs](engine-needs.md)). | Not accepted. |
-| Launch: Project, folder, no folder | The picker's empty-folder copy and the no-target reason are in composites. | Verified. | `launch-project` and `launch-folder` match. The owner kept the collapsed "Connection details" row (D-37). The no-folder state (`main/launch-first-*`) has no fixture. | Not accepted. |
-| Launch: Connection details open, untested version | Empty lines are dropped. The version title drops the binary name. | Verified (version case). | `launch-connection` (ready, checked) matches pending `readyDetailsOpen` (D-37). Before approval, the reviewer questions the heavy full-width Check Codex button, raw mode wording, and an editable Workspace field next to the picker. The resolved path stays, because it differs from the typed one under symlinks. `launch-version` matches pending `stateNotices`. | Not accepted. |
+| Launch: Project, folder, no folder | The picker's empty-folder copy and the no-target reason are in composites. | Verified. | `launch-project` and `launch-folder` match. D-55 removes the collapsed "Connection details" row ([GEN-140](https://linear.app/gencberke/issue/GEN-140)); D-37's choice to keep it is superseded. The no-folder state (`main/launch-first-*`) has no fixture. | Not accepted. |
+| Launch: Connection details open (superseded by D-55, removed by GEN-140), untested version | Empty lines are dropped. The version title drops the binary name. | Verified (version case). | `launch-connection` (ready, checked) matches pending `readyDetailsOpen` (D-37). Before approval, the reviewer questions the heavy full-width Check Codex button, raw mode wording, and an editable Workspace field next to the picker. The resolved path stays, because it differs from the typed one under symlinks. `launch-version` matches pending `stateNotices`. | Not accepted. |
 | Turn: working, settled folded and expanded, runs open, file changes | Tool-call wording composite. The answer is the last completed reply. Hour times without a leading zero. | Verified. | `turn-working`, `turn-settled-folded`, `turn-settled-expanded`, `turn-runs-open`, `turn-file-changes` match. Token count is absent (no data). | Not accepted. |
 | Turn: failed, interrupted | `TurnOutcomeNotice`. Interrupted without an error shows one notice. | Verified (failure and interrupt cases). | Folded `turn-failed-notice` and `turn-interrupted` match pending `turnOutcomes`. The reply streams in as it arrives. After a failure or interruption, the opened Turn keeps the cut-off text, while a relaunch does not show it; the owner chose to keep it ([D-37](../decisions.md#d-37-project-groups-recents-approval-options-and-launch-connection) item 6). | Not accepted. |
 | Approval: pending, Details open, sending | Option buttons are labels only; the provider's option explanations are under Details (D-37). | Verified. | `approval-dock` and `window-approval` match the layout and focus ring. `approval-details-open` against pending `optionDescriptionsInDetails`. `approval-submitted` matches `sendingAnswer`, including the ring: the card takes focus back when the chosen option is disabled. With Details open, the raw provider JSON below the option list is cut at the 288 px scrolling body; the owner kept it for now (2026-11-13), to revisit if it causes trouble. | Not accepted. |
 | Approval receipt | Receipt keeps the subject and answer (UI-4). It can say delivery is uncertain. | UI-4 asserted in the live flow. Not checked after a relaunch. | `approval-receipt` matches. The settle time is absent ([engine needs](engine-needs.md)). | Not accepted. |
 | Storage, runtime-recovery and action errors | `state-notices.tsx` composites. | Not reached natively. | Fixture only (pending `stateNotices`). | Not accepted. |
 | Resync while streaming (UI-1) | Buffered events survive the detail reread. | Not verified. It needs a host hook to force `resyncRequired` ([engine needs](engine-needs.md)). | Not applicable. | Not accepted. |
-| Window chrome, titlebar More menu | More menu = Session items + Quit. | Quit was not exercised. | `window-settled`, `window-new-session`. PAR-1: resolved by GEN-47 (overlay title bar; the traffic lights sit in the reserved inset). The More menu was not captured. | Not accepted. |
+| Window chrome | Traffic lights and tabs; Session actions on each tab's "···", Quit on ⌘Q and the app menu (D-55). | Verified with the tab menu and app-menu Quit (GEN-19). | `window-settled`, `window-new-session`. PAR-1: resolved by GEN-47 (overlay title bar; the traffic lights sit in the reserved inset). The tab menu pair is `tab-menu`. | Not accepted. |
 | Narrow window (760 px) | Unchanged. | Captured. | `narrow` is paired with `settledSession` only; there is no approved narrow fixture. | Not accepted. |
 | Center header / folder identity | No change. The title-less header stays. | Not applicable. | PAR-2 open design question. | No new placement approved. |
 

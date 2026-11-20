@@ -98,30 +98,29 @@ agreed spec, which the agent writes from T3 Code's behavior where none exists
 closes only when the real app matches the approved design
 ([separate tracks](workflows/journey.md#design-and-engine-on-separate-tracks)).
 
-Since 2026-11-20 the engine side of these rows is built and passes its headless
-checks. Most of what remains is connecting it in the real app, fixing the
-engine gaps that would disturb daily use, matching the redesign and packaging.
-The [M1 closeout](plans/m1-closeout.md) plan holds the assessment and the order
-the owner agreed.
+Since `e3ae7b6` (2026-11-20) these rows are built and connected in the real
+app; each issue holds its state. What remains for M1 is packaging, the final
+design sign-off and acceptance. The [M1 closeout](plans/m1-closeout.md) plan
+holds the order the owner agreed.
 
-| Result | Issue | Depends on |
-| --- | --- | --- |
-| Claude Code works as a provider: first message, follow-up, approval, Stop, restart and resume | [GEN-15](https://linear.app/gencberke/issue/GEN-15) | Built and connected in the real app; waits for the owner to try and accept it |
-| The color theme (Neutral, Warm or Cool, in light and dark), window transparency and motion are chosen in Settings and applied by the app (D-46, D-47) | [GEN-47](https://linear.app/gencberke/issue/GEN-47) | Built and connected in the real app; waits for the owner to try and accept it. The shared design baseline is separate ([GEN-30](https://linear.app/gencberke/issue/GEN-30)) |
-| Provider instances and accounts are managed in Settings; providers are rechecked when their settings change (checks at startup and for a workspace already run) | [GEN-16](https://linear.app/gencberke/issue/GEN-16), [GEN-17](https://linear.app/gencberke/issue/GEN-17) | Settings storage; instance boundary |
-| A Session can start without choosing a folder | [GEN-18](https://linear.app/gencberke/issue/GEN-18) | Spec |
-| Steer running work; change model and options (permission and Plan mode changes are already connected; queue editing and reordering are outside M1, D-39) | [GEN-19](https://linear.app/gencberke/issue/GEN-19) | Both adapters; spec |
-| Any provider question can be answered or cancelled | [GEN-20](https://linear.app/gencberke/issue/GEN-20), [GEN-21](https://linear.app/gencberke/issue/GEN-21) (Enter bug) | Spec |
-| Tasks, token usage and the live plan show in the conversation (saved plan cards already show) | [GEN-22](https://linear.app/gencberke/issue/GEN-22) | Spec |
-| Files and images can be attached; file links open the chosen editor | [GEN-23](https://linear.app/gencberke/issue/GEN-23), [GEN-24](https://linear.app/gencberke/issue/GEN-24) | Spec; settings |
-| General settings save; titles are generated, also when Codex has MCP servers configured; error logs are kept | [GEN-25](https://linear.app/gencberke/issue/GEN-25), [GEN-26](https://linear.app/gencberke/issue/GEN-26), [GEN-135](https://linear.app/gencberke/issue/GEN-135), [GEN-27](https://linear.app/gencberke/issue/GEN-27) | Settings storage |
-| A newer provider version keeps working; an update shows in the status bar and one action updates every provider (D-54) | [GEN-136](https://linear.app/gencberke/issue/GEN-136), [GEN-80](https://linear.app/gencberke/issue/GEN-80), [GEN-137](https://linear.app/gencberke/issue/GEN-137) | Spec from T3 Code; the owner choices listed on GEN-80 |
-| A Codex request to approve an MCP tool is answered; a question with an unknown field still shows; MCP tool calls and web searches show what they did | [GEN-131](https://linear.app/gencberke/issue/GEN-131), [GEN-132](https://linear.app/gencberke/issue/GEN-132), [GEN-134](https://linear.app/gencberke/issue/GEN-134) | Codex adapter |
-| A provider that fails says why | [GEN-133](https://linear.app/gencberke/issue/GEN-133) | Runtime |
-| The app is installable | [GEN-28](https://linear.app/gencberke/issue/GEN-28) | Owner choice of code identity |
-| Pending designs are approved; keyboard and hover are tried by hand; window chrome matches | [GEN-30](https://linear.app/gencberke/issue/GEN-30), [GEN-31](https://linear.app/gencberke/issue/GEN-31), [GEN-32](https://linear.app/gencberke/issue/GEN-32), [GEN-33](https://linear.app/gencberke/issue/GEN-33) | Owner review |
-| The real app matches the redesigned fixtures on every connected surface (D-53) | [GEN-130](https://linear.app/gencberke/issue/GEN-130) | Each surface's connection; owner acceptance of the pairs |
-| M1 acceptance on Codex and Claude Code | [GEN-29](https://linear.app/gencberke/issue/GEN-29) | Everything above |
+| Result | Issue |
+| --- | --- |
+| Claude Code works as a provider: first message, follow-up, approval, Stop, restart and resume | [GEN-15](https://linear.app/gencberke/issue/GEN-15) |
+| The color theme (Neutral, Warm or Cool, in light and dark), window transparency and motion are chosen in Settings and applied by the app (D-46, D-47) | [GEN-47](https://linear.app/gencberke/issue/GEN-47) |
+| Provider instances and accounts are managed in Settings; providers are rechecked when their settings change (checks at startup and for a workspace already run) | [GEN-16](https://linear.app/gencberke/issue/GEN-16), [GEN-17](https://linear.app/gencberke/issue/GEN-17) |
+| A Session can start without choosing a folder | [GEN-18](https://linear.app/gencberke/issue/GEN-18) |
+| Steer running work; change model and options (permission and Plan mode changes are already connected; queue editing and reordering are outside M1, D-39) | [GEN-19](https://linear.app/gencberke/issue/GEN-19) |
+| Any provider question can be answered or cancelled | [GEN-20](https://linear.app/gencberke/issue/GEN-20), [GEN-21](https://linear.app/gencberke/issue/GEN-21) (Enter bug) |
+| Tasks, token usage and the live plan show in the conversation (saved plan cards already show) | [GEN-22](https://linear.app/gencberke/issue/GEN-22) |
+| Files and images can be attached; file links open the chosen editor | [GEN-23](https://linear.app/gencberke/issue/GEN-23), [GEN-24](https://linear.app/gencberke/issue/GEN-24) |
+| General settings save; titles are generated, also when Codex has MCP servers configured; error logs are kept | [GEN-25](https://linear.app/gencberke/issue/GEN-25), [GEN-26](https://linear.app/gencberke/issue/GEN-26), [GEN-135](https://linear.app/gencberke/issue/GEN-135), [GEN-27](https://linear.app/gencberke/issue/GEN-27) |
+| A newer provider version keeps working; an update shows in the status bar and one action updates every provider (D-54) | [GEN-136](https://linear.app/gencberke/issue/GEN-136), [GEN-80](https://linear.app/gencberke/issue/GEN-80), [GEN-137](https://linear.app/gencberke/issue/GEN-137) |
+| A Codex request to approve an MCP tool is answered; a question with an unknown field still shows; MCP tool calls and web searches show what they did | [GEN-131](https://linear.app/gencberke/issue/GEN-131), [GEN-132](https://linear.app/gencberke/issue/GEN-132), [GEN-134](https://linear.app/gencberke/issue/GEN-134) |
+| A provider that fails says why | [GEN-133](https://linear.app/gencberke/issue/GEN-133) |
+| The app is installable | [GEN-28](https://linear.app/gencberke/issue/GEN-28) |
+| Pending designs are approved; keyboard and hover are tried by hand; window chrome matches | [GEN-30](https://linear.app/gencberke/issue/GEN-30), [GEN-31](https://linear.app/gencberke/issue/GEN-31), [GEN-32](https://linear.app/gencberke/issue/GEN-32), [GEN-33](https://linear.app/gencberke/issue/GEN-33) |
+| The real app matches the redesigned fixtures on every connected surface (D-53) | [GEN-130](https://linear.app/gencberke/issue/GEN-130) |
+| M1 acceptance on Codex and Claude Code | [GEN-29](https://linear.app/gencberke/issue/GEN-29) |
 
 Before a feature expands, establish its boundary. Each is a structure change
 with its own issue under [GEN-55](https://linear.app/gencberke/issue/GEN-55); [architecture](architecture.md#planned-structure-changes)

@@ -5,19 +5,17 @@ future/current assignment, not a second product spec or a rolling chat transcrip
 Tasks and ownership are in Linear ([tracking](../workflows/tracking.md)); a plan
 holds the technical detail an issue links to. Historical package assignments are in [archive](../archive/README.md).
 
-| Plan | Lifecycle | Entry gate |
+| Plan | Lifecycle | Purpose |
 | --- | --- | --- |
-| [Engine checks](../archive/engine-checks-2026-11-16.md) | archived | GEN-64/61 implementation and selected-check record; current commands live in testing. |
-| [Claude engine](claude-engine.md) | active | The engine work (GEN-59, GEN-87) is done and merged; the plan stays open until the owner accepts connected Claude Sessions ([GEN-15](https://linear.app/gencberke/issue/GEN-15)). |
-| [Paged history](paged-history-brief.md) | draft | Retained technical scope and acceptance matrix for the built paging, which the owner accepted in scope ([GEN-11](https://linear.app/gencberke/issue/GEN-11)). No separate old assignment resumes. |
-| [Workspace Changes read boundary](changes-read-boundary.md) | active | Covers workspace binding (GEN-95), Git configuration isolation (GEN-93), per-file patches (GEN-96) and partial results for large status listings (GEN-99). |
-| [History text and recovery](history-recovery.md) | queued | GEN-13 findings; text fidelity is done (GEN-94). Recovery after a lost anchor (GEN-98), file revision fencing (GEN-97) and body release (GEN-100) remain. |
-| [UI system and design acceptance](ui-system-acceptance.md) | queued | GEN-63 and GEN-30; prepare valid evidence for the owner walkthrough. |
-| [Session work controls](session-work-controls.md) | draft | Specify next-message selection and provider-specific steering, and verify queue ordering and recovery for GEN-19. |
-| [M1 investigations](m1-investigations.md) | queued | The Claude protocol investigation is done ([GEN-14](https://linear.app/gencberke/issue/GEN-14)); installable packaging ([GEN-28](https://linear.app/gencberke/issue/GEN-28)) remains. No current model-call or configuration authority. |
-| [Orca reference captures](orca-screenshot-brief.md) | queued, partially performed | Confirm outstanding reference needs before another capture assignment ([GEN-51](https://linear.app/gencberke/issue/GEN-51)). |
-| [M1 closeout](m1-closeout.md) | active | The 2026-11-20 assessment of M1 and the order the owner agreed: connection, engine fixes, design parity, packaging, review and acceptance ([GEN-29](https://linear.app/gencberke/issue/GEN-29)). Each track starts when the owner assigns a session. |
+| [M1 closeout](m1-closeout.md) | active | The 2026-11-20 assessment of M1 and the order the owner agreed: connection, engine fixes, design parity, packaging, review and acceptance ([GEN-29](https://linear.app/gencberke/issue/GEN-29)). |
+| [Workspace Changes read boundary](changes-read-boundary.md) | active | Workspace binding, Git configuration isolation, per-file patches and partial results for large status listings (GEN-93, GEN-95, GEN-96, GEN-99). |
+| [History text and recovery](history-recovery.md) | queued | GEN-13 findings on history text and recovery (GEN-94, GEN-97, GEN-98, GEN-100). |
+| [Paged history](paged-history-brief.md) | draft | Technical scope and acceptance matrix for the built paging ([GEN-11](https://linear.app/gencberke/issue/GEN-11)). |
 | [Structure revision after M1](structure-revision.md) | draft | Research input for the brainstorm with the owner after the M1 review ([GEN-66](https://linear.app/gencberke/issue/GEN-66)). Assigns nothing. |
+
+Archived plans (engine checks, Claude engine, M1 investigations, UI system
+acceptance, session work controls, Orca reference captures) are listed in the
+[archive](../archive/README.md).
 
 A new plan begins with `Status: draft`, `queued`, `active` or `blocked`, followed
 by the goal/user outcome, scope/exclusions, path owners, one completion owner,

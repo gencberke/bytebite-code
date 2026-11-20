@@ -29,24 +29,17 @@ baseline and owner acceptance remain distinct. The working foundation includes:
 - Task tracking moved to Linear; old codes are translated in the
   [old identifier map](backlog.md#old-identifiers).
 
-The M1 integration connects managed workspaces, next-message model and effort,
-Codex steering, reported task and usage data, and restart continuation.
-General and Session view settings save through the real app, including the
-title model and preferred editor. Provider profiles, file and image attachments,
-editor links and the local error log have real app routes. Provider version
-warnings and updates follow [D-54](decisions.md#d-54-provider-versions-follow-t3-code).
-
-The [M1 closeout plan](plans/m1-closeout.md) keeps the starting assessment
-and agreed order. See the issue results for checks of the assembled build.
-Packaging and owner acceptance are separate steps.
+Since `e3ae7b6` the M1 connections are in the real app as well: managed
+workspaces, next-message model and effort, Codex steering, task and usage data,
+restart continuation, the General and Session view settings, provider profiles,
+attachments, editor links, the local error log and provider version warnings
+and updates ([D-54](decisions.md#d-54-provider-versions-follow-t3-code)).
 
 ## Now and next
 
-See the [board](https://linear.app/gencberke/project/sphyrna-e25be85fa014).
-The independent [GEN-13 review](journeys.md#gen-13-independent-foundation-review--2026-11-18)
-establishes the follow-up work on the history and Changes foundation. Claude
-Code runs in `main` behind the provider boundary; what is left is the owner's
-acceptance in [GEN-15](https://linear.app/gencberke/issue/GEN-15).
+See the [board](https://linear.app/gencberke/project/sphyrna-e25be85fa014) for
+what remains in M1 and what waits for the owner; the
+[M1 closeout plan](plans/m1-closeout.md) keeps the agreed order.
 
 Two things shape every remaining feature:
 
@@ -56,17 +49,12 @@ Two things shape every remaining feature:
   instead of boxes, four type sizes, one radius and spacing rhythm, the
   hammerhead mark). Its fixtures on `main` are the revision every visible change
   is compared with ([checkpoint](design/ui-implementation-checkpoint.md)). The
-  approval covers their look; states the design walk-through
-  ([GEN-30](https://linear.app/gencberke/issue/GEN-30)) still lists as pending
-  keep that status.
-  The first native comparisons are recorded in
-  [GEN-130](https://linear.app/gencberke/issue/GEN-130). The owner's follow-up
-  choices are in [D-55](decisions.md#d-55-design-parity-choices-from-the-first-native-comparison).
-  The [design checkpoint](design/ui-implementation-checkpoint.md) records
-  the resulting references. The owner accepts the baseline using native
-  fixture/app pairs for connected surfaces
+  approval covers their look. The owner's choices from the native comparison
+  ([GEN-130](https://linear.app/gencberke/issue/GEN-130)) are
+  [D-55](decisions.md#d-55-design-parity-choices-from-the-first-native-comparison);
+  the owner accepts the baseline with native fixture/app pairs
   ([UI parity](workflows/ui-parity.md)).
-- **Code structure:** the structure changes from the architecture plan are open
+- **Code structure:** the structure changes from the architecture plan are tracked
   under [GEN-55](https://linear.app/gencberke/issue/GEN-55). Each one is the first step of the feature it blocks
   ([architecture](architecture.md#planned-structure-changes)). The larger
   revision after M1 is shaped with the owner; its research input is the
@@ -78,21 +66,11 @@ Two things shape every remaining feature:
   on `main`, which is the shared daily checkout and may include uncommitted work.
   Branch and commit rules are in the [working agreement](working-agreement.md#git). Do not
   stash, reset or switch another session's work.
-- **Worktrees:** use `git worktree list` for the current inventory. The three
-  GEN-19 work-mode checkouts were retired on 2026-11-20. Their uncommitted
-  changes can be restored from the binary patches in
-  `artifacts/recovery/2026-11-20-engine-closeout/`. Its manifest records the
-  base commit and verified Git tree for each patch. The same directory holds
-  the focused test records from the retired M1 engine checkouts.
-  The 27 older worktrees were retired on 2026-11-15. On
-  2026-11-16 the branches already contained in `main` were deleted, and so were
-  the five `codex/r5-paging-*` checkpoint branches: 97–99% of their added lines
-  are in `main` and the rest was superseded there. Their exact commits stay in
-  the local preservation bundle
-  (`artifacts/recovery/2026-11-14-worktree-preservation/named-refs.bundle`); three
-  are also on `origin`. The
+- **Worktrees:** use `git worktree list` for the current inventory and create
+  one only for substantial parallel work. Retired checkouts can be restored from
+  `artifacts/recovery/` (manifests per date); the
   [disposition record](archive/architecture-recovery-2026-11-15.md#one-checkout-and-worktree-disposition)
-  remains. Create a worktree only for substantial parallel work.
+  explains the 2026-11-15 retirement.
 - **Evidence** under `artifacts/` is local and ignored by Git. Transfer or rerun
   it in another checkout; its absence is never a fresh pass.
 - **Native tests** script only the external provider; UI, Tauri, engine, adapter

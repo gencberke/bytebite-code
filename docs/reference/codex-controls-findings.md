@@ -56,4 +56,4 @@ passive app-server initialize with `sandbox_mode="read-only"`,
 Turn was started by either startup probe. Sphyrna's fixed Read only mapping is
 therefore read-only/on-request; there is no fallback after a rejected policy.
 Assembled model-flow results belong in the GEN-19 mode extension record in
-[the active plan](../plans/claude-engine.md#provider-mode-extension-2026-11-16).
+[the active plan](../archive/claude-engine-2026-11-20.md#provider-mode-extension-2026-11-16).

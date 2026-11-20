@@ -115,7 +115,7 @@ was read again on 2026-11-16: explicit deny rules apply in bypass mode, managed
 settings can disable it, and some interaction/restriction checks still apply.
 These are documented provider guarantees, distinct from installed observations.
 The extension's current verification and remaining gaps belong in the
-[implementation plan](../plans/claude-engine.md#provider-mode-extension-2026-11-16).
+[implementation plan](../archive/claude-engine-2026-11-20.md#provider-mode-extension-2026-11-16).
 
 ## Entities
 

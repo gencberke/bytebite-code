@@ -98,11 +98,8 @@ check (`crates/sphyrna-claude/src/lib.rs:266-278`). The owner judged on
 The first native comparisons and the owner's
 [D-55](../decisions.md#d-55-design-parity-choices-from-the-first-native-comparison)
 choices are recorded in [GEN-130](https://linear.app/gencberke/issue/GEN-130).
-Commit `d42b6f5` restores the Working line with the sidebar ring, updates
-`app-shell:changesOpen` to show workspace Changes, retires the landing fixture
-and refines the capture pairs. The tab-actions menu has a pending fixture.
 The [design checkpoint](../design/ui-implementation-checkpoint.md) records the
-remaining design references and their approval status.
+design references; their approval is on the issues.
 
 General uses `settings/application-settings` and Providers uses the compact
 layout from `settings:providers`, as recorded in [surfaces](../design/surfaces.md).

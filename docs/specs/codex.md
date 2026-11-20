@@ -54,7 +54,7 @@ entries retain their captured modes. Draft commands bind to the provider instanc
 and current draft revision so a delayed Full access selection cannot affect a
 different draft. Exiting Plan and asking to implement is a later Turn on the same
 conversation. The mode extension's assembled evidence is recorded in the
-[active implementation plan](../plans/claude-engine.md#provider-mode-extension-2026-11-16);
+[active implementation plan](../archive/claude-engine-2026-11-20.md#provider-mode-extension-2026-11-16);
 source changes alone do not establish installed-provider acceptance.
 
 ## Protocol and lifecycle

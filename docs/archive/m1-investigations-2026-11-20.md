@@ -1,5 +1,7 @@
 # M1 investigations
 
+> Archived 2026-11-20. Historical record, not a current plan or authority. The Claude investigation finished as [GEN-14](https://linear.app/gencberke/issue/GEN-14); packaging is [GEN-28](https://linear.app/gencberke/issue/GEN-28) and the [M1 closeout plan](../plans/m1-closeout.md).
+
 Status: queued (2026-11-13); not dispatched. This is retained scope for a future request, not current execution or model-call authority.
 
 Two bounded investigations from the [roadmap](../roadmap.md). Each ends in a findings file and a list of owner

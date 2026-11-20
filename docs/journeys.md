@@ -45,7 +45,7 @@ The assembled deterministic checks passed: 22 Claude adapter process cases,
 3 real-engine/SQLite cases, 14 peer cases, 21 existing runtime/registry/admission
 cases, and the resolved-model persistence case. Native C2-command and C6 also
 passed for the Codex path after the shared-runtime move. Source identity, evidence
-paths and command/check limits are in the [engine plan](plans/claude-engine.md#observed-checks).
+paths and command/check limits are in the [engine plan](archive/claude-engine-2026-11-20.md#observed-checks).
 
 This proves an engine slice, not Claude availability in the ordinary UI. No live
 model call, native Claude journey, final design comparison or owner acceptance
