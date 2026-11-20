@@ -38,7 +38,7 @@ Record live and scripted results separately, including effective policy, CLI/mod
 source/build identity, actual disk effects and owned-process cleanup. Do not log
 credentials or mutate global account/configuration settings for a test.
 
-Implemented commands for this package:
+Implemented commands for this gate:
 
 | Command | Required role |
 | --- | --- |
@@ -96,7 +96,8 @@ version` to capture the composer advisory and compact Providers row against
 the pending fixtures, or `--ui-parity --case provider-version-fixtures` to
 capture those fixtures without the scripted peer. Compare the matching
 `pnpm test:native --mock --case providers` captures separately; neither establishes
-installed-provider account isolation or complete J01 management.
+installed-provider account isolation or complete provider management in the
+launch and providers journey.
 
 `pnpm test:native --ui-parity --case version-broken` changes the scripted Codex
 release after a draft has been composed in a saved Session. The real engine
@@ -200,7 +201,7 @@ the corresponding real and fixture states in light and dark. Only the external
 provider is scripted. Hidden captures do not establish physical input or animation
 timing, and the provisional transparency note still needs owner acceptance.
 
-## Recovery A2 focused native flow
+## First assembled history and message flow
 
 The real history/message smoke is selected with
 `pnpm test:native --ui-parity --case paging-smoke`. It creates completed Turns
@@ -224,7 +225,7 @@ movement. It does not inject domain events or replace IPC/storage. Result JSON
 retains input diagnostics. This is
 automated real-app evidence, not physical-wheel/trackpad acceptance.
 
-The A4 version asserts that the same Item stays within 2 CSS px after prepend
+The later history-foundation version asserts that the same Item stays within 2 CSS px after prepend
 and all mounted message hydration. A separate UI-created persisted long message
 forces actual `read_history_text` calls: a transport gate delays delivery of
 their unmodified real responses, first while the reader stays still and then
@@ -232,10 +233,10 @@ while the reader chooses a different Item. Eight pending/settled frame samples
 protect both positions. Short messages arrive complete inline and cannot prove
 the delayed body path. The original Jump/send/file/restart assertions remain;
 adjacent `--case chat-scroll` guards live follow, reader-held settlement and Stop.
-See [the A4 record](journeys.md#a4-older-message-reading-position) for source,
+See [the reading-position record](journeys.md#a4-older-message-reading-position) for source,
 red/green results, images and remaining PH/physical-input limits.
 
-## Recovery A3 chat viewport comparison
+## Chat viewport library comparison
 
 `pnpm test:native --ui-parity --case chat-scroll` exercises real streaming,
 near-end following, reader-held settlement, Jump to latest, same-Session
@@ -249,12 +250,12 @@ acceptance. A motion-mode screenshot alone does not verify animation timing.
 The assembled assistant-ui candidate failed preservation at a 40 px distance
 and was removed. Original/restored runs pass. A separate exploratory native
 prepend-offset probe found 42.25 px drift on both implementations; its source
-and failures remain in the [A3 evidence](journeys.md#a3-assistant-ui-comparison-and-diff-candidate).
-That historical probe is preserved. A4 registers the stronger ordinary-message
+and failures remain in the [library comparison evidence](journeys.md#a3-assistant-ui-comparison-and-diff-candidate).
+That historical probe is preserved. The history foundation registers the stronger ordinary-message
 offset and delayed-hydration assertions in paging-smoke; its selected pass does
 not establish complete nested/eviction/resync anchor correctness.
 
-## A3 Pierre provider-card cases
+## Pierre provider-card cases
 
 - `pnpm test:native --codex --case C2-file`: real provider add/update/delete,
   multi-hunk numbers and literal prefixes; exact Copy diff against the OS clipboard;
@@ -278,15 +279,15 @@ plain text. Evidence and narrower adoption/read-revision limits are on the
 ## Runner and artifacts
 
 - Start with a native launch-and-interact smoke test before expanding the suite. Validate the tool on this host instead of assuming that a browser test reaches the native app.
-- Prefer the currently documented WebdriverIO Tauri service with its embedded WebDriver for the macOS skeleton. Verify compatible package versions and plugin configuration during implementation. Use test-only build/launch configuration; the automation listener and permissions must be absent from the normal app build.
+- Prefer the currently documented WebdriverIO Tauri service with its embedded WebDriver for the macOS native runner. Verify compatible package versions and plugin configuration during implementation. Use test-only build/launch configuration; the automation listener and permissions must be absent from the normal app build.
 - Do not enable IPC mocking for acceptance. A Vite/Chrome browser mode is useful for isolated UI work but is not native acceptance.
 - Wait for observable conditions with bounded timeouts; do not depend on arbitrary sleeps. Use fake-provider gates where lifecycle ordering needs to be controlled. Each run owns its temporary directory and child processes and cleans them up on success and failure.
-- Save the tested build/configuration, scenario results, relevant logs and failure screenshots to an ignored artifact directory. Keep reproducible commands and a concise result table in the package delivery record; do not commit bulky recordings or machine-specific artifacts.
+- Save the tested build/configuration, scenario results, relevant logs and failure screenshots to an ignored artifact directory. Keep reproducible commands and a concise result table in the delivery record; do not commit bulky recordings or machine-specific artifacts.
 - `source.json` records the commit and uncommitted changes when the native run starts, whether they changed during the run, and whether the build was reused. `build.json` and `staging.json` record executable hashes. For final-tree evidence build during the run. With `--built`, the recorded source identifies the test checkout and the executable hashes identify the reused build.
 - A runner unable to open or control the native app reports failure or an unmet prerequisite. It must not silently skip scenarios while returning an overall passing result. Record manual native observations separately if automation is blocked, and leave the automated criterion open.
 - Expose focused acceptance commands and an aggregate repo check command that includes native acceptance. Choose them by change impact during development and at delivery. The aggregate must report unmet native prerequisites clearly rather than claiming full verification.
 
-The shared runner originated in the walking-skeleton package. Commands are below; historical skeleton evidence lives in [walking-skeleton-brief.md](archive/walking-skeleton-brief.md) and Codex C/L evidence in [first-codex-brief.md](archive/first-codex-brief.md). Today only A2 and A5 remain of the skeleton, as test-adapter evidence.
+The shared runner originated in the first test-adapter (walking-skeleton) delivery. Commands are below; historical skeleton evidence lives in [walking-skeleton-brief.md](archive/walking-skeleton-brief.md) and Codex C/L evidence in [first-codex-brief.md](archive/first-codex-brief.md). Today only A2 and A5 remain of the skeleton, as test-adapter evidence.
 
 `pnpm test:native --built --ui-parity --case external-tools` drives scripted
 Codex MCP calls and a web search while running and after completion. It checks
@@ -327,7 +328,7 @@ Run from the repository root:
 | `pnpm test:native --ui-focus` | Explicit F1–F6 native fixture inspection, isolated from provider work. `--built --case F5` reuses the acceptance binary and focuses the palette regression. Full physical-input prerequisites must pass; otherwise exits nonzero as `unverified`. |
 | `pnpm test:native --ui-parity` | Explicit design-parity captures ([UI parity](workflows/ui-parity.md)). `--case pairs` runs `main`, `approval`, `interrupt`, `failure`, `version`, `setup`, `mcp-approval`, `external-tools` and then `fixtures` to join their fixture/app pairs. Both themes are required under `ui-parity/pairs/`. A missing capture or comparison region fails the case. `--case fixtures` captures the fixtures by themselves. The combined pairs run is separate from `pnpm check`. |
 | `pnpm contracts` / `pnpm contracts:check` | Regenerate types / fail on stale committed output before checking frontend consumers. |
-| `pnpm lint` / `pnpm format:check` | Focused static checks. `format:check` runs Prettier only, on the paths in `scripts/format-paths.mjs` (no Rust, no unrelated bulk reformat of U1); Rust format is `cargo fmt --all --check`, a separate `pnpm check` step. |
+| `pnpm lint` / `pnpm format:check` | Focused static checks. `format:check` runs Prettier only, on the paths in `scripts/format-paths.mjs` (no Rust, no unrelated bulk reformat of the existing UI); Rust format is `cargo fmt --all --check`, a separate `pnpm check` step. |
 
 Install with `pnpm install`. Verified locally on 2026-11-11: macOS arm64,
 Rust/Cargo 1.99.1 with rustfmt/clippy (pinned by `rust-toolchain.toml`, so a newer
@@ -369,7 +370,7 @@ to engine-state diagnostics.
 The scenarios create temporary workspaces and gate only the external peer.
 They wait for visible state/text or a peer stage, with 12s (test-adapter skeleton) or 15s (Codex suites) condition bounds,
 30s native startup and 5s WebDriver requests without retries. Peer cleanup is
-bounded at 7s in the walking skeleton and 10s for the Codex suites' owned-process checks. Routine teardown waits for the host's shutdown path
+bounded at 7s in the test-adapter skeleton suite and 10s for the Codex suites' owned-process checks. Routine teardown waits for the host's shutdown path
 before emergency service teardown/PID cleanup, and leaked children fail the run.
 Presentation inspection waits for finite animations and paint frames, not sleeps.
 The fake protocol, frame bounds and watchdog defaults are documented in
@@ -387,7 +388,7 @@ case drift and JavaScript-exact u32 sequence representation. It is not a compone
 unit suite. Native acceptance covers ordinary user flows instead of repeating
 them across layers.
 
-The correction package extends these existing tests rather than adding a parser
+The Codex correction work extends these existing tests rather than adding a parser
 unit suite: C1 uses isolated normal executable-search inputs and configuration /
 catalog frames larger than 128 KiB; C2-file expands real update hunks and retains
 add/delete bodies; C6 quits double-forked/reparented work with an unrelated live
@@ -478,7 +479,7 @@ connected product user flow and from owner visual approval.
 
 ## Review and completion
 
-The package spec owns the acceptance matrix. Its report records each scenario as passed, failed or unverified, with the command and evidence location. Distinguish automated native acceptance from manual native checks and fixture inspection. Do not mark the roadmap step or spec implemented while a required acceptance criterion is unverified.
+The feature's spec owns the acceptance matrix. Its report records each scenario as passed, failed or unverified, with the command and evidence location. Distinguish automated native acceptance from manual native checks and fixture inspection. Do not mark the roadmap step or spec implemented while a required acceptance criterion is unverified.
 
 The feature's completion owner runs the selected combined checks once its connected
 changes are ready and checks the evidence against the agreed outcome. This is the
@@ -711,7 +712,7 @@ workspace launch and relaunch without a preselected workspace. The case uses
 isolated app data outside the checkout and captures the picker and workspace
 notice alongside their fixtures in light and dark.
 Fixtures under `tests/fixtures/projects-and-sessions/` are an unchanged logical
-dump from the accepted 1b native N2 run, with provenance and hashes.
+dump from the accepted native N2 run for subsequent messages and Codex resume, with provenance and hashes.
 
 Project creation needs the real macOS folder chooser, beyond the embedded
 WebDriver's DOM input. `SPHYRNA_MANUAL_PICKER=1 pnpm check` (or the focused native
@@ -790,7 +791,7 @@ The scripted attachment parity case supplies the light and dark pairs.
 
 ## Evidence records and current-tree limits
 
-The [archive index](archive/README.md) routes to each accepted package's exact
+The [archive index](archive/README.md) routes to each accepted delivery's exact
 commands, build hashes, passed/failed/unverified results and live-call ledger.
 These are observations of those revisions. Existing dirty UI fixes do not inherit
 their runtime or visual acceptance. The current [parity checkpoint](design/ui-implementation-checkpoint.md)
@@ -910,7 +911,7 @@ failed attempts and mock/real visual comparisons.
 
 ## Blocking question subset
 
-The R5 scripted Codex cases run the real source, engine and adapter through the
+The scripted Codex question cases run the real source, engine and adapter through the
 shared QuestionCard; only the external provider is scripted. Run sequentially:
 
 ```sh
@@ -924,10 +925,11 @@ They exercise required single choice/Other, navigation drafts, accepted answers
 across renderer reload, outcome-less native closure, Stop, host-loss expiry and
 pre-submit native expiry without replay. The separate `--mock --case conversation`
 reference includes multiple choice and simulated cancellation/uncertainty; those
-are not proof of a real provider capability. PC-14 keeps a submitted Codex answer
+are not proof of a real provider capability. A submitted Codex answer stays
 unconfirmed even when its Turn completes, because the wire closure has no
-answer-specific outcome. Installed-provider question/Plan fidelity remains a
-separate live gate; these cases establish neither full J05 nor owner acceptance.
+answer-specific outcome (settled under [GEN-20](https://linear.app/gencberke/issue/GEN-20)).
+Installed-provider question and Plan fidelity is a separate live gate, run
+under GEN-20; these scripted cases alone are not owner acceptance.
 
 For the connection path, `pnpm test:native --built --ui-parity --case
 question-lifecycle` exercises Answer, Stop with an unanswered question, and
@@ -990,8 +992,8 @@ matching native build. The default route runs 15 distinct real-app cases seriall
 `large-output`, `history-diff-revisions`, `history-file-pages`, `history-pressure`,
 `history-read-retry`, `history-selection`, `history-resync`, `chat-scroll`,
 `history-multi-restart`, `history-migration` and `history-corruption`.
-The deterministic aggregate also registers this package; an individual package
-pass does not imply a global aggregate pass.
+The deterministic aggregate also registers these cases; a pass of this suite
+alone does not imply a global aggregate pass.
 
 Only external provider peers are scripted. Native tests drive actual UI/IPC,
 engine, adapter and SQLite, delay actual requests/responses without changing
@@ -1017,7 +1019,7 @@ and sampled CPU is not a percentile or input-latency benchmark. A read-only
 acceptance getter/trace supplies diagnostics, never behavior input. Arbitrarily
 large unfinished provider memory and a giant Markdown renderer are not promised.
 
-The [A4 completion record](journeys.md#a4-foundation-completion) pins source,
+The [history-foundation completion record](journeys.md#a4-foundation-completion) pins source,
 build, PH matrix, failed attempts, measurements, fresh pictures and limits.
 Viewport positioning and synthetic edge events do not prove physical input.
 Fixture approval, static appearance, actual motion timing and owner acceptance
