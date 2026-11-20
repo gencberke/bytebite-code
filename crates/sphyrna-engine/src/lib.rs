@@ -2309,11 +2309,10 @@ impl Engine {
                             receipt.session_id = Some(session_id.clone());
                             receipt.turn_id = Some(turn_id.clone());
                             if turn.status == TurnStatus::Working {
-                                if let Some(permit) = state
-                                    .live(&session_id)
-                                    .and_then(|live| live.steer_permit.as_ref())
-                                {
-                                    permit.revoke_before_submit();
+                                // Before Stop is recorded, so no answer or steer
+                                // write begins once Stop is accepted.
+                                if let Some(live) = state.live(&session_id) {
+                                    live.revoke_writes();
                                 }
                                 turn.status = TurnStatus::Stopping;
                                 changes.push(EntityUpdate::TurnChanged {
@@ -2883,12 +2882,10 @@ impl Engine {
                 Err(poisoned) => (poisoned.into_inner(), true),
             };
             state.closing = true;
-            // Steer permits are revoked before the recovery transition; the
+            // Provider writes are revoked before the recovery transition; the
             // rest of each Session's live work stops after it.
             for live in state.live.values() {
-                if let Some(permit) = &live.steer_permit {
-                    permit.revoke_before_submit();
-                }
+                live.revoke_writes();
             }
             state.clear_restart_offers();
             if !failed && !Self::storage_failed(&state) {

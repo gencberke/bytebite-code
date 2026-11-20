@@ -17,6 +17,19 @@ pub(super) struct SessionLive {
 }
 
 impl SessionLive {
+    /// Revoke every provider write this Session has admitted: its answer
+    /// permits and its steer permit. Called before Stop or app close is
+    /// recorded, so no write begins after it; a write already under way
+    /// still finishes and its result stays uncertain.
+    pub(super) fn revoke_writes(&self) {
+        for permit in self.response_permits.values() {
+            permit.revoke();
+        }
+        if let Some(permit) = &self.steer_permit {
+            permit.revoke_before_submit();
+        }
+    }
+
     fn is_empty(&self) -> bool {
         self.runtime.is_none()
             && self.steer_permit.is_none()
@@ -34,12 +47,7 @@ impl SessionLive {
         if let Some(job) = &title_job {
             job.abort();
         }
-        for permit in self.response_permits.values() {
-            permit.revoke();
-        }
-        if let Some(permit) = &self.steer_permit {
-            permit.revoke_before_submit();
-        }
+        self.revoke_writes();
         if let Some(runtime) = &self.runtime {
             let _ = runtime.controls.send(ProviderControl::Shutdown);
         }

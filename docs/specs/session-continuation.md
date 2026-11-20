@@ -145,8 +145,11 @@ native Turn marks it applied, which means the provider accepted the input. A
 native refusal or cancellation before writing marks it rejected. A lost,
 malformed or wrong-Turn acknowledgement marks the delivery uncertain. The
 outcome and original text remain in Session history. Stop, native terminal
-events and application recovery settle any outstanding request. The command
-never starts a new Turn or retries an uncertain delivery.
+events and application recovery settle any outstanding request. Stop revokes
+the steer permit together with the Turn's answer permits before Stop is
+recorded: guidance not yet sent is rejected, and guidance the provider is
+already sending ends uncertain. The command never starts a new Turn or retries
+an uncertain delivery.
 
 For a queued message, admission reserves that entry in place while delivery is
 pending. A rejection releases it in its original position. Applied or uncertain
