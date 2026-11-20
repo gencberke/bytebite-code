@@ -54,10 +54,13 @@ Two things shape every remaining feature:
   record; it does not approve unrelated surfaces. The owner's design
   walk-through ([GEN-30](https://linear.app/gencberke/issue/GEN-30)), delivered
   together with the [GEN-63](https://linear.app/gencberke/issue/GEN-63) UI system,
-  pins it. On 2026-11-20 the owner set that walk-through aside until a second
-  visual reference is examined in a separate conversation; until then visible
-  work is compared with the current fixtures as a provisional revision
-  ([UI parity](workflows/ui-parity.md)). Design and engine may advance separately;
+  pins it. On 2026-11-20 the owner approved the redesign drawn from a second
+  visual reference (tone instead of boxes, four type sizes, one radius and
+  spacing rhythm, the hammerhead mark); its fixtures and composites are on
+  `main`. Matching every connected surface to them natively is
+  [GEN-130](https://linear.app/gencberke/issue/GEN-130). Until the owner accepts
+  those pairs, visible work is compared with the current fixtures as a
+  provisional revision ([UI parity](workflows/ui-parity.md)). Design and engine may advance separately;
   a feature closes only when the real app matches the approved design
   ([separate tracks](workflows/journey.md#design-and-engine-on-separate-tracks)).
 - **Code structure:** the structure changes from the architecture plan are open
