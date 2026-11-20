@@ -32,6 +32,7 @@ mod session_state;
 mod session_title;
 mod setup;
 mod steering;
+mod turn_start;
 mod workspace_changes;
 use admission::{AdmissionPath, AdmissionVerdict, CheckedStart, DraftChanges, Obstacle};
 use history_store::HistoryStore;
@@ -55,6 +56,7 @@ use tokio::{
     sync::{broadcast, mpsc, watch},
     task::JoinHandle,
 };
+use turn_start::{NewTurn, RuntimeModeLabel, StartedTurn};
 use uuid::Uuid;
 
 const SUBSCRIPTION_CAPACITY: usize = 256;
@@ -2192,23 +2194,51 @@ impl Engine {
                                     model: "Scripted peer".into(),
                                     effort: None,
                                 });
-                            let modes = state
-                                .setup
-                                .as_ref()
-                                .and_then(|s| s.work_modes.clone())
-                                .or_else(|| {
-                                    state
-                                        .providers
-                                        .get(&provider_instance)
-                                        .and_then(|p| p.work_mode_catalog())
-                                        .map(|c| c.default_modes)
-                                });
                             let session_id = managed_workspace
                                 .as_ref()
                                 .map(|workspace| workspace.session_id.clone())
                                 .unwrap_or_else(id);
-                            let turn_id = id();
                             let timestamp = now();
+                            let title = if text.trim().is_empty() {
+                                prepared_attachments
+                                    .as_ref()
+                                    .and_then(|attachments| attachments.metadata.first())
+                                    .map(|attachment| session_title::fallback(&attachment.name))
+                                    .unwrap_or_else(|| "Attachments".into())
+                            } else {
+                                session_title::fallback(&text)
+                            };
+                            let StartedTurn {
+                                turn,
+                                item,
+                                effect: start,
+                            } = self.start_turn(
+                                &state,
+                                NewTurn {
+                                    session_id: session_id.clone(),
+                                    turn_position: 0,
+                                    item_position: 0,
+                                    model_selection: selection.clone(),
+                                    work_modes: state
+                                        .setup
+                                        .as_ref()
+                                        .and_then(|s| s.work_modes.clone()),
+                                    runtime_mode: RuntimeModeLabel::FromWorkModes {
+                                        fallback: descriptor.runtime_mode,
+                                    },
+                                    provider_instance: provider_instance.clone(),
+                                    workspace: PathBuf::from(&workspace),
+                                    text,
+                                    attachment_summaries: prepared_attachments
+                                        .as_ref()
+                                        .and_then(attachments::LoadAttachments::summaries),
+                                    attachment_input: prepared_attachments
+                                        .map(|attachments| attachments.input)
+                                        .unwrap_or_default(),
+                                    conversation_reference: None,
+                                    timestamp,
+                                },
+                            );
                             let summary = SessionSummary {
                                 provider_config_home: state
                                     .providers
@@ -2219,24 +2249,16 @@ impl Engine {
                                 next_model_selection: None,
                                 steerable_turn_id: None,
                                 latest_steer: None,
-                                next_work_modes: modes.clone(),
+                                next_work_modes: turn.work_modes.clone(),
                                 queue: MessageQueue::default(),
                                 project_id: state.setup.as_ref().and_then(|s| s.project_id.clone()),
                                 pinned: false,
                                 unread: false,
                                 id: session_id.clone(),
-                                title: if text.trim().is_empty() {
-                                    prepared_attachments
-                                        .as_ref()
-                                        .and_then(|attachments| attachments.metadata.first())
-                                        .map(|attachment| session_title::fallback(&attachment.name))
-                                        .unwrap_or_else(|| "Attachments".into())
-                                } else {
-                                    session_title::fallback(&text)
-                                },
-                                workspace: workspace.clone(),
+                                title,
+                                workspace,
                                 provider: descriptor.name,
-                                provider_instance: provider_instance.clone(),
+                                provider_instance,
                                 provider_conversation_reference: None,
                                 continuation_unavailable_reason: Some(
                                     "This Session cannot be continued because its provider \
@@ -2247,50 +2269,11 @@ impl Engine {
                                 last_activity_at_ms: timestamp,
                                 latest_turn_status: TurnStatus::Working,
                                 latest_turn_preview: None,
-                                latest_model_selection: selection.clone(),
+                                latest_model_selection: selection,
                                 pending_requests: 0,
                                 pending_questions: 0,
                             };
-                            let turn = Turn {
-                                automatic_restart_chain: None,
-                                work_modes: modes.clone(),
-                                id: turn_id.clone(),
-                                session_id: session_id.clone(),
-                                position: 0,
-                                model_selection: selection.clone(),
-                                resolved_model: None,
-                                progress: None,
-                                runtime_mode: modes
-                                    .as_ref()
-                                    .and_then(|m| {
-                                        state
-                                            .providers
-                                            .get(&provider_instance)
-                                            .and_then(|p| p.work_mode_catalog())
-                                            .and_then(|c| c.label(m))
-                                    })
-                                    .unwrap_or(descriptor.runtime_mode),
-                                status: TurnStatus::Working,
-                                error: None,
-                                failure_detail: None,
-                                started_at_ms: timestamp,
-                                settled_at_ms: None,
-                            };
-                            let item = Item {
-                                attachments: prepared_attachments
-                                    .as_ref()
-                                    .and_then(attachments::LoadAttachments::summaries),
-                                id: id(),
-                                session_id: session_id.clone(),
-                                turn_id: turn_id.clone(),
-                                position: 0,
-                                completed: true,
-                                kind: ItemKind::UserMessage,
-                                text: text.clone(),
-                                created_at_ms: timestamp,
-                                provider_reference: None,
-                                work: None,
-                            };
+                            let turn_id = turn.id.clone();
                             changes.extend([
                                 EntityUpdate::SessionChanged { session: summary },
                                 EntityUpdate::TurnChanged {
@@ -2304,27 +2287,9 @@ impl Engine {
                             ]);
                             receipt.accepted = true;
                             receipt.session_id = Some(session_id.clone());
-                            receipt.turn_id = Some(turn_id.clone());
-                            next_selection = Some(Some(session_id.clone()));
-                            effect = Some(Effect::Start {
-                                session_id,
-                                turn_id,
-                                provider_instance: provider_instance.clone(),
-                                request: StartRequest {
-                                    attachments: prepared_attachments
-                                        .map(|attachments| attachments.input)
-                                        .unwrap_or_default(),
-                                    work_modes: modes,
-                                    workspace: PathBuf::from(workspace),
-                                    text,
-                                    model_selection: selection,
-                                    conversation_reference: None,
-                                    runtime_registry: Some(Arc::new(StoreRuntimeRegistry::new(
-                                        Arc::downgrade(&self.0),
-                                        provider_instance,
-                                    ))),
-                                },
-                            });
+                            receipt.turn_id = Some(turn_id);
+                            next_selection = Some(Some(session_id));
+                            effect = Some(start);
                         }
                     }
                 }

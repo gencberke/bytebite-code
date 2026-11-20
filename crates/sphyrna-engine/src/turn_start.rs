@@ -1,0 +1,111 @@
+//! A new Turn, its user message and the provider start that runs it, built
+//! the same way for a first message, a follow-up and a dispatched queue head.
+
+use super::{Effect, Engine, State, StoreRuntimeRegistry, id};
+use sphyrna_contracts::{
+    Item, ItemKind, MessageAttachment, ModelSelection, Turn, TurnStatus, WorkModes,
+};
+use sphyrna_provider::{StartRequest, attached_input::PreparedAttachment};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// Where a new Turn's runtime-mode label comes from.
+pub(super) enum RuntimeModeLabel {
+    /// The provider catalog's label for the Turn's work modes, or this
+    /// fallback when the catalog has none.
+    FromWorkModes { fallback: String },
+    /// A label already chosen, as a queued message saves it when queued.
+    Chosen(String),
+}
+
+/// Everything a new Turn is built from; each command supplies its own values.
+pub(super) struct NewTurn {
+    pub session_id: String,
+    pub turn_position: u32,
+    pub item_position: u32,
+    pub model_selection: ModelSelection,
+    /// The requested work modes; without them the provider's default modes apply.
+    pub work_modes: Option<WorkModes>,
+    pub runtime_mode: RuntimeModeLabel,
+    pub provider_instance: String,
+    pub workspace: PathBuf,
+    pub text: String,
+    pub attachment_summaries: Option<Vec<MessageAttachment>>,
+    pub attachment_input: Vec<PreparedAttachment>,
+    pub conversation_reference: Option<String>,
+    pub timestamp: f64,
+}
+
+/// A started Turn, its user message and the effect that starts the provider.
+pub(super) struct StartedTurn {
+    pub turn: Turn,
+    pub item: Item,
+    pub effect: Effect,
+}
+
+impl Engine {
+    pub(super) fn start_turn(&self, state: &State, new: NewTurn) -> StartedTurn {
+        let catalog = state
+            .providers
+            .get(&new.provider_instance)
+            .and_then(|p| p.work_mode_catalog());
+        let modes = new
+            .work_modes
+            .or_else(|| catalog.as_ref().map(|c| c.default_modes.clone()));
+        let runtime_mode = match new.runtime_mode {
+            RuntimeModeLabel::FromWorkModes { fallback } => modes
+                .as_ref()
+                .and_then(|m| catalog.as_ref().and_then(|c| c.label(m)))
+                .unwrap_or(fallback),
+            RuntimeModeLabel::Chosen(label) => label,
+        };
+        let turn_id = id();
+        let turn = Turn {
+            automatic_restart_chain: None,
+            work_modes: modes.clone(),
+            position: new.turn_position,
+            id: turn_id.clone(),
+            session_id: new.session_id.clone(),
+            model_selection: new.model_selection.clone(),
+            resolved_model: None,
+            progress: None,
+            runtime_mode,
+            status: TurnStatus::Working,
+            error: None,
+            failure_detail: None,
+            started_at_ms: new.timestamp,
+            settled_at_ms: None,
+        };
+        let item = Item {
+            attachments: new.attachment_summaries,
+            position: new.item_position,
+            completed: true,
+            id: id(),
+            session_id: new.session_id.clone(),
+            turn_id: turn_id.clone(),
+            kind: ItemKind::UserMessage,
+            text: new.text.clone(),
+            created_at_ms: new.timestamp,
+            provider_reference: None,
+            work: None,
+        };
+        let effect = Effect::Start {
+            session_id: new.session_id,
+            turn_id,
+            provider_instance: new.provider_instance.clone(),
+            request: StartRequest {
+                attachments: new.attachment_input,
+                work_modes: modes,
+                workspace: new.workspace,
+                text: new.text,
+                model_selection: new.model_selection,
+                conversation_reference: new.conversation_reference,
+                runtime_registry: Some(Arc::new(StoreRuntimeRegistry::new(
+                    Arc::downgrade(&self.0),
+                    new.provider_instance,
+                ))),
+            },
+        };
+        StartedTurn { turn, item, effect }
+    }
+}

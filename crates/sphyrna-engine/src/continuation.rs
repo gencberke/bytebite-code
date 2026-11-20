@@ -1,14 +1,8 @@
 use super::admission::Obstacle;
-use super::{
-    Effect, Engine, State, StoreRuntimeRegistry, attachments, directory_identity, id, now,
-    provider_checks, setup,
-};
-use sphyrna_contracts::{
-    CommandReceipt, EntityUpdate, Item, ItemKind, ModelSelection, Turn, TurnStatus,
-};
-use sphyrna_provider::StartRequest;
+use super::turn_start::{NewTurn, RuntimeModeLabel, StartedTurn};
+use super::{Effect, Engine, State, attachments, directory_identity, now, provider_checks, setup};
+use sphyrna_contracts::{CommandReceipt, EntityUpdate, ModelSelection, TurnStatus};
 use std::path::PathBuf;
-use std::sync::Arc;
 
 impl Engine {
     pub(super) fn configure_session_model(
@@ -151,52 +145,29 @@ impl Engine {
             return None;
         };
         let timestamp = now();
-        let turn_id = id();
-        let modes = session.summary.next_work_modes.clone().or_else(|| {
-            state
-                .providers
-                .get(&session.detail.provider_instance)
-                .and_then(|p| p.work_mode_catalog())
-                .map(|c| c.default_modes)
-        });
-        let turn = Turn {
-            automatic_restart_chain: None,
-            work_modes: modes.clone(),
-            position: turn_position,
-            id: turn_id.clone(),
-            session_id: session_id.clone(),
-            model_selection: selection.clone(),
-            resolved_model: None,
-            progress: None,
-            runtime_mode: modes
-                .as_ref()
-                .and_then(|m| {
-                    state
-                        .providers
-                        .get(&session.detail.provider_instance)
-                        .and_then(|p| p.work_mode_catalog())
-                        .and_then(|c| c.label(m))
-                })
-                .unwrap_or_else(|| previous.runtime_mode.clone()),
-            status: TurnStatus::Working,
-            error: None,
-            failure_detail: None,
-            started_at_ms: timestamp,
-            settled_at_ms: None,
-        };
-        let item = Item {
-            attachments: attachments.and_then(attachments::LoadAttachments::summaries),
-            position: item_position,
-            completed: true,
-            id: id(),
-            session_id: session_id.clone(),
-            turn_id: turn_id.clone(),
-            kind: ItemKind::UserMessage,
-            text: text.clone(),
-            created_at_ms: timestamp,
-            provider_reference: None,
-            work: None,
-        };
+        let StartedTurn { turn, item, effect } = self.start_turn(
+            state,
+            NewTurn {
+                session_id: session_id.clone(),
+                turn_position,
+                item_position,
+                model_selection: selection.clone(),
+                work_modes: session.summary.next_work_modes.clone(),
+                runtime_mode: RuntimeModeLabel::FromWorkModes {
+                    fallback: previous.runtime_mode.clone(),
+                },
+                provider_instance: session.detail.provider_instance.clone(),
+                workspace,
+                text,
+                attachment_summaries: attachments.and_then(attachments::LoadAttachments::summaries),
+                attachment_input: attachments
+                    .map(|attachments| attachments.input.clone())
+                    .unwrap_or_default(),
+                conversation_reference: Some(reference.clone()),
+                timestamp,
+            },
+        );
+        let turn_id = turn.id.clone();
         let mut summary = session.summary.clone();
         summary.latest_turn_status = TurnStatus::Working;
         summary.latest_model_selection = selection.clone();
@@ -213,26 +184,8 @@ impl Engine {
             EntityUpdate::SessionChanged { session: summary },
         ]);
         receipt.accepted = true;
-        receipt.session_id = Some(session_id.clone());
-        receipt.turn_id = Some(turn_id.clone());
-        Some(Effect::Start {
-            session_id,
-            turn_id,
-            provider_instance: session.detail.provider_instance.clone(),
-            request: StartRequest {
-                attachments: attachments
-                    .map(|attachments| attachments.input.clone())
-                    .unwrap_or_default(),
-                work_modes: modes,
-                workspace,
-                text,
-                model_selection: selection.clone(),
-                conversation_reference: Some(reference.clone()),
-                runtime_registry: Some(Arc::new(StoreRuntimeRegistry::new(
-                    Arc::downgrade(&self.0),
-                    session.detail.provider_instance.clone(),
-                ))),
-            },
-        })
+        receipt.session_id = Some(session_id);
+        receipt.turn_id = Some(turn_id);
+        Some(effect)
     }
 }

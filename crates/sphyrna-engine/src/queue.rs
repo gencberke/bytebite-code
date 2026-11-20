@@ -1,10 +1,11 @@
 use super::admission::{AdmissionPath, AdmissionVerdict, CheckedStart, Obstacle};
+use super::turn_start::{NewTurn, RuntimeModeLabel, StartedTurn};
 use super::{
     AdmissionFences, AdmissionResult, Effect, Engine, Inner, PreparedVersion, State,
-    StoreRuntimeRegistry, attachments, directory_identity, id, now, provider_checks, steering,
+    StoreRuntimeRegistry, attachments, directory_identity, now, provider_checks, steering,
 };
-use sphyrna_contracts::{CommandReceipt, EntityUpdate, Item, ItemKind, Turn, TurnStatus};
-use sphyrna_provider::{RuntimeRegistry, StartRequest};
+use sphyrna_contracts::{CommandReceipt, EntityUpdate, TurnStatus};
+use sphyrna_provider::RuntimeRegistry;
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 use tokio::sync::watch;
@@ -510,59 +511,32 @@ impl Engine {
             return;
         };
         let timestamp = now();
-        let turn_id = id();
-        let modes = entry.work_modes.clone().or_else(|| {
-            state
-                .providers
-                .get(&provider_instance)
-                .and_then(|p| p.work_mode_catalog())
-                .map(|c| c.default_modes)
-        });
-        let turn = Turn {
-            automatic_restart_chain: None,
-            work_modes: modes.clone(),
-            position: turn_position,
-            id: turn_id.clone(),
-            session_id: session_id.clone(),
-            model_selection: entry.model_selection.clone(),
-            resolved_model: None,
-            progress: None,
-            runtime_mode: entry.runtime_mode,
-            status: TurnStatus::Working,
-            error: None,
-            failure_detail: None,
-            started_at_ms: timestamp,
-            settled_at_ms: None,
-        };
-        let item = Item {
-            attachments: entry.attachments.clone(),
-            position: item_position,
-            completed: true,
-            id: id(),
-            session_id: session_id.clone(),
-            turn_id: turn_id.clone(),
-            kind: ItemKind::UserMessage,
-            text: entry.text.clone(),
-            created_at_ms: timestamp,
-            provider_reference: None,
-            work: None,
-        };
+        let StartedTurn {
+            turn,
+            item,
+            effect: start,
+        } = self.start_turn(
+            &state,
+            NewTurn {
+                session_id: session_id.clone(),
+                turn_position,
+                item_position,
+                model_selection: entry.model_selection.clone(),
+                work_modes: entry.work_modes,
+                runtime_mode: RuntimeModeLabel::Chosen(entry.runtime_mode),
+                provider_instance: provider_instance.clone(),
+                workspace,
+                text: entry.text,
+                attachment_summaries: entry.attachments,
+                // An attachment refusal returned above.
+                attachment_input: attached.unwrap_or_default(),
+                conversation_reference: Some(reference),
+                timestamp,
+            },
+        );
         summary.latest_turn_status = TurnStatus::Working;
-        summary.latest_model_selection = entry.model_selection.clone();
+        summary.latest_model_selection = entry.model_selection;
         summary.last_activity_at_ms = timestamp;
-        let request = StartRequest {
-            // An attachment refusal returned above.
-            attachments: attached.unwrap_or_default(),
-            work_modes: modes,
-            workspace,
-            text: entry.text,
-            model_selection: entry.model_selection,
-            conversation_reference: Some(reference),
-            runtime_registry: Some(Arc::new(StoreRuntimeRegistry::new(
-                Arc::downgrade(&self.0),
-                provider_instance.clone(),
-            ))),
-        };
         let changes = vec![
             EntityUpdate::TurnChanged {
                 session_id: session_id.clone(),
@@ -583,12 +557,7 @@ impl Engine {
             let check_generation = fences.check_generation;
             self.execute(
                 &mut state,
-                Effect::Start {
-                    session_id,
-                    turn_id,
-                    provider_instance: provider_instance.clone(),
-                    request,
-                },
+                start,
                 Some(PreparedVersion {
                     model_selection: None,
                     work_modes: None,

@@ -351,6 +351,7 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `session_live` | A Session's live resources and stopping that Session's live work (`SessionLive::stop`), used by stop-all and shutdown | live handles | live handles |
 | `continuation` | Building a follow-up Turn (`SendMessage`, continue) | sessions, runtimes, finishing Sessions, recovery state | nothing; proposes changes |
 | `queue` | Queue commands, the queue kick and finding queue-only obstacles for its head | sessions, runtimes, providers, recovery state | queue kicks |
+| `turn_start` | Building a new Turn, its user message and the provider start, shared by a first message, a follow-up and a queue head | providers | nothing; returns the Turn, Item and start effect |
 | `steering` | Steer commands and settling a steer | sessions, Session runtimes and steer permits | Session steer permits |
 | `question` | Answering approval Requests and questions | sessions, runtimes | nothing; proposes changes |
 | `restart_continuation` | Restart offers, their countdown and automatic continuation | sessions, settings, providers, closing | Session restart offers, restart readiness |
