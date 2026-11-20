@@ -5,7 +5,7 @@
 //! not a claim of compatibility with any installed Claude Code version.
 //!
 //! Set `SPHYRNA_CLAUDE_SCENARIO` to `text`, `approval`, `approval-cancel`,
-//! `question`, `interrupt`, `missing-terminal`, `malformed-output`, or `resume`.
+//! `question`, `question-cancel`, `interrupt`, `missing-terminal`, `malformed-output`, or `resume`.
 //! Additional scenarios: `initialize-error`, `mode-mismatch`, `cwd-mismatch`,
 //! `model-mismatch`, `session-mismatch`, `oversized-output`, `fragmented-output`,
 //! `tool-error`, `interrupt-no-terminal`, `descendant`, `bad-auth`, and
@@ -13,7 +13,7 @@
 //! `early-permission`, and `orphan-tool-result`. Failure and interruption
 //! frames are synthetic fixtures.
 //! `SPHYRNA_CLAUDE_CONTROL_DIR` names an existing disposable directory. Touch
-//! `withdraw` then `complete` for approval cancellation, or `terminal` after an
+//! `withdraw` then `complete` for request cancellation, or `terminal` after an
 //! interrupt receipt, to release those stages. A late withdrawn answer creates
 //! `late-answer-received`; resume state is stored only in that directory.
 
@@ -47,6 +47,7 @@ enum Scenario {
     Approval,
     ApprovalCancel,
     Question,
+    QuestionCancel,
     Interrupt,
     MissingTerminal,
     MalformedOutput,
@@ -76,12 +77,17 @@ enum Scenario {
 }
 
 impl Scenario {
+    fn asks_question(self) -> bool {
+        matches!(self, Self::Question | Self::QuestionCancel)
+    }
+
     fn from_env() -> Result<Self, String> {
         match env::var("SPHYRNA_CLAUDE_SCENARIO").as_deref() {
             Ok("text") => Ok(Self::Text),
             Ok("approval") => Ok(Self::Approval),
             Ok("approval-cancel") => Ok(Self::ApprovalCancel),
             Ok("question") => Ok(Self::Question),
+            Ok("question-cancel") => Ok(Self::QuestionCancel),
             Ok("interrupt") => Ok(Self::Interrupt),
             Ok("missing-terminal") => Ok(Self::MissingTerminal),
             Ok("malformed-output") => Ok(Self::MalformedOutput),
@@ -211,7 +217,7 @@ fn options(args: &[String]) -> Result<Options, String> {
 fn validate_scenario_options(scenario: Scenario, options: &Options) -> Result<(), String> {
     let required_tool = match scenario {
         Scenario::Approval | Scenario::ApprovalCancel | Scenario::EarlyPermission => "Write",
-        Scenario::Question => "AskUserQuestion",
+        Scenario::Question | Scenario::QuestionCancel => "AskUserQuestion",
         _ => return Ok(()),
     };
     if options.permission_prompts == "none"
@@ -349,7 +355,7 @@ impl Peer {
     fn init(&self) -> Result<(), String> {
         let tools = match self.scenario {
             Scenario::Approval | Scenario::ApprovalCancel | Scenario::ToolError => vec!["Write"],
-            Scenario::Question => vec!["AskUserQuestion"],
+            Scenario::Question | Scenario::QuestionCancel => vec!["AskUserQuestion"],
             _ => Vec::new(),
         };
         send(
@@ -367,7 +373,7 @@ impl Peer {
             json!({"plan":"# Plan\n1. Inspect files"})
         } else if self.scenario == Scenario::EnterPlan {
             json!({})
-        } else if self.scenario == Scenario::Question {
+        } else if self.scenario.asks_question() {
             json!({"questions":questions()})
         } else {
             json!({"file_path":self.workspace.join("approved.txt"), "content":"approved\n"})
@@ -379,7 +385,7 @@ impl Peer {
             "EnterPlanMode"
         } else if self.scenario == Scenario::ExitPlan {
             "ExitPlanMode"
-        } else if self.scenario == Scenario::Question {
+        } else if self.scenario.asks_question() {
             "AskUserQuestion"
         } else {
             "Write"
@@ -404,7 +410,7 @@ impl Peer {
         send(json!({"type":"control_request", "request_id":REQUEST,
             "request":{"subtype":"can_use_tool", "tool_name":name,
             "tool_use_id":TOOL, "input":input, "permission_suggestions":[],
-            "requires_user_interaction":self.scenario == Scenario::Question}}))
+            "requires_user_interaction":self.scenario.asks_question()}}))
     }
 
     fn user_message(&mut self, frame: &Value) -> Result<bool, String> {
@@ -577,6 +583,7 @@ impl Peer {
             | Scenario::EarlyPermission
             | Scenario::ApprovalCancel
             | Scenario::Question
+            | Scenario::QuestionCancel
             | Scenario::ToolError => {
                 self.request_tool()?;
                 if self.scenario == Scenario::ToolError {
@@ -662,6 +669,7 @@ impl Peer {
                     | Scenario::EarlyPermission
                     | Scenario::ApprovalCancel
                     | Scenario::Question
+                    | Scenario::QuestionCancel
             )
         {
             return Err("answer without a pending request".into());
@@ -683,7 +691,7 @@ impl Peer {
                 "scripted tool error".to_owned()
             }
             Some("deny") => "Denied".to_owned(),
-            Some("allow") if self.scenario == Scenario::Question => {
+            Some("allow") if self.scenario.asks_question() => {
                 let updated = &choice["updatedInput"];
                 if updated["questions"] != questions() || !updated["answers"].is_object() {
                     return Err("invalid question answers".into());
@@ -705,6 +713,11 @@ impl Peer {
             }
             _ => return Err("invalid permission decision".into()),
         };
+        if self.scenario == Scenario::QuestionCancel {
+            fs::write(self.directory.join("answer-received"), &content)
+                .map_err(|error| format!("record answer: {error}"))?;
+            return Ok(());
+        }
         send(
             json!({"type":"user", "session_id":self.session, "parent_tool_use_id":null,
             "message":{"role":"user","content":[{"type":"tool_result",
@@ -766,8 +779,10 @@ impl Peer {
     }
 
     fn release_gates(&mut self) -> Result<(), String> {
-        if self.scenario == Scenario::ApprovalCancel
-            && self.active
+        if matches!(
+            self.scenario,
+            Scenario::ApprovalCancel | Scenario::QuestionCancel
+        ) && self.active
             && !self.finished
             && !self.withdrawn
             && self.directory.join("withdraw").exists()

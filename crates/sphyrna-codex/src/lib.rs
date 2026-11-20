@@ -811,15 +811,10 @@ impl RunState {
                             })
                             .map(|(reference, _)| reference.clone());
                         if let Some(reference) = reference {
-                            let request = questions.remove(&reference).unwrap();
-                            if !request.submitted {
-                                // The engine treats a closure before submission as expiry, not success.
-                                let _ = events.send(ProviderEvent::RequestResolved { reference });
-                            }
-                            // A closure has no answer outcome and may have been sent before our
-                            // response, even if handled after it. Normal Turn completion does not
-                            // remove that ambiguity. Terminal settlement retains accepted answers
-                            // as expired and delivery-uncertain instead of inventing confirmation.
+                            questions.remove(&reference);
+                            // This notification retires the path, but has no answer outcome,
+                            // even if it arrived after a successful response write.
+                            let _ = events.send(ProviderEvent::RequestExpired { reference });
                         }
                     }
                 }

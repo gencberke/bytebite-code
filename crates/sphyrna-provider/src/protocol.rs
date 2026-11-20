@@ -64,6 +64,14 @@ pub enum ProviderEvent {
     RequestResolved {
         reference: String,
     },
+    /// The provider retired its response path without an answer outcome.
+    RequestExpired {
+        reference: String,
+    },
+    /// The provider explicitly withdrew its response path.
+    RequestCancelled {
+        reference: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

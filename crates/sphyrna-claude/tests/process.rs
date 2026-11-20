@@ -332,7 +332,7 @@ async fn withdrawn_request_rejects_late_answer() {
     };
     std::fs::write(f.root.join("withdraw"), "").unwrap();
     loop {
-        if let ProviderEvent::RequestResolved { reference: r } = next(&mut events).await {
+        if let ProviderEvent::RequestCancelled { reference: r } = next(&mut events).await {
             assert_eq!(r, reference);
             break;
         }

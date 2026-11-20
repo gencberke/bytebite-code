@@ -401,3 +401,85 @@ async fn claude_resumes_captured_queue_and_then_sends_persisted_next_selection()
     assert!(!fixture.other_control.join("user-received").exists());
     engine.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn question_withdrawal_and_tool_confirmation_have_distinct_durable_receipts() {
+    use sphyrna_contracts::{QuestionAnswer, RequestStatus};
+
+    for (scenario, send_answer, expected_status, uncertain) in [
+        ("question-cancel", false, RequestStatus::Cancelled, false),
+        ("question-cancel", true, RequestStatus::Cancelled, true),
+        ("question", true, RequestStatus::Resolved, false),
+    ] {
+        let fixture = Fixture::new();
+        fs::write(fixture.control.join("scenario"), scenario).unwrap();
+        let engine = fixture.open("claude");
+        ready(&engine, &fixture.workspace).await;
+        let session_id = start(&engine);
+        let control = || engine.read_session_control(&session_id).unwrap();
+        wait(|| control().summary.pending_questions == 1).await;
+        let pending = control();
+        let request = &pending.pending_requests[0];
+        assert_eq!(request.status, RequestStatus::Pending);
+        assert_eq!(pending.latest_turn.unwrap().status, TurnStatus::Working);
+        let answers: Vec<_> = request
+            .question
+            .as_ref()
+            .unwrap()
+            .questions
+            .iter()
+            .map(|question| QuestionAnswer {
+                question_id: question.id.clone(),
+                option_ids: vec![question.options[0].id.clone()],
+                text: String::new(),
+            })
+            .collect();
+        let answer = |command_id: &str| {
+            engine.dispatch(Command::AnswerQuestion {
+                command_id: command_id.into(),
+                session_id: session_id.clone(),
+                request_id: request.id.clone(),
+                answers: answers.clone(),
+            })
+        };
+        if send_answer {
+            assert!(answer("answer").accepted);
+        }
+        if scenario == "question-cancel" {
+            if send_answer {
+                wait(|| {
+                    fixture.control.join("answer-received").exists()
+                        && control().pending_requests[0].response_submitted
+                })
+                .await;
+            }
+            fs::write(fixture.control.join("withdraw"), "").unwrap();
+            wait(|| control().pending_requests.is_empty()).await;
+            let closed = control();
+            assert_eq!(closed.latest_turn.unwrap().status, TurnStatus::Working);
+            assert_eq!(closed.summary.pending_questions, 0);
+            assert!(!answer("after-withdrawal").accepted);
+            fs::write(fixture.control.join("complete"), "").unwrap();
+        }
+
+        wait_turn(&engine, &session_id, 1).await;
+        assert_eq!(control().latest_turn.unwrap().status, TurnStatus::Completed);
+        assert!(control().pending_requests.is_empty());
+        assert!(!fixture.control.join("late-answer-received").exists());
+        engine.shutdown().await;
+        drop(engine);
+
+        let restarted = fixture.open("claude");
+        let saved = restarted.detail(&session_id).unwrap().session;
+        let receipt = &saved.requests[0];
+        assert_eq!(receipt.id, request.id);
+        assert_eq!(receipt.status, expected_status);
+        assert_eq!(receipt.response_submitted, send_answer);
+        assert_eq!(receipt.uncertain, uncertain);
+        assert_eq!(
+            receipt.question.as_ref().unwrap().answers,
+            send_answer.then_some(answers),
+        );
+        restarted.shutdown().await;
+    }
+}

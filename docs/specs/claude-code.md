@@ -161,8 +161,8 @@ tools and no session persistence; Turns load the user's normal setup.
 | Starting | `system/init` mismatch | Stopping | `interrupt` written; Turn will fail with the mismatch |
 | Running | Text, thinking, tool use or tool result | Running | Items created or updated with stable identities |
 | Running | `can_use_tool` control request | Waiting | Request created and shown; Stop remains available |
-| Waiting | User answers and the response is written | Running | Response submitted; resolved when the provider continues or withdraws |
-| Waiting | `control_cancel_request` for that request | Running | Request cancelled; a later answer is refused |
+| Waiting | User answers and the response is written | Running | Response submitted; a matching tool result confirms it |
+| Waiting or response submitted | `control_cancel_request` for that request | Running | Request cancelled; an accepted answer is retained with uncertain delivery, and later answers are refused |
 | Running or Waiting | Stop | Stopping | Pending answers revoked; `interrupt` written |
 | Stopping | `result` received, or deadline passed | Cleaning | On deadline: stdin closed, then signal escalation |
 | Running | `result` success | Cleaning | Completed content persisted |
@@ -188,7 +188,8 @@ stored headers without this optional field remain readable.
 | `can_use_tool` for any tool except `AskUserQuestion` | `Approval` |
 | `can_use_tool` for `AskUserQuestion` (`requires_user_interaction: true`) | `Question` |
 | Response written to stdin | `ResponseSubmitted` |
-| Provider continues past or withdraws the request | `RequestResolved` |
+| Matching provider tool result after response submission | `RequestResolved` |
+| Provider explicitly withdraws the request | `RequestCancelled` |
 | `result` | `Terminal` (completed, interrupted or failed). Frames after `result` (observed: `system/task_summary`) are drained and ignored. |
 | `system/api_retry`, `permission_denied`, `rate_limit_event`, `status`, `thinking_tokens`, `task_summary`, `post_turn_summary`, `ui_invalidate`, unknown frames | Ignored or shown as notices where useful; an unknown blocking request fails the Turn explicitly. |
 

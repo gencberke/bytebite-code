@@ -810,7 +810,7 @@ async fn run_turn(
                             .as_str()
                             .ok_or("Claude cancellation missing id")?;
                         if pending.remove(id).is_some() || submitted.remove(id).is_some() {
-                            let _ = events.send(ProviderEvent::RequestResolved {
+                            let _ = events.send(ProviderEvent::RequestCancelled {
                                 reference: id.into(),
                             });
                         }

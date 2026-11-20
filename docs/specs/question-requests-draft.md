@@ -6,9 +6,14 @@ question contract, installed-provider app fidelity and owner acceptance remain
 open. The [Claude Code](claude-code.md) adapter maps `AskUserQuestion` to a
 Question; its native case (CL3) runs only in the live Claude acceptance.
 
-Sources: J05 Request research and the existing [Codex spec](codex.md). The
-research read T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`; it did
-not run the reference app.
+Sources: [J05 Request research](../reference/journey-j05-requests-findings.md),
+the [Codex spec](codex.md), and T3 Code at
+`bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`.
+Cancellation and mode transitions were read in
+`apps/server/src/orchestration-v2/Orchestrator.ts`,
+`apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts`,
+`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`, and
+`packages/effect-codex-app-server/src/protocol.ts`.
 
 A provider question Request has an app-owned Request ID and opaque provider
 reference. It contains one or more questions, each with an opaque ID, optional
@@ -20,19 +25,35 @@ unsupported text, and excess choices for a single-select question. Optional
 questions may be omitted or answered empty. Malformed questions fail the Turn.
 Secret input and other provider-specific types are not represented by this draft.
 
-Only a pending question on the current working Turn with a live response path
-can be answered. Approval commands cannot answer questions, and question commands
-cannot answer approvals. Acceptance records a proposed answer and delivers a
-typed provider control correlated by native reference; it is not a provider
-confirmation. Distinct events record submission and resolution. Duplicate command
-IDs return the same receipt; another answer is rejected once submission begins.
-An unsolicited submission or unknown correlation cannot confirm a Request.
+## Answerability and settlement
 
-Stop cancels pending Requests and revokes their response permits. If an answer
-was already accepted, its delivery is uncertain and is never automatically
-retried; transport I/O already in progress cannot be recalled. Restart expires
-Requests whose live response path was lost. Later answers and stale resolutions
-cannot reopen a cancelled or expired Request.
+Both current adapters emit live blocking question Requests. T3 Code permits
+dismissal only for a question answered by a separate message. For a live
+question it offers Answer or Stop. Codex's separate async message question in
+T3 is outside Sphyrna's currently supported adapter forms.
+
+An answer requires a pending question on the current working Turn and a
+matching live runtime. The renderer can read the current Turn and runtime from
+`SessionControl`. A question in `pendingRequests` is answerable while its Turn
+is working, the runtime is present, and its answer and submission fields are
+empty. Once an answer is accepted, the card is submitting until it settles.
+Stop interrupts the Turn and cancels all of its pending Requests. Neither
+current adapter offers standalone dismissal for a live question.
+
+Approval commands and question commands validate their own Request types.
+Acceptance records the proposed answer and delivers a typed control correlated
+by native reference. Separate events record submission and confirmed resolution.
+Duplicate command IDs return the same receipt. Competing answers and unsolicited
+or uncorrelated confirmations are refused.
+
+A closed response path immediately removes the question from live controls and
+keeps the terminal receipt. A withdrawal records cancellation. A closure with
+no answer outcome records expiry. Both preserve any accepted answer and mark
+its delivery uncertain. Stop revokes response permits and marks any accepted
+answer uncertain when it cancels the Request. Transport writes already underway
+can still finish. Restart expires a question whose live response path was lost.
+Late answers and notifications leave the settled receipt unchanged, and
+uncertain answers are never automatically retried.
 
 The current storage seam adds question data to the existing approval-shaped
 Request record. A later shared Request union may be preferable when provider
@@ -71,18 +92,26 @@ not supported. Native RPC ID reuse involving a question in one Turn is refused:
 the resolution event lacks item and Turn IDs, so a late duplicate cannot be
 safely distinguished from resolution of the reused ID.
 
-A response is written at most once and only for a live permitted response
-path. A native closure handled before local submission retires that path and
-expires the Request. The closure notification has no answer outcome: it may
-have been sent before our response even when handled afterwards. Normal Turn
-completion and successful cleanup cannot establish the missing causal link.
-The provisional adapter therefore never treats that closure as confirmation of
-our answer. At terminal settlement the accepted answer remains inspectable in
-an expired, delivery-uncertain receipt, even if the Turn completed. Stop instead
-marks it cancelled and uncertain. No automatic retry is sent. This conservative
-boundary addresses R5-J05-R1; individual answer confirmation needs new wire
-proof, rather than a more optimistic timing assumption (PC-14).
+A response is written at most once and requires a live permit. Codex's correlated
+`serverRequest/resolved` notification retires the path immediately. It carries
+no answer outcome, even if received after the response write. The Request becomes
+expired and any accepted answer remains inspectable with uncertain delivery.
+Normal Turn completion leaves that receipt unchanged. When Stop settles the
+Request first, the receipt stays cancelled. This preserves the R5-J05-R1
+confirmation boundary (PC-14).
 
 The opaque provider reference carries native thread/Turn/item/RPC identities,
 while the normalized Question event has no separate native item field. An
 independently queryable item association would require a contract change.
+
+
+## Claude questions and Plan proposals
+
+Claude's `AskUserQuestion` uses the live `can_use_tool` callback. A matching tool
+result confirms a submitted response. An explicit `control_cancel_request`
+withdraws the callback and cancels the Request, including when a response has
+already been written. A written response in that case is recorded as uncertain.
+
+Claude's `ExitPlanMode` preserves the proposed plan as a completed Plan item.
+The adapter denies the provider's attempted mode transition. The user chooses
+the mode for their next message, separately from answering provider questions.

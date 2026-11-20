@@ -2481,6 +2481,14 @@ fn revoke(state: &mut State, session_id: &str) {
         }
     }
 }
+fn has_proposed_response(request: &ApprovalRequest) -> bool {
+    request.selected_option.is_some()
+        || request
+            .question
+            .as_ref()
+            .is_some_and(|q| q.answers.is_some())
+}
+
 fn close_requests(
     session: &SessionState,
     turn_id: &str,
@@ -2492,11 +2500,7 @@ fn close_requests(
         if request.turn_id == turn_id && request.status == RequestStatus::Pending {
             let mut request = request.clone();
             request.status = status;
-            request.uncertain = request.selected_option.is_some()
-                || request
-                    .question
-                    .as_ref()
-                    .is_some_and(|q| q.answers.is_some());
+            request.uncertain = has_proposed_response(&request);
             changes.push(EntityUpdate::RequestChanged {
                 session_id: session.summary.id.clone(),
                 request,

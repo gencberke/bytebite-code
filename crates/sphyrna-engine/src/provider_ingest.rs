@@ -128,7 +128,12 @@ impl Engine {
         let mut summary = session.summary.clone();
         let mut revoke_request = None;
         let terminal = matches!(&event, ProviderEvent::Terminal { .. });
-        let resolved = matches!(&event, ProviderEvent::RequestResolved { .. });
+        let settlement = match &event {
+            ProviderEvent::RequestResolved { .. } => Some(RequestStatus::Resolved),
+            ProviderEvent::RequestExpired { .. } => Some(RequestStatus::Expired),
+            ProviderEvent::RequestCancelled { .. } => Some(RequestStatus::Cancelled),
+            _ => None,
+        };
         match event {
             ProviderEvent::VersionDetected { .. } => unreachable!(),
             ProviderEvent::ModelResolved { model } => {
@@ -404,7 +409,9 @@ impl Engine {
                 }
             }
             ProviderEvent::ResponseSubmitted { reference }
-            | ProviderEvent::RequestResolved { reference } => {
+            | ProviderEvent::RequestResolved { reference }
+            | ProviderEvent::RequestExpired { reference }
+            | ProviderEvent::RequestCancelled { reference } => {
                 let Some(index) = session.request_references.get(&(turn_id.into(), reference))
                 else {
                     return;
@@ -413,21 +420,16 @@ impl Engine {
                 if request.status != RequestStatus::Pending {
                     return;
                 }
-                if !resolved
-                    && request.selected_option.is_none()
-                    && request
-                        .question
-                        .as_ref()
-                        .is_none_or(|q| q.answers.is_none())
-                {
-                    return;
-                }
-                if resolved {
-                    request.status = if request.response_submitted {
-                        RequestStatus::Resolved
-                    } else {
-                        RequestStatus::Expired
+                if let Some(status) = settlement {
+                    request.status = match status {
+                        RequestStatus::Resolved if !request.response_submitted => {
+                            RequestStatus::Expired
+                        }
+                        status => status,
                     };
+                    if request.status != RequestStatus::Resolved {
+                        request.uncertain = request.response_submitted;
+                    }
                     if let Err(error) =
                         adjust_pending(&mut summary, request.question.is_some(), false)
                     {
@@ -435,8 +437,10 @@ impl Engine {
                         return;
                     }
                     revoke_request = Some(request.id.clone());
-                } else {
+                } else if has_proposed_response(&request) {
                     request.response_submitted = true;
+                } else {
+                    return;
                 }
                 changes.push(EntityUpdate::RequestChanged {
                     session_id: session_id.into(),
