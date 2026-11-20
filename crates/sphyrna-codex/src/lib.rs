@@ -1206,7 +1206,7 @@ impl RunState {
 type ItemProjection = (ItemKind, String, Option<WorkItem>);
 
 // Keep the newest UTF-8 boundary-aligned tail, and account for dropped bytes.
-const OUTPUT_LIMIT: usize = runtime::FRAME_LIMIT;
+const OUTPUT_LIMIT: usize = runtime_job::FRAME_LIMIT;
 fn cap_output(output: &mut String) -> u32 {
     if output.len() <= OUTPUT_LIMIT {
         return 0;

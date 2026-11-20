@@ -258,7 +258,8 @@ impl ProviderInstallation for Installation {
             )),
         };
         let cleanup = job
-            .cleanup()
+            .cleanup_async()
+            .await
             .map_err(|error| format!("The installer's processes were not cleaned up: {error}"));
         match result {
             Ok(()) => Ok(cleanup.err()),
@@ -312,7 +313,7 @@ async fn probe(command: &Command, registry: Arc<dyn RuntimeRegistry>) -> Option<
     .await
     .ok()
     .flatten();
-    job.cleanup().ok()?;
+    job.cleanup_async().await.ok()?;
     result
 }
 

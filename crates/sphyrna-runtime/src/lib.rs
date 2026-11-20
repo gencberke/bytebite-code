@@ -2,12 +2,16 @@
 //! inherited kernel coalition, independent of current parents and process groups.
 pub const FRAME_LIMIT: usize = 8 * 1024 * 1024;
 mod executable_search;
+mod jsonl_transport;
 mod probe;
 pub mod provider_installation;
 mod shell_path;
 #[cfg(target_os = "macos")]
 mod stderr_tail;
 pub use executable_search::{ExecutableSearch, ProviderExecutable};
+pub use jsonl_transport::{
+    JsonlReadFailure, JsonlReader, JsonlWriteFailure, encode_jsonl_line, write_jsonl_line,
+};
 pub use probe::{ProbeFailure, ProbeOutput, probe};
 pub use shell_path::{prepare_provider_path, provider_path};
 
@@ -673,6 +677,41 @@ mod mac {
         pub fn cleanup(&mut self) -> Result<(), String> {
             self.cleanup_with_observer(&mut |_, _, _| {})
         }
+        /// `cleanup` on a blocking thread, so its waits and launchctl calls do
+        /// not hold an async worker. The job is moved there and back.
+        pub async fn cleanup_async(&mut self) -> Result<(), String> {
+            if self.cleaned {
+                return Ok(());
+            }
+            let mut job = std::mem::replace(self, Self::released());
+            let (job, result) = tokio::task::spawn_blocking(move || {
+                let result = job.cleanup();
+                (job, result)
+            })
+            .await
+            .unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()));
+            *self = job;
+            result
+        }
+        /// An already cleaned job that owns nothing; it stands in while the
+        /// real job is cleaned on a blocking thread.
+        fn released() -> Self {
+            Self {
+                root: Identity {
+                    pid: 0,
+                    unique_id: 0,
+                    pid_version: 0,
+                    coalition: 0,
+                },
+                directory: PathBuf::new(),
+                target: String::new(),
+                started: false,
+                cleaned: true,
+                boot: String::new(),
+                registry: None,
+                stderr: None,
+            }
+        }
         fn cleanup_with_observer(
             &mut self,
             observer: &mut dyn FnMut(&Identity, i32, SignalOutcome),
@@ -983,6 +1022,9 @@ mod unsupported {
         pub fn cleanup(&mut self) -> Result<(), String> {
             Ok(())
         }
+        pub async fn cleanup_async(&mut self) -> Result<(), String> {
+            self.cleanup()
+        }
     }
     pub fn launcher() -> Result<(), String> {
         Err("Provider runtime ownership is currently supported only on macOS".into())
@@ -1027,7 +1069,7 @@ pub async fn request(
         Ok(bytes)
     }
     .await;
-    let cleanup = job.cleanup();
+    let cleanup = job.cleanup_async().await;
     let bytes = result.map_err(|error| with_cleanup_error(error, &cleanup))?;
     cleanup.map(|()| bytes)
 }

@@ -1,9 +1,10 @@
-use crate::runtime::{FRAME_LIMIT, Runtime};
+use crate::runtime::Runtime;
 use serde_json::{Value, json};
 use sphyrna_provider::{
     SteerPermit,
     protocol::{ProviderEvent, SteerResult},
 };
+use sphyrna_runtime::FRAME_LIMIT;
 use std::time::Duration;
 use tokio::{sync::mpsc, time::Instant};
 

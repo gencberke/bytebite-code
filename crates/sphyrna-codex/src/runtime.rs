@@ -1,4 +1,7 @@
-use crate::runtime_job::{Input, Job, Output};
+use crate::runtime_job::{
+    Input, Job, JsonlReadFailure, JsonlReader, JsonlWriteFailure, Output, encode_jsonl_line,
+    write_jsonl_line,
+};
 use serde_json::{Value, json};
 use sphyrna_provider::RuntimeRegistry;
 use std::sync::Arc;
@@ -9,19 +12,14 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
-use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    time::timeout,
-};
+use tokio::time::timeout;
 
-pub(crate) const FRAME_LIMIT: usize = 8 * 1024 * 1024;
 pub(crate) struct Runtime {
     job: Job,
     root_pid: u32,
     trace_output: Option<TraceOutput>,
     input: Input,
-    output: BufReader<Output>,
-    bytes: Vec<u8>,
+    output: JsonlReader<Output>,
     transport_failed: bool,
     pub early: std::collections::VecDeque<Value>,
     descendants: HashMap<u32, String>,
@@ -61,9 +59,8 @@ impl Runtime {
             root_pid,
             trace_output,
             input,
-            output: BufReader::new(output),
+            output: JsonlReader::new(output),
             job,
-            bytes: vec![],
             transport_failed: false,
             early: Default::default(),
             descendants: HashMap::new(),
@@ -76,49 +73,42 @@ impl Runtime {
         self.root_pid
     }
     pub async fn write(&mut self, message: &Value) -> Result<(), String> {
-        let mut bytes = serde_json::to_vec(message).map_err(|e| e.to_string())?;
-        if bytes.len() > FRAME_LIMIT {
-            return Err("Codex request exceeds 8 MiB".into());
-        }
-        bytes.push(b'\n');
-        timeout(Duration::from_secs(1), self.input.write_all(&bytes))
-            .await
-            .map_err(|_| "Codex pipe write timed out".to_string())?
-            .map_err(|e| {
+        let result = match encode_jsonl_line(message) {
+            Ok(line) => write_jsonl_line(&mut self.input, &line).await,
+            Err(failure) => Err(failure),
+        };
+        result.map_err(|failure| match failure {
+            JsonlWriteFailure::Encode(error) => error,
+            JsonlWriteFailure::Oversized => "Codex request exceeds 8 MiB".into(),
+            JsonlWriteFailure::TimedOut => "Codex pipe write timed out".into(),
+            JsonlWriteFailure::Io(e) => {
                 self.transport_failed = true;
                 format!("Codex pipe write: {e}")
-            })?;
+            }
+        })?;
         self.trace("out", message);
         Ok(())
     }
     pub async fn read(&mut self) -> Result<Value, String> {
-        loop {
-            let chunk = self.output.fill_buf().await.map_err(|e| {
-                self.transport_failed = true;
-                format!("Codex output: {e}")
+        let bytes = self
+            .output
+            .read_frame()
+            .await
+            .map_err(|failure| match failure {
+                JsonlReadFailure::Io(e) => {
+                    self.transport_failed = true;
+                    format!("Codex output: {e}")
+                }
+                JsonlReadFailure::Closed => {
+                    self.transport_failed = true;
+                    "Codex exited before the turn finished.".into()
+                }
+                JsonlReadFailure::Oversized => "Codex protocol frame exceeds 8 MiB".into(),
             })?;
-            if chunk.is_empty() {
-                self.transport_failed = true;
-                return Err("Codex exited before the turn finished.".into());
-            }
-            let length = chunk
-                .iter()
-                .position(|c| *c == b'\n')
-                .map_or(chunk.len(), |n| n + 1);
-            if self.bytes.len() + length > FRAME_LIMIT {
-                return Err("Codex protocol frame exceeds 8 MiB".into());
-            }
-            let complete = chunk[length - 1] == b'\n';
-            self.bytes.extend_from_slice(&chunk[..length]);
-            self.output.consume(length);
-            if complete {
-                let bytes = std::mem::take(&mut self.bytes);
-                let message = serde_json::from_slice(&bytes)
-                    .map_err(|e| format!("Codex protocol: invalid JSON: {e}"))?;
-                self.trace("in", &message);
-                return Ok(message);
-            }
-        }
+        let message = serde_json::from_slice(&bytes)
+            .map_err(|e| format!("Codex protocol: invalid JSON: {e}"))?;
+        self.trace("in", &message);
+        Ok(message)
     }
     pub async fn rpc(&mut self, id: &str, method: &str, params: Value) -> Result<Value, String> {
         self.write(&json!({"id":id,"method":method,"params":params}))
@@ -177,7 +167,7 @@ impl Runtime {
     }
     pub async fn shutdown(&mut self) -> Result<(), String> {
         self.observe_children();
-        self.job.cleanup()?;
+        self.job.cleanup_async().await?;
         self.trace(
             "reaped",
             &json!({"pid":self.root_pid,"descendants":self.descendants.keys().collect::<Vec<_>>()}),

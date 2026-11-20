@@ -479,7 +479,7 @@ impl Provider for ClaudeProvider {
             })
         }
         .await;
-        let cleanup = rt.cleanup();
+        let cleanup = rt.cleanup().await;
         let availability = result.map_err(|error| with_cleanup_error(error, &cleanup))?;
         cleanup?;
         let mut selected = self.selected.lock().unwrap();
@@ -592,6 +592,7 @@ impl Provider for ClaudeProvider {
         .await;
         let cleanup = rt
             .cleanup()
+            .await
             .map_err(|e| format!("Claude cleanup failed: {e}"));
         let mut outcome = outcome.map_err(|error| with_cleanup_error(error, &cleanup))?;
         match (&mut outcome, cleanup) {

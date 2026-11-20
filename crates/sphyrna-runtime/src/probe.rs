@@ -65,7 +65,8 @@ pub async fn probe<T>(
     .map_err(|_| describe(ProbeFailure::TimedOut))
     .and_then(|result| result);
     let cleanup = job
-        .cleanup()
+        .cleanup_async()
+        .await
         .map_err(|error| describe(ProbeFailure::Cleanup(error)));
     let value = result.map_err(|error| with_cleanup_error(error, &cleanup))?;
     cleanup.map(|()| value)
