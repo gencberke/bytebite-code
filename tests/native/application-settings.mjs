@@ -144,7 +144,8 @@ export async function applicationSettings(app, capture) {
   await openHistory(session, turn)
   await openTurn()
   await outputIsOpen()
-  await storageError.waitForDisplayed()
+  // Query again: navigation rendered a new banner element.
+  await app.browser.$('[data-slot="storage-error"]').waitForDisplayed()
 
   // The write fault latches until the engine reopens; relaunch before making another edit.
   await app.close()
