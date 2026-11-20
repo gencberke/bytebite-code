@@ -9,6 +9,7 @@ export type ProviderEntryInput = {
 export type ProviderEntryView = ProviderEntryInput & {
   id: string
   mark: ProviderView
+  profile?: { id: string; revision: string; executablePath: string | null }
   /**
    * `unsupported`: older than the supported range, so it warns and work continues; `incompatible`:
    * a version known to be broken, so work is refused (D-54, GEN-136).

@@ -99,6 +99,13 @@ in the composer and compact Providers with focus return. The synthetic release
 shipped policy's broken-version list is empty. The case captures both states
 against the design in light and dark.
 
+`pnpm test:native --built --ui-parity --case provider-profiles` adds a named
+Codex profile through Settings after a validation error, uses it for a real
+saved Session, edits its name, verifies the binding after relaunch and removes
+it. Removal immediately clears the row, keeps the Session readable and leaves
+its composer with the reason it cannot continue. The add, validation failure,
+bound edit and removal dialogs have pending light and dark comparisons.
+
 `pnpm test:native --built --ui-parity --case restart-continuation` interrupts
 scripted Codex work with actual app loss. It proves the manual offer, arming and
 disarming with the stored General preference, Cancel through the former

@@ -1,6 +1,6 @@
 import { defineFixture } from '@/fixtures/define-fixture'
 import { SettingsPage } from './settings-page'
-import { ProviderManagement, ProviderInstanceEditor } from './provider-management'
+import { ProviderManagement, ProviderInstanceEditor, RemoveProviderInstanceDialog } from './provider-management'
 import { providerEntries } from './provider-management-samples'
 import type { ProviderEntryView } from './provider-management-view'
 const actions = {
@@ -78,6 +78,50 @@ export const editBound = defineFixture({
     />
   )
 })
+
+const namedInput = {
+  provider: 'Codex' as const,
+  name: 'Work',
+  command: '',
+  configDirectory: '/Users/example/.codex-work'
+}
+export const addProfile = defineFixture({
+  render: () => (
+    <ProviderInstanceEditor
+      namedProfile
+      value={{ ...namedInput, name: '', configDirectory: '' }}
+      onSave={actions.onSave}
+      onClose={() => {}}
+    />
+  )
+})
+export const editBoundProfile = defineFixture({
+  render: () => (
+    <ProviderInstanceEditor
+      namedProfile
+      editing
+      identityLocked
+      value={namedInput}
+      onSave={actions.onSave}
+      onClose={() => {}}
+    />
+  )
+})
+export const profileSaveFailed = defineFixture({
+  render: () => (
+    <ProviderInstanceEditor
+      namedProfile
+      value={{ ...namedInput, configDirectory: 'relative' }}
+      initialError="Choose an absolute provider configuration directory"
+      onSave={actions.onSave}
+      onClose={() => {}}
+    />
+  )
+})
+export const removeProfile = defineFixture({
+  render: () => <RemoveProviderInstanceDialog name="Codex · Work" onRemove={actions.onRemove} onClose={() => {}} />
+})
+export const emptyProfiles = defineFixture({ width: 1100, render: () => page([]) })
 
 // Provider updates and versions (GEN-137, approved by the owner on 2026-11-20). Messages are the engine's
 // words from GEN-136; the update states follow T3 Code (D-54).

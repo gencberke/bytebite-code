@@ -52,6 +52,20 @@ export function connectEngine(
         snapshot.sessions = exists
           ? snapshot.sessions.map((session) => (session.id === update.session.id ? update.session : session))
           : [update.session, ...snapshot.sessions]
+      } else if (update.kind === 'providerProfilesChanged') {
+        const active = new Set(update.profiles.map((profile) => profile.providerInstance))
+        const retired = new Set(
+          snapshot.providerProfiles
+            ?.filter((profile) => !active.has(profile.providerInstance))
+            .map((profile) => profile.providerInstance)
+        )
+        snapshot.providerProfiles = update.profiles
+        if (retired.size)
+          snapshot.providerChecks = snapshot.providerChecks.filter((check) => !retired.has(check.providerInstance))
+      } else if (update.kind === 'providerCheckRemoved') {
+        snapshot.providerChecks = snapshot.providerChecks.filter(
+          (check) => check.providerInstance !== update.providerInstance
+        )
       } else if (update.kind === 'providerCheckChanged') {
         snapshot.providerChecks = [
           ...snapshot.providerChecks.filter((check) => check.providerInstance !== update.check.providerInstance),

@@ -74,18 +74,26 @@ const empty: ProviderEntryInput = { provider: 'Codex', name: '', command: 'codex
 
 type Props = {
   instances: ProviderEntryView[]
-  onSave?(id: string | undefined, value: ProviderEntryInput): Promise<string | undefined>
-  onRemove?(id: string): Promise<string | undefined>
+  namedProfiles?: boolean
+  onSave?(instance: ProviderEntryView | undefined, value: ProviderEntryInput): Promise<string | undefined>
+  onRemove?(instance: ProviderEntryView): Promise<string | undefined>
   onCheck(id: string): void
   /** Runs this instance's update, or tries a failed one again (GEN-80). */
   onUpdate?(id: string): void
   updateChecks?: { enabled: boolean; onChange(enabled: boolean): void }
 }
 /** Pending J01 instance management; the existing read-only provider fixtures remain intact. */
-export function ProviderManagement({ instances, onSave, onRemove, onCheck, onUpdate, updateChecks }: Props) {
+export function ProviderManagement({
+  instances,
+  namedProfiles,
+  onSave,
+  onRemove,
+  onCheck,
+  onUpdate,
+  updateChecks
+}: Props) {
   const [editing, setEditing] = useState<ProviderEntryView | 'new'>()
   const [removing, setRemoving] = useState<ProviderEntryView>()
-  const [removeError, setRemoveError] = useState<string>()
   const checking = instances.some((instance) => instance.status === 'checking')
   const updating = instances.some((instance) => instance.update?.state === 'updating')
   return (
@@ -118,6 +126,7 @@ export function ProviderManagement({ instances, onSave, onRemove, onCheck, onUpd
             const status = statuses[instance.status]
             const StatusIcon = status.icon
             const label = instanceLabel(instance, instances)
+            const manageable = !namedProfiles || !!instance.profile
             const updatable =
               onUpdate &&
               instance.update &&
@@ -178,18 +187,11 @@ export function ProviderManagement({ instances, onSave, onRemove, onCheck, onUpd
                         <span className="text-muted-foreground tabular-nums">{instance.version}</span>
                       ) : null}
                     </span>
-                    {onSave || onRemove ? (
+                    {manageable && (onSave || onRemove) ? (
                       <InstanceMenu
                         label={label}
                         onEdit={onSave ? () => setEditing(instance) : undefined}
-                        onRemove={
-                          onRemove
-                            ? () => {
-                                setRemoveError(undefined)
-                                setRemoving(instance)
-                              }
-                            : undefined
-                        }
+                        onRemove={onRemove ? () => setRemoving(instance) : undefined}
                       />
                     ) : null}
                   </span>
@@ -216,51 +218,92 @@ export function ProviderManagement({ instances, onSave, onRemove, onCheck, onUpd
       {editing && onSave ? (
         <ProviderInstanceEditor
           key={editing === 'new' ? 'new' : editing.id}
-          value={editing === 'new' ? empty : editing}
-          identityLocked={editing !== 'new' && editing.identityLocked}
+          value={
+            namedProfiles
+              ? {
+                  ...(editing === 'new' ? empty : editing),
+                  command: editing === 'new' ? '' : (editing.profile?.executablePath ?? '')
+                }
+              : editing === 'new'
+                ? empty
+                : editing
+          }
+          namedProfile={namedProfiles}
+          identityLocked={
+            editing !== 'new' &&
+            (instances.find((entry) => entry.id === editing.id)?.identityLocked ?? editing.identityLocked)
+          }
           editing={editing !== 'new'}
           onClose={() => setEditing(undefined)}
-          onSave={(value) => onSave(editing === 'new' ? undefined : editing.id, value)}
+          onSave={(value) => onSave(editing === 'new' ? undefined : editing, value)}
         />
       ) : null}
-      <Dialog
-        open={!!removing}
-        onOpenChange={(open) => {
-          if (!open) setRemoving(undefined)
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Remove provider instance?</DialogTitle>
-            <DialogDescription>
-              {removing ? `${removing.provider} · ${removing.name}. ` : ''}Saved history stays available. Sessions using
-              this instance will be unable to continue.
-            </DialogDescription>
-          </DialogHeader>
-          {removeError ? (
-            <p role="alert" className="text-row text-destructive">
-              {removeError}
-            </p>
-          ) : null}
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setRemoving(undefined)}>
-              Cancel
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={async () => {
-                if (!removing || !onRemove) return
-                const error = await onRemove(removing.id)
-                if (error) setRemoveError(error)
-                else setRemoving(undefined)
-              }}
-            >
-              Remove instance
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {removing && onRemove ? (
+        <RemoveProviderInstanceDialog
+          name={`${removing.provider} · ${removing.name}`}
+          onClose={() => setRemoving(undefined)}
+          onRemove={() => onRemove(removing)}
+        />
+      ) : null}
     </>
+  )
+}
+
+export function RemoveProviderInstanceDialog({
+  name,
+  onClose,
+  onRemove
+}: {
+  name: string
+  onClose(): void
+  onRemove(): Promise<string | undefined>
+}) {
+  const [error, setError] = useState<string>()
+  const [saving, setSaving] = useState(false)
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !saving) onClose()
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Remove provider instance?</DialogTitle>
+          <DialogDescription>
+            {name}. Saved history stays available. Sessions using this instance will be unable to continue.
+          </DialogDescription>
+        </DialogHeader>
+        {error ? (
+          <p role="alert" className="text-row text-destructive">
+            {error}
+          </p>
+        ) : null}
+        <DialogFooter>
+          <Button variant="ghost" disabled={saving} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="destructive"
+            disabled={saving}
+            onClick={async () => {
+              setSaving(true)
+              try {
+                const failure = await onRemove()
+                if (failure) setError(failure)
+                else onClose()
+              } catch (failure) {
+                setError(String(failure))
+              } finally {
+                setSaving(false)
+              }
+            }}
+          >
+            {saving ? 'Removing…' : 'Remove instance'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -268,17 +311,21 @@ export function ProviderInstanceEditor({
   value,
   editing = false,
   identityLocked = false,
+  namedProfile = false,
+  initialError,
   onSave,
   onClose
 }: {
   value: ProviderEntryInput
   editing?: boolean
   identityLocked?: boolean
+  namedProfile?: boolean
+  initialError?: string
   onSave(value: ProviderEntryInput): Promise<string | undefined>
   onClose(): void
 }) {
   const [input, setInput] = useState(value)
-  const [error, setError] = useState<string>()
+  const [error, setError] = useState(initialError)
   const [saving, setSaving] = useState(false)
   return (
     <Dialog
@@ -292,6 +339,15 @@ export function ProviderInstanceEditor({
           onSubmit={async (event) => {
             event.preventDefault()
             if (saving) return
+            if (
+              identityLocked &&
+              (input.provider !== value.provider ||
+                input.configDirectory !== value.configDirectory ||
+                (!namedProfile && input.command !== value.command))
+            ) {
+              setError('Sessions now use this instance. Reopen the editor before changing its settings.')
+              return
+            }
             setSaving(true)
             try {
               const error = await onSave(input)
@@ -326,17 +382,18 @@ export function ProviderInstanceEditor({
               value={input.provider}
               onChange={(event) => {
                 const provider = event.target.value as ProviderEntryInput['provider']
-                setInput({ ...input, provider, command: provider === 'Codex' ? 'codex' : 'claude' })
+                setInput({ ...input, provider, command: namedProfile ? '' : provider === 'Codex' ? 'codex' : 'claude' })
               }}
             >
               <option>Codex</option>
               <option>Claude</option>
             </NativeSelect>
           </Field>
-          <Field label="Command">
+          <Field label={namedProfile ? 'Executable path' : 'Command'}>
             <Input
-              aria-label="Provider command"
-              disabled={identityLocked}
+              aria-label={namedProfile ? 'Provider executable path' : 'Provider command'}
+              placeholder={namedProfile ? 'Find an installed executable' : undefined}
+              disabled={identityLocked && !namedProfile}
               value={input.command}
               onChange={(event) => setInput({ ...input, command: event.target.value })}
             />
@@ -346,13 +403,15 @@ export function ProviderInstanceEditor({
               aria-label="Configuration directory"
               disabled={identityLocked}
               value={input.configDirectory}
-              placeholder="Provider default"
+              placeholder={namedProfile ? 'Existing absolute directory' : 'Provider default'}
               onChange={(event) => setInput({ ...input, configDirectory: event.target.value })}
             />
           </Field>
           {identityLocked ? (
             <p className="text-xs text-muted-foreground">
-              Sessions use this instance. Create a new instance to change its provider, command or configuration.
+              {namedProfile
+                ? 'Sessions use this instance. Create a new instance to use a different provider or configuration directory.'
+                : 'Sessions use this instance. Create a new instance to change its provider, command or configuration.'}
             </p>
           ) : null}
           {error ? (
@@ -364,7 +423,12 @@ export function ProviderInstanceEditor({
             <Button type="button" variant="ghost" disabled={saving} onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={saving || !input.name.trim() || !input.command.trim()}>
+            <Button
+              type="submit"
+              disabled={
+                saving || !input.name.trim() || !(namedProfile ? input.configDirectory.trim() : input.command.trim())
+              }
+            >
               {saving ? 'Saving…' : 'Save instance'}
             </Button>
           </DialogFooter>

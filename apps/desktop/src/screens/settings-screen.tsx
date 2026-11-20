@@ -126,14 +126,15 @@ export function SettingsScreen({
       ) : null}
       {shown === 'providers' ? (
         <ProviderManagement
+          namedProfiles={source.namedProfiles}
           instances={(providers?.instances ?? []).map((instance) =>
             providerEntry(instance, state.snapshot?.sessions ?? [], updates)
           )}
           onSave={
             source.create && source.edit
-              ? async (id, value) => {
-                  const receipt = id
-                    ? await source.edit!(id, value, controller.commandId())
+              ? async (instance, value) => {
+                  const receipt = instance
+                    ? await source.edit!(instance.id, value, controller.commandId(), instance.profile)
                     : await source.create!(value, controller.commandId())
                   return receipt.accepted ? undefined : (receipt.error ?? 'Provider settings could not be saved.')
                 }
@@ -141,8 +142,8 @@ export function SettingsScreen({
           }
           onRemove={
             source.remove
-              ? async (id) => {
-                  const receipt = await source.remove!(id, controller.commandId())
+              ? async (instance) => {
+                  const receipt = await source.remove!(instance.id, controller.commandId(), instance.profile)
                   return receipt.accepted ? undefined : (receipt.error ?? 'Provider instance could not be removed.')
                 }
               : undefined

@@ -24,7 +24,7 @@ export async function providerState(app) {
   assert.equal(await browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
   await settings()
   await state('checking')
-  assert.equal(await browser.$('button=Add instance').isExisting(), false)
+  assert.equal(await browser.$('button=Add instance').isExisting(), true)
   assert.equal(await row().$('button[aria-label^="Actions for "]').isExisting(), false)
   assert.equal(await checkAgain().isEnabled(), false)
   await app.appearance('settings-checking')

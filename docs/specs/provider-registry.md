@@ -1,7 +1,7 @@
 # Provider registry foundation
 
-Status: implemented for built-in and named Codex and Claude instances in the engine. The
-provider Settings UI and installed-account acceptance are tracked in GEN-16.
+Status: implemented for built-in and named Codex and Claude instances in the engine.
+The desktop connects named-profile management. Installed-account acceptance is tracked in GEN-16.
 
 ## Purpose and boundary
 
@@ -74,6 +74,16 @@ The active profiles are available in the snapshot and through the sequenced
 or `removeProviderProfile` and reads the returned profile ID. The dedicated
 commands own the private settings-store row and commit it together with the
 command receipt. Ordinary settings calls cannot read or change that row.
+
+Settings displays named and built-in instances with their own check results.
+Only named profiles have management actions. Edit and Remove use the revision
+from the moment their dialog opened. A rejected edit keeps its values and
+shows the engine's reason. While a saved Session references the binding, the
+editor keeps the driver and configuration directory fixed and allows editing
+its name and executable. Create another profile to use another directory or
+driver. The executable field is optional and a provided value is an absolute
+path. A retired check disappears from the pickers and Settings while history
+keeps the original runtime binding.
 
 ### Named provider directories
 

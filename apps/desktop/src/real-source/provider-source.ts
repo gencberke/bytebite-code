@@ -1,12 +1,76 @@
-import type { ProviderInstance, ProviderSource, ProviderState } from '../app-source/provider-source'
-import type { Command, CommandReceipt, ModelSelection, ProviderUpdates, Snapshot } from '../generated/contracts'
+import type {
+  ProfileRevision,
+  ProviderInput,
+  ProviderInstance,
+  ProviderSource,
+  ProviderState
+} from '../app-source/provider-source'
+import type {
+  Command,
+  CommandReceipt,
+  ModelSelection,
+  ProviderCheck,
+  ProviderProfile,
+  ProviderProfileConfig,
+  ProviderUpdates,
+  Snapshot
+} from '../generated/contracts'
 
 type Submit = (command: Command) => Promise<CommandReceipt>
 
+function config(input: ProviderInput): ProviderProfileConfig {
+  return {
+    driver: input.provider === 'Codex' ? 'codex' : 'claude',
+    displayName: input.name,
+    configHome: input.configDirectory,
+    executablePath: input.command.trim() ? input.command : null
+  }
+}
+
+function instance(id: string, check?: ProviderCheck, profile?: ProviderProfile): ProviderInstance | undefined {
+  const provider = profile ? (profile.driver === 'codex' ? 'Codex' : 'Claude') : check?.provider
+  if (provider !== 'Codex' && provider !== 'Claude') return undefined
+  const availability = check?.availability
+  const compatibility = availability?.compatibility
+  return {
+    id,
+    profile: profile
+      ? { id: profile.id, revision: profile.revision, executablePath: profile.executablePath }
+      : undefined,
+    provider,
+    name: profile?.displayName ?? 'Default',
+    command: availability?.executable ?? profile?.executablePath ?? provider.toLowerCase(),
+    configDirectory: profile?.configHome ?? '',
+    status: check?.checking
+      ? 'checking'
+      : compatibility?.status === 'broken'
+        ? 'incompatible'
+        : check?.error
+          ? 'failed'
+          : compatibility?.status === 'unsupported'
+            ? 'unsupported'
+            : availability
+              ? 'ready'
+              : 'unchecked',
+    version: availability?.version ?? check?.lastSuccessfulCatalog?.version ?? null,
+    models: availability?.models ?? check?.lastSuccessfulCatalog?.models ?? [],
+    catalogStale: !availability && !!check?.lastSuccessfulCatalog,
+    reason: check?.error ?? (compatibility && 'message' in compatibility ? compatibility.message : null),
+    titleUnavailableReason: availability?.titleUnavailableReason,
+    capabilities: {
+      questions: check?.capabilities.questions ?? false,
+      steer: check?.capabilities.steering ?? false,
+      plan: check?.workModeCatalog?.supportsPlan ?? false
+    }
+  }
+}
+
 /** Registered instances and the selected draft come only from engine snapshots. */
 export class RealProviders implements ProviderSource {
+  readonly namedProfiles = true
   private state: ProviderState = { selectedId: 'default', instances: [] }
   private checks?: Snapshot['providerChecks']
+  private profiles?: Snapshot['providerProfiles']
   private listeners = new Set<() => void>()
   private closed = false
   private submit: Submit
@@ -28,45 +92,17 @@ export class RealProviders implements ProviderSource {
     if (
       selectedId === this.state.selectedId &&
       snapshot.providerChecks === this.checks &&
+      snapshot.providerProfiles === this.profiles &&
       snapshot.providerUpdates === this.state.updates
     )
       return
     this.checks = snapshot.providerChecks
-    const instances = snapshot.providerChecks.flatMap((check): ProviderInstance[] => {
-      if (check.provider !== 'Codex' && check.provider !== 'Claude') return []
-      const availability = check.availability
-      const compatibility = availability?.compatibility
-      const version = availability?.version ?? check.lastSuccessfulCatalog?.version ?? null
-      return [
-        {
-          id: check.providerInstance,
-          provider: check.provider,
-          name: 'Default',
-          command: availability?.executable ?? check.provider.toLowerCase(),
-          configDirectory: '',
-          status: check.checking
-            ? 'checking'
-            : compatibility?.status === 'broken'
-              ? 'incompatible'
-              : check.error
-                ? 'failed'
-                : compatibility?.status === 'unsupported'
-                  ? 'unsupported'
-                  : availability
-                    ? 'ready'
-                    : 'unchecked',
-          version,
-          models: availability?.models ?? check.lastSuccessfulCatalog?.models ?? [],
-          catalogStale: !availability && !!check.lastSuccessfulCatalog,
-          reason: check.error ?? (compatibility && 'message' in compatibility ? compatibility.message : null),
-          titleUnavailableReason: availability?.titleUnavailableReason,
-          capabilities: {
-            questions: check.capabilities.questions,
-            steer: check.capabilities.steering,
-            plan: check.workModeCatalog?.supportsPlan ?? false
-          }
-        }
-      ]
+    this.profiles = snapshot.providerProfiles
+    const profiles = new Map((this.profiles ?? []).map((profile) => [profile.providerInstance, profile]))
+    const checks = new Map(this.checks.map((check) => [check.providerInstance, check]))
+    const instances = [...new Set([...checks.keys(), ...profiles.keys()])].flatMap((id) => {
+      const row = instance(id, checks.get(id), profiles.get(id))
+      return row ? [row] : []
     })
     this.state = snapshot.providerUpdates
       ? { selectedId, instances, updates: snapshot.providerUpdates }
@@ -113,6 +149,38 @@ export class RealProviders implements ProviderSource {
     if (this.closed || !this.state.instances.some((entry) => entry.id === instanceId))
       return this.refused(commandId, 'Provider instance is unavailable.')
     return this.submit({ kind: 'selectProvider', commandId, providerInstance: instanceId })
+  }
+  async create(input: ProviderInput, commandId: string) {
+    if (this.closed) return this.refused(commandId, 'Provider connection is closed.')
+    return this.submit({ kind: 'addProviderProfile', commandId, config: config(input) })
+  }
+  async edit(instanceId: string, patch: Partial<ProviderInput>, commandId: string, target?: ProfileRevision) {
+    const current = this.state.instances.find((entry) => entry.id === instanceId)
+    if (this.closed || !current?.profile || !target || current.profile.id !== target.id)
+      return this.refused(commandId, 'Provider profile changed or is unavailable. Reopen it and try again.')
+    return this.submit({
+      kind: 'editProviderProfile',
+      commandId,
+      profileId: target.id,
+      expectedRevision: target.revision,
+      config: config({
+        provider: patch.provider ?? current.provider,
+        name: patch.name ?? current.name,
+        command: patch.command ?? current.profile.executablePath ?? '',
+        configDirectory: patch.configDirectory ?? current.configDirectory
+      })
+    })
+  }
+  async remove(instanceId: string, commandId: string, target?: ProfileRevision) {
+    const current = this.state.instances.find((entry) => entry.id === instanceId)
+    if (this.closed || !current?.profile || !target || current.profile.id !== target.id)
+      return this.refused(commandId, 'Provider profile changed or is unavailable. Reopen it and try again.')
+    return this.submit({
+      kind: 'removeProviderProfile',
+      commandId,
+      profileId: target.id,
+      expectedRevision: target.revision
+    })
   }
   async recheck(instanceId: string, commandId: string) {
     if (this.closed || !this.state.instances.some((entry) => entry.id === instanceId))

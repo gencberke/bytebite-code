@@ -1,4 +1,10 @@
-import type { CommandReceipt, ModelInfo, ModelSelection, ProviderUpdates } from '../generated/contracts'
+import type {
+  CommandReceipt,
+  ModelInfo,
+  ModelSelection,
+  ProviderProfile,
+  ProviderUpdates
+} from '../generated/contracts'
 
 // Shared presentation seam. Instance management is present only when supported.
 export type ProviderDriver = 'Codex' | 'Claude'
@@ -9,10 +15,12 @@ export type ProviderInput = {
   provider: ProviderDriver
   name: string
   command: string
-  /** Empty means the provider's default configuration. */
+  /** Legacy mock input; the real adapter requires a named profile directory. */
   configDirectory: string
 }
+export type ProfileRevision = Pick<ProviderProfile, 'id' | 'revision'>
 export type ProviderInstance = ProviderInput & {
+  profile?: ProfileRevision & Pick<ProviderProfile, 'executablePath'>
   id: string
   status: ProviderStatus
   version: string | null
@@ -25,6 +33,7 @@ export type ProviderInstance = ProviderInput & {
 export type ProviderState = { selectedId: string; instances: ProviderInstance[]; updates?: ProviderUpdates }
 
 export interface ProviderSource {
+  readonly namedProfiles?: boolean
   read(): ProviderState
   subscribe(listener: () => void): () => void
   unavailableReason(instanceId: string): string | undefined
@@ -32,7 +41,12 @@ export interface ProviderSource {
   selectionReason(instanceId: string, selection: ModelSelection): string | undefined
   select(instanceId: string, commandId: string): Promise<CommandReceipt>
   create?(input: ProviderInput, commandId: string): Promise<CommandReceipt>
-  edit?(instanceId: string, patch: Partial<ProviderInput>, commandId: string): Promise<CommandReceipt>
-  remove?(instanceId: string, commandId: string): Promise<CommandReceipt>
+  edit?(
+    instanceId: string,
+    patch: Partial<ProviderInput>,
+    commandId: string,
+    target?: ProfileRevision
+  ): Promise<CommandReceipt>
+  remove?(instanceId: string, commandId: string, target?: ProfileRevision): Promise<CommandReceipt>
   recheck(instanceId: string, commandId: string): Promise<CommandReceipt>
 }

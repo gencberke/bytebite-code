@@ -108,9 +108,7 @@ test('the real source retries through the engine and rejects operations after cl
   })
   source.update(snapshot())
   assert.deepEqual(source.read().instances[0].capabilities, { questions: false, steer: false, plan: false })
-  assert.equal(source.create, undefined)
-  assert.equal(source.edit, undefined)
-  assert.equal(source.remove, undefined)
+  assert.equal(source.namedProfiles, true)
   assert.equal((await source.recheck('unknown', 'bad')).accepted, false)
   assert.equal((await source.recheck('default', 'retry')).accepted, true)
   source.close()
@@ -188,4 +186,54 @@ test('provider projection keeps its own subscription stable through unrelated su
   assert.equal(source.read().updates, updates)
   source.update({ ...initial, providerUpdates: updates, sequence: 3 })
   assert.equal(changes, 1)
+})
+
+test('named profile edits use the dialog revision and never save the discovered path as an override', async () => {
+  const commands = []
+  const source = new RealProviders(async (command) => {
+    commands.push(command)
+    return { accepted: !('expectedRevision' in command) || command.expectedRevision === 'revision-2' }
+  })
+  const profile = {
+    id: 'profile-a',
+    revision: 'revision-1',
+    providerInstance: 'work-a',
+    driver: 'codex',
+    displayName: 'Work',
+    configHome: '/fixture/work',
+    executablePath: null
+  }
+  const namedCheck = { ...check, providerInstance: profile.providerInstance }
+  source.update({ ...snapshot(), providerProfiles: [profile] })
+  assert.deepEqual(
+    source.read().instances.map(({ id, name, status }) => ({ id, name, status })),
+    [
+      { id: 'default', name: 'Default', status: 'ready' },
+      { id: 'work-a', name: 'Work', status: 'unchecked' }
+    ]
+  )
+  const data = { ...snapshot(), providerChecks: [check, namedCheck] }
+  source.update({ ...data, providerProfiles: [profile] })
+  const dialogTarget = source.read().instances.find((row) => row.id === 'work-a').profile
+  source.update({ ...data, providerProfiles: [{ ...profile, revision: 'revision-2', displayName: 'Other edit' }] })
+  assert.equal((await source.edit('work-a', { name: 'My edit' }, 'stale', dialogTarget)).accepted, false)
+  assert.equal(commands[0].expectedRevision, 'revision-1')
+  assert.equal(commands[0].profileId, 'profile-a')
+  assert.equal(commands[0].config.executablePath, null)
+  assert.equal(source.read().instances[1].name, 'Other edit')
+  await source.remove('work-a', 'remove', { id: 'profile-a', revision: 'revision-2' })
+  assert.deepEqual(commands.at(-1), {
+    kind: 'removeProviderProfile',
+    commandId: 'remove',
+    profileId: 'profile-a',
+    expectedRevision: 'revision-2'
+  })
+  assert.equal((await source.remove('default', 'built-in', dialogTarget)).accepted, false)
+  assert.equal(commands.length, 2)
+  await source.create({ provider: 'Claude', name: 'Other', configDirectory: '/fixture/claude', command: '' }, 'add')
+  assert.deepEqual(commands.at(-1), {
+    kind: 'addProviderProfile',
+    commandId: 'add',
+    config: { driver: 'claude', displayName: 'Other', configHome: '/fixture/claude', executablePath: null }
+  })
 })

@@ -11,6 +11,7 @@ import { CodexApp, jsonLines, until, waitForHistoryContent } from './codex-app.m
 import { ClaudeApp } from './claude-app.mjs'
 import { claudeTurnProgress, codexTurnProgress } from './turn-progress.mjs'
 import { providerState } from './provider-state.mjs'
+import { providerProfiles } from './provider-profiles.mjs'
 import {
   prepareProviderUpdateOffline,
   prepareProviderUpdateOutdated,
@@ -128,6 +129,7 @@ const regions = {
   composer: '[data-slot="composer"]',
   providerNotice: '[data-slot="provider-version-notice"][data-compatibility="unsupported"]',
   providerRow: '[data-provider-instance="default"]',
+  profileDialog: '[role="dialog"]',
   titleSettings: 'section[aria-label="Session titles"]',
   logDialog: '[data-slot="dialog-content"]',
   editorNotice: '[data-slot="editor-attempt"]',
@@ -722,6 +724,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         progressComparisons[selection] ??
         providerUpdateComparisons[selection] ??
         (selection === 'local-error-log' ? logComparison : undefined) ??
+        (selection === 'provider-profiles' ? providerProfilesComparison : undefined) ??
         (selection === 'restart-continuation' ? restartPairs : undefined)
       if (selection === 'settings') {
         for (const state of ['connectedGeneral', 'connectedSessionView', 'connectedSaveFailed'])
@@ -1025,6 +1028,12 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     undefined,
     ClaudeApp
   )
+  if (only === 'provider-profiles') {
+    await scenario('provider-profiles', 'ordinary', async (app) => {
+      await providerProfiles(app, (name) => shot(app, name, { keepFocus: true }))
+      await captureFixtures(app, 'provider-profiles')
+    })
+  }
   if (only === 'restart-continuation') {
     await scenario('restart-continuation', 'ordinary', async (app) => {
       await restartContinuation(app, (name) => shot(app, name))
@@ -1281,6 +1290,21 @@ const providerVersionPairs = [
     app: ['version-settings', 'providerRow']
   }
 ]
+
+const profileFixtureStates = [
+  ['profile-add', 'addProfile'],
+  ['profile-save-error', 'profileSaveFailed'],
+  ['profile-edit-bound', 'editBoundProfile'],
+  ['profile-remove', 'removeProfile']
+]
+const providerProfilesComparison = {
+  fixtures: profileFixtureStates.map(([, state]) => ['settings/provider-management', state]),
+  pairs: profileFixtureStates.map(([id, state]) => ({
+    id,
+    design: [shotName('settings/provider-management', state), 'profileDialog'],
+    app: [id, 'profileDialog']
+  }))
+}
 
 const restartFixtureStates = [
   ['session-timeline/recovery-notice', 'manual'],
