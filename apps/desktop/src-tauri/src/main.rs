@@ -311,6 +311,7 @@ fn main() {
             default_hook(info);
         }));
     }
+    // An empty initial workspace selects a managed Session under app-local data.
     let workspace = PathBuf::new();
     #[cfg(not(feature = "acceptance"))]
     let provider: Arc<dyn Provider> =
@@ -407,9 +408,11 @@ fn main() {
                     "Acceptance build requires an isolated SPHYRNA_DATA_DIR".to_string()
                 });
             let engine = match directory {
-                Ok(directory) => {
-                    Engine::open_with_registry(workspace.clone(), providers.clone(), directory)
-                }
+                Ok(directory) => Engine::open_with_managed_workspaces(
+                    workspace.clone(),
+                    providers.clone(),
+                    directory,
+                ),
                 Err(error) => Engine::unavailable(
                     workspace.clone(),
                     provider.clone(),

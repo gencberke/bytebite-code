@@ -6,6 +6,7 @@ mod history_projection;
 mod history_read;
 mod history_recovery;
 mod history_store;
+mod managed_workspace;
 mod organization;
 mod provider_checks;
 mod provider_ingest;
@@ -16,6 +17,7 @@ mod session_state;
 mod setup;
 mod workspace_changes;
 use history_store::HistoryStore;
+use managed_workspace::ManagedWorkspace;
 pub use provider_registry::ProviderRegistry;
 use rusqlite::{OptionalExtension, params};
 use session_state::SessionState;
@@ -257,6 +259,7 @@ struct Inner {
     providers: ProviderRegistry,
     recovery_worker: Mutex<Option<std::thread::JoinHandle<()>>>,
     fixture_workspace: PathBuf,
+    managed_workspace_root: Option<PathBuf>,
 }
 #[derive(Clone)]
 struct Admission {
@@ -389,7 +392,7 @@ impl Engine {
         )
     }
     pub fn new_with_registry(workspace: PathBuf, providers: ProviderRegistry) -> Self {
-        Self::initialize(workspace, providers, HistoryStore::memory(), None)
+        Self::initialize(workspace, providers, HistoryStore::memory(), None, None)
     }
     pub fn open(workspace: PathBuf, provider: Arc<dyn Provider>, directory: PathBuf) -> Self {
         Self::open_with_registry(
@@ -403,6 +406,31 @@ impl Engine {
         providers: ProviderRegistry,
         directory: PathBuf,
     ) -> Self {
+        Self::open_store(workspace, providers, directory, None)
+    }
+
+    /// Open the desktop store with per-Session folders for the projectless target.
+    /// Native acceptance builds may pass a fixture workspace as the initial target.
+    pub fn open_with_managed_workspaces(
+        workspace: PathBuf,
+        providers: ProviderRegistry,
+        directory: PathBuf,
+    ) -> Self {
+        let managed_workspace_root = directory.join("scratch");
+        Self::open_store(
+            workspace,
+            providers,
+            directory,
+            Some(managed_workspace_root),
+        )
+    }
+
+    fn open_store(
+        workspace: PathBuf,
+        providers: ProviderRegistry,
+        directory: PathBuf,
+        managed_workspace_root: Option<PathBuf>,
+    ) -> Self {
         let path = directory
             .join("history.sqlite3")
             .to_string_lossy()
@@ -412,6 +440,7 @@ impl Engine {
             providers,
             HistoryStore::open(&directory),
             Some(path),
+            managed_workspace_root,
         )
     }
     pub fn unavailable(
@@ -425,6 +454,7 @@ impl Engine {
             ProviderRegistry::new("default", provider).unwrap(),
             Err(error),
             Some(path),
+            None,
         )
     }
     fn initialize(
@@ -432,6 +462,7 @@ impl Engine {
         providers: ProviderRegistry,
         store: Result<HistoryStore, String>,
         path: Option<String>,
+        managed_workspace_root: Option<PathBuf>,
     ) -> Self {
         let descriptor = providers.primary().descriptor();
         let provider_checks = providers
@@ -559,6 +590,7 @@ impl Engine {
             providers,
             recovery_worker: Mutex::new(None),
             fixture_workspace: workspace,
+            managed_workspace_root,
         }));
         if !owned.is_empty() && engine.0.state.lock().unwrap().store.is_some() {
             // Keep the single-store lock until the recovery worker has finished.
@@ -1218,12 +1250,13 @@ impl Engine {
         }
     }
     pub fn dispatch(&self, command: Command) -> CommandReceipt {
-        self.dispatch_prepared(command, None)
+        self.dispatch_prepared(command, None, None)
     }
     fn dispatch_prepared(
         &self,
         command: Command,
         prepared: Option<PreparedVersion>,
+        mut managed_workspace: Option<ManagedWorkspace>,
     ) -> CommandReceipt {
         let mut state = self.0.state.lock().unwrap();
         match state
@@ -1482,6 +1515,9 @@ impl Engine {
                         && setup.project_id.as_ref() == Some(&project_id)
                     {
                         setup.project_id = None;
+                        if self.0.managed_workspace_root.is_some() {
+                            setup.workspace.clear();
+                        }
                         setup.checking = false;
                         setup.selection = None;
                         setup.availability = None;
@@ -1665,61 +1701,28 @@ impl Engine {
                     );
                 }
                 Command::StartSession { text, .. } => {
-                    let workspace = state
-                        .setup
-                        .as_ref()
-                        .map(|s| PathBuf::from(&s.workspace))
-                        .unwrap_or_else(|| self.0.fixture_workspace.clone());
-                    let canonical = std::fs::canonicalize(&workspace)
-                        .ok()
-                        .filter(|p| p.is_dir());
                     if let Some(error) = &state.runtime_recovery_error {
                         receipt.error = Some(error.clone());
                     } else if text.trim().is_empty() {
                         receipt.error = Some("Enter a message".into());
-                    } else if canonical.is_none() {
-                        receipt.error = Some(format!(
-                            "Choose an existing workspace directory: {}",
-                            workspace.display()
-                        ));
-                    } else if state
-                        .setup
-                        .as_ref()
-                        .and_then(|s| s.project_id.as_ref())
-                        .is_some_and(|id| {
-                            state.projects.get(id).is_none_or(|p| {
-                                Some(p.root.as_str())
-                                    != canonical.as_ref().and_then(|path| path.to_str())
-                            })
-                        })
-                    {
-                        receipt.error = Some(format!(
-                            "The Project folder no longer matches its workspace: {}",
-                            workspace.display()
-                        ));
-                    } else if state.setup.as_ref().is_some_and(|setup| {
-                        !self.valid_work_modes(&setup.provider_instance, setup.work_modes.as_ref())
-                    }) {
-                        receipt.error =
-                            Some("The selected work mode is no longer supported".into());
-                    } else if state.setup.as_ref().is_some_and(|s| {
-                        self.0
-                            .providers
-                            .descriptor(&s.provider_instance)
-                            .is_some_and(|d| d.requires_setup)
-                            && (s.checking
-                                || s.availability.is_none()
-                                || s.selection.is_none()
-                                || s.error.is_some())
-                    }) {
-                        receipt.error =
-                            Some("Complete provider setup before sending a message".into());
                     } else {
-                        let workspace = canonical.unwrap().to_string_lossy().into_owned();
-                        if state.workspace_busy(&workspace) {
-                            receipt.error =
-                                Some(format!("A Turn is already active in {workspace}"));
-                        } else {
+                        let workspace = match self.first_session_workspace(
+                            &state,
+                            &text,
+                            &mut managed_workspace,
+                        ) {
+                            Ok(workspace) if state.workspace_busy(&workspace) => {
+                                receipt.error =
+                                    Some(format!("A Turn is already active in {workspace}"));
+                                None
+                            }
+                            Ok(workspace) => Some(workspace),
+                            Err(error) => {
+                                receipt.error = Some(error);
+                                None
+                            }
+                        };
+                        if let Some(workspace) = workspace {
                             let provider_instance = state
                                 .setup
                                 .as_ref()
@@ -1750,7 +1753,10 @@ impl Engine {
                                         .and_then(|p| p.work_mode_catalog())
                                         .map(|c| c.default_modes)
                                 });
-                            let session_id = id();
+                            let session_id = managed_workspace
+                                .as_ref()
+                                .map(|workspace| workspace.session_id.clone())
+                                .unwrap_or_else(id);
                             let turn_id = id();
                             let timestamp = now();
                             let summary = SessionSummary {
@@ -1766,7 +1772,11 @@ impl Engine {
                                 provider: descriptor.name,
                                 provider_instance: provider_instance.clone(),
                                 provider_conversation_reference: None,
-                                continuation_unavailable_reason: Some("This Session cannot be continued because its provider conversation was not confirmed".into()),
+                                continuation_unavailable_reason: Some(
+                                    "This Session cannot be continued because its provider \
+                                     conversation was not confirmed"
+                                        .into(),
+                                ),
                                 created_at_ms: timestamp,
                                 last_activity_at_ms: timestamp,
                                 latest_turn_status: TurnStatus::Working,
@@ -1973,6 +1983,7 @@ impl Engine {
                         check_generation,
                         result,
                     }),
+                    managed_workspace,
                 );
                 drop(guard);
                 return receipt;
@@ -2113,6 +2124,11 @@ impl Engine {
             receipt.turn_id = None;
             receipt.error = Some("History write failed; command was not accepted".into());
             return receipt;
+        }
+        if receipt.accepted
+            && let Some(workspace) = managed_workspace
+        {
+            workspace.keep();
         }
         if let Some(selected) = next_selection {
             state.selected_session = selected;

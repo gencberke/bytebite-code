@@ -14,6 +14,27 @@ Status: provisional research, not an approved design or implemented move. **Read
 
 **Read:** [Orca screens](orca-screens.md) identifies `sidebar/` project headers and `activity/activity-thread-row.tsx` as hover actions, selection wash and unread marker references; Orca's worktree and branch details are not requirements. [Surface designs](../design/surfaces.md) govern Sphyrna layout. **Inferred:** move preview and conflict resolution are pending designs; do not imply an approved fixture.
 
+## Managed projectless launch and delete
+
+**Read, T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`:**
+`apps/server/src/os-jank.ts` resolves the default data directory to `~/.t3`;
+`apps/server/src/project/ManagedProjectFolders.ts` gives projectless work a
+`scratch` root outside Git. A first launch atomically claims a plain directory
+named from the UTC date, a shortened and sanitized message prefix and an ID
+suffix. Conflicts advance to the full ID and then a randomized suffix.
+`apps/server/src/orchestration-v2/ThreadLaunchService.ts` saves that directory
+with the Session and looks up launch receipts before allocating on retry.
+
+**Read, delete:** the effects in
+`apps/server/src/orchestration-v2/ThreadDeletion.ts` include cleaning up
+application resources. They do not remove the Scratch folder.
+`apps/web/src/hooks/useThreadActions.ts` excludes Scratch from the linked-worktree
+delete prompt, and `apps/server/src/storageCleanup.ts` limits automatic
+worktree cleanup to eligible linked worktrees. The
+[Projects and Sessions spec](../specs/projects-and-sessions.md#managed-workspaces)
+applies the same file retention and uses Sphyrna's app-local data directory.
+No reference process was run.
+
 ## Depth — failure and provider constraints
 
 ### Cross-root continuation and move boundary

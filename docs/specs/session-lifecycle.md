@@ -6,7 +6,7 @@ A Session is an app-owned durable conversation in a workspace, with ordered Turn
 
 ## Commands and live state
 
-The draft selects a Project or folder and provider setup. A valid first send accepts once, allocates a Session, Turn and user Item, selects the Session, and starts its owned runtime after durable acceptance. The draft retains its target and selection. A busy or missing workspace is refused before creation. Command ids make retries return the same durable receipt without repeating effects. Accepted means accepted, not completed.
+The draft selects a Project or the managed workspace target and provider setup. The first projectless send claims a dedicated folder under the application data directory. A valid first send accepts once, allocates a Session, Turn and user Item, selects the Session, and starts its owned runtime after durable acceptance. The draft retains its target and selection. A busy or missing workspace is refused before creation. Command ids make retries return the same durable receipt without repeating effects. Accepted means accepted, not completed.
 
 Connect supplies summaries, draft and storage state at a sequence and subscribes to subsequent changes. The A2 source reads current Session control independently from bounded Turn/Item/Request/text windows, each at its own epoch/sequence. The client fences delayed reads and live updates; no update is lost or applied twice. A stream gap causes reconnect and reread. Selection does not stop other runtimes; on launch the new-session view is shown. Reading history starts no provider work. The [paged-history extension](paged-history.md) remains draft with assembled source and selected first-flow verification, not full paging acceptance.
 

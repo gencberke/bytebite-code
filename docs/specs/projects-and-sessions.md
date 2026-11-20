@@ -1,8 +1,17 @@
 # Projects and Sessions
 
-Status: implemented (2026-11-13); agreed behavior verified by final native acceptance
-Source: inventory O2 (Keep parts except Activity), O24 and R3 Project view;
-D-8, D-15, D-30; current [surface designs](../design/surfaces.md),
+Status: agreed for managed projectless launch. Native acceptance below covers the original 2026-11-13 delivery.
+Source: inventory O2 (Keep parts except Activity), O24 and R3 Project view,
+D-8, D-15, D-30, D-39, D-41 and D-50. Managed launch follows T3 Code
+`bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41` in
+`apps/server/src/project/ManagedProjectFolders.ts`,
+`apps/server/src/os-jank.ts`,
+`apps/server/src/orchestration-v2/ThreadLaunchService.ts`,
+`apps/server/src/orchestration-v2/ThreadDeletion.ts`,
+`apps/server/src/storageCleanup.ts` and
+`apps/web/src/hooks/useThreadActions.ts`. See the
+[J02 findings](../reference/journey-j02-projects-findings.md#managed-projectless-launch-and-delete),
+current [surface designs](../design/surfaces.md),
 [engine needs](../design/engine-needs.md), [Session lifecycle](session-lifecycle.md)
 and [continuation](session-continuation.md). Original UI answer provenance remains
 in the [archived design record](../archive/ui-design-answers-2026-11-13.md).
@@ -10,7 +19,7 @@ in the [archived design record](../archive/ui-design-answers-2026-11-13.md).
 ## Purpose
 
 Organize Sessions the way daily work needs: Projects rooted at folders, Sessions
-inside a Project or directly in a folder, and the list operations on both. It
+inside a Project or in a managed workspace, and the list operations on both. It
 turns the flat Session list of the foundation into the Project view.
 
 Not here: the Activity view and its orderings, archive, fork and child Sessions
@@ -24,8 +33,7 @@ instance choice (group 3).
 | --- | --- |
 | Project | App-owned id. A name, by default the folder's name; a workspace root, which is one existing directory in canonical form; pinned or not; a manual position among Projects. Its tile color and initials are derived in the UI. |
 | Session | As before, plus: the Project it belongs to, or none; pinned or not; unread or not; a title the user can change. Its workspace is its Project's root, or its own folder when it has no Project. |
-| Recent folder | Not stored on its own: the distinct folders of Sessions without a Project, most recently used first. |
-| New-session draft | Now names a target: a Project, or a folder without a Project. |
+| New-session draft | Starts without a Project and can target an existing Project. A projectless draft gets its own workspace on the first send. |
 
 Scope update, 2026-11-14 (D-41): Session-to-Project move/adoption is deferred
 beyond M1. The same-root promotion behavior and PJ4 evidence below describe
@@ -42,17 +50,39 @@ below. Two Projects never share a workspace root.
 | --- | --- | --- |
 | Any | Add a Project for a folder | Create it at the end of the manual order. If a Project already has that root, select the existing one and create nothing. The folder must exist. |
 | Project | Rename, pin or unpin, move to a position | Stored and shown at once. Pinned Projects come first; within pinned and within unpinned the manual order holds. Activity never reorders Projects. |
-| Draft | Choose a Project, or "Without a project…" and a folder | The draft checks provider availability for that folder as today. |
-| Draft ready | Send the first message | The Session is created in the target and selected. The busy-workspace rule of the foundation applies (D-30). |
+| Draft | Choose a Project or "Without a project" | A Project uses its existing root. A projectless draft uses the provider check's neutral directory and does not create a Session workspace. |
+| Draft ready | Send the first message | The Session is created in the target and selected. Each projectless Session claims a new directory. The busy-workspace rule of the foundation applies (D-30). |
 | Session without a Project | Promote its folder to a Project | Create the Project for that folder, or use the existing one, and attach every Session that has no Project and uses that folder. Histories, ids and provider conversation references are unchanged. |
 | Session | Rename | The title changes; an empty title is refused. |
 | Session | Pin or unpin | A pinned Session appears in the Pinned section at the top, without its Project shown, and not in its group. |
 | Session not selected | Its Turn settles or a Request appears | It becomes unread. |
 | Session | Select it, or mark read or unread | Unread is cleared or set. |
-| Session, no active Turn | Delete, after a confirmation that says it is permanent | Its history, Requests and receipts are removed from Sphyrna for good. Workspace files and the provider's own conversation are not touched. |
+| Session, no active Turn | Delete, after a confirmation that says it is permanent | Its history, Requests and receipts are removed from Sphyrna for good. Workspace files, including managed folders, and the provider's own conversation remain on disk. |
 | Session, Turn active | Delete | Refused; stop the Turn first. |
 | Project | Remove, after confirmation | Only the Project record is removed. Its Sessions stay, in the same folder, as Sessions without a Project. Nothing on disk changes. |
 | Project whose folder is missing | Launch or select | Its Sessions stay listed and readable. Starting or continuing work there is refused with the folder named. |
+
+## Managed workspaces
+
+The desktop host uses the `scratch` subdirectory of its application-local data
+directory (on macOS, `~/Library/Application Support/dev.sphyrna.desktop/scratch`).
+The data directory must be outside a Git repository. Each managed workspace is
+a new plain directory named for the current UTC date, up to five lowercase
+ASCII words from the first message (at most 48 characters), and a short Session
+ID suffix. A name collision uses the full ID and then a random suffix if needed.
+
+The engine stores the canonical path with the Session's first Turn and receipt
+before starting the Turn. Repeated delivery of an accepted command returns the
+same Session and workspace. Later sends, including after restart, use that
+stored path and the original provider conversation. Existing Session paths and
+Projects require no migration. Deleting a Session keeps its managed folder and
+files, even after restart. If a folder disappears outside Sphyrna, its Session
+history remains readable and sending fails with the saved path.
+
+An allocation failure refuses the first send and names the folder involved. An
+empty folder claimed by a launch that is rejected before commit can be released.
+Any files in the folder remain, including if the process stops before the
+Session is saved.
 
 ## List order
 
@@ -67,7 +97,8 @@ A group is collapsed or expanded by clicking its header; that is view state and 
 Commands, each with a command id: add Project (folder), rename Project, pin or
 unpin Project, move Project (to a position), remove Project; rename Session,
 pin or unpin Session, mark Session read or unread, delete Session, promote a
-folder to a Project; configure the draft with a Project or a folder.
+folder to a Project; configure the draft with a Project or the managed target
+(an empty workspace value and no Project ID).
 
 The connection snapshot carries Projects in order and, on each Session summary,
 its Project, pinned and unread. Changes to any of these arrive as live updates.
@@ -91,7 +122,7 @@ its Project, pinned and unread. Changes to any of these arrive as live updates.
 ## UI
 
 - Sidebar: the Project view above, with group headers, the Pinned section and collapse. The session row menu and the titlebar menu offer Rename (in place), Pin, Mark read or unread and Delete; Fork and Archive stay hidden until their packages.
-- New session: the Project picker with existing Projects, "Without a project…" (folder dialog, recent folders) and "Add project…"; a "+" on each group header starts a draft in that Project.
+- New session: the Project picker with existing Projects, "Without a project" and "Add project…". The projectless target uses a managed workspace without a folder picker. A "+" on each group header starts a draft in that Project.
 - A Session without a Project offers "Make this folder a project".
 - Shortcuts from answer 13 that this screen layer now owns: ⌘N new session, ⌘↑ and ⌘↓ previous and next Session in list order.
 
@@ -102,10 +133,10 @@ Actual app, real store, scripted peers.
 | Id | Scenario | Required evidence |
 | --- | --- | --- |
 | PJ1 | Projects | Add two Projects, rename one, pin one, move one; adding an existing folder selects the existing Project. Order and names are identical after Quit and relaunch and in the store. |
-| PJ2 | Sessions in targets | Start Sessions in a Project, in a second Project and in a plain folder. The list shows the groups and the folder Session under Recents below them; each Session's history opens under the right entry after relaunch. |
+| PJ2 | Sessions in targets | Start Sessions in two Projects and start two projectless Sessions without a folder picker. Their folders differ and the Sessions appear in Recents below the Project groups. After relaunch, both histories are readable and a follow-up starts in the original folder with the same provider conversation. Verify that an existing projectless Session retains its original folder. |
 | PJ3 | Session operations | Rename, pin, unpin; a Turn settling in an unselected Session marks it unread and selecting clears it; manual mark works. No provider traffic from any of these. |
 | PJ4 | Promotion | Two Sessions in one plain folder: promote, both join the new Project with identical ids and history; a continuable one still continues. |
-| PJ5 | Delete and remove | A deleted Session is gone from the list and the store after relaunch while its workspace files are unchanged and no provider was contacted; delete is refused while its Turn is active. Removing a Project leaves its Sessions listed without a Project, with identical history. |
+| PJ5 | Delete and remove | A deleted Session is gone from the list and the store after relaunch while its workspace files, including files in a managed folder, are unchanged and no provider was contacted; delete is refused while its Turn is active. Removing a Project leaves its Sessions listed without a Project, with identical history. |
 | PJ6 | Missing folder | Remove a Project's folder: its Sessions are readable, a new Session or follow-up there is refused with the folder named, other Projects work. |
 
 Headless: a repeated command id for each new command kind returns its receipt

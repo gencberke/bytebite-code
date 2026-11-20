@@ -101,17 +101,30 @@ impl Engine {
         } else {
             workspace
         };
-        let path = match std::fs::canonicalize(&target) {
-            Ok(path) if path.is_dir() => path,
-            _ => {
-                let error = format!("Choose an existing workspace directory: {target}");
-                self.invalid_target(state, changes, target, project_id, error.clone());
-                receipt.error = Some(error);
-                return None;
+        let managed =
+            project_id.is_none() && target.is_empty() && self.0.managed_workspace_root.is_some();
+        let path = if managed {
+            None
+        } else {
+            match std::fs::canonicalize(&target) {
+                Ok(path) if path.is_dir() => Some(path),
+                _ => {
+                    let error = format!("Choose an existing workspace directory: {target}");
+                    self.invalid_target(state, changes, target, project_id, error.clone());
+                    receipt.error = Some(error);
+                    return None;
+                }
             }
         };
+        if project_id.is_none() && path.is_some() && self.requires_managed_workspace() {
+            receipt.error = Some("Choose a Project or use a managed workspace".into());
+            return None;
+        }
         let mut setup = state.setup.clone().unwrap();
-        let workspace = path.to_string_lossy().to_string();
+        let workspace = path
+            .as_deref()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default();
         if workspace != setup.workspace || project_id != setup.project_id {
             setup.work_mode_revision = id();
         }
@@ -149,7 +162,7 @@ impl Engine {
         changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
         Some(Effect::Inspect {
             generation,
-            workspace: Some(path),
+            workspace: path,
             model,
             effort,
         })
