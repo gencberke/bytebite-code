@@ -93,6 +93,8 @@ export function HistoryCollection<T extends { id: string; position: number }>({
         element.getBoundingClientRect().top <= viewport.bottom + 120
       const resident = content.current?.querySelectorAll<HTMLElement>('[data-history-entry]') ?? []
       const visible: string[] = []
+      // Rows within the read distance: a page read because it came within reach stays while it does.
+      const reach: string[] = []
       // Rows displayed with a marker of their own; the rest are folded under the marker before them.
       const markers = new Map<string, HTMLElement>()
       for (const marker of resident) {
@@ -101,6 +103,7 @@ export function HistoryCollection<T extends { id: string; position: number }>({
         markers.set(id, marker)
         const box = historyEntryBounds(marker)
         if (box.bottom > viewport.top && box.top < viewport.bottom) visible.push(id)
+        if (box.bottom >= viewport.top - 120 && box.top <= viewport.bottom + 120) reach.push(id)
       }
       const marked = new Set(markers.keys())
       const previousAnchor = page.visibleAnchorId()
@@ -115,7 +118,7 @@ export function HistoryCollection<T extends { id: string; position: number }>({
         anchor: page.visibleAnchorId()
       })
       if (!running.current && !page.refreshing().pending) {
-        const keep = historyWindowIds(page, historyReachedIds(page.entries(), visible, marked), 1)
+        const keep = historyWindowIds(page, historyReachedIds(page.entries(), reach, marked), 1)
         if (keep.length < page.entries().length) page.retain(keep)
       }
       if (failure) return

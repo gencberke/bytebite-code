@@ -425,3 +425,38 @@ test('a gap read that adds nothing is not repeated without the reader', async ()
     await turn.close()
   }
 })
+
+test('a page read just below the view stays resident while it is within reach', async () => {
+  // A settled run with its first and latest pages resident: opened at the latest calls, the reader
+  // scrolls up to the first call, which releases the pages below, and then back down toward them.
+  // Each page is read when it comes within the read distance and kept while it stays there (GEN-165).
+  const turn = await openTurn({
+    total: 351,
+    settled: true,
+    resident: [{ kind: 'first' }, { kind: 'after', cursor: 'after:345' }]
+  })
+  /** Scrolls in steps until the call is in view; returns the reads on the way. */
+  const scrollUntil = async (delta: number, name: string) => {
+    const from = turn.reads.length
+    for (let step = 0; step < 300 && !turn.inView().some((row) => row.part === name); step++) {
+      await turn.scrollBy(delta)
+      await turn.settle(4)
+    }
+    return {
+      reached: turn.inView().some((row) => row.part === name),
+      reads: turn.reads.slice(from).map((read) => JSON.stringify(read))
+    }
+  }
+  try {
+    await turn.expand()
+    const up = await scrollUntil(-VIEW, part(0))
+    assert.ok(!turn.resident().includes(150), 'the pages below the first ones are released')
+    const down = await scrollUntil(ROW, part(150))
+    assert.equal(new Set(down.reads).size, down.reads.length, `each page below is read once: ${down.reads}`)
+    assert.ok(down.reached && down.reads.length, 'the released pages are read again on the way down')
+    assert.equal(new Set(up.reads).size, up.reads.length, `each page above is read once: ${up.reads}`)
+    assert.ok(up.reached)
+  } finally {
+    await turn.close()
+  }
+})

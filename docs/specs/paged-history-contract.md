@@ -256,7 +256,9 @@ An error leaves the window intact with local Retry; `hasOlder=false` ends loadin
 Nested Item/file collections follow the same edge rule (GEN-160). Their top
 and bottom edges, and any gap between resident pages that were not read from
 each other's cursors, load once per cursor when in view, without reader input;
-reader scrolling allows a repeat. A gap is read from the side the reader sees,
+reader scrolling allows a repeat. Retention counts rows within the same read
+distance as reached, so a page read as it came within reach stays resident
+while it remains there (GEN-165). A gap is read from the side the reader sees,
 keeping the visible rows in place, and needs no loading row of its own. An
 automatic read never switches live following off. Calls folded under a run's
 header are not in view: a folded run stands for its first and latest resident
