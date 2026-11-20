@@ -93,8 +93,6 @@ export async function applicationSettings(app, capture) {
 
   await app.close()
   await app.open()
-  // Select the saved Session while the store is writable. Changing the selection
-  // after an injected write fault would itself require another database write.
   await openHistory(session, turn)
   await openTurn()
   await runIs(true)
@@ -139,8 +137,16 @@ export async function applicationSettings(app, capture) {
   assert.equal(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
   await app.capture('settings-storage-fault')
 
-  // The storage fault also blocks new history reads. Verify the retained preference
-  // against the original Turn after the engine reopens, before making another edit.
+  // Committed history stays readable while the write fault latches. Leaving the Session
+  // and selecting it again reads its history afresh, without a relaunch, and renders
+  // the last committed detail choice.
+  await app.newSession()
+  await openHistory(session, turn)
+  await openTurn()
+  await outputIsOpen()
+  await storageError.waitForDisplayed()
+
+  // The write fault latches until the engine reopens; relaunch before making another edit.
   await app.close()
   await app.open()
   await openHistory(session, turn)
@@ -159,6 +165,6 @@ export async function applicationSettings(app, capture) {
   await openTurn()
   await runIs(false)
   app.result.assertions.push(
-    'General and Session view autosave through the real engine and survive Quit and relaunch. A SQLite write fault leaves the draft and performs no settings write on save or Retry. History reports the fault until relaunch, when the original Turn opens with the last committed detail choice. A new save then changes the rendered Turn.'
+    'General and Session view autosave through the real engine and survive Quit and relaunch. A SQLite write fault leaves the draft and performs no settings write on save or Retry. History reports the fault until relaunch, yet the original Turn reopens from saved history with the last committed detail choice before relaunch. After relaunch a new save changes the rendered Turn.'
   )
 }

@@ -107,6 +107,9 @@ struct State {
     setup_model: Option<String>,
     setup_effort: Option<String>,
     storage: Option<StorageState>,
+    // Set while the only storage fault is a refused write: committed history stays
+    // readable and navigation stays available, but nothing new is persisted.
+    storage_write_fault_only: bool,
     runtimes: HashMap<String, Runtime>,
     finishing_runtimes: Vec<JoinHandle<()>>,
     finishing_sessions: HashSet<String>,
@@ -575,6 +578,7 @@ impl Engine {
                 path: p.clone(),
                 error: None,
             }),
+            storage_write_fault_only: false,
             runtimes: HashMap::new(),
             finishing_runtimes: vec![],
             finishing_sessions: HashSet::new(),
@@ -781,13 +785,26 @@ impl Engine {
     fn storage_failed(state: &State) -> bool {
         state.storage.as_ref().is_some_and(|s| s.error.is_some())
     }
+    /// Committed history may be read: storage is healthy or only a write was refused.
+    fn history_readable(state: &State) -> bool {
+        !Self::storage_failed(state) || state.storage_write_fault_only
+    }
     fn fail_storage(&self, state: &mut State, error: &str) {
         self.record_local_error(LocalError::StorageWrite);
+        let write_fault_only = Self::history_readable(state);
         self.fail_storage_operation(state, "write", error);
+        state.storage_write_fault_only = write_fault_only;
     }
     fn fail_storage_read(&self, state: &mut State, error: &str) {
         self.record_local_error(LocalError::StorageRead);
         self.fail_storage_operation(state, "read", error);
+        state.storage_write_fault_only = false;
+    }
+    /// A read failed while a write fault is already exposed: keep that error and
+    /// stop serving history, as a read failure on healthy storage would.
+    fn fail_storage_read_after_write(&self, state: &mut State) {
+        self.record_local_error(LocalError::StorageRead);
+        state.storage_write_fault_only = false;
     }
     fn fail_storage_operation(&self, state: &mut State, operation: &str, error: &str) {
         let storage = StorageState {
@@ -842,6 +859,7 @@ impl Engine {
     }
     fn sequence_exhausted(state: &mut State) {
         state.restart_offers.clear();
+        state.storage_write_fault_only = false;
         state.storage = Some(StorageState {
             path: state
                 .storage
@@ -1374,6 +1392,22 @@ impl Engine {
             _ => None,
         };
         if Self::storage_failed(&state) {
+            if let Command::SelectSession { session_id, .. } = operation.as_ref()
+                && Self::history_readable(&state)
+            {
+                // Read-only navigation after a refused write: nothing is persisted,
+                // so the unread flag stays as stored and no receipt is saved.
+                if session_id
+                    .as_ref()
+                    .is_some_and(|id| !state.sessions.contains_key(id))
+                {
+                    receipt.error = Some("Session not found".into());
+                } else {
+                    receipt.accepted = true;
+                    state.selected_session = session_id.clone();
+                }
+                return receipt;
+            }
             receipt.error = Some("History is unavailable; no command was accepted".into());
             return receipt;
         }

@@ -72,14 +72,18 @@ impl Engine {
     ) -> Result<T, HistoryReadError> {
         let mut state = self.0.state.lock().unwrap();
         let result = match state.store.as_ref() {
-            Some(store) if !Self::storage_failed(&state) => read(&state, store),
+            Some(store) if Self::history_readable(&state) => read(&state, store),
             _ => Err(HistoryStore::storage_error(session_id, None)),
         };
         if let Err(error) = &result
             && error.code == HistoryReadErrorCode::StorageUnavailable
-            && !Self::storage_failed(&state)
+            && Self::history_readable(&state)
         {
-            self.fail_storage_read(&mut state, &error.message);
+            if Self::storage_failed(&state) {
+                self.fail_storage_read_after_write(&mut state);
+            } else {
+                self.fail_storage_read(&mut state, &error.message);
+            }
         }
         result
     }

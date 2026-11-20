@@ -6,8 +6,9 @@ use lopdf::{
     dictionary,
 };
 use sphyrna_contracts::{
-    AttachedMessageTarget, Command, HistoryWindow, MessageAttachment, ModelInfo,
-    ProviderAvailability, ProviderCapabilities, TurnStatus,
+    AttachedMessageTarget, Command, HistoryReadErrorCode, HistoryTextWindow, HistoryWindow,
+    MessageAttachment, ModelInfo, ModelSelection, ProviderAvailability, ProviderCapabilities,
+    Setting, TurnStatus,
 };
 use sphyrna_engine::Engine;
 use sphyrna_provider::{
@@ -647,4 +648,240 @@ async fn attached_first_message_is_refused_after_its_draft_moves() {
     assert!(current.accepted, "{current:?}");
     wait(|| peer.requests.lock().unwrap().len() == 1).await;
     engine.shutdown().await;
+}
+
+async fn settle(engine: &Engine, peer: &Peer, session: &str) {
+    wait(|| {
+        peer.finish.notify_one();
+        engine
+            .read_session_control(session)
+            .unwrap()
+            .summary
+            .latest_turn_status
+            == TurnStatus::Completed
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn saved_history_stays_readable_and_navigable_after_a_refused_settings_write() {
+    let folder = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer.clone());
+    let start = |command_id: &str, text: &str, attachment: &MessageAttachment| {
+        let receipt = engine.dispatch(Command::SubmitAttachedMessage {
+            command_id: command_id.into(),
+            target: AttachedMessageTarget::Draft {
+                expected_draft_revision: None,
+            },
+            text: text.into(),
+            attachment_ids: vec![attachment.id.clone()],
+        });
+        assert!(receipt.accepted, "{receipt:?}");
+        receipt.session_id.unwrap()
+    };
+    let a = start(
+        "start-a",
+        "Session A body",
+        &attach(&engine, None, "a.txt", b"first"),
+    );
+    settle(&engine, &peer, &a).await;
+    let b_file = attach(&engine, None, "b.txt", b"saved attachment for B");
+    let b = start("start-b", "Session B body", &b_file);
+    settle(&engine, &peer, &b).await;
+    for command in [
+        Command::MarkSession {
+            command_id: "mark-b".into(),
+            session_id: b.clone(),
+            unread: true,
+        },
+        Command::SelectSession {
+            command_id: "select-a".into(),
+            session_id: Some(a.clone()),
+        },
+    ] {
+        assert!(engine.dispatch(command).accepted);
+    }
+
+    let db = rusqlite::Connection::open(folder.path().join("store/history.sqlite3")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER fail_settings_receipt BEFORE INSERT ON receipts WHEN NEW.command_id='fault'
+         BEGIN SELECT RAISE(ABORT,'fixture settings write failure'); END;",
+    )
+    .unwrap();
+    let fault = engine.dispatch(Command::SaveSetting {
+        command_id: "fault".into(),
+        setting: Setting {
+            key: "fixture".into(),
+            value: serde_json::json!(true),
+        },
+    });
+    assert!(!fault.accepted);
+    let storage_error = || engine.subscribe().snapshot.storage.unwrap().error;
+    let write_error = storage_error().expect("the write fault is exposed");
+    let stored = |sql: &str, session: &str| -> i64 {
+        db.query_row(sql, [session], |row| row.get(0)).unwrap()
+    };
+    let receipts = stored("SELECT count(*) FROM receipts WHERE ?1=?1", "");
+
+    // Navigation is read-only: accepted, with nothing persisted.
+    let selected = engine.dispatch(Command::SelectSession {
+        command_id: "select-b".into(),
+        session_id: Some(b.clone()),
+    });
+    assert!(selected.accepted, "{selected:?}");
+    assert_eq!(selected.session_id.as_deref(), Some(b.as_str()));
+    assert_eq!(
+        stored("SELECT count(*) FROM receipts WHERE ?1=?1", ""),
+        receipts
+    );
+    assert_eq!(
+        stored(
+            "SELECT json_extract(payload,'$.unread') FROM sessions WHERE id=?1",
+            &b
+        ),
+        1
+    );
+    assert!(engine.read_session_control(&b).unwrap().summary.unread);
+    assert!(
+        !engine
+            .dispatch(Command::SelectSession {
+                command_id: "select-missing".into(),
+                session_id: Some("missing".into()),
+            })
+            .accepted
+    );
+
+    // Committed history, a message body and a saved attachment remain readable.
+    let page = engine
+        .read_session_history(&b, HistoryWindow::Latest)
+        .unwrap();
+    let message = &page.entries[0].user_message;
+    let body = engine
+        .read_history_text(&b, message.text.text_ref.clone(), HistoryTextWindow::Head)
+        .unwrap();
+    assert_eq!(body.text, "Session B body");
+    let saved = engine
+        .read_message_attachment(&b, &message.id, &b_file.id)
+        .unwrap();
+    assert_eq!(
+        STANDARD.decode(saved.data_base64).unwrap(),
+        b"saved attachment for B"
+    );
+
+    // New work, answers and writes stay refused.
+    let requests = peer.requests.lock().unwrap().len();
+    for command in [
+        Command::SendMessage {
+            command_id: "send-b".into(),
+            session_id: b.clone(),
+            text: "new work".into(),
+        },
+        Command::QueueMessage {
+            command_id: "queue-b".into(),
+            session_id: b.clone(),
+            text: "queued work".into(),
+            model_selection: ModelSelection {
+                provider: "default".into(),
+                model: "default".into(),
+                effort: None,
+            },
+        },
+        Command::MarkSession {
+            command_id: "read-b".into(),
+            session_id: b.clone(),
+            unread: false,
+        },
+    ] {
+        assert!(!engine.dispatch(command).accepted);
+    }
+    assert!(attach_result(&engine, &b).is_err());
+    assert_eq!(peer.requests.lock().unwrap().len(), requests);
+    assert_eq!(
+        stored("SELECT count(*) FROM receipts WHERE ?1=?1", ""),
+        receipts
+    );
+
+    // A genuine read failure still reports its data as unreadable and keeps the
+    // write error; the store then serves no more history, as on healthy storage.
+    db.execute(
+        "UPDATE paging_items SET header=json_set(header,'$.text.preview','forged') WHERE session_id=?1",
+        [&a],
+    )
+    .unwrap();
+    assert_eq!(
+        engine
+            .read_session_history(&a, HistoryWindow::Latest)
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::StorageUnavailable
+    );
+    assert_eq!(storage_error().as_deref(), Some(write_error.as_str()));
+    assert!(
+        engine
+            .read_session_history(&b, HistoryWindow::Latest)
+            .is_err()
+    );
+    assert!(
+        engine
+            .read_message_attachment(&b, &message.id, &b_file.id)
+            .is_err()
+    );
+    assert!(
+        !engine
+            .dispatch(Command::SelectSession {
+                command_id: "select-after-read".into(),
+                session_id: Some(a.clone()),
+            })
+            .accepted
+    );
+    engine.shutdown().await;
+}
+
+fn attach_result(engine: &Engine, session: &str) -> Result<MessageAttachment, String> {
+    engine.prepare_message_attachment_bytes(Some(session), "late.txt", &STANDARD.encode(b"late"))
+}
+
+#[test]
+fn an_unreadable_store_keeps_its_own_error_and_refuses_navigation() {
+    let folder = TempDir::new().unwrap();
+    fs::create_dir_all(folder.path().join("store")).unwrap();
+    fs::write(
+        folder.path().join("store/history.sqlite3"),
+        b"not a sqlite database at all, just bytes",
+    )
+    .unwrap();
+    let engine = open(folder.path(), Arc::new(Peer::default()));
+    let storage = engine.subscribe().snapshot.storage.unwrap();
+    let error = storage.error.expect("the open failure is exposed");
+    assert!(
+        !engine
+            .dispatch(Command::SelectSession {
+                command_id: "select".into(),
+                session_id: None,
+            })
+            .accepted
+    );
+    assert_eq!(
+        engine
+            .read_session_history("any", HistoryWindow::Latest)
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::StorageUnavailable
+    );
+    assert_eq!(
+        engine
+            .subscribe()
+            .snapshot
+            .storage
+            .unwrap()
+            .error
+            .as_deref(),
+        Some(error.as_str())
+    );
+    // Nothing replaced the user's file.
+    assert_eq!(
+        fs::read(folder.path().join("store/history.sqlite3")).unwrap(),
+        b"not a sqlite database at all, just bytes"
+    );
 }

@@ -283,6 +283,7 @@ impl Engine {
 
     pub(super) fn probe_installation(&self, state: &mut State, instance: &str) {
         if state.closing
+            || Self::storage_failed(state)
             || !state.update_checks_enabled()
             || state.provider_is_updating(instance)
             || state

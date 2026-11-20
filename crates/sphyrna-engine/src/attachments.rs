@@ -175,7 +175,7 @@ impl Engine {
         id: &str,
     ) -> Result<MessageAttachmentContent, String> {
         let (raw, bytes, text): (String, Vec<u8>, Option<String>) =
-            self.with_attachments(|_, db| {
+            self.attachment_store(true, |_, db| {
                 db.query_row(
                     "SELECT metadata, original, prepared_text FROM message_attachments
                  WHERE id=?1 AND session_id IS ?2 AND item_id IS ?3 AND queued_message_id IS ?4
@@ -206,8 +206,21 @@ impl Engine {
         &self,
         operation: impl FnOnce(&State, &rusqlite::Connection) -> Result<T, String>,
     ) -> Result<T, String> {
+        self.attachment_store(false, operation)
+    }
+
+    fn attachment_store<T>(
+        &self,
+        read_only: bool,
+        operation: impl FnOnce(&State, &rusqlite::Connection) -> Result<T, String>,
+    ) -> Result<T, String> {
         let state = self.0.state.lock().unwrap();
-        if state.closing || Self::storage_failed(&state) {
+        let usable = if read_only {
+            Self::history_readable(&state)
+        } else {
+            !Self::storage_failed(&state)
+        };
+        if state.closing || !usable {
             return Err("Attachment storage is unavailable.".into());
         }
         let store = state

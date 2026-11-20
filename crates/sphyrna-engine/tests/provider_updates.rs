@@ -525,3 +525,46 @@ async fn an_accepted_update_keeps_its_profile_installation_until_settlement() {
     );
     engine.shutdown().await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_write_starts_no_installation_discovery_after_the_cache_expires() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    let engine = Engine::open_with_registry(
+        workspace.path().canonicalize().unwrap(),
+        ProviderRegistry::new("codex", Arc::new(codex.clone())).unwrap(),
+        store.path().into(),
+    );
+    engine.start_provider_checks();
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    let discoveries = &codex.installed.discoveries;
+    assert_eq!(discoveries.load(SeqCst), 1);
+    let db = rusqlite::Connection::open(store.path().join("history.sqlite3")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER fail_receipt BEFORE INSERT ON receipts
+         BEGIN SELECT RAISE(ABORT,'fixture receipt write failure'); END;",
+    )
+    .unwrap();
+    let fault = engine.dispatch(Command::SaveSetting {
+        command_id: "fault".into(),
+        setting: sphyrna_contracts::Setting {
+            key: "fixture".into(),
+            value: serde_json::json!(true),
+        },
+    });
+    assert!(!fault.accepted);
+    assert!(engine.subscribe().snapshot.storage.unwrap().error.is_some());
+
+    // Past the found-installation cache lifetime the poller has run several times.
+    tokio::time::advance(Duration::from_secs(60 * 61)).await;
+    for _ in 0..3 {
+        tokio::time::advance(Duration::from_secs(60)).await;
+        sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(discoveries.load(SeqCst), 1);
+    assert_eq!(codex.installed.calls.load(SeqCst), 0);
+    timeout(Duration::from_secs(5), engine.shutdown())
+        .await
+        .expect("owned work still finishes after the write fault");
+}
