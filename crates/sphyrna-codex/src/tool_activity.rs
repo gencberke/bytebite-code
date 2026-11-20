@@ -22,7 +22,14 @@ pub(super) fn mcp(
     };
     let input = native
         .get("arguments")
-        .map(readable_json)
+        .map(|arguments| {
+            let mut input = readable_json(arguments);
+            let dropped = cap_output(&mut input);
+            if dropped > 0 {
+                input.insert_str(0, &format!("[{dropped} earlier argument bytes omitted]\n"));
+            }
+            input
+        })
         .or_else(|| prior.map(|item| item.1.clone()))
         .unwrap_or_default();
     let status = match native["status"].as_str() {
@@ -252,5 +259,16 @@ mod tests {
         assert_eq!(work.output.len(), limit - 1);
         assert_eq!(work.output_dropped_bytes, 2);
         assert!(work.output.ends_with("TAIL"));
+    }
+
+    #[test]
+    fn mcp_arguments_keep_a_bounded_tail_and_show_that_bytes_were_omitted() {
+        let limit = super::super::OUTPUT_LIMIT;
+        let arguments = format!("é{}tail", "x".repeat(limit));
+        let (_, text, _) = mcp(&json!({"arguments": arguments}), None, false);
+        let (marker, tail) = text.split_once('\n').unwrap();
+        assert_eq!(marker, "[6 earlier argument bytes omitted]");
+        assert_eq!(tail.len(), limit);
+        assert!(tail.ends_with("tail"));
     }
 }

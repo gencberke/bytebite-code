@@ -33,6 +33,12 @@ fn nonempty<'a>(value: &'a Map<String, Value>, key: &str) -> Result<&'a str, Str
         .ok_or_else(|| format!("Codex question: missing or empty {key}"))
 }
 
+pub(crate) fn is_nonsecret(question: &Value) -> bool {
+    question
+        .as_object()
+        .is_some_and(|fields| matches!(fields.get("isSecret"), None | Some(Value::Bool(false))))
+}
+
 pub(crate) fn normalize(
     id: Value,
     params: &Value,
@@ -40,14 +46,6 @@ pub(crate) fn normalize(
     turn_id: &str,
 ) -> Result<(String, Request, ProviderEvent), String> {
     let params = object(params)?;
-    if params.keys().any(|key| {
-        !matches!(
-            key.as_str(),
-            "threadId" | "turnId" | "itemId" | "isBlocking" | "autoResolutionMs" | "questions"
-        )
-    }) {
-        return Err("Codex question: unsupported field".into());
-    }
     if nonempty(params, "threadId")? != thread_id || nonempty(params, "turnId")? != turn_id {
         return Err("Codex question belongs to another thread or Turn".into());
     }
@@ -70,6 +68,9 @@ pub(crate) fn normalize(
     let mut native_questions = Vec::new();
     let mut questions = Vec::new();
     for raw in raw_questions {
+        if !is_nonsecret(raw) {
+            return Err("Unsupported Codex secret or unverifiable question".into());
+        }
         let raw = object(raw)?;
         let question_id = nonempty(raw, "id")?.to_string();
         if !question_ids.insert(question_id.clone()) {
@@ -77,12 +78,9 @@ pub(crate) fn normalize(
         }
         let header = nonempty(raw, "header")?.to_string();
         let prompt = nonempty(raw, "question")?.to_string();
-        if raw.get("isSecret") != Some(&Value::Bool(false)) {
-            return Err("Unsupported Codex secret or unverifiable question".into());
-        }
         let other = raw
             .get("isOther")
-            .and_then(Value::as_bool)
+            .map_or(Some(false), Value::as_bool)
             .ok_or("Codex question: unverifiable Other support")?;
         let raw_options = raw
             .get("options")

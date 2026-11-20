@@ -10,8 +10,9 @@ its provider, with the same guarantees the [Codex](codex.md) adapter gives:
 durable Sessions, explicit follow-ups, restart and resume, approvals, questions,
 Stop and owned processes. It translates Claude Code's native stream into the
 provider-neutral events and controls the engine already uses. It does not
-install, update or sign in to Claude Code and does not edit the user's Claude
-configuration. It uses the sign-in the user already has in the terminal.
+sign in to Claude Code or edit the user's Claude configuration. It uses the
+sign-in the user already has in the terminal. Provider updates follow the
+shared [provider version policy](provider-checks.md#version-compatibility).
 
 Provider instances, their settings UI and the registry are covered by
 [provider registry](provider-registry.md) and
@@ -40,9 +41,9 @@ when the Turn settles, as with Codex. Wire parsing, native ids and response
 payloads stay inside the adapter.
 
 Claude Code 2.1.311 is the floor in the
-[provider version policy](provider-checks.md#version-compatibility). Optional
-behavior follows provider capabilities in `system/init` such as
-`interrupt_receipt_v1`. Unrecognised capability names are ignored.
+[provider version policy](provider-checks.md#version-compatibility). The adapter
+sends the standard `interrupt` request with no optional fields. A negotiated
+extension such as `interrupt_receipt_v1` would need adapter support before use.
 
 ## Capabilities
 
@@ -50,12 +51,12 @@ behavior follows provider capabilities in `system/init` such as
 | --- | --- | --- |
 | Continuation (follow-up, resume after restart) | yes | `--resume`; same id and context kept, missing conversation fails visibly (observed) |
 | Interrupt (Stop) | yes | `interrupt` control request; live success receipt, terminal result and cleanup observed on 2026-11-16 |
-| Approvals | yes | `can_use_tool` control requests over stdio (observed allow and deny) |
+| Approvals | yes | `can_use_tool` over stdio (observed allow and deny) and MCP consent forms via `elicitation` (scripted) |
 | Questions | yes | `AskUserQuestion` arrives as a `can_use_tool` request (observed) |
 | Steering a running Turn | no | T3 uses the SDK query’s priority input. Exact active-Turn delivery and acknowledgement are unverified on the direct stdio path. |
 | Rollback | no | resume-at-message exists in the SDK; exact Revert is gated separately ([GEN-42](https://linear.app/gencberke/issue/GEN-42)) |
 | Fork | no | native fork exists; not an M1 capability |
-| Attachments | no until specified | image input shape not yet investigated |
+| Attachments | yes | Native image and document text blocks in the [message attachment spec](message-attachments.md) |
 
 ## Runtime modes
 
@@ -113,9 +114,8 @@ This preserves explicit user control over the transition to implementation.
 The [permission modes reference](https://code.claude.com/docs/en/permission-modes)
 was read again on 2026-11-16: explicit deny rules apply in bypass mode, managed
 settings can disable it, and some interaction/restriction checks still apply.
-These are documented provider guarantees, distinct from installed observations.
-The extension's current verification and remaining gaps belong in the
-[implementation plan](../archive/claude-engine-2026-11-20.md#provider-mode-extension-2026-11-16).
+See [provider work modes](../testing-native.md#provider-work-modes) for the
+checks that exercise those restrictions and record installed observations.
 
 ## Entities
 
@@ -124,9 +124,9 @@ The extension's current verification and remaining gaps belong in the
   Session's provider conversation reference only after `system/init` reports
   the same `session_id` (observed). A Session whose first Turn ended before
   confirmation is not continuable, as for Codex.
-- **Request:** an approval or question. App ids identify it; the adapter keeps
-  the native `request_id` (the control envelope), the `tool_use_id` and the
-  complete original tool input. The two native ids are never conflated.
+- **Request** is an approval or question with its own app id. The adapter keeps
+  the native `request_id` from the control envelope. Tool approvals and
+  questions also retain the separate `tool_use_id` and the original input.
 - **Turn model selection:** records the model value the user chose (as listed
   by `initialize`, for example `opus` or `haiku`), the resolved id the provider
   reports (`resolvedModel` in the catalog, `model` in `system/init`), the
@@ -156,11 +156,11 @@ tools and no session persistence; Turns load the user's normal setup.
 | Launching | Process started, `initialize` succeeded, mode verified | Ready | Version and mode recorded |
 | Launching | Spawn failure, `initialize` error, mode mismatch, or exit with an error `result` (for example a missing conversation) | Failed | Specific message; no user message written; no replacement conversation |
 | Ready | User message written | Starting | — |
-| Starting | `system/init` matches workspace, model and conversation id | Running | Capabilities recorded; first Turn stores the conversation reference |
+| Starting | `system/init` matches workspace, model and conversation id | Running | Resolved model recorded; first Turn stores the conversation reference |
 | Starting | `system/init` mismatch | Stopping | `interrupt` written; Turn will fail with the mismatch |
 | Running | Text, thinking, tool use or tool result | Running | Items created or updated with stable identities |
-| Running | `can_use_tool` control request | Waiting | Request created and shown; Stop remains available |
-| Waiting | User answers and the response is written | Running | Response submitted; a matching tool result confirms it |
+| Running | `can_use_tool` or supported `elicitation` control request | Waiting | Request created and shown; Stop remains available |
+| Waiting | User answers and the response is written | Running | Response submitted; a matching tool result confirms a tool response, and a matching successful Turn result settles MCP consent |
 | Waiting or response submitted | `control_cancel_request` for that request | Running | Request cancelled; an accepted answer is retained with uncertain delivery, and later answers are refused |
 | Running or Waiting | Stop | Stopping | Pending answers revoked; `interrupt` written |
 | Stopping | `result` received, or deadline passed | Cleaning | On deadline: stdin closed, then signal escalation |
@@ -186,17 +186,19 @@ stored headers without this optional field remain readable.
 | A tool result that Claude Code itself rejected (for example `Blocked: standalone sleep …`) | The tool Item completes as failed with that text; no Request is created (observed). |
 | `can_use_tool` for any tool except `AskUserQuestion` | `Approval` |
 | `can_use_tool` for `AskUserQuestion` (`requires_user_interaction: true`) | `Question` |
+| Supported `elicitation` for the verified Turn | `Approval` |
+| Unsupported `elicitation` | Decline the request and add a notice with the reason |
 | Response written to stdin | `ResponseSubmitted` |
-| Matching provider tool result after response submission | `RequestResolved` |
+| Matching provider tool result, or a matching successful Turn result for MCP consent, after response submission | `RequestResolved` |
 | Provider explicitly withdraws the request | `RequestCancelled` |
 | `result` | `Terminal` (completed, interrupted or failed). Frames after `result` (observed: `system/task_summary`) are drained and ignored. |
 | `system/api_retry`, `permission_denied`, `rate_limit_event`, `status`, `thinking_tokens`, `task_summary`, `post_turn_summary`, `ui_invalidate`, unknown frames | Ignored or shown as notices where useful; an unknown blocking request fails the Turn explicitly. |
 
 | Engine control | Native action |
 | --- | --- |
-| `Answer` (approval option) | `control_response` echoing `request_id`: allow with `updatedInput` = the original input, or deny with a message (observed) |
+| `Answer` (approval option) | `control_response` echoing `request_id`. For tool permissions, allow with the original `updatedInput` or deny with a message (observed). For MCP consent use the actions below. |
 | `AnswerQuestion` | `control_response` allow with `updatedInput` = original `questions` plus `answers` keyed by question text (observed) |
-| `Interrupt` | `interrupt` control request; `cancel_queued` only when advertised |
+| `Interrupt` | `interrupt` control request |
 | `Shutdown` | Close stdin, wait briefly, then end the owned process tree |
 
 **Approval options.** The first slice offers "Allow once" and "Deny" only.
@@ -209,6 +211,31 @@ verified mode in the middle of a Turn. Respect `defaultToNo` and
 option. Show the command or file path in the approval before the user answers.
 Show a separate access path when `blocked_path` names a different target, and
 keep the provider's `description` in Details.
+
+**MCP consent.** Claude Code 2.1.311 sends `control_request` with subtype
+`elicitation`, `mcp_server_name`, `message`, an optional `mode` and a
+`requested_schema` for forms. An omitted mode is a form. The shared approval
+card shows the server and prompt, and names the connector from `display_name`,
+`title` or the server name. Details displays the form values sent by **Allow
+once**.
+
+Accept only forms the card can answer completely. The adapter uses an explicit
+one-time value from `enum` or `oneOf`, or `false` for a recognized boolean
+persistence field. It omits other optional values, including defaults. If a
+form needs any other required input, the request is declined and the Turn
+continues with a notice. URL requests, incomplete metadata and requests before
+the Turn's workspace and model are verified use the same decline path.
+
+The success envelope echoes `request_id`. **Allow once** sends `action:
+accept` with the consent form values in `content`. **Decline** and **Cancel**
+send `action: decline` and `action: cancel` without form data. An unsupported
+request automatically gets `action: decline`. Session and persistent grants
+are absent, following D-44 and T3 Code's Claude `onElicitation` at `bbdc7dc`.
+The native form callback has no tool-use id or acknowledgement for each
+answer. A successful `result` for the matching conversation settles answers
+already sent. Stop and provider withdrawal remove the pending card and revoke
+the ability to answer. A failed or missing result leaves delivery uncertain
+for a submitted answer that was still pending.
 
 **Questions.** Each native question maps to one Question: id from its position,
 `header`, `prompt` from `question`, options from `label` and `description`,
@@ -260,18 +287,15 @@ labels.
 
 ## Acceptance scenarios
 
-A deterministic external peer, `sphyrna-scripted-claude`, accepts the same
-arguments and speaks the same framing, so the production adapter is exercised
-through a real process. It covers: fragmented and oversized lines; stderr
-separation; `initialize` success, error and mode mismatch; workspace or model
-mismatch in `system/init` after the message; partial plus complete text without
-duplication; empty thinking blocks; tool use and results, including a tool
-rejected by Claude Code itself; approval allow, deny, withdrawal and a stale
-answer; a question with single, multi-select and free-text answers; Stop
-before, during and after a pending Request, with receipt then `result` and with
-no `result`; frames after `result`; exit without `result`; missing conversation
-on resume; and descendant cleanup on terminal, Stop and Quit. Shapes come from
-the findings and the recorded live frames, never invented.
+A deterministic external peer, `sphyrna-scripted-claude`, exercises the
+production adapter through a real process. The adapter and engine suites cover
+fragmented and oversized lines, `initialize` success and verification failures,
+partial plus complete text, tool results, approvals and questions, Stop during
+work and during a pending approval, exit without a result, missing conversation
+on resume and descendant cleanup on Stop. Native CS5 checks that output after
+an interrupted result is discarded. The MCP consent test checks exact accept,
+decline and cancel responses, automatic decline of URL and required-input
+forms, and withdrawal on Stop. Native CS6 exercises the shared approval card.
 
 Live acceptance, with its own owner approval, repeats first message, follow-up,
 restart and resume, one approval each way, one question, and process cleanup in

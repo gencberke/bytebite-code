@@ -609,6 +609,11 @@ async fn main() {
                         journal(&dir,"refusal",message.clone());refusal_received=true;
                     },
                     None if message.get("result").is_some()=>{
+                        if scenario == "mcp-approval-stop" && id == "late-mcp" {
+                            assert!(correlated.insert("late-mcp".into(),message["result"].clone()).is_none(),"duplicate late approval response");
+                            journal(&dir,"answer",json!({"id":id,"result":message["result"]}));
+                            continue;
+                        }
                         if scenario.starts_with("question-") {
                             if id == json!("7") && second_question_sent { assert!(!second_answered); second_answered = true; }
                             else { assert_eq!(id, approval_id); assert!(answered.is_none(),"duplicate question response"); answered=Some((id.clone(),message["result"].clone())); }
@@ -627,7 +632,15 @@ async fn main() {
                     send(json!({"id":id,"error":{"code":-32600,"message":"late steer refusal"}})).await;
                 }
                 if interrupted {
+                    if scenario == "mcp-approval-stop" && !request_closed {
+                        send(json!({"id":"late-mcp","method":"mcpServer/elicitation/request","params":{
+                            "threadId":thread,"turnId":turn,"serverName":"calendar-tools","mode":"url",
+                            "message":"Sign in to Calendar","url":"https://example.invalid/sign-in","elicitationId":"late-url"
+                        }})).await;
+                        request_closed = true;
+                    }
                     if !dir.join("interrupt-terminal").exists(){continue;}
+                    if scenario == "mcp-approval-stop" && !correlated.contains_key("late-mcp") {continue;}
                     if scenario=="correlation" {notify("serverRequest/resolved",json!({"threadId":thread,"requestId":"7"})).await;}
                     notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"interrupted","error":null,"items":[]}})).await;active=false;journal(&dir,"terminal",json!("interrupted"));continue;
                 }
@@ -643,6 +656,7 @@ async fn main() {
                     if !approval_sent {
                         let (mode, requested_schema) = match scenario.as_str() {
                             "mcp-approval-input" => ("form", json!({"type":"object","properties":{"email":{"type":"string","format":"email"}},"required":["email"]})),
+                            "mcp-approval-url" => ("url", Value::Null),
                             "mcp-approval-persistence" => ("openaiForm", json!({"type":"object","properties":{
                                 "remember":{"type":"boolean","default":true},
                                 "persist":{"type":"string","enum":["once","always"],"default":"always"}
@@ -653,15 +667,37 @@ async fn main() {
                                 {"const":"always","title":"Always allow Calendar"}
                             ]}},"required":["approval"]})),
                         };
-                        send(json!({"id":approval_id,"method":"mcpServer/elicitation/request","params":{
+                        let mut params = json!({
                             "threadId":thread,"turnId":turn,"serverName":"calendar-tools","mode":mode,
                             "message":"Allow Codex to use Calendar?","requestedSchema":requested_schema,
                             "_meta":{"app_name":"Calendar","persist":["session","always"]}
-                        }})).await;
+                        });
+                        match scenario.as_str() {
+                            "mcp-approval-url" => {
+                                params.as_object_mut().unwrap().remove("requestedSchema");
+                                params["url"] = json!("https://example.invalid/sign-in");
+                                params["elicitationId"] = json!("sign-in");
+                            }
+                            "mcp-approval-no-turn" => params["turnId"] = Value::Null,
+                            "mcp-approval-wrong-turn" => params["turnId"] = json!("another-turn"),
+                            "mcp-approval-wrong-thread" => params["threadId"] = json!("another-thread"),
+                            "mcp-approval-unnamed" => {
+                                params.as_object_mut().unwrap().remove("serverName");
+                            }
+                            _ => (),
+                        }
+                        send(json!({"id":approval_id,"method":"mcpServer/elicitation/request","params":params})).await;
                         approval_sent = true;
                     }
-                    if answered.is_some() && dir.join("resolution").exists() {
-                        notify("serverRequest/resolved",json!({"threadId":thread,"requestId":approval_id})).await;
+                    if scenario == "mcp-approval-exit" && dir.join("exit-mcp-approval").exists() {
+                        std::process::exit(23);
+                    }
+                    let automatically_declined = matches!(scenario.as_str(),
+                        "mcp-approval-input" | "mcp-approval-url" | "mcp-approval-no-turn" |
+                        "mcp-approval-wrong-turn" | "mcp-approval-wrong-thread" | "mcp-approval-unnamed");
+                    if answered.is_some() && (automatically_declined || dir.join("resolution").exists()) {
+                        let request_thread = if scenario == "mcp-approval-wrong-thread" { "another-thread" } else { &thread };
+                        notify("serverRequest/resolved",json!({"threadId":request_thread,"requestId":approval_id})).await;
                         notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&workspace,"completed")})).await;
                         notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;
                         active = false;
@@ -692,17 +728,23 @@ async fn main() {
                         ]});
                         match scenario.as_str() {
                             "question-secret"=>{params["questions"][0]["isSecret"]=json!(true);params["questions"][0]["question"]=json!("SECRET_PROVIDER_PAYLOAD");},
-                            "question-unverifiable-secret"=>{params["questions"][0].as_object_mut().unwrap().remove("isSecret");},
+                            "question-unverifiable-secret"=>{params["questions"][0]["isSecret"]=Value::Null;},
                             "question-nonblocking"=>params["isBlocking"]=json!(false),
                             "question-duplicate-label"=>params["questions"][0]["options"][1]["label"]=json!(" Amber "),
                             "question-duplicate-id"=>params["questions"][1]["id"]=json!("color"),
                             "question-missing-item"=>{params.as_object_mut().unwrap().remove("itemId");},
                             "question-auto"=>params["autoResolutionMs"]=json!(10),
                             "question-unknown"=>{
+                                params["uiHint"]=json!({"source":"fixture"});
                                 params["questions"][0]["uiHint"]=json!({"style":"compact"});
                                 params["questions"][0]["options"][0]["badge"]=json!("recommended");
                             },
-                            "question-unverifiable-other"=>{params["questions"][0].as_object_mut().unwrap().remove("isOther");},
+                            "question-optional-flags"=>{
+                                let question=params["questions"][0].as_object_mut().unwrap();
+                                question.remove("isSecret");
+                                question.remove("isOther");
+                            },
+                            "question-unverifiable-other"=>params["questions"][0]["isOther"]=json!("false"),
                             "question-missing-option-description"=>{params["questions"][0]["options"][0].as_object_mut().unwrap().remove("description");},
                             "question-null-options"=>params["questions"][0]["options"]=Value::Null,
                             "question-request-wrong-thread"=>params["threadId"]=json!("another-thread"),

@@ -8,6 +8,9 @@ pub enum Pending {
         input: Value,
         tool_id: String,
     },
+    McpApproval {
+        content: Map<String, Value>,
+    },
     Question {
         input: Value,
         tool_id: String,
@@ -21,8 +24,12 @@ pub struct NativeQuestion {
 }
 
 pub struct Submitted {
-    pub tool_id: String,
+    pub tool_id: Option<String>,
     pub denied: bool,
+}
+
+pub fn response(id: &str, answer: Value) -> Value {
+    json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":answer}})
 }
 
 /// A model may propose a plan, but it cannot change the mode of the current Turn.
@@ -181,9 +188,10 @@ pub fn normalize(id: &str, request: &Value) -> Result<(Pending, ProviderEvent), 
     }
 }
 impl Pending {
-    pub fn tool_id(&self) -> &str {
+    pub fn tool_id(&self) -> Option<&str> {
         match self {
-            Self::Approval { tool_id, .. } | Self::Question { tool_id, .. } => tool_id,
+            Self::Approval { tool_id, .. } | Self::Question { tool_id, .. } => Some(tool_id),
+            Self::McpApproval { .. } => None,
         }
     }
     pub fn approval(&self, option: &str) -> Result<Value, String> {
@@ -194,6 +202,10 @@ impl Pending {
             (Self::Approval { .. }, "deny") => {
                 Ok(json!({"behavior":"deny","message":"Denied by the user"}))
             }
+            (Self::McpApproval { content }, "once") => {
+                Ok(json!({"action":"accept","content":content}))
+            }
+            (Self::McpApproval { .. }, "decline" | "cancel") => Ok(json!({"action":option})),
             _ => Err("Invalid Claude approval answer".into()),
         }
     }

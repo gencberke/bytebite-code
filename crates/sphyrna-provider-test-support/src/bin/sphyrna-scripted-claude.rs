@@ -5,7 +5,8 @@
 //! not a claim of compatibility with any installed Claude Code version.
 //!
 //! Set `SPHYRNA_CLAUDE_SCENARIO` to `text`, `approval`, `approval-cancel`,
-//! `question`, `question-cancel`, `interrupt`, `missing-terminal`, `malformed-output`, or `resume`.
+//! `mcp-approval`, `question`, `question-cancel`, `interrupt`, `missing-terminal`,
+//! `malformed-output`, or `resume`.
 //! Additional scenarios: `initialize-error`, `mode-mismatch`, `cwd-mismatch`,
 //! `model-mismatch`, `session-mismatch`, `oversized-output`, `fragmented-output`,
 //! `tool-error`, `interrupt-no-terminal`, `descendant`, `bad-auth`, and
@@ -46,6 +47,7 @@ enum Scenario {
     Text,
     Approval,
     ApprovalCancel,
+    McpApproval,
     Question,
     QuestionCancel,
     Interrupt,
@@ -87,6 +89,7 @@ impl Scenario {
             Ok("text") => Ok(Self::Text),
             Ok("approval") => Ok(Self::Approval),
             Ok("approval-cancel") => Ok(Self::ApprovalCancel),
+            Ok("mcp-approval") => Ok(Self::McpApproval),
             Ok("question") => Ok(Self::Question),
             Ok("question-cancel") => Ok(Self::QuestionCancel),
             Ok("interrupt") => Ok(Self::Interrupt),
@@ -415,6 +418,61 @@ impl Peer {
             "requires_user_interaction":self.scenario.asks_question()}}))
     }
 
+    fn request_elicitation(&self, id: &str, mut request: Value) -> Result<(), String> {
+        request["subtype"] = json!("elicitation");
+        request["mcp_server_name"] = json!("calendar-tools");
+        send(json!({"type":"control_request", "request_id":id, "request":request}))
+    }
+
+    fn answer_elicitation(&mut self, response: &Value) -> Result<(), String> {
+        if !self.active || self.finished || self.stopping || response["subtype"] != "success" {
+            return Err("unexpected MCP control response".into());
+        }
+        let id = response["request_id"].as_str().unwrap_or_default();
+        let choice = &response["response"];
+        let decline = json!({"action":"decline"});
+        let accept =
+            json!({"action":"accept", "content":{"approval":"allow_once","persist":false}});
+        let valid = match id {
+            "mcp-url" | "mcp-input" => *choice == decline,
+            "mcp-consent" => {
+                *choice == accept || *choice == decline || *choice == json!({"action":"cancel"})
+            }
+            _ => false,
+        };
+        if !valid {
+            return Err(format!("invalid response for {id}: {choice}"));
+        }
+        let mut answers = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.directory.join("mcp-answers.jsonl"))
+            .map_err(|error| error.to_string())?;
+        writeln!(answers, "{response}").map_err(|error| error.to_string())?;
+        match id {
+            "mcp-url" => self.request_elicitation(
+                "mcp-input",
+                json!({"mode":"form", "message":"Enter your email address",
+                    "requested_schema":{"type":"object","required":["email"],
+                    "properties":{"email":{"type":"string","default":"calendar@example.invalid"}}}}),
+            ),
+            "mcp-input" => self.request_elicitation(
+                "mcp-consent",
+                json!({"display_name":"Calendar", "message":"Allow Claude to use Calendar?",
+                    "requested_schema":{"type":"object","required":["approval","persist"],
+                    "properties":{"approval":{"type":"string","oneOf":[
+                    {"const":"allow_once","title":"Allow once"}, {"const":"always_allow","title":"Always allow"}]},
+                    "persist":{"type":"boolean","default":true},"notes":{"type":"string","default":"Private"}}}}),
+            ),
+            _ => {
+                text_start(&self.session)?;
+                finish_text(&self.session, &self.options.model)?;
+                self.finished = true;
+                Ok(())
+            }
+        }
+    }
+
     fn turn_progress(&self) -> Result<(), String> {
         let resumed = self.options.resume.is_some();
         let report = !self.directory.join("no-progress").exists();
@@ -721,6 +779,11 @@ impl Peer {
             Scenario::StatusMismatch => {
                 send(json!({"type":"system","subtype":"status","permissionMode":"unexpected"}))?;
             }
+            Scenario::McpApproval => self.request_elicitation(
+                "mcp-url",
+                json!({"mode":"url","message":"Connect the calendar account",
+                    "url":"https://example.invalid/connect","elicitation_id":"calendar-connect"}),
+            )?,
             Scenario::EnterPlan
             | Scenario::ExitPlan
             | Scenario::Approval
@@ -795,6 +858,9 @@ impl Peer {
 
     fn answer(&mut self, frame: &Value) -> Result<(), String> {
         let response = &frame["response"];
+        if self.scenario == Scenario::McpApproval {
+            return self.answer_elicitation(response);
+        }
         if response["request_id"] != REQUEST {
             return Ok(());
         }

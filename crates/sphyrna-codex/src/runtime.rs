@@ -193,10 +193,7 @@ impl Runtime {
                 && message["params"]["questions"]
                     .as_array()
                     .is_none_or(|questions| {
-                        questions.is_empty()
-                            || questions.iter().any(|question| {
-                                question.get("isSecret") != Some(&Value::Bool(false))
-                            })
+                        questions.is_empty() || !questions.iter().all(crate::question::is_nonsecret)
                     })
             {
                 // Refused secret or unverifiable input must not be copied into diagnostics.

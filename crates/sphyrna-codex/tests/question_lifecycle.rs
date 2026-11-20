@@ -163,7 +163,12 @@ fn ended(snapshot: &Snapshot) -> bool {
 
 #[tokio::test]
 async fn preserves_exact_answers_without_claiming_outcomeless_closure_confirms_delivery() {
-    for scenario in ["question-number", "question-string", "question-unknown"] {
+    for scenario in [
+        "question-number",
+        "question-string",
+        "question-unknown",
+        "question-optional-flags",
+    ] {
         let h = Harness::new(scenario);
         h.start().await;
         let pending = h.wait(|s| request_count(s, 1) || ended(s)).await;
@@ -175,6 +180,9 @@ async fn preserves_exact_answers_without_claiming_outcomeless_closure_confirms_d
             turn.error
         );
         let request = &pending.sessions[0].requests[0];
+        if scenario == "question-optional-flags" {
+            assert!(!request.question.as_ref().unwrap().questions[0].allow_free_text);
+        }
         let reference: Value = serde_json::from_str(&request.provider_reference).unwrap();
         assert_eq!(reference["turnId"], "native-turn");
         assert_eq!(reference["itemId"], "question-item-one");

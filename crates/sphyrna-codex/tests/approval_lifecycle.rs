@@ -215,24 +215,83 @@ async fn mcp_allow_once_overrides_persistent_defaults() {
 }
 
 #[tokio::test]
-async fn mcp_form_requiring_input_fails_with_a_clear_error_and_no_approval() {
-    let h = Harness::new("mcp-approval-input");
+async fn unsupported_mcp_requests_are_declined_and_the_turn_finishes() {
+    for (scenario, reason) in [
+        ("mcp-approval-input", "requires form input"),
+        ("mcp-approval-url", "needs a URL"),
+        ("mcp-approval-unnamed", "has no server name"),
+        ("mcp-approval-no-turn", "has no matching live Turn"),
+        ("mcp-approval-wrong-turn", "has no matching live Turn"),
+        ("mcp-approval-wrong-thread", "has no matching live Turn"),
+    ] {
+        let h = Harness::new(scenario);
+        h.start().await;
+        let terminal = h.wait(settled).await;
+        let session = &terminal.sessions[0];
+        assert_eq!(session.turns[0].status, TurnStatus::Completed, "{scenario}");
+        assert!(session.requests.is_empty(), "{scenario}");
+        let notice = session
+            .items
+            .iter()
+            .find(|item| item.kind == sphyrna_contracts::ItemKind::Notice)
+            .expect("a visible decline receipt");
+        assert!(notice.completed);
+        assert!(notice.text.starts_with("Codex declined an MCP request."));
+        assert!(notice.text.contains(reason), "{scenario}: {}", notice.text);
+        assert_eq!(h.answers().len(), 1);
+        assert_eq!(
+            h.answers()[0]["value"],
+            serde_json::json!({"action":"decline"})
+        );
+        h.engine.shutdown().await;
+    }
+}
+
+fn settled(snapshot: &Snapshot) -> bool {
+    snapshot.sessions.first().is_some_and(|session| {
+        matches!(
+            session.turns[0].status,
+            TurnStatus::Completed | TurnStatus::Failed | TurnStatus::Interrupted
+        )
+    })
+}
+
+#[tokio::test]
+async fn stopping_with_an_mcp_approval_declines_a_late_request_and_interrupts() {
+    let h = Harness::new("mcp-approval-stop");
     h.start().await;
-    let failed = h
-        .wait(|s| {
-            s.sessions
-                .first()
-                .is_some_and(|session| session.turns[0].status == TurnStatus::Failed)
-        })
-        .await;
-    let session = &failed.sessions[0];
-    assert!(session.requests.is_empty());
+    h.wait(|s| !s.sessions[0].requests.is_empty()).await;
+    h.stop();
+    h.gate("interrupt-terminal");
+    let terminal = h.wait(settled).await;
+    let session = &terminal.sessions[0];
+    assert_eq!(session.turns[0].status, TurnStatus::Interrupted);
+    assert_eq!(session.requests.len(), 1);
+    assert_eq!(session.requests[0].status, RequestStatus::Cancelled);
+    assert!(!session.requests[0].response_submitted);
+    let answers = h.answers();
+    assert_eq!(answers.len(), 1);
+    assert_eq!(
+        answers[0]["value"],
+        serde_json::json!({"id":"late-mcp","result":{"action":"decline"}})
+    );
+    h.engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn exiting_with_an_mcp_approval_expires_the_unanswered_request() {
+    let h = Harness::new("mcp-approval-exit");
+    h.start().await;
+    let pending = h.wait(|s| !s.sessions[0].requests.is_empty()).await;
+    let request = &pending.sessions[0].requests[0];
+    h.gate("exit-mcp-approval");
+    let terminal = h.wait(settled).await;
+    let session = &terminal.sessions[0];
+    assert_eq!(session.turns[0].status, TurnStatus::Failed);
+    assert_eq!(session.requests[0].status, RequestStatus::Expired);
     assert!(
-        session.turns[0]
-            .error
-            .as_deref()
-            .unwrap()
-            .contains("requires form input")
+        !h.answer("late", &request.id, &request.options[0].id)
+            .accepted
     );
     assert!(h.answers().is_empty());
     h.engine.shutdown().await;

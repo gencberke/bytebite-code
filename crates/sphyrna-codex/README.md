@@ -1,10 +1,10 @@
 # Codex app-server adapter
 
 `CodexProvider` implements the provider-neutral boundary over a real stdio child.
-The tested version is **codex-cli 0.167.0**. Other detected versions require
-visible acknowledgement for each application run before work. Wire fields and
-response variants follow that installed CLI’s stable schema rather than a third-party
-SDK. Evidence and limits are in `../../docs/reference/codex-continuation-findings.md`.
+The compatibility floor is **codex-cli 0.167.0**. Older versions show a warning.
+Only an explicitly known-broken release blocks a send. Wire fields and
+response variants follow the installed CLI's app-server schema. See the
+[version policy](../../docs/specs/provider-checks.md#version-compatibility).
 
 Setup checks the version, initializes a passive app-server, reads sign-in and
 effective policy, and lists models/efforts. It never calls `thread/start`; model
@@ -26,11 +26,14 @@ its temporary-root restrictions. An enforcement conflict fails visibly.
 
 `approval.rs` retains typed native RPC ids and exact response payloads separately
 from app Request/option ids. It covers command, file-change and requested-permission
-decisions, including session scope and provider-proposed rule amendments. A local
+decisions, including session scope and provider-proposed rule amendments.
+Supported MCP connector forms use the same card. The session option requests
+session retention from the MCP server. Unsupported or uncorrelated elicitations
+are declined with a notice and the Turn can continue. A local
 accepted selection, successful pipe submission, native response-path resolution
 and operation outcome are distinct. Stop revokes queued answers and interrupts;
-it never grants access as cleanup. Session-scoped choices are labelled for this
-Turn, their observed lifetime under one runtime per Turn. Unknown blocking requests
+it never grants access as cleanup. Command and file grants remembered by the
+owned app-server are labelled for the Turn. Other unknown blocking requests
 fail explicitly; unmodelled non-blocking Items are notices. Command output retains
 the most recent 8 MiB with a byte-count marker when earlier output is dropped.
 

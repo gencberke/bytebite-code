@@ -5,7 +5,8 @@ Status: agreed for the supported blocking Codex questions and [Claude Code](clau
 keeping the separate Cancel action in the design preview. Scripted native
 coverage includes host loss, and installed-provider checks exercise answer
 delivery on both adapters. The connected card awaits owner review in
-[GEN-20](https://linear.app/gencberke/issue/GEN-20).
+[GEN-20](https://linear.app/gencberke/issue/GEN-20). The Answer and Stop choices
+follow the owner's [M1 decision](../plans/m1-closeout.md#decisions-of-2026-11-20).
 
 Sources: [J05 Request research](../reference/journey-j05-requests-findings.md),
 the [Codex spec](codex.md), and T3 Code at
@@ -77,15 +78,17 @@ not exercise the app; no Plan-mode or default-mode feature setting is changed
 by this slice.
 
 The adapter requires the current native thread and a Turn whose start response
-confirmed `inProgress`, a nonempty item ID, explicit blocking and non-secret
-flags, an explicit Boolean Other flag and nonempty choices with distinct
-labels and string descriptions. It ignores extra fields in question and option
-objects. Unknown fields in the RPC envelope, automatic resolution, missing or
-malformed identities or required fields, secret input, null or empty choices,
-duplicate IDs or labels and other unverifiable blocking forms fail the Turn.
+confirmed `inProgress`, a nonempty item ID, explicit blocking and nonempty
+choices with distinct labels and string descriptions. Unknown fields in the
+request parameters, questions and options are ignored. `isSecret` and `isOther`
+default to false when absent, matching the installed version's
+[protocol defaults](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/app-server-protocol/src/protocol/v2/item.rs).
+Automatic resolution, missing or malformed identities or required fields, secret
+input, malformed flags, null or empty choices, duplicate IDs or labels and
+other unverifiable blocking forms fail the Turn.
 A correlated nonblocking request is refused with an RPC error, records a notice
-and leaves the Turn running. Diagnostic tracing omits payloads marked secret or
-without a verifiable non-secret flag. The adapter preserves string versus
+and leaves the Turn running. Diagnostic tracing omits payloads with secret input
+or a malformed secret flag. The adapter preserves string versus
 integer RPC IDs, native thread/Turn/item/question identities, and
 maps app option IDs to the exact supplied labels; Other sends the exact entered
 string. Every question requires exactly one offered choice or allowed nonblank

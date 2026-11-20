@@ -1,4 +1,5 @@
 mod compatibility;
+mod mcp_approval;
 mod request;
 mod runtime;
 mod stream;
@@ -774,8 +775,8 @@ async fn run_turn(
                     {
                         let answer = p.approval(&option_id)?;
                         if permit.is_live() {
-                            rt.write(&json!({"type":"control_response","response":{"subtype":"success","request_id":reference,"response":answer}})).await?;
-                            let tool_id = p.tool_id().to_owned();
+                            rt.write(&request::response(&reference, answer)).await?;
+                            let tool_id = p.tool_id().map(str::to_owned);
                             pending.remove(&reference);
                             submitted.insert(
                                 reference.clone(),
@@ -798,8 +799,8 @@ async fn run_turn(
                     {
                         let answer = p.question(&answers)?;
                         if permit.is_live() {
-                            rt.write(&json!({"type":"control_response","response":{"subtype":"success","request_id":reference,"response":answer}})).await?;
-                            let tool_id = p.tool_id().to_owned();
+                            rt.write(&request::response(&reference, answer)).await?;
+                            let tool_id = p.tool_id().map(str::to_owned);
                             pending.remove(&reference);
                             submitted.insert(
                                 reference.clone(),
@@ -861,6 +862,18 @@ async fn run_turn(
                     };
                     let mut final_usage = None;
                     if verified && frame["session_id"].as_str() == Some(reference) {
+                        // A form reply has no tool id or separate acknowledgement.
+                        // A successful result also settles replies that survived withdrawal.
+                        if completed {
+                            for (reference, _) in submitted
+                                .iter()
+                                .filter(|(_, answer)| answer.tool_id.is_none())
+                            {
+                                let _ = events.send(ProviderEvent::RequestResolved {
+                                    reference: reference.clone(),
+                                });
+                            }
+                        }
                         if let Some(event) = usage.reported_context_window(&frame) {
                             let _ = events.send(event);
                         }
@@ -910,7 +923,10 @@ async fn run_turn(
                         reported
                     ));
                 }
-                if !verified {
+                let native = &frame["request"];
+                let is_elicitation =
+                    kind == "control_request" && native["subtype"] == mcp_approval::SUBTYPE;
+                if !verified && !is_elicitation {
                     if matches!(
                         kind,
                         "assistant" | "user" | "stream_event" | "control_request"
@@ -926,18 +942,44 @@ async fn run_turn(
                     "control_request" => {
                         let id = frame["request_id"]
                             .as_str()
+                            .filter(|id| !id.is_empty())
                             .ok_or("Claude request missing id")?
                             .to_owned();
-                        if frame["request"]["subtype"] != "can_use_tool" {
-                            return Err(format!(
-                                "Unsupported blocking Claude request: {}",
-                                frame["request"]["subtype"]
-                            ));
-                        }
                         if !seen.insert(id.clone()) {
                             return Err("Duplicate Claude request id".into());
                         }
-                        if let Some(plan) = request::mode_transition(&frame["request"])? {
+                        if is_elicitation {
+                            let approval = if verified {
+                                mcp_approval::normalize(&id, native)
+                            } else {
+                                Err("Claude has not finished verifying this Turn.")
+                            };
+                            match approval {
+                                Ok((request, event)) => {
+                                    pending.insert(id, request);
+                                    let _ = events.send(event);
+                                }
+                                Err(reason) => {
+                                    rt.write(&request::response(&id, json!({"action":"decline"})))
+                                        .await?;
+                                    let _ = events.send(ProviderEvent::ItemUpdated {
+                                        completed: true,
+                                        reference: format!("declined-elicitation:{id}"),
+                                        item_kind: ItemKind::Notice,
+                                        text: format!("MCP request declined. {reason}"),
+                                        work: None,
+                                    });
+                                }
+                            }
+                            continue;
+                        }
+                        if native["subtype"] != "can_use_tool" {
+                            return Err(format!(
+                                "Unsupported blocking Claude request: {}",
+                                native["subtype"]
+                            ));
+                        }
+                        if let Some(plan) = request::mode_transition(native)? {
                             if let Some((reference, text)) = plan {
                                 let _ = events.send(ProviderEvent::ItemUpdated {
                                     completed: true,
@@ -950,14 +992,15 @@ async fn run_turn(
                             rt.write(&json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{"behavior":"deny","message":"Mode changes require an explicit selection in the next turn. Stop and wait for the user."}}})).await?;
                             continue;
                         }
-                        let (p, event) = request::normalize(&id, &frame["request"])?;
-                        let native = &frame["request"];
-                        tools.entry(p.tool_id().to_owned()).or_insert_with(|| {
-                            (
-                                native["tool_name"].as_str().unwrap_or("Tool").to_owned(),
-                                native["input"].to_string(),
-                            )
-                        });
+                        let (p, event) = request::normalize(&id, native)?;
+                        if let Some(tool_id) = p.tool_id() {
+                            tools.entry(tool_id.to_owned()).or_insert_with(|| {
+                                (
+                                    native["tool_name"].as_str().unwrap_or("Tool").to_owned(),
+                                    native["input"].to_string(),
+                                )
+                            });
+                        }
                         pending.insert(id, p);
                         let _ = events.send(event);
                     }
@@ -1061,7 +1104,7 @@ async fn run_turn(
                                         .ok_or("Claude tool result missing id")?;
                                     let mut denied = false;
                                     submitted.retain(|request_id, response| {
-                                        if response.tool_id != id {
+                                        if response.tool_id.as_deref() != Some(id) {
                                             return true;
                                         }
                                         denied |= response.denied;

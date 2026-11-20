@@ -50,7 +50,8 @@ of waiting work.
 | Owned-runtime records exist | Launch | Before any work can start, end every recorded runtime and what it launched, then remove the records. Recovery of Turns and Requests is unchanged. Reading history does not wait on this. |
 | Provider version changes | Setup or a send | Probe the new version and refresh the current catalog. An older release shows a dismissible warning and permits work. A known-broken release refuses before accepting a message with the draft preserved. |
 | Active Turn | The provider reports activity the adapter does not model and that waits on nothing | Shown as a notice Item; the Turn continues. |
-| Active Turn | A request that blocks on an answer Sphyrna cannot give | Unchanged: explicit capability error and bounded cleanup. |
+| Active Turn | An unsupported MCP elicitation | Send a decline and show a notice while the Turn continues. See the [Codex approval rules](codex.md#mcp-connector-approvals) and [Claude Code](claude-code.md#events-and-controls). |
+| Active Turn | A different unsupported blocking request | Report a capability error and clean up the runtime. |
 | Active Turn | Command output grows past the bound | Keep the most recent 8 MiB (the existing frame bound, D-29), show a marker with how much was dropped, continue. The individual JSON frame guard remains separate. |
 
 After Quit or loss and relaunch, saved history is readable before provider
@@ -226,8 +227,7 @@ None for the owner. Answers of 2026-11-13, already applied above:
 
 1. One runtime per Turn, released when the Turn settles; every follow-up resumes (D-31). Keeping an idle runtime is deferred to conversation controls (roadmap group 4).
 2. If a session-scoped approval then lasts one Turn, the provider's option stays and is labelled with its real lifetime.
-3. A follow-up that cannot start is recorded as a failed Turn, so the user's text is kept. Owner clarified on 2026-11-13 (D-33): missing version acknowledgement is a pre-acceptance refusal instead; no Turn is created and the text remains a draft. Missing workspace remains the existing pre-acceptance refusal.
-4. D-33 originally scoped acknowledgement to the application run. D-54 supersedes that rule.
-5. Sessions created between the foundation and this package have no reference and stay read-only.
+3. A follow-up that fails after acceptance keeps the user's message and records a failed Turn. A known-broken release or missing workspace is refused before acceptance, leaving the draft in the composer. D-54 replaced D-33's version acknowledgement.
+4. Sessions created between the foundation and this package have no reference and stay read-only.
 
 The Step 1 investigation settled the required points without a conflicting owner decision. Missing workspace is checked locally: the observed provider accepted a nonexistent cwd on resume. The available 0.166.0 initialization succeeded, but full continuation on that version was unverified in that investigation. Application acceptance passed; the delivery record is in [continuation delivery record](../archive/session-continuation-brief.md).

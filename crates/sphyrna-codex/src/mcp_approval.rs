@@ -14,13 +14,12 @@ pub(crate) fn describe(params: &Value) -> Result<Elicitation<'_>, String> {
     match params["mode"].as_str() {
         Some("form" | "openai/form" | "openaiForm") => (),
         Some("url") => {
-            return Err("Codex MCP request needs a URL to be opened, which is unsupported".into());
+            return Err("The request needs a URL to be opened".into());
         }
-        _ => return Err("Codex MCP request uses an unsupported mode".into()),
+        _ => return Err("The request uses an unsupported mode".into()),
     }
-    let server =
-        nonempty_string(&params["serverName"]).ok_or("Codex MCP request has no server name")?;
-    let message = nonempty_string(&params["message"]).ok_or("Codex MCP request has no message")?;
+    let server = nonempty_string(&params["serverName"]).ok_or("The request has no server name")?;
+    let message = nonempty_string(&params["message"]).ok_or("The request has no message")?;
     let meta = &params["_meta"];
     let subject = [
         &meta["app_name"],
@@ -49,21 +48,21 @@ pub(crate) fn describe(params: &Value) -> Result<Elicitation<'_>, String> {
 
     let schema = params["requestedSchema"]
         .as_object()
-        .ok_or("Codex MCP request has no supported form schema")?;
+        .ok_or("The request has no supported form schema")?;
     if schema.get("type").is_some_and(|kind| kind != "object") {
-        return Err("Codex MCP request has no supported form schema".into());
+        return Err("The request has no supported form schema".into());
     }
     let empty_fields = Map::new();
     let fields = match schema.get("properties") {
         Some(value) => value
             .as_object()
-            .ok_or("Codex MCP request has invalid form fields")?,
+            .ok_or("The request has invalid form fields")?,
         None => &empty_fields,
     };
     let required = match schema.get("required") {
         Some(value) if !value.is_null() => value
             .as_array()
-            .ok_or("Codex MCP request has invalid required form fields")?
+            .ok_or("The request has invalid required form fields")?
             .as_slice(),
         _ => &[],
     };
@@ -119,9 +118,7 @@ pub(crate) fn describe(params: &Value) -> Result<Elicitation<'_>, String> {
             .all(|key| key.as_str().is_some_and(|key| content.contains_key(key)))
     };
     if !complete(&once) {
-        return Err(
-            "Codex MCP request requires form input that this approval cannot collect".into(),
-        );
+        return Err("The request requires form input that this approval cannot collect".into());
     }
     Ok(Elicitation {
         subject,

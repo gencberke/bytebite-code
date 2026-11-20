@@ -543,7 +543,7 @@ impl Provider for CodexProvider {
         .await?;
         let mut terminal = None;
         let result=async {
-            let ((thread_id,turn_id,question_turn_live,settings_confirmed,predecessor),mut stopping) = {
+            let ((thread_id,turn_id,turn_live,settings_confirmed,predecessor),mut stopping) = {
             let prepare=async {
                 runtime.initialize(true).await?;
                 let account=runtime.rpc("sphyrna:account","account/read",json!({"refreshToken":false})).await?;
@@ -586,7 +586,7 @@ impl Provider for CodexProvider {
             };
             tokio::pin!(prepare);
             let mut stopping=false;let mut startup_stop=None;
-            let (thread_id,turn_id,question_turn_live,settings_confirmed,predecessor)=loop {
+            let (thread_id,turn_id,turn_live,settings_confirmed,predecessor)=loop {
                 tokio::select! {
                     biased;
                     _=time::sleep_until(startup_stop.unwrap_or_else(||Instant::now()+Duration::from_secs(3600))),if startup_stop.is_some()=>return Err("Codex startup did not settle within the Stop deadline".into()),
@@ -600,15 +600,15 @@ impl Provider for CodexProvider {
                     result=&mut prepare=>break result?,
                 }
             };
-            ((thread_id,turn_id,question_turn_live,settings_confirmed,predecessor),stopping)
+            ((thread_id,turn_id,turn_live,settings_confirmed,predecessor),stopping)
             };
-            let mut state=RunState { usage: turn_progress::Usage::new(request.conversation_reference.is_none(), predecessor), settings_confirmed, thread_id, turn_id, question_turn_live, selected_policy, modes, selection: request.model_selection.clone(), workspace: request.workspace.clone(), approvals:HashMap::new(), questions:HashMap::new(), seen_question_ids:HashSet::new(), seen_approval_ids:HashSet::new(), items:HashMap::new(),control_error:None,stop_deadline:None };
+            let mut state=RunState { usage: turn_progress::Usage::new(request.conversation_reference.is_none(), predecessor), settings_confirmed, thread_id, turn_id, turn_live, selected_policy, modes, selection: request.model_selection.clone(), workspace: request.workspace.clone(), approvals:HashMap::new(), questions:HashMap::new(), seen_question_ids:HashSet::new(), seen_approval_ids:HashSet::new(), items:HashMap::new(),control_error:None,stop_deadline:None };
             let mut monitor=time::interval(Duration::from_millis(200));
             let mut stop_queued=stopping;
             let mut pending_steer: Option<steering::PendingSteer> = None;
             let mut steering_ready = false;
             loop {
-                if !steering_ready && !stopping && question_turn_live
+                if !steering_ready && !stopping && turn_live
                     && state.modes.interaction_mode == InteractionMode::Default
                     && state.settings_confirmed && runtime.early.is_empty()
                 {
@@ -709,7 +709,7 @@ struct RunState {
     settings_confirmed: bool,
     thread_id: String,
     turn_id: String,
-    question_turn_live: bool,
+    turn_live: bool,
     selected_policy: ModePolicy,
     modes: WorkModes,
     selection: sphyrna_contracts::ModelSelection,
@@ -723,6 +723,68 @@ struct RunState {
     stop_deadline: Option<Instant>,
 }
 impl RunState {
+    async fn handle_mcp_request(
+        &mut self,
+        runtime: &mut Runtime,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+        id: &Value,
+        params: &Value,
+        stopping: bool,
+    ) -> Result<(), String> {
+        if !id.is_string() && id.as_i64().is_none() {
+            return if stopping {
+                Ok(())
+            } else {
+                Err("Codex request id must be an integer or string".into())
+            };
+        }
+        let key = serde_json::to_string(id).unwrap();
+        if self.seen_question_ids.contains(&key) || !self.seen_approval_ids.insert(key.clone()) {
+            return if stopping {
+                Ok(())
+            } else {
+                Err("Codex reused an MCP request id that cannot be safely correlated".into())
+            };
+        }
+        let approval = if stopping {
+            Err("The Turn is stopping".into())
+        } else if !self.turn_live
+            || params["threadId"].as_str() != Some(self.thread_id.as_str())
+            || params["turnId"].as_str() != Some(self.turn_id.as_str())
+        {
+            Err("The request has no matching live Turn".into())
+        } else {
+            approval::normalize(mcp_approval::METHOD, id.clone(), params)
+        };
+        match approval {
+            Ok((approval, event)) => {
+                self.approvals.insert(key, approval);
+                let _ = events.send(event);
+            }
+            Err(reason) => {
+                if let Err(error) = runtime
+                    .write(&json!({"id":id,"result":{"action":"decline"}}))
+                    .await
+                {
+                    // Stop may have already closed stdin while a terminal frame is still queued.
+                    if stopping {
+                        self.control_error.get_or_insert(error);
+                        return Ok(());
+                    }
+                    return Err(error);
+                }
+                let _ = events.send(ProviderEvent::ItemUpdated {
+                    completed: true,
+                    reference: format!("mcp-declined:{key}"),
+                    item_kind: ItemKind::Notice,
+                    text: format!("Codex declined an MCP request. {reason}."),
+                    work: None,
+                });
+            }
+        }
+        Ok(())
+    }
+
     async fn handle(
         &mut self,
         runtime: &mut Runtime,
@@ -730,12 +792,19 @@ impl RunState {
         message: Value,
         stopping: bool,
     ) -> Result<Option<Outcome>, String> {
+        let method = message.get("method").and_then(Value::as_str);
+        let p = &message["params"];
+        if let (Some(mcp_approval::METHOD), Some(id)) = (method, message.get("id")) {
+            self.handle_mcp_request(runtime, events, id, p, stopping)
+                .await?;
+            return Ok(None);
+        }
         let Self {
             usage,
             settings_confirmed,
             thread_id,
             turn_id,
-            question_turn_live,
+            turn_live,
             selected_policy,
             modes,
             selection,
@@ -748,8 +817,6 @@ impl RunState {
             control_error,
             stop_deadline,
         } = self;
-        let method = message.get("method").and_then(Value::as_str);
-        let p = &message["params"];
         if let Some(method) = method {
             if message.get("id").is_none()
                 && matches!(method, "thread/tokenUsage/updated" | "turn/plan/updated")
@@ -798,6 +865,14 @@ impl RunState {
             if let Some(thread) = p.get("threadId").and_then(Value::as_str)
                 && thread != thread_id
             {
+                if method == "serverRequest/resolved" && message.get("id").is_none() {
+                    let key = serde_json::to_string(&p["requestId"]).unwrap();
+                    // A standalone MCP decline can have a foreign resolution
+                    // notification. It has no answerable Request in this Turn.
+                    if seen_approval_ids.contains(&key) && !approvals.contains_key(&key) {
+                        return Ok(None);
+                    }
+                }
                 return Err("Codex event belongs to another thread".into());
             }
             if let Some(turn) = p.get("turnId").and_then(Value::as_str)
@@ -814,7 +889,7 @@ impl RunState {
                     if stopping {
                         return Ok(None);
                     }
-                    if !*question_turn_live {
+                    if !*turn_live {
                         let error = "Codex question arrived without a confirmed live Turn";
                         let _ = runtime
                             .write(&json!({"id":id,"error":{"code":-32600,"message":error}}))
@@ -872,24 +947,15 @@ impl RunState {
                     }
                     return Ok(None);
                 }
-                if seen_question_ids.contains(&key) {
-                    return Err("Codex reused a question request id".into());
-                }
-                let approval = if method == mcp_approval::METHOD
-                    && (!*question_turn_live
-                        || p["threadId"].as_str() != Some(thread_id.as_str())
-                        || p["turnId"].as_str() != Some(turn_id.as_str()))
-                {
-                    Err("Codex MCP request has no matching live Turn".into())
-                } else if method == mcp_approval::METHOD && seen_approval_ids.contains(&key) {
-                    Err("Codex reused an MCP request id that cannot be safely correlated".into())
-                } else {
-                    approval::normalize(method, id.clone(), p)
-                };
-                match approval {
+                match approval::normalize(method, id.clone(), p) {
                     Ok((approval, mut event)) => {
                         if stopping {
                             return Ok(None);
+                        }
+                        if seen_question_ids.contains(&key)
+                            || !seen_approval_ids.insert(key.clone())
+                        {
+                            return Err("Codex reused an approval request id".into());
                         }
                         // A file-change approval names the files its Item already reported.
                         if method == "item/fileChange/requestApproval"
@@ -912,10 +978,6 @@ impl RunState {
                         {
                             *subject = paths;
                         }
-                        if approvals.contains_key(&key) {
-                            return Err("Codex reused a live request id".into());
-                        }
-                        seen_approval_ids.insert(key.clone());
                         approvals.insert(key, approval);
                         let _ = events.send(event);
                     }

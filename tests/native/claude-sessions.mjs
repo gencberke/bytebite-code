@@ -64,7 +64,14 @@ async function captureFixtures(app, fixtures) {
 }
 
 // Scripted cases name the external Claude peer scenario they run against.
-const scripted = { CS1: 'text', CS2: 'approval', CS3: 'approval', CS4: 'question', CS5: 'interrupt' }
+const scripted = {
+  CS1: 'text',
+  CS2: 'approval',
+  CS3: 'approval',
+  CS4: 'question',
+  CS5: 'interrupt',
+  CS6: 'mcp-approval'
+}
 
 export async function runClaudeAcceptance({ service, binary, run, only, live }) {
   const cases = live ? ['CL1', 'CL2', 'CL3', 'CL4', 'CL5', 'CL6'] : Object.keys(scripted)
@@ -197,6 +204,53 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
             await app.appearance('declined-tool-run')
             await captureFixtures(app, [['session-timeline/tool-run', 'declined', 'fixture-declined-tool-run']])
           }
+        } else if (id === 'CS6') {
+          const choices = [
+            ['Allow once', { action: 'accept', content: { approval: 'allow_once', persist: false } }],
+            ['Decline', { action: 'decline' }]
+          ]
+          for (const [index, [label]] of choices.entries()) {
+            await app.send('Ask for one-time calendar access.')
+            await until(async () => (await app.browser.$$('[data-turn-status]')).length === index + 1, 'MCP Turn shown')
+            const shown = await app.approval()
+            assert.match(shown, /MCP approval/)
+            assert.match(shown, /Allow Claude to use Calendar\?/)
+            assert.match(shown, /calendar-tools/)
+            assert.deepEqual(
+              await app.browser
+                .$('[aria-label="Approval request"]')
+                .$$('button[aria-label]')
+                .map((b) => b.getText()),
+              ['Allow once', 'Decline', 'Cancel']
+            )
+            if (index === 0) await app.appearance('claude-mcp-approval')
+            await app.choose(label)
+            await app.terminal('completed')
+            assert.equal(await app.browser.$('[aria-label="Approval request"]').isExisting(), false)
+            const receipts = await app.browser.$$('[data-slot="request-receipt"]').map((receipt) => receipt.getText())
+            assert.ok(receipts.some((receipt) => receipt.includes(label) && receipt.includes('Resolved')))
+          }
+          const answers = (await app.records())
+            .filter((r) => r.direction === 'out' && r.message.type === 'control_response')
+            .map((r) => r.message.response)
+          assert.deepEqual(
+            answers,
+            choices.flatMap(([, response]) => [
+              { subtype: 'success', request_id: 'mcp-url', response: { action: 'decline' } },
+              { subtype: 'success', request_id: 'mcp-input', response: { action: 'decline' } },
+              { subtype: 'success', request_id: 'mcp-consent', response }
+            ])
+          )
+          await until(async () => {
+            const notices = await app.browser.$$('[data-slot="plain-notice"]').map((notice) => notice.getText())
+            return notices.filter((notice) => notice.startsWith('MCP request declined.')).length >= 2
+          }, 'reasons for both automatically declined requests')
+          await captureFixtures(app, [
+            ['session-requests/approval-card', 'claudeMcpConnector', 'fixture-claude-mcp-approval']
+          ])
+          app.result.assertions.push(
+            'Unsupported MCP requests are declined, explicit allow and decline reach Claude, and both Turns complete.'
+          )
         } else if (id === 'CS4') {
           await app.send('Ask me how to format the report.')
           const card = app.browser.$('[data-question-request]')

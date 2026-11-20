@@ -184,7 +184,7 @@ pub(crate) fn normalize(
             if let Some(response) = elicitation.session {
                 add(
                     "Allow for this session".into(),
-                    "Let Codex remember this approval for the current session.".into(),
+                    "Ask the MCP server to remember this approval for the session.".into(),
                     response,
                 );
             }

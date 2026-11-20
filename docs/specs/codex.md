@@ -56,9 +56,8 @@ Selections configure the next accepted message. Active Turns and existing queue
 entries retain their captured modes. Draft commands bind to the provider instance
 and current draft revision so a delayed Full access selection cannot affect a
 different draft. Exiting Plan and asking to implement is a later Turn on the same
-conversation. The mode extension's assembled evidence is recorded in the
-[active implementation plan](../archive/claude-engine-2026-11-20.md#provider-mode-extension-2026-11-16);
-source changes alone do not establish installed-provider acceptance.
+conversation. The [mode journey](../journeys.md#gen-15-and-gen-19-provider-work-modes)
+records the assembled and installed-provider evidence.
 
 ## Protocol and lifecycle
 
@@ -79,16 +78,21 @@ and the server, and Details shows which form values the available grants send.
 **Allow once** sends `action: accept` with the provider's one-time form values
 and applicable non-persistent defaults. **Allow for this session** appears
 when the provider offers that scope in the form or metadata and a valid
-response can include every required field. It sends the session values and
-`_meta.persist: session`. M1 omits permanent approval ([D-44](../decisions.md#d-44-claude-code-integration-modes-and-sign-in)).
+response can include every required field. It requests session scope by sending
+the session values and `_meta.persist: session`. Installed Codex 0.167.0 forwards
+that metadata to the MCP server. The server decides how long to remember the
+grant. M1 omits permanent approval ([D-44](../decisions.md#d-44-claude-code-integration-modes-and-sign-in)).
 **Decline** and **Cancel** send `action: decline` and `action: cancel`,
 respectively. The Turn can continue after either decision. The composer keeps
 Stop available while the approval is pending.
 
-URL elicitations, forms requiring input beyond the approval options and other
-unanswerable blocking requests fail the Turn with a reason and no grant. The
-adapter also refuses a request without matching live context or a reused
-native request id. GEN-131 requires that failure to be visible in the Turn.
+The adapter sends `action: decline` for URL elicitations, forms requiring
+input beyond the approval options, requests without the required names
+and requests without a matching live Turn. The conversation records the
+reason and the Turn keeps working. While Stop is pending, the adapter
+declines new elicitations and waits for Codex to report the terminal state.
+Pending approval cards are withdrawn on Stop or expire if Codex exits.
+A malformed or reused RPC identity is refused without sending an answer.
 
 Source: T3 Code `bbdc7dc`,
 `apps/server/src/provider/CodexMcpElicitation.ts` and
@@ -149,7 +153,8 @@ that never reports completion keeps an unconfirmed outcome when the Turn
 settles.
 
 Both use the existing bounded history output, including the UTF-8-safe
-8 MiB tail and truncation marker. Command, file and function output Items
+8 MiB tail and truncation marker. MCP arguments use the same tail bound and
+identify any omitted bytes. Command, file and function output Items
 keep their current projections. Other nonblocking activity, including
 subagent, image and compaction Items, remains a notice.
 

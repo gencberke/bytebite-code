@@ -465,6 +465,124 @@ async fn claude_resumes_captured_queue_and_then_sends_persisted_next_selection()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mcp_elicitation_declines_unsupported_forms_and_correlates_consent() {
+    use serde_json::{Value, json};
+    use sphyrna_contracts::{ItemKind, RequestStatus};
+
+    for (option, response) in [
+        (
+            Some("once"),
+            Some(json!({"action":"accept","content":{"approval":"allow_once","persist":false}})),
+        ),
+        (Some("decline"), Some(json!({"action":"decline"}))),
+        (Some("cancel"), Some(json!({"action":"cancel"}))),
+        (None, None),
+    ] {
+        let fixture = Fixture::new();
+        fs::write(fixture.control.join("scenario"), "mcp-approval").unwrap();
+        let engine = fixture.open("claude");
+        ready(&engine, &fixture.workspace).await;
+        let session_id = start(&engine);
+        let control = || engine.read_session_control(&session_id).unwrap();
+        wait(|| {
+            let state = control();
+            !state.pending_requests.is_empty()
+                || state
+                    .latest_turn
+                    .is_some_and(|turn| !turn.status.is_active())
+        })
+        .await;
+        let pending = control();
+        let turn = pending.latest_turn.unwrap();
+        assert_eq!(turn.status, TurnStatus::Working, "{:?}", turn.error);
+        assert_eq!(pending.pending_requests.len(), 1);
+        let request = &pending.pending_requests[0];
+        assert_eq!(request.provider_reference, "mcp-consent");
+        assert_eq!(request.subject, "Calendar");
+        assert_eq!(request.scope, "calendar-tools");
+        assert_eq!(request.reason, "Allow Claude to use Calendar?");
+        assert_eq!(
+            request
+                .options
+                .iter()
+                .map(|option| option.id.as_str())
+                .collect::<Vec<_>>(),
+            ["once", "decline", "cancel"]
+        );
+        let answer = |command_id: &str, option: &str| {
+            engine.dispatch(Command::AnswerRequest {
+                command_id: command_id.into(),
+                session_id: session_id.clone(),
+                request_id: request.id.clone(),
+                option_id: option.into(),
+            })
+        };
+        if let Some(option) = option {
+            assert!(answer("answer-elicitation", option).accepted);
+        } else {
+            assert!(
+                engine
+                    .dispatch(Command::Interrupt {
+                        command_id: "stop-elicitation".into(),
+                        session_id: session_id.clone(),
+                        turn_id: turn.id,
+                    })
+                    .accepted
+            );
+            assert!(control().pending_requests.is_empty());
+            assert!(!answer("answer-after-stop", "once").accepted);
+            fs::write(fixture.control.join("terminal"), "").unwrap();
+        }
+        wait_turn(&engine, &session_id, 1).await;
+        let saved = engine.detail(&session_id).unwrap().session;
+        assert_eq!(
+            saved.turns[0].status,
+            if option.is_some() {
+                TurnStatus::Completed
+            } else {
+                TurnStatus::Interrupted
+            }
+        );
+        let receipt = &saved.requests[0];
+        assert_eq!(
+            receipt.status,
+            if option.is_some() {
+                RequestStatus::Resolved
+            } else {
+                RequestStatus::Cancelled
+            }
+        );
+        assert_eq!(receipt.selected_option.as_deref(), option);
+        assert_eq!(receipt.response_submitted, option.is_some());
+        assert!(!receipt.uncertain);
+        let notices = saved
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Notice)
+            .collect::<Vec<_>>();
+        assert_eq!(notices.len(), 2);
+        assert!(notices[0].text.contains("URL"));
+        assert!(notices[1].text.contains("form input"));
+
+        let mut expected = vec![
+            json!({"subtype":"success","request_id":"mcp-url","response":{"action":"decline"}}),
+            json!({"subtype":"success","request_id":"mcp-input","response":{"action":"decline"}}),
+        ];
+        if let Some(response) = response {
+            expected
+                .push(json!({"subtype":"success","request_id":"mcp-consent","response":response}));
+        }
+        let answers = fs::read_to_string(fixture.control.join("mcp-answers.jsonl")).unwrap();
+        let answers = answers
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(answers, expected);
+        engine.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn question_withdrawal_and_tool_confirmation_have_distinct_durable_receipts() {
     use sphyrna_contracts::{QuestionAnswer, RequestStatus};
 
