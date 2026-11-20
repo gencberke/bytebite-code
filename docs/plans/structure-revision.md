@@ -131,17 +131,20 @@ presumed until the measurement workstream has numbers.
    row and a keystroke re-renders the composer.
 
 This adds two structures (the live-resource owner and the decision functions)
-and removes more than it adds: copies, ad hoc entry paths, single slots and,
-if the owner agrees, the second implementation in the mock world.
+and removes more than it adds: copies, ad hoc entry paths, single slots and
+the second implementation in the mock world
+([D-56](../decisions.md#d-56-hardening-round-choices-before-the-critique)).
 
 ### Reopened, and still excluded
 
 The owner lifted the earlier limits on 2026-11-20. Each reopened item still
 needs numbers from the measurement workstream before it is built.
 
-- **Reopened:** keeping an idle provider runtime for the next message (D-31
-  accepted a start-up delay on every message and said reuse would be
-  reconsidered); write-ahead logging with a read connection; grouped commits.
+- **Allowed where the numbers call for it (D-56):** write-ahead logging with a
+  read connection; grouped commits.
+- **Reopened, not decided:** keeping an idle provider runtime for the next
+  message (D-31 accepted a start-up delay on every message and said reuse
+  would be reconsidered).
 - **Still excluded:** a stored event log or outbox, an event bus, a new UI
   state library, a repository-trait framework, per-Session actors (see
   direction 1), and any M2 feature.
@@ -290,9 +293,9 @@ large.
   [GEN-98](https://linear.app/gencberke/issue/GEN-98),
   [GEN-100](https://linear.app/gencberke/issue/GEN-100),
   [GEN-107](https://linear.app/gencberke/issue/GEN-107)).
-- The mock world, by owner decision: retire it as a second implementation,
-  move its tests to the real source over a scripted connection, keep fixtures
-  as the design previews (D-42 already stopped its growth).
+- The mock world retires as a second implementation (D-56): its tests move to
+  the real source over a scripted connection, the mock-only branches leave the
+  controller and screen, and fixtures stay as the design previews.
 
 Large; medium risk. Any visible difference goes to the owner In Review.
 
@@ -331,14 +334,15 @@ cleanup milestone already holds GEN-97, GEN-98 and GEN-100 and can carry the
 round.
 
 **Next step:** the critique by another agent, then the owner's agreement on
-scope and budgets. Nothing is filed or started before that.
+the scope. Nothing is filed or started before that.
 
-## Proposed budgets
+## Budgets
 
-To be confirmed by the owner before the first measurement; they have no
-measured basis yet. They describe what a person notices.
+Accepted by the owner on 2026-11-20 as the working targets (D-56). They have
+no measured basis yet and describe what a person notices; a target the first
+measurement shows to be out of the app's hands goes back to the owner.
 
-| What | Proposed budget |
+| What | Budget |
 | --- | --- |
 | Cold start to a usable window on the large generated store | 1 second |
 | Sphyrna's own share of a send, before the provider starts working | 300 ms |
@@ -358,7 +362,7 @@ measured basis yet. They describe what a person notices.
 | GEN-62, GEN-101, GEN-103, GEN-104, GEN-105, GEN-106 | Measurement and safety net |
 | GEN-36, GEN-89, GEN-102 | Before the closing native run; they decide how far it can be trusted |
 | GEN-35 | Speed and memory |
-| GEN-97, GEN-98, GEN-100, GEN-107 | UI state, if the owner agrees |
+| GEN-97, GEN-98, GEN-100, GEN-107 | UI state (D-56) |
 | GEN-91 | Out, but the round's native runs add to the app copies it describes; a candidate to do first |
 | GEN-99, GEN-110, GEN-37, GEN-51 | Out; independent of the round |
 | GEN-31, GEN-32, GEN-33 | Out; the owner's hand checks for M1 acceptance (GEN-29) |
@@ -395,17 +399,23 @@ per-Session records. Two things stay open for M2: D-30 forbids a child in its
 parent's folder while the parent works, so either the child gets a worktree or
 the rule changes; and the tool channel needs a provider trial before a choice.
 
-## Owner decisions needed
+## Owner decisions
 
-- The budgets above.
-- Whether write-ahead logging with a read connection and grouped commits may
-  be built if the numbers call for them. Grouped commits can lose the last few
+Decided on 2026-11-20, before the critique (D-56):
+
+- The budgets above are the working targets.
+- Write-ahead logging with a read connection and grouped commits may be built
+  where the numbers call for them. Grouped commits can lose the last few
   milliseconds of snapshot events in an app crash; the Turn is interrupted in
   that case anyway, and control events are unaffected.
-- Whether an idle runtime may be kept between messages (D-31).
-- Whether the mock world is retired as a second implementation.
-- Whether the history fixes (GEN-97, GEN-98, GEN-100, GEN-107) belong in the
-  round.
+- The mock world retires as a second implementation.
+- The history fixes (GEN-97, GEN-98, GEN-100, GEN-107) are in the round.
+
+Still open:
+
+- Whether an idle provider runtime may be kept between messages (D-31). The
+  owner asked for a plainer explanation first.
+- The scope as a whole, after the critique.
 
 ## Questions for the critique
 

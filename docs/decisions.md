@@ -1114,3 +1114,34 @@ Owner, 2026-11-20, looking at the first fixture/app pairs of the redesign
 Why: each choice follows what the owner saw in the real app beside its
 design; where the real app and the fixture disagreed, the owner chose per
 case rather than by rule.
+
+## D-56: Hardening round choices before the critique
+
+Status: accepted
+
+Owner, 2026-11-20, answering the open choices of the draft
+[hardening round](plans/structure-revision.md) plan
+([GEN-66](https://linear.app/gencberke/issue/GEN-66)). The plan's scope as a
+whole is not agreed yet; it waits for a critique by another agent.
+
+1. **The mock world retires.** D-42 stopped it growing; it now goes as a second
+   implementation of product behavior. Its useful tests move to the real
+   source over a scripted connection, and fixtures stay as the design previews.
+2. **Storage may change where measured.** Write-ahead logging with a read
+   connection, and grouped commits for frequent snapshot events, may be built
+   when [GEN-62](https://linear.app/gencberke/issue/GEN-62)'s numbers call for
+   them. Cost accepted: after an app crash the last few milliseconds of
+   snapshot events of an already interrupted Turn may be missing. Control
+   events still commit alone and at once.
+3. **Budgets.** Cold start 1 second, Sphyrna's own share of a send 300 ms,
+   longest frame while streaming 50 ms, Stop or an answer accepted in 100 ms,
+   with the lock and memory targets in the plan. They are working targets
+   without a measured basis.
+4. **History fixes join the round:** GEN-97, GEN-98, GEN-100 and GEN-107.
+
+Not decided: keeping an idle provider runtime between messages, which would
+change D-31.
+
+Why: the owner wants M1 hardened and its code settled before M2, with no
+technical option excluded in advance, and the mock world no longer serves the
+real-application-first method.
