@@ -1,4 +1,9 @@
-import type { WorkControlSource, WorkControlState, WorkModes } from '../app-source/work-control-source'
+import {
+  workTargetKey,
+  type WorkControlSource,
+  type WorkControlState,
+  type WorkModes
+} from '../app-source/work-control-source.ts'
 import type { Command, CommandReceipt, Snapshot } from '../generated/contracts'
 
 /** The engine owns queue state; command receipts do not change this projection. */
@@ -80,9 +85,10 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
   }
 
   async function configureWork(command: Command, followingMode?: Command): Promise<CommandReceipt> {
-    const sessionId = 'sessionId' in command ? (command.sessionId ?? '') : ''
-    if (state.configuring) return refused(sessionId, command.commandId, 'Wait for the work settings change to finish.')
-    state = { ...state, configuring: true }
+    const sessionId = workTargetKey('sessionId' in command ? command.sessionId : null)
+    if (state.configuring?.[sessionId])
+      return refused(sessionId, command.commandId, 'Wait for the work settings change to finish.')
+    state = { ...state, configuring: { ...state.configuring, [sessionId]: true } }
     publish()
     try {
       const receipt = await submit(command)
@@ -103,7 +109,8 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
         )
       }
     } finally {
-      state = { ...state, configuring: false }
+      const { [sessionId]: _finished, ...configuring } = state.configuring ?? {}
+      state = { ...state, configuring }
       publish()
     }
   }

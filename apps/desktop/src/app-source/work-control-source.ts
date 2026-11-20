@@ -37,10 +37,18 @@ export type SessionWorkControl = {
   canSteer: boolean
 }
 export type WorkControlState = {
-  configuring?: boolean
+  /** Targets with a work settings change in flight, keyed by `workTargetKey`. */
+  configuring?: Record<string, true>
   draft?: WorkModes
   draftCatalog?: WorkModeCatalog
   sessions: Record<string, SessionWorkControl>
+}
+/** A Session id, or '' for the new Session draft (which has no Session id yet). */
+export function workTargetKey(sessionId?: string | null): string {
+  return sessionId ?? ''
+}
+export function isConfiguring(state: WorkControlState | undefined, sessionId?: string | null): boolean {
+  return !!state?.configuring?.[workTargetKey(sessionId)]
 }
 export interface WorkControlSource {
   canConfigureSelection?: boolean

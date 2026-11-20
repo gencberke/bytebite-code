@@ -29,7 +29,7 @@ import { RuntimeModePicker } from '@/components/composer/runtime-mode-picker'
 import { InteractionModeToggle } from '@/components/composer/interaction-mode-toggle'
 import { RecoveryNotice } from '@/components/session-timeline/recovery-notice'
 import { WorkControlDock } from '@/components/composer/work-control-dock'
-import type { WorkModes } from '@/app-source/work-control-source'
+import { isConfiguring, type WorkModes } from '@/app-source/work-control-source'
 import { ContextUsageRing } from '@/components/composer/context-usage-ring'
 import { LaunchConnectionNotice } from '@/components/new-session/launch-connection'
 import { NewSessionLaunch } from '@/components/new-session/new-session-launch'
@@ -189,6 +189,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
     activeProgress && 'phase' in activeProgress ? { tasks: activeProgress.tasks } : turnTaskList(activeProgress?.tasks)
   const contextUsage = contextUsageView(activeProgress?.context)
   const control = selected ? state.workControl?.sessions[selected] : undefined
+  const configuring = isConfiguring(state.workControl, selected)
   const workSource = controller.source.workControl
   const controlModes = selected
     ? workSource?.configure
@@ -237,10 +238,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
       'open-settings': controller.source.providers ? () => openSettings(true) : undefined,
       'toggle-sidebar': () => setCollapsed((value) => !value),
       'toggle-plan-mode':
-        controlModes?.runtimeMode &&
-        controlModes.interactionMode &&
-        modeCatalog?.supportsPlan !== false &&
-        !state.workControl?.configuring
+        controlModes?.runtimeMode && controlModes.interactionMode && modeCatalog?.supportsPlan !== false && !configuring
           ? () => configureModes({ interactionMode: controlModes.interactionMode === 'plan' ? 'default' : 'plan' })
           : undefined,
       'toggle-changes':
@@ -423,7 +421,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
       sendMode={queueMode ? 'queue' : 'send'}
       alternateMode={!attached.length && workSource?.steer && canSteerTurn(control, turn) ? 'steer' : undefined}
       disabledReason={
-        state.workControl?.configuring
+        configuring
           ? 'Updating work settings…'
           : block
             ? composerBlockText(block)
@@ -441,7 +439,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
         controlModes?.runtimeMode && controlModes.interactionMode ? (
           <>
             <RuntimeModePicker
-              disabled={state.workControl?.configuring}
+              disabled={configuring}
               modes={providerWorkModes(modeCatalog)}
               effectiveLabel={
                 controlModes.interactionMode === 'plan' ? (modeCatalog?.planRuntimeLabel ?? undefined) : undefined
@@ -457,7 +455,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
             {modeCatalog?.supportsPlan !== false ? (
               <InteractionModeToggle
                 shortcut="toggle-plan-mode"
-                disabled={state.workControl?.configuring}
+                disabled={configuring}
                 planning={controlModes.interactionMode === 'plan'}
                 onPlanningChange={(planning) => configureModes({ interactionMode: planning ? 'plan' : 'default' })}
               />

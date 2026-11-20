@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { isConfiguring } from '../../apps/desktop/src/app-source/work-control-source.ts'
 import { createRealWorkControlSource } from '../../apps/desktop/src/real-source/work-control-source.ts'
 import { partialWire } from './wire-fixture.ts'
 /** @import { CommandReceipt, MessageQueue, ModelSelection, Snapshot, SteerReceipt, WorkModeCatalog } from '../../apps/desktop/src/generated/contracts.ts' */
@@ -163,7 +164,7 @@ test('saved selection uses the bound catalog revision and queue admission uses p
   assert.equal(stale.accepted, false)
   assert.match(stale.error, /catalog changed/)
   assert.equal(commands.length, 1, 'a rejected selection does not send the mode command')
-  assert.equal(source.read().configuring, false)
+  assert.equal(isConfiguring(source.read(), 's1'), false)
   assert.deepEqual(source.read().sessions.s1.next.selection, selection)
 
   data.providerChecks[0].catalogRevision = catalogRevision
@@ -310,7 +311,8 @@ test('mode commands capture the draft identity and receipts never replace a newe
   })
   source.update(data)
   const pending = source.configureDraft({ runtimeMode: 'full-access' }, 'mode-one')
-  assert.equal(source.read().configuring, true)
+  assert.equal(isConfiguring(source.read(), null), true)
+  assert.equal(isConfiguring(source.read(), 's1'), false, 'a draft change does not lock a Session')
   assert.deepEqual(source.read().draft, catalog.defaultModes)
   assert.deepEqual(commands[0], {
     kind: 'configureWorkModes',
@@ -332,6 +334,48 @@ test('mode commands capture the draft identity and receipts never replace a newe
   finish(receipt(commands[0], false))
   assert.equal((await pending).accepted, false)
   assert.deepEqual(source.read().draft, catalog.defaultModes)
-  assert.equal(source.read().configuring, false)
+  assert.equal(isConfiguring(source.read(), null), false)
   assert.equal(commands.length, 1)
+})
+
+test('a work settings change locks only the Session it started in', async () => {
+  const commands = []
+  /** @type {Map<string, (receipt: CommandReceipt) => void>} */
+  const pending = new Map()
+  const source = createRealWorkControlSource((command) => {
+    commands.push(command)
+    return new Promise((resolve) => pending.set(command.commandId, resolve))
+  })
+  const data = snapshot()
+  data.providerChecks[0].workModeCatalog = partialWire({
+    defaultModes: { runtimeMode: 'workspace-write', interactionMode: 'default' }
+  })
+  source.update(data)
+
+  const first = source.configure('s1', { interactionMode: 'plan' }, 'a')
+  assert.equal(isConfiguring(source.read(), 's1'), true)
+  assert.equal(isConfiguring(source.read(), 's2'), false)
+  assert.equal(isConfiguring(source.read(), null), false)
+  const again = await source.configure('s1', { runtimeMode: 'read-only' }, 'a-again')
+  assert.equal(again.accepted, false)
+  assert.equal(again.error, 'Wait for the work settings change to finish.')
+
+  const second = source.configure('s2', { interactionMode: 'plan' }, 'b')
+  assert.deepEqual(
+    commands.map((command) => [command.commandId, command.sessionId]),
+    [
+      ['a', 's1'],
+      ['b', 's2']
+    ],
+    'a change for another Session reaches the engine while the first is in flight'
+  )
+  pending.get('b')(receipt(commands[1]))
+  assert.equal((await second).accepted, true)
+  assert.equal(isConfiguring(source.read(), 's1'), true, 'the first Session stays locked')
+  assert.equal(isConfiguring(source.read(), 's2'), false)
+  source.update(data)
+  assert.equal(isConfiguring(source.read(), 's1'), true, 'a snapshot keeps the in-flight change')
+  pending.get('a')(receipt(commands[0]))
+  assert.equal((await first).accepted, true)
+  assert.equal(isConfiguring(source.read(), 's1'), false)
 })
