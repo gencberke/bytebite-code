@@ -645,28 +645,28 @@ export async function historyNestedResync(app) {
   )
   await transport(app)
   try {
-    for (let i = 0; i < 4; i++) {
-      const found = await app.browser.execute(() =>
-        [...document.querySelectorAll('[data-slot="tool-line"]')].some((r) =>
-          r.textContent.includes('history part 0180')
-        )
+    const shows = (part) =>
+      app.browser.execute(
+        (part) =>
+          [...document.querySelectorAll('[data-slot="tool-line"]')].some((r) =>
+            r.textContent.includes(`history part ${part}`)
+          ),
+        part
       )
-      if (found) break
-      const reads = await app.browser.execute(
-        () => window.__pagedAcceptance.reads.filter((r) => r.command === 'read_turn_items').length
-      )
+    // The open run's top edge stays in view while its older pages arrive below it, so
+    // reaching the top reads the run back to its first call without reader input
+    // (GEN-160). The pages between are released far from view and load again, as a
+    // gap in view, while the reader scrolls down to them.
+    await position(app, 0)
+    await until(() => shows('0000'), 'the open run read back to its first call', 45000)
+    await ready(app)
+    for (let step = 0; step < 40 && !(await shows('0180')); step++) {
       await app.browser.executeAsync((done) => {
-        document.querySelector('[data-slot="history-scroll"]').scrollTop = 32
+        const el = document.querySelector('[data-slot="history-scroll"]')
+        el.scrollTop += el.clientHeight / 2
+        el.dispatchEvent(new Event('scroll'))
         requestAnimationFrame(() => requestAnimationFrame(done))
       })
-      await position(app, 0)
-      await until(
-        async () =>
-          (await app.browser.execute(
-            () => window.__pagedAcceptance.reads.filter((r) => r.command === 'read_turn_items').length
-          )) > reads,
-        'older nested item page'
-      )
       await ready(app)
     }
     const id = await app.browser.execute(
