@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { until, waitForHistoryContent } from './codex-app.mjs'
+import { settledSample } from './layout-settling.mjs'
 
 const outputSelector = '[data-slot="tool-line"] pre.max-h-64'
 const digest = (value) => createHash('sha256').update(value).digest('hex')
@@ -56,40 +57,39 @@ async function exactCopy(app, button, expected, label) {
 
 /** Reach actual text inside outer/inner viewports; no domain state or events are injected. */
 async function visibleMarker(app, selector, marker) {
-  const result = await app.browser.executeAsync(
-    (selector, marker, done) => {
-      const node = document.querySelector(selector)
-      const walker = node && document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
-      let text
-      while (walker && (text = walker.nextNode())) {
-        const start = text.textContent.indexOf(marker)
-        if (start < 0) continue
-        const range = document.createRange()
-        range.setStart(text, start)
-        range.setEnd(text, start + marker.length)
-        const outer = document.querySelector('[data-slot="history-scroll"]')
-        const inner = node.closest('pre.max-h-64')
+  const locate = (selector, marker, scroll) => {
+    const node = document.querySelector(selector)
+    const walker = node && document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+    let text
+    while (walker && (text = walker.nextNode())) {
+      const start = text.textContent.indexOf(marker)
+      if (start < 0) continue
+      const range = document.createRange()
+      range.setStart(text, start)
+      range.setEnd(text, start + marker.length)
+      const outer = document.querySelector('[data-slot="history-scroll"]')
+      const inner = node.closest('pre.max-h-64')
+      if (scroll) {
         if (inner) inner.scrollTop += range.getBoundingClientRect().top - inner.getBoundingClientRect().top - 24
         outer.scrollTop += range.getBoundingClientRect().top - outer.getBoundingClientRect().top - 80
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() => {
-            const box = range.getBoundingClientRect()
-            const view = outer.getBoundingClientRect()
-            const clip = inner?.getBoundingClientRect() ?? view
-            done({
-              visible: box.bottom > Math.max(view.top, clip.top) && box.top < Math.min(view.bottom, clip.bottom),
-              marker,
-              top: box.top - view.top
-            })
-          })
-        )
-        return
       }
-      done({ visible: false, marker })
-    },
-    selector,
-    marker
-  )
+      const box = range.getBoundingClientRect()
+      const view = outer.getBoundingClientRect()
+      const clip = inner?.getBoundingClientRect() ?? view
+      return {
+        visible: box.bottom > Math.max(view.top, clip.top) && box.top < Math.min(view.bottom, clip.bottom),
+        marker,
+        top: box.top - view.top
+      }
+    }
+    return { visible: false, marker }
+  }
+  const found = await app.browser.execute(locate, selector, marker, true)
+  // Judge visibility once the scrolled layout has settled, not after a fixed number of frames.
+  const result =
+    found.top === undefined
+      ? found
+      : (await settledSample(app.browser, `${marker} position`, locate, [selector, marker, false])).value
   assert.ok(result.visible, `${marker} actually intersects the reading viewport`)
   app.result.visibleMarkers ??= []
   app.result.visibleMarkers.push(result)

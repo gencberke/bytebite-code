@@ -335,7 +335,9 @@ stable cannot change lint or format results without a source change), Xcode, Nod
 Tauri 2.12.5 / CLI 2.12.4, ts-rs 12.0.1, Tokio 1.54.1,
 `@wdio/tauri-service` and `tauri-plugin-wdio-webdriver` 1.5.1,
 WebdriverIO 9.31.9. Native capabilities report WebKit 605.1.15 and macOS.
-An interactive desktop and a free loopback ports 4445 (main) and 4446 (H4 second host) are required. The service
+An interactive desktop and free loopback ports 4445 (main) and 4446 (H4 and T5 second host) are required.
+Before the first case the runner checks both ports; a leftover holder fails the run at once with its PID and
+command in `results.json`, rather than failing every case in turn. The service
 owns the launched application. Do not launch two acceptance runs concurrently.
 The root scripts add `~/.cargo/bin` only to child-command PATH.
 
@@ -1036,7 +1038,15 @@ WebKit, IPC and engine remain real; screenshots settle finite animations in
 hidden windows. Such captures do not verify physical focus, native window
 material or animation timing. The run records `backgroundWindow` explicitly.
 Hidden WebKit windows deliver no animation frames, so the skeleton, paged-history
-and other frame-dependent suites time out when hidden. The default run therefore
+and other frame-dependent suites time out when hidden.
+Layout reads in the paged-history cases wait for a settled value
+(`tests/native/layout-settling.mjs`) instead of a fixed number of frames: a frame
+callback runs before ResizeObserver restores the reading anchor, so one early
+frame can show a position that is never painted. A value settles when it stays
+within 0.5 px for eight frames and 100 ms (scroll positions: five frames and
+50 ms), within 5 s; the case then asserts on the settled value. A wait that times
+out names what it waited for, the frames seen, the window's visibility and focus,
+and the last values. The default run therefore
 uses visible windows and hides only the work-mode suite, which requires it.
 
 The embedded WebDriver's click is not a pointer press: it centres its target

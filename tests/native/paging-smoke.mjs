@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { until, waitForHistoryContent } from './codex-app.mjs'
+import { settledSample } from './layout-settling.mjs'
 
 const prompts = ['Paging first message', 'Paging second message', 'Paging third message', 'Paging fourth message']
 const turns = (app) => app.browser.$$('[data-turn-status]')
@@ -57,43 +58,39 @@ const bodyReadsFinished = (app) =>
     'all mounted message bodies hydrated'
   )
 
+// Both reads settle first: a frame callback runs before ResizeObserver restores
+// the anchor, so a single early frame can show a position that is never painted.
+const anchorOffset = (id) => {
+  const scroller = document.querySelector('[data-slot="history-scroll"]')
+  const item = [...scroller.querySelectorAll('[data-item-id]')].find((row) => row.dataset.itemId === id)
+  return item ? item.getBoundingClientRect().top - scroller.getBoundingClientRect().top : null
+}
+
 async function readingPoint(app) {
-  return app.browser.executeAsync((done) =>
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        const scroller = document.querySelector('[data-slot="history-scroll"]')
-        const top = scroller.getBoundingClientRect().top
-        const item = [...scroller.querySelectorAll('[data-item-id]')].find(
-          (row) => row.getBoundingClientRect().bottom > top
-        )
-        done({
-          id: item?.dataset.itemId,
-          offset: item ? item.getBoundingClientRect().top - top : null,
-          top: scroller.scrollTop,
-          distance: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop
-        })
-      })
+  const settled = await settledSample(app.browser, 'reading position after the reader moved', () => {
+    const scroller = document.querySelector('[data-slot="history-scroll"]')
+    const top = scroller.getBoundingClientRect().top
+    const item = [...scroller.querySelectorAll('[data-item-id]')].find(
+      (row) => row.getBoundingClientRect().bottom > top
     )
-  )
+    return {
+      id: item?.dataset.itemId,
+      offset: item ? item.getBoundingClientRect().top - top : null,
+      top: scroller.scrollTop,
+      distance: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop
+    }
+  })
+  return settled.value
 }
 
 async function stableReadingPoint(app, point) {
-  const offsets = await app.browser.executeAsync((id, done) => {
-    const offsets = []
-    const sample = () => {
-      const scroller = document.querySelector('[data-slot="history-scroll"]')
-      const item = [...scroller.querySelectorAll('[data-item-id]')].find((row) => row.dataset.itemId === id)
-      offsets.push(item ? item.getBoundingClientRect().top - scroller.getBoundingClientRect().top : null)
-      if (offsets.length === 8) done(offsets)
-      else requestAnimationFrame(sample)
-    }
-    requestAnimationFrame(sample)
-  }, point.id)
+  const settled = await settledSample(app.browser, `reading Item ${point.id} offset`, anchorOffset, [point.id])
+  const record = { point, offset: settled.value, samples: settled.samples, settledAfterMs: settled.elapsedMs }
   assert.ok(
-    offsets.every((offset) => offset !== null && Math.abs(offset - point.offset) <= 2),
-    `reading Item stays within 2 CSS px across hydration frames: ${JSON.stringify({ point, offsets })}`
+    settled.value !== null && Math.abs(settled.value - point.offset) <= 2,
+    `reading Item settles within 2 CSS px of its place across hydration: ${JSON.stringify(record)}`
   )
-  return offsets
+  return record
 }
 
 /** Delay delivery of actual text responses; IPC requests/results and persisted content stay real. */
@@ -145,16 +142,23 @@ async function delayedPrepend(app, id, moveReader) {
         (await turns(app)).length === 4 && (await app.browser.execute(() => window.__prependAcceptance.held > 0)),
       'older overview mounted with real text responses held'
     )
-    const pendingOffsets = await stableReadingPoint(app, before)
+    const pending = await stableReadingPoint(app, before)
     let expected = before
     if (moveReader) {
-      await app.browser.execute(() => {
+      const movement = await app.browser.execute(() => {
         const scroller = document.querySelector('[data-slot="history-scroll"]')
-        scroller.scrollTo({ top: scroller.scrollTop + 168, behavior: 'instant' })
+        // Move well clear of both the older edge and live follow (48 px from the end);
+        // with the transcript under the composer the held window has less room than 168 px.
+        const room = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop
+        scroller.scrollTo({ top: scroller.scrollTop + Math.min(168, room / 2), behavior: 'instant' })
+        return { room }
       })
-      expected = await readingPoint(app)
+      expected = { ...(await readingPoint(app)), room: movement.room }
       assert.ok(expected.id)
-      assert.ok(expected.distance > 48, 'the changed reading position remains away from live follow')
+      assert.ok(
+        expected.distance > 48,
+        `the changed reading position remains away from live follow: ${JSON.stringify(expected)}`
+      )
       assert.ok(
         expected.id !== before.id || Math.abs(expected.offset - before.offset) > 20,
         'the reader changed position while body delivery was held'
@@ -166,9 +170,9 @@ async function delayedPrepend(app, id, moveReader) {
       window.__prependAcceptance.release()
     })
     await bodyReadsFinished(app)
-    const settledOffsets = await stableReadingPoint(app, expected)
+    const settled = await stableReadingPoint(app, expected)
     app.result.delayedPrepend ??= []
-    app.result.delayedPrepend.push({ moveReader, before, expected, pendingOffsets, settledOffsets })
+    app.result.delayedPrepend.push({ moveReader, before, expected, pending, settled })
     await app.appearance(moveReader ? 'hydrated-reader-moved' : 'hydrated-reader-held')
   } finally {
     app.result.lastPrependTransport = await app.browser.execute(() => ({
@@ -243,7 +247,34 @@ export async function pagingSmoke(app) {
       const data = window.__pagingInputDiagnostic
       return { geometry: data.geometry(), events: [...data.events] }
     })
-  app.result.pagingInput = { before: await diagnostic() }
+  // The transcript runs on beneath the composer, so at full height the latest three short
+  // Turns fit without scrolling and moving to the top is no reader movement at all. A
+  // shorter window gives the reader somewhere to scroll from, as delayedPrepend does.
+  await app.browser.setWindowSize(1280, 640)
+  app.result.pagingInput = {
+    overflow: await until(
+      () =>
+        app.browser.execute(() => {
+          const scroller = document.querySelector('[data-slot="history-scroll"]')
+          const overflow = scroller.scrollHeight - scroller.clientHeight
+          return overflow > 48 && overflow
+        }),
+      'latest window overflows the shortened history view'
+    )
+  }
+  // Start where a reader of the latest Turns would be: at the end.
+  await app.browser.execute(() => {
+    const scroller = document.querySelector('[data-slot="history-scroll"]')
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'instant' })
+  })
+  await settledSample(
+    app.browser,
+    'history view resting at the latest end',
+    () => document.querySelector('[data-slot="history-scroll"]').scrollTop,
+    [],
+    { frames: 5, quietMs: 50 }
+  )
+  app.result.pagingInput.before = await diagnostic()
   try {
     // Position the actual viewport; its normal scroll handler and edge loading remain real.
     // Do not send another wheel while measuring: that would move the reading position.
@@ -281,15 +312,21 @@ export async function pagingSmoke(app) {
       'prepended message bodies hydrated'
     )
     await waitForHistoryContent(app.browser)
-    const offset = await app.browser.execute((id) => {
-      const scroller = document.querySelector('[data-slot="history-scroll"]')
-      const item = [...scroller.querySelectorAll('[data-item-id]')].find((row) => row.dataset.itemId === id)
-      return item ? item.getBoundingClientRect().top - scroller.getBoundingClientRect().top : null
-    }, positioned.id)
+    const settled = await settledSample(
+      app.browser,
+      `reading Item ${positioned.id} offset after prepend`,
+      anchorOffset,
+      [positioned.id]
+    )
+    const offset = settled.value
     app.result.prependAnchor.afterOffset = offset
+    app.result.prependAnchor.samples = settled.samples
     await captureThemes(app, 'anchor-after')
     assert.notEqual(offset, null, 'the reading item remains mounted after prepend')
-    assert.ok(Math.abs(offset - positioned.offset) <= 2, 'real older-page hydration preserves the reading item offset')
+    assert.ok(
+      Math.abs(offset - positioned.offset) <= 2,
+      `real older-page hydration preserves the reading item offset: ${JSON.stringify(app.result.prependAnchor)}`
+    )
     app.result.assertions.push('Older-page prepend and hydration preserve the same reading item within 2 CSS pixels')
   } finally {
     app.result.pagingInput.final = await diagnostic()
@@ -299,6 +336,7 @@ export async function pagingSmoke(app) {
       document.removeEventListener('scroll', data.listener, true)
       delete window.__pagingInputDiagnostic
     })
+    await app.browser.setWindowSize(1280, 850)
   }
   // Loading preserves the reader's anchor. A separate reading movement reveals the older message.
   await app.browser.execute(() =>

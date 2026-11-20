@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { until } from './codex-app.mjs'
+import { settledSample } from './layout-settling.mjs'
 import {
   ready,
   peer,
@@ -30,43 +31,55 @@ const rowSelector = (id) => `[data-item-id="${id}"] [data-slot="tool-line"]`
 
 /** Position the real output and record the visible comparison regions. */
 async function captureOutput(app, id, name, status) {
-  const position = () =>
-    app.browser.executeAsync((id, done) => {
+  const position = async () => {
+    const placed = await app.browser.execute((id) => {
       const outer = document.querySelector('[data-slot="history-scroll"]')
       const row = document.querySelector(`[data-item-id="${id}"] [data-slot="tool-line"]`)
       const pre = row?.querySelector('pre.max-h-64')
-      if (!outer || !row || !pre) return done(null)
+      if (!outer || !row || !pre) return false
       pre.scrollTop = 0
       outer.scrollTop += row.getBoundingClientRect().top - outer.getBoundingClientRect().top - 8
       outer.dispatchEvent(new Event('scroll'))
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          const rect = (node) => {
-            if (!node) return null
-            const box = node.getBoundingClientRect()
-            return {
-              top: box.top,
-              bottom: box.bottom,
-              left: box.left,
-              right: box.right,
-              width: box.width,
-              height: box.height
-            }
-          }
-          done({
-            row: rect(row),
-            pre: rect(pre),
-            copy: rect(row.querySelector('button[aria-label="Copy output"],button[aria-label="Copied"]')),
-            copyDisabled: row.querySelector('button[aria-label="Copy output"],button[aria-label="Copied"]')?.disabled,
-            status: rect(row.querySelector('[data-slot="history-content"]')),
-            statusText: row.querySelector('[data-slot="history-content"]')?.textContent ?? '',
-            innerTop: pre.scrollTop,
-            viewport: rect(outer),
-            window: { width: innerWidth, height: innerHeight }
-          })
-        })
-      )
+      return true
     }, id)
+    if (!placed) return null
+    // Measure the regions once their layout has settled, not after a fixed number of frames.
+    const settled = await settledSample(
+      app.browser,
+      `${name}: output comparison regions`,
+      (id) => {
+        const outer = document.querySelector('[data-slot="history-scroll"]')
+        const row = document.querySelector(`[data-item-id="${id}"] [data-slot="tool-line"]`)
+        const pre = row?.querySelector('pre.max-h-64')
+        if (!outer || !row || !pre) return null
+        const rect = (node) => {
+          if (!node) return null
+          const box = node.getBoundingClientRect()
+          return {
+            top: box.top,
+            bottom: box.bottom,
+            left: box.left,
+            right: box.right,
+            width: box.width,
+            height: box.height
+          }
+        }
+        return {
+          row: rect(row),
+          pre: rect(pre),
+          copy: rect(row.querySelector('button[aria-label="Copy output"],button[aria-label="Copied"]')),
+          copyDisabled: row.querySelector('button[aria-label="Copy output"],button[aria-label="Copied"]')?.disabled,
+          status: rect(row.querySelector('[data-slot="history-content"]')),
+          statusText: row.querySelector('[data-slot="history-content"]')?.textContent ?? '',
+          innerTop: pre.scrollTop,
+          viewport: rect(outer),
+          window: { width: innerWidth, height: innerHeight }
+        }
+      },
+      [id]
+    )
+    return settled.value
+  }
   const inside = (rects, box) =>
     box &&
     box.top >= rects.viewport.top &&
@@ -132,29 +145,40 @@ async function collapseInPlace(app, id) {
       viewHeight: outer.clientHeight
     }
   }, selector)
-  const placed = await until(
-    async () =>
-      await app.browser.executeAsync((selector, done) => {
+  const placed = await until(async () => {
+    const move = await app.browser.execute((selector) => {
+      const outer = document.querySelector('[data-slot="history-scroll"]')
+      const button = document.querySelector(selector)
+      if (!outer || !button) return null
+      const row = button.closest('[data-slot="tool-line"]')
+      const move = row.getBoundingClientRect().top - outer.getBoundingClientRect().top - 8
+      if (Math.abs(move) > 1) {
+        outer.scrollTop += move
+        outer.dispatchEvent(new Event('scroll'))
+      }
+      return move
+    }, selector)
+    if (move === null || Math.abs(move) > 1) return false
+    // The header must stay put once settled: an earlier page arriving above would move it.
+    const settled = await settledSample(
+      app.browser,
+      'output header position',
+      (selector) => {
         const outer = document.querySelector('[data-slot="history-scroll"]')
         const button = document.querySelector(selector)
-        if (!outer || !button) return done(null)
+        if (!outer || !button) return null
+        const box = button.getBoundingClientRect(),
+          view = outer.getBoundingClientRect()
         const row = button.closest('[data-slot="tool-line"]')
-        const move = row.getBoundingClientRect().top - outer.getBoundingClientRect().top - 8
-        if (Math.abs(move) > 1) {
-          outer.scrollTop += move
-          outer.dispatchEvent(new Event('scroll'))
+        return {
+          move: row.getBoundingClientRect().top - view.top - 8,
+          inside: box.top >= view.top && box.bottom <= view.bottom
         }
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() => {
-            const box = button.getBoundingClientRect(),
-              view = outer.getBoundingClientRect()
-            // Still after two frames: an earlier page arriving above has settled.
-            done(Math.abs(move) <= 1 && box.top >= view.top && box.bottom <= view.bottom)
-          })
-        )
-      }, selector),
-    'output header rests inside the history view'
-  )
+      },
+      [selector]
+    )
+    return settled.value !== null && Math.abs(settled.value.move) <= 1 && settled.value.inside
+  }, 'output header rests inside the history view')
   assert.equal(placed, true)
   await app.browser.execute((selector) => document.querySelector(selector).click(), selector)
   await until(async () => !(await app.browser.$(selector).isExisting()), 'output collapsed where the reader pressed it')

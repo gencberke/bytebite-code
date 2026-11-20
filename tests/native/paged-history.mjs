@@ -7,6 +7,7 @@ import { until } from './codex-app.mjs'
 import { copyFileDiff } from './file-diff.mjs'
 import { crash, inspect, passiveStartup, currentHistorySchema } from './durable-history.mjs'
 import { gateRead, releaseRead, clearRead } from './history-read-retry.mjs'
+import { settledSample } from './layout-settling.mjs'
 
 const scroll = '[data-slot="history-scroll"]'
 export { ready, peer, position, stable, transport, release, finishTransport, exactCopy }
@@ -80,45 +81,37 @@ async function position(app, top) {
   }, top ?? null)
 }
 
+/** The reading anchor settles back at its offset; a frame before ResizeObserver can still show it moving. */
 async function stable(app, expected) {
-  const offsets = await app.browser.executeAsync((id, done) => {
-    const values = []
-    const frame = () => {
+  const settled = await settledSample(
+    app.browser,
+    `reading anchor ${expected.id}`,
+    (id) => {
       const el = document.querySelector('[data-slot="history-scroll"]')
       const row = [...el.querySelectorAll('[data-item-id]')].find((r) => r.dataset.itemId === id)
-      values.push(row ? row.getBoundingClientRect().top - el.getBoundingClientRect().top : null)
-      if (values.length === 8) done(values)
-      else requestAnimationFrame(frame)
-    }
-    requestAnimationFrame(frame)
-  }, expected.id)
-  assert.ok(
-    offsets.every((offset) => offset !== null && Math.abs(offset - expected.offset) <= 2),
-    `anchor ${JSON.stringify({ expected, offsets })}`
+      return row ? row.getBoundingClientRect().top - el.getBoundingClientRect().top : null
+    },
+    [expected.id]
   )
+  const record = { expected, offset: settled.value, samples: settled.samples, settledAfterMs: settled.elapsedMs }
   app.result.anchors ??= []
-  app.result.anchors.push({ expected, offsets })
+  app.result.anchors.push(record)
+  assert.ok(
+    settled.value !== null && Math.abs(settled.value - expected.offset) <= 2,
+    `anchor ${JSON.stringify(record)}`
+  )
 }
 
 /** Finish the wheel's own movement before measuring layout-induced movement. */
 async function settledScroll(app) {
-  const result = await app.browser.executeAsync((done) => {
-    const scroller = document.querySelector('[data-slot="history-scroll"]')
-    let previous = scroller.scrollTop,
-      unchanged = 0,
-      frames = 0
-    const first = previous
-    const sample = () => {
-      const top = scroller.scrollTop
-      unchanged = Math.abs(top - previous) < 0.5 ? unchanged + 1 : 0
-      previous = top
-      if (unchanged >= 4 || ++frames >= 120) done({ first, last: top, frames, settled: unchanged >= 4 })
-      else requestAnimationFrame(sample)
-    }
-    requestAnimationFrame(sample)
-  })
-  assert.equal(result.settled, true, 'reader movement stops before taking the held-page baseline')
-  return result
+  return settledSample(
+    app.browser,
+    'history scroll position (reader movement stops)',
+    () => document.querySelector('[data-slot="history-scroll"]').scrollTop,
+    [],
+    // Four unchanged frame-to-frame steps, as before; no anchor offset is decided here.
+    { frames: 5, quietMs: 50 }
+  )
 }
 
 // Only scheduling changes: actual requests and unmodified responses remain real.

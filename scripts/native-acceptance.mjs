@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { stageProcesses, cleanupStage, preserveFixtures, nativeExecutables } from './process-staging.mjs'
 import { sourceChanged, sourceIdentity } from './source-identity.mjs'
 import { NATIVE_USAGE, parseNativeArguments } from './native-arguments.mjs'
+import { busyWebdriverPorts, describeBusyPorts } from '../tests/native/webdriver-ports.mjs'
 
 try {
   parseNativeArguments(process.argv.slice(2))
@@ -129,6 +130,14 @@ if (!process.argv.includes('--runner')) {
       )
     recordSource(sourceIdentity())
   })
+  // A leftover app or driver on a WebDriver port would fail every case in turn; stop before the first.
+  const busyPorts = await busyWebdriverPorts()
+  if (busyPorts.length) {
+    const error = describeBusyPorts(busyPorts)
+    await writeFile(join(run, 'results.json'), JSON.stringify({ status: 'failed', error, busyPorts }, null, 2))
+    console.error(`Native acceptance FAILED: ${error}`)
+    process.exit(1)
+  }
   if (!reusedBuild) {
     console.log('Building native acceptance application')
     const build = spawnSync('pnpm', ['native:build', ...(profile === 'release' ? ['--release'] : [])], {
