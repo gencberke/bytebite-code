@@ -369,7 +369,7 @@ export function ProviderInstanceEditor({
 }
 
 /**
- * Where this instance's update stands, under its details (GEN-137, pending): a newer version, the
+ * Where this instance's update stands, under its details (GEN-137): a newer version, the
  * installer's latest line while it runs, its last output after a failure, or the command to run
  * for an install Sphyrna cannot update.
  */

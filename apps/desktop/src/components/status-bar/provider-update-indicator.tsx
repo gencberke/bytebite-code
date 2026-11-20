@@ -25,7 +25,7 @@ type ProviderUpdateIndicatorProps = {
  * Provider updates in the status bar, the icon after Settings (D-54, GEN-80). It is there only
  * while a provider has something to say: a newer version, an update running or just finished,
  * a failure, or a version that is still old after updating. The tooltip names the providers and
- * versions; the popover lists them and holds the one action. Pending design (GEN-137).
+ * versions; the popover lists them and holds the one action. Owner approved (GEN-137).
  */
 export function ProviderUpdateIndicator({
   updates,

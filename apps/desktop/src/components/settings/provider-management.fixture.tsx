@@ -76,18 +76,18 @@ export const editBound = defineFixture({
   )
 })
 
-// Provider updates and versions (GEN-137, pending owner approval). Messages are the engine's
+// Provider updates and versions (GEN-137, approved by the owner on 2026-11-20). Messages are the engine's
 // words from GEN-136; the update states follow T3 Code (D-54).
 const codex = providerEntries[0]!
 const claude = providerEntries[1]!
 
-/** Pending: a newer Codex is available; one click updates it. */
+/** A newer Codex is available; one click updates it. */
 export const updateAvailable = defineFixture({
   width: 1100,
   render: () => page([{ ...codex, update: { state: 'available', latestVersion: '0.170.0' } }, claude])
 })
 
-/** Pending: the installer runs; its latest line is the progress, and Check again waits for it. */
+/** The installer runs; its latest line is the progress, and Check again waits for it. */
 export const updating = defineFixture({
   width: 1100,
   render: () =>
@@ -100,7 +100,7 @@ export const updating = defineFixture({
     ])
 })
 
-/** Pending: the update failed; its last output stays readable, with the installer's command as the way out. */
+/** The update failed; its last output stays readable, with the installer's command as the way out. */
 export const updateFailed = defineFixture({
   width: 1100,
   render: () =>
@@ -123,7 +123,7 @@ export const updateFailed = defineFixture({
     ])
 })
 
-/** Pending: Sphyrna cannot update this install, so the card offers the command to copy. */
+/** Sphyrna cannot update this install, so the card offers the command to copy. */
 export const manualUpdate = defineFixture({
   width: 1100,
   render: () =>
@@ -140,7 +140,7 @@ export const manualUpdate = defineFixture({
     ])
 })
 
-/** Pending: older than the supported range. Work continues with a warning; updating clears it. */
+/** Older than the supported range. Work continues with a warning; updating clears it. */
 export const oldVersion = defineFixture({
   width: 1100,
   render: () =>
@@ -156,7 +156,7 @@ export const oldVersion = defineFixture({
     ])
 })
 
-/** Pending: a version known to be broken. Work is refused until another version is installed. */
+/** A version known to be broken. Work is refused until another version is installed. */
 export const brokenVersion = defineFixture({
   width: 1100,
   render: () =>

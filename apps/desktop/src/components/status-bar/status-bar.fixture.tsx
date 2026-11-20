@@ -82,7 +82,7 @@ export const keepAwakeOpen = defineFixture({
   )
 })
 
-// Provider updates (GEN-137, pending owner approval). The M1 status bar backs only Settings, so
+// Provider updates (GEN-137, approved by the owner on 2026-11-20). The M1 status bar backs only Settings, so
 // these states show Settings and the update icon after it, with its popover open.
 function Updates({ updates }: { updates: ProviderUpdatesView }) {
   return (
@@ -104,37 +104,37 @@ function Updates({ updates }: { updates: ProviderUpdatesView }) {
   )
 }
 
-/** Pending: both providers have a newer version; the button names what it will update. */
+/** Both providers have a newer version; the button names what it will update. */
 export const updateAvailable = defineFixture({ width: 800, render: () => <Updates updates={updatesAvailable} /> })
 
-/** Pending: Claude Code's install is not one Sphyrna can update, so it offers the command to copy. */
+/** Claude Code's install is not one Sphyrna can update, so it offers the command to copy. */
 export const updateAvailableManual = defineFixture({ width: 800, render: () => <Updates updates={updatesWithManual} /> })
 
-/** Pending: the installer runs; its latest line is the progress. New messages to Codex wait. */
+/** The installer runs; its latest line is the progress. New messages to Codex wait. */
 export const updating = defineFixture({ width: 800, render: () => <Updates updates={updateRunning} /> })
 
-/** Pending: shown briefly after the update, then the icon leaves the bar. */
+/** Shown briefly after the update, then the icon leaves the bar. */
 export const updated = defineFixture({ width: 800, render: () => <Updates updates={updateFinished} /> })
 
-/** Pending: the installer failed; its last output and the manual command stay readable. */
+/** The installer failed; its last output and the manual command stay readable. */
 export const updateFailed = defineFixture({ width: 800, render: () => <Updates updates={updateFailedRun} /> })
 
-/** Pending: the installer finished but the provider still reports the old version. */
+/** The installer finished but the provider still reports the old version. */
 export const stillOutdated = defineFixture({ width: 800, render: () => <Updates updates={updateStillOutdated} /> })
 
-/** Pending: one provider failed while another can still be updated; both actions stay. */
+/** One provider failed while another can still be updated; both actions stay. */
 export const updateFailedAndAvailable = defineFixture({
   width: 800,
   render: () => <Updates updates={updateFailedWithAvailable} />
 })
 
-/** Pending: still outdated and Sphyrna knows no command; Settings is the way on. */
+/** Still outdated and Sphyrna knows no command; Settings is the way on. */
 export const stillOutdatedNoCommand = defineFixture({
   width: 800,
   render: () => <Updates updates={updateOutdatedNoCommand} />
 })
 
-/** Pending: each state as the bar shows it at rest, the popover closed. */
+/** Each state as the bar shows it at rest, the popover closed. */
 export const updateIconsAtRest = defineFixture({
   width: 800,
   render: () => (

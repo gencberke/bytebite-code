@@ -57,7 +57,7 @@ export type UsageView = {
  */
 export type ProviderUpdateState = 'available' | 'updating' | 'updated' | 'failed' | 'outdated'
 
-/** One provider in the update indicator. Versions arrive formatted. Pending design (GEN-137). */
+/** One provider in the update indicator. Versions arrive formatted. Owner approved (GEN-137). */
 export type ProviderUpdateEntryView = {
   provider: ProviderView
   state: ProviderUpdateState

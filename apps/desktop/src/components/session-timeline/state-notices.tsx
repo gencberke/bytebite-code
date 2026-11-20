@@ -67,7 +67,7 @@ export function UntestedVersionNotice({
 /**
  * The selected provider's version (D-54, GEN-136). An old version warns and can be put away while
  * work continues; a broken one refuses work, and the draft stays in the composer. The message is
- * the engine's and names the version to install. Pending design (GEN-137).
+ * the engine's and names the version to install. Owner approved (GEN-137).
  */
 export function ProviderVersionNotice({
   provider,
@@ -122,7 +122,7 @@ export function ProviderVersionNotice({
   )
 }
 
-/** While a provider updates, new messages to it wait; running turns go on (GEN-80). Pending (GEN-137). */
+/** While a provider updates, new messages to it wait; running turns go on (GEN-80). Owner approved (GEN-137). */
 export function ProviderUpdatingNotice({ provider, version }: { provider: string; version: string }) {
   return (
     <div data-slot="provider-updating-notice">

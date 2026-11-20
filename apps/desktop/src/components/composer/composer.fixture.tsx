@@ -277,7 +277,7 @@ export const codexSessionCannotContinue = defineFixture({
   )
 })
 
-// The selected provider's version and updates (GEN-137, pending owner approval). The notice sits
+// The selected provider's version and updates (GEN-137, approved by the owner on 2026-11-20). The notice sits
 // above the composer, where today's version notice is; the engine words the message (GEN-136).
 export const versionRefused = defineFixture({
   render: () => (
