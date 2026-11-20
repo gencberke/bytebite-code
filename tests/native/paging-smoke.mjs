@@ -28,7 +28,12 @@ async function sendCompleted(app, prompt, visiblePrompt = prompt) {
   )
 }
 
+// The transcript runs on beneath the composer, so at full height the latest three short
+// Turns fit without scrolling, and an edge in view loads the oldest Turn on its own
+// (GEN-159). A shorter window keeps the latest three overflowing, so selection shows
+// only them and the reader has somewhere to scroll from.
 async function selectSaved(app, id) {
+  await app.browser.setWindowSize(1280, 640)
   await app.browser.$(`[data-session-row-id="${id}"] [role="button"]`).click()
   await until(async () => (await app.browser.$$('[data-turn-status]')).length === 3, 'latest three saved Turns')
   assert.equal((await app.identity()).session, id)
@@ -247,10 +252,7 @@ export async function pagingSmoke(app) {
       const data = window.__pagingInputDiagnostic
       return { geometry: data.geometry(), events: [...data.events] }
     })
-  // The transcript runs on beneath the composer, so at full height the latest three short
-  // Turns fit without scrolling and moving to the top is no reader movement at all. A
-  // shorter window gives the reader somewhere to scroll from, as delayedPrepend does.
-  await app.browser.setWindowSize(1280, 640)
+  // selectSaved left the window short, so the reader has somewhere to scroll from.
   app.result.pagingInput = {
     overflow: await until(
       () =>
