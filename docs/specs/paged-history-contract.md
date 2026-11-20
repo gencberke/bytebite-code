@@ -231,8 +231,11 @@ the accounting does not promise an exact heap or peak process size.
 A same-Session/epoch resync keeps the frozen display until the bounded anchor
 Turn and nested Item/file window are ready. Exact ready bodies in that window
 can transfer after the old owner releases its charge; mismatched revisions use
-normal reads. Retirement must not publish an empty intermediate collection or
-unmount its open details. Changed-file refresh retains the accepted rows while
+normal reads. A transferred body that no mounted reader claims once the
+replacement's mounting effects have run (its Turn folded during the gap)
+releases its charge; a still-open output keeps it without a reread.
+Retirement must not publish an empty intermediate collection or unmount its
+open details. Changed-file refresh retains the accepted rows while
 reading around the visible file; a superseded response cannot replace a newer
 revision or the reader's newer position.
 

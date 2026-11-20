@@ -68,6 +68,7 @@ const gate = () => {
   const promise = new Promise((resolve) => (release = resolve))
   return { promise, release }
 }
+const CHUNK = 64 * 1024
 const settle = async () => {
   for (let i = 0; i < 20; i++) await setImmediate()
 }
@@ -89,6 +90,8 @@ async function fixture() {
     failure: undefined,
     /** Holds reads of these windows until released. */
     holds: new Map(),
+    /** Full ASCII bodies of incomplete text values, by text id. */
+    bodies: new Map(),
     reads: []
   }
   const page = (parentId, entries) => ({
@@ -145,6 +148,26 @@ async function fixture() {
       await hold('changes', window)
       if (world.failure) throw world.failure
       return page(itemId, around(world.files, window, 'Change'))
+    },
+    text: async (_id, textRef, window) => {
+      world.reads.push({ kind: 'text', window, id: textRef.id })
+      const body = world.bodies.get(textRef.id) ?? ''
+      const start = window.kind === 'around' ? Number(window.byteOffset) : 0
+      const end = Math.min(body.length, start + CHUNK)
+      return {
+        epoch,
+        sequence,
+        sessionId,
+        textRef,
+        startByte: String(start),
+        endByte: String(end),
+        totalBytes: String(body.length),
+        text: body.slice(start, end),
+        beforeCursor: null,
+        afterCursor: null,
+        hasEarlier: start > 0,
+        hasLater: end < body.length
+      }
     }
   })
   /** @type {Snapshot} */
@@ -183,6 +206,7 @@ async function fixture() {
   return {
     controller,
     world,
+    turns,
     /** A stream gap followed by its fresh snapshot, as the real connection delivers it. */
     gap: async () => {
       observer.resync()
@@ -354,6 +378,119 @@ test('consecutive failed recoveries keep the old view and offer history Retry fo
     assert.notEqual(replacement, previous)
     assert.equal(replacement.scope.sessionId, sessionId)
     assert.equal(f.controller.read().historyRead, undefined)
+  } finally {
+    f.close()
+  }
+})
+
+/** A body that cannot share the 16 MiB history budget with another one of its size. */
+const LARGE = 9 * 1024 * 1024
+/**
+ * A running command in t1 whose output is a large incomplete body.
+ * @returns {{ entry: HistoryItem, output: HistoryTextValue, body: string }}
+ */
+function largeCommand(f, id, position) {
+  const body = String.fromCharCode(96 + position).repeat(LARGE)
+  const output = {
+    preview: body.slice(0, 16),
+    complete: false,
+    byteLength: String(LARGE),
+    textRef: { id: `${id}:output`, revision: 'r1' }
+  }
+  f.world.bodies.set(output.textRef.id, body)
+  return {
+    entry: {
+      ...item(id, 't1', position, 0),
+      kind: 'commandExecution',
+      completed: false,
+      work: { ...item(id, 't1', position, 0).work, status: 'running', output }
+    },
+    output,
+    body
+  }
+}
+/** Opens a body on a view as a mounted output does, and waits for its first settled snapshot. */
+async function open(view, value, itemId) {
+  const lease = view.ordinaryText.acquire(value, view.items('t1', 'all').sequenceFor(itemId) ?? 0)
+  for (let i = 0; i < 200 && lease.read().pending; i++) await setImmediate()
+  return lease
+}
+/** t1 settles during a stream gap; its Items complete with unchanged output revisions. */
+async function settleAcrossGap(f) {
+  f.turns[0] = { ...f.turns[0], status: 'completed' }
+  f.world.items = f.world.items.map((entry) => ({
+    ...entry,
+    completed: true,
+    work: entry.work && { ...entry.work, status: 'succeeded' }
+  }))
+  await f.gap()
+}
+
+test('an open output whose Turn folds across a gap releases its budget for another large output', async () => {
+  const f = await fixture()
+  try {
+    f.turns[0] = { ...f.turns[0], status: 'working' }
+    const folded = largeCommand(f, 'i1', 1)
+    const next = largeCommand(f, 'i2', 2)
+    f.world.items = [folded.entry, next.entry]
+    const previous = await readAnchor(f, 'i1')
+    const before = await open(previous, folded.output, 'i1')
+    assert.equal(before.read().text, folded.body)
+    await settleAcrossGap(f)
+    const replacement = f.controller.read().timeline
+    assert.notEqual(replacement, previous, 'the settled Turn replaces the frozen view')
+    // The frozen view's output unmounts; the folded Turn mounts no output in its place.
+    before.close()
+    await settle()
+    const lease = await open(replacement, next.output, 'i2')
+    assert.equal(lease.read().error, undefined)
+    assert.equal(lease.read().text, next.body, 'another large output opens within the same budget')
+    assert.deepEqual(f.controller.historyDiagnostics().readingAnchor, {
+      turnId: 't1',
+      itemId: 'i1',
+      entryId: undefined
+    })
+    lease.close()
+  } finally {
+    f.close()
+  }
+})
+
+test('an output still open across a gap keeps its transferred body without a reread', async () => {
+  const f = await fixture()
+  try {
+    const kept = largeCommand(f, 'i1', 1)
+    f.world.items = [kept.entry]
+    const previous = await readAnchor(f, 'i1')
+    const before = await open(previous, kept.output, 'i1')
+    const charged = f.controller.historyDiagnostics().bytes
+    /** @type {any} */
+    let mounted
+    // The output stays mounted: its effect claims the body on the published replacement.
+    const stop = f.controller.subscribe(() => {
+      const view = f.controller.read().timeline
+      if (mounted || view === previous) return
+      queueMicrotask(() => {
+        mounted = view.ordinaryText.acquire(kept.output, view.items('t1', 'all').sequenceFor('i1') ?? 0)
+        before.close()
+      })
+    })
+    const reads = f.world.reads.filter((read) => read.kind === 'text').length
+    await settleAcrossGap(f)
+    await settle()
+    stop()
+    assert.ok(mounted, 'the replacement is published')
+    assert.equal(mounted.read().pending, false)
+    assert.equal(mounted.read().text, kept.body)
+    assert.equal(f.world.reads.filter((read) => read.kind === 'text').length, reads, 'the body is not read again')
+    assert.ok(f.controller.historyDiagnostics().bytes >= LARGE, 'the open output keeps its charge')
+    assert.ok(f.controller.historyDiagnostics().bytes <= charged + 64 * 1024)
+    assert.deepEqual(f.controller.historyDiagnostics().readingAnchor, {
+      turnId: 't1',
+      itemId: 'i1',
+      entryId: undefined
+    })
+    mounted.close()
   } finally {
     f.close()
   }

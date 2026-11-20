@@ -288,11 +288,19 @@ export class SessionController {
                 .map(({ value, sequence }) => ({ value, sequence, ready: old.ordinaryText.ready(value) }))
             : []
         this.state.timeline?.close()
-        for (const candidate of ready)
-          if (candidate.ready) view.ordinaryText.adoptReady(candidate.value, candidate.sequence, candidate.ready)
+        const adopted = ready
+          .filter(({ value, sequence, ready: body }) => body && view.ordinaryText.adoptReady(value, sequence, body))
+          .map(({ value }) => value)
         // A published replacement ends the run of consecutive recoveries.
         this.historyResyncs = 0
         this.update({ timeline: view, control, historyRead: undefined, ...this.conversationUpdate() })
+        // Mounting effects claim the still-open bodies as soon as the replacement
+        // is published. A body nobody claimed (its Turn folded during the gap)
+        // releases its charge instead of holding the shared budget.
+        if (adopted.length)
+          setTimeout(() => {
+            for (const value of adopted) view.ordinaryText.releaseReady(value)
+          })
       } else this.update({ control, ...this.conversationUpdate() })
     }
     const view = new SessionHistoryState(

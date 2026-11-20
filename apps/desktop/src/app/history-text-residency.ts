@@ -267,10 +267,10 @@ export class HistoryTextResidency {
       return false
     }
   }
-  /** Release a handoff that did not become a mounted lease. */
+  /** Release a handoff that did not become a mounted lease, even after a matching append advanced it. */
   releaseReady(value: HistoryTextValue) {
     const entry = this.entries.get(value.textRef.id)
-    if (!entry || entry.users || !sameValue(value, entry.value)) return
+    if (!entry || entry.users) return
     this.entries.delete(value.textRef.id)
     entry.unsubscribe()
     this.releaseMaterialized(entry)
