@@ -27,6 +27,18 @@ Not here: the Activity view and its orderings, archive, fork and child Sessions
 which arrives with Git support (group 5; a plain branch is not shown in rows);
 provider instance choice (group 3).
 
+## Latest Turn in the sidebar
+
+The Session row shows the start of the most recent assistant message in the
+latest Turn. Until a reply arrives, it shows the opening prompt or its first
+attachment name. A failed Turn shows its reason. A pending Request takes
+precedence and shows the command, approval title or first question. When both
+approval and input are pending, approval leads, as in T3 Code's sidebar.
+
+The summary carries one bounded line and the row truncates it beside the model
+and provider mark. A reply updates the line while it streams. After relaunch
+the line comes from saved content, with indexed previews for earlier Sessions.
+
 ## Session titles
 
 The first accepted message supplies a durable fallback title of at most 64

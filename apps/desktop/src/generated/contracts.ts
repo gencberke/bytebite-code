@@ -158,7 +158,7 @@ export type Command = { "kind": "configureSessionModel", commandId: string, sess
 
 export type CommandReceipt = { providerProfileId?: string, projectId: string | null, commandId: string, accepted: boolean, sessionId: string | null, turnId: string | null, error: string | null, };
 
-export type SessionSummary = { providerConfigHome?: string, nextModelSelection?: ModelSelection, steerableTurnId?: string, latestSteer?: SteerReceipt, nextWorkModes: WorkModes | null, queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, id: string, title: string, workspace: string, provider: string, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, continuationUnavailableReason: string | null, latestTurnStatus: TurnStatus, latestModelSelection: ModelSelection, pendingRequests: number, pendingQuestions: number, };
+export type SessionSummary = { providerConfigHome?: string, nextModelSelection?: ModelSelection, steerableTurnId?: string, latestSteer?: SteerReceipt, nextWorkModes: WorkModes | null, queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, id: string, title: string, workspace: string, provider: string, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, continuationUnavailableReason: string | null, latestTurnStatus: TurnStatus, latestTurnPreview: string | null, latestModelSelection: ModelSelection, pendingRequests: number, pendingQuestions: number, };
 
 export type SessionDetail = { sequence: number, session: Session, };
 

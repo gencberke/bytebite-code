@@ -111,7 +111,7 @@ impl Engine {
                 epoch: state.epoch.clone(),
                 sequence: state.sequence,
                 session_id: session_id.into(),
-                summary: session.summary.clone(),
+                summary: session.visible_summary(),
                 latest_turn: Some(latest_turn),
                 runtime_present: state.runtimes.contains_key(session_id)
                     || state.finishing_sessions.contains(session_id),

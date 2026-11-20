@@ -26,6 +26,7 @@ export function sessionRow(
     unread: session.unread,
     state,
     timeLabel: relativeTime(session.lastActivityAtMs, now),
+    preview: session.latestTurnPreview ?? undefined,
     childCount: 0,
     model: modelLabel(session.latestModelSelection.model, session.providerInstance),
     provider: {

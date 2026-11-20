@@ -385,6 +385,7 @@ export class MockWorld {
     return {
       ...summary,
       latestTurnStatus: turn?.status ?? 'completed',
+      latestTurnPreview: null,
       latestModelSelection: turn?.modelSelection ?? this.workControl?.options(session.id)?.selection ?? selection,
       pendingRequests: session.requests.filter((request) => request.status === 'pending').length + pendingQuestions,
       pendingQuestions:

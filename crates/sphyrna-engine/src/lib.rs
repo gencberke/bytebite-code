@@ -20,6 +20,7 @@ mod provider_registry;
 mod question;
 mod queue;
 mod restart_continuation;
+mod session_preview;
 mod session_state;
 mod session_title;
 mod setup;
@@ -157,7 +158,7 @@ impl State {
             sessions: self
                 .order
                 .iter()
-                .map(|id| self.sessions[id].summary.clone())
+                .map(|id| self.sessions[id].visible_summary())
                 .collect(),
             setup: self.setup.clone(),
             storage: self.storage.clone(),
@@ -919,9 +920,9 @@ impl Engine {
                 EntityUpdate::SessionRemoved { session_id } => {
                     EngineUpdate::SessionRemoved { session_id }
                 }
-                EntityUpdate::SessionChanged { session } => {
-                    EngineUpdate::SessionChanged { session }
-                }
+                EntityUpdate::SessionChanged { session } => EngineUpdate::SessionChanged {
+                    session: state.sessions[&session.id].visible_summary(),
+                },
                 EntityUpdate::TurnChanged { session_id, turn } => {
                     let store = state.store.as_ref().ok_or("History is unavailable")?;
                     let projected = store
@@ -2032,6 +2033,7 @@ impl Engine {
                                 created_at_ms: timestamp,
                                 last_activity_at_ms: timestamp,
                                 latest_turn_status: TurnStatus::Working,
+                                latest_turn_preview: None,
                                 latest_model_selection: selection.clone(),
                                 pending_requests: 0,
                                 pending_questions: 0,

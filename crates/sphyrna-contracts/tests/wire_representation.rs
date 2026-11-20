@@ -85,7 +85,7 @@ fn entity_updates_keep_their_discriminators_and_fragment_boundary() {
         json!({"kind":"providerCheckChanged","check":{"workModeCatalog":null,"providerInstance":"codex-b","provider":"Codex","capabilities":{"continuation":false,"interrupt":false,"approvals":false,"steering":false,"questions":false,"rollback":false,"fork":false,"attachments":false},"checkRequired":true,"checking":true,"availability":null,"lastSuccessfulCatalog":null,"error":null}}),
         json!({"kind":"settingChanged","setting":{"key":"key","value":null}}),
         json!({"kind":"settingRemoved","key":"key"}),
-        json!({"kind":"sessionChanged","session":{"nextWorkModes":null,"id":"s","title":"title","workspace":"/folder","provider":"Codex","providerInstance":"default","providerConversationReference":null,"continuationUnavailableReason":null,"createdAtMs":1.0,"lastActivityAtMs":2.0,"latestTurnStatus":"working","latestModelSelection":model,"pendingRequests":1,"pendingQuestions":0,"projectId":null,"pinned":false,"unread":false,"queue":{"entries":[],"paused":false,"pauseReason":null}}}),
+        json!({"kind":"sessionChanged","session":{"nextWorkModes":null,"id":"s","title":"title","workspace":"/folder","provider":"Codex","providerInstance":"default","providerConversationReference":null,"continuationUnavailableReason":null,"createdAtMs":1.0,"lastActivityAtMs":2.0,"latestTurnStatus":"working","latestTurnPreview":"A short reply","latestModelSelection":model,"pendingRequests":1,"pendingQuestions":0,"projectId":null,"pinned":false,"unread":false,"queue":{"entries":[],"paused":false,"pauseReason":null}}}),
         json!({"kind":"projectChanged","project":{"id":"p","name":"P","root":"/folder","pinned":false,"position":0}}),
         json!({"kind":"projectRemoved","projectId":"p"}),
         json!({"kind":"sessionRemoved","sessionId":"s"}),
@@ -102,14 +102,12 @@ fn entity_updates_keep_their_discriminators_and_fragment_boundary() {
     for update in cases {
         if update["kind"] == "sessionChanged" {
             let mut legacy = update.clone();
-            legacy["session"]
-                .as_object_mut()
-                .unwrap()
-                .remove("pendingQuestions");
+            let session = legacy["session"].as_object_mut().unwrap();
+            session.remove("pendingQuestions");
+            session.remove("latestTurnPreview");
             let parsed: EntityUpdate = serde_json::from_value(legacy).unwrap();
-            assert!(
-                matches!(parsed, EntityUpdate::SessionChanged {session} if session.pending_questions == 0)
-            );
+            assert!(matches!(parsed, EntityUpdate::SessionChanged {session}
+                    if session.pending_questions == 0 && session.latest_turn_preview.is_none()));
         }
         let value: EntityUpdate = serde_json::from_value(update.clone()).unwrap();
         assert_eq!(serde_json::to_value(value).unwrap(), update);

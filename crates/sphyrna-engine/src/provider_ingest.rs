@@ -570,11 +570,26 @@ impl Engine {
         if changes.is_empty() {
             return;
         }
+        let live_append = !durable && summary.pending_requests == 0 && changes.iter().any(|change| {
+            matches!(change, EntityUpdate::ContentAppended { item_id, field: ContentField::Text, .. }
+                if session.items.get(item_id).is_some_and(|index| session.detail.items[*index].kind == ItemKind::AssistantMessage))
+        });
+        let previous_preview = live_append.then(|| session.live_preview());
         if durable {
             summary.last_activity_at_ms = now();
             changes.push(EntityUpdate::SessionChanged { session: summary });
         }
         if self.transition(&mut state, changes, None, durable) {
+            if let Some(previous) = previous_preview {
+                let session = &state.sessions[session_id];
+                if session.live_preview() != previous {
+                    let summary = session.summary.clone();
+                    self.publish(
+                        &mut state,
+                        EntityUpdate::SessionChanged { session: summary },
+                    );
+                }
+            }
             if terminal {
                 revoke(&mut state, session_id);
             }

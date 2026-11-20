@@ -2,10 +2,11 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use sphyrna_contracts::{
-    CommandReceipt, EntityUpdate, Item, Project, Session, SessionSummary, Setting,
+    CommandReceipt, EntityUpdate, Item, ItemKind, Project, Session, SessionSummary, Setting,
+    TurnStatus,
 };
 use std::{
-    collections::{HashMap, hash_map::RandomState},
+    collections::{HashMap, HashSet, hash_map::RandomState},
     fs::{File, OpenOptions},
     path::{Path, PathBuf},
     time::Duration,
@@ -340,13 +341,16 @@ impl HistoryStore {
         while let Some(row) = rows.next().map_err(|e| e.to_string())? {
             let id: String = row.get(0).map_err(|e| e.to_string())?;
             let payload: String = row.get(1).map_err(|e| e.to_string())?;
-            let summary: SessionSummary = serde_json::from_str(&payload)
+            let mut summary: SessionSummary = serde_json::from_str(&payload)
                 .map_err(|e| format!("Invalid saved Session: {e}"))?;
             if id.is_empty()
                 || summary.id != id
                 || summary.pending_questions > summary.pending_requests
             {
                 return Err("Invalid saved Session identity".into());
+            }
+            if summary.latest_turn_preview.is_none() {
+                summary.latest_turn_preview = super::session_preview::saved(&self.connection, &id)?;
             }
             summaries.push(summary);
         }
@@ -390,7 +394,7 @@ impl HistoryStore {
     pub(super) fn commit_with<T>(
         &self,
         sequence: u32,
-        updates: Vec<EntityUpdate>,
+        mut updates: Vec<EntityUpdate>,
         receipt: Option<&CommandReceipt>,
         project: impl FnOnce(&Self, Vec<EntityUpdate>) -> Result<T, String>,
     ) -> Result<T, CommitError> {
@@ -400,9 +404,43 @@ impl HistoryStore {
             .connection
             .unchecked_transaction()
             .map_err(|e| e.to_string())?;
+        let preview_sessions: HashSet<String> = updates
+            .iter()
+            .filter_map(|update| match update {
+                EntityUpdate::ItemChanged { session_id, item }
+                    if item.completed
+                        && matches!(
+                            item.kind,
+                            ItemKind::UserMessage | ItemKind::AssistantMessage
+                        ) =>
+                {
+                    Some(session_id.clone())
+                }
+                EntityUpdate::TurnChanged { session_id, turn }
+                    if turn.status == TurnStatus::Failed =>
+                {
+                    Some(session_id.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        // A Session's summary uses the candidate content index. Deletions
+        // still remove the references in the current Request table first.
         for update in &updates {
+            if !matches!(update, EntityUpdate::SessionRemoved { .. }) {
+                super::history_index::index_update(&tx, update)?;
+            }
+        }
+        for update in &mut updates {
+            if let EntityUpdate::SessionChanged { session } = update
+                && preview_sessions.contains(&session.id)
+            {
+                session.latest_turn_preview = super::session_preview::saved(&tx, &session.id)?;
+            }
             write_current_update(&tx, update)?;
-            super::history_index::index_update(&tx, update)?;
+            if matches!(update, EntityUpdate::SessionRemoved { .. }) {
+                super::history_index::index_update(&tx, update)?;
+            }
         }
         super::attachments::claim(&tx, &updates)?;
         if let Some(receipt) = receipt {

@@ -421,6 +421,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await app.connectionDetails()
     await app.browser.$('input[aria-label="Workspace path"]').setValue(paths.scratch)
     await app.checkCodex()
+    const sidebarRow = app.browser.$(`[data-session-row-id="${design}"]`)
+    await until(async () => (await sidebarRow.getText()).includes('Codex peer is working.'), 'live sidebar reply')
     await ready(app)
     // Ready and checked, as in the readyDetailsOpen fixture.
     await app.connectionDetails()
@@ -435,6 +437,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await app.browser.$('button[aria-label="Model and options, Codex"]').click()
     await app.browser.$('input[placeholder="Search models"]').waitForDisplayed()
     await shot(app, 'launch-model-open')
+    await until(async () => (await sidebarRow.getText()).includes('Codex peer finished.'), 'settled sidebar reply')
     await app.browser.keys('Escape')
 
     // First Turn held by the peer: streaming text and running work.

@@ -24,7 +24,7 @@ struct PendingLive {
 type ItemKey = (String, String);
 
 impl PreparedEvent {
-    pub(super) fn publish(self, engine: &Engine, state: &mut State) {
+    pub(super) fn publish(mut self, engine: &Engine, state: &mut State) {
         // transition reserved the entire event batch before starting the transaction.
         state.sequence = state
             .sequence
@@ -32,6 +32,9 @@ impl PreparedEvent {
             .expect("reserved event sequence");
         if let Some(change) = self.change {
             state.apply(&change);
+        }
+        if let EngineUpdate::SessionChanged { session } = &mut self.update {
+            *session = state.sessions[&session.id].visible_summary();
         }
         if let Some(live) = self.live {
             // The batch was checked against the same locked state before commit.

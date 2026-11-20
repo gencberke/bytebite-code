@@ -2857,6 +2857,115 @@ fn live_engine_fixture() -> (tempfile::TempDir, Engine, String, String) {
 }
 
 #[test]
+fn sidebar_preview_streams_prioritizes_requests_and_reopens_saved_text() {
+    let (dir, engine, session, turn_id) = live_engine_fixture();
+    let summary = || engine.subscribe().snapshot.sessions.remove(0);
+    assert_eq!(summary().latest_turn_preview.as_deref(), Some("next"));
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::Text {
+            text: "First".into(),
+        },
+    );
+    let mut events = engine.subscribe().events;
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::Text {
+            text: "\n reply".into(),
+        },
+    );
+    assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|event| {
+        matches!(event.update, EngineUpdate::SessionChanged { session }
+            if session.latest_turn_preview.as_deref() == Some("First reply"))
+    }));
+
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::Approval {
+            reference: "preview-approval".into(),
+            item_reference: "preview-command".into(),
+            title: "Run this command?".into(),
+            subject: "pnpm test".into(),
+            is_command: true,
+            reason: String::new(),
+            scope: String::new(),
+            details: String::new(),
+            options: vec![],
+        },
+    );
+    let control = engine.read_session_control(&session).unwrap();
+    assert_eq!(
+        control.summary.latest_turn_preview.as_deref(),
+        Some("Wants to run pnpm test")
+    );
+    let db = Connection::open(dir.path().join("history.sqlite3")).unwrap();
+    let saved_preview = || {
+        db.query_row(
+            "SELECT json_extract(payload,'$.latestTurnPreview') FROM sessions WHERE id=?1",
+            [&session],
+            |row| row.get::<_, String>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(saved_preview(), "next", "partial replies remain live only");
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::RequestExpired {
+            reference: "preview-approval".into(),
+        },
+    );
+    assert_eq!(
+        summary().latest_turn_preview.as_deref(),
+        Some("First reply")
+    );
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::TextCompleted {
+            text: "Final reply".into(),
+        },
+    );
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::Terminal {
+            outcome: Outcome::Completed,
+        },
+    );
+    assert_eq!(
+        summary().latest_turn_preview.as_deref(),
+        Some("Final reply")
+    );
+    assert_eq!(saved_preview(), "Final reply");
+    drop(engine);
+
+    db.execute(
+        "UPDATE sessions SET payload=json_remove(payload,'$.latestTurnPreview') WHERE id=?1",
+        [&session],
+    )
+    .unwrap();
+    db.execute("UPDATE paging_text_parts SET content='broken' WHERE text_id=(SELECT id FROM paging_texts WHERE owner_id=(SELECT final_item_id FROM paging_turns WHERE id=?1) AND field='text')", [&turn_id]).unwrap();
+    drop(db);
+    let engine = Engine::open(
+        dir.path().into(),
+        Arc::new(sphyrna_provider_test_support::ProcessProvider::new(
+            PathBuf::from("/missing-unused"),
+        )),
+        dir.path().into(),
+    );
+    assert_eq!(
+        engine.subscribe().snapshot.sessions[0]
+            .latest_turn_preview
+            .as_deref(),
+        Some("Final reply")
+    );
+}
+
+#[test]
 fn resolved_model_survives_restart_and_legacy_headers_remain_readable() {
     let (dir, engine, session, turn_id) = live_engine_fixture();
     let mut events = engine.subscribe().events;

@@ -274,6 +274,8 @@ pub struct SessionSummary {
     #[serde(default)]
     pub continuation_unavailable_reason: Option<String>,
     pub latest_turn_status: TurnStatus,
+    #[serde(default)]
+    pub latest_turn_preview: Option<String>,
     pub latest_model_selection: ModelSelection,
     pub pending_requests: u32,
     #[serde(default)]
@@ -317,6 +319,7 @@ impl Session {
                 || "This Session has no provider conversation and cannot be continued".into(),
             ),
             latest_turn_status: turn.status,
+            latest_turn_preview: None,
             latest_model_selection: turn.model_selection.clone(),
             pending_requests: self
                 .requests
