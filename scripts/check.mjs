@@ -20,6 +20,8 @@ const steps = [
   ['ui-system', 'pnpm', ['check:ui']],
   ['contracts', 'cargo', ['run', '-p', 'sphyrna-contracts', '--bin', 'generate-contracts', '--', '--check']],
   ['app-tests', 'pnpm', ['test:app']],
+  // Legacy mock-world tests (D-56): reported on their own line, never as real-app evidence.
+  ['mock-world-tests', 'pnpm', ['test:app:mock-world']],
   ['ui-component-tests', 'pnpm', ['--dir', 'apps/desktop', 'test']],
   ['engine-integration', 'pnpm', ['test:engine']],
   ['detail-stream-cost', 'node', ['tests/session-detail-cost.mjs']],

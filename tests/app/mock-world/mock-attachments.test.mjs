@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { MockClock } from '../../apps/desktop/src/mock/mock-clock.ts'
-import { MockAttachments } from '../../apps/desktop/src/mock/mock-attachments.ts'
-/** @import { AttachmentAdmission, AttachmentTarget } from '../../apps/desktop/src/app-source/attachment-source.ts' */
+import { MockClock } from '../../../apps/desktop/src/mock/mock-clock.ts'
+import { MockAttachments } from '../../../apps/desktop/src/mock/mock-attachments.ts'
+/** @import { AttachmentAdmission, AttachmentTarget } from '../../../apps/desktop/src/app-source/attachment-source.ts' */
 /** @typedef {Extract<AttachmentAdmission, { ready: true }>} Admitted */
 /** @typedef {Extract<AttachmentAdmission, { ready: false }>} Blocked */
 

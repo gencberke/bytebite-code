@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { MockWorld } from '../../apps/desktop/src/mock/mock-world.ts'
-import { createMockHistoryReader } from '../../apps/desktop/src/mock/history-reader.ts'
-import { SessionHistoryState } from '../../apps/desktop/src/app/session-history-state.ts'
-import { selectOrdinaryText } from '../../apps/desktop/src/app/history-text-residency.ts'
-import { partialWire } from './wire-fixture.ts'
-/** @import { AcceptedTextLineage } from '../../apps/desktop/src/app/history-text-residency.ts' */
-/** @import { HistoryReader } from '../../apps/desktop/src/app-source/history-reader.ts' */
+import { MockWorld } from '../../../apps/desktop/src/mock/mock-world.ts'
+import { createMockHistoryReader } from '../../../apps/desktop/src/mock/history-reader.ts'
+import { SessionHistoryState } from '../../../apps/desktop/src/app/session-history-state.ts'
+import { selectOrdinaryText } from '../../../apps/desktop/src/app/history-text-residency.ts'
+import { partialWire } from '../wire-fixture.ts'
+/** @import { AcceptedTextLineage } from '../../../apps/desktop/src/app/history-text-residency.ts' */
+/** @import { HistoryReader } from '../../../apps/desktop/src/app-source/history-reader.ts' */
 import {
   HistoryCacheBudget,
   HistoryReadPool,
   HISTORY_CACHE_BYTES
-} from '../../apps/desktop/src/app/history-cache-budget.ts'
+} from '../../../apps/desktop/src/app/history-cache-budget.ts'
 
 async function fixture(text, wrap = (reader) => reader) {
   const world = new MockWorld(149, 'ready', 'm1')

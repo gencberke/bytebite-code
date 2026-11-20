@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { MockWorld } from '../../apps/desktop/src/mock/mock-world.ts'
-import { createMockHistoryReader } from '../../apps/desktop/src/mock/history-reader.ts'
+import { MockWorld } from '../../../apps/desktop/src/mock/mock-world.ts'
+import { createMockHistoryReader } from '../../../apps/desktop/src/mock/history-reader.ts'
 
 function fixture() {
   const world = new MockWorld(72, 'ready', 'm1')
   const session = [...world.sessions.values()][0]
   return { world, session, reader: createMockHistoryReader(world) }
 }
-/** @import { HistoryWindow } from '../../apps/desktop/src/generated/contracts.ts' */
+/** @import { HistoryWindow } from '../../../apps/desktop/src/generated/contracts.ts' */
 /** @type {HistoryWindow} */
 const first = { kind: 'first' }
 /** @type {HistoryWindow} */

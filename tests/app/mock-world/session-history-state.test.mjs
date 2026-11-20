@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { SessionHistoryState } from '../../apps/desktop/src/app/session-history-state.ts'
-import { HistoryCacheBudget, HistoryReadPool } from '../../apps/desktop/src/app/history-cache-budget.ts'
-import { partialWire } from './wire-fixture.ts'
-/** @import { HistoryReader } from '../../apps/desktop/src/app-source/history-reader.ts' */
-/** @import { HistoryItem, HistoryPage, ItemKind, HistoryRequest, HistoryTextChunk, HistoryTextValue, TurnOverview } from '../../apps/desktop/src/generated/contracts.ts' */
+import { SessionHistoryState } from '../../../apps/desktop/src/app/session-history-state.ts'
+import { HistoryCacheBudget, HistoryReadPool } from '../../../apps/desktop/src/app/history-cache-budget.ts'
+import { partialWire } from '../wire-fixture.ts'
+/** @import { HistoryReader } from '../../../apps/desktop/src/app-source/history-reader.ts' */
+/** @import { HistoryItem, HistoryPage, ItemKind, HistoryRequest, HistoryTextChunk, HistoryTextValue, TurnOverview } from '../../../apps/desktop/src/generated/contracts.ts' */
 
 // The reader is private to the class; these tests replace its reads directly.
 const readerOf = (state) => /** @type {HistoryReader} */ (state.reader)
@@ -133,8 +133,8 @@ test('selection retirement releases all retained history while delayed reads kee
 })
 
 test('the shared selected-view consumer reads real mock pages while current controls stay at the live end', async () => {
-  const { MockWorld } = await import('../../apps/desktop/src/mock/mock-world.ts')
-  const { createMockHistoryReader } = await import('../../apps/desktop/src/mock/history-reader.ts')
+  const { MockWorld } = await import('../../../apps/desktop/src/mock/mock-world.ts')
+  const { createMockHistoryReader } = await import('../../../apps/desktop/src/mock/history-reader.ts')
   const world = new MockWorld(81, 'ready', 'm1')
   const session = [...world.sessions.values()][0]
   const reader = createMockHistoryReader(world)
@@ -397,8 +397,8 @@ test('each nested collection delegates its exact parent and request updates stay
 })
 
 test('explicit child releases retire only the matching page and cancel late reads', async () => {
-  const { MockWorld } = await import('../../apps/desktop/src/mock/mock-world.ts')
-  const { createMockHistoryReader } = await import('../../apps/desktop/src/mock/history-reader.ts')
+  const { MockWorld } = await import('../../../apps/desktop/src/mock/mock-world.ts')
+  const { createMockHistoryReader } = await import('../../../apps/desktop/src/mock/history-reader.ts')
   const world = new MockWorld(161, 'ready', 'm1')
   const session = [...world.sessions.values()][0]
   const turnId = session.turns.at(-1).id
@@ -460,8 +460,8 @@ test('explicit child releases retire only the matching page and cancel late read
 })
 
 test('file refresh retains its page, fences a delayed revision and removes deleted files', async () => {
-  const { MockWorld } = await import('../../apps/desktop/src/mock/mock-world.ts')
-  const { createMockHistoryReader } = await import('../../apps/desktop/src/mock/history-reader.ts')
+  const { MockWorld } = await import('../../../apps/desktop/src/mock/mock-world.ts')
+  const { createMockHistoryReader } = await import('../../../apps/desktop/src/mock/history-reader.ts')
   const world = new MockWorld(162, 'ready', 'm1')
   const session = [...world.sessions.values()][0],
     turnId = session.turns.at(-1).id
@@ -550,8 +550,8 @@ test('file refresh retains its page, fences a delayed revision and removes delet
 })
 
 test('question replacement invalidates its nested pages, leaving other request pages intact', async () => {
-  const { MockWorld } = await import('../../apps/desktop/src/mock/mock-world.ts')
-  const { createMockHistoryReader } = await import('../../apps/desktop/src/mock/history-reader.ts')
+  const { MockWorld } = await import('../../../apps/desktop/src/mock/mock-world.ts')
+  const { createMockHistoryReader } = await import('../../../apps/desktop/src/mock/history-reader.ts')
   const world = new MockWorld(163, 'ready', 'm1')
   const started = await world.submit({
     kind: 'startSession',

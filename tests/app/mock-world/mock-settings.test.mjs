@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { MockClock } from '../../apps/desktop/src/mock/mock-clock.ts'
-import { MockSettings } from '../../apps/desktop/src/mock/mock-settings.ts'
+import { MockClock } from '../../../apps/desktop/src/mock/mock-clock.ts'
+import { MockSettings } from '../../../apps/desktop/src/mock/mock-settings.ts'
 
 function fixture(validateTitle) {
   const clock = new MockClock()

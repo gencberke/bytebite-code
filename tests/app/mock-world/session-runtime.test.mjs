@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { SessionController } from '../../apps/desktop/src/app/session-controller.ts'
-import { MockClock } from '../../apps/desktop/src/mock/mock-clock.ts'
-import { MockWorld } from '../../apps/desktop/src/mock/mock-world.ts'
-import { createMockSessionSource } from '../../apps/desktop/src/mock/session-source.ts'
-/** @import { WorkProgress } from '../../apps/desktop/src/app-source/conversation-source.ts' */
+import { SessionController } from '../../../apps/desktop/src/app/session-controller.ts'
+import { MockClock } from '../../../apps/desktop/src/mock/mock-clock.ts'
+import { MockWorld } from '../../../apps/desktop/src/mock/mock-world.ts'
+import { createMockSessionSource } from '../../../apps/desktop/src/mock/session-source.ts'
+/** @import { WorkProgress } from '../../../apps/desktop/src/app-source/conversation-source.ts' */
 
 const readItems = async (controller, turnId) => {
   const id = controller.read().selected

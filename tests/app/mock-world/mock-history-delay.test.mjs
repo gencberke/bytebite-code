@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { MockWorld } from '../../apps/desktop/src/mock/mock-world.ts'
-import { createMockHistoryReader } from '../../apps/desktop/src/mock/history-reader.ts'
-import { createMockSessionSource } from '../../apps/desktop/src/mock/session-source.ts'
-import { SessionHistoryState } from '../../apps/desktop/src/app/session-history-state.ts'
-import { HistoryCacheBudget, HistoryReadPool } from '../../apps/desktop/src/app/history-cache-budget.ts'
-/** @import { HistoryWindow } from '../../apps/desktop/src/generated/contracts.ts' */
+import { MockWorld } from '../../../apps/desktop/src/mock/mock-world.ts'
+import { createMockHistoryReader } from '../../../apps/desktop/src/mock/history-reader.ts'
+import { createMockSessionSource } from '../../../apps/desktop/src/mock/session-source.ts'
+import { SessionHistoryState } from '../../../apps/desktop/src/app/session-history-state.ts'
+import { HistoryCacheBudget, HistoryReadPool } from '../../../apps/desktop/src/app/history-cache-budget.ts'
+/** @import { HistoryWindow } from '../../../apps/desktop/src/generated/contracts.ts' */
 
 const observer = { snapshot() {}, event() {}, resync() {}, error() {} }
 

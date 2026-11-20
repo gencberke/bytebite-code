@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { SessionController } from '../../apps/desktop/src/app/session-controller.ts'
-import { MockWorld } from '../../apps/desktop/src/mock/mock-world.ts'
-import { createMockSessionSource } from '../../apps/desktop/src/mock/session-source.ts'
-/** @import { ChangesData } from '../../apps/desktop/src/app-source/changes-source.ts' */
-/** @import { WorkProgress } from '../../apps/desktop/src/app-source/conversation-source.ts' */
+import { SessionController } from '../../../apps/desktop/src/app/session-controller.ts'
+import { MockWorld } from '../../../apps/desktop/src/mock/mock-world.ts'
+import { createMockSessionSource } from '../../../apps/desktop/src/mock/session-source.ts'
+/** @import { ChangesData } from '../../../apps/desktop/src/app-source/changes-source.ts' */
+/** @import { WorkProgress } from '../../../apps/desktop/src/app-source/conversation-source.ts' */
 
 const platform = {
   chooseWorkspace: async () => {

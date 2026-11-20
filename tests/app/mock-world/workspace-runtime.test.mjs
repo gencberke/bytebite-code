@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { MockClock } from '../../apps/desktop/src/mock/mock-clock.ts'
-import { MockWorkspaces } from '../../apps/desktop/src/mock/mock-workspaces.ts'
-import { partialWire } from './wire-fixture.ts'
-/** @import { Session } from '../../apps/desktop/src/generated/contracts.ts' */
+import { MockClock } from '../../../apps/desktop/src/mock/mock-clock.ts'
+import { MockWorkspaces } from '../../../apps/desktop/src/mock/mock-workspaces.ts'
+import { partialWire } from '../wire-fixture.ts'
+/** @import { Session } from '../../../apps/desktop/src/generated/contracts.ts' */
 
 function fixture() {
   const clock = new MockClock()

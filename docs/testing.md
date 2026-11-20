@@ -71,6 +71,13 @@ It runs the UI typecheck as its own step, so a type error is reported without th
 native build, and `pnpm --dir apps/desktop test`, the rendered-component tests
 such as the question card's keyboard handling.
 
+Two kinds of results are reported apart from real-app evidence. The legacy
+mock-world app tests live in `tests/app/mock-world/` and run as their own
+`mock-world-tests` step (`pnpm test:app:mock-world`); no new test goes there,
+and useful ones move to the real source over a scripted connection (D-56). In
+native runs, A2 and A5 run on the test-support fake provider, and the runner
+prints them as test-adapter evidence, separate from the real-adapter suites.
+
 The UI typecheck also covers the component tests, the Cosmos fixtures and
 `tests/app`, whose `.mjs` files are checked against the generated contracts
 without strict null checks. Give a hand-built wire value its contract type

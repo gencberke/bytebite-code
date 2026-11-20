@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { SessionController } from '../../apps/desktop/src/app/session-controller.ts'
-import { MockWorld } from '../../apps/desktop/src/mock/mock-world.ts'
-import { createMockSessionSource } from '../../apps/desktop/src/mock/session-source.ts'
+import { SessionController } from '../../../apps/desktop/src/app/session-controller.ts'
+import { MockWorld } from '../../../apps/desktop/src/mock/mock-world.ts'
+import { createMockSessionSource } from '../../../apps/desktop/src/mock/session-source.ts'
 
 const submit = (world, kind, fields = {}) => world.submit({ kind, commandId: world.id(), ...fields })
 

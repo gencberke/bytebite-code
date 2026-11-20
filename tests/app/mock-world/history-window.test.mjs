@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { MockWorld } from '../../apps/desktop/src/mock/mock-world.ts'
-import { createMockHistoryReader } from '../../apps/desktop/src/mock/history-reader.ts'
-import { SessionHistoryState } from '../../apps/desktop/src/app/session-history-state.ts'
-import { HistoryCacheBudget, HistoryReadPool } from '../../apps/desktop/src/app/history-cache-budget.ts'
-import { historyEdges, historyWindowIds } from '../../apps/desktop/src/app/history-window.ts'
+import { MockWorld } from '../../../apps/desktop/src/mock/mock-world.ts'
+import { createMockHistoryReader } from '../../../apps/desktop/src/mock/history-reader.ts'
+import { SessionHistoryState } from '../../../apps/desktop/src/app/session-history-state.ts'
+import { HistoryCacheBudget, HistoryReadPool } from '../../../apps/desktop/src/app/history-cache-budget.ts'
+import { historyEdges, historyWindowIds } from '../../../apps/desktop/src/app/history-window.ts'
 
 async function fixture() {
   const world = new MockWorld(177, 'ready', 'm1')

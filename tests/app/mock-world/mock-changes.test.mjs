@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { MockClock } from '../../apps/desktop/src/mock/mock-clock.ts'
-import { MockChanges } from '../../apps/desktop/src/mock/mock-changes.ts'
-import { partialWire } from './wire-fixture.ts'
-/** @import { ChangeFile, SessionChanges } from '../../apps/desktop/src/app-source/changes-source.ts' */
-/** @import { Session } from '../../apps/desktop/src/generated/contracts.ts' */
+import { MockClock } from '../../../apps/desktop/src/mock/mock-clock.ts'
+import { MockChanges } from '../../../apps/desktop/src/mock/mock-changes.ts'
+import { partialWire } from '../wire-fixture.ts'
+/** @import { ChangeFile, SessionChanges } from '../../../apps/desktop/src/app-source/changes-source.ts' */
+/** @import { Session } from '../../../apps/desktop/src/generated/contracts.ts' */
 
 function fixture(projectId = 'project') {
   const clock = new MockClock()
