@@ -90,7 +90,7 @@ impl ManagedWorkspace {
     }
 
     fn path(&self) -> Result<String, String> {
-        if !fs::canonicalize(&self.path).is_ok_and(|path| path == self.path && path.is_dir()) {
+        if !super::directory_identity::directory_unchanged(&self.path) {
             return Err(format!(
                 "The managed workspace changed before launch: {}",
                 self.path.display()

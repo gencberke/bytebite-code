@@ -98,6 +98,17 @@ impl State {
             .is_some_and(|check| self.maintenance.active.contains(&check.provider))
     }
 
+    /// The one admission gate for "the provider is updating": a command that
+    /// would start or reach provider work is refused while its provider kind
+    /// updates. Background work skips instead, through `provider_is_updating`.
+    pub(super) fn admit_while_updating(&self, instance: &str) -> Result<(), String> {
+        if self.provider_is_updating(instance) {
+            Err(UPDATE_WAIT_MESSAGE.into())
+        } else {
+            Ok(())
+        }
+    }
+
     pub(super) fn update_revision(&self, instance: &str) -> u64 {
         self.provider_checks
             .get(instance)
@@ -232,9 +243,8 @@ impl State {
 const CLOSING_MESSAGE: &str = "The app is closing, so the update did not start.";
 const STOPPED_MESSAGE: &str = "The update stopped unexpectedly. Check again and retry.";
 
-pub(super) fn update_wait_message() -> String {
-    "This provider is updating. Wait for the update to finish and send again.".into()
-}
+const UPDATE_WAIT_MESSAGE: &str =
+    "This provider is updating. Wait for the update to finish and send again.";
 
 fn release(version: &str) -> Option<[u32; 3]> {
     stable_release(version.trim())

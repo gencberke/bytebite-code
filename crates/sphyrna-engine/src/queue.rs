@@ -21,10 +21,10 @@ impl Engine {
             receipt.error = Some("Session not found".into());
             return None;
         };
-        if state.provider_is_updating(&session.summary.provider_instance)
-            && matches!(&command, sphyrna_queue::Command::Enqueue { .. })
+        if matches!(&command, sphyrna_queue::Command::Enqueue { .. })
+            && let Err(error) = state.admit_while_updating(&session.summary.provider_instance)
         {
-            receipt.error = Some(provider_maintenance::update_wait_message());
+            receipt.error = Some(error);
             return None;
         }
         if (state
@@ -163,16 +163,7 @@ impl Engine {
                 hook();
             }
         }
-        let (
-            entry_id,
-            generation,
-            check_generation,
-            update_revision,
-            binding_revision,
-            provider_instance,
-            provider,
-            admission,
-        ) = {
+        let (entry_id, fences, provider_instance, provider, admission) = {
             let Ok(mut state) = inner.lock_state() else {
                 return;
             };
@@ -214,7 +205,7 @@ impl Engine {
                 return;
             };
             let unavailable = if let Some(error) = &state.runtime_recovery_error {
-                Some(error.clone())
+                Some(error.to_string())
             } else if entry
                 .attachments
                 .as_ref()
@@ -222,9 +213,7 @@ impl Engine {
                 && !owner.descriptor().capabilities.attachments
             {
                 Some("The original provider cannot send the queued attachments.".into())
-            } else if !workspace.is_dir()
-                || std::fs::canonicalize(&workspace).ok().as_ref() != Some(&workspace)
-            {
+            } else if !directory_identity::directory_unchanged(&workspace) {
                 Some("The Session workspace no longer exists or has changed".into())
             } else {
                 None
@@ -241,17 +230,7 @@ impl Engine {
                 return;
             }
             let provider = owner.for_turn();
-            let binding_revision = state
-                .providers
-                .binding_revision(&provider_instance)
-                .map(str::to_owned);
-            let generation = state.setup_generation;
-            let check_generation = state
-                .provider_check_generations
-                .get(&provider_instance)
-                .copied()
-                .unwrap_or(0);
-            let update_revision = state.update_revision(&provider_instance);
+            let fences = AdmissionFences::capture(&state, &provider_instance);
             let registry: Arc<dyn RuntimeRegistry> = Arc::new(StoreRuntimeRegistry::new(
                 engine.clone(),
                 provider_instance.clone(),
@@ -272,16 +251,7 @@ impl Engine {
                 Some(registry),
                 Some((session_id.clone(), entry_id.clone())),
             );
-            (
-                entry_id,
-                generation,
-                check_generation,
-                update_revision,
-                binding_revision,
-                provider_instance,
-                provider,
-                admission,
-            )
+            (entry_id, fences, provider_instance, provider, admission)
         };
         // A slow provider check must not keep the engine's store ownership alive
         // after shutdown. Reacquire the engine only after the check returns.
@@ -307,11 +277,8 @@ impl Engine {
                 entry_id,
                 PreparedVersion {
                     model_selection: None,
-                    binding_revision,
                     work_modes: None,
-                    generation,
-                    check_generation,
-                    update_revision,
+                    fences,
                     provider_instance,
                     provider,
                     result,
@@ -328,10 +295,7 @@ impl Engine {
         prepared: PreparedVersion,
     ) {
         let PreparedVersion {
-            binding_revision,
-            generation,
-            check_generation,
-            update_revision,
+            fences,
             provider_instance,
             provider,
             result,
@@ -351,7 +315,7 @@ impl Engine {
         if state.closing
             || Self::storage_failed(&state)
             || state.provider_is_updating(&provider_instance)
-            || update_revision != state.update_revision(&provider_instance)
+            || fences.update_changed(&state, &provider_instance)
             || session.summary.queue.paused
             || state.runtimes.contains_key(&session_id)
             || state.finishing_sessions.contains(&session_id)
@@ -401,15 +365,13 @@ impl Engine {
             .setup
             .as_ref()
             .is_some_and(|setup| setup.provider_instance == provider_instance)
-            && generation != state.setup_generation
+            && fences.setup_changed(&state)
         {
             Some("Provider setup changed while checking its version".into())
-        } else if binding_revision.as_deref()
-            != state.providers.binding_revision(&provider_instance)
-        {
+        } else if fences.binding_changed(&state, &provider_instance) {
             Some("Provider profile changed while checking its version".into())
         } else if let Some(error) = &state.runtime_recovery_error {
-            Some(error.clone())
+            Some(error.to_string())
         } else if let Err(error) = &result {
             self.record_local_error(LocalError::ProviderAdmission(ErrorProvider::from_name(
                 &session.summary.provider,
@@ -438,9 +400,7 @@ impl Engine {
             Some("The queued work mode is no longer supported".into())
         } else if session.detail.provider_conversation_reference.is_none() {
             Some("The provider conversation was not confirmed".into())
-        } else if !workspace.is_dir()
-            || std::fs::canonicalize(&workspace).ok().as_ref() != Some(&workspace)
-        {
+        } else if !directory_identity::directory_unchanged(&workspace) {
             Some("The Session workspace no longer exists or has changed".into())
         } else if state.workspace_busy(&session.detail.workspace) {
             Some("Another Turn is active or cleaning up in this workspace".into())
@@ -460,7 +420,7 @@ impl Engine {
                 self.observe_provider_version(
                     &mut state,
                     &provider_instance,
-                    check_generation,
+                    fences.check_generation,
                     &version.version,
                 );
             }
@@ -566,6 +526,7 @@ impl Engine {
                 .ok()
                 .and_then(Option::as_ref)
                 .map(|version| version.version.clone());
+            let check_generation = fences.check_generation;
             self.execute(
                 &mut state,
                 Effect::Start {
@@ -576,13 +537,10 @@ impl Engine {
                 },
                 Some(PreparedVersion {
                     model_selection: None,
-                    binding_revision,
                     work_modes: None,
                     provider,
                     provider_instance: provider_instance.clone(),
-                    generation,
-                    check_generation,
-                    update_revision,
+                    fences,
                     result: AdmissionResult::Completed(result),
                 }),
             );

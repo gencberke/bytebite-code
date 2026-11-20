@@ -861,6 +861,50 @@ impl Command {
             | Self::Interrupt { command_id, .. } => command_id,
         }
     }
+
+    /// The Session this command names, if it names one.
+    pub fn session_id(&self) -> Option<&str> {
+        match self {
+            Self::ConfigureSessionModel { session_id, .. }
+            | Self::SteerTurn { session_id, .. }
+            | Self::SteerQueuedMessage { session_id, .. }
+            | Self::AnswerRequest { session_id, .. }
+            | Self::AnswerQuestion { session_id, .. }
+            | Self::QueueMessage { session_id, .. }
+            | Self::RemoveQueuedMessage { session_id, .. }
+            | Self::PauseQueue { session_id, .. }
+            | Self::ResumeQueue { session_id, .. }
+            | Self::SendMessage { session_id, .. }
+            | Self::ContinueInterruptedTurn { session_id, .. }
+            | Self::CancelRestartContinuation { session_id, .. }
+            | Self::Interrupt { session_id, .. }
+            | Self::RenameSession { session_id, .. }
+            | Self::PinSession { session_id, .. }
+            | Self::MarkSession { session_id, .. }
+            | Self::DeleteSession { session_id, .. } => Some(session_id),
+            Self::ConfigureWorkModes { session_id, .. }
+            | Self::SelectSession { session_id, .. } => session_id.as_deref(),
+            Self::AddProviderProfile { .. }
+            | Self::EditProviderProfile { .. }
+            | Self::RemoveProviderProfile { .. }
+            | Self::RecheckProvider { .. }
+            | Self::UpdateProviders { .. }
+            | Self::DismissProviderUpdate { .. }
+            | Self::SetProviderUpdateChecks { .. }
+            | Self::SaveSetting { .. }
+            | Self::ClearSetting { .. }
+            | Self::SelectProvider { .. }
+            | Self::Configure { .. }
+            | Self::AddProject { .. }
+            | Self::RenameProject { .. }
+            | Self::PinProject { .. }
+            | Self::MoveProject { .. }
+            | Self::RemoveProject { .. }
+            | Self::PromoteFolder { .. }
+            | Self::SubmitAttachedMessage { .. }
+            | Self::StartSession { .. } => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]

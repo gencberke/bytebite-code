@@ -96,8 +96,8 @@ impl Engine {
             );
             return;
         }
-        if let Some(error) = state.runtime_recovery_error.clone() {
-            if error.starts_with("Cleaning up work from the previous application run") {
+        if let Some(recovery) = &state.runtime_recovery_error {
+            if matches!(recovery, RuntimeRecovery::Cleaning) {
                 let mut events = self.0.updates.subscribe();
                 let weak = Arc::downgrade(&self.0);
                 state.startup_check_waiter = Some(tokio::spawn(async move {
@@ -133,12 +133,17 @@ impl Engine {
                                     if state.closing {
                                         return;
                                     }
-                                    match state.runtime_recovery_error.clone() {
-                                        None => { engine.start_unchecked(&mut state); return; }
-                                        Some(error) if !error.starts_with("Cleaning up work from the previous application run") => {
-                                            engine.fail_unchecked(&mut state, &error); return;
+                                    match &state.runtime_recovery_error {
+                                        None => {
+                                            engine.start_unchecked(&mut state);
+                                            return;
                                         }
-                                        _ => {}
+                                        Some(RuntimeRecovery::Failed(error)) => {
+                                            let error = error.clone();
+                                            engine.fail_unchecked(&mut state, &error);
+                                            return;
+                                        }
+                                        Some(RuntimeRecovery::Cleaning) => {}
                                     }
                                 } else {
                                     return;
@@ -149,6 +154,7 @@ impl Engine {
                     }
                 }));
             } else {
+                let error = recovery.to_string();
                 self.fail_unchecked(&mut state, &error);
             }
             return;
@@ -243,8 +249,8 @@ impl Engine {
         changes: &mut Vec<EntityUpdate>,
         instance: String,
     ) -> Option<Effect> {
-        if state.provider_is_updating(&instance) {
-            receipt.error = Some(provider_maintenance::update_wait_message());
+        if let Err(error) = state.admit_while_updating(&instance) {
+            receipt.error = Some(error);
             return None;
         }
         let Some(check) = state.provider_checks.get(&instance) else {
@@ -256,7 +262,7 @@ impl Engine {
             return None;
         }
         if let Some(error) = &state.runtime_recovery_error {
-            receipt.error = Some(error.clone());
+            receipt.error = Some(error.to_string());
             return None;
         }
         receipt.accepted = true;

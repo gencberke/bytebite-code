@@ -53,7 +53,7 @@ impl Engine {
         attachments: Option<&attachments::LoadAttachments>,
     ) -> Option<Effect> {
         if let Some(error) = &state.runtime_recovery_error {
-            receipt.error = Some(error.clone());
+            receipt.error = Some(error.to_string());
             return None;
         }
         if text.trim().is_empty() && attachments.is_none() {
@@ -64,8 +64,8 @@ impl Engine {
             receipt.error = Some("Session not found".into());
             return None;
         };
-        if state.provider_is_updating(&session.summary.provider_instance) {
-            receipt.error = Some(provider_maintenance::update_wait_message());
+        if let Err(error) = state.admit_while_updating(&session.summary.provider_instance) {
+            receipt.error = Some(error);
             return None;
         }
         if !session.summary.queue.entries.is_empty() {
@@ -105,9 +105,7 @@ impl Engine {
             return None;
         }
         let workspace = PathBuf::from(&session.detail.workspace);
-        if !workspace.is_dir()
-            || std::fs::canonicalize(&workspace).ok().as_ref() != Some(&workspace)
-        {
+        if !directory_identity::directory_unchanged(&workspace) {
             receipt.error = Some(format!(
                 "The Session workspace no longer exists or has changed: {}",
                 workspace.display()

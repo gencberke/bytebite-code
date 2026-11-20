@@ -16,7 +16,7 @@ impl Engine {
             return None;
         };
         if let Some(error) = &state.runtime_recovery_error {
-            receipt.error = Some(error.clone());
+            receipt.error = Some(error.to_string());
             return None;
         }
         if state
@@ -207,76 +207,6 @@ impl Engine {
         setup.selection = None;
         setup.error = Some(error);
         changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
-    }
-    pub(super) fn answer(
-        &self,
-        state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
-        session_id: String,
-        request_id: String,
-        option_id: String,
-    ) -> Option<Effect> {
-        let Some(session) = state.sessions.get(&session_id) else {
-            receipt.error = Some("Session not found".into());
-            return None;
-        };
-        let Some(mut request) = session
-            .requests
-            .get(&request_id)
-            .and_then(|index| session.detail.requests.get(*index))
-            .cloned()
-        else {
-            receipt.error = Some("Request not found".into());
-            return None;
-        };
-        let Some(turn) = session
-            .turns
-            .get(&request.turn_id)
-            .and_then(|index| session.detail.turns.get(*index))
-        else {
-            receipt.error = Some("This Turn no longer accepts answers".into());
-            return None;
-        };
-        if turn.status != TurnStatus::Working {
-            receipt.error = Some("This Turn no longer accepts answers".into());
-            return None;
-        }
-        if request.question.is_some()
-            || request.status != RequestStatus::Pending
-            || request.selected_option.is_some()
-        {
-            receipt.error = Some("Request is no longer answerable or already submitting".into());
-            return None;
-        }
-        if !request.options.iter().any(|o| o.id == option_id) {
-            receipt.error = Some("Invalid approval choice".into());
-            return None;
-        }
-        if !state.runtimes.contains_key(&session_id) {
-            receipt.error = Some("Provider response path is gone".into());
-            return None;
-        }
-        let permit = ResponsePermit::default();
-        let control = ProviderControl::Answer {
-            reference: request.provider_reference.clone(),
-            option_id: option_id.clone(),
-            permit: permit.clone(),
-        };
-        request.selected_option = Some(option_id);
-        changes.push(EntityUpdate::RequestChanged {
-            session_id: session_id.clone(),
-            request,
-        });
-        receipt.accepted = true;
-        receipt.session_id = Some(session_id.clone());
-        receipt.turn_id = Some(turn.id.clone());
-        Some(Effect::Answer {
-            session_id,
-            request_id,
-            control,
-            permit,
-        })
     }
 }
 

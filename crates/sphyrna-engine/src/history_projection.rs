@@ -363,7 +363,7 @@ pub(super) fn prepare(
                 if !session_exists(state, &added_sessions, &removed_sessions, session_id) {
                     return Err("Live Session is missing".into());
                 }
-                if fragment.len() <= 64 * 1024 {
+                if live_fragments::fits_one_piece(fragment) {
                     events.push(append_piece(
                         state,
                         &mut pending,
@@ -374,26 +374,18 @@ pub(super) fn prepare(
                         *trim_start_bytes,
                     )?);
                 } else {
-                    let mut start = 0;
-                    while start < fragment.len() {
-                        let mut end = start.saturating_add(64 * 1024).min(fragment.len());
-                        while !fragment.is_char_boundary(end) {
-                            end -= 1;
-                        }
+                    for (piece, trim_start_bytes) in
+                        live_fragments::pieces(fragment, *trim_start_bytes)
+                    {
                         events.push(append_piece(
                             state,
                             &mut pending,
                             session_id,
                             item_id,
                             *field,
-                            fragment[start..end].into(),
-                            if end == fragment.len() {
-                                *trim_start_bytes
-                            } else {
-                                0
-                            },
+                            piece.into(),
+                            trim_start_bytes,
                         )?);
-                        start = end;
                     }
                 }
                 continue;

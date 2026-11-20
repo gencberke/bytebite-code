@@ -285,7 +285,10 @@ impl Engine {
         if let Some(current) = current
             && let Some(mut check) = state.providers.check(&current)
         {
-            check.error = state.runtime_recovery_error.clone();
+            check.error = state
+                .runtime_recovery_error
+                .as_ref()
+                .map(ToString::to_string);
             let should_check = check.check_required && check.error.is_none();
             self.publish(state, EntityUpdate::ProviderCheckChanged { check });
             if should_check {

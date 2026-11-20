@@ -1,6 +1,7 @@
 mod attachment_content;
 mod attachments;
 mod continuation;
+mod directory_identity;
 mod editor;
 mod history_canonical;
 mod history_index;
@@ -9,6 +10,7 @@ mod history_projection;
 mod history_read;
 mod history_recovery;
 mod history_store;
+mod live_fragments;
 mod local_errors;
 mod managed_workspace;
 pub mod measurement;
@@ -82,6 +84,31 @@ impl Drop for Runtime {
         let _ = self.controls.send(ProviderControl::Shutdown);
     }
 }
+/// Cleanup of provider work the previous application run left behind. Only its
+/// message reaches the wire; the state is never matched by its text.
+enum RuntimeRecovery {
+    /// Cleanup is running; provider checks wait for its outcome.
+    Cleaning,
+    /// Cleanup failed or could not finish; provider work stays refused.
+    Failed(String),
+}
+impl RuntimeRecovery {
+    const CLEANING_MESSAGE: &str = "Cleaning up work from the previous application run";
+}
+/// A published recovery error is always a failure: `Cleaning` is set only at startup.
+impl From<&str> for RuntimeRecovery {
+    fn from(error: &str) -> Self {
+        Self::Failed(error.into())
+    }
+}
+impl std::fmt::Display for RuntimeRecovery {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Cleaning => Self::CLEANING_MESSAGE,
+            Self::Failed(error) => error,
+        })
+    }
+}
 struct State {
     store: Option<HistoryStore>,
     epoch: String,
@@ -120,11 +147,37 @@ struct State {
     setup_generation: u64,
     response_permits: HashMap<String, HashMap<String, ResponsePermit>>,
     steer_permits: HashMap<String, SteerPermit>,
-    runtime_recovery_error: Option<String>,
+    runtime_recovery_error: Option<RuntimeRecovery>,
     restart_offers: HashMap<String, restart_continuation::Offer>,
     restart_ready: bool,
 }
 impl State {
+    /// Stop all live work after history can no longer be written: titles,
+    /// answers, steering, provider runtimes, admissions, checks and restart offers.
+    fn stop_live_work(&mut self) {
+        self.cancel_titles();
+        for permits in self.response_permits.values() {
+            for permit in permits.values() {
+                permit.revoke();
+            }
+        }
+        for permit in self.steer_permits.values() {
+            permit.revoke_before_submit();
+        }
+        for runtime in self.runtimes.values() {
+            let _ = runtime.controls.send(ProviderControl::Shutdown);
+        }
+        for admission in self.admissions.values() {
+            admission.cancel.send_replace(true);
+        }
+        for id in self.provider_check_jobs.keys().cloned().collect::<Vec<_>>() {
+            self.cancel_provider_check(&id);
+        }
+        if let Some(job) = self.startup_check_waiter.take() {
+            job.abort();
+        }
+        self.restart_offers.clear();
+    }
     fn cancel_provider_check(&mut self, instance: &str) {
         if let Some(job) = self.provider_check_jobs.remove(instance) {
             job.abort();
@@ -159,7 +212,10 @@ impl State {
             provider_profiles: (!self.providers.active_profiles.is_empty())
                 .then(|| self.providers.active_profiles.clone()),
             projects: self.ordered_projects(),
-            runtime_recovery_error: self.runtime_recovery_error.clone(),
+            runtime_recovery_error: self
+                .runtime_recovery_error
+                .as_ref()
+                .map(ToString::to_string),
             sequence: self.sequence,
             sessions: self
                 .order
@@ -300,7 +356,7 @@ impl State {
             EntityUpdate::DraftChanged { setup } => self.setup = setup.clone(),
             EntityUpdate::StorageChanged { storage } => self.storage = Some(storage.clone()),
             EntityUpdate::RuntimeRecoveryChanged { error } => {
-                self.runtime_recovery_error = error.clone()
+                self.runtime_recovery_error = error.as_deref().map(RuntimeRecovery::from)
             }
         }
         Ok(())
@@ -376,15 +432,46 @@ impl AdmissionResult {
     }
 }
 type AdmissionWorker = std::thread::JoinHandle<AdmissionResult>;
+/// The race fences admission captures before the provider version probe and
+/// checks after it, once the lock is held again.
+struct AdmissionFences {
+    setup_generation: u64,
+    binding_revision: Option<String>,
+    check_generation: u64,
+    update_revision: u64,
+}
+impl AdmissionFences {
+    fn capture(state: &State, provider_instance: &str) -> Self {
+        Self {
+            setup_generation: state.setup_generation,
+            binding_revision: state
+                .providers
+                .binding_revision(provider_instance)
+                .map(str::to_owned),
+            check_generation: state
+                .provider_check_generations
+                .get(provider_instance)
+                .copied()
+                .unwrap_or(0),
+            update_revision: state.update_revision(provider_instance),
+        }
+    }
+    fn setup_changed(&self, state: &State) -> bool {
+        self.setup_generation != state.setup_generation
+    }
+    fn binding_changed(&self, state: &State, provider_instance: &str) -> bool {
+        self.binding_revision.as_deref() != state.providers.binding_revision(provider_instance)
+    }
+    fn update_changed(&self, state: &State, provider_instance: &str) -> bool {
+        self.update_revision != state.update_revision(provider_instance)
+    }
+}
 struct PreparedVersion {
     model_selection: Option<ModelSelection>,
-    binding_revision: Option<String>,
     work_modes: Option<WorkModes>,
     provider: Arc<dyn Provider>,
     provider_instance: String,
-    generation: u64,
-    check_generation: u64,
-    update_revision: u64,
+    fences: AdmissionFences,
     result: AdmissionResult,
 }
 struct StoreRuntimeRegistry {
@@ -699,8 +786,7 @@ impl Engine {
             }
         }
         if !owned.is_empty() && state.store.is_some() {
-            state.runtime_recovery_error =
-                Some("Cleaning up work from the previous application run".into());
+            state.runtime_recovery_error = Some(RuntimeRecovery::Cleaning);
         }
         state.remember_provider_updates();
         #[cfg(feature = "measure")]
@@ -915,33 +1001,7 @@ impl Engine {
                 .unwrap_or_else(|| ":memory:".into()),
             error: Some(format!("History {operation} failed: {error}")),
         };
-        state.cancel_titles();
-        for permits in state.response_permits.values() {
-            for permit in permits.values() {
-                permit.revoke();
-            }
-        }
-        for permit in state.steer_permits.values() {
-            permit.revoke_before_submit();
-        }
-        for runtime in state.runtimes.values() {
-            let _ = runtime.controls.send(ProviderControl::Shutdown);
-        }
-        for admission in state.admissions.values() {
-            admission.cancel.send_replace(true);
-        }
-        for id in state
-            .provider_check_jobs
-            .keys()
-            .cloned()
-            .collect::<Vec<_>>()
-        {
-            state.cancel_provider_check(&id);
-        }
-        if let Some(job) = state.startup_check_waiter.take() {
-            job.abort();
-        }
-        state.restart_offers.clear();
+        state.stop_live_work();
         self.publish(state, EntityUpdate::StorageChanged { storage });
         let checking: Vec<_> = state
             .provider_checks
@@ -958,7 +1018,6 @@ impl Engine {
         }
     }
     fn sequence_exhausted(state: &mut State) {
-        state.restart_offers.clear();
         state.storage_write_fault_only = false;
         state.storage = Some(StorageState {
             path: state
@@ -968,32 +1027,7 @@ impl Engine {
                 .unwrap_or_else(|| ":memory:".into()),
             error: Some("History sequence exhausted".into()),
         });
-        state.cancel_titles();
-        for permits in state.response_permits.values() {
-            for permit in permits.values() {
-                permit.revoke();
-            }
-        }
-        for permit in state.steer_permits.values() {
-            permit.revoke_before_submit();
-        }
-        for runtime in state.runtimes.values() {
-            let _ = runtime.controls.send(ProviderControl::Shutdown);
-        }
-        for admission in state.admissions.values() {
-            admission.cancel.send_replace(true);
-        }
-        for id in state
-            .provider_check_jobs
-            .keys()
-            .cloned()
-            .collect::<Vec<_>>()
-        {
-            state.cancel_provider_check(&id);
-        }
-        if let Some(job) = state.startup_check_waiter.take() {
-            job.abort();
-        }
+        state.stop_live_work();
     }
     fn publish(&self, state: &mut State, update: EntityUpdate) {
         let prior_header = match &update {
@@ -1279,7 +1313,9 @@ impl Engine {
             .and_then(|initial| {
                 changes.iter().try_fold(initial, |count, update| {
                     let pieces = match update {
-                        EntityUpdate::ContentAppended { fragment, .. } => fragment_count(fragment)?,
+                        EntityUpdate::ContentAppended { fragment, .. } => {
+                            live_fragments::piece_count(fragment)?
+                        }
                         _ => 1,
                     };
                     count
@@ -1336,31 +1372,23 @@ impl Engine {
                     field,
                     fragment,
                     trim_start_bytes,
-                } if fragment.len() > 64 * 1024 => {
-                    let mut start = 0;
-                    while start < fragment.len() {
-                        let mut end = start.saturating_add(64 * 1024).min(fragment.len());
-                        while !fragment.is_char_boundary(end) {
-                            end -= 1;
-                        }
+                } if !live_fragments::fits_one_piece(&fragment) => {
+                    for (piece, trim_start_bytes) in
+                        live_fragments::pieces(&fragment, trim_start_bytes)
+                    {
                         self.publish(
                             state,
                             EntityUpdate::ContentAppended {
                                 session_id: session_id.clone(),
                                 item_id: item_id.clone(),
                                 field,
-                                fragment: fragment[start..end].into(),
-                                trim_start_bytes: if end == fragment.len() {
-                                    trim_start_bytes
-                                } else {
-                                    0
-                                },
+                                fragment: piece.into(),
+                                trim_start_bytes,
                             },
                         );
                         if Self::storage_failed(state) {
                             return false;
                         }
-                        start = end;
                     }
                 }
                 change => self.publish(state, change),
@@ -1511,26 +1539,10 @@ impl Engine {
             turn_id: None,
             error: None,
         };
+        // Work modes name their Session only in an accepted receipt.
         receipt.session_id = match operation.as_ref() {
-            Command::ConfigureSessionModel { session_id, .. }
-            | Command::SteerTurn { session_id, .. }
-            | Command::SteerQueuedMessage { session_id, .. }
-            | Command::AnswerRequest { session_id, .. }
-            | Command::AnswerQuestion { session_id, .. }
-            | Command::QueueMessage { session_id, .. }
-            | Command::RemoveQueuedMessage { session_id, .. }
-            | Command::PauseQueue { session_id, .. }
-            | Command::ResumeQueue { session_id, .. }
-            | Command::SendMessage { session_id, .. }
-            | Command::ContinueInterruptedTurn { session_id, .. }
-            | Command::CancelRestartContinuation { session_id, .. }
-            | Command::Interrupt { session_id, .. }
-            | Command::RenameSession { session_id, .. }
-            | Command::PinSession { session_id, .. }
-            | Command::MarkSession { session_id, .. }
-            | Command::DeleteSession { session_id, .. } => Some(session_id.clone()),
-            Command::SelectSession { session_id, .. } => session_id.clone(),
-            _ => None,
+            Command::ConfigureWorkModes { .. } => None,
+            operation => operation.session_id().map(str::to_owned),
         };
         if Self::storage_failed(&state) {
             if let Command::SelectSession { session_id, .. } = operation.as_ref()
@@ -1838,7 +1850,7 @@ impl Engine {
                     ..
                 } => {
                     if let Some(error) = &state.runtime_recovery_error {
-                        receipt.error = Some(error.clone());
+                        receipt.error = Some(error.to_string());
                     } else {
                         effect = self.configure(
                             &mut state,
@@ -2141,10 +2153,10 @@ impl Engine {
                             "The draft changed before this message was sent. Send it again from the current draft."
                                 .into(),
                         );
-                    } else if state.provider_is_updating(provider_instance) {
-                        receipt.error = Some(provider_maintenance::update_wait_message());
+                    } else if let Err(error) = state.admit_while_updating(provider_instance) {
+                        receipt.error = Some(error);
                     } else if let Some(error) = &state.runtime_recovery_error {
-                        receipt.error = Some(error.clone());
+                        receipt.error = Some(error.to_string());
                     } else if text.trim().is_empty() && prepared_attachments.is_none() {
                         receipt.error = Some("Enter a message".into());
                     } else {
@@ -2438,17 +2450,7 @@ impl Engine {
                     return receipt;
                 };
                 let provider = provider.for_turn();
-                let generation = state.setup_generation;
-                let binding_revision = state
-                    .providers
-                    .binding_revision(&provider_instance)
-                    .map(str::to_owned);
-                let check_generation = state
-                    .provider_check_generations
-                    .get(&provider_instance)
-                    .copied()
-                    .unwrap_or(0);
-                let update_revision = state.update_revision(&provider_instance);
+                let fences = AdmissionFences::capture(&state, &provider_instance);
                 #[cfg(feature = "measure")]
                 measurement::record_event(
                     "send.versionProbe.start",
@@ -2488,12 +2490,9 @@ impl Engine {
                     Some(PreparedVersion {
                         model_selection: Some(model_selection),
                         work_modes,
-                        binding_revision,
                         provider,
                         provider_instance,
-                        generation,
-                        check_generation,
-                        update_revision,
+                        fences,
                         result,
                     }),
                     managed_workspace,
@@ -2503,7 +2502,7 @@ impl Engine {
                 return receipt;
             };
             let mut refusal = None;
-            if preflight.update_revision != state.update_revision(&provider_instance) {
+            if preflight.fences.update_changed(&state, &provider_instance) {
                 refusal = Some(
                     "The provider was updated while this message was preparing. Send again.".into(),
                 );
@@ -2516,9 +2515,7 @@ impl Engine {
                     "Model selection changed while checking the provider. Send the message again."
                         .into(),
                 );
-            } else if preflight.binding_revision.as_deref()
-                != state.providers.binding_revision(&provider_instance)
-            {
+            } else if preflight.fences.binding_changed(&state, &provider_instance) {
                 refusal = Some(
                     "Provider profile changed while checking its version. Send the message again."
                         .into(),
@@ -2529,7 +2526,7 @@ impl Engine {
                         .setup
                         .as_ref()
                         .is_some_and(|setup| setup.provider_instance == provider_instance))
-                    && preflight.generation != state.setup_generation)
+                    && preflight.fences.setup_changed(&state))
             {
                 refusal = Some(
                     "Provider setup changed while checking its version. Send the message again."
@@ -2619,7 +2616,7 @@ impl Engine {
             {
                 observed_version = Some((
                     provider_instance,
-                    preflight.check_generation,
+                    preflight.fences.check_generation,
                     version.version.clone(),
                 ));
             }
@@ -2761,7 +2758,7 @@ impl Engine {
                     return;
                 };
                 let provider = prepared.provider;
-                let check_generation = prepared.check_generation;
+                let check_generation = prepared.fences.check_generation;
                 let target = session_id.clone();
                 let runtime_turn = turn_id.clone();
                 let task = tokio::spawn(async move {
@@ -3102,22 +3099,6 @@ enum Effect {
         control: ProviderControl,
         permit: ResponsePermit,
     },
-}
-fn fragment_count(fragment: &str) -> Result<u32, &'static str> {
-    if fragment.is_empty() {
-        return Ok(1);
-    }
-    let mut start = 0;
-    let mut count: u32 = 0;
-    while start < fragment.len() {
-        let mut end = start.saturating_add(64 * 1024).min(fragment.len());
-        while !fragment.is_char_boundary(end) {
-            end -= 1;
-        }
-        count = count.checked_add(1).ok_or("History sequence exhausted")?;
-        start = end;
-    }
-    Ok(count)
 }
 fn revoke(state: &mut State, session_id: &str) {
     if let Some(permits) = state.response_permits.remove(session_id) {

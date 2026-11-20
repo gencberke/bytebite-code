@@ -620,13 +620,6 @@ fn write_update(tx: &Transaction<'_>, update: &EntityUpdate) -> Result<(), Strin
         EntityUpdate::SettingRemoved { key } => tx.execute("DELETE FROM settings WHERE key=?1", [key]),
         EntityUpdate::ProjectChanged { project } => tx.execute("INSERT INTO projects VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET root=excluded.root,position=excluded.position,payload=excluded.payload", params![project.id, project.root, project.position, json(project)?]),
         EntityUpdate::ProjectRemoved { project_id } => tx.execute("DELETE FROM projects WHERE id=?1", [project_id]),
-        EntityUpdate::SessionRemoved { session_id } => {
-            tx.execute("DELETE FROM requests WHERE session_id=?1", [session_id]).map_err(|e| e.to_string())?;
-            tx.execute("DELETE FROM items WHERE session_id=?1", [session_id]).map_err(|e| e.to_string())?;
-            tx.execute("DELETE FROM turns WHERE session_id=?1", [session_id]).map_err(|e| e.to_string())?;
-            tx.execute("DELETE FROM receipts WHERE session_id=?1", [session_id]).map_err(|e| e.to_string())?;
-            tx.execute("DELETE FROM sessions WHERE id=?1", [session_id])
-        },
         EntityUpdate::SessionChanged { session } => tx.execute("INSERT INTO sessions VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![session.id, json(session)?]),
         EntityUpdate::TurnChanged { session_id, turn } => tx.execute("INSERT INTO turns VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![turn.id, session_id, turn.position, json(turn)?]),
         EntityUpdate::ItemChanged { session_id, item } => tx.execute("INSERT INTO items VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![item.id, session_id, item.turn_id, item.position, json(&saved_item(item))?]),

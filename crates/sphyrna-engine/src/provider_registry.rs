@@ -125,7 +125,7 @@ impl ProviderRegistry {
             .iter()
             .find(|profile| profile.provider_instance == id)?;
         let home = Path::new(&profile.config_home);
-        if !home.is_dir() || home.canonicalize().ok().as_deref() != Some(home) {
+        if !super::directory_identity::directory_unchanged(home) {
             return None;
         }
         self.named.get(id).cloned()
