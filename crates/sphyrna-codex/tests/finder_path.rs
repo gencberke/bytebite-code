@@ -88,15 +88,12 @@ exec {binary} "$@"
     fs::write(root.join("codex-home/continue"), "").unwrap();
 }
 
-async fn inspect_and_run(root: &Path, name: &str, provider: &dyn Provider) {
+async fn inspect_and_run(root: &Path, name: &str, provider: &dyn Provider) -> Result<(), String> {
     let workspace = root.join("workspace");
     let availability = provider
         .inspect(workspace.clone(), None)
         .await
-        .unwrap_or_else(|error| {
-            let journal = fs::read_to_string(root.join(format!("{name}-child-tools")));
-            panic!("{name}: {error}. Child journal: {journal:?}")
-        });
+        .map_err(|e| format!("{name} inspect: {e}"))?;
     assert_eq!(
         Path::new(&availability.executable),
         root.join("login tools").join(name)
@@ -125,8 +122,8 @@ async fn inspect_and_run(root: &Path, name: &str, provider: &dyn Provider) {
         provider.run(request, controls, events),
     )
     .await
-    .unwrap()
-    .unwrap();
+    .map_err(|e| format!("{name} run timeout: {e}"))?
+    .map_err(|e| format!("{name} run: {e}"))?;
     let mut complete = false;
     while let Ok(event) = received.try_recv() {
         if matches!(
@@ -138,7 +135,10 @@ async fn inspect_and_run(root: &Path, name: &str, provider: &dyn Provider) {
             complete = true;
         }
     }
-    assert!(complete);
+    if !complete {
+        return Err(format!("{name}: missing completed event"));
+    }
+    Ok(())
 }
 
 async fn child(root: &Path) {
@@ -154,11 +154,20 @@ async fn child(root: &Path) {
         CodexProvider::installed(CodexSearch::environment()).with_home(root.join("codex-home"));
     let claude =
         ClaudeProvider::installed(ClaudeSearch::environment()).with_home(root.join("claude-home"));
-    inspect_and_run(root, "codex", &codex).await;
-    inspect_and_run(root, "claude", &claude).await;
+    let (codex, claude) = tokio::join!(
+        inspect_and_run(root, "codex", &codex),
+        inspect_and_run(root, "claude", &claude),
+    );
+    if codex.is_err() || claude.is_err() {
+        let journals = ["shell-calls", "codex-child-tools", "claude-child-tools"]
+            .map(|name| (name, fs::read_to_string(root.join(name))));
+        panic!("Codex: {codex:?}; Claude: {claude:?}; child journals: {journals:?}");
+    }
     let explicit_codex =
         CodexProvider::new(root.join("login tools/codex")).with_home(root.join("codex-home"));
-    inspect_and_run(root, "codex", &explicit_codex).await;
+    inspect_and_run(root, "codex", &explicit_codex)
+        .await
+        .unwrap();
     assert_eq!(
         fs::read_to_string(root.join("shell-calls")).unwrap(),
         "start\n"

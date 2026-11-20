@@ -697,17 +697,8 @@ mod mac {
             BlockingStream::connect(directory.join("stdin.sock")).map_err(|e| e.to_string())?;
         let output =
             BlockingStream::connect(directory.join("stdout.sock")).map_err(|e| e.to_string())?;
-        input.shutdown(Shutdown::Write).map_err(|e| e.to_string())?;
+        let bootstrap = read_bootstrap(&mut input)?;
         output.shutdown(Shutdown::Read).map_err(|e| e.to_string())?;
-        let mut length = [0; 4];
-        input.read_exact(&mut length).map_err(|e| e.to_string())?;
-        let length = u32::from_be_bytes(length) as usize;
-        if length > crate::FRAME_LIMIT {
-            return Err("Runtime launch data is oversized".into());
-        }
-        let mut bytes = vec![0; length];
-        input.read_exact(&mut bytes).map_err(|e| e.to_string())?;
-        let bootstrap: Bootstrap = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         // Read exactly the launch frame so no following JSONL bytes are consumed.
         // Separate sockets preserve independent stdin closure and stdout draining.
         let mut command = Command::new(OsString::from_vec(bootstrap.executable));
@@ -772,9 +763,48 @@ mod mac {
             .exec();
         Err(format!("Could not execute Provider: {error}"))
     }
+    fn read_bootstrap(input: &mut BlockingStream) -> Result<Bootstrap, String> {
+        // Probes close the host input after sending the frame. On macOS the
+        // half-close then reports ENOTCONN while the buffered frame is still readable.
+        if let Err(error) = input.shutdown(Shutdown::Write)
+            && error.raw_os_error() != Some(libc::ENOTCONN)
+        {
+            return Err(error.to_string());
+        }
+        let mut length = [0; 4];
+        input.read_exact(&mut length).map_err(|e| e.to_string())?;
+        let length = u32::from_be_bytes(length) as usize;
+        if length > crate::FRAME_LIMIT {
+            return Err("Runtime launch data is oversized".into());
+        }
+        let mut bytes = vec![0; length];
+        input.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+        serde_json::from_slice(&bytes).map_err(|error| error.to_string())
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn reads_probe_bootstrap_after_host_closes_input() {
+            let (mut host, mut launcher) = BlockingStream::pair().unwrap();
+            let bootstrap = Bootstrap {
+                executable: b"/usr/bin/true".to_vec(),
+                arguments: vec![b"--version".to_vec()],
+                environment: Vec::new(),
+                version_probe: true,
+                request_input: false,
+            };
+            let frame = serde_json::to_vec(&bootstrap).unwrap();
+            host.write_all(&(frame.len() as u32).to_be_bytes()).unwrap();
+            host.write_all(&frame).unwrap();
+            drop(host);
+            let received = read_bootstrap(&mut launcher).unwrap();
+            assert_eq!(received.executable, bootstrap.executable);
+            assert_eq!(received.arguments, bootstrap.arguments);
+            assert!(received.version_probe);
+        }
 
         struct ChildGuard(std::process::Child);
         impl Drop for ChildGuard {
