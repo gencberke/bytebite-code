@@ -2,6 +2,7 @@ import type { SessionWorkControl, WorkControlOptions } from '@/app-source/work-c
 import type { RuntimeModeView } from '@/components/composer/composer-view'
 import type { WorkControlView } from '@/components/composer/work-control-view'
 import type { Turn, WorkModeCatalog } from '@/generated/contracts'
+import { queuedAttachmentChip } from './attachment-mapping'
 
 // Provisional native-mode set for the simulated source; real capabilities remain absent.
 export const workModes: RuntimeModeView[] = [
@@ -63,6 +64,7 @@ export function workControlView(
     messages: control.queue.map((message) => ({
       id: message.id,
       text: message.text,
+      attachments: message.attachments?.map(queuedAttachmentChip),
       settingsLabel: workOptionsLabel(message.options, modelLabel, control.catalog)
     })),
     canSteer: canSteerTurn(control, turn),

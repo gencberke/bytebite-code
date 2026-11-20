@@ -624,6 +624,46 @@ cases unverified; previous successful evidence is not substituted into a run.
 Existing physical hover/keyboard debt stays open.
 
 
+## Message attachments
+
+Run `pnpm test:native --built --ui-parity --case attachments` for the scripted
+Codex and Claude peers. The actual WebKit renderer receives browser-synthetic
+file drop and clipboard events and sends their bytes through real IPC and
+preparation. Codex covers an unsupported file, attachments-only Send while a
+real preparation command is held before transport, queued attachment preview
+and removal, and saved previews and one queued dispatch after Stop and Quit.
+Claude verifies its native image and named text blocks. The long text paste
+uses the same renderer intake as clipboard text. This run writes light/dark
+pairs for the drop overlay, image preview and queued attachment. It does not
+touch the system clipboard or exercise Finder or the native picker.
+
+For native pick, drop, and paste, use the foreground
+`SPHYRNA_MANUAL_PICKER=1 pnpm test:native --built --ui-parity --case attachments-native-input`
+handoff. The picker request file lists the action and the exact scratch file
+under `file`. Handle requests in order.
+
+1. `pick-attachment`: In the macOS chooser, press Command-Shift-G, enter the
+   requested image path, and choose Open.
+2. `drop-attachment`: Reveal the requested text file in Finder and drag it
+   onto the composer in the staged Sphyrna window.
+3. `paste-attachment`: Use only the text in the requested scratch file. Paste
+   it into the acceptance composer with a native app paste that restores the
+   previous clipboard, or open the scratch file as text, select all, copy,
+   and press Command-V yourself. The test does not read or write the system
+   clipboard directly.
+
+After each action, reply with its matching request ID and status `applied`,
+as in the project picker above. The paste observer admits only an actual
+trusted paste event containing the exact scratch text. The case checks the
+prepared previews and exact provider payload, removes the three scratch
+sources after sending, and reopens their saved previews. A run without the
+foreground handoff exits 3 as unverified.
+
+Use `SPHYRNA_MANUAL_PICKER=1 pnpm test:native --built --ui-parity --case attachments-native-paste`
+to repeat only the paste handoff, sending, and saved preview after deletion of
+the scratch source. The physical cases take best-effort screenshots directly.
+The scripted attachment parity case supplies the light and dark pairs.
+
 ## Evidence records and current-tree limits
 
 The [archive index](archive/README.md) routes to each accepted package's exact

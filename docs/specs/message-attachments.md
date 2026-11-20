@@ -1,8 +1,8 @@
 # Message attachments
 
 Status: agreed. The engine and protocol acceptance cover locally prepared
-attachments. Native pick, drop, paste, previews, and the owner review remain
-part of [GEN-23](https://linear.app/gencberke/issue/GEN-23).
+attachments. The desktop connects native pick, drop, paste and previews.
+Native acceptance and owner review remain part of [GEN-23](https://linear.app/gencberke/issue/GEN-23).
 Source: D-39, D-50, O21, [J07 findings](../reference/journey-j07-attachments-findings.md),
 and T3 Code `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`,
 `apps/server/src/orchestration-v2/AttachmentClaims.ts`,
@@ -15,7 +15,17 @@ An attachment gets an opaque ID when its local bytes have been read and its
 provider input is ready. A draft can keep prepared attachments when one item
 fails. The user can remove or retry failed preparation. Sending a message with
 an unknown, duplicate, already claimed, or wrong-draft ID refuses the whole
-message. A message can contain attachments without additional text. In that case a new Session takes its title from the first attachment name. Automatic title generation requires message text.
+message. A message can contain attachments without additional text. In that
+case a new Session takes its title from the first attachment name. Automatic
+title generation requires message text.
+
+Send and Queue capture the text and attachment identities immediately, then
+wait for the captured preparations. If any preparation fails, the composer
+keeps the draft and ready files. A subsequent send waits for a fresh user
+action. Switching the launch target during preparation leaves the original
+draft intact. Pasting plain text of at least 32 KiB creates a prepared text
+attachment named `pasted-text.txt`, with a numbered suffix when needed. Smaller
+plain-text pastes stay in the message editor.
 
 | Input | Preparation | Provider input |
 | --- | --- | --- |
@@ -70,7 +80,9 @@ entry, and attachment identity.
 ## Host and UI connection
 
 - `pick_attachment_files` authorizes a selection and returns paths. The
-  `message-attachment-drop` event delivers authorized dropped paths.
+  `message-attachment-drop` enter/leave/drop events share one drag identity.
+  The composer captures its target on entry, before the host grants dropped
+  paths. A stale gesture does not attach files to the next draft.
 - `prepare_message_attachment` takes optional `draftSessionId` and an
   `input` of kind `selectedPath` with `path`, or `bytes` with `name`
   and `dataBase64`. It returns the attachment's ID, name, kind, canonical

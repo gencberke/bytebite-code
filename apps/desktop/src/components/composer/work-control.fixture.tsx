@@ -39,3 +39,28 @@ const steeringReceipt = (status: 'applied' | 'rejected', reason?: string) =>
 
 export const applied = steeringReceipt('applied')
 export const rejected = steeringReceipt('rejected', 'Codex refused the steer: scripted steer refused')
+
+// Pending GEN-23 native comparison for an active queue row whose input cannot steer the Turn.
+export const queuedAttachment = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <WorkControlDock
+        view={{
+          messages: [
+            {
+              id: 'queued-image',
+              text: 'Follow up with the queued image',
+              settingsLabel: 'GPT-6 Luna · medium · Workspace write',
+              attachments: [{ id: 'image', name: 'queued.png', kind: 'image', status: 'ready' }]
+            }
+          ],
+          canSteer: true,
+          active: true,
+          stopVisible: false
+        }}
+        onInspectAttachment={() => {}}
+        {...actions}
+      />
+    </ChatFrame>
+  )
+})

@@ -1,14 +1,18 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { FilePlus } from 'lucide-react'
 
-/** Routes browser file metadata; the source owns preparation and platform effects. */
+/** Routes browser files and paste; the source owns preparation and platform effects. */
 export function AttachmentIntake({
   children,
   onFiles,
+  onTextPaste,
+  nativeDragging = false,
   preview = false
 }: {
   children: ReactNode
   onFiles(origin: 'drop' | 'paste', files: File[]): void
+  onTextPaste?: (text: string) => boolean
+  nativeDragging?: boolean
   preview?: boolean
 }) {
   const depth = useRef(0)
@@ -49,11 +53,13 @@ export function AttachmentIntake({
         if (files.length) {
           event.preventDefault()
           onFiles('paste', files)
+        } else if (onTextPaste?.(event.clipboardData.getData('text/plain'))) {
+          event.preventDefault()
         }
       }}
     >
       {children}
-      {dragging || preview ? (
+      {dragging || nativeDragging || preview ? (
         <div
           data-slot="attachment-drop-overlay"
           // ui-check-ignore box: a drop target is attention, so it keeps its dashed edge

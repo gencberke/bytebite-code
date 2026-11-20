@@ -4,7 +4,10 @@ use std::{
     collections::VecDeque,
     fs::{File, OpenOptions},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewEvent};
 use tauri_plugin_dialog::DialogExt;
@@ -16,6 +19,8 @@ struct SelectedFile {
 
 pub struct AttachmentSelections {
     files: Mutex<VecDeque<SelectedFile>>,
+    drag: Mutex<Option<u64>>,
+    next_drag: AtomicU64,
     preparation: Arc<tokio::sync::Semaphore>,
 }
 
@@ -23,6 +28,8 @@ impl Default for AttachmentSelections {
     fn default() -> Self {
         Self {
             files: Mutex::default(),
+            drag: Mutex::default(),
+            next_drag: AtomicU64::new(1),
             preparation: Arc::new(tokio::sync::Semaphore::new(1)),
         }
     }
@@ -64,16 +71,48 @@ impl AttachmentSelections {
     }
 }
 
+/// An enter event captures the renderer's current draft before asynchronous file grants finish.
+#[derive(Clone, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum AttachmentDrag {
+    Enter { id: u64 },
+    Leave { id: u64 },
+    Drop { id: u64, paths: Vec<String> },
+}
+
+const ATTACHMENT_DRAG_EVENT: &str = "message-attachment-drop";
+
 pub fn on_webview_event(webview: &tauri::Webview, event: &WebviewEvent) {
-    if webview.label() == "main"
-        && let WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event
-    {
-        let webview = webview.clone();
-        let paths = paths.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            let paths = webview.state::<AttachmentSelections>().grant(paths);
-            let _ = webview.emit("message-attachment-drop", paths);
-        });
+    if webview.label() != "main" {
+        return;
+    }
+    let WebviewEvent::DragDrop(event) = event else {
+        return;
+    };
+    let selections = webview.state::<AttachmentSelections>();
+    match event {
+        tauri::DragDropEvent::Enter { .. } => {
+            let id = selections.next_drag.fetch_add(1, Ordering::Relaxed);
+            *selections.drag.lock().unwrap() = Some(id);
+            let _ = webview.emit(ATTACHMENT_DRAG_EVENT, AttachmentDrag::Enter { id });
+        }
+        tauri::DragDropEvent::Leave => {
+            if let Some(id) = selections.drag.lock().unwrap().take() {
+                let _ = webview.emit(ATTACHMENT_DRAG_EVENT, AttachmentDrag::Leave { id });
+            }
+        }
+        tauri::DragDropEvent::Drop { paths, .. } => {
+            let Some(id) = selections.drag.lock().unwrap().take() else {
+                return;
+            };
+            let webview = webview.clone();
+            let paths = paths.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let paths = webview.state::<AttachmentSelections>().grant(paths);
+                let _ = webview.emit(ATTACHMENT_DRAG_EVENT, AttachmentDrag::Drop { id, paths });
+            });
+        }
+        _ => {}
     }
 }
 

@@ -41,6 +41,7 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
         queue: session.queue.entries.map((entry) => ({
           id: entry.id,
           text: entry.text,
+          ...(entry.attachments?.length ? { attachments: entry.attachments } : {}),
           options: { selection: { ...entry.modelSelection }, runtimeMode: entry.runtimeMode, ...entry.workModes }
         })),
         paused: session.queue.paused,

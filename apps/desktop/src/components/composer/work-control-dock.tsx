@@ -10,22 +10,27 @@ export function WorkControlDock({
   onResume,
   onDelete,
   onSteer,
+  onInspectAttachment,
   onStop
 }: {
   view: WorkControlView
   onResume(): void
   onDelete(id: string): void
   onSteer(id: string): void
+  onInspectAttachment?(messageId: string, attachmentId: string): void
   onStop(): void
 }) {
   return (
     <section data-slot="work-control" className="flex flex-col gap-2 text-xs text-chat-foreground-faint">
-      <QueuedMessages messages={view.messages} canSteer={view.canSteer} onDelete={onDelete} onSteer={onSteer} />
+      <QueuedMessages
+        messages={view.messages}
+        canSteer={view.canSteer}
+        onDelete={onDelete}
+        onSteer={onSteer}
+        onInspectAttachment={onInspectAttachment}
+      />
       {(view.paused ?? !!view.pausedReason) && view.messages.length ? (
-        <div
-          className="surface-card flex items-center justify-between gap-3 px-3 py-2"
-          role="status"
-        >
+        <div className="surface-card flex items-center justify-between gap-3 px-3 py-2" role="status">
           <div className="min-w-0">
             <p className="font-medium">Queue paused</p>
             <p className="mt-0.5 text-muted-foreground">{view.pausedReason ?? 'Resume queued work when ready.'}</p>

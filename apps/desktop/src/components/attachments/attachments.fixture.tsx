@@ -95,3 +95,23 @@ export const editorSystemPosition = defineFixture({
       />
     )
 })
+
+// Pending GEN-23 native comparison. The mock document preview keeps its existing fixture.
+export const imagePreview = defineFixture({
+  render: () => (
+    <AttachmentPreview
+      view={{
+        id: 'reference',
+        name: 'reference.png',
+        kind: 'image',
+        typeLabel: 'image/png',
+        sizeLabel: '194 B',
+        originLabel: 'Dropped file',
+        status: 'ready',
+        previewUrl:
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABACAIAAABqVuVZAAAAiUlEQVR4nO3QMQ2AQADAwLeEFFZmRkSgAEkYwgQOnpEOl1RAc2NZT00avx/EAwQIECBA4QABAgQIUDhAgAABAhQOECBAgACFG8+9axIgQIAAAQoHCBAgQIDCAQIECBCgcIAAAQIEKBygL6DtOjQJECBAgACFAwQIECBA4QABAgQIUDhAgAAB+rMXbPQzzpETn4EAAAAASUVORK5CYII='
+      }}
+      onClose={() => {}}
+    />
+  )
+})

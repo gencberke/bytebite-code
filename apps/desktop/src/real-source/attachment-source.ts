@@ -1,0 +1,252 @@
+import { attachmentTargetKey } from '../app-source/attachment-source.ts'
+import type {
+  AttachmentDragEvent,
+  AttachmentIntakeResult,
+  AttachmentOrigin,
+  AttachmentPreviewTarget,
+  AttachmentSample,
+  AttachmentState,
+  AttachmentTarget,
+  DraftAttachment,
+  NativeAttachmentSource,
+  PreparedNativeSend
+} from '../app-source/attachment-source'
+import type { MessageAttachment, MessageAttachmentContent, MessageAttachmentInput } from '../generated/contracts'
+
+type IntakeFile = { kind: 'selectedPath'; path: string } | { kind: 'file'; file: File }
+type IntakeRecord = {
+  target: AttachmentTarget
+  input: IntakeFile
+  view: DraftAttachment
+  prepared?: MessageAttachment
+  task?: Promise<void>
+}
+type Port = {
+  pick(): Promise<string[]>
+  listenDrag(listener: (event: AttachmentDragEvent) => void): Promise<() => void>
+  prepare(draftSessionId: string | null, input: MessageAttachmentInput): Promise<MessageAttachment>
+  remove(draftSessionId: string | null, attachmentId: string): Promise<void>
+  readDraft(draftSessionId: string | null, attachmentId: string): Promise<MessageAttachmentContent>
+  readMessage(sessionId: string, itemId: string, attachmentId: string): Promise<MessageAttachmentContent>
+  readQueue(sessionId: string, queuedMessageId: string, attachmentId: string): Promise<MessageAttachmentContent>
+}
+
+const fileLimit = 8 * 1024 * 1024
+const maxAttachments = 8
+const owner = (target: AttachmentTarget) => (target.kind === 'session' ? target.id : null)
+const errorText = (error: unknown) =>
+  error instanceof Error ? error.message : typeof error === 'string' ? error : 'The attachment could not be prepared.'
+
+async function inputFor(input: IntakeFile): Promise<MessageAttachmentInput> {
+  // Native picker/drop paths are one-use selection grants. Arbitrary paths are never read here.
+  if (input.kind === 'selectedPath') return input
+  const file = input.file
+  if (file.size > fileLimit) throw new Error('Choose a file up to 8 MiB.')
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  let binary = ''
+  for (let offset = 0; offset < bytes.length; offset += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000))
+  return { kind: 'bytes', name: file.name, dataBase64: btoa(binary) }
+}
+
+export function attachmentPreview(content: MessageAttachmentContent): AttachmentSample {
+  if (content.attachment.kind === 'image' && /^image\/(?:png|jpeg|gif|webp)$/.test(content.attachment.mimeType))
+    return { imageDataUrl: `data:${content.attachment.mimeType};base64,${content.dataBase64}` }
+  return { text: content.textPreview ?? undefined }
+}
+
+/** The renderer tracks per-draft intent; the host owns original bytes and every attachment claim. */
+export class RealAttachments implements NativeAttachmentSource {
+  private state: AttachmentState = { drafts: {}, saved: [] }
+  private readonly records = new Map<string, IntakeRecord>()
+  private readonly listeners = new Set<() => void>()
+  private closed = false
+  private readonly port: Port
+  private readonly commandId: () => string
+
+  constructor(port: Port, commandId: () => string) {
+    this.port = port
+    this.commandId = commandId
+  }
+
+  read = () => this.state
+  subscribe = (listener: () => void) => {
+    if (!this.closed) this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+  listenDrag = (listener: (event: AttachmentDragEvent) => void) => this.port.listenDrag(listener)
+  draft = (target: AttachmentTarget) => this.state.drafts[attachmentTargetKey(target)] ?? []
+
+  async pick(target: AttachmentTarget, isCurrent: () => boolean) {
+    if (this.closed) return { ids: [] }
+    const paths = await this.port.pick()
+    if (this.closed || !isCurrent()) return { ids: [] }
+    return this.paths(target, 'select', paths)
+  }
+
+  paths(target: AttachmentTarget, origin: 'select' | 'drop', paths: string[]) {
+    return this.intake(
+      target,
+      origin,
+      [...new Set(paths)].map((path) => ({ kind: 'selectedPath', path }))
+    )
+  }
+
+  files(target: AttachmentTarget, origin: 'drop' | 'paste', files: File[]) {
+    return this.intake(
+      target,
+      origin,
+      files.map((file) => ({ kind: 'file', file }))
+    )
+  }
+
+  private intake(target: AttachmentTarget, origin: AttachmentOrigin, inputs: IntakeFile[]): AttachmentIntakeResult {
+    if (this.closed) return { ids: [] }
+    const ids: string[] = []
+    const slots = Math.max(0, maxAttachments - this.draft(target).length)
+    for (const input of inputs.slice(0, slots)) {
+      const id = this.commandId()
+      const file = input.kind === 'file' ? input.file : undefined
+      const name = input.kind === 'file' ? input.file.name : (input.path.split('/').at(-1) ?? '')
+      const record: IntakeRecord = {
+        target: { ...target },
+        input,
+        view: {
+          id,
+          origin,
+          name,
+          size: file?.size ?? 0,
+          type: file?.type ?? '',
+          kind: file?.type.startsWith('image/') ? 'image' : 'file',
+          status: 'preparing'
+        }
+      }
+      this.records.set(id, record)
+      record.task = this.prepare(record)
+      ids.push(id)
+    }
+    if (ids.length) this.publish(target)
+    return { ids, reason: inputs.length > slots ? 'A message can contain up to eight attachments.' : undefined }
+  }
+
+  private async prepare(record: IntakeRecord) {
+    const id = record.view.id
+    try {
+      const input = await inputFor(record.input)
+      if (this.records.get(id) !== record || this.closed) return
+      const prepared = await this.port.prepare(owner(record.target), input)
+      if (this.records.get(id) !== record || this.closed) {
+        await this.port.remove(owner(record.target), prepared.id)
+        return
+      }
+      record.prepared = prepared
+      record.view = {
+        ...record.view,
+        name: prepared.name,
+        type: prepared.mimeType,
+        size: prepared.sizeBytes,
+        kind: prepared.kind === 'image' ? 'image' : 'file',
+        status: 'ready',
+        error: undefined
+      }
+    } catch (error) {
+      if (this.records.get(id) !== record || this.closed) return
+      record.view = { ...record.view, status: 'error', error: errorText(error) }
+    }
+    this.publish(record.target)
+  }
+
+  async retry(target: AttachmentTarget, id: string, isCurrent: () => boolean) {
+    const record = this.owned(target, id)
+    if (!record || record.view.status !== 'error') return
+    if (record.input.kind === 'selectedPath') {
+      // Recovery never reopens an expired path grant. The user chooses the same file afresh.
+      const paths = await this.port.pick()
+      if (!paths.includes(record.input.path)) return
+    }
+    if (this.closed || !isCurrent() || this.owned(target, id) !== record || record.view.status !== 'error') return
+    record.view = { ...record.view, status: 'preparing', error: undefined }
+    record.task = this.prepare(record)
+    this.publish(target)
+  }
+
+  async remove(target: AttachmentTarget, id: string) {
+    const record = this.owned(target, id)
+    if (!record) return
+    if (record.prepared) await this.port.remove(owner(target), record.prepared.id)
+    if (this.records.get(id) !== record) return
+    this.records.delete(id)
+    this.publish(target)
+  }
+
+  removeSession(sessionId: string) {
+    const target = { kind: 'session' as const, id: sessionId }
+    this.consume(
+      target,
+      this.draft(target).map((attachment) => attachment.id)
+    )
+  }
+
+  /** Wait only for the captured inputs. New choices cannot silently join this Send. */
+  async prepareSend(target: AttachmentTarget, clientIds: string[]): Promise<PreparedNativeSend> {
+    const captured = clientIds.map((id) => this.owned(target, id))
+    await Promise.all(captured.map((record) => record?.task))
+    const attachmentIds: string[] = []
+    for (const [index, record] of captured.entries()) {
+      if (this.closed || !record || this.owned(target, clientIds[index]!) !== record)
+        return { ready: false, reason: 'Attachments changed before this message could be sent.' }
+      if (!record.prepared) return { ready: false, reason: 'Retry or remove attachments that could not be prepared.' }
+      attachmentIds.push(record.prepared.id)
+    }
+    return { ready: true, attachmentIds, clientIds }
+  }
+
+  /** A positive receipt transfers ownership to the engine. It now serves the queue or history. */
+  consume(target: AttachmentTarget, clientIds: string[]) {
+    for (const id of clientIds) {
+      if (this.owned(target, id)) this.records.delete(id)
+    }
+    this.publish(target)
+  }
+
+  preview = async (source: AttachmentPreviewTarget): Promise<AttachmentSample> => {
+    let content: MessageAttachmentContent
+    switch (source.kind) {
+      case 'draft': {
+        const record = this.owned(source.target, source.attachmentId)
+        if (!record?.prepared) throw new Error('The draft attachment is not ready.')
+        content = await this.port.readDraft(owner(source.target), record.prepared.id)
+        break
+      }
+      case 'message':
+        content = await this.port.readMessage(source.sessionId, source.itemId, source.attachmentId)
+        break
+      case 'queue':
+        content = await this.port.readQueue(source.sessionId, source.queuedMessageId, source.attachmentId)
+        break
+    }
+    return attachmentPreview(content)
+  }
+
+  private owned(target: AttachmentTarget, id: string) {
+    const record = this.records.get(id)
+    return record && attachmentTargetKey(record.target) === attachmentTargetKey(target) ? record : undefined
+  }
+
+  private publish(target: AttachmentTarget) {
+    if (this.closed) return
+    const key = attachmentTargetKey(target)
+    const drafts = { ...this.state.drafts }
+    const items = [...this.records.values()].filter((record) => attachmentTargetKey(record.target) === key)
+    if (items.length) drafts[key] = items.map(({ view }) => view)
+    else delete drafts[key]
+    this.state = { ...this.state, drafts }
+    for (const listener of this.listeners) listener()
+  }
+
+  close() {
+    this.closed = true
+    this.records.clear()
+    this.listeners.clear()
+  }
+}

@@ -1,4 +1,5 @@
 import type { AttachmentInput, DraftAttachment, SavedAttachment } from '@/app-source/attachment-source'
+import type { MessageAttachment } from '@/generated/contracts'
 import type { AttachmentView } from '@/components/composer/composer-view'
 import type { AttachmentChoiceView, AttachmentDetailView } from '@/components/attachments/attachment-view'
 
@@ -18,7 +19,7 @@ export function attachmentChip(item: DraftAttachment): AttachmentView {
     previewUrl: item.preview?.imageDataUrl
   }
 }
-export function attachmentDetail(item: DraftAttachment | SavedAttachment): AttachmentDetailView {
+export function attachmentDetail(item: DraftAttachment | SavedAttachment, simulated = true): AttachmentDetailView {
   return {
     id: item.id,
     name: item.name,
@@ -31,7 +32,29 @@ export function attachmentDetail(item: DraftAttachment | SavedAttachment): Attac
     text: item.preview?.text,
     error: item.error,
     saved: 'messageId' in item,
-    previewNotice: 'Simulated preview. Original file metadata is preserved; no local file is opened.'
+    previewNotice: simulated
+      ? 'Simulated preview. Original file metadata is preserved; no local file is opened.'
+      : undefined
+  }
+}
+export function durableAttachmentDetail(item: MessageAttachment, kind: 'message' | 'queue'): AttachmentDetailView {
+  return {
+    id: item.id,
+    name: item.name,
+    kind: item.kind === 'image' ? 'image' : 'file',
+    typeLabel: item.mimeType,
+    sizeLabel: sizeLabel(item.sizeBytes),
+    originLabel: kind === 'queue' ? 'Queued attachment' : 'Sent attachment',
+    status: 'ready',
+    saved: kind === 'message'
+  }
+}
+export function queuedAttachmentChip(item: MessageAttachment): AttachmentView {
+  return {
+    id: item.id,
+    name: item.name,
+    kind: item.kind === 'image' ? 'image' : 'file',
+    status: 'ready'
   }
 }
 export function attachmentChoice(item: AttachmentInput, index: number): AttachmentChoiceView {

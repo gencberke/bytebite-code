@@ -84,11 +84,13 @@ export function SavedAttachments({ items, onInspect }: { items: AttachmentDetail
 export function AttachmentPreview({
   view,
   onClose,
-  onRetry
+  onRetry,
+  retryLabel = 'Retry preparation'
 }: {
   view: AttachmentDetailView
   onClose(): void
   onRetry?: () => void
+  retryLabel?: string
 }) {
   return (
     <Dialog
@@ -114,7 +116,7 @@ export function AttachmentPreview({
             <p className="text-sm text-destructive">{view.error}</p>
             {onRetry ? (
               <Button variant="outline" onClick={onRetry}>
-                Retry preparation
+                {retryLabel}
               </Button>
             ) : null}
           </div>

@@ -9,6 +9,8 @@ import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { CodexApp, jsonLines, until, waitForHistoryContent } from './codex-app.mjs'
 import { ClaudeApp } from './claude-app.mjs'
+import { claudeAttachments, codexAttachments } from './attachments.mjs'
+import { nativeAttachmentInput } from './attachment-input.mjs'
 import { claudeTurnProgress, codexTurnProgress } from './turn-progress.mjs'
 import { providerState } from './provider-state.mjs'
 import { providerProfiles } from './provider-profiles.mjs'
@@ -143,6 +145,9 @@ const regions = {
   claudeUpdateRow: '[data-provider-instance="claude"], [data-provider-instance="claude-default"]',
   providerUpdatePopup: '[role="dialog"][aria-label="Provider updates"]',
   checksSwitch: 'button[aria-label="Check for provider updates"]',
+  attachmentOverlay: '[data-slot="attachment-drop-overlay"]',
+  attachmentPreview: '[role="dialog"]',
+  attachmentQueue: '[data-slot="queued-messages"]',
   request: '[aria-label="Approval request"]',
   toolRun: '[data-slot="tool-run"]',
   taskDock: '[data-slot="docked-task-list"]',
@@ -303,15 +308,25 @@ const pairCases = ['main', 'approval', 'interrupt', 'failure', 'version', 'fixtu
 
 export async function runUiParityCapture({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
+  if (
+    ['attachments-native-input', 'attachments-native-paste'].includes(only) &&
+    (process.env.SPHYRNA_MANUAL_PICKER !== '1' || process.env.SPHYRNA_ACCEPTANCE_BACKGROUND === '1')
+  ) {
+    const error = 'Physical attachment intake requires the foreground manual picker handoff.'
+    await writeFile(join(run, 'results.json'), JSON.stringify([{ id: only, status: 'unverified', error }], null, 2))
+    throw Object.assign(new Error(error), { code: 'NATIVE_INPUT_UNVERIFIED', cases: 'ui-parity/results.json' })
+  }
   const results = []
   const selected =
     only === 'pairs'
       ? pairCases
-      : only === 'provider-updates'
-        ? ['provider-update-offline', 'provider-updates', 'provider-update-outdated', 'provider-update-quit']
-        : only
-          ? [only]
-          : undefined
+      : only === 'attachments'
+        ? ['attachments-codex', 'attachments-claude']
+        : only === 'provider-updates'
+          ? ['provider-update-offline', 'provider-updates', 'provider-update-outdated', 'provider-update-quit']
+          : only
+            ? [only]
+            : undefined
   const scenario = async (id, script, body, prepare, App = CodexApp) => {
     if (selected && !selected.includes(id)) return
     const app = new App(service, binary, run, id, script)
@@ -730,6 +745,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       const comparison =
         progressComparisons[selection] ??
         providerUpdateComparisons[selection] ??
+        (selection === 'attachments' ? attachmentComparison : undefined) ??
         (selection === 'local-error-log' ? logComparison : undefined) ??
         (selection === 'provider-profiles' ? providerProfilesComparison : undefined) ??
         (selection === 'provider-checks' ? providerChecksComparison : undefined) ??
@@ -875,6 +891,16 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await browser.url(origin)
       await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
     }
+  }
+  if (only?.startsWith('attachments')) {
+    const capture = (app) => (name) => shot(app, name, { keepFocus: true })
+    await scenario('attachments-codex', 'ordinary', async (app) => {
+      await codexAttachments(app, capture(app))
+      await captureFixtures(app, 'attachments')
+    })
+    await scenario('attachments-claude', 'resume', claudeAttachments, undefined, ClaudeApp)
+    await scenario('attachments-native-input', 'ordinary', nativeAttachmentInput)
+    await scenario('attachments-native-paste', 'ordinary', (app) => nativeAttachmentInput(app, { pasteOnly: true }))
   }
   if (only?.startsWith('provider-update')) {
     const updateCapture = (app) => (name) => shot(app, name, { keepFocus: true })
@@ -1248,6 +1274,20 @@ const providerUpdateComparisons = {
   'provider-update-outdated': providerUpdateComparison([
     ['outdated', 'status-bar/status-bar', 'stillOutdated', 'providerUpdatePopup']
   ])
+}
+
+const attachmentStates = [
+  ['attachments-drop-overlay', 'attachments/attachments', 'drop', 'attachmentOverlay'],
+  ['attachments-saved-image', 'attachments/attachments', 'imagePreview', 'attachmentPreview'],
+  ['attachments-queued', 'composer/work-control', 'queuedAttachment', 'attachmentQueue']
+]
+const attachmentComparison = {
+  fixtures: attachmentStates.map(([, file, state]) => [file, state]),
+  pairs: attachmentStates.map(([id, file, state, region]) => ({
+    id,
+    design: [shotName(file, state), region],
+    app: [id, region]
+  }))
 }
 
 const mcpApprovalPair = {

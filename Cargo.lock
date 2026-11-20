@@ -3724,6 +3724,7 @@ name = "sphyrna-desktop"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "serde",
  "sphyrna-claude",
  "sphyrna-codex",
  "sphyrna-contracts",

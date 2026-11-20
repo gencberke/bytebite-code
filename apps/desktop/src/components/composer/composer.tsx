@@ -33,6 +33,7 @@ type ComposerProps = {
   /** Offered in a read-only box whose session can take no more messages. */
   onStartNewSession?: () => void
   attachments?: AttachmentView[]
+  allowPendingAttachments?: boolean
   onAttach?: () => void
   onRemoveAttachment?: (id: string) => void
   onInspectAttachment?: (id: string) => void
@@ -76,6 +77,7 @@ export function Composer({
   readOnly,
   onStartNewSession,
   attachments = [],
+  allowPendingAttachments = false,
   onAttach,
   onRemoveAttachment,
   onInspectAttachment,
@@ -93,7 +95,11 @@ export function Composer({
 }: ComposerProps) {
   const textarea = useRef<HTMLTextAreaElement>(null)
   const hasDraft =
-    draft.trim().length > 0 || skills.length > 0 || attachments.some((attachment) => attachment.status === 'ready')
+    draft.trim().length > 0 ||
+    skills.length > 0 ||
+    attachments.some(
+      (attachment) => attachment.status === 'ready' || (allowPendingAttachments && attachment.status === 'pending')
+    )
   const modifierHeld = useModifierHeld(alternateMode !== undefined)
   const canSend = hasDraft && disabledReason === undefined
 

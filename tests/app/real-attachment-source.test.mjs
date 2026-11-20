@@ -1,0 +1,244 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import { ComposerFlow } from '../../apps/desktop/src/app/composer-flow.ts'
+import { RealAttachments } from '../../apps/desktop/src/real-source/attachment-source.ts'
+
+const draft = { kind: 'draft', id: 'project:ledger' }
+const other = { kind: 'draft', id: 'new' }
+const session = { kind: 'session', id: 'saved' }
+const text = new File(['fixture contents'], 'notes #1.txt', { type: 'text/plain' })
+const path = '/private/fixture notes.txt'
+const metadata = (id, name = text.name) => ({ id, name, kind: 'text', mimeType: 'text/plain', sizeBytes: 16 })
+const reply = (id) => ({ attachment: metadata(id), dataBase64: 'Zml4dHVyZQ==', textPreview: 'fixture' })
+const fixture = (overrides = {}) => {
+  const calls = []
+  let id = 0
+  const source = new RealAttachments(
+    {
+      pick: async () => [path],
+      listenDrag: async () => () => {},
+      prepare: async (owner, input) => {
+        calls.push(['prepare', owner, input])
+        return metadata(`host-${calls.length}`)
+      },
+      remove: async (owner, identifier) => {
+        calls.push(['remove', owner, identifier])
+      },
+      readDraft: async (owner, identifier) => {
+        calls.push(['draft', owner, identifier])
+        return reply(identifier)
+      },
+      readMessage: async (...args) => {
+        calls.push(['message', ...args])
+        return reply(args.at(-1))
+      },
+      readQueue: async (...args) => {
+        calls.push(['queue', ...args])
+        return reply(args.at(-1))
+      },
+      ...overrides
+    },
+    () => `client-${++id}`
+  )
+  return { source, calls }
+}
+
+test('a delayed picker result stays with the draft that opened it and a path retry requires another selection', async () => {
+  let allow = false
+  let picks = 0
+  let reads = 0
+  const { source } = fixture({
+    pick: async () => {
+      picks++
+      return [path]
+    },
+    prepare: async (owner, input) => {
+      assert.equal(owner, null)
+      assert.deepEqual(input, { kind: 'selectedPath', path })
+      reads++
+      if (reads === 1) throw new Error('The selected file could not be opened.')
+      return metadata('ready', 'fixture notes.txt')
+    }
+  })
+  const ignored = await source.pick(draft, () => allow)
+  assert.deepEqual(ignored.ids, [])
+  assert.deepEqual(source.draft(draft), [])
+  assert.equal(reads, 0)
+  allow = true
+  const {
+    ids: [clientId]
+  } = await source.pick(draft, () => allow)
+  await setImmediate()
+  assert.equal(source.draft(draft)[0].status, 'error')
+  assert.deepEqual(source.draft(other), [])
+  await source.retry(draft, clientId, () => allow)
+  const sent = await source.prepareSend(draft, [clientId])
+  assert.deepEqual(sent.attachmentIds, ['ready'])
+  assert.equal(picks, 3)
+})
+
+test('send preparation waits for its own exact inputs and consumes only those confirmed by the host', async () => {
+  const pending = []
+  const { source } = fixture({
+    prepare: (owner, input) => new Promise((resolve, reject) => pending.push({ owner, input, resolve, reject }))
+  })
+  const { ids } = source.files(session, 'paste', [text])
+  const captured = source.prepareSend(session, ids)
+  const {
+    ids: [newId]
+  } = source.files(session, 'paste', [text])
+  await setImmediate()
+  assert.equal(pending.length, 2)
+  assert.equal(pending[0].owner, session.id)
+  assert.deepEqual(pending[0].input, { kind: 'bytes', name: text.name, dataBase64: 'Zml4dHVyZSBjb250ZW50cw==' })
+  pending[0].resolve(metadata('host-original'))
+  assert.deepEqual(await captured, { ready: true, attachmentIds: ['host-original'], clientIds: ids })
+  source.consume(session, ids)
+  assert.equal(source.draft(session)[0].id, newId)
+  pending[1].reject(new Error('Unsupported input.'))
+  assert.equal((await source.prepareSend(session, [newId])).ready, false)
+  assert.equal(source.draft(session)[0].error, 'Unsupported input.')
+})
+
+test('late preparation is released for a removed draft and all preview routes preserve ownership', async () => {
+  let resolve
+  const { source, calls } = fixture({
+    prepare: () =>
+      new Promise((done) => {
+        resolve = done
+      })
+  })
+  const {
+    ids: [id]
+  } = source.files(session, 'paste', [text])
+  await setImmediate()
+  await source.remove(session, id)
+  resolve(metadata('orphan'))
+  await setImmediate()
+  assert.deepEqual(calls, [['remove', 'saved', 'orphan']])
+  assert.equal((await source.prepareSend(session, [id])).ready, false)
+  assert.deepEqual(
+    await source.preview({ kind: 'message', sessionId: 'saved', itemId: 'item', attachmentId: 'file' }),
+    { text: 'fixture' }
+  )
+  await source.preview({ kind: 'queue', sessionId: 'saved', queuedMessageId: 'entry', attachmentId: 'file' })
+  assert.deepEqual(calls.slice(1), [
+    ['message', 'saved', 'item', 'file'],
+    ['queue', 'saved', 'entry', 'file']
+  ])
+})
+
+test('attachment-only Send waits for the capture and does not follow a changed draft', async () => {
+  let target = draft
+  let complete
+  const calls = []
+  const { source } = fixture({
+    prepare: () =>
+      new Promise((resolve) => {
+        complete = resolve
+      })
+  })
+  const flow = new ComposerFlow(
+    {
+      attachments: source,
+      commandId: () => 'submit',
+      submit: async (command) => {
+        calls.push(command)
+        return { accepted: true, sessionId: 'new-session' }
+      }
+    },
+    () => {
+      const selectedTarget = target
+      return {
+        target,
+        canSubmitDraft: () => target === selectedTarget,
+        beforeSend: () => undefined,
+        firstMessageAccepted: () => {}
+      }
+    }
+  )
+  flow.files('paste', [text])
+  const sending = flow.send()
+  await setImmediate()
+  assert.equal(flow.read().sending, true)
+  assert.deepEqual(calls, [])
+  target = other
+  flow.setDraft('keep this separate draft')
+  complete(metadata('parent'))
+  await sending
+  assert.match(flow.read().error, /draft changed/)
+  assert.deepEqual(calls, [])
+  assert.equal(flow.readDraft(), 'keep this separate draft')
+  assert.equal(source.draft(draft).length, 1)
+
+  target = draft
+  await flow.send()
+  assert.deepEqual(calls, [
+    {
+      kind: 'submitAttachedMessage',
+      commandId: 'submit',
+      target: { kind: 'draft' },
+      text: '',
+      attachmentIds: ['parent']
+    }
+  ])
+  assert.deepEqual(source.draft(draft), [])
+  flow.close()
+})
+
+test('an attached queue entry keeps captured settings and never uses the steering port', async () => {
+  const modelSelection = { model: 'first', effort: 'medium', provider: 'codex' }
+  let next = modelSelection
+  let complete
+  const { source } = fixture({
+    prepare: () =>
+      new Promise((resolve) => {
+        complete = resolve
+      })
+  })
+  const calls = []
+  const flow = new ComposerFlow(
+    {
+      attachments: source,
+      commandId: () => 'queued',
+      submit: async (command) => {
+        calls.push(command)
+        return { accepted: true, sessionId: session.id }
+      },
+      workControl: {
+        read: () => ({ sessions: { [session.id]: { next: { selection: next } } } }),
+        steer: () => assert.fail('attached input cannot steer'),
+        enqueue: () => assert.fail('attached input requires its own admission command')
+      }
+    },
+    () => ({
+      target: session,
+      turnId: 'working',
+      block: { kind: 'turn-working' },
+      beforeSend: () => undefined,
+      firstMessageAccepted: () => assert.fail('the Session already exists')
+    })
+  )
+  flow.setDraft('follow up')
+  flow.files('paste', [text])
+  await flow.send('steer')
+  assert.match(flow.read().error, /cannot steer/)
+  const queuing = flow.send('queue')
+  await setImmediate()
+  next = { ...next, model: 'later' }
+  complete(metadata('attached-id'))
+  await queuing
+  assert.deepEqual(calls, [
+    {
+      kind: 'submitAttachedMessage',
+      commandId: 'queued',
+      target: { kind: 'queue', sessionId: session.id, modelSelection },
+      text: 'follow up',
+      attachmentIds: ['attached-id']
+    }
+  ])
+  assert.equal(flow.readDraft(), '')
+  assert.deepEqual(source.draft(session), [])
+  flow.close()
+})

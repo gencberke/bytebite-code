@@ -1,4 +1,4 @@
-import type { CommandReceipt, ModelSelection, WorkModeCatalog } from '../generated/contracts'
+import type { CommandReceipt, MessageAttachment, ModelSelection, WorkModeCatalog } from '../generated/contracts'
 
 // Supported configuration inputs; each provider supplies its allowed mode catalog.
 export type WorkOptions = {
@@ -13,7 +13,12 @@ export type WorkControlOptions = {
   runtimeMode?: string
   interactionMode?: WorkModes['interactionMode']
 }
-export type QueuedWork = { id: string; text: string; options: WorkControlOptions & { runtimeMode: string } }
+export type QueuedWork = {
+  id: string
+  text: string
+  options: WorkControlOptions & { runtimeMode: string }
+  attachments?: MessageAttachment[]
+}
 export type SessionWorkControl = {
   catalog?: WorkModeCatalog
   next: WorkControlOptions

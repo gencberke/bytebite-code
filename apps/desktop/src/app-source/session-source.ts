@@ -11,9 +11,14 @@ import type { AppearanceSource } from './appearance-source'
 import type { SidePanelSource } from './side-panel-source'
 import type { DiagnosticsSource } from './diagnostics-source'
 import type { HistorySource } from './history-source'
-import type { AttachmentSource } from './attachment-source'
+import type { AttachmentSource, NativeAttachmentSource } from './attachment-source'
 import type { EditorSource } from './editor-source'
 import type { RevertSource } from './revert-source'
+
+export type AttachedDraftDispatch = (
+  command: Extract<Command, { kind: 'submitAttachedMessage' }>,
+  isCurrent: () => boolean
+) => Promise<CommandReceipt>
 
 export type SessionMessageCommand = Extract<Command, { kind: 'startSession' | 'sendMessage' }>
 export type AttachmentDraftContext = { workspace: string; projectId: string | null }
@@ -48,11 +53,13 @@ export interface SessionSource {
   readonly sidePanels?: SidePanelSource
   readonly diagnostics?: DiagnosticsSource
   readonly history?: HistorySource
-  readonly attachments?: AttachmentSource
+  readonly attachments?: AttachmentSource | NativeAttachmentSource
   readonly editor?: EditorSource
   readonly revert?: RevertSource
   connect(observer: SessionObserver): SessionConnection
   submit(command: Command): Promise<CommandReceipt>
+  /** Fence launch submission against draft reconfiguration during attachment preparation. */
+  captureAttachedDraft?(): AttachedDraftDispatch
   /** Mock-only capability: admit and save the capture with the actual user Item. */
   submitWithAttachments?(
     command: SessionMessageCommand,

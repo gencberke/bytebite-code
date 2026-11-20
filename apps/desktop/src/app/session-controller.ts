@@ -665,6 +665,7 @@ export class SessionController {
   private composerContext = () => {
     const { selected, draftProjectId, workspaceDraft, control } = this.state
     const selectionGeneration = this.selectionGeneration
+    const configureGeneration = this.configureGeneration
     const target = this.composerTarget()
     const currentTarget = () =>
       !this.closed &&
@@ -672,6 +673,8 @@ export class SessionController {
       attachmentTargetKey(this.composerTarget()) === attachmentTargetKey(target)
     return {
       target,
+      isCurrent: currentTarget,
+      canSubmitDraft: () => currentTarget() && configureGeneration === this.configureGeneration,
       draft: selected ? undefined : { workspace: workspaceDraft.value, projectId: draftProjectId },
       turnId: control?.latestTurn?.id,
       block: this.block,

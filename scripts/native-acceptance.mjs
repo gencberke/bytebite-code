@@ -455,7 +455,7 @@ try {
         error: String(error),
         ...(process.argv.includes('--ui-focus') ? { cases: 'ui-focus/results.json' } : {}),
         ...(process.argv.includes('--paged-history') ? { cases: 'paged-history/results.json' } : {}),
-        ...(unverified && !process.argv.includes('--ui-focus') ? { cases: 'projects/results.json' } : {})
+        ...(unverified && !process.argv.includes('--ui-focus') ? { cases: error.cases ?? 'projects/results.json' } : {})
       },
       null,
       2

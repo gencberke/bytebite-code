@@ -2,11 +2,13 @@ import { HistoryTurn } from './history-turn'
 import { useSessionPaging } from './use-session-paging'
 import { RevertFlow } from '@/components/changes-panel/revert-flow'
 import { revertView } from './revert-mapping'
-import type { AttachmentTarget } from '@/app-source/attachment-source'
+import { attachmentTargetKey } from '@/app-source/attachment-source'
+import type { AttachmentPreviewTarget, AttachmentTarget } from '@/app-source/attachment-source'
 import { AttachmentIntake } from '@/components/attachments/attachment-intake'
 import { AttachmentPicker } from '@/components/attachments/attachment-picker'
 import { AttachmentFeedback, AttachmentPreview, SavedAttachments } from '@/components/attachments/attachment-details'
-import { attachmentChip, attachmentChoice, attachmentDetail } from './attachment-mapping'
+import { attachmentChip, attachmentChoice, attachmentDetail, durableAttachmentDetail } from './attachment-mapping'
+import { NativeAttachmentPreview } from './native-attachment-preview'
 import { SessionEditorNotice } from './session-editor-notice'
 import { OpenFileContext } from '@/components/session-timeline/file-reference'
 import { workspaceChangesView } from './workspace-changes-mapping'
@@ -60,7 +62,7 @@ import { PanelTools } from '@/components/side-panel/panel-tools'
 import { useSidePanel } from '@/components/side-panel/use-side-panel'
 import { changesTool, sidePanelStore } from './side-panel-mapping'
 import { DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
-import type { SessionSummary } from '@/generated/contracts'
+import type { HistoryItem, SessionSummary } from '@/generated/contracts'
 import { useShortcuts } from '@/lib/use-shortcuts'
 import { composerTurn } from './composer-mapping'
 import { approvalView, awaitingTitle } from './request-mapping'
@@ -102,6 +104,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [attachmentPickerTarget, setAttachmentPickerTarget] = useState<AttachmentTarget>()
   const [inspectingAttachment, setInspectingAttachment] = useState<string>()
+  const [nativeInspection, setNativeInspection] = useState<AttachmentPreviewTarget>()
   const [settingsPage, setSettingsPage] = useState<SettingsPageId>('general')
   const focusReturn = useRef('button[aria-label="Settings"]')
   const openSettings = (fromShortcut = false) => {
@@ -239,7 +242,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
       'previous-session': () => changeSelection(-1),
       'next-session': () => changeSelection(1)
     },
-    !settingsOpen && !attachmentPickerTarget && !inspectingAttachment && !state.revert?.operation
+    !settingsOpen && !attachmentPickerTarget && !inspectingAttachment && !nativeInspection && !state.revert?.operation
   )
 
   const sessionActions = (row: SessionSummary): SessionMenuActions => ({
@@ -314,23 +317,97 @@ export function SessionScreen({ controller }: { controller: SessionController })
       />
     ) : null
   const attachmentSource = controller.source.attachments
+  const native = controller.composer.native
+  const mockAttachments = attachmentSource && 'selectionChoices' in attachmentSource ? attachmentSource : undefined
+  const attachmentTarget = controller.attachmentTarget
+  const attachmentKey = attachmentTargetKey(attachmentTarget)
+  useEffect(() => {
+    setNativeInspection(undefined)
+  }, [attachmentKey, settingsOpen])
   const attached = controller.draftAttachments
   const attachmentReason =
     controller.attachmentBlockReason ?? (queueMode ? controller.attachmentQueueReason : undefined)
   const inspectedAttachment = [...attached, ...(composerState.attachments?.saved ?? [])].find(
     (item) => item.id === inspectingAttachment
   )
+  const inspectedDraft =
+    nativeInspection?.kind === 'draft' && attachmentTargetKey(nativeInspection.target) === attachmentKey
+      ? attached.find((item) => item.id === nativeInspection.attachmentId)
+      : undefined
+  const inspectedQueue =
+    nativeInspection?.kind === 'queue' && selected === nativeInspection.sessionId
+      ? control?.queue
+          .find((item) => item.id === nativeInspection.queuedMessageId)
+          ?.attachments?.find((item) => item.id === nativeInspection.attachmentId)
+      : undefined
+  const closeNativeInspection = () => setNativeInspection(undefined)
+  const savedMessageAttachments = (message: HistoryItem) =>
+    message.attachments?.length ? (
+      <>
+        <SavedAttachments
+          items={message.attachments.map((item) => durableAttachmentDetail(item, 'message'))}
+          onInspect={(attachmentId) =>
+            setNativeInspection({
+              kind: 'message',
+              sessionId: message.sessionId,
+              itemId: message.id,
+              attachmentId
+            })
+          }
+        />
+        {native &&
+        nativeInspection?.kind === 'message' &&
+        nativeInspection.sessionId === selected &&
+        nativeInspection.itemId === message.id
+          ? message.attachments
+              .filter((item) => item.id === nativeInspection.attachmentId)
+              .map((item) => (
+                <NativeAttachmentPreview
+                  key={item.id}
+                  source={native}
+                  target={nativeInspection}
+                  detail={durableAttachmentDetail(item, 'message')}
+                  onClose={closeNativeInspection}
+                />
+              ))
+          : null}
+      </>
+    ) : (
+      <SavedAttachments
+        items={controller
+          .savedAttachments({
+            sessionId: message.sessionId,
+            turnId: message.turnId,
+            messageId: message.id
+          })
+          .map((item) => attachmentDetail(item))}
+        onInspect={setInspectingAttachment}
+      />
+    )
   const composerContent = (
     <Composer
       draft={draft}
       attachments={attached.map(attachmentChip)}
-      onAttach={attachmentSource ? () => setAttachmentPickerTarget(controller.attachmentTarget) : undefined}
-      onRemoveAttachment={attachmentSource ? controller.removeAttachment : undefined}
-      onInspectAttachment={attachmentSource ? setInspectingAttachment : undefined}
+      allowPendingAttachments={!!native}
+      onAttach={
+        native
+          ? () => void controller.composer.pick()
+          : mockAttachments
+            ? () => setAttachmentPickerTarget(attachmentTarget)
+            : undefined
+      }
+      onRemoveAttachment={attachmentSource && !composerState.sending ? controller.removeAttachment : undefined}
+      onInspectAttachment={
+        native
+          ? (attachmentId) => setNativeInspection({ kind: 'draft', target: attachmentTarget, attachmentId })
+          : mockAttachments
+            ? setInspectingAttachment
+            : undefined
+      }
       attachmentFeedback={
         attachmentSource ? (
           <AttachmentFeedback
-            items={attached.map(attachmentDetail)}
+            items={attached.map((item) => attachmentDetail(item, !native))}
             reason={attachmentReason}
             onRetry={controller.retryAttachment}
           />
@@ -339,7 +416,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
       onDraftChange={setDraft}
       turn={composerTurn(storageError ? undefined : turn)}
       sendMode={queueMode ? 'queue' : 'send'}
-      alternateMode={workSource?.steer && canSteerTurn(control, turn) ? 'steer' : undefined}
+      alternateMode={!attached.length && workSource?.steer && canSteerTurn(control, turn) ? 'steer' : undefined}
       disabledReason={
         state.workControl?.configuring
           ? 'Updating work settings…'
@@ -433,12 +510,16 @@ export function SessionScreen({ controller }: { controller: SessionController })
   )
   const composer = attachmentSource ? (
     <AttachmentIntake
-      onFiles={(origin, files) =>
-        controller.intakeAttachments(
-          origin,
-          files.map(({ name, type, size }) => ({ name, type, size }))
-        )
-      }
+      nativeDragging={composerState.dragging}
+      onTextPaste={native ? controller.composer.pasteText : undefined}
+      onFiles={(origin, files) => {
+        if (native) controller.composer.files(origin, files)
+        else
+          controller.intakeAttachments(
+            origin,
+            files.map(({ name, type, size }) => ({ name, type, size }))
+          )
+      }}
     >
       {composerContent}
     </AttachmentIntake>
@@ -628,15 +709,15 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 onClose={controller.dismissRevert}
               />
             ) : null}
-            {attachmentPickerTarget && attachmentSource ? (
+            {attachmentPickerTarget && mockAttachments ? (
               <AttachmentPicker
-                choices={attachmentSource.selectionChoices.map(attachmentChoice)}
-                notice={attachmentSource.selectionNotice}
+                choices={mockAttachments.selectionChoices.map(attachmentChoice)}
+                notice={mockAttachments.selectionNotice}
                 onClose={() => setAttachmentPickerTarget(undefined)}
                 onSelect={(ids) => {
                   controller.intakeAttachments(
                     'select',
-                    attachmentSource.selectionChoices.filter((_, index) => ids.includes(String(index))),
+                    mockAttachments.selectionChoices.filter((_, index) => ids.includes(String(index))),
                     attachmentPickerTarget
                   )
                   setAttachmentPickerTarget(undefined)
@@ -652,6 +733,19 @@ export function SessionScreen({ controller }: { controller: SessionController })
                     ? () => controller.retryAttachment(inspectedAttachment.id)
                     : undefined
                 }
+              />
+            ) : null}
+            {native && nativeInspection && (inspectedDraft || inspectedQueue) ? (
+              <NativeAttachmentPreview
+                source={native}
+                target={nativeInspection}
+                detail={
+                  inspectedDraft
+                    ? attachmentDetail(inspectedDraft, false)
+                    : durableAttachmentDetail(inspectedQueue!, 'queue')
+                }
+                onClose={closeNativeInspection}
+                onRetry={inspectedDraft ? () => controller.retryAttachment(inspectedDraft.id) : undefined}
               />
             ) : null}
             {adopting && mockWorkspaces ? (
@@ -794,22 +888,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                           now={now}
                           modelLabel={modelLabel}
                           tokensLabel={simulated ? undefined : turnTokensLabel(row.progress?.usage)}
-                          attachments={
-                            composerState.attachments?.saved.some(
-                              (attachment) => attachment.messageId === row.userMessage.id
-                            ) ? (
-                              <SavedAttachments
-                                items={controller
-                                  .savedAttachments({
-                                    sessionId: row.sessionId,
-                                    turnId: row.id,
-                                    messageId: row.userMessage.id
-                                  })
-                                  .map(attachmentDetail)}
-                                onInspect={setInspectingAttachment}
-                              />
-                            ) : undefined
-                          }
+                          attachments={savedMessageAttachments(row.userMessage)}
                           workFooter={
                             <>
                               {pending.map((request) => (
@@ -889,6 +968,17 @@ export function SessionScreen({ controller }: { controller: SessionController })
                           void controller.workAction(() =>
                             controller.source.workControl!.remove(selected, id, controller.commandId())
                           )
+                        }
+                        onInspectAttachment={
+                          native
+                            ? (queuedMessageId, attachmentId) =>
+                                setNativeInspection({
+                                  kind: 'queue',
+                                  sessionId: selected,
+                                  queuedMessageId,
+                                  attachmentId
+                                })
+                            : undefined
                         }
                         onSteer={(id) => {
                           if (turn && workSource?.steerQueued)

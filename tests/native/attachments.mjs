@@ -1,0 +1,282 @@
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { readFile, rm, writeFile } from 'node:fs/promises'
+import { until } from './codex-app.mjs'
+import { inspect } from './durable-history.mjs'
+
+export const imageBase64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAGAAAABACAIAAABqVuVZAAAAiUlEQVR4nO3QMQ2AQADAwLeEFFZmRkSgAEkYwgQOnpEOl1RAc2NZT00avx/EAwQIECBA4QABAgQIUDhAgAABAhQOECBAgACFG8+9axIgQIAAAQoHCBAgQIDCAQIECBCgcIAAAQIEKBygL6DtOjQJECBAgACFAwQIECBA4QABAgQIUDhAgAAB+rMXbPQzzpETn4EAAAAASUVORK5CYII='
+const mime = 'image/png'
+const imageName = 'reference.png'
+const pastedName = 'pasted-text.txt'
+const pastedText = 'GEN-23 captured plain-text paste\n'.repeat(1100)
+const queuedImage = 'queued.png'
+const queuedText = 'Follow up with the queued image'
+const discardedName = 'discard.txt'
+const claudeFile = 'prepared.md'
+const claudeText = 'Captured Markdown from a disposable fixture.'
+const attachmentList = 'ul[aria-label="Attachments"]'
+const savedList = '[data-slot="saved-attachments"]'
+const message = (app) => app.browser.$('textarea[aria-label="Message"]')
+const send = (app) => app.browser.$('button[aria-label="Send"]')
+const inspectButton = (name) => `button[aria-label="Inspect ${name}"]`
+const inspection = (app, selector, name) => app.browser.$(`${selector} ${inspectButton(name)}`)
+
+const image = (name) => ({ name, type: mime, base64: imageBase64 })
+const plainFile = (name, text) => ({ name, type: 'text/plain', base64: Buffer.from(text).toString('base64') })
+
+/** Browser-synthetic bytes enter through actual WebKit event handling and real host preparation. */
+function browserFiles(app, event, files) {
+  return app.browser.execute(
+    (kind, fixtures) => {
+      const transfer = new DataTransfer()
+      for (const { name, type, base64 } of fixtures) {
+        const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0))
+        transfer.items.add(new File([bytes], name, { type }))
+      }
+      const target = document.querySelector('textarea[aria-label="Message"]')
+      const options = { bubbles: true, cancelable: true }
+      const event =
+        kind === 'paste'
+          ? new ClipboardEvent(kind, { ...options, clipboardData: transfer })
+          : new DragEvent(kind, { ...options, dataTransfer: transfer })
+      target.dispatchEvent(event)
+      return event.defaultPrevented
+    },
+    event,
+    files
+  )
+}
+
+function browserPlainPaste(app, text) {
+  return app.browser.execute((text) => {
+    const transfer = new DataTransfer()
+    transfer.setData('text/plain', text)
+    const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: transfer })
+    document.querySelector('textarea[aria-label="Message"]').dispatchEvent(event)
+    return event.defaultPrevented
+  }, text)
+}
+
+/** Delay one fixture's genuine IPC request. Never mint a grant, fake a response or alter arguments. */
+async function holdPreparation(app, name) {
+  const held = await app.browser.execute((file) => {
+    const original = window.fetch
+    const endpoint = window.__TAURI_INTERNALS__.convertFileSrc('prepare_message_attachment', 'ipc')
+    let release
+    const gate = new Promise((resolve) => {
+      release = resolve
+    })
+    const state = { original, release, waiting: false }
+    window.__attachmentAcceptance = state
+    window.fetch = async function (...args) {
+      let input
+      try {
+        input = JSON.parse(args[1]?.body ?? '{}').input
+      } catch {
+        /* not JSON IPC */
+      }
+      if (String(args[0]) === endpoint && input?.kind === 'bytes' && input.name === file) {
+        state.waiting = true
+        await gate
+      }
+      return original.apply(this, args)
+    }
+    return window.fetch !== original
+  }, name)
+  assert.equal(held, true)
+  return () =>
+    app.browser.execute(() => {
+      const state = window.__attachmentAcceptance
+      if (state) {
+        window.fetch = state.original
+        state.release()
+        delete window.__attachmentAcceptance
+      }
+    })
+}
+
+export async function imagePreview(app, within, name) {
+  const inspectButton = inspection(app, within, name)
+  await inspectButton.waitForDisplayed()
+  await inspectButton.click()
+  const preview = app.browser.$(`img[alt="Preview of ${name}"]`)
+  await preview.waitForDisplayed()
+  await until(
+    () =>
+      app.browser.execute((name) => {
+        const picture = [...document.images].find((picture) => picture.alt === `Preview of ${name}`)
+        return picture?.complete && picture.naturalWidth === 96 && picture.naturalHeight === 64
+      }, name),
+    `decoded ${name} preview`
+  )
+}
+
+export async function textPreview(app, within, name, text) {
+  const inspectButton = inspection(app, within, name)
+  await inspectButton.waitForDisplayed()
+  await inspectButton.click()
+  const preview = app.browser.$('[aria-label="Prepared attachment text"]')
+  await preview.waitForDisplayed()
+  assert.ok((await preview.getText()).includes(text), `${name} shows prepared text`)
+}
+
+export async function closePreview(app) {
+  await app.browser.keys('Escape')
+  await app.browser.$('[role="dialog"]').waitForExist({ reverse: true })
+}
+
+export async function codexInputs(app) {
+  return (await app.records())
+    .filter(({ direction, message }) => direction === 'out' && message.method === 'turn/start')
+    .map(({ message }) => message.params.input)
+}
+
+export const codexImage = { type: 'image', url: `data:${mime};base64,${imageBase64}` }
+export const codexText = (text) => ({ type: 'text', text, text_elements: [] })
+export const documentText = (name, text) => `Attached file: ${name}\n${text}`
+
+const stored = (app, id) => inspect(app).history.sessions.find((session) => session.id === id)
+const queued = (app, name) => app.browser.$(`[data-slot="queued-messages"] > ul > li:has(${inspectButton(name)})`)
+
+async function enqueue(app, name, text) {
+  await inspection(app, attachmentList, name).waitForDisplayed()
+  await until(
+    async () => !(await app.browser.$('[data-slot="attachment-feedback"]').isExisting()),
+    `${name} prepared before queuing`
+  )
+  await message(app).setValue(text)
+  await app.browser.$('button[aria-label="Queue"]').click()
+  const row = queued(app, name)
+  await row.waitForDisplayed()
+  assert.ok((await row.getText()).includes(text), `${name} is queued with its message text`)
+}
+
+export async function codexAttachments(app, capture) {
+  await app.setup()
+  await app.browser.$('button[aria-label="Attach file"]').waitForDisplayed()
+  const source = join(app.output, imageName)
+  await writeFile(source, Buffer.from(imageBase64, 'base64'))
+  const sourceImage = { ...image(imageName), base64: (await readFile(source)).toString('base64') }
+  await browserFiles(app, 'dragenter', [sourceImage])
+  await app.browser.$('[data-slot="attachment-drop-overlay"]').waitForDisplayed()
+  await capture('attachments-drop-overlay')
+  await browserFiles(app, 'drop', [sourceImage])
+  await app.browser.$('[data-slot="attachment-drop-overlay"]').waitForExist({ reverse: true })
+  await imagePreview(app, attachmentList, imageName)
+  await closePreview(app)
+
+  await browserFiles(app, 'paste', [plainFile('budget.csv', 'value,amount\nCoffee,3\n')])
+  const feedback = app.browser.$('[data-slot="attachment-feedback"]')
+  await until(
+    async () => /Spreadsheet and presentation attachments are unsupported/.test(await feedback.getText()),
+    'unsupported attachment shown'
+  )
+  const retained = 'Keep this draft while the unsupported file is shown.'
+  await message(app).setValue(retained)
+  await message(app).click()
+  await app.browser.keys('Enter')
+  assert.equal(await message(app).getValue(), retained)
+  assert.deepEqual(await codexInputs(app), [])
+  assert.equal(await inspection(app, attachmentList, imageName).isExisting(), true)
+  await capture('attachments-unsupported')
+  await app.browser.$('button[aria-label="Remove budget.csv"]').click()
+  await inspection(app, attachmentList, 'budget.csv').waitForExist({ reverse: true })
+  await message(app).setValue('')
+
+  const release = await holdPreparation(app, pastedName)
+  try {
+    assert.equal(await browserPlainPaste(app, pastedText), true, 'long plain-text paste is kept as an attachment')
+    await until(() => app.browser.execute(() => window.__attachmentAcceptance.waiting), 'real preparation request held')
+    await until(async () => (await feedback.getText()).includes(pastedName), 'pending attachment shown')
+    assert.equal(await message(app).getValue(), '', 'long paste did not replace the empty composer text')
+    await capture('attachments-preparing')
+    assert.equal(await send(app).isEnabled(), true, 'Send can reserve the pending attachments')
+    await send(app).click()
+    assert.equal((await codexInputs(app)).length, 0, 'no provider input before preparation settles')
+    assert.equal(await app.browser.$('[data-turn-status]').isExisting(), false)
+  } finally {
+    await release()
+  }
+
+  await app.partial()
+  const id = (await app.identity()).session
+  assert.deepEqual((await codexInputs(app))[0], [codexImage, codexText(documentText(pastedName, pastedText))])
+  await app.browser.$(savedList).waitForDisplayed()
+  const first = stored(app, id)
+  assert.equal(first.turns.length, 1)
+
+  await browserFiles(app, 'paste', [image(queuedImage)])
+  await enqueue(app, queuedImage, queuedText)
+  const firstQueue = stored(app, id).queue.entries[0]
+  assert.deepEqual(
+    firstQueue.attachments.map(({ name }) => name),
+    [queuedImage]
+  )
+  assert.equal(await queued(app, queuedImage).$('button=Steer').isExisting(), false)
+  await capture('attachments-queued')
+  await browserFiles(app, 'paste', [plainFile(discardedName, 'This attachment must be removed.')])
+  await enqueue(app, discardedName, 'Remove this queued attachment')
+  assert.equal(stored(app, id).queue.entries.length, 2)
+  const discard = queued(app, discardedName)
+  await discard.$('button[aria-label="Delete queued message"]').click()
+  await discard.waitForExist({ reverse: true })
+  assert.deepEqual(stored(app, id).queue.entries, [firstQueue])
+
+  await app.browser.$('[data-slot="work-control"]').$('button=Stop').click()
+  await app.gate('interrupt-terminal')
+  await app.terminal('interrupted', { expand: false })
+  await app.close()
+  await rm(source)
+  await app.open()
+  await app.selectSession(id)
+  assert.deepEqual(stored(app, id).queue.entries, [firstQueue])
+  assert.equal(stored(app, id).queue.paused, true)
+  assert.equal((await codexInputs(app)).length, 1, 'reopening a queued Session does not start work')
+  await imagePreview(app, savedList, imageName)
+  await capture('attachments-saved-image')
+  await closePreview(app)
+  await textPreview(app, savedList, pastedName, 'GEN-23 captured plain-text paste')
+  await closePreview(app)
+  await imagePreview(app, '[data-slot="queued-messages"]', queuedImage)
+  await closePreview(app)
+
+  await app.gate('continue')
+  await app.browser.$('button=Resume').click()
+  await until(() => stored(app, id).turns[1]?.status === 'completed', 'queued attachments resume after restart')
+  const jump = app.browser.$('button=Jump to latest')
+  if (await jump.isExisting()) await jump.click()
+  await inspection(app, savedList, queuedImage).waitForDisplayed()
+  assert.deepEqual(await codexInputs(app), [
+    [codexImage, codexText(documentText(pastedName, pastedText))],
+    [codexText(queuedText), codexImage]
+  ])
+  assert.deepEqual(stored(app, id).queue.entries, [])
+  app.result.attachmentInput = 'WebKit synthetic DragEvent and ClipboardEvent; real renderer, IPC and external peer'
+  app.result.assertions.push(
+    'Codex receives attachments-only native image and text blocks, with Send waiting for pending work. A retained queue image survives Stop and Quit and dispatches once; removal does not deliver its sibling. Saved previews decode after reopening without the fixture original.'
+  )
+}
+
+export async function claudeAttachments(app) {
+  await app.setup()
+  await browserFiles(app, 'paste', [image(imageName)])
+  await imagePreview(app, attachmentList, imageName)
+  await closePreview(app)
+  await browserFiles(app, 'drop', [plainFile(claudeFile, claudeText)])
+  await textPreview(app, attachmentList, claudeFile, claudeText)
+  await closePreview(app)
+  assert.equal(await message(app).getValue(), '')
+  await send(app).click()
+  await app.terminal('completed')
+  const user = (await app.records()).filter(({ direction, message }) => direction === 'out' && message.type === 'user')
+  assert.equal(user.length, 1)
+  assert.deepEqual(user[0].message.message.content, [
+    { type: 'image', source: { type: 'base64', media_type: mime, data: imageBase64 } },
+    { type: 'text', text: documentText(claudeFile, claudeText) }
+  ])
+  await textPreview(app, savedList, claudeFile, claudeText)
+  await closePreview(app)
+  app.result.attachmentInput = 'WebKit synthetic ClipboardEvent and DragEvent; real renderer, IPC and external peer'
+  app.result.assertions.push('Claude receives exact native base64 image and named text blocks without a message body.')
+}

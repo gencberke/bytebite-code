@@ -62,3 +62,31 @@ export interface AttachmentSource {
   settleSend(snapshotId: string, outcome: AttachmentSendOutcome): AttachmentSettlement | undefined
   savedForMessage(destination: AttachmentDestination): SavedAttachment[]
 }
+
+export type AttachmentPreviewTarget =
+  | { kind: 'draft'; target: AttachmentTarget; attachmentId: string }
+  | { kind: 'message'; sessionId: string; itemId: string; attachmentId: string }
+  | { kind: 'queue'; sessionId: string; queuedMessageId: string; attachmentId: string }
+
+export type AttachmentDragEvent =
+  { kind: 'enter' | 'leave'; id: number } | { kind: 'drop'; id: number; paths: string[] }
+
+export type AttachmentIntakeResult = { ids: string[]; reason?: string }
+export type PreparedNativeSend =
+  { ready: true; attachmentIds: string[]; clientIds: string[] } | { ready: false; reason: string }
+
+export interface NativeAttachmentSource {
+  read(): AttachmentState
+  subscribe(listener: () => void): () => void
+  draft(target: AttachmentTarget): DraftAttachment[]
+  pick(target: AttachmentTarget, isCurrent: () => boolean): Promise<AttachmentIntakeResult>
+  paths(target: AttachmentTarget, origin: 'drop', paths: string[]): AttachmentIntakeResult
+  files(target: AttachmentTarget, origin: 'drop' | 'paste', files: File[]): AttachmentIntakeResult
+  listenDrag(listener: (event: AttachmentDragEvent) => void): Promise<() => void>
+  remove(target: AttachmentTarget, id: string): Promise<void>
+  retry(target: AttachmentTarget, id: string, isCurrent: () => boolean): Promise<void>
+  removeSession(sessionId: string): void
+  prepareSend(target: AttachmentTarget, clientIds: string[]): Promise<PreparedNativeSend>
+  consume(target: AttachmentTarget, clientIds: string[]): void
+  preview(source: AttachmentPreviewTarget): Promise<AttachmentSample>
+}
