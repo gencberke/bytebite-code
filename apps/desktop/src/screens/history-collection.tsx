@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { HistoryPageState } from '@/app/history-page-state'
-import { historyEdges, historyWindowIds } from '@/app/history-window'
+import {
+  historyEdges,
+  historyGaps,
+  historyReachedIds,
+  historyRowDisplayed,
+  historyWindowIds
+} from '@/app/history-window'
 import type { HistoryWindow } from '@/generated/contracts'
 import { HistoryContent, HistoryContinuation, HistoryRange } from '@/components/session-timeline/history-content'
 import { historyEntryBounds, traceHistoryLayout, useHistoryLayout } from '@/components/session-view/history-layout'
@@ -17,7 +23,8 @@ export function HistoryCollection<T extends { id: string; position: number }>({
 }) {
   const version = useSyncExternalStore(page.subscribe, page.version)
   const rows = page.entries()
-  const [pending, setPending] = useState<'before' | 'after' | 'initial'>()
+  // A gap is read where no loading row can stand; its rows simply appear in place.
+  const [pending, setPending] = useState<'before' | 'after' | 'initial' | 'gap'>()
   const [failure, setFailure] = useState<{ window: HistoryWindow; message: string }>()
   // The loading/error row changes height independently of the page version.
   // Settle its removal before paint too, rather than waiting for ResizeObserver.
@@ -28,13 +35,16 @@ export function HistoryCollection<T extends { id: string; position: number }>({
     content = useRef<HTMLSpanElement>(null)
   const running = useRef(false),
     generation = useRef(0),
-    following = useRef(first === 'latest')
+    following = useRef(first === 'latest'),
+    // Cursors already read without reader input: a read that adds nothing or fails is not repeated
+    // until the reader scrolls (the GEN-159 edge rule, applied to nested edges and gaps).
+    readInView = useRef(new Set<string>())
   const load = useCallback(
-    async (window: HistoryWindow) => {
+    async (window: HistoryWindow, gap = false) => {
       if (running.current) return
       running.current = true
       const current = generation.current
-      setPending(window.kind === 'before' ? 'before' : window.kind === 'after' ? 'after' : 'initial')
+      setPending(gap ? 'gap' : window.kind === 'before' ? 'before' : window.kind === 'after' ? 'after' : 'initial')
       setFailure(undefined)
       try {
         await page.request(window)
@@ -61,6 +71,7 @@ export function HistoryCollection<T extends { id: string; position: number }>({
   useEffect(() => {
     generation.current++
     running.current = false
+    readInView.current.clear()
     setFailure(undefined)
     setPending(undefined)
     if (!page.windows().length) void load({ kind: first })
@@ -82,11 +93,16 @@ export function HistoryCollection<T extends { id: string; position: number }>({
         element.getBoundingClientRect().top <= viewport.bottom + 120
       const resident = content.current?.querySelectorAll<HTMLElement>('[data-history-entry]') ?? []
       const visible: string[] = []
+      // Rows displayed with a marker of their own; the rest are folded under the marker before them.
+      const markers = new Map<string, HTMLElement>()
       for (const marker of resident) {
-        if (!page.entry(marker.dataset.historyEntry ?? '')) continue
+        const id = marker.dataset.historyEntry ?? ''
+        if (!page.entry(id)) continue
+        markers.set(id, marker)
         const box = historyEntryBounds(marker)
-        if (box.bottom > viewport.top && box.top < viewport.bottom) visible.push(marker.dataset.historyEntry!)
+        if (box.bottom > viewport.top && box.top < viewport.bottom) visible.push(id)
       }
+      const marked = new Set(markers.keys())
       const previousAnchor = page.visibleAnchorId()
       page.setVisibleAnchor(visible[0], passive)
       traceHistoryLayout('collection', {
@@ -99,7 +115,7 @@ export function HistoryCollection<T extends { id: string; position: number }>({
         anchor: page.visibleAnchorId()
       })
       if (!running.current && !page.refreshing().pending) {
-        const keep = historyWindowIds(page, visible, 1)
+        const keep = historyWindowIds(page, historyReachedIds(page.entries(), visible, marked), 1)
         if (keep.length < page.entries().length) page.retain(keep)
       }
       if (failure) return
@@ -115,6 +131,40 @@ export function HistoryCollection<T extends { id: string; position: number }>({
       if (direction > 0 && newer?.hasNewer && newer.afterCursor && near(end.current)) {
         void load({ kind: 'after', cursor: newer.afterCursor })
       }
+      // An edge already in view counts as reached, once per cursor. Edges of a folded run are not in
+      // view: its calls load when the run is opened (T3 Code's deferred work), as their rows appear.
+      if (direction !== 0) readInView.current.clear()
+      const readOnce = (window: HistoryWindow & { cursor: string }, gap = false) => {
+        if (running.current || readInView.current.has(window.cursor)) return
+        readInView.current.add(window.cursor)
+        void load(window, gap)
+      }
+      if (
+        older?.hasOlder &&
+        older.beforeCursor &&
+        near(beginning.current) &&
+        historyRowDisplayed(page.entries(), older.ids[0] ?? '', marked)
+      )
+        readOnce({ kind: 'before', cursor: older.beforeCursor })
+      for (const { earlier, later } of historyGaps(page)) {
+        const above = markers.get(earlier.ids.at(-1) ?? ''),
+          below = markers.get(later.ids[0] ?? '')
+        if (!above || !below) continue
+        const top = historyEntryBounds(above).bottom,
+          bottom = historyEntryBounds(below).top
+        if (bottom < viewport.top - 120 || top > viewport.bottom + 120) continue
+        // Read from the side the reader sees, so the rows already in view keep their place.
+        if (top < viewport.top) readOnce({ kind: 'before', cursor: later.beforeCursor! }, true)
+        else readOnce({ kind: 'after', cursor: earlier.afterCursor! }, true)
+      }
+      if (
+        !(first === 'latest' && following.current) &&
+        newer?.hasNewer &&
+        newer.afterCursor &&
+        near(end.current) &&
+        marked.has(newer.ids.at(-1) ?? '')
+      )
+        readOnce({ kind: 'after', cursor: newer.afterCursor })
     }
     const scroll = () => {
       layout?.settle()
@@ -126,10 +176,12 @@ export function HistoryCollection<T extends { id: string; position: number }>({
     const wheel = (event: WheelEvent) => inspect(event.deltaY)
     root.addEventListener('scroll', scroll, { passive: true })
     root.addEventListener('wheel', wheel, { passive: true })
+    const unobserve = layout?.observe(() => inspect(0, true))
     inspect(0, true)
     return () => {
       root.removeEventListener('scroll', scroll)
       root.removeEventListener('wheel', wheel)
+      unobserve?.()
     }
   }, [page, first, load, failure, version, layout])
   useEffect(() => {
@@ -147,7 +199,7 @@ export function HistoryCollection<T extends { id: string; position: number }>({
         <HistoryContent view={{ pending: pending === 'before', error: failure?.message }} onRetry={retry} />
       ) : null}
       {children(rows)}
-      {(pending && pending !== 'before') || (failure && failure.window.kind !== 'before') ? (
+      {(pending && pending !== 'before' && pending !== 'gap') || (failure && failure.window.kind !== 'before') ? (
         <HistoryContent view={{ pending: !!pending, error: failure?.message }} onRetry={retry} />
       ) : null}
       {edges.last?.hasNewer ? <HistoryContinuation ref={end} /> : null}

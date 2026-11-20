@@ -55,6 +55,8 @@ export function SessionView({ timeline, dock, composer, history }: SessionViewPr
   const latestHistory = useRef(history)
   latestHistory.current = history
   const [awayFromEnd, setAwayFromEnd] = useState(false)
+  // Nested collections look at their own edges again whenever the layout settles.
+  const layoutListeners = useRef(new Set<() => void>())
 
   const rememberAnchor = useCallback(() => {
     const element = scroller.current
@@ -223,7 +225,17 @@ export function SessionView({ timeline, dock, composer, history }: SessionViewPr
     previousGeometry.current = { height: element.scrollHeight, client: element.clientHeight }
   }, [onScroll, restoreAnchor, scrollToEnd, recordGeometryClamp])
   const layout = useMemo(
-    () => ({ settle: settleLayout, automatic: (top: number) => automaticTop.current === top, following: !awayFromEnd }),
+    () => ({
+      settle: settleLayout,
+      automatic: (top: number) => automaticTop.current === top,
+      following: !awayFromEnd,
+      observe(listener: () => void) {
+        layoutListeners.current.add(listener)
+        return () => {
+          layoutListeners.current.delete(listener)
+        }
+      }
+    }),
     [settleLayout, awayFromEnd]
   )
   useLayoutEffect(() => {
@@ -238,6 +250,8 @@ export function SessionView({ timeline, dock, composer, history }: SessionViewPr
       settleLayout()
       reportViewport()
       loadOlderInView()
+      // Opening a folded run changes the content's size, not its history version.
+      for (const listener of [...layoutListeners.current]) listener()
     })
     observer.observe(element)
     return () => observer.disconnect()

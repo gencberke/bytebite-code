@@ -25,13 +25,77 @@ export function historyWindowIds<T extends { id: string; position: number }>(
   const rows = page.entries()
   const positions = visible.map((id) => rows.findIndex((row) => row.id === id)).filter((index) => index >= 0)
   if (!positions.length) return rows.map((row) => row.id)
-  const first = Math.max(0, Math.min(...positions) - overscan)
-  const last = Math.min(rows.length, Math.max(...positions) + overscan + 1)
-  const keep = new Set(rows.slice(first, last).map((row) => row.id))
+  // Each reached row keeps its own neighbours; rows between two reached ones (the folded middle of
+  // a run) are not kept merely for lying between them.
+  const keep = new Set<string>()
+  for (const position of positions)
+    for (const row of rows.slice(Math.max(0, position - overscan), position + overscan + 1)) keep.add(row.id)
   // Adjacent cursor pages normally do not overlap. Around/latest windows can;
   // retaining their complete descriptor page keeps both opaque edges usable.
   for (const window of page.windows()) {
     if (window.ids.some((id) => keep.has(id))) for (const id of window.ids) keep.add(id)
   }
   return rows.filter((row) => keep.has(row.id)).map((row) => row.id)
+}
+
+/**
+ * Rows a viewport reaches through their display markers. A row without a marker of its own (a call
+ * folded under its run's header) belongs to the marker before it. A folded run stands for its first
+ * and its last resident row: retention keeps the pages at both ends of the run and may release the
+ * pages in between, which become a gap that loads again once the run is displayed (GEN-160).
+ */
+export function historyReachedIds<T extends { id: string }>(rows: T[], visible: string[], marked: Set<string>) {
+  const reached = new Set<string>()
+  for (const id of visible) {
+    const start = rows.findIndex((row) => row.id === id)
+    if (start < 0) continue
+    let end = start
+    while (end + 1 < rows.length && !marked.has(rows[end + 1]!.id)) end++
+    reached.add(rows[start]!.id).add(rows[end]!.id)
+  }
+  return [...reached]
+}
+
+/** Whether `row` stands only for itself, rather than heading rows folded under it. */
+export function historyRowDisplayed<T extends { id: string }>(rows: T[], id: string, marked: Set<string>) {
+  if (!marked.has(id)) return false
+  const index = rows.findIndex((row) => row.id === id)
+  const next = rows[index + 1]
+  return index >= 0 && (!next || marked.has(next.id))
+}
+
+/**
+ * Unread ranges between resident pages. Pages read from each other's cursors are adjacent; any other
+ * pair of pages that do not overlap, with newer and older entries on their facing sides, has a gap.
+ */
+export function historyGaps<T extends { id: string; position: number }>(page: HistoryPageState<T>) {
+  type Window = ReturnType<HistoryPageState<T>['windows']>[number]
+  const spans = page
+    .windows()
+    .map((window) => ({
+      window,
+      first: page.entry(window.ids[0] ?? '')?.position,
+      last: page.entry(window.ids.at(-1) ?? '')?.position
+    }))
+    .filter((span): span is { window: Window; first: number; last: number } => span.first !== undefined)
+    .sort((a, b) => a.first - b.first || a.last - b.last)
+  const adjacent = (earlier: Window, later: Window) =>
+    (later.window.kind === 'after' && later.window.cursor === earlier.afterCursor) ||
+    (earlier.window.kind === 'before' && earlier.window.cursor === later.beforeCursor)
+  const gaps: Array<{ earlier: Window; later: Window }> = []
+  let frontier: (typeof spans)[number] | undefined
+  for (const span of spans) {
+    if (
+      frontier &&
+      span.first > frontier.last &&
+      frontier.window.hasNewer &&
+      frontier.window.afterCursor &&
+      span.window.hasOlder &&
+      span.window.beforeCursor &&
+      !adjacent(frontier.window, span.window)
+    )
+      gaps.push({ earlier: frontier.window, later: span.window })
+    if (!frontier || span.last > frontier.last) frontier = span
+  }
+  return gaps
 }

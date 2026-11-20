@@ -1,0 +1,427 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import { JSDOM } from 'jsdom'
+import type {
+  HistoryItem,
+  HistoryPage,
+  HistoryTextValue,
+  HistoryWindow,
+  TurnOverview
+} from '../src/generated/contracts'
+import type { HistoryReader } from '../src/app-source/history-reader'
+
+/**
+ * Every call of a long tool run stays reachable (GEN-160). jsdom has no layout, so the test lays the
+ * history out itself: every displayed row is ROW px tall in document order and the viewport shows
+ * VIEW px of it. Rows inside a folded run occupy no space.
+ */
+const ROW = 40,
+  VIEW = 400,
+  PAGE = 100
+
+const text = (id: string, preview: string): HistoryTextValue => ({
+  preview,
+  complete: true,
+  byteLength: String(preview.length),
+  textRef: { id, revision: '1' }
+})
+const part = (index: number) => `history part ${String(index).padStart(4, '0')}`
+/** Position 0 is the user message; position p > 0 is command p - 1. */
+function item(position: number): HistoryItem {
+  const id = `item-${position}`
+  return {
+    id,
+    sessionId: 'session',
+    turnId: 'turn',
+    position,
+    kind: position ? 'commandExecution' : 'userMessage',
+    completed: true,
+    createdAtMs: position,
+    text: text(`${id}:text`, position ? '' : 'Run many commands'),
+    work: position
+      ? {
+          title: text(`${id}:title`, part(position - 1)),
+          status: 'succeeded',
+          output: text(`${id}:output`, ''),
+          outputDroppedBytes: 0,
+          changeCount: 0
+        }
+      : null
+  }
+}
+
+type Script = {
+  /** Items in the Turn when the work view opens. */
+  total: number
+  /** Windows already resident before the view mounts, as engine requests. */
+  resident?: HistoryWindow[]
+  /** Reads inside this unread range of positions return nothing. */
+  empty?: [number, number]
+  /** The Turn has settled, so its work opens at the first page and nothing follows it. */
+  settled?: boolean
+}
+
+async function openTurn(script: Script) {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
+  const window = dom.window
+  const observers = new Set<() => void>()
+  class ResizeObserverStub {
+    private callback: () => void
+    constructor(callback: () => void) {
+      this.callback = callback
+    }
+    observe() {
+      observers.add(this.callback)
+    }
+    disconnect() {
+      observers.delete(this.callback)
+    }
+  }
+  window.HTMLElement.prototype.scrollTo = function () {}
+  const globals = new Map<string, unknown>([
+    ['window', window],
+    ['document', window.document],
+    ['navigator', window.navigator],
+    ['HTMLElement', window.HTMLElement],
+    ['DOMRect', window.DOMRect],
+    ['customElements', window.customElements],
+    ['MutationObserver', window.MutationObserver],
+    ['getComputedStyle', window.getComputedStyle.bind(window)],
+    ['ResizeObserver', ResizeObserverStub],
+    ['IS_REACT_ACT_ENVIRONMENT', true]
+  ])
+  const previous = new Map<string, PropertyDescriptor | undefined>()
+  for (const [name, value] of globals) {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+
+  const React = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { SessionView } = await import('../src/components/session-view/session-view')
+  const { HistoryWork } = await import('../src/screens/history-work')
+  const { SessionHistoryState } = await import('../src/app/session-history-state')
+  const { HistoryCacheBudget, HistoryReadPool } = await import('../src/app/history-cache-budget')
+
+  let total = script.total,
+    mounted = false
+  const reads: HistoryWindow[] = []
+  const page = (from: number, to: number): HistoryPage<HistoryItem> => ({
+    epoch: 'epoch',
+    sequence: 1,
+    sessionId: 'session',
+    parentId: 'turn',
+    collectionRevision: null,
+    entries: Array.from({ length: Math.max(0, to - from) }, (_, index) => item(from + index)),
+    beforeCursor: to > from ? `before:${from}` : null,
+    afterCursor: to > from ? `after:${to}` : null,
+    hasOlder: from > 0,
+    hasNewer: to < total
+  })
+  const serve = (request: HistoryWindow) => {
+    if (request.kind === 'latest') return page(Math.max(0, total - PAGE), total)
+    if (request.kind === 'first') return page(0, Math.min(total, PAGE))
+    if (request.kind === 'before') {
+      const boundary = Number(request.cursor.split(':')[1])
+      return page(Math.max(0, boundary - PAGE), boundary)
+    }
+    if (request.kind === 'after') {
+      const boundary = Number(request.cursor.split(':')[1])
+      return page(boundary, Math.min(total, boundary + PAGE))
+    }
+    throw new Error(`unexpected ${request.kind} read`)
+  }
+  const reader = {
+    async items(_session: string, _turn: string, _collection: string, request: HistoryWindow) {
+      if (mounted) reads.push(request)
+      await setImmediate()
+      const boundary = 'cursor' in request ? Number(request.cursor.split(':')[1]) : -1
+      if (mounted && script.empty && boundary > script.empty[0] && boundary < script.empty[1])
+        return { ...page(boundary, boundary), hasOlder: true, hasNewer: true }
+      return serve(request)
+    }
+  } as unknown as HistoryReader
+  const history = new SessionHistoryState(
+    reader,
+    'epoch',
+    'session',
+    new HistoryCacheBudget(),
+    new HistoryReadPool(),
+    () => {},
+    () => {},
+    () => {}
+  )
+  const items = history.items('turn', 'all')
+  for (const request of script.resident ?? []) await items.request(request)
+  mounted = true
+  const turn = {
+    id: 'turn',
+    sessionId: 'session',
+    position: 0,
+    status: script.settled ? 'completed' : 'working',
+    finalAssistantMessage: null
+  } as unknown as TurnOverview
+
+  const container = window.document.getElementById('root')!
+  // The fake layout: displayed rows stack in document order below the scroll top.
+  let scrollTop = 0
+  const scrollerOf = () => container.querySelector<HTMLElement>('[data-slot="history-scroll"]')
+  const laidOut = () =>
+    [
+      ...container.querySelectorAll<HTMLElement>(
+        '.contents[data-history-entry] > *, [data-item-id][data-history-entry], div.h-px[aria-hidden]'
+      )
+    ].filter((element) => !element.parentElement?.closest('[data-item-id][data-history-entry]'))
+  const rect = (top: number, height: number) => window.DOMRect.fromRect({ x: 0, y: top, width: 600, height })
+  // Layout is recomputed only when the DOM or the scroll position changes.
+  const mutations = new window.MutationObserver(() => {})
+  mutations.observe(container, { childList: true, subtree: true, attributes: true })
+  let revision = 0
+  let cache: { key: string; rows: HTMLElement[]; laid: Set<HTMLElement>; boxes: Map<HTMLElement, DOMRect> } | undefined
+  const layout = () => {
+    if (mutations.takeRecords().length) revision++
+    const key = `${revision}:${scrollTop}`
+    if (cache?.key === key) return cache
+    const rows = laidOut()
+    let top = -scrollTop
+    const boxes = new Map<HTMLElement, DOMRect>()
+    for (const row of rows) {
+      const height = row.matches('div.h-px') ? 1 : ROW
+      boxes.set(row, rect(top, height))
+      top += height
+    }
+    cache = { key, rows, laid: new Set(rows), boxes }
+    return cache
+  }
+  window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    if (this.dataset.slot === 'history-scroll') return rect(0, VIEW)
+    const { rows, laid, boxes } = layout()
+    const known = boxes.get(this)
+    if (known) return known
+    let owner: HTMLElement | null = this.parentElement
+    while (owner && !laid.has(owner)) owner = owner.parentElement
+    let box: DOMRect
+    if (owner) box = boxes.get(owner)!
+    else {
+      const inside = rows.filter((row) => this.contains(row)).map((row) => boxes.get(row)!)
+      const top = Math.min(...inside.map((box) => box.top))
+      box = inside.length ? rect(top, Math.max(...inside.map((box) => box.bottom)) - top) : rect(0, 0)
+    }
+    boxes.set(this, box)
+    return box
+  }
+  const contentHeight = () => layout().rows.reduce((height, row) => height + (row.matches('div.h-px') ? 1 : ROW), 0)
+
+  const root = createRoot(container)
+  await React.act(async () => {
+    root.render(
+      <SessionView
+        composer={null}
+        timeline={
+          <div data-turn-id="turn">
+            <HistoryWork history={history} turn={turn} />
+          </div>
+        }
+      />
+    )
+  })
+  const scroller = scrollerOf()!
+  Object.defineProperty(scroller, 'scrollTop', {
+    configurable: true,
+    get: () => scrollTop,
+    set(value: number) {
+      scrollTop = Math.max(0, Math.min(value, Math.max(0, contentHeight() - VIEW)))
+    }
+  })
+  // A real scroll position change reports itself with a scroll event, as following does.
+  scroller.scrollTo = ((options: ScrollToOptions) => {
+    const before = scrollTop
+    scroller.scrollTop = options.top ?? scrollTop
+    if (scrollTop !== before) queueMicrotask(() => scroller.dispatchEvent(new window.Event('scroll')))
+  }) as typeof scroller.scrollTo
+  Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: contentHeight })
+  Object.defineProperty(scroller, 'clientHeight', { configurable: true, get: () => VIEW })
+  const settle = async (rounds = 100) => {
+    for (let round = 0; round < rounds; round++)
+      await React.act(async () => {
+        for (const observer of observers) observer()
+        await setImmediate()
+      })
+  }
+  await settle()
+  /** The calls on screen, top first, with their offsets from the viewport top. */
+  const inView = () =>
+    [...container.querySelectorAll<HTMLElement>('[data-item-id][data-history-entry]')]
+      .map((row) => ({ part: row.textContent?.match(/history part \d{4}/)?.[0], top: row.getBoundingClientRect().top }))
+      .filter((row) => row.top + ROW > 0 && row.top < VIEW)
+  return {
+    settle,
+    reads,
+    inView,
+    readsOf: (kind: string) =>
+      reads.filter((read) => read.kind === kind).map((read) => ('cursor' in read ? read.cursor : '')),
+    repeated: () => reads.map((read) => JSON.stringify(read)).filter((read, index, all) => all.indexOf(read) !== index),
+    resident: () => items.entries().map((row) => row.position),
+    atEnd: () => scrollTop === Math.max(0, contentHeight() - VIEW),
+    folded: () => !!container.querySelector('[data-slot="tool-run"] > span > button[aria-expanded="false"]'),
+    grow(count: number) {
+      for (let index = 0; index < count; index++) {
+        total++
+        history.event(1000 + total, { kind: 'itemChanged', sessionId: 'session', item: item(total - 1) })
+      }
+    },
+    async expand() {
+      const header = container.querySelector<HTMLElement>(
+        '[data-slot="tool-run"] > span > button[aria-expanded="false"]'
+      )
+      assert.ok(header, 'a folded tool run')
+      await React.act(async () => header.click())
+      await settle()
+    },
+    /** Moves the view without settling, as one reader scroll step. */
+    async scrollBy(delta: number) {
+      await React.act(async () => {
+        scroller.scrollTop = scrollTop + delta
+        scroller.dispatchEvent(new window.Event('scroll'))
+      })
+    },
+    /** Layout passes and history version changes inspect the view again, as live content does. */
+    async inspect() {
+      await React.act(async () => {
+        scroller.dispatchEvent(new window.Event('scroll'))
+      })
+      await settle()
+    },
+    close: async () => {
+      await React.act(async () => root.unmount())
+      history.close()
+      for (const [name, descriptor] of previous) {
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+        else Reflect.deleteProperty(globalThis, name)
+      }
+      window.close()
+    }
+  }
+}
+
+const parts = (count: number) => Array.from({ length: count }, (_, index) => part(index))
+
+/** An active Turn whose folded run grew to `calls` calls while its view followed the latest call. */
+async function grownRun(calls = 350) {
+  const turn = await openTurn({ total: 7 })
+  turn.grow(calls + 1 - 7)
+  await turn.settle()
+  return turn
+}
+
+test('a folded run that keeps growing retains its first and latest calls instead of rereading them', async () => {
+  const turn = await grownRun()
+  try {
+    for (let poke = 0; poke < 4; poke++) await turn.inspect()
+    assert.deepEqual(turn.repeated(), [], 'no page is read again after retention released it')
+    const resident = turn.resident()
+    assert.ok(resident.includes(1) && resident.includes(350), 'the first and the latest call stay resident')
+    assert.ok(resident.length <= 2 * PAGE, `the folded run keeps at most its two end pages (${resident.length} rows)`)
+    assert.ok(turn.folded())
+  } finally {
+    await turn.close()
+  }
+})
+
+test('opening a long folded run makes every call reachable while the reading position holds', async () => {
+  const allParts = parts(350)
+  const turn = await grownRun(allParts.length)
+  try {
+    const grown = turn.reads.length
+    await turn.expand()
+    assert.ok(turn.atEnd(), 'the view still follows the latest call')
+    const seen = new Set<string>()
+    for (let step = 0; step < 200; step++) {
+      for (const row of turn.inView()) if (row.part) seen.add(row.part)
+      if (seen.size === allParts.length) break
+      await turn.scrollBy(-VIEW)
+      const before = turn.inView()[0]
+      await turn.settle(8)
+      const after = turn.inView()[0]
+      assert.deepEqual(after, before, `the call at the top keeps its place (step ${step})`)
+    }
+    assert.deepEqual(
+      allParts.filter((name) => !seen.has(name)),
+      [],
+      'every call between the first and the latest one is reachable'
+    )
+    const opened = turn.reads.slice(grown).map((read) => JSON.stringify(read))
+    assert.equal(new Set(opened).size, opened.length, `each released page is read once on the way up: ${opened}`)
+  } finally {
+    await turn.close()
+  }
+})
+
+test('a gap in view loads without reader input and the view keeps following', async () => {
+  // Two resident pages with 341 unread calls between them; opened, the run shows both and the gap.
+  const turn = await openTurn({
+    total: 351,
+    resident: [
+      { kind: 'before', cursor: 'before:4' },
+      { kind: 'after', cursor: 'after:345' }
+    ]
+  })
+  try {
+    await turn.expand()
+    assert.ok(turn.readsOf('after').includes('after:4'), 'the gap is read from the side in view')
+    assert.deepEqual(turn.repeated(), [])
+    assert.deepEqual(
+      turn.inView().map((row) => row.part),
+      parts(350).slice(-10),
+      'the latest calls follow on from the calls before them'
+    )
+    assert.ok(turn.atEnd(), 'an automatic read does not switch following off')
+    turn.grow(1)
+    await turn.settle()
+    assert.ok(turn.readsOf('after').includes('after:351'), 'the next live call still loads by following')
+  } finally {
+    await turn.close()
+  }
+})
+
+test('a settled run fills the gap between its pages once opened', async () => {
+  const turn = await openTurn({
+    total: 351,
+    settled: true,
+    resident: [
+      { kind: 'before', cursor: 'before:4' },
+      { kind: 'after', cursor: 'after:345' }
+    ]
+  })
+  try {
+    assert.deepEqual(turn.reads, [], 'nothing is read while the run is folded')
+    await turn.expand()
+    assert.deepEqual(turn.repeated(), [])
+    assert.deepEqual(
+      turn.inView().map((row) => row.part),
+      parts(350).slice(-10),
+      'the calls before the latest page are read in without reader input'
+    )
+  } finally {
+    await turn.close()
+  }
+})
+
+test('a gap read that adds nothing is not repeated without the reader', async () => {
+  const turn = await openTurn({
+    total: 351,
+    resident: [
+      { kind: 'before', cursor: 'before:4' },
+      { kind: 'after', cursor: 'after:345' }
+    ],
+    empty: [3, 346]
+  })
+  try {
+    await turn.expand()
+    for (let poke = 0; poke < 4; poke++) await turn.inspect()
+    assert.deepEqual(turn.reads, [{ kind: 'after', cursor: 'after:4' }], 'one read, not a loop')
+  } finally {
+    await turn.close()
+  }
+})

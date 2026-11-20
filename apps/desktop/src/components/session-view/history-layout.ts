@@ -28,6 +28,8 @@ export const HistoryLayout = createContext<
       settle(): void
       automatic(top: number): boolean
       following: boolean
+      /** Calls `listener` whenever the conversation's layout settles, such as after a run opens. */
+      observe(listener: () => void): () => void
     }
   | undefined
 >(undefined)

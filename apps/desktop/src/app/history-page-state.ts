@@ -10,7 +10,8 @@ type Update = { sequence: number; update: EngineUpdate }
 type Ticket = { generation: number; release: () => void }
 type Row = { id: string; position: number }
 type Resident<T> = { value: T; sequence: number }
-type Edge = Omit<HistoryPage<never>, 'entries'> & { ids: string[] }
+/** A resident page's cursors, its ids and the request that read it (which tells adjacent pages apart from gaps). */
+type Edge = Omit<HistoryPage<never>, 'entries'> & { ids: string[]; window: HistoryWindow }
 type Invalidation = 'sessionRemoved' | 'replayOverflow' | 'cacheLimit' | 'invalidProjection'
 
 /** A single selected view journals history updates once while bounded reads are pending. */
@@ -449,7 +450,8 @@ export class HistoryPageState<T extends Row> {
         const { entries: _entries, ...edge } = page
         const edges = (replaced ? new Map<string, Edge>() : new Map(this.edges)).set(JSON.stringify(window), {
           ...edge,
-          ids: [...ids]
+          ids: [...ids],
+          window
         })
         if (minimumSequence !== undefined && !replaced) {
           const referenced = new Set([...edges.values()].flatMap((entry) => entry.ids))

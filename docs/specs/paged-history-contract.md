@@ -250,6 +250,19 @@ in canonical order while restoring the previously visible entity and its pixel
 offset. One in-flight request per edge/generation prevents duplicate prepends.
 An error leaves the window intact with local Retry; `hasOlder=false` ends loading.
 
+Nested Item/file collections follow the same edge rule (GEN-160). Their top
+and bottom edges, and any gap between resident pages that were not read from
+each other's cursors, load once per cursor when in view, without reader input;
+reader scrolling allows a repeat. A gap is read from the side the reader sees,
+keeping the visible rows in place, and needs no loading row of its own. An
+automatic read never switches live following off. Calls folded under a run's
+header are not in view: a folded run stands for its first and latest resident
+calls, so retention keeps the pages at both ends and may release the pages in
+between. Opening the run displays its calls, and the gap they leave then loads
+as it comes into view. T3 Code, which has no history pages, renders a group's
+deferred work when it is expanded; loading the gap only once it is in view
+keeps the same result while retention stays bounded.
+
 The former eight-state preview was rejected. Manual body Previous/Next controls,
 copy progress/cancel/16 MiB limits, and a new semantic render/clipboard API are
 withdrawn from this active draft. Existing copy and approval behavior is not
