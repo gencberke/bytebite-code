@@ -64,6 +64,8 @@ pub(super) struct Maintenance {
     verifying: HashSet<String>,
     revisions: HashMap<String, u64>,
     pub(super) jobs: Vec<watch::Receiver<bool>>,
+    /// One installer runs at a time; an update waits here before its Quit check.
+    installs: Arc<tokio::sync::Mutex<()>>,
     published: Option<ProviderUpdates>,
 }
 
@@ -226,6 +228,9 @@ impl State {
         })
     }
 }
+
+const CLOSING_MESSAGE: &str = "The app is closing, so the update did not start.";
+const STOPPED_MESSAGE: &str = "The update stopped unexpectedly. Check again and retry.";
 
 pub(super) fn update_wait_message() -> String {
     "This provider is updating. Wait for the update to finish and send again.".into()
@@ -544,11 +549,23 @@ impl Engine {
                 );
             }
             let weak = Arc::downgrade(&self.0);
+            let installs = state.maintenance.installs.clone();
             let (completion, receiver) = watch::channel(false);
             state.maintenance.jobs.push(receiver);
             tokio::spawn(async move {
                 let _completion = Completion(completion);
-                Self::run_provider_update(weak, provider, target).await;
+                let kind = target.kind.clone();
+                let fallback = target.installed.target.command();
+                let run = tokio::spawn(Self::run_provider_update(
+                    weak.clone(),
+                    provider,
+                    target,
+                    installs,
+                ));
+                // Recover here, after the unwind: a guard must not lock while unwinding.
+                if run.await.is_err() {
+                    Self::recover_stopped_update(&weak, &kind, fallback);
+                }
             });
         }
         self.publish_provider_updates(state);
@@ -589,6 +606,7 @@ impl Engine {
         weak: Weak<Inner>,
         provider: Arc<dyn Provider>,
         target: UpdateTarget,
+        installs: Arc<tokio::sync::Mutex<()>>,
     ) {
         let mut latest = target.latest.clone();
         let registry: Arc<dyn RuntimeRegistry> = Arc::new(StoreRuntimeRegistry::new(
@@ -613,6 +631,7 @@ impl Engine {
             engine.publish_provider_updates(&mut state);
         };
         let run = async {
+            install_may_start(&weak)?;
             report("Checking the latest version…".to_owned());
             let current = provider.installation(registry.clone()).await.ok_or(
                 "The provider installation changed. Check again and retry."
@@ -634,8 +653,11 @@ impl Engine {
                 std::env::temp_dir(), Some(registry.clone())
             ).await?.ok_or("The installed version could not be verified. Check again and retry.")?;
             if !behind(&installed.version, &latest) && release(&installed.version).is_some() {
-                return Ok(());
+                return Ok(None);
             }
+            let _install = installs.lock().await;
+            // Quit after acceptance stops an install that has not started (GEN-149).
+            install_may_start(&weak)?;
             report(format!("Running {}…", current.command()));
             current.update(registry, &mut report).await
         }.await;
@@ -707,19 +729,25 @@ impl Engine {
             let fallback = target.installed.target.command();
             let outcome = match (&run, current.as_deref()) {
                 (Err(_), _) => ProviderUpdateState::Failed,
-                (Ok(()), Some(current))
+                (Ok(_), Some(current))
                     if release(current).is_some() && !behind(current, &latest) =>
                 {
                     ProviderUpdateState::Updated
                 }
-                (Ok(()), _) => ProviderUpdateState::Outdated,
+                (Ok(_), _) => ProviderUpdateState::Outdated,
             };
-            let output = run.as_ref().err().cloned().or_else(|| {
-                (outcome == ProviderUpdateState::Outdated && current.is_none()).then(|| {
-                    "The installer finished, but the installed version could not be verified."
-                        .into()
-                })
-            });
+            let unverified = (outcome == ProviderUpdateState::Outdated && current.is_none())
+                .then_some(
+                    "The installer finished, but the installed version could not be verified.",
+                );
+            let output = match &run {
+                Err(error) => Some(error.clone()),
+                Ok(note) => match (unverified, note) {
+                    (Some(unverified), Some(note)) => Some(format!("{unverified} {note}")),
+                    (Some(unverified), None) => Some(unverified.to_owned()),
+                    (None, note) => note.clone(),
+                },
+            };
             let current = current
                 .or_else(|| original.map(|value| value.current.clone()))
                 .unwrap_or_else(|| target.installed.current.clone());
@@ -740,19 +768,60 @@ impl Engine {
                 },
             );
         }
-        engine.publish_provider_updates(&mut state);
-        engine.restart_setting_changed(&mut state);
+        engine.settle_provider_update(&mut state, &target.kind);
+    }
+
+    /// Publishes a settled update and lets the provider's waiting work continue.
+    fn settle_provider_update(&self, state: &mut State, kind: &str) {
+        self.publish_provider_updates(state);
+        self.restart_setting_changed(state);
         let queued: Vec<_> = state
             .sessions
             .values()
             .filter(|session| {
-                session.summary.provider == target.kind && !session.summary.queue.entries.is_empty()
+                session.summary.provider == kind && !session.summary.queue.entries.is_empty()
             })
             .map(|session| session.summary.id.clone())
             .collect();
         for session in queued {
-            engine.schedule_queue(&mut state, session);
+            self.schedule_queue(state, session);
         }
+    }
+
+    /// An update task that panicked must not leave its provider updating for the
+    /// rest of the run: its Updating results become Failed and checks run again.
+    fn recover_stopped_update(weak: &Weak<Inner>, kind: &str, fallback: String) {
+        let Some(inner) = weak.upgrade() else { return };
+        let engine = Engine(inner);
+        // A panic under the state lock leaves the engine failed; nothing to settle.
+        let Ok(mut state) = engine.0.lock_state() else {
+            return;
+        };
+        state.maintenance.verifying.remove(kind);
+        state.maintenance.active.remove(kind);
+        let instances: Vec<_> = state
+            .same_provider_instances(kind)
+            .map(str::to_owned)
+            .collect();
+        for instance in &instances {
+            if let Some(notice) = state
+                .maintenance
+                .notices
+                .get_mut(instance)
+                .filter(|notice| notice.state == ProviderUpdateState::Updating)
+            {
+                notice.state = ProviderUpdateState::Failed;
+                notice.output = Some(STOPPED_MESSAGE.into());
+                notice.fallback_command = Some(fallback.clone());
+            }
+            if !state.closing
+                && let Some(adapter) = state.providers.adapter(instance)
+            {
+                adapter.refresh_installation();
+                engine.start_unchecked_instance(&mut state, instance.clone());
+            }
+        }
+        engine.settle_provider_update(&mut state, kind);
     }
 
     /// Whether accepted installer work is still running. Quit waits for it
@@ -777,16 +846,24 @@ impl Engine {
     }
 }
 
+/// Refuses to begin installer work once the app is closing (GEN-149).
+fn install_may_start(weak: &Weak<Inner>) -> Result<(), String> {
+    let inner = weak.upgrade().ok_or(CLOSING_MESSAGE)?;
+    if inner.lock_state()?.closing {
+        return Err(CLOSING_MESSAGE.into());
+    }
+    Ok(())
+}
+
 async fn timeout_launches(weak: &Weak<Inner>, kind: &str) -> Result<(), String> {
     tokio::time::timeout(LAUNCH_GRACE, async {
         loop {
-            let Some(inner) = weak.upgrade() else {
-                return Ok(());
-            };
-            let ready = {
-                let state = inner.lock_state()?;
-                state.closing || state.installer_turns_ready(kind)
-            };
+            install_may_start(weak)?;
+            let ready = weak
+                .upgrade()
+                .ok_or(CLOSING_MESSAGE)?
+                .lock_state()?
+                .installer_turns_ready(kind);
             if ready {
                 return Ok(());
             }

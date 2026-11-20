@@ -242,3 +242,64 @@ async fn failed_runtime_identity_commit_blocks_provider_execution() {
         "provider executed before durable ownership"
     );
 }
+
+/// Fails removal of every runtime record except the first one stored, so the
+/// version check cleans up and only the Turn's own cleanup fails.
+#[derive(Default)]
+struct TurnCleanupFails {
+    first: std::sync::Mutex<Option<String>>,
+}
+impl sphyrna_provider::RuntimeRegistry for TurnCleanupFails {
+    fn store(&self, id: &str, _token: &str) -> Result<(), String> {
+        self.first.lock().unwrap().get_or_insert_with(|| id.into());
+        Ok(())
+    }
+    fn remove(&self, id: &str) -> Result<(), String> {
+        if self.first.lock().unwrap().as_deref() == Some(id) {
+            Ok(())
+        } else {
+            Err("simulated record removal failure".into())
+        }
+    }
+}
+
+// A cleanup failure is reported together with the Turn's first error, never instead of it.
+#[tokio::test(flavor = "current_thread")]
+async fn a_cleanup_failure_joins_the_first_turn_error() {
+    use sphyrna_contracts::{InteractionMode, WorkModes};
+    let dir = TempDir::new().unwrap();
+    let provider = CodexProvider::new(peer(dir.path(), "modes-thread-conflict"));
+    let (_controls, rx) = mpsc::unbounded_channel();
+    let (events, _received) = mpsc::unbounded_channel();
+    let error = timeout(
+        Duration::from_secs(20),
+        provider.run(
+            StartRequest {
+                attachments: vec![],
+                work_modes: Some(WorkModes {
+                    runtime_mode: "read-only".into(),
+                    interaction_mode: InteractionMode::Plan,
+                }),
+                workspace: dir.path().canonicalize().unwrap(),
+                text: "fixture".into(),
+                model_selection: ModelSelection {
+                    provider: "Codex".into(),
+                    model: "scripted-model".into(),
+                    effort: Some("low".into()),
+                },
+                conversation_reference: None,
+                runtime_registry: Some(std::sync::Arc::new(TurnCleanupFails::default())),
+            },
+            rx,
+            events,
+        ),
+    )
+    .await
+    .expect("provider deadline")
+    .unwrap_err();
+    assert!(error.contains("did not enforce"), "{error}");
+    assert!(
+        error.contains("simulated record removal failure"),
+        "{error}"
+    );
+}

@@ -16,7 +16,7 @@ use sphyrna_provider::{
     Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
     protocol::{Outcome, ProviderEvent},
 };
-use sphyrna_runtime::Job;
+use sphyrna_runtime::{Job, with_cleanup_error};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -246,8 +246,9 @@ async fn probe(
     .await
     .map_err(|_| "Claude check timed out".to_string())
     .and_then(|x| x);
-    job.cleanup()?;
-    result
+    let cleanup = job.cleanup();
+    let data = result.map_err(|error| with_cleanup_error(error, &cleanup))?;
+    cleanup.map(|()| data)
 }
 async fn version(
     executable: &Path,
@@ -530,14 +531,14 @@ impl Provider for ClaudeProvider {
             })
         }
         .await;
-        rt.cleanup()?;
-        if result.is_ok() {
-            let mut selected = self.selected.lock().unwrap();
-            if selected.generation == generation {
-                selected.path = Some(path)
-            }
+        let cleanup = rt.cleanup();
+        let availability = result.map_err(|error| with_cleanup_error(error, &cleanup))?;
+        cleanup?;
+        let mut selected = self.selected.lock().unwrap();
+        if selected.generation == generation {
+            selected.path = Some(path)
         }
-        result
+        Ok(availability)
     }
     async fn run(
         &self,
@@ -641,10 +642,23 @@ impl Provider for ClaudeProvider {
             while rt.read().await.is_ok() {}
         })
         .await;
-        rt.cleanup()
-            .map_err(|e| format!("Claude cleanup failed: {e}"))?;
+        let cleanup = rt
+            .cleanup()
+            .map_err(|e| format!("Claude cleanup failed: {e}"));
+        let mut outcome = outcome.map_err(|error| with_cleanup_error(error, &cleanup))?;
+        match (&mut outcome, cleanup) {
+            // A reported failure keeps its message and detail; the cleanup failure joins it.
+            (
+                Some(TurnEnd {
+                    outcome: Outcome::Failed { message, .. },
+                    ..
+                }),
+                cleanup @ Err(_),
+            ) => *message = with_cleanup_error(std::mem::take(message), &cleanup),
+            (_, cleanup) => cleanup?,
+        }
         match outcome {
-            Ok(Some(TurnEnd { outcome, usage })) => {
+            Some(TurnEnd { outcome, usage }) => {
                 if let Some(usage) = usage {
                     let _ = events.send(ProviderEvent::UsageFinalized { usage });
                 }
@@ -653,8 +667,7 @@ impl Provider for ClaudeProvider {
                     .map_err(|_| "Engine unavailable".to_string())?;
                 Ok(())
             }
-            Ok(None) => Ok(()),
-            Err(e) => Err(e),
+            None => Ok(()),
         }
     }
 }

@@ -33,6 +33,14 @@ pub fn configuration_directory(
     Some(absolute.canonicalize().unwrap_or(absolute))
 }
 
+/// The first error, with a failed job cleanup added after it instead of replacing it.
+pub fn with_cleanup_error(error: String, cleanup: &Result<(), String>) -> String {
+    match cleanup {
+        Ok(()) => error,
+        Err(cleanup) => format!("{error}; cleanup also failed: {cleanup}"),
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Identity {
     pub pid: u32,
@@ -1039,6 +1047,7 @@ pub async fn request(
         Ok(bytes)
     }
     .await;
-    job.cleanup()?;
-    result
+    let cleanup = job.cleanup();
+    let bytes = result.map_err(|error| with_cleanup_error(error, &cleanup))?;
+    cleanup.map(|()| bytes)
 }

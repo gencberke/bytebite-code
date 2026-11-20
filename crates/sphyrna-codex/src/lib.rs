@@ -149,9 +149,11 @@ async fn version(
     .await
     .map_err(|_| "Codex version check timed out".to_string())
     .and_then(|result| result);
-    job.cleanup()
-        .map_err(|error| format!("Could not clean up Codex version check: {error}"))?;
-    result
+    let cleanup = job
+        .cleanup()
+        .map_err(|error| format!("Could not clean up Codex version check: {error}"));
+    let version = result.map_err(|error| runtime_job::with_cleanup_error(error, &cleanup))?;
+    cleanup.map(|()| version)
 }
 #[derive(Clone, Copy)]
 struct ModePolicy {
@@ -481,16 +483,17 @@ impl Provider for CodexProvider {
             })
         }
         .await;
-        runtime.shutdown().await?;
-        if result.is_ok() {
-            let mut selected = self.executable.lock().unwrap();
-            // Cleanup may finish after a newer inspection. Only its own generation
-            // can select an executable; an old success cannot undo a newer failure.
-            if selected.generation == generation {
-                selected.path = Some(executable);
-            }
+        let cleanup = runtime.shutdown().await;
+        let availability =
+            result.map_err(|error| runtime_job::with_cleanup_error(error, &cleanup))?;
+        cleanup?;
+        let mut selected = self.executable.lock().unwrap();
+        // Cleanup may finish after a newer inspection. Only its own generation
+        // can select an executable; an old success cannot undo a newer failure.
+        if selected.generation == generation {
+            selected.path = Some(executable);
         }
-        result
+        Ok(availability)
     }
     async fn run(
         &self,
@@ -696,8 +699,15 @@ impl Provider for CodexProvider {
             },
             ok => ok,
         };
-        runtime.shutdown().await?;
-        result?;
+        let cleanup = runtime.shutdown().await;
+        result.map_err(|error| runtime_job::with_cleanup_error(error, &cleanup))?;
+        match (&mut terminal, cleanup) {
+            // A reported failure keeps its message and detail; the cleanup failure joins it.
+            (Some((Outcome::Failed { message, .. }, _)), cleanup @ Err(_)) => {
+                *message = runtime_job::with_cleanup_error(std::mem::take(message), &cleanup);
+            }
+            (_, cleanup) => cleanup?,
+        }
         if let Some((outcome, usage)) = terminal {
             if let Some(usage) = usage {
                 let _ = events.send(ProviderEvent::UsageFinalized { usage });

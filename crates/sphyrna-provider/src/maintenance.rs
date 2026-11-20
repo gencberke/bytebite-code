@@ -13,9 +13,12 @@ pub trait ProviderInstallation: Send + Sync {
     fn can_update(&self) -> bool;
 
     async fn latest(&self, fresh: bool, registry: Arc<dyn RuntimeRegistry>) -> Option<String>;
+    /// Runs the installer. `Ok` carries a note to show with the result, such as
+    /// a cleanup failure after the installer itself succeeded; an error carries
+    /// the installer's own failure and output, with any cleanup failure added.
     async fn update(
         &self,
         registry: Arc<dyn RuntimeRegistry>,
         progress: &mut (dyn FnMut(String) + Send),
-    ) -> Result<(), String>;
+    ) -> Result<Option<String>, String>;
 }

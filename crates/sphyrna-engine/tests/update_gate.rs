@@ -72,11 +72,11 @@ impl ProviderInstallation for Peer {
         &self,
         _: Arc<dyn RuntimeRegistry>,
         progress: &mut (dyn FnMut(String) + Send),
-    ) -> Result<(), String> {
+    ) -> Result<Option<String>, String> {
         progress("Installer started".into());
         self.0.finish_update.notified().await;
         self.0.installed.store(2, SeqCst);
-        Ok(())
+        Ok(None)
     }
 }
 

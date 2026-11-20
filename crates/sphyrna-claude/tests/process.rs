@@ -1133,3 +1133,56 @@ async fn missing_executable_check_names_the_searched_locations() {
         .unwrap_err();
     assert!(error.contains(&configured.display().to_string()), "{error}");
 }
+
+/// Fails removal of every runtime record except the first one stored, so the
+/// version check cleans up and only the Turn's own cleanup fails.
+#[derive(Default)]
+struct TurnCleanupFails {
+    first: std::sync::Mutex<Option<String>>,
+}
+impl sphyrna_provider::RuntimeRegistry for TurnCleanupFails {
+    fn store(&self, id: &str, _token: &str) -> Result<(), String> {
+        self.first.lock().unwrap().get_or_insert_with(|| id.into());
+        Ok(())
+    }
+    fn remove(&self, id: &str) -> Result<(), String> {
+        if self.first.lock().unwrap().as_deref() == Some(id) {
+            Ok(())
+        } else {
+            Err("simulated record removal failure".into())
+        }
+    }
+}
+
+// A cleanup failure is reported together with the Turn's first error, never instead of it.
+#[tokio::test]
+async fn a_cleanup_failure_joins_the_first_turn_error() {
+    let f = Fixture::new("mode-mismatch");
+    let (_controls, controls) = mpsc::unbounded_channel();
+    let (events, _received) = mpsc::unbounded_channel();
+    let request = StartRequest {
+        attachments: vec![],
+        work_modes: None,
+        workspace: f.root.join("workspace"),
+        text: "Hello".into(),
+        model_selection: ModelSelection {
+            provider: "claude".into(),
+            model: "scripted-model".into(),
+            effort: Some("medium".into()),
+        },
+        conversation_reference: None,
+        runtime_registry: Some(Arc::new(TurnCleanupFails::default())),
+    };
+    let error = timeout(
+        Duration::from_secs(10),
+        f.provider.run(request, controls, events),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert!(error.contains("permission mode mismatch"), "{error}");
+    assert!(
+        error.contains("simulated record removal failure"),
+        "{error}"
+    );
+}

@@ -118,6 +118,7 @@ struct Installation {
     identity: String,
     latest: Option<Latest>,
     update: Option<Command>,
+    limit: Duration,
 }
 
 impl Installation {
@@ -128,6 +129,7 @@ impl Installation {
             identity,
             latest: Some(latest),
             update: writable.then_some(update),
+            limit: UPDATE_TIMEOUT,
         }
     }
 
@@ -137,6 +139,7 @@ impl Installation {
             display,
             latest: None,
             update: None,
+            limit: UPDATE_TIMEOUT,
         }
     }
 }
@@ -181,7 +184,7 @@ impl ProviderInstallation for Installation {
         &self,
         registry: Arc<dyn RuntimeRegistry>,
         progress: &mut (dyn FnMut(String) + Send),
-    ) -> Result<(), String> {
+    ) -> Result<Option<String>, String> {
         let command = self
             .update
             .as_ref()
@@ -197,7 +200,7 @@ impl ProviderInstallation for Installation {
         drop(input);
         let mut tail = VecDeque::with_capacity(OUTPUT_LIMIT);
         let mut line = Vec::new();
-        let read = timeout(UPDATE_TIMEOUT, async {
+        let read = timeout(self.limit, async {
             let mut chunk = [0; 4096];
             let mut stderr = None;
             let mut tick = tokio::time::interval(Duration::from_millis(250));
@@ -240,9 +243,9 @@ impl ProviderInstallation for Installation {
         })
         .await;
         let stderr = job.failure_detail().await;
-        job.cleanup()?;
         let output = clean_output(tail.make_contiguous());
-        match read {
+        // The installer's own result decides the outcome; cleanup only adds to it.
+        let result = match read {
             Ok(Ok(status)) if status.success => Ok(()),
             Ok(Ok(status)) => Err(stderr
                 .or(output)
@@ -253,6 +256,13 @@ impl ProviderInstallation for Installation {
                 || "The installer timed out.".into(),
                 |output| format!("The installer timed out. {output}"),
             )),
+        };
+        let cleanup = job
+            .cleanup()
+            .map_err(|error| format!("The installer's processes were not cleaned up: {error}"));
+        match result {
+            Ok(()) => Ok(cleanup.err()),
+            Err(error) => Err(crate::with_cleanup_error(error, &cleanup)),
         }
     }
 }
@@ -319,7 +329,10 @@ pub async fn resolve(
         .as_ref()
         .map(|value| std::env::split_paths(value).collect())
         .unwrap_or_default();
-    let mut install = mise(cli, &real, &bins);
+    let mut install = match mise_data() {
+        Some(data) => mise(cli, executable, &real, &data, &bins, registry.clone()).await,
+        None => None,
+    };
     if install.is_none() {
         install = package(cli, &real, &bins, registry.clone()).await;
     }
@@ -411,19 +424,112 @@ fn brew_command(name: &str, cask: bool) -> String {
     format!("brew upgrade {}{name}", if cask { "--cask " } else { "" })
 }
 
-fn mise(cli: Cli, real: &Path, bins: &[PathBuf]) -> Option<Installation> {
-    let name = cli.command();
-    let data = std::env::var_os("MISE_DATA_DIR")
+fn mise_data() -> Option<PathBuf> {
+    std::env::var_os("MISE_DATA_DIR")
         .map(PathBuf::from)
-        .or_else(|| std::env::home_dir().map(|home| home.join(".local/share/mise")))?;
+        .or_else(|| std::env::home_dir().map(|home| home.join(".local/share/mise")))
+}
+
+/// One entry of `mise ls --json --installed <tool>`.
+#[derive(serde::Deserialize)]
+struct MiseInstall {
+    install_path: PathBuf,
+    requested_version: Option<String>,
+    active: Option<bool>,
+}
+
+/// The installs listed for `tool`, refusing a listing of any other tool's
+/// (T3 Code `maintenanceResolver.ts` 492-503).
+fn mise_installs(listing: &[u8], tool: &str) -> Vec<MiseInstall> {
+    if let Ok(installs) = serde_json::from_slice::<Vec<MiseInstall>>(listing) {
+        return installs;
+    }
+    serde_json::from_slice::<BTreeMap<String, Vec<MiseInstall>>>(listing)
+        .ok()
+        .filter(|by_tool| by_tool.keys().all(|name| name == tool))
+        .and_then(|mut by_tool| by_tool.remove(tool))
+        .unwrap_or_default()
+}
+
+/// A path under mise's installs belongs to mise. Like T3 Code
+/// (`maintenanceResolver.ts` 505-600), mise is asked which install owns the
+/// executable, and only an active `latest` install run through the `latest`
+/// link that `mise upgrade` moves gets the update action. A pinned version, or
+/// a fixed version's path that the upgrade would leave running the old binary,
+/// stays manual-only.
+async fn mise(
+    cli: Cli,
+    executable: &Path,
+    real: &Path,
+    data: &Path,
+    bins: &[PathBuf],
+    registry: Arc<dyn RuntimeRegistry>,
+) -> Option<Installation> {
+    let name = cli.command();
     let installation = data.join("installs").join(name).canonicalize().ok()?;
     if !real.starts_with(&installation) {
         return None;
     }
     let display = format!("mise upgrade {name}");
+    let manual = || Some(Installation::manual(display.clone()));
     let Some(tool) = find_tool(bins, "mise") else {
-        return Some(Installation::manual(display));
+        return manual();
     };
+    // T3 540-546: the binary mise itself resolves for the tool must be this one.
+    let which = probe(
+        &Command::new(tool.clone(), ["which", name]),
+        registry.clone(),
+    )
+    .await;
+    let runs_binary = which
+        .as_deref()
+        .and_then(|output| std::str::from_utf8(output).ok())
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .and_then(|path| Path::new(path).canonicalize().ok())
+        .is_some_and(|resolved| resolved == real);
+    // T3 547-552
+    let Some(listing) = probe(
+        &Command::new(tool.clone(), ["ls", "--json", "--installed", name]),
+        registry,
+    )
+    .await
+    else {
+        return manual();
+    };
+    // T3 553-563: an inactive or shadowed install is still mise's.
+    let owning: Vec<_> = mise_installs(&listing, name)
+        .into_iter()
+        .filter(|install| {
+            let path = install
+                .install_path
+                .canonicalize()
+                .unwrap_or_else(|_| install.install_path.clone());
+            real.starts_with(path)
+        })
+        .collect();
+    if owning.is_empty() || !runs_binary {
+        return manual();
+    }
+    // T3 564-567: a pinned or inactive install keeps its version; no update action.
+    let Some(install) = owning.iter().find(|install| {
+        install.active == Some(true) && install.requested_version.as_deref() == Some("latest")
+    }) else {
+        return manual();
+    };
+    // T3 568-577: a fixed version's path keeps running the binary the upgrade prunes.
+    let tool_dir = install.install_path.parent()?;
+    let latest_dirs = [
+        Some(tool_dir.join("latest")),
+        tool_dir.canonicalize().ok().map(|dir| dir.join("latest")),
+    ];
+    if !latest_dirs
+        .iter()
+        .flatten()
+        .any(|dir| executable.starts_with(dir))
+    {
+        return manual();
+    }
     Some(Installation::managed(
         display,
         Latest::Mise(Command::new(tool.clone(), ["latest", name])),
@@ -606,6 +712,222 @@ mod tests {
             assert!(!writable(directory.path()));
         }
         fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    /// Installer and mise cases drive owned jobs with scripted package managers
+    /// in a temporary prefix; no real brew, npm or mise runs.
+    #[cfg(target_os = "macos")]
+    mod scripted {
+        use super::*;
+        use std::{fs, os::unix::fs::PermissionsExt, sync::Mutex as StdMutex};
+
+        const REMOVAL_FAILURE: &str = "simulated record removal failure";
+
+        #[derive(Default)]
+        struct Registry {
+            fail_remove: bool,
+            removed: StdMutex<Vec<String>>,
+        }
+
+        impl RuntimeRegistry for Registry {
+            fn store(&self, _: &str, _: &str) -> Result<(), String> {
+                Ok(())
+            }
+            fn remove(&self, id: &str) -> Result<(), String> {
+                self.removed.lock().unwrap().push(id.into());
+                if self.fail_remove {
+                    Err(REMOVAL_FAILURE.into())
+                } else {
+                    Ok(())
+                }
+            }
+        }
+
+        fn registry(fail_remove: bool) -> Arc<Registry> {
+            Arc::new(Registry {
+                fail_remove,
+                ..Default::default()
+            })
+        }
+
+        fn script(path: &Path, body: &str) {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        struct Prefix {
+            _directory: tempfile::TempDir,
+            prefix: PathBuf,
+            installation: Installation,
+        }
+
+        /// An npm global prefix owning Codex, whose npm runs `install` as given.
+        async fn npm_prefix(install: &str) -> Prefix {
+            let directory = tempfile::tempdir().unwrap();
+            let prefix = directory.path().canonicalize().unwrap();
+            let modules = prefix.join("lib/node_modules");
+            let codex = modules.join("@openai/codex/bin/codex");
+            script(&codex, "exit 0");
+            let args = prefix.join("installer-arguments");
+            script(
+                &prefix.join("bin/npm"),
+                &format!(
+                    "case \"$1\" in\n  root) printf '%s\\n' '{}' ;;\n  install) printf '%s\\n' \"$@\" > '{}'; {install} ;;\n  *) exit 2 ;;\nesac",
+                    modules.display(),
+                    args.display(),
+                ),
+            );
+            let installation = package(Cli::Codex, &codex, &[], registry(false))
+                .await
+                .expect("npm owns the scripted prefix");
+            assert!(installation.can_update());
+            Prefix {
+                _directory: directory,
+                prefix,
+                installation,
+            }
+        }
+
+        async fn run(
+            installation: &Installation,
+            registry: Arc<Registry>,
+        ) -> Result<Option<String>, String> {
+            installation.update(registry, &mut |_| {}).await
+        }
+
+        #[tokio::test]
+        async fn npm_update_runs_host_arguments_in_its_own_prefix() {
+            let npm = npm_prefix("echo 'added 1 package'").await;
+            assert_eq!(run(&npm.installation, registry(false)).await, Ok(None));
+            let prefix = npm.prefix.to_str().unwrap();
+            assert_eq!(
+                fs::read_to_string(npm.prefix.join("installer-arguments")).unwrap(),
+                format!(
+                    "install\n-g\n--prefix\n{prefix}\n--allow-scripts=@openai/codex\n@openai/codex@latest\n"
+                )
+            );
+        }
+
+        #[tokio::test]
+        async fn a_successful_installer_stays_successful_when_cleanup_fails() {
+            let npm = npm_prefix("echo 'added 1 package'").await;
+            let note = run(&npm.installation, registry(true))
+                .await
+                .expect("the installer's own success is reported")
+                .expect("the cleanup failure is added");
+            assert!(note.contains(REMOVAL_FAILURE), "{note}");
+        }
+
+        #[tokio::test]
+        async fn a_failed_installer_keeps_its_output_when_cleanup_fails() {
+            let npm =
+                npm_prefix("echo 'npm ERR! code E404' >&2; echo 'npm ERR! 404 Not Found'; exit 1")
+                    .await;
+            let error = run(&npm.installation, registry(true)).await.unwrap_err();
+            assert!(error.contains("E404"), "{error}");
+            assert!(error.contains(REMOVAL_FAILURE), "{error}");
+        }
+
+        #[tokio::test]
+        async fn a_timed_out_installer_is_stopped_and_keeps_its_output() {
+            let mut npm =
+                npm_prefix("echo 'Fetching packages'; echo $$ > \"$0.pid\"; exec sleep 30").await;
+            npm.installation.limit = Duration::from_millis(1500);
+            let error = run(&npm.installation, registry(true)).await.unwrap_err();
+            assert!(error.starts_with("The installer timed out."), "{error}");
+            assert!(error.contains("Fetching packages"), "{error}");
+            assert!(error.contains(REMOVAL_FAILURE), "{error}");
+            let pid: i32 = fs::read_to_string(npm.prefix.join("bin/npm.pid"))
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            // SAFETY: signal 0 only checks that the process exists.
+            assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "the installer still runs");
+        }
+
+        struct Mise {
+            _directory: tempfile::TempDir,
+            data: PathBuf,
+            bins: Vec<PathBuf>,
+            real: PathBuf,
+            through_latest: PathBuf,
+        }
+
+        /// A mise data directory with one Codex install and a `latest` link to it,
+        /// and a scripted mise that lists it as requested.
+        fn mise_install(requested: &str) -> Mise {
+            let directory = tempfile::tempdir().unwrap();
+            let root = directory.path().canonicalize().unwrap();
+            let data = root.join("mise");
+            let install = data.join("installs/codex/0.5.0");
+            let real = install.join("bin/codex");
+            script(&real, "exit 0");
+            std::os::unix::fs::symlink(&install, data.join("installs/codex/latest")).unwrap();
+            let listing = root.join("listing.json");
+            fs::write(
+                &listing,
+                serde_json::json!([{
+                    "install_path": install,
+                    "requested_version": requested,
+                    "active": true,
+                }])
+                .to_string(),
+            )
+            .unwrap();
+            let bin = root.join("bin");
+            script(
+                &bin.join("mise"),
+                &format!(
+                    "case \"$1\" in\n  which) printf '%s\\n' '{}' ;;\n  ls) cat '{}' ;;\n  latest) echo 9.9.9 ;;\n  *) exit 2 ;;\nesac",
+                    real.display(),
+                    listing.display(),
+                ),
+            );
+            Mise {
+                _directory: directory,
+                through_latest: data.join("installs/codex/latest/bin/codex"),
+                data,
+                bins: vec![bin],
+                real,
+            }
+        }
+
+        async fn resolve_mise(mise_install: &Mise, executable: &Path) -> Installation {
+            mise(
+                Cli::Codex,
+                executable,
+                &mise_install.real,
+                &mise_install.data,
+                &mise_install.bins,
+                registry(false),
+            )
+            .await
+            .expect("mise owns its installs")
+        }
+
+        #[tokio::test]
+        async fn a_pinned_mise_version_is_manual_only() {
+            let pinned = mise_install("0.5.0");
+            let installation = resolve_mise(&pinned, &pinned.through_latest).await;
+            assert!(!installation.can_update());
+            assert!(installation.latest.is_none());
+        }
+
+        #[tokio::test]
+        async fn an_unpinned_mise_install_updates_only_through_its_latest_link() {
+            let unpinned = mise_install("latest");
+            let installation = resolve_mise(&unpinned, &unpinned.through_latest).await;
+            assert!(installation.can_update());
+            assert_eq!(installation.command(), "mise upgrade codex");
+            assert_eq!(
+                installation.latest(true, registry(false)).await.as_deref(),
+                Some("9.9.9")
+            );
+            let fixed = resolve_mise(&unpinned, &unpinned.real).await;
+            assert!(!fixed.can_update());
+        }
     }
 
     #[test]

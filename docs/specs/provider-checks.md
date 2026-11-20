@@ -170,8 +170,13 @@ feature.
   with the matching type. A read-only package is manual-only.
 - npm requires the provider's global package directory and a matching
   `npm root -g` for the prefix. It uses `npm view` for the latest version and
-  `npm install -g` for that same prefix. A configured mise install uses
-  `mise latest` and `mise upgrade`. A verifiable pnpm global root uses
+  `npm install -g` for that same prefix. An executable under mise's installs
+  belongs to mise, which is asked which install owns it (`mise which`,
+  `mise ls --json --installed`). Only an active install requested as
+  `latest`, run through the `latest` link that `mise upgrade` moves, uses
+  `mise latest` and `mise upgrade`; a pinned version, or a fixed version's
+  path that the upgrade would leave running the old binary, is manual-only.
+  A verifiable pnpm global root uses
   `pnpm view` and `pnpm add -g`; current releases support the package's
   build permission flag.
 - A recognized standalone Codex or native Claude Code install has its own
@@ -195,14 +200,20 @@ An updating provider refuses new messages and retains the draft. That
 includes queuing and steering new text. Previously queued messages wait and
 existing Turns continue with their launched processes, with Stop and request
 responses available. A profile's installation cannot change or be removed
-while that provider is updating. Quit waits for accepted installer work.
+while that provider is updating. One installer runs at a time. Quit waits
+for an installer that has started; an accepted update whose installer has
+not started does not start after Quit and is reported as Failed because the
+app was closing. An update that stops unexpectedly is reported as Failed
+and the provider accepts work again.
 Afterwards all instances of that provider are rediscovered and checked again, including if
 the executable moved. A successful installer exit is reported as Updated
 only when the installed version is verified at or above the target. A
 remaining old or unverified version is Outdated. An installer failure shows
-its bounded output. Failed and outdated notices can be retried if their
-installer is runnable, or dismissed. A fallback command can be copied
-from the notice.
+its bounded output. A failed cleanup of the installer's processes is added
+to that result and never replaces it: a failure keeps its output, and a
+successful installer is still verified as Updated or Outdated. Failed and
+outdated notices can be retried if their installer is runnable, or
+dismissed. A fallback command can be copied from the notice.
 
 One update covers every instance of the provider kind. A request to update
 a provider that is already updating, whether another instance of the same
@@ -229,6 +240,7 @@ dismissed result does not come back, including after a check that fails.
 
 Sources: [GEN-80](https://linear.app/gencberke/issue/GEN-80),
 [GEN-146](https://linear.app/gencberke/issue/GEN-146),
+[GEN-149](https://linear.app/gencberke/issue/GEN-149),
 [D-54](../decisions.md#d-54-provider-versions-follow-t3-code), and T3 Code
 `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`
 (`packages/provider-core/src/server/{maintenanceResolver,ProviderLatestVersions}.ts`,

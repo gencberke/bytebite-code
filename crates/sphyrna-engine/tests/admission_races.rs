@@ -68,8 +68,8 @@ impl ProviderInstallation for Installer {
         &self,
         _: Arc<dyn RuntimeRegistry>,
         _: &mut (dyn FnMut(String) + Send),
-    ) -> Result<(), String> {
-        Ok(())
+    ) -> Result<Option<String>, String> {
+        Ok(None)
     }
 }
 

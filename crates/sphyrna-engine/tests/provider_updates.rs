@@ -31,6 +31,8 @@ struct Installed {
     failing_checks: AtomicU32,
     held_checks: AtomicU32,
     check_gate: Notify,
+    held_latest: AtomicU32,
+    latest_gate: Notify,
     hold: Notify,
     release_turn: Notify,
     runs: Mutex<Vec<u32>>,
@@ -74,7 +76,11 @@ impl ProviderInstallation for Peer {
         !self.manual
     }
 
-    async fn latest(&self, _: bool, _: Arc<dyn RuntimeRegistry>) -> Option<String> {
+    async fn latest(&self, fresh: bool, _: Arc<dyn RuntimeRegistry>) -> Option<String> {
+        // Only the revalidation after an accepted update asks for a fresh answer.
+        if fresh && take_one(&self.installed.held_latest) {
+            self.installed.latest_gate.notified().await;
+        }
         (self.installed.offline.load(SeqCst) == 0).then(|| "1.0.2".into())
     }
 
@@ -82,17 +88,18 @@ impl ProviderInstallation for Peer {
         &self,
         _: Arc<dyn RuntimeRegistry>,
         progress: &mut (dyn FnMut(String) + Send),
-    ) -> Result<(), String> {
+    ) -> Result<Option<String>, String> {
         self.installed.calls.fetch_add(1, SeqCst);
         progress("Installer started".into());
         match self.installed.mode.load(SeqCst) {
             1 => return Err("Installer could not write the package".into()),
-            2 => return Ok(()),
+            2 => return Ok(None),
+            3 => panic!("the scripted installer panicked"),
             _ => {}
         }
         self.installed.hold.notified().await;
         self.installed.version.store(2, SeqCst);
-        Ok(())
+        Ok(None)
     }
 }
 
@@ -786,5 +793,109 @@ async fn starting_an_update_clears_the_check_it_cancels() {
     let verified = check(&engine, "codex");
     assert!(!verified.checking);
     assert_eq!(verified.availability.unwrap().version, "1.0.2");
+    engine.shutdown().await;
+}
+
+const CLOSING: &str = "The app is closing, so the update did not start.";
+
+#[tokio::test]
+async fn quit_after_acceptance_starts_no_installer_that_has_not_started() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    codex.installed.mode.store(2, SeqCst);
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    // Hold the accepted update in its revalidation, before the installer.
+    codex.installed.held_latest.store(1, SeqCst);
+    assert!(update(&engine, "update", Some("codex")).accepted);
+    wait(|| (codex.installed.held_latest.load(SeqCst) == 0).then_some(())).await;
+    let mut quit = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.shutdown().await }
+    });
+    assert!(timeout(Duration::from_millis(80), &mut quit).await.is_err());
+    codex.installed.latest_gate.notify_one();
+    timeout(Duration::from_secs(5), quit)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(codex.installed.calls.load(SeqCst), 0);
+    let failed = entry(&engine, "codex").unwrap();
+    assert_eq!(failed.state, ProviderUpdateState::Failed);
+    assert_eq!(failed.output.as_deref(), Some(CLOSING));
+}
+
+#[tokio::test]
+async fn quit_while_an_update_waits_for_another_installer_starts_only_the_running_one() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    let claude = Peer::new("Claude", false);
+    let mut registry = ProviderRegistry::new("codex", Arc::new(codex.clone())).unwrap();
+    registry
+        .register("claude", Arc::new(claude.clone()))
+        .unwrap();
+    let engine = Engine::open_with_registry(
+        workspace.path().canonicalize().unwrap(),
+        registry,
+        store.path().into(),
+    );
+    engine.start_provider_checks();
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    state(&engine, "claude", ProviderUpdateState::Available).await;
+    assert!(update(&engine, "update-all", None).accepted);
+    let calls = || codex.installed.calls.load(SeqCst) + claude.installed.calls.load(SeqCst);
+    wait(|| (calls() == 1).then_some(())).await;
+    // One installer runs at a time; the other update waits before its Quit check.
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(calls(), 1);
+    let mut quit = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.shutdown().await }
+    });
+    assert!(timeout(Duration::from_millis(80), &mut quit).await.is_err());
+    codex.installed.hold.notify_one();
+    claude.installed.hold.notify_one();
+    timeout(Duration::from_secs(5), quit)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(calls(), 1);
+    let waiting = if codex.installed.calls.load(SeqCst) == 0 {
+        "codex"
+    } else {
+        "claude"
+    };
+    let failed = entry(&engine, waiting).unwrap();
+    assert_eq!(failed.state, ProviderUpdateState::Failed);
+    assert_eq!(failed.output.as_deref(), Some(CLOSING));
+}
+
+#[tokio::test]
+async fn a_panicking_update_does_not_leave_the_provider_updating() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    codex.installed.mode.store(3, SeqCst);
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert!(update(&engine, "panic", Some("codex")).accepted);
+    let failed = state(&engine, "codex", ProviderUpdateState::Failed).await;
+    assert_eq!(
+        failed.output.as_deref(),
+        Some("The update stopped unexpectedly. Check again and retry.")
+    );
+    assert!(failed.fallback_command.is_some());
+    // The provider accepts work again and the update can be retried.
+    let started = engine.dispatch(Command::StartSession {
+        command_id: "after-panic".into(),
+        text: "Runs after the failed update".into(),
+        expected_draft_revision: None,
+    });
+    assert!(started.accepted, "{:?}", started.error);
+    codex.installed.mode.store(2, SeqCst);
+    assert!(update(&engine, "retry", Some("codex")).accepted);
+    wait(|| (codex.installed.calls.load(SeqCst) == 2).then_some(())).await;
     engine.shutdown().await;
 }
