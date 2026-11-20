@@ -12,7 +12,7 @@ import { FileChangeCard } from '@/components/session-timeline/file-change-card'
 import { useHistoryText } from '@/app/use-history-text'
 import { HistoryContent } from '@/components/session-timeline/history-content'
 import { HistoryMessage } from './history-messages'
-import { HistoryCollection } from './history-collection'
+import { HistoryCollection, useHistoryRow } from './history-collection'
 import { providerFileChange } from './timeline-mapping'
 
 const hasToolInput = (kind: HistoryItem['kind']) => kind === 'mcpToolCall' || kind === 'webSearch'
@@ -230,6 +230,49 @@ function Item({
   )
 }
 
+/** A collection row that streamed content updates without waking its collection. */
+const LiveItem = memo(function LiveItem({
+  history,
+  page,
+  item,
+  active
+}: {
+  history: SessionHistoryState
+  page: HistoryPageState<HistoryItem>
+  item: HistoryItem
+  active: boolean
+}) {
+  const row = useHistoryRow(page, item)
+  return <Item history={history} item={row.value} sequence={row.sequence} active={active} />
+})
+/** A notice or plan row: always a message, whatever its kind, as before it became live. */
+const LiveMessage = memo(function LiveMessage({
+  history,
+  page,
+  item
+}: {
+  history: SessionHistoryState
+  page: HistoryPageState<HistoryItem>
+  item: HistoryItem
+}) {
+  const row = useHistoryRow(page, item)
+  return <HistoryMessage history={history} item={row.value} sequence={row.sequence} active={false} />
+})
+const LiveTool = memo(function LiveTool({
+  history,
+  page,
+  item,
+  active
+}: {
+  history: SessionHistoryState
+  page: HistoryPageState<HistoryItem>
+  item: HistoryItem
+  active: boolean
+}) {
+  const row = useHistoryRow(page, item)
+  return <Tool history={history} item={row.value} sequence={row.sequence} active={active} />
+})
+
 export function HistoryWork({ history, turn }: { history: SessionHistoryState; turn: TurnOverview }) {
   const active = turn.status === 'working' || turn.status === 'stopping'
   const page = useHistoryChild(
@@ -293,7 +336,7 @@ function WorkRows({
     if (!group.tools)
       return (
         <HistoryEntry key={group.key} id={first.id}>
-          <Item history={history} item={first} sequence={page.sequenceFor(first.id) ?? 0} active={active} />
+          <LiveItem history={history} page={page} item={first} active={active} />
         </HistoryEntry>
       )
     const calls = group.items.map((item) => callHeader(item, active))
@@ -311,9 +354,7 @@ function WorkRows({
               data-item-id={item.id}
               data-work-status={callHeader(item, active).status}
             >
-              {expanded ? (
-                <Tool history={history} item={item} sequence={page.sequenceFor(item.id) ?? 0} active={active} />
-              ) : null}
+              {expanded ? <LiveTool history={history} page={page} item={item} active={active} /> : null}
             </div>
           ))
         }
@@ -335,7 +376,7 @@ export function HistoryNotices({ history, turn }: { history: SessionHistoryState
       {(rows) =>
         rows.map((item) => (
           <HistoryEntry key={item.id} id={item.id}>
-            <HistoryMessage history={history} item={item} sequence={page.sequenceFor(item.id) ?? 0} active={false} />
+            <LiveMessage history={history} page={page} item={item} />
           </HistoryEntry>
         ))
       }
@@ -356,7 +397,7 @@ export function HistoryPlans({ history, turn }: { history: SessionHistoryState; 
       {(rows) =>
         rows.map((item) => (
           <HistoryEntry key={item.id} id={item.id}>
-            <HistoryMessage history={history} item={item} sequence={page.sequenceFor(item.id) ?? 0} active={false} />
+            <LiveMessage history={history} page={page} item={item} />
           </HistoryEntry>
         ))
       }

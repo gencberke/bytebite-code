@@ -11,6 +11,16 @@ import type { HistoryWindow } from '@/generated/contracts'
 import { HistoryContent, HistoryContinuation, HistoryRange } from '@/components/session-timeline/history-content'
 import { historyEntryBounds, traceHistoryLayout, useHistoryLayout } from '@/components/session-view/history-layout'
 
+/**
+ * A row's current value and sequence. Streamed content reaches the row through its own
+ * subscription; the collection rendered it from `row`, the value it last saw.
+ */
+export function useHistoryRow<T extends { id: string; position: number }>(page: HistoryPageState<T>, row: T) {
+  const subscribe = useCallback((listener: () => void) => page.subscribeRow(row.id, listener), [page, row.id])
+  const resident = useSyncExternalStore(subscribe, () => page.resident(row.id))
+  return { value: resident?.value ?? row, sequence: resident?.sequence ?? 0 }
+}
+
 /** Nested descriptors use the same ordinary scroll and release complete offscreen page ranges. */
 export function HistoryCollection<T extends { id: string; position: number }>({
   page,
@@ -22,6 +32,8 @@ export function HistoryCollection<T extends { id: string; position: number }>({
   children(rows: T[]): ReactNode
 }) {
   const version = useSyncExternalStore(page.subscribe, page.version)
+  // Residency and edges are measured again only when the page's shape changes.
+  const shape = page.shape()
   const rows = page.entries()
   // A gap is read where no loading row can stand; its rows simply appear in place.
   const [pending, setPending] = useState<'before' | 'after' | 'initial' | 'gap'>()
@@ -186,7 +198,7 @@ export function HistoryCollection<T extends { id: string; position: number }>({
       root.removeEventListener('wheel', wheel)
       unobserve?.()
     }
-  }, [page, first, load, failure, version, layout])
+  }, [page, first, load, failure, shape, layout])
   useEffect(() => {
     if (first === 'latest' && layout?.following) following.current = true
     if (first !== 'latest' || !following.current || pending || failure || !edges.last?.hasNewer) return

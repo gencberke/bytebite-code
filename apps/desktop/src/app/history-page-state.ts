@@ -14,6 +14,17 @@ type Resident<T> = { value: T; sequence: number }
 type Edge = Omit<HistoryPage<never>, 'entries'> & { ids: string[]; window: HistoryWindow }
 type Invalidation = 'sessionRemoved' | 'replayOverflow' | 'cacheLimit' | 'invalidProjection'
 
+/** Encoded sizes of immutable resident rows and edges, so unchanged ones are never encoded again. */
+const encodedSizes = new WeakMap<object, number>()
+function encodedSize(value: object) {
+  let bytes = encodedSizes.get(value)
+  if (bytes === undefined) {
+    bytes = historyEncodedBytes(value)
+    encodedSizes.set(value, bytes)
+  }
+  return bytes
+}
+
 /** A single selected view journals history updates once while bounded reads are pending. */
 export class HistoryReadScope {
   readonly budget: HistoryCacheBudget
@@ -149,12 +160,23 @@ export class HistoryReadScope {
 /**
  * One generated collection, indexed by app identity. The viewport retains rows
  * explicitly; this never treats a loaded subset as the complete Turn or Session.
+ *
+ * Shape changes (rows added, released or reordered; windows, edges or refresh
+ * state changed) advance the collection version. A streamed fragment changes one
+ * row's value without advancing it, so only that row's subscribers render again,
+ * at a cost that does not grow with the resident page.
  */
 export class HistoryPageState<T extends Row> {
   private rows = new Map<string, Resident<T>>()
   private snapshot: T[] = []
+  private index = new Map<string, number>()
+  /** Rows whose new values the immutable snapshot takes on when it is next read. */
+  private changedValues = new Set<string>()
+  private bytes = 0
   private revision = 0
+  private shapeRevision = 0
   private listeners = new Set<() => void>()
+  private rowListeners = new Map<string, Set<() => void>>()
   private edges = new Map<string, Edge>()
   private pending = new Map<string, Promise<boolean>>()
   private waiting = new Set<AbortController>()
@@ -187,20 +209,50 @@ export class HistoryPageState<T extends Row> {
     this.changed = changed
     this.unsubscribe = scope.subscribe((event) => this.apply(event))
   }
-  entries = () => this.snapshot
-  /** Edge-only changes also need to wake a following viewport. */
+  /** The resident rows in order, an immutable snapshot that is replaced when it is read after a change. */
+  entries = () => {
+    if (this.changedValues.size) {
+      const snapshot = this.snapshot.slice()
+      for (const id of this.changedValues) snapshot[this.index.get(id)!] = this.rows.get(id)!.value
+      this.snapshot = snapshot
+      this.changedValues.clear()
+    }
+    return this.snapshot
+  }
+  /**
+   * Changes the collection renders: shape changes and value changes other than
+   * streamed content. Edge-only changes also need to wake a following viewport.
+   * `subscribe` listeners hear every change, streamed content included.
+   */
   version = () => this.revision
+  /** Changes only when rows are added, released or reordered, or windows or refresh state change. */
+  shape = () => this.shapeRevision
   entry(id: string) {
     return this.rows.get(id)?.value
   }
   sequenceFor(id: string) {
     return this.rows.get(id)?.sequence
   }
+  /** A row's current value and sequence; the same object until that row changes. */
+  resident(id: string): Readonly<Resident<T>> | undefined {
+    return this.rows.get(id)
+  }
   subscribe = (listener: () => void) => {
     if (this.closed) return () => {}
     this.listeners.add(listener)
     return () => {
       this.listeners.delete(listener)
+    }
+  }
+  /** Wakes on every change to one row's value, including streamed content the collection skips. */
+  subscribeRow(id: string, listener: () => void) {
+    if (this.closed) return () => {}
+    const listeners = this.rowListeners.get(id) ?? new Set<() => void>()
+    this.rowListeners.set(id, listeners)
+    listeners.add(listener)
+    return () => {
+      listeners.delete(listener)
+      if (!listeners.size) this.rowListeners.delete(id)
     }
   }
   windows() {
@@ -229,24 +281,50 @@ export class HistoryPageState<T extends Row> {
   }
   private notifyRefresh() {
     this.revision++
+    this.shapeRevision++
     this.changed()
     for (const listener of this.listeners) listener()
   }
   private cost(rows: Map<string, Resident<T>>, edges: Map<string, Edge>) {
     let bytes = 0
-    for (const value of rows.values()) bytes += historyEncodedBytes(value)
-    for (const value of edges.values()) bytes += historyEncodedBytes(value)
+    for (const value of rows.values()) bytes += encodedSize(value)
+    for (const value of edges.values()) bytes += encodedSize(value)
     return { bytes, entries: rows.size + edges.size }
   }
   private install(rows: Map<string, Resident<T>>, edges: Map<string, Edge>) {
-    this.scope.budget.replace(this, this.cost(rows, edges))
-    if (rows !== this.rows)
+    const cost = this.cost(rows, edges)
+    this.scope.budget.replace(this, cost)
+    this.bytes = cost.bytes
+    const previous = this.rows
+    if (rows !== previous) {
       this.snapshot = [...rows.values()].map((row) => row.value).sort((a, b) => a.position - b.position)
+      this.index = new Map(this.snapshot.map((row, index) => [row.id, index]))
+      this.changedValues.clear()
+    }
     this.rows = rows
     this.edges = edges
     this.revision++
+    this.shapeRevision++
     this.changed()
     for (const listener of this.listeners) listener()
+    if (rows !== previous)
+      for (const [id, listeners] of [...this.rowListeners])
+        if (rows.get(id) !== previous.get(id)) for (const listener of [...listeners]) listener()
+  }
+  /** One row's new value at its unchanged position: no re-sort, and the cost changes by that row's delta. */
+  private replaceValue(previous: Resident<T>, resident: Resident<T>, streamed: boolean) {
+    const bytes = this.bytes - encodedSize(previous) + encodedSize(resident)
+    this.scope.budget.replace(this, { bytes, entries: this.rows.size + this.edges.size })
+    this.bytes = bytes
+    const id = resident.value.id
+    this.rows.set(id, resident)
+    this.changedValues.add(id)
+    // Page observers still hear every change; the collection version skips streamed content,
+    // so a collection rendered from it does not render again.
+    if (!streamed) this.revision++
+    this.changed()
+    for (const listener of this.listeners) listener()
+    for (const listener of [...(this.rowListeners.get(id) ?? [])]) listener()
   }
   private apply(event: Update) {
     if (this.closed) return
@@ -255,7 +333,8 @@ export class HistoryPageState<T extends Row> {
     const previous = this.rows.get(value.id)
     if (previous && previous.sequence < event.sequence) {
       if (previous.value.position !== value.position) throw new Error('History entity changed its position')
-      this.install(new Map(this.rows).set(value.id, { value, sequence: event.sequence }), this.edges)
+      // Streamed content changes only text values, never what the collection groups or measures by.
+      this.replaceValue(previous, { value, sequence: event.sequence }, event.update.kind === 'contentAppended')
     } else if (!previous) {
       const edges = new Map(this.edges)
       let changed = false
@@ -306,6 +385,7 @@ export class HistoryPageState<T extends Row> {
     // The parent retires this view atomically. Publishing its empty cache first
     // would briefly unmount displayed rows before the replacement is installed.
     this.listeners.clear()
+    this.rowListeners.clear()
     this.clear()
   }
   request(window: HistoryWindow): Promise<boolean> {

@@ -6,7 +6,8 @@ import {
   HistoryCacheBudget,
   HistoryReadPool,
   HISTORY_CACHE_BYTES,
-  HISTORY_CACHE_ENTRIES
+  HISTORY_CACHE_ENTRIES,
+  historyEncodedBytes
 } from '../apps/desktop/src/app/history-cache-budget.ts'
 
 // Data-path regression only; native N3 owns the actual UI/rendering evidence.
@@ -160,3 +161,154 @@ try {
   world.close()
 }
 assert.deepEqual(budget.usage(), { bytes: 0, entries: 0 })
+
+/**
+ * Per-fragment work on a resident Turn page must not grow with the rows around the streamed one.
+ * Work is counted, not timed: values JSON-encoded for cost accounting, collection version changes
+ * (what a collection renders on) and the row notifications a fragment causes. One view's budget
+ * holds at most HISTORY_CACHE_ENTRIES rows and windows, so the large page is the largest that fits
+ * beside its windows.
+ */
+async function streamIntoPage(rowCount, fragments = 64) {
+  const epoch = 'epoch',
+    sessionId = 'session',
+    turnId = 'turn'
+  const value = (id, text, revision = 'r0') => ({
+    preview: text,
+    complete: true,
+    byteLength: String(Buffer.byteLength(text)),
+    textRef: { id, revision }
+  })
+  const target = `row-${rowCount - 1}`
+  const item = (position) => ({
+    id: `row-${position}`,
+    sessionId,
+    turnId,
+    position,
+    kind: 'assistantMessage',
+    completed: position !== rowCount - 1,
+    createdAtMs: position,
+    text: value(`row-${position}:text`, `resident row ${position}`),
+    work: null
+  })
+  const reader = {
+    async items(_session, _turn, _collection, window) {
+      const from = window.kind === 'first' ? 0 : Number(window.cursor)
+      const to = Math.min(rowCount, from + 100)
+      return {
+        epoch,
+        sequence: 1,
+        sessionId,
+        parentId: turnId,
+        collectionRevision: null,
+        entries: Array.from({ length: to - from }, (_, index) => item(from + index)),
+        beforeCursor: from ? String(from) : null,
+        afterCursor: to < rowCount ? String(to) : null,
+        hasOlder: from > 0,
+        hasNewer: to < rowCount
+      }
+    }
+  }
+  const budget = new HistoryCacheBudget()
+  const failures = []
+  const view = new SessionHistoryState(
+    reader,
+    epoch,
+    sessionId,
+    budget,
+    new HistoryReadPool(),
+    () => {},
+    () => {},
+    (error) => failures.push(error)
+  )
+  const stringify = JSON.stringify
+  try {
+    const page = view.items(turnId, 'all')
+    await page.request({ kind: 'first' })
+    while (page.windows().at(-1).hasNewer)
+      await page.request({ kind: 'after', cursor: page.windows().at(-1).afterCursor })
+    assert.equal(page.entries().length, rowCount)
+    let version = page.version()
+    let collection = 0,
+      targetRow = 0,
+      siblingRows = 0
+    const offs = [
+      page.subscribe(() => {
+        if (page.version() !== version) collection++
+        version = page.version()
+      }),
+      page.subscribeRow?.(target, () => targetRow++),
+      ...page
+        .entries()
+        .filter((row) => row.id !== target)
+        .map((row) => page.subscribeRow?.(row.id, () => siblingRows++))
+    ]
+    let text = page.entry(target).text.preview,
+      encoded = 0
+    JSON.stringify = function (...args) {
+      encoded++
+      return stringify.apply(this, args)
+    }
+    for (let index = 0; index < fragments; index++) {
+      const previousRevision = page.entry(target).text.textRef.revision
+      const fragment = 'f'.repeat(4)
+      text += fragment
+      view.event(10 + index, {
+        kind: 'contentAppended',
+        sessionId,
+        itemId: target,
+        field: 'text',
+        previousRevision,
+        value: value(`${target}:text`, text, `r${index + 1}`),
+        fragment,
+        trimStartBytes: 0,
+        outputDroppedBytes: null
+      })
+    }
+    JSON.stringify = stringify
+    for (const off of offs) off?.()
+    assert.equal(page.entry(target).text.preview, text)
+    assert.equal(page.entries().at(-1).text.preview, text, 'the snapshot shows the streamed value in place')
+    assert.deepEqual(
+      page.entries().map((row) => row.position),
+      Array.from({ length: rowCount }, (_, index) => index)
+    )
+    // The retained cost changed by the streamed row's deltas only, and still matches a full count.
+    const full =
+      page
+        .entries()
+        .reduce(
+          (bytes, row) =>
+            bytes + historyEncodedBytes({ value: page.entry(row.id), sequence: page.sequenceFor(row.id) }),
+          0
+        ) + page.windows().reduce((bytes, window) => bytes + historyEncodedBytes(window), 0)
+    assert.equal(budget.usage().bytes, full)
+    assert.deepEqual(failures, [])
+    return {
+      rows: rowCount,
+      windows: page.windows().length,
+      encodedPerFragment: encoded / fragments,
+      collectionVersions: collection,
+      targetRowNotifications: targetRow,
+      siblingRowNotifications: siblingRows
+    }
+  } finally {
+    JSON.stringify = stringify
+    view.close()
+  }
+}
+
+const small = await streamIntoPage(10)
+const large = await streamIntoPage(900)
+assert.ok(large.rows + large.windows <= HISTORY_CACHE_ENTRIES)
+console.log(JSON.stringify({ test: 'resident page fragment work', small, large }))
+assert.equal(
+  large.encodedPerFragment,
+  small.encodedPerFragment,
+  `per-fragment encoding does not grow with the page (${small.encodedPerFragment} at ${small.rows} rows, ${large.encodedPerFragment} at ${large.rows})`
+)
+for (const result of [small, large]) {
+  assert.equal(result.collectionVersions, 0, `${result.rows} rows: a fragment does not advance the collection version`)
+  assert.equal(result.siblingRowNotifications, 0, `${result.rows} rows: a fragment does not wake sibling rows`)
+  assert.equal(result.targetRowNotifications, 64, `${result.rows} rows: every fragment wakes its own row`)
+}

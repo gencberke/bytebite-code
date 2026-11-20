@@ -217,6 +217,10 @@ Redundant chunks retire without removing the descriptor/revision fence; complete
 previews already charged to a descriptor page do not allocate another lease.
 Matching appends/UTF-8 trims update the ready body from the bounded fragment,
 without retaining a fragment backlog or rereading an unchanged body.
+A streamed fragment re-renders only its own row: the collection around it renders
+again only when its rows, windows or refresh state change, or a row's other values
+(such as its status) change, and the page's charged cost moves by that row's size
+change, so per-fragment work does not grow with the resident page (GEN-170).
 
 If replacement admission fails, retain the last validated body and its matching
 dropped-byte notice, show local Retry and withhold Copy until the current body is
