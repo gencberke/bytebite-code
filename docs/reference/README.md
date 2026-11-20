@@ -9,6 +9,9 @@ Two external repositories inform this project. They are read-only inputs, checke
 
 Both are MIT licensed. Anything copied or adapted is recorded in `/THIRD_PARTY_NOTICES.md`.
 
+Observations from the installed Capy Mac app and the resulting Sphyrna fixture
+are recorded in the [Capy appearance study](../design/capy-appearance-study.md).
+
 ## Rules
 
 - Read a reference at its pinned commit. If the checkout has moved, say so in whatever you write from it. Bump a pin deliberately, in its own change.

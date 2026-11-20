@@ -2,6 +2,9 @@
 
 These are the owner's current surface choices. The [style guide](STYLEGUIDE.md) owns general visual rules; the [parity checkpoint](ui-implementation-checkpoint.md) records what is actually verified. A fixture is a design reference, not proof that a capability works. The original answers and their revisions are preserved in [the archive](../archive/ui-design-answers-2026-11-13.md).
 
+The [Capy appearance study](capy-appearance-study.md) records a second visual
+reference and its comparison fixture as a draft for review.
+
 ## Shell and sidebar
 
 The shell has a sidebar, conversation and optional changes panel. The sidebar uses Orca's lifted look: the current row has a translucent wash and faint border. Search and fixed navigation precede the scrolling list; New session is first. Project tiles use initials and a fixed token palette. Project view has a pinned section, project groups in manual order (pinned projects first), and projectless Sessions below in a Recents section (D-37). Sessions within groups are newest started first; activity does not reorder them. Project names and Session titles share size, weight and indentation; space separates groups without guide lines. Top-level sections use uppercase category labels and spacing, not hairlines.
