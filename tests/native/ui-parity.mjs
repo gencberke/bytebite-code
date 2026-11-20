@@ -250,11 +250,15 @@ async function folders(names) {
   return paths
 }
 
+// The cases whose captures the fixture/app pairs join: one run, without the behavior cases.
+const pairCases = ['main', 'approval', 'interrupt', 'failure', 'version', 'fixtures']
+
 export async function runUiParityCapture({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
   const results = []
+  const selected = only === 'pairs' ? pairCases : only ? [only] : undefined
   const scenario = async (id, script, body, prepare) => {
-    if (only && only !== id) return
+    if (selected && !selected.includes(id)) return
     const app = new CodexApp(service, binary, run, id, script)
     app.result.captures = []
     try {

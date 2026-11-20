@@ -45,7 +45,9 @@ export async function appearanceSettings(app) {
 
   await openAppearance()
   assert.equal(await browser.execute(() => document.documentElement.dataset.motion ?? null), null)
-  const note = browser.$('p=Amount and Material apply once the sidebar or the conversation is translucent.')
+  const note = browser.$(
+    'p=Amount applies once a surface is translucent; Material once the sidebar or the conversation is.'
+  )
   assert.equal(await note.isDisplayed(), true)
   const amount = browser.$('[aria-label="Transparency amount"]').$('button=Low 20%')
   assert.equal(await amount.isEnabled(), false)
