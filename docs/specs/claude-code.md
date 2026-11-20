@@ -229,7 +229,9 @@ the Turn's workspace and model are verified use the same decline path.
 The success envelope echoes `request_id`. **Allow once** sends `action:
 accept` with the consent form values in `content`. **Decline** and **Cancel**
 send `action: decline` and `action: cancel` without form data. An unsupported
-request automatically gets `action: decline`. Session and persistent grants
+request automatically gets `action: decline`; any other unsupported blocking
+request fails the Turn without an answer, as compared with Codex in
+[Provider registry](provider-registry.md#requests-a-turn-does-not-own). Session and persistent grants
 are absent, following D-44 and T3 Code's Claude `onElicitation` at `bbdc7dc`.
 The native form callback has no tool-use id or acknowledgement for each
 answer. A successful `result` for the matching conversation settles answers

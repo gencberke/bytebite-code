@@ -32,6 +32,22 @@ A late version report from work owned by another instance cannot overwrite the
 selected draft. The adapter classifies the actual executable version under the
 [provider version policy](provider-checks.md#version-compatibility).
 
+## Requests a Turn does not own
+
+Both adapters follow one rule: a provider message that does not belong to the
+Turn never changes it, and a request waiting for an answer the app cannot give
+is refused, never granted and never left waiting. Each adapter applies the rule
+in its own protocol code; they differ where their protocols do.
+
+| Message                                                                                     | Codex                                                               | Claude Code                                                                                           |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Notification naming another conversation, such as a Codex subagent thread                   | Ignored; the Turn continues.                                        | Does not occur: one stream per Turn, and subagent messages (`parent_tool_use_id`) belong to the Turn. |
+| Blocking request naming another conversation                                                | Answered with a JSON-RPC error; the Turn continues.                 | Does not occur.                                                                                       |
+| Elicitation the card cannot answer completely (URL, extra required input, missing metadata) | `action: decline` and a notice with the reason; the Turn continues. | `action: decline` and a notice with the reason; the Turn continues.                                   |
+| Any other unsupported blocking request                                                      | The Turn fails explicitly with bounded cleanup.                     | The Turn fails with "Unsupported blocking Claude request: <subtype>"; no answer is sent.              |
+
+The details are in [Codex](codex.md) and [Claude Code](claude-code.md).
+
 ## Owned-runtime recovery
 
 Schema v6 adds the owning provider-instance id to each durable owned-runtime
