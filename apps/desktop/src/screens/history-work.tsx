@@ -15,10 +15,23 @@ import { HistoryMessage } from './history-messages'
 import { HistoryCollection } from './history-collection'
 import { providerFileChange } from './timeline-mapping'
 
+const hasToolInput = (kind: HistoryItem['kind']) => kind === 'mcpToolCall' || kind === 'webSearch'
+const groupedTool = (item: HistoryItem) =>
+  !!item.work && (item.kind === 'tool' || item.kind === 'commandExecution' || hasToolInput(item.kind))
+
 function callHeader(item: HistoryItem, active: boolean): ToolCallView {
   const status = item.work?.status
   const outcome = !status || status === 'unconfirmed' || (!active && status === 'running') ? 'unknown' : status
-  const kind = item.kind === 'fileChange' ? 'edit' : item.kind === 'commandExecution' ? 'command' : 'other'
+  const kind =
+    item.kind === 'fileChange'
+      ? 'edit'
+      : item.kind === 'commandExecution'
+        ? 'command'
+        : item.kind === 'mcpToolCall'
+          ? 'mcp'
+          : item.kind === 'webSearch'
+            ? 'web'
+            : 'other'
   return {
     id: item.id,
     kind,
@@ -114,7 +127,12 @@ const Tool = memo(function Tool({
       {title.text !== undefined ? (
         <ToolLine
           call={{ ...header, target: title.text, command }}
-          hasContent={!!command || work.output.byteLength !== '0' || work.changeCount > 0}
+          hasContent={
+            !!command ||
+            (hasToolInput(item.kind) && item.text.byteLength !== '0') ||
+            work.output.byteLength !== '0' ||
+            work.changeCount > 0
+          }
           renderDetails={() => (
             <>
               <Output
@@ -148,16 +166,24 @@ function Output({
 }) {
   const work = item.work!
   const output = useHistoryText(history, work.output, sequence, true, item.completed)
+  const input = useHistoryText(history, item.text, sequence, hasToolInput(item.kind), item.completed)
   const current = output.text !== undefined && !output.pending && !output.error
   const accepted = useRef(0)
   useLayoutEffect(() => {
     if (current) accepted.current = work.outputDroppedBytes
   }, [current, work.outputDroppedBytes])
   return (
-    <HistoryContent view={output} onRetry={output.retry}>
-      {output.text !== undefined ? (
+    <HistoryContent
+      view={{ pending: output.pending || input.pending, error: output.error ?? input.error }}
+      onRetry={() => {
+        if (output.error) output.retry()
+        if (input.error) input.retry()
+      }}
+    >
+      {output.text !== undefined || input.text !== undefined ? (
         <ToolDetailContent
           command={command}
+          input={input.text}
           output={output.text}
           failed={failed}
           outputDroppedBytes={current ? work.outputDroppedBytes : accepted.current}
@@ -245,7 +271,7 @@ function WorkRows({
       adjacentTools = false
       continue
     }
-    const tool = (item.kind === 'tool' || item.kind === 'commandExecution') && !!item.work
+    const tool = groupedTool(item)
     if (tool && adjacentTools) groups.at(-1)!.push(item)
     else groups.push([item])
     adjacentTools = tool
@@ -253,7 +279,7 @@ function WorkRows({
   const identified = groups.map((items) => {
     const first = items[0]!,
       last = items.at(-1)!
-    const tools = items.every((item) => (item.kind === 'tool' || item.kind === 'commandExecution') && !!item.work)
+    const tools = items.every(groupedTool)
     const prior = tools
       ? previous.current.find((range) => range.first <= last.position && range.last >= first.position)
       : undefined

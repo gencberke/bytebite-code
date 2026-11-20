@@ -155,6 +155,8 @@ pub enum ItemKind {
     CommandExecution,
     FileChange,
     Tool,
+    McpToolCall,
+    WebSearch,
     Notice,
     Plan,
 }
@@ -172,6 +174,7 @@ pub struct Item {
     pub session_id: String,
     pub turn_id: String,
     pub kind: ItemKind,
+    // Tool arguments or web search input for those activity Items.
     pub text: String,
     pub created_at_ms: f64,
     pub provider_reference: Option<String>,

@@ -130,7 +130,7 @@ export type TurnStatus = "working" | "stopping" | "completed" | "interrupted" | 
 
 export type Turn = { automaticRestartChain?: Array<number>, progress?: TurnProgress, workModes: WorkModes | null, position: number, id: string, sessionId: string, modelSelection: ModelSelection, resolvedModel?: string | null, runtimeMode: string, status: TurnStatus, error: string | null, failureDetail?: string, startedAtMs: number, settledAtMs: number | null, };
 
-export type ItemKind = "userMessage" | "assistantMessage" | "reasoning" | "commandExecution" | "fileChange" | "tool" | "notice" | "plan";
+export type ItemKind = "userMessage" | "assistantMessage" | "reasoning" | "commandExecution" | "fileChange" | "tool" | "mcpToolCall" | "webSearch" | "notice" | "plan";
 
 export type Item = { attachments?: Array<MessageAttachment>, position: number, completed: boolean, id: string, sessionId: string, turnId: string, kind: ItemKind, text: string, createdAtMs: number, providerReference: string | null, work: WorkItem | null, };
 

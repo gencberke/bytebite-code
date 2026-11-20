@@ -126,6 +126,30 @@ that uncertainty visible and retire the dead response path. Do not retry it on a
 new runtime or report execution success from the local click alone. Late native
 events cannot reopen a settled Turn or make a closed Request answerable.
 
+### MCP calls and web activity
+
+Following the pinned T3 Code adapter in
+`apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts`,
+`mcpToolCall` records a tool row named `server.tool`. Opening it shows its
+arguments, structured or textual result, and any provider error message.
+The provider's item status determines whether the call is running, succeeded
+or failed. Protocol metadata, app resources and embedded binary data are
+excluded from the conversation details.
+
+`webSearch` records a web row with the reported query or action. A search
+can contain several queries, an open-page action reports its URL, and a
+find-in-page action reports its pattern and URL. The row uses the first
+reported pattern as its target. Its expanded output shows results when
+the provider sends them. The start and completion notifications determine
+running and succeeded. This item shape carries no failure status. A search
+that never reports completion keeps an unconfirmed outcome when the Turn
+settles.
+
+Both use the existing bounded history output, including the UTF-8-safe
+8 MiB tail and truncation marker. Command, file and function output Items
+keep their current projections. Other nonblocking activity, including
+subagent, image and compaction Items, remains a notice.
+
 ## Commands, events and invariants
 
 Commands cover setup selection/refresh, message submission, answering a

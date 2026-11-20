@@ -32,6 +32,7 @@ export type ToolCallView = {
   durationLabel?: string
   /** Full command, shown when the line opens. */
   command?: string
+  input?: string
   output?: string
 }
 

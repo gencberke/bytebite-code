@@ -55,7 +55,7 @@ export function ToolLine({
   const [expanded, setExpanded] = useFold(defaultExpanded ?? level === 'open')
   const Icon = toolKindIcon[call.kind]
   const failed = call.status === 'failed'
-  const hasDetail = hasContent ?? Boolean(call.command || call.output)
+  const hasDetail = hasContent ?? Boolean(call.command || call.input || call.output)
 
   const label = (
     <>
@@ -91,7 +91,7 @@ export function ToolLine({
           {renderDetails ? (
             renderDetails()
           ) : (
-            <ToolDetailContent command={call.command} output={call.output} failed={failed} />
+            <ToolDetailContent command={call.command} input={call.input} output={call.output} failed={failed} />
           )}
         </div>
       )}
@@ -101,12 +101,14 @@ export function ToolLine({
 
 export function ToolDetailContent({
   command,
+  input,
   output,
   failed,
   outputDroppedBytes = 0,
   copyDisabled = false
 }: {
   command?: string
+  input?: string
   output?: string
   failed: boolean
   outputDroppedBytes?: number
@@ -116,14 +118,21 @@ export function ToolDetailContent({
     ? `[Output truncated: ${outputDroppedBytes === 4294967295 ? 'at least ' : ''}${outputDroppedBytes} bytes dropped]\n`
     : ''
   const displayed = prefix + (output ?? '')
-  if (!command && !displayed) return null
-  // One well: the command on its first line with Copy at its end, the output under it.
+  const request = input ?? command
+  if (!request && !displayed) return null
+  // One well with the command or tool input above the output.
   return (
     <div className="surface-inset flex flex-col">
       <div className="flex items-start">
-        {command ? (
-          <pre className="min-w-0 flex-1 overflow-x-auto px-3 py-2 font-mono text-chat-code whitespace-pre-wrap text-chat-code-foreground">
-            {command}
+        {request ? (
+          <pre
+            aria-label={input === undefined ? undefined : 'Tool input'}
+            className={cn(
+              'min-w-0 flex-1 overflow-x-auto px-3 py-2 font-mono text-chat-code whitespace-pre-wrap text-chat-code-foreground',
+              input !== undefined && 'max-h-64 overflow-y-auto'
+            )}
+          >
+            {request}
           </pre>
         ) : (
           <span className="flex-1" />

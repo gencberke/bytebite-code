@@ -183,6 +183,11 @@ plain text. Evidence and narrower adoption/read-revision limits are on the
 
 The shared runner originated in the walking-skeleton package. Commands are below; skeleton evidence lives in [walking-skeleton-brief.md](archive/walking-skeleton-brief.md) and Codex C/L evidence in [first-codex-brief.md](archive/first-codex-brief.md).
 
+`pnpm test:native --built --ui-parity --case external-tools` drives scripted
+Codex MCP calls and a web search while running and after completion. It checks
+the displayed input and results, the explicit MCP failure, and the durable
+tool Items. The pending fixture pairs use the existing Tool run and line.
+
 ## Commands and prerequisites
 
 Run from the repository root:

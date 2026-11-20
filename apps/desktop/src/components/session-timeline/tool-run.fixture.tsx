@@ -4,6 +4,8 @@ import { ReasoningRow } from './reasoning-row'
 import { cleanRun, liveRun, reasoning, settledRun } from './timeline-samples'
 import { ToolLine } from './tool-line'
 import { ToolRun } from './tool-run'
+import { toolCallVerb, toolRunSummary } from './tool-call-wording'
+import type { ToolCallView } from './timeline-view'
 
 export const foldedRuns = defineFixture({
   render: () => (
@@ -94,3 +96,58 @@ export const openReasoning = defineFixture({
     </ChatFrame>
   )
 })
+
+const externalTools: ToolCallView[] = [
+  {
+    id: 'mcp-ok',
+    kind: 'mcp',
+    verb: 'Used',
+    target: 'docs.lookup',
+    input: '{"section":"History"}',
+    output: 'History reference found',
+    status: 'succeeded'
+  },
+  {
+    id: 'mcp-error',
+    kind: 'mcp',
+    verb: 'Tried to use',
+    target: 'docs.read_page',
+    input: '{"path":"/missing"}',
+    output: 'Page not found',
+    status: 'failed'
+  },
+  {
+    id: 'web',
+    kind: 'web',
+    verb: 'Searched',
+    target: 'local documentation',
+    input: 'local documentation\nrelease notes',
+    output: '[{"title":"Manual","url":"https://example.invalid/manual"}]',
+    status: 'succeeded'
+  }
+]
+
+function ExternalToolRun({ live = false }: { live?: boolean }) {
+  const calls = live
+    ? externalTools.map((call): ToolCallView => ({
+        ...call,
+        verb: toolCallVerb(call.kind, 'running'),
+        status: 'running',
+        output: undefined
+      }))
+    : externalTools
+  return (
+    <ChatFrame>
+      <ToolRun
+        run={{ summary: toolRunSummary(calls, live), calls, live }}
+        defaultExpanded
+        renderCalls={(expanded) =>
+          expanded ? calls.map((call) => <ToolLine key={call.id} call={call} defaultExpanded />) : null
+        }
+      />
+    </ChatFrame>
+  )
+}
+
+export const externalToolsRunning = defineFixture({ render: () => <ExternalToolRun live /> })
+export const externalToolsSettled = defineFixture({ render: () => <ExternalToolRun /> })

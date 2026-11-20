@@ -7,6 +7,7 @@ mod compatibility;
 mod runtime;
 mod steering;
 mod title;
+mod tool_activity;
 mod turn_progress;
 use async_trait::async_trait;
 use runtime::Runtime;
@@ -704,7 +705,7 @@ struct RunState {
     questions: HashMap<String, question::Request>,
     seen_question_ids: HashSet<String>,
     seen_approval_ids: HashSet<String>,
-    items: HashMap<String, (ItemKind, String, Option<WorkItem>)>,
+    items: HashMap<String, ItemProjection>,
     control_error: Option<String>,
     stop_deadline: Option<Instant>,
 }
@@ -1026,13 +1027,20 @@ impl RunState {
                     let native = &p["item"];
                     let reference = str_field(native, "id")?.to_string();
                     if let Some((kind, text, mut work)) =
-                        normalize_item(native, items.get(&reference))?
+                        normalize_item(native, items.get(&reference), method == "item/completed")?
                     {
                         bounded_work(&reference, native, &mut work, items);
                         items.insert(reference.clone(), (kind, text.clone(), work.clone()));
                         let _ = events.send(ProviderEvent::ItemUpdated {
                             // A notice records observed unsupported activity, not its work outcome.
-                            completed: kind == ItemKind::Notice || method == "item/completed",
+                            completed: if matches!(
+                                kind,
+                                ItemKind::McpToolCall | ItemKind::WebSearch
+                            ) {
+                                activity_completed(work.as_ref())
+                            } else {
+                                kind == ItemKind::Notice || method == "item/completed"
+                            },
                             reference,
                             item_kind: kind,
                             text,
@@ -1049,11 +1057,18 @@ impl RunState {
                         for item in final_items {
                             let reference = str_field(item, "id")?.to_string();
                             if let Some((kind, text, mut work)) =
-                                normalize_item(item, items.get(&reference))?
+                                normalize_item(item, items.get(&reference), false)?
                             {
                                 bounded_work(&reference, item, &mut work, items);
                                 let _ = events.send(ProviderEvent::ItemUpdated {
-                                    completed: terminal_item_completed(item),
+                                    completed: if matches!(
+                                        kind,
+                                        ItemKind::McpToolCall | ItemKind::WebSearch
+                                    ) {
+                                        activity_completed(work.as_ref())
+                                    } else {
+                                        terminal_item_completed(item)
+                                    },
                                     reference,
                                     item_kind: kind,
                                     text,
@@ -1100,6 +1115,8 @@ impl RunState {
     }
 }
 
+type ItemProjection = (ItemKind, String, Option<WorkItem>);
+
 // Keep the newest UTF-8 boundary-aligned tail, and account for dropped bytes.
 const OUTPUT_LIMIT: usize = runtime::FRAME_LIMIT;
 fn cap_output(output: &mut String) -> u32 {
@@ -1117,7 +1134,7 @@ fn bounded_work(
     reference: &str,
     native: &Value,
     work: &mut Option<WorkItem>,
-    items: &HashMap<String, (ItemKind, String, Option<WorkItem>)>,
+    items: &HashMap<String, ItemProjection>,
 ) {
     if native["type"] != "commandExecution" {
         return;
@@ -1158,10 +1175,15 @@ fn terminal_item_completed(native: &Value) -> bool {
     }
 }
 
+fn activity_completed(work: Option<&WorkItem>) -> bool {
+    work.is_some_and(|work| work.status != WorkStatus::Running)
+}
+
 fn normalize_item(
     native: &Value,
-    prior: Option<&(ItemKind, String, Option<WorkItem>)>,
-) -> Result<Option<(ItemKind, String, Option<WorkItem>)>, String> {
+    prior: Option<&ItemProjection>,
+    completion_event: bool,
+) -> Result<Option<ItemProjection>, String> {
     let kind = str_field(native, "type")?;
     let status = match native["status"].as_str().unwrap_or("inProgress") {
         "completed" if native["exitCode"].as_i64().is_some_and(|code| code != 0) => {
@@ -1229,6 +1251,8 @@ fn normalize_item(
                     .collect::<Result<_, String>>()?,
             }),
         )),
+        "mcpToolCall" => Some(tool_activity::mcp(native, prior, completion_event)),
+        "webSearch" => Some(tool_activity::web(native, prior, completion_event)),
         "functionCallOutput" => Some((
             ItemKind::Tool,
             String::new(),

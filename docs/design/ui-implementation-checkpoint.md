@@ -32,6 +32,10 @@ provisional state of the shared approval card, pending owner acceptance in
 is a provisional state of the Turn outcome notice, pending owner acceptance in
 [GEN-133](https://linear.app/gencberke/issue/GEN-133).
 
+**Codex tool activity:** `session-timeline/tool-run:externalToolsRunning` and
+`externalToolsSettled` are provisional tool-run states for
+[GEN-134](https://linear.app/gencberke/issue/GEN-134).
+
 **Steering receipts:** `composer/work-control:applied` and `rejected` are
 provisional states of the existing work dock for
 [GEN-19](https://linear.app/gencberke/issue/GEN-19).

@@ -22,11 +22,20 @@ const verbs: Record<'command' | 'edit' | 'other', Record<Exclude<Status, 'unknow
   other: { running: 'Using', succeeded: 'Used', failed: 'Tried to use', interrupted: 'Used', declined: 'Did not use' }
 }
 
+const webVerbs: Record<Exclude<Status, 'unknown'>, string> = {
+  running: 'Searching',
+  succeeded: 'Searched',
+  failed: 'Tried to search',
+  interrupted: 'Searched',
+  declined: 'Did not search'
+}
+
 const family = (kind: ToolCallKind) => (kind === 'command' || kind === 'edit' ? kind : 'other')
 
 /** The verb before a call's target. An unconfirmed outcome says so instead of guessing a verb. */
 export function toolCallVerb(kind: ToolCallKind, status: Status) {
-  return status === 'unknown' ? 'Outcome unconfirmed' : verbs[family(kind)][status]
+  if (status === 'unknown') return 'Outcome unconfirmed'
+  return kind === 'web' ? webVerbs[status] : verbs[family(kind)][status]
 }
 
 const nouns = {

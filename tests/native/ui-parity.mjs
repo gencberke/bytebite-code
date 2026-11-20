@@ -34,6 +34,7 @@ import { withHistoryResources } from './history-resource-sampling.mjs'
 import { historyPressure, historyPressureFixtures } from './history-pressure.mjs'
 import { captureSteeringReceiptFixtures, nextModel, queuedRecovery, queuedWork } from './queued-work.mjs'
 import { questionAnswers, questionExpiry, questionRestart, questionStop } from './question-requests.mjs'
+import { externalToolActivity } from './tool-activity.mjs'
 
 const VIEWPORT = { width: 1280, height: 850 }
 const themes = ['light', 'dark']
@@ -70,7 +71,8 @@ const controlCases = [
   'questions',
   'question-stop',
   'question-restart',
-  'question-expiry'
+  'question-expiry',
+  'external-tools'
 ]
 export async function runControlsAcceptance({ service, binary, run }) {
   await runCases(controlCases, { service, binary, run })
@@ -107,6 +109,7 @@ const regions = {
   providerNotice: '[data-slot="provider-version-notice"][data-compatibility="unsupported"]',
   providerRow: '[data-provider-instance="default"]',
   request: '[aria-label="Approval request"]',
+  toolRun: '[data-slot="tool-run"]',
   dock: '[data-slot="session-view"] > div:last-child',
   status: '[data-slot="status-bar"]',
   titlebar: '[data-slot="app-shell"] > header',
@@ -663,9 +666,15 @@ export async function runUiParityCapture({ service, binary, run, only }) {
                     ]
                   : fixtureStates
       const selectedFixtures =
-        selection === 'mcp' ? [mcpApprovalFixture] : selection === 'broken-version' ? brokenVersionFixtures : states
+        selection === 'mcp'
+          ? [mcpApprovalFixture]
+          : selection === 'broken-version'
+            ? brokenVersionFixtures
+            : selection === 'external-tools'
+              ? externalToolFixtures
+              : states
       for (const [file, state] of selectedFixtures) await fixture(file, state)
-      if (!['all', 'mcp', 'provider-version-pairs', 'broken-version'].includes(selection)) return
+      if (!['all', 'mcp', 'provider-version-pairs', 'broken-version', 'external-tools'].includes(selection)) return
 
       const captures = {}
       for (const result of results)
@@ -679,7 +688,9 @@ export async function runUiParityCapture({ service, binary, run, only }) {
             ? providerVersionPairs
             : selection === 'broken-version'
               ? brokenVersionPairs
-              : pairs
+              : selection === 'external-tools'
+                ? externalToolPairs
+                : pairs
       for (const pair of selectedPairs) {
         const sides = [pair.design, pair.app].map(([name, region]) => ({ name, region, capture: captures[name] }))
         if (sides.some((side) => !side.capture?.rects[side.region])) {
@@ -730,7 +741,9 @@ export async function runUiParityCapture({ service, binary, run, only }) {
             },
             images,
             [
-              pair === mcpApprovalPair || providerVersionPairs.includes(pair) ? 'Pending fixture' : 'Approved design',
+              pair === mcpApprovalPair || providerVersionPairs.includes(pair) || externalToolPairs.includes(pair)
+                ? 'Pending fixture'
+                : 'Approved design',
               'App'
             ],
             theme
@@ -870,6 +883,10 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     )
     if (only === 'mcp-approval') await captureFixtures(app, 'mcp')
   })
+  await scenario('external-tools', 'external-tools', async (app) => {
+    await externalToolActivity(app, shot)
+    if (only === 'external-tools') await captureFixtures(app, 'external-tools')
+  })
   await scenario('fixtures', 'fixture-only', captureFixtures)
   if (only === 'history-fixtures')
     await scenario('history-fixtures', 'fixture-only', (app) => captureFixtures(app, 'history'))
@@ -902,6 +919,12 @@ const historyFixtureStates = [
 ]
 
 const mcpApprovalFixture = ['session-requests/approval-card', 'mcpConnector']
+
+/** Fixture states captured for the pairs. */
+const externalToolFixtures = ['externalToolsRunning', 'externalToolsSettled'].map((state) => [
+  'session-timeline/tool-run',
+  state
+])
 
 /** Fixture states captured for the pairs. */
 const fixtureStates = [
@@ -941,6 +964,7 @@ const fixtureStates = [
   ['session-requests/approval-card', 'commandWithReasonAndAccess'],
   ['session-requests/approval-card', 'sendingAnswer'],
   mcpApprovalFixture,
+  ...externalToolFixtures,
   ['session-requests/request-timeline', 'pendingInPlaceOfComposer'],
   ['session-requests/request-timeline', 'receiptStates'],
   ['new-session/new-session', 'folderWithoutGit'],
@@ -958,6 +982,11 @@ const mcpApprovalPair = {
   design: [shotName(...mcpApprovalFixture), 'request'],
   app: ['mcp-approval-pending', 'request']
 }
+
+const externalToolPairs = externalToolFixtures.map(([file, state], index) => {
+  const id = index === 0 ? 'external-tools-running' : 'external-tools-settled'
+  return { id, design: [shotName(file, state), 'toolRun'], app: [id, 'toolRun'] }
+})
 
 /** Pair id → [design capture, region] and [app capture, region]. */
 const providerVersionPairs = [
@@ -992,6 +1021,7 @@ const brokenVersionPairs = [
 
 const pairs = [
   mcpApprovalPair,
+  ...externalToolPairs,
   {
     id: 'sidebar-full',
     design: [shotName('app-shell/app-shell', 'settledSession'), 'sidebar'],

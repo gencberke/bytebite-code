@@ -45,6 +45,39 @@ async fn usage(thread: &str, turn: &str, total: (u32, u32), last: (u32, u32)) {
     .await;
 }
 
+async fn external_tools(thread: &str, turn: &str, completed: bool) {
+    let method = if completed {
+        "item/completed"
+    } else {
+        "item/started"
+    };
+    let mut successful = json!({
+        "id":"mcp-ok","type":"mcpToolCall","server":"docs","tool":"lookup",
+        "arguments":{"section":"History"},
+        "status":if completed { "completed" } else { "inProgress" }
+    });
+    let mut failed = json!({
+        "id":"mcp-error","type":"mcpToolCall","server":"docs","tool":"read_page",
+        "arguments":{"path":"/missing"},
+        "status":if completed { "failed" } else { "inProgress" }
+    });
+    let mut web = json!({
+        "id":"web","type":"webSearch","query":"local documentation",
+        "action":{"type":"search","queries":["local documentation","release notes"]}
+    });
+    if completed {
+        successful["result"] = json!({
+            "content":[{"type":"text","text":"History reference found"}],
+            "_meta":{"internal":"fixture protocol metadata"}
+        });
+        failed["error"] = json!({"message":"Page not found"});
+        web["results"] = json!([{"title":"Manual","url":"https://example.invalid/manual"}]);
+    }
+    for item in [successful, failed, web] {
+        notify(method, json!({"threadId":thread,"turnId":turn,"item":item})).await;
+    }
+}
+
 async fn notify(method: &str, mut params: Value) {
     if method == "item/started" {
         params["startedAtMs"] = json!(0);
@@ -426,6 +459,10 @@ async fn main() {
                         if scenario=="ordinary" && dir.join("emit-stderr").exists() {
                             eprintln!("Error: successful diagnostic sentinel");
                         }
+                        if scenario == "external-tools" {
+                            external_tools(&thread, turn, false).await;
+                            continue;
+                        }
                         if scenario == "turn-progress" {
                             let steps = |done: bool| json!([
                                 {"step":"Inspect files","status":if done {"completed"} else {"inProgress"}},
@@ -563,6 +600,14 @@ async fn main() {
                     if !dir.join("interrupt-terminal").exists(){continue;}
                     if scenario=="correlation" {notify("serverRequest/resolved",json!({"threadId":thread,"requestId":"7"})).await;}
                     notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"interrupted","error":null,"items":[]}})).await;active=false;journal(&dir,"terminal",json!("interrupted"));continue;
+                }
+                if scenario == "external-tools" {
+                    if dir.join("finish-external-tools").exists() {
+                        external_tools(&thread, turn, true).await;
+                        notify("turn/completed", json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;
+                        active=false;
+                    }
+                    continue;
                 }
                 if scenario.starts_with("mcp-approval") {
                     if !approval_sent {

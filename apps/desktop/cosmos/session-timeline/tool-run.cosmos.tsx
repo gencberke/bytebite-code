@@ -6,5 +6,7 @@ export default galleryFixtures(fixtures, [
   'openRunWithFailure',
   'unconfirmedOutcome',
   'openLinesWithOutput',
+  'externalToolsRunning',
+  'externalToolsSettled',
   'openReasoning'
 ])
