@@ -29,8 +29,7 @@ async function turnItems(controller, turnId) {
 const platform = {
   chooseWorkspace: async () => {
     throw new Error('Unexpected host access')
-  },
-  quit: async () => {}
+  }
 }
 const sample = (name) => ({ name, type: 'text/plain', size: 3, sample: { text: name } })
 async function fixture(wrapSource = (source) => source) {
@@ -149,7 +148,7 @@ test('mock restore removes the selected and later work across the same world and
     for (const turnId of [target, later])
       await assert.rejects(
         controller.source.historyReader.requests(id, turnId, { kind: 'first' }),
-        (error) => error.code === 'entityNotFound'
+        (error) => /** @type {{ code?: string }} */ (error).code === 'entityNotFound'
       )
     assert.equal(
       controller.read().conversation.questions.some((entry) => [target, later].includes(entry.turnId)),
@@ -409,7 +408,10 @@ test('a workspace move started after inspection makes the confirmation unavailab
 })
 
 test('storage or runtime loss blocks Revert at every phase without changing the queued world', async (t) => {
-  for (const profile of ['storage-failure', 'runtime-loss']) {
+  for (const profile of /** @type {Parameters<MockWorld['setRecoveryProfile']>[0][]} */ ([
+    'storage-failure',
+    'runtime-loss'
+  ])) {
     for (const timing of ['preview', 'confirm', 'backing-up', 'restoring']) {
       await t.test(`${profile} during ${timing}`, async () => {
         const { world, controller, close } = await fixture()
@@ -495,7 +497,7 @@ test('bound provider and conversation unavailability block Revert at every phase
             } else if (failure === 'missing' || failure === 'signed-out') {
               world.providers.setProfile(boundInstance, failure)
               if (timing === 'preview' || timing === 'confirm') world.clock.advance(500)
-            } else world.setRecoveryProfile(failure)
+            } else world.setRecoveryProfile(/** @type {Parameters<MockWorld['setRecoveryProfile']>[0]} */ (failure))
             const reason = world.summary(session).continuationUnavailableReason
             assert.ok(reason)
             assert.equal(world.providers.read().selectedId, 'claude-default')

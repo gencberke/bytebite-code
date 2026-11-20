@@ -71,6 +71,12 @@ It runs the UI typecheck as its own step, so a type error is reported without th
 native build, and `pnpm --dir apps/desktop test`, the rendered-component tests
 such as the question card's keyboard handling.
 
+The UI typecheck also covers the component tests, the Cosmos fixtures and
+`tests/app`, whose `.mjs` files are checked against the generated contracts
+without strict null checks. Give a hand-built wire value its contract type
+with JSDoc; a deliberately partial one goes through `partialWire` from
+`tests/app/wire-fixture.ts`, which still checks every field it gives.
+
 ## Change-to-check selection
 
 Choose the row's affected behavior and its dependents, using the relevant

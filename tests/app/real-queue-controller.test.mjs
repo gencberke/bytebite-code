@@ -4,10 +4,16 @@ import { setImmediate } from 'node:timers/promises'
 import { SessionController } from '../../apps/desktop/src/app/session-controller.ts'
 import { RealProviders } from '../../apps/desktop/src/real-source/provider-source.ts'
 import { createRealWorkControlSource } from '../../apps/desktop/src/real-source/work-control-source.ts'
+import { partialWire } from './wire-fixture.ts'
+/** @import { HistoryReader } from '../../apps/desktop/src/app-source/history-reader.ts' */
+/** @import { CommandReceipt, ModelInfo, ModelSelection, SessionSummary, Snapshot } from '../../apps/desktop/src/generated/contracts.ts' */
 
+/** @type {ModelSelection} */
 const selection = { provider: 'Codex', model: 'model-a', effort: 'high' }
+/** @type {ModelInfo} */
 const model = { id: 'model-a', label: 'Model A', efforts: ['high'], defaultEffort: 'high', isDefault: true }
-const platform = { chooseWorkspace: async () => null, quit: async () => {} }
+const platform = { chooseWorkspace: async () => null }
+/** @type {(command: { commandId: string; sessionId?: string }, accepted?: boolean, error?: string | null) => CommandReceipt} */
 const receipt = (command, accepted = true, error = null) => ({
   commandId: command.commandId,
   sessionId: command.sessionId ?? null,
@@ -27,26 +33,31 @@ async function fixture() {
   }
   const providers = new RealProviders(submit)
   const workControl = createRealWorkControlSource(submit)
-  const summaries = ['s1', 's2'].map((sessionId) => ({
-    id: sessionId,
-    provider: 'Codex',
-    providerInstance: 'default',
-    latestModelSelection: selection,
-    continuationUnavailableReason: null,
-    queue: { entries: [], paused: false, pauseReason: null }
-  }))
+  /** @type {SessionSummary[]} */
+  const summaries = ['s1', 's2'].map((sessionId) =>
+    partialWire({
+      id: sessionId,
+      provider: 'Codex',
+      providerInstance: 'default',
+      latestModelSelection: selection,
+      continuationUnavailableReason: null,
+      queue: { entries: [], paused: false, pauseReason: null }
+    })
+  )
   const epoch = 'epoch-1'
   // Each selected Session has a working latest Turn in its current control state.
-  const historyReader = {
-    control: async (sessionId) => ({
-      epoch,
-      sequence: 1,
-      sessionId,
-      summary: snapshot.sessions.find((summary) => summary.id === sessionId),
-      latestTurn: { id: `turn-${sessionId}`, sessionId, position: 1, status: 'working' },
-      runtimePresent: true,
-      pendingRequests: []
-    }),
+  /** @type {HistoryReader} */
+  const historyReader = partialWire({
+    control: async (sessionId) =>
+      partialWire({
+        epoch,
+        sequence: 1,
+        sessionId,
+        summary: snapshot.sessions.find((summary) => summary.id === sessionId),
+        latestTurn: { id: `turn-${sessionId}`, sessionId, position: 1, status: 'working' },
+        runtimePresent: true,
+        pendingRequests: []
+      }),
     turns: async (sessionId) => ({
       epoch,
       sequence: 1,
@@ -59,8 +70,9 @@ async function fixture() {
       hasOlder: false,
       hasNewer: false
     })
-  }
-  let snapshot = {
+  })
+  /** @type {Snapshot} */
+  let snapshot = partialWire({
     epoch,
     sequence: 1,
     projects: [],
@@ -79,7 +91,7 @@ async function fixture() {
         lastSuccessfulCatalog: null
       }
     ]
-  }
+  })
   let observer
   const source = {
     historyReader,
@@ -189,8 +201,9 @@ test('queue does not bypass storage, continuation or provider version blocks', a
     f.controller.setDraft('Preserve blocked work')
     const initial = f.readSnapshot()
     const before = f.commands.length
+    /** @type {Snapshot[]} */
     const blockedSnapshots = [
-      { ...initial, storage: { error: 'Disk unavailable' } },
+      { ...initial, storage: partialWire({ error: 'Disk unavailable' }) },
       { ...initial, runtimeRecoveryError: 'Runtime unavailable' },
       {
         ...initial,

@@ -3,6 +3,8 @@ import { test } from 'node:test'
 import { createRealConversationSource } from '../../apps/desktop/src/real-source/conversation-source.ts'
 import { SessionControlState } from '../../apps/desktop/src/app/session-control-state.ts'
 import { HistoryReadPool } from '../../apps/desktop/src/app/history-cache-budget.ts'
+import { partialWire } from './wire-fixture.ts'
+/** @import { ApprovalRequest, CommandReceipt, EngineEvent, SessionControl, TurnProgress } from '../../apps/desktop/src/generated/contracts.ts' */
 
 const questions = [
   {
@@ -16,6 +18,7 @@ const questions = [
   }
 ]
 const answers = [{ questionId: 'opaque-question', optionIds: ['opaque-option'], text: '' }]
+/** @type {(patch?: Partial<ApprovalRequest>) => ApprovalRequest} */
 const request = (patch = {}) => ({
   id: 'request-1',
   turnId: 'turn-1',
@@ -35,19 +38,24 @@ const request = (patch = {}) => ({
   question: { questions, answers: null },
   ...patch
 })
-const control = (sequence, pendingRequests = [request()], sessionId = 'session-1') => ({
-  epoch: 'epoch-1',
-  sequence,
-  sessionId,
-  summary: { id: sessionId },
-  latestTurn: { id: 'turn-1', sessionId, position: 0 },
-  runtimePresent: true,
-  pendingRequests
-})
-const changed = (sequence, current, sessionId = 'session-1') => ({
-  sequence,
-  update: { kind: 'requestChanged', sessionId, request: current, history: { id: 'request-1' } }
-})
+/** @type {(sequence: number, pendingRequests?: ApprovalRequest[], sessionId?: string) => SessionControl} */
+const control = (sequence, pendingRequests = [request()], sessionId = 'session-1') =>
+  partialWire({
+    epoch: 'epoch-1',
+    sequence,
+    sessionId,
+    summary: { id: sessionId },
+    latestTurn: { id: 'turn-1', sessionId, position: 0 },
+    runtimePresent: true,
+    pendingRequests
+  })
+/** @type {(sequence: number, current: ApprovalRequest | null, sessionId?: string) => EngineEvent} */
+const changed = (sequence, current, sessionId = 'session-1') =>
+  partialWire({
+    sequence,
+    update: { kind: 'requestChanged', sessionId, request: current, history: { id: 'request-1' } }
+  })
+/** @type {(command: { commandId: string; sessionId?: string }, accepted?: boolean) => CommandReceipt} */
 const receipt = (command, accepted = true) => ({
   commandId: command.commandId,
   sessionId: command.sessionId,
@@ -70,6 +78,7 @@ test('reported progress belongs to the latest Turn of the selected control', () 
     throw new Error('Unexpected command')
   })
   const current = control(1, [])
+  /** @type {TurnProgress} */
   const first = {
     tasks: { explanation: null, steps: [{ id: 't1', text: 'Read files', status: 'inProgress' }] },
     usage: null,
@@ -247,12 +256,12 @@ test('gap reconciliation clears only older fences when control or snapshot prove
   source.control(control(20))
   await source.answer('request-1', answers, 'first')
   source.resync()
-  source.snapshot({ sequence: 19, sessions: [] })
+  source.snapshot(partialWire({ sequence: 19, sessions: [] }))
   source.control(control(21))
   assert.equal((await source.answer('request-1', answers, 'competing')).accepted, false)
-  source.snapshot({ sequence: 22, sessions: [{ id: 'session-1', pendingQuestions: 1 }] })
+  source.snapshot(partialWire({ sequence: 22, sessions: [{ id: 'session-1', pendingQuestions: 1 }] }))
   assert.equal((await source.answer('request-1', answers, 'competing')).accepted, false)
-  source.snapshot({ sequence: 23, sessions: [{ id: 'session-1', pendingQuestions: 0 }] })
+  source.snapshot(partialWire({ sequence: 23, sessions: [{ id: 'session-1', pendingQuestions: 0 }] }))
   await source.answer('request-1', answers, 'second')
   assert.equal(count, 2)
   // A control older than the second submission cannot erase its fence.
@@ -264,7 +273,7 @@ test('gap reconciliation clears only older fences when control or snapshot prove
   await source.answer('request-1', answers, 'third')
   assert.equal(count, 3)
   source.control(undefined)
-  source.snapshot({ sequence: 27, sessions: [] })
+  source.snapshot(partialWire({ sequence: 27, sessions: [] }))
   source.control(control(28))
   await source.answer('request-1', answers, 'fourth')
   assert.equal(count, 4)

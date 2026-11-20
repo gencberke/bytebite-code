@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
+import { partialWire } from './wire-fixture.ts'
 
 // Keep the real controller, source and connection; replace only Tauri transport.
 const sourceRoot = new URL('../../apps/desktop/src/', import.meta.url)
@@ -28,8 +29,10 @@ const hooks = registerHooks({
 const { createRealSessionSource } = await import('../../apps/desktop/src/real-source/session-source.ts')
 const { SessionController } = await import('../../apps/desktop/src/app/session-controller.ts')
 hooks.deregister()
+/** @import { ApprovalRequest, CommandReceipt, EngineUpdate, HistoryPage, HistoryRequest, HistoryTextValue, Question, QuestionAnswer, SessionControl, SessionSummary, Snapshot, TurnOverview } from '../../apps/desktop/src/generated/contracts.ts' */
 
 const epoch = 'epoch-1'
+/** @type {Question[]} */
 const questions = [
   {
     id: 'question',
@@ -40,8 +43,10 @@ const questions = [
     optional: false
   }
 ]
+/** @type {QuestionAnswer[]} */
 const answers = [{ questionId: 'question', optionIds: ['option'], text: '' }]
 const savedDraft = { step: 0, answers: [{ questionId: 'question', optionIds: [], text: 'Other answer' }] }
+/** @type {(id: string, patch?: Partial<ApprovalRequest>) => ApprovalRequest} */
 const questionRequest = (id, patch = {}) => ({
   id,
   turnId: `turn-${id}`,
@@ -61,6 +66,7 @@ const questionRequest = (id, patch = {}) => ({
   question: { questions, answers: null },
   ...patch
 })
+/** @type {(preview: string, id: string) => HistoryTextValue} */
 const text = (preview, id) => ({
   preview,
   complete: true,
@@ -68,6 +74,7 @@ const text = (preview, id) => ({
   textRef: { id, revision: 'r1' }
 })
 // The bounded historical receipt that accompanies every Request transition.
+/** @type {(id: string, patch?: Partial<HistoryRequest>) => HistoryRequest} */
 const historyRequest = (id, patch = {}) => ({
   id,
   turnId: `turn-${id}`,
@@ -85,23 +92,27 @@ const historyRequest = (id, patch = {}) => ({
   hasAnswers: false,
   ...patch
 })
+/** @type {(sessionId: string, id: string, request: ApprovalRequest | null, history?: Partial<HistoryRequest>) => EngineUpdate} */
 const requestChanged = (sessionId, id, request, history = {}) => ({
   kind: 'requestChanged',
   sessionId,
   request,
   history: historyRequest(id, { status: request?.status ?? 'expired', ...history })
 })
-const summary = (id, pendingQuestions = 0) => ({
-  id,
-  title: id,
-  provider: 'Codex',
-  providerInstance: 'default',
-  pendingRequests: pendingQuestions,
-  pendingQuestions,
-  continuationUnavailableReason: null,
-  latestModelSelection: { provider: 'Codex', model: 'model', effort: null },
-  queue: { entries: [], paused: false, pauseReason: null }
-})
+/** @type {(id: string, pendingQuestions?: number) => SessionSummary} */
+const summary = (id, pendingQuestions = 0) =>
+  partialWire({
+    id,
+    title: id,
+    provider: 'Codex',
+    providerInstance: 'default',
+    pendingRequests: pendingQuestions,
+    pendingQuestions,
+    continuationUnavailableReason: null,
+    latestModelSelection: { provider: 'Codex', model: 'model', effort: null },
+    queue: { entries: [], paused: false, pauseReason: null }
+  })
+/** @type {(id: string, sequence: number, pendingRequests: ApprovalRequest[]) => SessionControl} */
 const sessionControl = (id, sequence, pendingRequests) => ({
   epoch,
   sequence,
@@ -111,6 +122,7 @@ const sessionControl = (id, sequence, pendingRequests) => ({
   runtimePresent: false,
   pendingRequests
 })
+/** @type {(sequence: number, sessions: SessionSummary[]) => Snapshot} */
 const snapshot = (sequence, sessions) => ({
   epoch,
   sequence,
@@ -121,6 +133,7 @@ const snapshot = (sequence, sessions) => ({
   runtimeRecoveryError: null,
   setup: null
 })
+/** @type {(sessionId: string, sequence: number) => HistoryPage<TurnOverview>} */
 const emptyTurns = (sessionId, sequence) => ({
   epoch,
   sequence,
@@ -133,6 +146,7 @@ const emptyTurns = (sessionId, sequence) => ({
   hasOlder: false,
   hasNewer: false
 })
+/** @type {(command: { commandId: string; sessionId?: string }, accepted?: boolean, error?: string | null) => CommandReceipt} */
 const receipt = (command, accepted = true, error = null) => ({
   commandId: command.commandId,
   accepted,
@@ -141,7 +155,7 @@ const receipt = (command, accepted = true, error = null) => ({
   projectId: null,
   error
 })
-const platform = { chooseWorkspace: async () => null, quit: async () => {} }
+const platform = { chooseWorkspace: async () => null }
 const tick = () => setImmediate()
 const question = (f, id) => f.controller.read().conversation.questions.find((entry) => entry.id === id)
 
@@ -250,7 +264,10 @@ test('off-screen updates and Session deletion preserve the right drafts and targ
     assert.equal(question(f, 'q1'), undefined)
     assert.equal(f.controller.read().control.pendingRequests.length, 0)
     assert.deepEqual(f.controller.read().questionDrafts.q1, savedDraft, 'an uncertain outcome keeps its draft')
-    await f.controller.answerQuestion({ ...q1, sessionId: 's1', answers: [], submitting: false, canCancel: false })
+    // The saved draft answers it, so the controller never reads the questions this partial view leaves out.
+    await f.controller.answerQuestion(
+      partialWire({ ...q1, sessionId: 's1', answers: [], submitting: false, canCancel: false })
+    )
     assert.equal(f.commands.length, before, 'an expired question is never answered again')
 
     f.transport.emit(13, { kind: 'sessionRemoved', sessionId: 's1' })

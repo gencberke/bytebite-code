@@ -5,7 +5,6 @@ export default galleryFixtures(fixtures, [
   'settledSession',
   'workingWithPendingApproval',
   'sidebarCollapsed',
-  'landing',
   'newSession',
   'changesOpen',
   'translucentSidebar',

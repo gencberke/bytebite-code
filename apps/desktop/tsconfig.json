@@ -1,6 +1,12 @@
 {
   "files": [],
-  "references": [{ "path": "./tsconfig.app.json" }, { "path": "./tsconfig.node.json" }],
+  "references": [
+    { "path": "./tsconfig.app.json" },
+    { "path": "./tsconfig.node.json" },
+    { "path": "./tsconfig.cosmos.json" },
+    { "path": "./tsconfig.tests.json" },
+    { "path": "./tsconfig.app-tests.json" }
+  ],
   "compilerOptions": {
     "paths": { "@/*": ["./src/*"] }
   }

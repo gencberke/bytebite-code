@@ -16,8 +16,7 @@ async function start(world, text) {
 test('setting saves and log reads notify their own subscribers without publishing the session controller', async () => {
   const world = new MockWorld(70, 'ready', 'm1')
   const controller = new SessionController(createMockSessionSource(world), {
-    chooseWorkspace: async () => null,
-    quit: async () => {}
+    chooseWorkspace: async () => null
   })
   const { settings, diagnostics } = world
   const settingsStatuses = []

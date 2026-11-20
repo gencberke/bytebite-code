@@ -4,12 +4,13 @@ import { setImmediate } from 'node:timers/promises'
 import { SessionController } from '../../apps/desktop/src/app/session-controller.ts'
 import { MockWorld } from '../../apps/desktop/src/mock/mock-world.ts'
 import { createMockSessionSource } from '../../apps/desktop/src/mock/session-source.ts'
+/** @import { ChangesData } from '../../apps/desktop/src/app-source/changes-source.ts' */
+/** @import { WorkProgress } from '../../apps/desktop/src/app-source/conversation-source.ts' */
 
 const platform = {
   chooseWorkspace: async () => {
     throw new Error('Unexpected host access')
-  },
-  quit: async () => {}
+  }
 }
 async function fixture() {
   const world = new MockWorld(61, 'ready', 'm1')
@@ -54,7 +55,7 @@ test('provider finalization holds the capture open, then settles changes before 
     await send(controller, 'Update the project')
     const turnId = controller.read().control.latestTurn.id
     await finalize(world, controller)
-    assert.equal(controller.read().conversation.progress[turnId].phase, 'finalizing')
+    assert.equal(/** @type {WorkProgress} */ (controller.read().conversation.progress[turnId]).phase, 'finalizing')
     assert.equal(controller.read().changes.sessions[id].turns.at(-1).status, 'capturing')
     controller.setDraft('Next update')
     await controller.send('queue')
@@ -114,7 +115,11 @@ test('capture failure preserves the completed conversation and retry, while Plan
     world.changes.retry(id)
     world.changes.setProfile(id, 'binary')
     world.clock.advance(500)
-    assert.ok(controller.read().changes.sessions[id].data.files.some((file) => file.availability === 'binary'))
+    assert.ok(
+      /** @type {Extract<ChangesData, { kind: 'ready' }>} */ (controller.read().changes.sessions[id].data).files.some(
+        (file) => file.availability === 'binary'
+      )
+    )
     world.changes.setProfile(id, 'ready')
     controller.configureWork({ interactionMode: 'plan' })
     await send(controller, 'Plan only')

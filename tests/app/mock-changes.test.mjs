@@ -2,20 +2,25 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { MockClock } from '../../apps/desktop/src/mock/mock-clock.ts'
 import { MockChanges } from '../../apps/desktop/src/mock/mock-changes.ts'
+import { partialWire } from './wire-fixture.ts'
+/** @import { ChangeFile, SessionChanges } from '../../apps/desktop/src/app-source/changes-source.ts' */
+/** @import { Session } from '../../apps/desktop/src/generated/contracts.ts' */
 
 function fixture(projectId = 'project') {
   const clock = new MockClock()
-  const session = { id: 's', projectId, turns: [] }
+  /** @type {Session} */
+  const session = partialWire({ id: 's', projectId, turns: [] })
   const source = new MockChanges({ clock, sessions: new Map([['s', session]]) })
   const start = (id) => {
-    session.turns.push({ id, status: 'working' })
+    session.turns.push(partialWire({ id, status: 'working' }))
     source.started('s', id)
   }
   const settle = (id) => {
     session.turns.find((turn) => turn.id === id).status = 'completed'
     source.settled('s', id)
   }
-  const state = () => source.read().sessions.s
+  // The tests read `files` only once a scope is ready; on any other state the assertion fails.
+  const state = () => /** @type {SessionChanges & { data: { files: ChangeFile[] } }} */ (source.read().sessions.s)
   return { clock, session, source, start, settle, state }
 }
 
@@ -124,7 +129,10 @@ test('diagnostic profiles replace tracked saved snapshots without recovering unt
 
 test('a failure preset applies when saved history is first read', () => {
   const clock = new MockClock()
-  const sessions = new Map([['s', { id: 's', projectId: 'project', turns: [{ id: 'saved', status: 'completed' }] }]])
+  /** @type {Map<string, Session>} */
+  const sessions = new Map([
+    ['s', partialWire({ id: 's', projectId: 'project', turns: [{ id: 'saved', status: 'completed' }] })]
+  ])
   const source = new MockChanges({ clock, sessions })
   source.setProfile('s', 'failure')
   source.selectScope('s', 'all')

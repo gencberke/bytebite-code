@@ -3,14 +3,20 @@ import { test } from 'node:test'
 import { providerEntry, providerVersionLabel } from '../../apps/desktop/src/screens/provider-mapping.ts'
 import { applicationSettingsView } from '../../apps/desktop/src/screens/settings-mapping.ts'
 import { RealProviders } from '../../apps/desktop/src/real-source/provider-source.ts'
+import { partialWire } from './wire-fixture.ts'
+/** @import { SettingsValues } from '../../apps/desktop/src/app-source/settings-source.ts' */
+/** @import { ModelInfo, ProviderAvailability, ProviderCheck, ProviderCompatibility, ProviderProfile, ProviderUpdate, SetupState, Snapshot } from '../../apps/desktop/src/generated/contracts.ts' */
 
+/** @type {ModelInfo} */
 const model = { id: 'luna', label: 'Luna', efforts: ['medium'], defaultEffort: 'medium', isDefault: true }
+/** @type {ProviderAvailability} */
 const availability = {
   executable: '/fixture/codex',
   version: '0.167.0',
   compatibility: { status: 'supported' },
   models: [model]
 }
+/** @type {ProviderCheck} */
 const check = {
   providerInstance: 'default',
   provider: 'Codex',
@@ -19,26 +25,29 @@ const check = {
   availability,
   error: null,
   lastSuccessfulCatalog: { version: availability.version, models: [model] },
-  capabilities: { questions: false, steering: false }
+  capabilities: partialWire({ questions: false, steering: false }),
+  workModeCatalog: null
 }
-const snapshot = (patch = {}, setup = {}) => ({ providerChecks: [{ ...check, ...patch }], setup })
+/** @type {(patch?: Partial<ProviderCheck>, setup?: Partial<SetupState>) => Snapshot} */
+const snapshot = (patch = {}, setup = {}) => partialWire({ providerChecks: [{ ...check, ...patch }], setup })
 
 test('registered providers select through the engine and only snapshots change the selected draft', async () => {
   const sent = []
   const source = new RealProviders(async (command) => {
     sent.push(command)
-    return { accepted: true }
+    return partialWire({ accepted: true })
   })
-  const data = {
+  /** @type {Snapshot} */
+  const data = partialWire({
     providerChecks: [check, { ...check, providerInstance: 'claude', provider: 'Claude' }],
     setup: { providerInstance: 'default' }
-  }
+  })
   source.update(data)
   assert.equal(source.read().instances.length, 2)
   await source.select('claude', 'choose')
   assert.deepEqual(sent, [{ kind: 'selectProvider', providerInstance: 'claude', commandId: 'choose' }])
   assert.equal(source.read().selectedId, 'default')
-  source.update({ ...data, setup: { providerInstance: 'claude' } })
+  source.update({ ...data, setup: partialWire({ providerInstance: 'claude' }) })
   assert.equal(source.read().selectedId, 'claude')
   assert.equal(source.defaultSelection('claude').provider, 'Claude')
   assert.equal((await source.select('missing', 'unknown')).accepted, false)
@@ -49,20 +58,24 @@ test('older releases can work and a broken version is scoped to its provider', (
   const source = new RealProviders(() => {
     throw new Error('Unexpected dispatch')
   })
+  /** @type {ProviderCompatibility} */
   const older = { status: 'unsupported', message: 'Install Codex 0.167.0 or newer.' }
+  /** @type {ProviderCompatibility} */
   const broken = { status: 'broken', message: 'Install Claude Code 2.1.311 or newer.' }
-  source.update({
-    providerChecks: [
-      { ...check, availability: { ...availability, version: '0.166.0', compatibility: older } },
-      {
-        ...check,
-        providerInstance: 'claude',
-        provider: 'Claude',
-        availability: { ...availability, models: [], compatibility: broken }
-      }
-    ],
-    setup: { providerInstance: 'default', error: 'Invalid workspace' }
-  })
+  source.update(
+    partialWire({
+      providerChecks: [
+        { ...check, availability: { ...availability, version: '0.166.0', compatibility: older } },
+        {
+          ...check,
+          providerInstance: 'claude',
+          provider: 'Claude',
+          availability: { ...availability, models: [], compatibility: broken }
+        }
+      ],
+      setup: { providerInstance: 'default', error: 'Invalid workspace' }
+    })
+  )
   assert.equal(source.read().instances[0].status, 'unsupported')
   assert.equal(source.read().instances[0].reason, older.message)
   assert.equal(source.unavailableReason('default'), undefined)
@@ -103,7 +116,7 @@ test('the real source retries through the engine and rejects operations after cl
   const sent = []
   const source = new RealProviders(async (command) => {
     sent.push(command)
-    return { accepted: true }
+    return partialWire({ accepted: true })
   })
   source.update(snapshot())
   assert.deepEqual(source.read().instances[0].capabilities, { questions: false, steer: false, plan: false })
@@ -136,8 +149,9 @@ test('a saved title choice shows its provider isolation reason while conversatio
   })
   const reason = 'Codex keeps an MCP server enabled outside the user configuration. Choose another title model.'
   providers.update(snapshot({ availability: { ...availability, titleUnavailableReason: reason } }))
-  const draft = { titleModel: { providerInstance: 'default', model: model.id, effort: 'medium' } }
-  const view = applicationSettingsView({ draft, status: 'saved' }, providers.read())
+  /** @type {SettingsValues} */
+  const draft = partialWire({ titleModel: { providerInstance: 'default', model: model.id, effort: 'medium' } })
+  const view = applicationSettingsView(partialWire({ draft, status: 'saved' }), providers.read())
   assert.equal(view.title.notice, `${reason} New Sessions use their first message as a title.`)
   assert.equal(providers.unavailableReason('default'), undefined)
   assert.equal(providers.defaultSelection('default').model, model.id)
@@ -149,6 +163,7 @@ test('update notices follow the latest engine snapshot without changing the prov
   })
   const selected = { providerInstance: 'default' }
   const data = snapshot({}, selected)
+  /** @type {ProviderUpdate} */
   const update = {
     providerInstance: 'default',
     state: 'available',
@@ -187,8 +202,9 @@ test('named profile edits use the dialog revision and never save the discovered 
   const commands = []
   const source = new RealProviders(async (command) => {
     commands.push(command)
-    return { accepted: !('expectedRevision' in command) || command.expectedRevision === 'revision-2' }
+    return partialWire({ accepted: !('expectedRevision' in command) || command.expectedRevision === 'revision-2' })
   })
+  /** @type {ProviderProfile} */
   const profile = {
     id: 'profile-a',
     revision: 'revision-1',
@@ -237,15 +253,17 @@ test('known auth and executable failures retain the stale catalog and retry only
   const sent = []
   const source = new RealProviders(async (command) => {
     sent.push(command)
-    return { accepted: true }
+    return partialWire({ accepted: true })
   })
   const auth = 'Claude Code is not signed in; sign in using the CLI and retry'
-  source.update({
-    providerChecks: [
-      { ...check, availability: null, error: 'Codex is not available in PATH or supported install locations.' },
-      { ...check, provider: 'Claude', providerInstance: 'claude', availability: null, error: auth }
-    ]
-  })
+  source.update(
+    partialWire({
+      providerChecks: [
+        { ...check, availability: null, error: 'Codex is not available in PATH or supported install locations.' },
+        { ...check, provider: 'Claude', providerInstance: 'claude', availability: null, error: auth }
+      ]
+    })
+  )
   const [codex, claude] = source.read().instances
   assert.equal(codex.status, 'missing')
   assert.equal(claude.status, 'signed-out')

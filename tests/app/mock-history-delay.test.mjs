@@ -6,6 +6,7 @@ import { createMockHistoryReader } from '../../apps/desktop/src/mock/history-rea
 import { createMockSessionSource } from '../../apps/desktop/src/mock/session-source.ts'
 import { SessionHistoryState } from '../../apps/desktop/src/app/session-history-state.ts'
 import { HistoryCacheBudget, HistoryReadPool } from '../../apps/desktop/src/app/history-cache-budget.ts'
+/** @import { HistoryWindow } from '../../apps/desktop/src/generated/contracts.ts' */
 
 const observer = { snapshot() {}, event() {}, resync() {}, error() {} }
 
@@ -16,6 +17,7 @@ test('source older reads wait 500ms, fail locally and retry using the real curso
   const id = world.snapshot().sessions[0].id
   await connection.select(id)
   const initial = await source.historyReader.turns(id, { kind: 'latest' })
+  /** @type {HistoryWindow} */
   const before = { kind: 'before', cursor: initial.beforeCursor }
   const bare = await createMockHistoryReader(world).turns(id, before)
   assert.equal(bare.entries.length, 1)
@@ -83,6 +85,7 @@ test('reset at the initial clock time promptly retires delayed reads without poi
   const id = world.snapshot().sessions[0].id
   await connection.select(id)
   const latest = await source.historyReader.turns(id, { kind: 'latest' })
+  /** @type {HistoryWindow} */
   const before = { kind: 'before', cursor: latest.beforeCursor }
   const pending = source.historyReader.turns(id, before)
   world.clock.advance(0)

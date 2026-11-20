@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { contextUsageView, turnTaskList, turnTokensLabel } from '../../apps/desktop/src/screens/conversation-mapping.ts'
+/** @import { TurnTask, TurnUsage, TurnUsageCoverage } from '../../apps/desktop/src/generated/contracts.ts' */
 
+/** @type {(inputTokens: number | null, outputTokens: number | null, coverage?: TurnUsageCoverage) => TurnUsage} */
 const usage = (inputTokens, outputTokens, coverage = 'partial') => ({
   source: 'codexThreadCounters',
   coverage,
@@ -25,6 +27,7 @@ test('Turn labels distinguish complete, partial and unavailable reports without 
 })
 
 test('tasks retain stable IDs and status, and an empty snapshot clears the list', () => {
+  /** @type {TurnTask[]} */
   const steps = [
     { id: 'kept', text: 'Inspect', status: 'completed' },
     { id: 'next', text: 'Test', status: 'inProgress' },

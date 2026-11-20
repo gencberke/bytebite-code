@@ -9,7 +9,12 @@ test('committed bounded events carry question lifecycle into shared selected con
   const world = new MockWorld(93, 'ready', 'm1')
   const events = []
   const stop = world.listen((batch) => events.push(...batch))
-  const started = await world.submit({ kind: 'startSession', commandId: 'start', text: 'x'.repeat(200000) })
+  const started = await world.submit({
+    kind: 'startSession',
+    commandId: 'start',
+    text: 'x'.repeat(200000),
+    expectedDraftRevision: null
+  })
   const { sessionId, turnId } = started
   const snapshot = world.snapshot()
   const failures = []
@@ -80,7 +85,12 @@ test('committed bounded events carry question lifecycle into shared selected con
 
 test('pending empty answers remain distinct from no answers and interruption closes the request', async () => {
   const world = new MockWorld(94, 'ready', 'm1')
-  const started = await world.submit({ kind: 'startSession', commandId: 'start', text: 'start' })
+  const started = await world.submit({
+    kind: 'startSession',
+    commandId: 'start',
+    text: 'start',
+    expectedDraftRevision: null
+  })
   const events = []
   const off = world.listen((batch) => events.push(...batch))
   world.conversation.ask(started.sessionId, started.turnId)
@@ -108,7 +118,12 @@ test('pending empty answers remain distinct from no answers and interruption clo
 
 test('restart publishes expired approvals and questions from committed state', async () => {
   const world = new MockWorld(95, 'ready', 'm1')
-  const started = await world.submit({ kind: 'startSession', commandId: 'start', text: 'start' })
+  const started = await world.submit({
+    kind: 'startSession',
+    commandId: 'start',
+    text: 'start',
+    expectedDraftRevision: null
+  })
   world.clock.advance(1800)
   const approval = world.sessions.get(started.sessionId).requests.find((request) => request.status === 'pending')
   world.conversation.ask(started.sessionId, started.turnId)

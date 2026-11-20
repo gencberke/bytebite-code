@@ -2,17 +2,20 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { MockClock } from '../../apps/desktop/src/mock/mock-clock.ts'
 import { MockHistory } from '../../apps/desktop/src/mock/mock-history.ts'
+import { partialWire } from './wire-fixture.ts'
+/** @import { Session } from '../../apps/desktop/src/generated/contracts.ts' */
 
 function fixture() {
   const clock = new MockClock()
-  const session = {
+  /** @type {Session} */
+  const session = partialWire({
     id: 's',
     turns: Array.from({ length: 5 }, (_, position) => ({
       id: `t${position}`,
       position,
       status: position === 4 ? 'interrupted' : 'completed'
     }))
-  }
+  })
   const sessions = new Map([['s', session]])
   let starts = 0
   let unavailable
@@ -24,7 +27,7 @@ function fixture() {
     startContinuation: (_id, turnId) => {
       starts++
       if (!succeeds) return false
-      session.turns.push({ id: 'next', position: 5, status: 'working' })
+      session.turns.push(partialWire({ id: 'next', position: 5, status: 'working' }))
       assert.equal(turnId, 't4')
       return true
     }
@@ -59,7 +62,7 @@ test('older read failure keeps the boundary and retry prepends one Turn', () => 
   clock.advance(500)
   assert.equal(history.read().sessions.s.firstVisiblePosition, 1)
   assert.equal(history.read().sessions.s.error, undefined)
-  session.turns.push({ id: 'new', position: 5, status: 'completed' })
+  session.turns.push(partialWire({ id: 'new', position: 5, status: 'completed' }))
   history.initialize('s')
   assert.equal(history.read().sessions.s.firstVisiblePosition, 1)
 })
@@ -96,7 +99,7 @@ test('unavailability and failed start preserve recovery and never replace histor
   assert.equal(f.session.turns.length, 5)
   assert.equal(f.history.read().sessions.s.recovery.turnId, 't4')
   f.succeeds(true)
-  f.session.turns.push({ id: 'later', position: 5, status: 'completed' })
+  f.session.turns.push(partialWire({ id: 'later', position: 5, status: 'completed' }))
   assert.equal((await f.history.continue('s', 'three')).accepted, false)
   assert.equal(f.starts(), 1)
 })
@@ -125,7 +128,7 @@ test('new work supersedes recovery and closing fences pending reads and actions'
   f.history.initialize('s')
   f.history.setAutoContinue(true)
   f.history.restartInterrupted('s', 't4', 'Interrupted', true)
-  f.session.turns.push({ id: 'manual', position: 5, status: 'working' })
+  f.session.turns.push(partialWire({ id: 'manual', position: 5, status: 'working' }))
   f.history.initialize('s')
   assert.equal(f.history.read().sessions.s.recovery, undefined)
   assert.equal(f.history.read().sessions.s.firstVisiblePosition, 2)

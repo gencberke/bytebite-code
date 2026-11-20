@@ -2,16 +2,19 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { MockClock } from '../../apps/desktop/src/mock/mock-clock.ts'
 import { MockWorkControl } from '../../apps/desktop/src/mock/mock-work-control.ts'
+import { partialWire } from './wire-fixture.ts'
+/** @import { Session, TurnStatus } from '../../apps/desktop/src/generated/contracts.ts' */
 
 function fixture() {
   const clock = new MockClock()
   const selection = { provider: 'Codex', model: 'gpt-6-luna', effort: 'medium' }
-  const session = {
+  /** @type {Session} */
+  const session = partialWire({
     id: 's',
     turns: [
       { id: 'turn-1', status: 'working', modelSelection: selection, runtimeMode: 'Workspace write · Ask on request' }
     ]
-  }
+  })
   const sessions = new Map([['s', session]])
   const starts = []
   let next = 1
@@ -25,17 +28,20 @@ function fixture() {
     start: (id, text, options) => {
       if (!allow) return false
       starts.push({ id, text, options })
-      session.turns.push({
-        id: `turn-${next++}`,
-        status: 'working',
-        modelSelection: options.selection,
-        runtimeMode: options.runtimeMode
-      })
+      session.turns.push(
+        partialWire({
+          id: `turn-${next++}`,
+          status: 'working',
+          modelSelection: options.selection,
+          runtimeMode: options.runtimeMode
+        })
+      )
       control.started(id)
       return true
     }
   })
   control.started('s')
+  /** @param {TurnStatus} [status] */
   function finish(status = 'completed') {
     session.turns.at(-1).status = status
     control.settled('s', status)
@@ -193,7 +199,11 @@ test('new Turn clears old steering receipt and first Turn options reflect actual
   session.turns.push({ ...session.turns[0], id: 'turn-2' })
   control.started('s')
   assert.equal(control.read().sessions.s.steer, undefined)
-  const planSession = { id: 'plan', turns: [{ ...session.turns[0], id: 'turn-plan', runtimeMode: 'Read only · Plan' }] }
+  /** @type {Session} */
+  const planSession = partialWire({
+    id: 'plan',
+    turns: [{ ...session.turns[0], id: 'turn-plan', runtimeMode: 'Read only · Plan' }]
+  })
   // A separate Session reads its effective first-Turn modes, not the launch draft.
   const clock2 = new MockClock()
   const separate = new MockWorkControl({

@@ -33,22 +33,31 @@ const { createRealSessionSource } = await import('../../apps/desktop/src/real-so
 const { SessionController } = await import('../../apps/desktop/src/app/session-controller.ts')
 const { ComposerFlow } = await import('../../apps/desktop/src/app/composer-flow.ts')
 hooks.deregister()
+const { partialWire } = await import('./wire-fixture.ts')
+/** @import { AttachmentTarget } from '../../apps/desktop/src/app-source/attachment-source.ts' */
+/** @import { ComposerSendMode } from '../../apps/desktop/src/app/composer-flow.ts' */
+/** @import { Command, CommandReceipt, EngineUpdate, MessageAttachment, ModelInfo, ModelSelection, ProviderCheck, SessionSummary, SetupState, Snapshot } from '../../apps/desktop/src/generated/contracts.ts' */
 
+/** @type {ModelSelection} */
 const selection = { provider: 'Codex', model: 'model-a', effort: 'high' }
+/** @type {ModelInfo[]} */
 const models = [
   { id: 'model-a', label: 'A', efforts: ['high'], defaultEffort: 'high', isDefault: true },
   { id: 'model-b', label: 'B', efforts: ['high'], defaultEffort: 'high', isDefault: false }
 ]
-const check = (providerInstance, provider) => ({
-  providerInstance,
-  provider,
-  checking: false,
-  error: null,
-  capabilities: { questions: false, steering: true },
-  availability: { executable: provider, version: '1', compatibility: { status: 'supported' }, models },
-  lastSuccessfulCatalog: null
-})
-const session = {
+/** @type {(providerInstance: string, provider: string) => ProviderCheck} */
+const check = (providerInstance, provider) =>
+  partialWire({
+    providerInstance,
+    provider,
+    checking: false,
+    error: null,
+    capabilities: { questions: false, steering: true },
+    availability: { executable: provider, version: '1', compatibility: { status: 'supported' }, models },
+    lastSuccessfulCatalog: null
+  })
+/** @type {SessionSummary} */
+const session = partialWire({
   id: 's1',
   provider: 'Codex',
   providerInstance: 'default',
@@ -56,7 +65,8 @@ const session = {
   latestTurnStatus: 'working',
   steerableTurnId: 't1',
   queue: { entries: [], paused: false, pauseReason: null }
-}
+})
+/** @type {(workspace: string, revision: string, providerInstance?: string) => SetupState} */
 const setup = (workspace, revision, providerInstance = 'default') => ({
   workModeRevision: revision,
   workModes: null,
@@ -71,13 +81,15 @@ const setup = (workspace, revision, providerInstance = 'default') => ({
   runtimeMode: 'Default'
 })
 
+/** @param {{ sessions?: SessionSummary[]; draft?: SetupState }} [options] */
 function startEngine({ sessions = [], draft } = {}) {
   const receipts = new Map()
   const attempts = new Map()
   let revisions = 0
   const engine = {
     channel: undefined,
-    snapshot: {
+    /** @type {Snapshot} */
+    snapshot: partialWire({
       sequence: 1,
       projects: [],
       sessions,
@@ -85,24 +97,38 @@ function startEngine({ sessions = [], draft } = {}) {
       runtimeRecoveryError: null,
       setup: draft,
       providerChecks: [check('default', 'Codex'), check('other', 'Claude')]
-    },
+    }),
     /** Every dispatch the host received, including repeats. */
     dispatched: [],
     /** Messages the engine accepted: one entry per committed command. */
     messages: [],
+    /** @type {(command: Command, attempt: number) => boolean} */
     unreachable: () => false,
+    /** @type {(command: Command, attempt: number) => boolean} */
     loseReply: () => false,
+    /** @type {(command: Command) => string | undefined} */
     refuse: () => undefined,
+    /** @param {EngineUpdate} update */
     emit(update) {
       engine.snapshot = { ...engine.snapshot, sequence: engine.snapshot.sequence + 1 }
       engine.channel({ kind: 'update', event: { sequence: engine.snapshot.sequence, update } })
     },
+    /** @param {Partial<SetupState>} patch */
     changeDraft(patch) {
       engine.snapshot.setup = { ...engine.snapshot.setup, ...patch, workModeRevision: `changed-${++revisions}` }
       engine.emit({ kind: 'draftChanged', setup: engine.snapshot.setup })
     },
+    /** @returns {CommandReceipt} */
     decide(command) {
-      const receipt = { commandId: command.commandId, accepted: true, sessionId: null, turnId: null, projectId: null }
+      /** @type {CommandReceipt} */
+      const receipt = {
+        commandId: command.commandId,
+        accepted: true,
+        sessionId: null,
+        turnId: null,
+        projectId: null,
+        error: null
+      }
       if (command.kind === 'configure') engine.changeDraft({ workspace: command.workspace, projectId: null })
       else if (command.kind === 'selectProvider') engine.changeDraft({ providerInstance: command.providerInstance })
       else if (command.kind === 'startSession') {
@@ -120,6 +146,7 @@ function startEngine({ sessions = [], draft } = {}) {
       }
       return receipt
     },
+    /** @returns {Promise<Snapshot | CommandReceipt | MessageAttachment>} */
     async invoke(name, args) {
       if (name === 'connect') return engine.snapshot
       if (name === 'prepare_message_attachment')
@@ -165,9 +192,10 @@ async function composerFor(engine, context) {
   }
 }
 
+/** @type {AttachmentTarget} */
 const target = { kind: 'session', id: 's1' }
 
-for (const mode of ['send', 'queue', 'steer']) {
+for (const mode of /** @type {ComposerSendMode[]} */ (['send', 'queue', 'steer'])) {
   test(`a ${mode} whose reply was lost is delivered once when sent again`, async () => {
     const engine = startEngine({ sessions: [session] })
     engine.loseReply = (command, attempt) => attempt === 1
@@ -258,7 +286,7 @@ test('a refusal and then a successful send leave one message; deliberate repeats
 
 async function controllerFor() {
   const source = createRealSessionSource()
-  const controller = new SessionController(source, { chooseWorkspace: async () => null, quit: async () => {} })
+  const controller = new SessionController(source, { chooseWorkspace: async () => null })
   await setImmediate()
   return {
     source,
@@ -274,6 +302,7 @@ test('a first message committed before its reply was lost resolves its receipt a
   const engine = startEngine({ draft: setup('/a', 'first') })
   engine.loseReply = (command, attempt) => command.kind === 'startSession' && attempt === 1
   const { source, controller, close } = await controllerFor()
+  /** @type {AttachmentTarget} */
   const draftB = { kind: 'draft', id: 'workspace:/b' }
   try {
     controller.setDraft('Plan the release')

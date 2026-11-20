@@ -3,16 +3,24 @@ import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { SessionControlState } from '../../apps/desktop/src/app/session-control-state.ts'
 import { HistoryReadPool } from '../../apps/desktop/src/app/history-cache-budget.ts'
+import { partialWire } from './wire-fixture.ts'
+/** @import { ApprovalRequest, EngineUpdate, RestartContinuation, SessionControl, SessionSummary, TurnOverview, TurnStatus } from '../../apps/desktop/src/generated/contracts.ts' */
 
-const summary = (title = 'Session') => ({ id: 'session', title })
-const turn = (id = 'current', position = 20, status = 'working') => ({ id, sessionId: 'session', position, status })
-const request = (id = 'approval') => ({
-  id,
-  turnId: 'current',
-  status: 'pending',
-  subject: 'Full operation',
-  options: [{ id: 'allow' }]
-})
+/** @type {(title?: string) => SessionSummary} */
+const summary = (title = 'Session') => partialWire({ id: 'session', title })
+/** @type {(id?: string, position?: number, status?: TurnStatus) => TurnOverview} */
+const turn = (id = 'current', position = 20, status = 'working') =>
+  partialWire({ id, sessionId: 'session', position, status })
+/** @type {(id?: string) => ApprovalRequest} */
+const request = (id = 'approval') =>
+  partialWire({
+    id,
+    turnId: 'current',
+    status: 'pending',
+    subject: 'Full operation',
+    options: [{ id: 'allow' }]
+  })
+/** @type {(sequence?: number, extra?: Partial<SessionControl>) => SessionControl} */
 const snapshot = (sequence = 100, extra = {}) => ({
   epoch: 'epoch',
   sessionId: 'session',
@@ -23,7 +31,9 @@ const snapshot = (sequence = 100, extra = {}) => ({
   pendingRequests: [request()],
   ...extra
 })
-const updateRequest = (id, value) => ({ kind: 'requestChanged', sessionId: 'session', request: value, history: { id } })
+/** @type {(id: string, value: ApprovalRequest | null) => EngineUpdate} */
+const updateRequest = (id, value) =>
+  partialWire({ kind: 'requestChanged', sessionId: 'session', request: value, history: { id } })
 function setup(pool = new HistoryReadPool()) {
   const pending = []
   let invalidations = 0
@@ -179,8 +189,11 @@ test('adopting a coherent control validates identity without starting a read', (
 
 test('restart offer changes and cancellation survive delayed Session control reads', async () => {
   const { state, load, pending } = setup()
+  /** @type {RestartContinuation} */
   const offer = { sessionId: 'session', turnId: 'current', reason: 'Work may have taken effect', canContinue: true }
+  /** @type {RestartContinuation} */
   const scheduled = { ...offer, autoContinueAt: 10_000 }
+  /** @type {(continuation: RestartContinuation | null) => EngineUpdate} */
   const update = (continuation) => ({ kind: 'restartContinuationChanged', sessionId: 'session', continuation })
   const first = state.refresh(load)
   await setImmediate()

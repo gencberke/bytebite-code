@@ -19,9 +19,6 @@ async function items(controller, turnId) {
 const platform = {
   chooseWorkspace: async () => {
     throw new Error('Unexpected platform operation')
-  },
-  quit: async () => {
-    throw new Error('Unexpected platform operation')
   }
 }
 

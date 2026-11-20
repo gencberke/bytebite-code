@@ -4,12 +4,10 @@ import { setImmediate } from 'node:timers/promises'
 import { SessionController } from '../../apps/desktop/src/app/session-controller.ts'
 import { MockWorld } from '../../apps/desktop/src/mock/mock-world.ts'
 import { createMockSessionSource } from '../../apps/desktop/src/mock/session-source.ts'
+/** @import { AttachmentAdmission, AttachmentSource } from '../../apps/desktop/src/app-source/attachment-source.ts' */
 
 const platform = {
   chooseWorkspace: async () => {
-    throw new Error('Unexpected platform operation')
-  },
-  quit: async () => {
     throw new Error('Unexpected platform operation')
   }
 }
@@ -292,14 +290,17 @@ test('editor simulation uses committed settings and retries the original Session
 test('metadata-only drop and paste use supplied mock samples while preserving original metadata', async () => {
   const { world, controller, close } = await fixture()
   try {
-    const choices = controller.source.attachments.selectionChoices
+    const choices = /** @type {AttachmentSource} */ (controller.source.attachments).selectionChoices
     assert.equal(
-      controller.source.attachments.selectionNotice,
+      /** @type {AttachmentSource} */ (controller.source.attachments).selectionNotice,
       'Mock files. Choose a sample without opening your workspace.'
     )
     assert.ok(choices.some((item) => item.name === 'sidebar.png'))
     choices[0].name = 'mutated externally'
-    assert.equal(controller.source.attachments.selectionChoices[0].name, 'sidebar.png')
+    assert.equal(
+      /** @type {AttachmentSource} */ (controller.source.attachments).selectionChoices[0].name,
+      'sidebar.png'
+    )
     controller.intakeAttachments('drop', [
       { name: 'diagram.jpeg', type: 'image/jpeg', size: 123 },
       { name: 'report.pdf', type: 'application/pdf', size: 456 }
@@ -308,7 +309,10 @@ test('metadata-only drop and paste use supplied mock samples while preserving or
     world.clock.advance(500)
     const [image, pdf, text] = controller.draftAttachments
     assert.deepEqual([image.name, image.type, image.size], ['diagram.jpeg', 'image/jpeg', 123])
-    assert.equal(image.preview.imageDataUrl, controller.source.attachments.selectionChoices[0].sample.imageDataUrl)
+    assert.equal(
+      image.preview.imageDataUrl,
+      /** @type {AttachmentSource} */ (controller.source.attachments).selectionChoices[0].sample.imageDataUrl
+    )
     assert.deepEqual([pdf.name, pdf.type, pdf.size], ['report.pdf', 'application/pdf', 456])
     assert.match(pdf.preview.text, /simulated extracted/i)
     assert.deepEqual([text.name, text.type, text.size], ['pasted.txt', 'text/plain', 5])
@@ -416,9 +420,11 @@ test('a captured draft cannot be sent to the wrong Session or reused for another
     await controller.select(id)
     const [attachment] = controller.intakeAttachments('select', [file('bound.txt')])
     world.clock.advance(500)
-    const capture = world.attachments.admit({ kind: 'session', id }).snapshot
+    const capture = /** @type {Extract<AttachmentAdmission, { ready: true }>} */ (
+      world.attachments.admit({ kind: 'session', id })
+    ).snapshot
     const wrong = await world.submitWithAttachments(
-      { kind: 'startSession', commandId: world.id(), text: 'Wrong target' },
+      { kind: 'startSession', commandId: world.id(), text: 'Wrong target', expectedDraftRevision: null },
       capture.id
     )
     assert.equal(wrong.accepted, false)

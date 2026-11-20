@@ -2,16 +2,28 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { RealSettings } from '../../apps/desktop/src/real-source/settings-source.ts'
+import { partialWire } from './wire-fixture.ts'
+/** @import { CommandReceipt, EngineEvent, SettingsSnapshot } from '../../apps/desktop/src/generated/contracts.ts' */
 
 const auto = 'general.autoContinue'
 const view = 'sessionView'
+/** @type {(sequence: number, settings?: Record<string, unknown>) => SettingsSnapshot} */
 const snapshot = (sequence, settings = {}) => ({
   sequence,
   settings: Object.entries(settings).map(([key, value]) => ({ key, value }))
 })
+/** @type {(sequence: number, key: string, value: unknown) => EngineEvent} */
 const changed = (sequence, key, value) => ({ sequence, update: { kind: 'settingChanged', setting: { key, value } } })
-const receipt = (accepted, error = null) => ({ accepted, error })
+/** @type {(accepted: boolean, error?: string | null) => CommandReceipt} */
+const receipt = (accepted, error = null) => partialWire({ accepted, error })
 
+/**
+ * The settings source sends only saveSetting and clearSetting commands; the tests read their fields directly.
+ * @param {{
+ *   read?: () => Promise<SettingsSnapshot>
+ *   submit?: (command: any) => Promise<CommandReceipt>
+ * }} [options]
+ */
 function source({ read = async () => snapshot(0), submit = async () => receipt(true) } = {}) {
   let id = 0
   return new RealSettings(submit, read, () => String(++id))

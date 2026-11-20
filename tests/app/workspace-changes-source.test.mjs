@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { RealWorkspaceChanges } from '../../apps/desktop/src/real-source/workspace-changes-source.ts'
+import { partialWire } from './wire-fixture.ts'
+/** @import { WirePart } from './wire-fixture.ts' */
+/** @import { SessionSummary, WorkspaceChangesData, WorkspaceChangesSnapshot } from '../../apps/desktop/src/generated/contracts.ts' */
+/** @typedef {Extract<WorkspaceChangesData, { kind: 'ready' }>} ReadyChanges */
 
 const tick = () => new Promise((resolve) => setImmediate(resolve))
 function fixture() {
@@ -8,22 +12,25 @@ function fixture() {
   const source = new RealWorkspaceChanges(
     (id) => new Promise((resolve, reject) => requests.push({ id, resolve, reject }))
   )
+  /** @type {(epoch?: string, sessions?: WirePart<SessionSummary>[]) => void} */
   const snapshot = (
     epoch = 'e1',
     sessions = [
       { id: 'a', workspace: '/a' },
       { id: 'b', workspace: '/b' }
     ]
-  ) => source.snapshot({ epoch, sessions })
+  ) => source.snapshot(partialWire({ epoch, sessions }))
   snapshot()
   return { source, requests, snapshot }
 }
-const reply = (id, name = 'current', epoch = 'e1', workspace = `/${id}`) => ({
-  epoch,
-  sessionId: id,
-  workspace,
-  data: { kind: 'ready', truncated: false, files: [{ path: name }] }
-})
+/** @type {(id: string, name?: string, epoch?: string, workspace?: string) => WorkspaceChangesSnapshot} */
+const reply = (id, name = 'current', epoch = 'e1', workspace = `/${id}`) =>
+  partialWire({
+    epoch,
+    sessionId: id,
+    workspace,
+    data: { kind: 'ready', truncated: false, files: [{ path: name }] }
+  })
 
 test('A→B→A fences the old result and reads only the latest selected workspace', async () => {
   const { source, requests } = fixture()
@@ -39,14 +46,14 @@ test('A→B→A fences the old result and reads only the latest selected workspa
   assert.equal(source.read().pending, true)
   requests[1].resolve(reply('a', 'latest'))
   await tick()
-  assert.equal(source.read().snapshot.data.files[0].path, 'latest')
+  assert.equal(/** @type {ReadyChanges} */ (source.read().snapshot.data).files[0].path, 'latest')
 })
 
 test('settlement and repeated refresh during a read coalesce without publishing its older result', async () => {
   const { source, requests } = fixture()
   source.open('a')
   await tick()
-  source.event({ update: { kind: 'turnChanged', turn: { sessionId: 'a', status: 'completed' } } })
+  source.event(partialWire({ update: { kind: 'turnChanged', turn: { sessionId: 'a', status: 'completed' } } }))
   source.refresh()
   source.refresh()
   requests[0].resolve(reply('a', 'before-settlement'))
@@ -56,9 +63,9 @@ test('settlement and repeated refresh during a read coalesce without publishing 
   assert.equal(source.read().snapshot, undefined)
   requests[1].resolve(reply('a', 'after-settlement'))
   await tick()
-  assert.equal(source.read().snapshot.data.files[0].path, 'after-settlement')
-  source.event({ update: { kind: 'turnChanged', turn: { sessionId: 'b', status: 'completed' } } })
-  source.event({ update: { kind: 'turnChanged', turn: { sessionId: 'a', status: 'working' } } })
+  assert.equal(/** @type {ReadyChanges} */ (source.read().snapshot.data).files[0].path, 'after-settlement')
+  source.event(partialWire({ update: { kind: 'turnChanged', turn: { sessionId: 'b', status: 'completed' } } }))
+  source.event(partialWire({ update: { kind: 'turnChanged', turn: { sessionId: 'a', status: 'working' } } }))
   await tick()
   assert.equal(requests.length, 2)
 })
@@ -76,7 +83,7 @@ test('error stays distinct from clean and manual retry recovers', async () => {
   requests[1].resolve({ ...reply('a'), data: { kind: 'ready', files: [], truncated: false } })
   await tick()
   assert.equal(source.read().error, undefined)
-  assert.deepEqual(source.read().snapshot.data.files, [])
+  assert.deepEqual(/** @type {ReadyChanges} */ (source.read().snapshot.data).files, [])
 })
 
 test('resync epoch, workspace change and deletion invalidate pending results', async () => {

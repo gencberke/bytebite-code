@@ -2,8 +2,13 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { MockClock } from '../../apps/desktop/src/mock/mock-clock.ts'
 import { MockAttachments } from '../../apps/desktop/src/mock/mock-attachments.ts'
+/** @import { AttachmentAdmission, AttachmentTarget } from '../../apps/desktop/src/app-source/attachment-source.ts' */
+/** @typedef {Extract<AttachmentAdmission, { ready: true }>} Admitted */
+/** @typedef {Extract<AttachmentAdmission, { ready: false }>} Blocked */
 
+/** @type {AttachmentTarget} */
 const draft = { kind: 'draft', id: 'new' }
+/** @type {AttachmentTarget} */
 const session = { kind: 'session', id: 'new' }
 const destination = { sessionId: 'session-1', turnId: 'turn-1', messageId: 'message-1' }
 const text = (name, sample = 'mock sample') => ({ name, type: 'text/plain', size: 10, sample: { text: sample } })
@@ -27,7 +32,7 @@ test('select, drop and paste prepare independent drafts with original metadata a
     attachments.draft(draft).map((item) => item.status),
     ['preparing', 'preparing']
   )
-  assert.deepEqual(attachments.admit(draft).blockingIds, [image, pdf])
+  assert.deepEqual(/** @type {Blocked} */ (attachments.admit(draft)).blockingIds, [image, pdf])
   clock.advance(499)
   assert.equal(attachments.draft(session)[0].status, 'preparing')
   clock.advance(1)
@@ -97,7 +102,12 @@ test('unreadable, unsupported and scanned inputs block admission without disturb
   assert.match(items[2].error, /unsupported/i)
   assert.match(items[3].error, /ocr is not simulated/i)
   assert.match(items[4].error, /unsupported/i)
-  assert.deepEqual(attachments.admit(draft).blockingIds, [unreadable, unsupported, scanned, unknown])
+  assert.deepEqual(/** @type {Blocked} */ (attachments.admit(draft)).blockingIds, [
+    unreadable,
+    unsupported,
+    scanned,
+    unknown
+  ])
   attachments.setAttachmentProfile(draft, unreadable, 'ready')
   attachments.retry(draft, unreadable)
   attachments.remove(draft, unsupported)
@@ -121,7 +131,7 @@ test('rejected sends keep the draft and acceptance saves the captured snapshot w
     text('second.txt', 'second')
   ])
   clock.advance(500)
-  const rejected = attachments.admit(draft).snapshot
+  const rejected = /** @type {Admitted} */ (attachments.admit(draft)).snapshot
   assert.deepEqual(attachments.settleSend(rejected.id, { accepted: false }), { accepted: false, saved: [] })
   assert.deepEqual(
     attachments.draft(draft).map((item) => item.id),
@@ -132,7 +142,7 @@ test('rejected sends keep the draft and acceptance saves the captured snapshot w
     saved: []
   })
 
-  const admitted = attachments.admit(draft).snapshot
+  const admitted = /** @type {Admitted} */ (attachments.admit(draft)).snapshot
   admitted.attachments[0].name = 'external mutation.txt'
   attachments.remove(draft, first)
   attachments.retry(draft, second)
@@ -182,7 +192,7 @@ test('accepted send consumes only unchanged captured items and ties saved items 
     }
   ])
   clock.advance(500)
-  const snapshot = attachments.admit(session).snapshot
+  const snapshot = /** @type {Admitted} */ (attachments.admit(session)).snapshot
   assert.equal(attachments.settleSend(snapshot.id, { accepted: true, ...destination, messageId: '' }), undefined)
   assert.equal(attachments.draft(session).length, 1)
   const result = attachments.settleSend(snapshot.id, { accepted: true, ...destination })

@@ -3,6 +3,8 @@ import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { HistoryReadScope, HistoryPageState } from '../../apps/desktop/src/app/history-page-state.ts'
 import { HistoryCacheBudget, HistoryReadPool } from '../../apps/desktop/src/app/history-cache-budget.ts'
+import { partialWire } from './wire-fixture.ts'
+/** @import { HistoryWindow } from '../../apps/desktop/src/generated/contracts.ts' */
 
 const item = (id, position, text = id) => ({ id, position, turnId: 'turn', sessionId: 'session', text })
 const page = (entries, sequence = 10, extra = {}) => ({
@@ -173,15 +175,18 @@ test('retired selections keep their read slots until settlement and invalidated 
 test('full actionable questions do not enter the historical replay journal', () => {
   const { scope } = setup()
   const ticket = scope.begin()
-  scope.event(20, {
-    kind: 'requestChanged',
-    sessionId: 'session',
-    request: { subject: 'x'.repeat(3 * 1024 * 1024) },
-    history: { id: 'request', position: 0, turnId: 'turn' }
-  })
+  scope.event(
+    20,
+    partialWire({
+      kind: 'requestChanged',
+      sessionId: 'session',
+      request: { subject: 'x'.repeat(3 * 1024 * 1024) },
+      history: { id: 'request', position: 0, turnId: 'turn' }
+    })
+  )
   assert.equal(scope.usage().replayEvents, 1)
   assert.ok(scope.usage().replayBytes < 1024)
-  assert.equal(scope.later(ticket, 10)[0].update.request, null)
+  assert.equal(/** @type {{ request: unknown }} */ (scope.later(ticket, 10)[0].update).request, null)
   ticket.release()
 })
 
@@ -247,13 +252,13 @@ test('a few large live fragments overflow the byte replay bound before its event
 })
 
 test('oversized Turn and nested responses preserve the valid window and release read slots', async () => {
-  for (const [parentId, window, entries] of [
+  for (const [parentId, window, entries] of /** @type {[string | null, HistoryWindow, unknown[]][]} */ ([
     [null, { kind: 'latest' }, Array.from({ length: 4 }, (_, i) => item(String(i), i))],
     [null, { kind: 'before', cursor: 'before' }, [item('a', 1), item('b', 2)]],
     [null, { kind: 'after', cursor: 'after' }, [item('a', 1), item('b', 2)]],
     ['turn', { kind: 'first' }, Array.from({ length: 101 }, (_, i) => item(String(i), i))],
     ['turn', { kind: 'first' }, [item('large', 1, '😺'.repeat(65536))]]
-  ]) {
+  ])) {
     const pending = []
     const scope = new HistoryReadScope('epoch', 'session', () => {}, new HistoryCacheBudget(), new HistoryReadPool())
     const state = new HistoryPageState(scope, parentId, () => new Promise((resolve) => pending.push(resolve)), project)
@@ -398,11 +403,11 @@ test('refresh rejects a response older than the triggering update and can retry'
 
 test('refresh anchors on the visible third window and fences delayed older revisions', async () => {
   const { state, pending } = setup()
-  for (const [window, rows] of [
+  for (const [window, rows] of /** @type {[HistoryWindow, unknown[]][]} */ ([
     [{ kind: 'first' }, [item('a', 0), item('b', 1)]],
     [{ kind: 'after', cursor: 'one' }, [item('c', 2), item('d', 3)]],
     [{ kind: 'after', cursor: 'two' }, [item('e', 4), item('f', 5)]]
-  ]) {
+  ])) {
     const read = state.request(window)
     await setImmediate()
     pending.shift().resolve(page(rows, 10, { collectionRevision: 'r0' }))

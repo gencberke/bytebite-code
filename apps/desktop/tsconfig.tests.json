@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.tests.tsbuildinfo",
+    "types": ["vite/client", "node"],
+    "jsx": "react"
+  },
+  "references": [{ "path": "./tsconfig.declarations.json" }],
+  "include": ["tests"]
+}

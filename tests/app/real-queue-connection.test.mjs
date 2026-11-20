@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
+import { partialWire } from './wire-fixture.ts'
 
 // Exercise the real connection and controller with only the Tauri transport replaced.
 const sourceRoot = new URL('../../apps/desktop/src/', import.meta.url)
@@ -28,17 +29,21 @@ const hooks = registerHooks({
 const { createRealSessionSource } = await import('../../apps/desktop/src/real-source/session-source.ts')
 const { SessionController } = await import('../../apps/desktop/src/app/session-controller.ts')
 hooks.deregister()
+/** @import { CommandReceipt, ConnectionEvent, ModelSelection, SessionSummary, Snapshot } from '../../apps/desktop/src/generated/contracts.ts' */
 
 test('connection publishes each queue with its corresponding Session snapshot and fences close', async () => {
+  /** @type {ModelSelection} */
   const selection = { provider: 'Codex', model: 'model-a', effort: 'high' }
-  const summary = {
+  /** @type {SessionSummary} */
+  const summary = partialWire({
     id: 's1',
     provider: 'Codex',
     providerInstance: 'default',
     latestModelSelection: selection,
     queue: { entries: [], paused: false, pauseReason: null }
-  }
-  const snapshot = {
+  })
+  /** @type {Snapshot} */
+  const snapshot = partialWire({
     sequence: 1,
     projects: [],
     sessions: [summary],
@@ -61,15 +66,18 @@ test('connection publishes each queue with its corresponding Session snapshot an
         lastSuccessfulCatalog: null
       }
     ]
-  }
+  })
   const commands = []
   const transport = {
+    /** @type {(event: ConnectionEvent) => void} */
     channel: undefined,
+    /** @type {(name: string, args: any) => Promise<Snapshot | CommandReceipt>} */
     invoke: async (name, args) => {
       if (name === 'connect') return snapshot
       if (name === 'dispatch') {
         commands.push(args.command)
-        return {
+        /** @type {CommandReceipt} */
+        const receipt = {
           commandId: args.command.commandId,
           accepted: true,
           sessionId: null,
@@ -77,13 +85,14 @@ test('connection publishes each queue with its corresponding Session snapshot an
           projectId: null,
           error: null
         }
+        return receipt
       }
       throw new Error(`Unexpected ${name}`)
     }
   }
   globalThis.queueConnectionTransport = transport
   const source = createRealSessionSource()
-  const controller = new SessionController(source, { chooseWorkspace: async () => null, quit: async () => {} })
+  const controller = new SessionController(source, { chooseWorkspace: async () => null })
   try {
     await setImmediate()
     const observed = []
@@ -93,10 +102,11 @@ test('connection publishes each queue with its corresponding Session snapshot an
       const control = state.workControl?.sessions.s1
       observed.push([row?.queue.entries.length, control?.queue.length])
     })
+    /** @type {SessionSummary} */
     const queued = {
       ...summary,
       queue: {
-        entries: [{ id: 'q1', text: 'Queued', modelSelection: selection, runtimeMode: 'opaque/mode' }],
+        entries: [{ id: 'q1', text: 'Queued', modelSelection: selection, runtimeMode: 'opaque/mode', workModes: null }],
         paused: true,
         pauseReason: 'Stopped'
       }
@@ -121,7 +131,8 @@ test('connection publishes each queue with its corresponding Session snapshot an
       false
     )
     await controller.connection.select('s1')
-    assert.throws(() => source.connect({}), /closed/i)
+    // An empty observer: a closed source must refuse before it uses one.
+    assert.throws(() => source.connect(partialWire({})), /closed/i)
     assert.equal(commands.length, dispatched)
   } finally {
     controller.close()

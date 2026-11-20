@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { HistoryTextState, HISTORY_TEXT_BYTES } from '../../apps/desktop/src/app/history-text-state.ts'
 import { HistoryCacheBudget, HistoryReadPool } from '../../apps/desktop/src/app/history-cache-budget.ts'
+/** @import { HistoryTextWindow } from '../../apps/desktop/src/generated/contracts.ts' */
 
 const encoder = new TextEncoder()
 const ref = { id: 'body', revision: 'one' }
@@ -128,7 +129,7 @@ test('traversing more than the cache budget releases old chunks while retaining 
   const size = 64 * 1024
   const count = 300
   const state = new HistoryTextState('epoch', 'session', async (_session, textRef, window) => {
-    const start = Number(window.byteOffset)
+    const start = Number(/** @type {Extract<HistoryTextWindow, { kind: 'around' }>} */ (window).byteOffset)
     return chunk('x'.repeat(size), { textRef, start, total: count * size })
   })
   state.descriptor(descriptor(ref, 'x'.repeat(512), String(count * size)), 10)
@@ -273,6 +274,7 @@ test('offscreen or mismatched fragments never invent a missing prefix or resurre
   await state.request(ref, { kind: 'head' })
   state.retain([{ textRef: ref, startByte: '0', endByte: '600' }])
   const nextRef = { id: ref.id, revision: 'two' }
+  /** @type {Parameters<HistoryTextState['append']>[0]} */
   const update = {
     kind: 'contentAppended',
     sessionId: 'session',

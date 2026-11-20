@@ -8,7 +8,10 @@ function fixture() {
   const session = [...world.sessions.values()][0]
   return { world, session, reader: createMockHistoryReader(world) }
 }
+/** @import { HistoryWindow } from '../../apps/desktop/src/generated/contracts.ts' */
+/** @type {HistoryWindow} */
 const first = { kind: 'first' }
+/** @type {HistoryWindow} */
 const latest = { kind: 'latest' }
 const expectCode = (code) => (error) => error.code === code
 
@@ -61,7 +64,12 @@ test('nested page and scalar text bounds preserve scoped revisions', async () =>
 
 test('questions expose full pending action and bounded terminal answers', async () => {
   const { world, reader } = fixture()
-  const receipt = await world.submit({ kind: 'startSession', commandId: 'start', text: 'question test' })
+  const receipt = await world.submit({
+    kind: 'startSession',
+    commandId: 'start',
+    text: 'question test',
+    expectedDraftRevision: null
+  })
   const id = receipt.sessionId
   const turnId = receipt.turnId
   world.conversation.ask(id, turnId)

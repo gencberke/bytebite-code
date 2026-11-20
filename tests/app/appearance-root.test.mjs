@@ -3,15 +3,17 @@ import { test } from 'node:test'
 import { applyAppearance } from '../../apps/desktop/src/app/appearance-root.ts'
 import { defaultAppearance } from '../../apps/desktop/src/app-source/appearance-source.ts'
 
+// A stand-in root element with only the class list and dataset that applyAppearance touches.
+/** @type {() => HTMLElement} */
 const root = () => {
   const classes = new Set()
-  return {
+  return /** @type {HTMLElement} */ ({
     classList: {
       toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)),
       contains: (name) => classes.has(name)
     },
     dataset: {}
-  }
+  })
 }
 
 test('the Motion setting reaches the root, where the motion variants read it', () => {

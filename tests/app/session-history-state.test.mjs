@@ -3,42 +3,52 @@ import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { SessionHistoryState } from '../../apps/desktop/src/app/session-history-state.ts'
 import { HistoryCacheBudget, HistoryReadPool } from '../../apps/desktop/src/app/history-cache-budget.ts'
+import { partialWire } from './wire-fixture.ts'
+/** @import { HistoryReader } from '../../apps/desktop/src/app-source/history-reader.ts' */
+/** @import { HistoryItem, HistoryPage, ItemKind, HistoryRequest, HistoryTextChunk, HistoryTextValue, TurnOverview } from '../../apps/desktop/src/generated/contracts.ts' */
 
+// The reader is private to the class; these tests replace its reads directly.
+const readerOf = (state) => /** @type {HistoryReader} */ (state.reader)
+
+/** @type {(id: string, preview?: string) => HistoryTextValue} */
 const value = (id, preview = '') => ({
   preview,
   complete: true,
   byteLength: String(preview.length),
   textRef: { id, revision: 'r1' }
 })
-const turn = (position) => ({
-  id: `turn-${position}`,
-  sessionId: 'session',
-  position,
-  status: 'working',
-  modelProvider: value('provider'),
-  modelId: value('model'),
-  modelEffort: null,
-  runtimeMode: value('mode'),
-  error: null,
-  userMessage: { id: `user-${position}`, text: value(`text-${position}`), work: null },
-  finalAssistantMessage: null
-})
+/** @type {(position: number) => TurnOverview} */
+const turn = (position) =>
+  partialWire({
+    id: `turn-${position}`,
+    sessionId: 'session',
+    position,
+    status: 'working',
+    modelProvider: value('provider'),
+    modelId: value('model'),
+    modelEffort: null,
+    runtimeMode: value('mode'),
+    error: null,
+    userMessage: { id: `user-${position}`, text: value(`text-${position}`), work: null },
+    finalAssistantMessage: null
+  })
 function setup() {
   const pending = []
   const errors = []
   const budget = new HistoryCacheBudget(),
     reads = new HistoryReadPool()
   const state = new SessionHistoryState(
-    {
-      control: async () => ({
-        epoch: 'epoch',
-        sessionId: 'session',
-        sequence: 100,
-        summary: { id: 'session' },
-        latestTurn: turn(20),
-        pendingRequests: [],
-        runtimePresent: true
-      }),
+    partialWire({
+      control: async () =>
+        partialWire({
+          epoch: 'epoch',
+          sessionId: 'session',
+          sequence: 100,
+          summary: { id: 'session' },
+          latestTurn: turn(20),
+          pendingRequests: [],
+          runtimePresent: true
+        }),
       turns: async () => ({
         epoch: 'epoch',
         sessionId: 'session',
@@ -52,7 +62,7 @@ function setup() {
         hasNewer: true
       }),
       text: () => new Promise((resolve) => pending.push(resolve))
-    },
+    }),
     'epoch',
     'session',
     budget,
@@ -65,6 +75,7 @@ function setup() {
 }
 const ref = { id: 'body', revision: 'r1' }
 const descriptor = { preview: 'anchor', complete: false, byteLength: '2000', textRef: ref }
+/** @type {() => HistoryTextChunk} */
 const delayed = () => ({
   epoch: 'epoch',
   sessionId: 'session',
@@ -150,7 +161,8 @@ test('the shared selected-view consumer reads real mock pages while current cont
   state.turns.retain([older.id])
   assert.equal(state.turns.entries().length, 1)
   assert.equal(state.control.read().latestTurn.id, current)
-  state.text.descriptor(older.userMessage.text, world.sequence)
+  // The world's sequence is private; the test reads it to stamp the descriptor.
+  state.text.descriptor(older.userMessage.text, /** @type {any} */ (world).sequence)
   if (!older.userMessage.text.complete) await state.text.request(older.userMessage.text.textRef, { kind: 'head' })
   const original = session.items.find((item) => item.id === older.userMessage.id).text
   assert.equal(state.text.text(older.userMessage.text.textRef, '0', String(Buffer.byteLength(original))), original)
@@ -171,7 +183,11 @@ test('R6 reports either failed read immediately while the independent read remai
       })
     const fail = () => Promise.reject(failure)
     const state = new SessionHistoryState(
-      { control: failing === 'control' ? fail : wait, turns: failing === 'turns' ? fail : wait, text: fail },
+      partialWire({
+        control: failing === 'control' ? fail : wait,
+        turns: failing === 'turns' ? fail : wait,
+        text: fail
+      }),
       'epoch',
       'session',
       new HistoryCacheBudget(),
@@ -192,6 +208,12 @@ test('R6 reports either failed read immediately while the independent read remai
   }
 })
 
+/**
+ * @param {string} id
+ * @param {string} turnId
+ * @param {ItemKind} [kind]
+ * @returns {HistoryItem}
+ */
 function row(id, turnId, kind = 'tool') {
   return {
     id,
@@ -211,6 +233,12 @@ function row(id, turnId, kind = 'tool') {
     }
   }
 }
+/**
+ * @template T
+ * @param {string} parentId
+ * @param {T[]} entries
+ * @returns {HistoryPage<T>}
+ */
 function collection(parentId, entries, sequence = 100, collectionRevision = null) {
   return {
     epoch: 'epoch',
@@ -229,14 +257,14 @@ function collection(parentId, entries, sequence = 100, collectionRevision = null
 test('nested pages are lazy, isolated by parent and collection, and retained by Turn', async () => {
   const { state, budget } = setup()
   let calls = 0
-  state.reader.items = async (_session, turnId, kind) => {
+  readerOf(state).items = async (_session, turnId, kind) => {
     calls++
     return collection(turnId, [row(`item-${turnId}-${kind}`, turnId, kind === 'notices' ? 'notice' : 'tool')])
   }
-  state.reader.requests = async (_session, turnId) => collection(turnId, [])
-  state.reader.questions = async (_session, requestId) => collection(requestId, [])
-  state.reader.selections = async (_session, _requestId, questionId) => collection(questionId, [])
-  state.reader.changes = async (_session, itemId) => collection(itemId, [])
+  readerOf(state).requests = async (_session, turnId) => collection(turnId, [])
+  readerOf(state).questions = async (_session, requestId) => collection(requestId, [])
+  readerOf(state).selections = async (_session, _requestId, questionId) => collection(questionId, [])
+  readerOf(state).changes = async (_session, itemId) => collection(itemId, [])
   await state.open()
   const a = state.items('turn-2', 'all'),
     notices = state.items('turn-2', 'notices')
@@ -275,7 +303,7 @@ test('nested pages are lazy, isolated by parent and collection, and retained by 
 test('delayed item page replays ordered text and output descriptors without inventing unloaded rows', async () => {
   const { state } = setup()
   let resolve
-  state.reader.items = () =>
+  readerOf(state).items = () =>
     new Promise((done) => {
       resolve = done
     })
@@ -320,19 +348,19 @@ test('delayed item page replays ordered text and output descriptors without inve
 test('each nested collection delegates its exact parent and request updates stay in their Turn', async () => {
   const { state } = setup()
   const calls = []
-  state.reader.requests = async (session, turnId, window) => {
+  readerOf(state).requests = async (session, turnId, window) => {
     calls.push(['requests', session, turnId, window.kind])
-    return collection(turnId, [{ id: 'request', turnId, position: 0 }])
+    return collection(turnId, [partialWire({ id: 'request', turnId, position: 0 })])
   }
-  state.reader.questions = async (session, requestId, window) => {
+  readerOf(state).questions = async (session, requestId, window) => {
     calls.push(['questions', session, requestId, window.kind])
     return collection(requestId, [])
   }
-  state.reader.selections = async (session, requestId, questionId, window) => {
+  readerOf(state).selections = async (session, requestId, questionId, window) => {
     calls.push(['selections', session, requestId, questionId, window.kind])
     return collection(questionId, [])
   }
-  state.reader.changes = async (session, itemId, window) => {
+  readerOf(state).changes = async (session, itemId, window) => {
     calls.push(['changes', session, itemId, window.kind])
     return collection(itemId, [], 100, 'file-revision')
   }
@@ -347,14 +375,15 @@ test('each nested collection delegates its exact parent and request updates stay
     ['selections', 'session', 'request', 'question', 'first'],
     ['changes', 'session', 'item', 'first']
   ])
-  const history = {
+  /** @type {HistoryRequest} */
+  const history = partialWire({
     id: 'request',
     turnId: 'turn-3',
     position: 0,
     title: value('title'),
     subject: value('subject'),
     selectedOptionLabel: null
-  }
+  })
   state.event(101, { kind: 'requestChanged', sessionId: 'session', request: null, history })
   assert.equal(requestPage.entry('request').turnId, 'turn-2')
   state.event(102, {
@@ -378,6 +407,7 @@ test('explicit child releases retire only the matching page and cancel late read
   const gate = new Promise((resolve) => {
     release = resolve
   })
+  /** @type {HistoryReader} */
   const reader = {
     ...base,
     async items(...args) {
@@ -454,6 +484,7 @@ test('file refresh retains its page, fences a delayed revision and removes delet
   const gate = new Promise((resolve) => {
     release = resolve
   })
+  /** @type {HistoryReader} */
   const reader = {
     ...base,
     async changes(...args) {
@@ -522,7 +553,12 @@ test('question replacement invalidates its nested pages, leaving other request p
   const { MockWorld } = await import('../../apps/desktop/src/mock/mock-world.ts')
   const { createMockHistoryReader } = await import('../../apps/desktop/src/mock/history-reader.ts')
   const world = new MockWorld(163, 'ready', 'm1')
-  const started = await world.submit({ kind: 'startSession', commandId: 'start', text: 'test' })
+  const started = await world.submit({
+    kind: 'startSession',
+    commandId: 'start',
+    text: 'test',
+    expectedDraftRevision: null
+  })
   world.conversation.ask(started.sessionId, started.turnId)
   const question = world.conversation.read().questions.at(-1)
   const base = createMockHistoryReader(world)
@@ -530,6 +566,7 @@ test('question replacement invalidates its nested pages, leaving other request p
   const gate = new Promise((resolve) => {
     release = resolve
   })
+  /** @type {HistoryReader} */
   const reader = {
     ...base,
     async questions(...args) {

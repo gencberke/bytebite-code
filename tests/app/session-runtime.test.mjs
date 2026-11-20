@@ -5,6 +5,7 @@ import { SessionController } from '../../apps/desktop/src/app/session-controller
 import { MockClock } from '../../apps/desktop/src/mock/mock-clock.ts'
 import { MockWorld } from '../../apps/desktop/src/mock/mock-world.ts'
 import { createMockSessionSource } from '../../apps/desktop/src/mock/session-source.ts'
+/** @import { WorkProgress } from '../../apps/desktop/src/app-source/conversation-source.ts' */
 
 const readItems = async (controller, turnId) => {
   const id = controller.read().selected
@@ -20,9 +21,6 @@ const readRequests = async (controller, turnId) => {
 
 const platform = {
   chooseWorkspace: async () => {
-    throw new Error('Unexpected platform operation')
-  },
-  quit: async () => {
     throw new Error('Unexpected platform operation')
   }
 }
@@ -60,13 +58,17 @@ test('question drafts survive navigation; required answers precede finalizing an
     assert.equal(controller.read().conversation.questions[0].submitting, true)
     world.clock.advance(500)
     const turnId = question.turnId
-    assert.equal(controller.read().conversation.progress[turnId].phase, 'finalizing')
+    assert.equal(/** @type {WorkProgress} */ (controller.read().conversation.progress[turnId]).phase, 'finalizing')
     assert.equal(controller.read().control.latestTurn.status, 'working')
     world.clock.advance(1200)
     assert.equal(controller.read().control.latestTurn.status, 'completed')
     assert.equal(controller.read().snapshot.sessions.find((s) => s.id === active).pendingRequests, 0)
     assert.equal(controller.read().conversation.questions[0].status, 'resolved')
-    assert.ok(controller.read().conversation.progress[turnId].tasks.every((task) => task.status === 'done'))
+    assert.ok(
+      /** @type {WorkProgress} */ (controller.read().conversation.progress[turnId]).tasks.every(
+        (task) => task.status === 'done'
+      )
+    )
     assert.equal(
       (await readItems(controller, turnId)).find((item) => item.work?.title.preview === 'ls /nope').work.status,
       'failed'
@@ -148,7 +150,12 @@ test('follow-up retains its Session model and active work excludes another Sessi
     })
     assert.equal(followup.accepted, true)
     assert.equal(world.detail(saved.id).session.turns.at(-1).modelSelection.effort, 'medium')
-    const conflicting = await world.submit({ kind: 'startSession', commandId: world.id(), text: 'Concurrent work' })
+    const conflicting = await world.submit({
+      kind: 'startSession',
+      commandId: world.id(),
+      text: 'Concurrent work',
+      expectedDraftRevision: null
+    })
     assert.equal(conflicting.accepted, false)
     assert.match(conflicting.error, /workspace/)
     assert.equal(world.snapshot().sessions.length, 1)
@@ -325,8 +332,13 @@ test('missing Project blocks draft admission and shared roots cannot be moved ou
     world.workspaces.setProfile('missing-folder')
     await controller.chooseTarget('/mock/ledger-api', 'ledger')
     world.clock.advance(400)
-    assert.match(controller.block.reason, /folder is missing/)
-    const refused = await world.submit({ kind: 'startSession', commandId: world.id(), text: 'Missing project' })
+    assert.match(/** @type {{ reason: string }} */ (controller.block).reason, /folder is missing/)
+    const refused = await world.submit({
+      kind: 'startSession',
+      commandId: world.id(),
+      text: 'Missing project',
+      expectedDraftRevision: null
+    })
     assert.equal(refused.accepted, false)
     assert.equal(world.sessions.size, 1)
     world.workspaces.setProfile('ready')

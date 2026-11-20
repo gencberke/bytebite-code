@@ -5,6 +5,9 @@ import { MockWorld } from '../../apps/desktop/src/mock/mock-world.ts'
 import { createMockHistoryReader } from '../../apps/desktop/src/mock/history-reader.ts'
 import { SessionHistoryState } from '../../apps/desktop/src/app/session-history-state.ts'
 import { selectOrdinaryText } from '../../apps/desktop/src/app/history-text-residency.ts'
+import { partialWire } from './wire-fixture.ts'
+/** @import { AcceptedTextLineage } from '../../apps/desktop/src/app/history-text-residency.ts' */
+/** @import { HistoryReader } from '../../apps/desktop/src/app-source/history-reader.ts' */
 import {
   HistoryCacheBudget,
   HistoryReadPool,
@@ -367,7 +370,9 @@ test('lease failures remain visible and prior-view observations cannot leak thro
   const ready = await settled(first)
   assert.equal(ready.text, original.item.text)
   const oldObservation = { view: original.view, key: descriptor.textRef.id, snapshot: ready }
-  const accepted = { view: original.view, key: descriptor.textRef.id, lineage: ready.lineage }
+  // Only the lineage's view matters here: it belongs to the view the replacement retired.
+  /** @type {AcceptedTextLineage} */
+  const accepted = partialWire({ view: original.view, key: descriptor.textRef.id, lineage: ready.lineage })
   const source = createMockHistoryReader(original.world)
   const failingReader = {
     ...source,
@@ -687,6 +692,7 @@ test('a frozen ready body transfers into a replacement view without rereading or
   assert.equal(candidate.text, f.item.text)
   assert.equal(f.view.ordinaryText.ready({ ...value, byteLength: '1' }), undefined)
   const base = createMockHistoryReader(f.world)
+  /** @type {HistoryReader} */
   const reader = {
     ...base,
     text: (...args) => {

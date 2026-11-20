@@ -5,7 +5,7 @@ import { SessionController } from '../../apps/desktop/src/app/session-controller
 import { MockWorld } from '../../apps/desktop/src/mock/mock-world.ts'
 import { createMockSessionSource } from '../../apps/desktop/src/mock/session-source.ts'
 
-const platform = { chooseWorkspace: async () => undefined, quit: async () => {} }
+const platform = { chooseWorkspace: async () => undefined }
 const gate = () => {
   let release
   const promise = new Promise((resolve) => {

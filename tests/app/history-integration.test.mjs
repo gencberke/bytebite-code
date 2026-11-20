@@ -24,9 +24,6 @@ async function requests(controller, turnId) {
 const platform = {
   chooseWorkspace: async () => {
     throw new Error('Unexpected platform operation')
-  },
-  quit: async () => {
-    throw new Error('Unexpected platform operation')
   }
 }
 
@@ -204,7 +201,11 @@ test('continuation retains interrupted settings and cancellation fences the coun
 })
 
 test('unavailable storage, runtime or provider blocks work while saved history remains readable', async (t) => {
-  for (const profile of ['storage-failure', 'runtime-loss', 'provider-unavailable'])
+  for (const profile of /** @type {Parameters<MockWorld['setRecoveryProfile']>[0][]} */ ([
+    'storage-failure',
+    'runtime-loss',
+    'provider-unavailable'
+  ]))
     await t.test(profile, async () => {
       const f = await fixture()
       try {

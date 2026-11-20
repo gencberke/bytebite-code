@@ -4,8 +4,10 @@ import { setImmediate } from 'node:timers/promises'
 import { SessionController } from '../../apps/desktop/src/app/session-controller.ts'
 import { MockWorld } from '../../apps/desktop/src/mock/mock-world.ts'
 import { createMockSessionSource } from '../../apps/desktop/src/mock/session-source.ts'
+import { partialWire } from './wire-fixture.ts'
+/** @import { CommandReceipt } from '../../apps/desktop/src/generated/contracts.ts' */
 
-const platform = { chooseWorkspace: async () => undefined, quit: async () => {} }
+const platform = { chooseWorkspace: async () => undefined }
 
 test('loading an older Turn leaves latest working controls and Stop on the current Turn', async () => {
   const world = new MockWorld(108, 'ready', 'm1')
@@ -186,7 +188,7 @@ test('restart actions are scoped to the selected interrupted Turn through real c
         const value = await base.historyReader.control(sessionId)
         return {
           ...value,
-          latestTurn: { ...value.latestTurn, status: 'interrupted' },
+          latestTurn: { ...value.latestTurn, status: /** @type {const} */ ('interrupted') },
           runtimePresent: false,
           restartContinuation: {
             sessionId,
@@ -198,10 +200,11 @@ test('restart actions are scoped to the selected interrupted Turn through real c
         }
       }
     },
+    /** @returns {Promise<CommandReceipt>} */
     submit(command) {
       if (!['continueInterruptedTurn', 'cancelRestartContinuation'].includes(command.kind)) return base.submit(command)
       sent.push(command)
-      return Promise.resolve({ accepted: true })
+      return Promise.resolve(partialWire({ accepted: true }))
     }
   }
   const controller = new SessionController(source, platform)

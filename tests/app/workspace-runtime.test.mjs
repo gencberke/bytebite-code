@@ -2,10 +2,13 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { MockClock } from '../../apps/desktop/src/mock/mock-clock.ts'
 import { MockWorkspaces } from '../../apps/desktop/src/mock/mock-workspaces.ts'
+import { partialWire } from './wire-fixture.ts'
+/** @import { Session } from '../../apps/desktop/src/generated/contracts.ts' */
 
 function fixture() {
   const clock = new MockClock()
-  const session = {
+  /** @type {Session} */
+  const session = partialWire({
     id: 's',
     title: 'First message',
     workspace: '/mock/workspaces/s',
@@ -20,7 +23,7 @@ function fixture() {
     turns: [],
     items: [{ id: 'history' }],
     requests: []
-  }
+  })
   const sessions = new Map([[session.id, session]])
   const projects = new Map([
     ['ledger', { id: 'ledger', root: '/mock/ledger-api', name: 'Ledger', pinned: false, position: 0 }]
@@ -64,7 +67,7 @@ test('conflicts require a choice and move preserves Session identity and history
 
 test('busy or unsupported moves refuse mutation and completion rechecks destination', async () => {
   const { clock, session, sessions, workspaces } = fixture()
-  session.turns.push({ status: 'working' })
+  session.turns.push(partialWire({ status: 'working' }))
   await workspaces.preview('s', { name: 'New Project' })
   await workspaces.confirm()
   assert.match(workspaces.read().move.blockedReason, /active work/i)
@@ -78,7 +81,7 @@ test('busy or unsupported moves refuse mutation and completion rechecks destinat
     ...session,
     id: 'other',
     workspace: '/mock/projects/new-project',
-    turns: [{ status: 'working' }]
+    turns: [partialWire({ status: 'working' })]
   })
   clock.advance(800)
   assert.equal(workspaces.read().move.phase, 'failed')
@@ -106,7 +109,14 @@ test('failure is retryable and manual rename fences a late title', async () => {
 
 test('availability publication reflects profile and current move phase', async () => {
   const clock = new MockClock()
-  const session = { id: 's', title: 'Review the project', workspace: '/mock/workspaces/s', projectId: null, turns: [] }
+  /** @type {Session} */
+  const session = partialWire({
+    id: 's',
+    title: 'Review the project',
+    workspace: '/mock/workspaces/s',
+    projectId: null,
+    turns: []
+  })
   const sessions = new Map([['s', session]])
   const published = []
   let workspaces

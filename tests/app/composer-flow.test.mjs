@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ComposerFlow } from '../../apps/desktop/src/app/composer-flow.ts'
+/** @import { AttachmentTarget } from '../../apps/desktop/src/app-source/attachment-source.ts' */
 
 const ready = (extra = {}) => ({ commandId: 'saved', accepted: true, sessionId: null, ...extra })
 
 test('a pending send keeps drafts and receipts with the Session that submitted them', async () => {
+  /** @type {AttachmentTarget} */
   let target = { kind: 'session', id: 'first' }
   let resolve
   const calls = []
@@ -57,6 +59,7 @@ test('a late receipt does not restore a Session deleted during send', async () =
 })
 
 test('a first-message receipt cannot clear identical text in a different launch draft', async () => {
+  /** @type {AttachmentTarget} */
   let target = { kind: 'draft', id: 'project:old' }
   let resolve
   const flow = new ComposerFlow(

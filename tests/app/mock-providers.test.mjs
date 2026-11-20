@@ -2,10 +2,13 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { MockClock } from '../../apps/desktop/src/mock/mock-clock.ts'
 import { MockProviders } from '../../apps/desktop/src/mock/mock-providers.ts'
+import { partialWire } from './wire-fixture.ts'
+/** @import { Session } from '../../apps/desktop/src/generated/contracts.ts' */
 
 function fixture() {
   const clock = new MockClock()
-  const session = { id: 'saved', provider: 'Codex', providerInstance: 'default', turns: [] }
+  /** @type {Session} */
+  const session = partialWire({ id: 'saved', provider: 'Codex', providerInstance: 'default', turns: [] })
   const sessions = new Map([[session.id, session]])
   let next = 0
   let changes = 0

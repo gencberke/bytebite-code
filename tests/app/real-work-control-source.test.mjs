@@ -1,44 +1,52 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createRealWorkControlSource } from '../../apps/desktop/src/real-source/work-control-source.ts'
+import { partialWire } from './wire-fixture.ts'
+/** @import { CommandReceipt, MessageQueue, ModelSelection, Snapshot, SteerReceipt, WorkModeCatalog } from '../../apps/desktop/src/generated/contracts.ts' */
 
+/** @type {ModelSelection} */
 const selection = { provider: 'Codex', model: 'model-a', effort: 'high' }
+/** @type {MessageQueue} */
 const queue = {
   entries: [
     {
       id: 'q1',
       text: 'Later',
       modelSelection: { ...selection, effort: 'low' },
-      runtimeMode: 'workspace-write/on-request · opaque'
+      runtimeMode: 'workspace-write/on-request · opaque',
+      workModes: null
     }
   ],
   paused: true,
   pauseReason: 'Stopped by user'
 }
-const snapshot = () => ({
-  providerChecks: [
-    {
-      providerInstance: 'codex',
-      catalogRevision: 'catalog-a',
-      provider: 'Codex',
-      checking: false,
-      error: null,
-      capabilities: { steering: true },
-      availability: { models: [{ id: 'model-a', efforts: ['low', 'high'] }] },
-      lastSuccessfulCatalog: { models: [{ id: 'model-a', efforts: ['low', 'high'] }] }
-    }
-  ],
-  sessions: [
-    { id: 's1', provider: 'Codex', providerInstance: 'codex', latestModelSelection: selection, queue },
-    {
-      id: 's2',
-      provider: 'Codex',
-      providerInstance: 'codex',
-      latestModelSelection: { ...selection, effort: 'low' },
-      queue: { entries: [], paused: true, pauseReason: null }
-    }
-  ]
-})
+/** @type {() => Snapshot} */
+const snapshot = () =>
+  partialWire({
+    providerChecks: [
+      {
+        providerInstance: 'codex',
+        catalogRevision: 'catalog-a',
+        provider: 'Codex',
+        checking: false,
+        error: null,
+        capabilities: { steering: true },
+        availability: { models: [{ id: 'model-a', efforts: ['low', 'high'] }] },
+        lastSuccessfulCatalog: { models: [{ id: 'model-a', efforts: ['low', 'high'] }] }
+      }
+    ],
+    sessions: [
+      { id: 's1', provider: 'Codex', providerInstance: 'codex', latestModelSelection: selection, queue },
+      {
+        id: 's2',
+        provider: 'Codex',
+        providerInstance: 'codex',
+        latestModelSelection: { ...selection, effort: 'low' },
+        queue: { entries: [], paused: true, pauseReason: null }
+      }
+    ]
+  })
+/** @type {(command: { commandId: string; sessionId?: string }, accepted?: boolean) => CommandReceipt} */
 const receipt = (command, accepted = true) => ({
   commandId: command.commandId,
   sessionId: command.sessionId,
@@ -116,7 +124,7 @@ test('enqueue requires the bound provider and a current catalog with the actual 
   data.providerChecks[0].availability = null
   source.update(data)
   assert.match((await source.enqueue('s1', 'Next', 'stale')).error, /catalog/i)
-  data.providerChecks[0].availability = { models: [{ id: 'model-a', efforts: ['low'] }] }
+  data.providerChecks[0].availability = partialWire({ models: [{ id: 'model-a', efforts: ['low'] }] })
   source.update(data)
   assert.match((await source.enqueue('s1', 'Next', 'effort')).error, /effort/i)
   data.providerChecks[0].availability.models[0].efforts = ['high']
@@ -145,10 +153,10 @@ test('saved selection uses the bound catalog revision and queue admission uses p
   })
   const data = snapshot()
   const modelSelection = { ...selection, model: 'model-b', effort: null }
-  data.providerChecks[0].availability.models.push({ id: modelSelection.model, efforts: ['low'] })
-  data.providerChecks[0].workModeCatalog = {
+  data.providerChecks[0].availability.models.push(partialWire({ id: modelSelection.model, efforts: ['low'] }))
+  data.providerChecks[0].workModeCatalog = partialWire({
     defaultModes: { runtimeMode: 'workspace-write', interactionMode: 'default' }
-  }
+  })
   source.update(data)
   const patch = { selection: modelSelection, runtimeMode: 'read-only' }
   const stale = await source.configure('s1', patch, 'stale')
@@ -203,7 +211,7 @@ test('steering is fenced to the offered Turn and admission never removes a queue
   const commands = []
   const source = createRealWorkControlSource(async (command) => {
     commands.push(command)
-    return { ...receipt(command), turnId: command.expectedTurnId }
+    return { ...receipt(command), turnId: /** @type {{ expectedTurnId?: string }} */ (command).expectedTurnId }
   })
   const data = snapshot()
   data.sessions[0].latestTurnStatus = 'working'
@@ -231,7 +239,8 @@ test('steering is fenced to the offered Turn and admission never removes a queue
     }
   ])
   assert.equal(source.read().sessions.s1.queue.length, 1)
-  const outcome = { turnId: 't1', text: 'Later', status: 'submitting', reason: null }
+  /** @type {SteerReceipt} */
+  const outcome = partialWire({ turnId: 't1', text: 'Later', status: 'submitting', reason: null })
   data.sessions[0].latestSteer = outcome
   source.update(data)
   assert.equal(source.read().sessions.s1.steer.status, 'submitting')
@@ -245,7 +254,7 @@ test('steering is fenced to the offered Turn and admission never removes a queue
   data.sessions[0].latestTurnStatus = 'working'
   source.update(data)
   assert.equal((await source.steer('s1', 'Different Turn', 'stale', 't1')).accepted, false)
-  data.providerChecks[0].capabilities = { steering: false }
+  data.providerChecks[0].capabilities = partialWire({ steering: false })
   source.update(data)
   assert.equal((await source.steer('s1', 'Unsupported', 'unsupported', 't2')).accepted, false)
   assert.equal(commands.length, 2, 'no stale, stopping or unsupported steer reached the engine')
@@ -283,6 +292,7 @@ test('mode commands capture the draft identity and receipts never replace a newe
     })
   })
   const data = snapshot()
+  /** @type {WorkModeCatalog} */
   const catalog = {
     defaultModes: { runtimeMode: 'workspace-write', interactionMode: 'default' },
     runtimeModes: [
@@ -293,7 +303,11 @@ test('mode commands capture the draft identity and receipts never replace a newe
     planRuntimeLabel: null
   }
   data.providerChecks[0].workModeCatalog = catalog
-  data.setup = { providerInstance: 'codex', workModeRevision: 'draft-one', workModes: catalog.defaultModes }
+  data.setup = partialWire({
+    providerInstance: 'codex',
+    workModeRevision: 'draft-one',
+    workModes: catalog.defaultModes
+  })
   source.update(data)
   const pending = source.configureDraft({ runtimeMode: 'full-access' }, 'mode-one')
   assert.equal(source.read().configuring, true)
@@ -309,7 +323,11 @@ test('mode commands capture the draft identity and receipts never replace a newe
   assert.equal((await source.configureDraft({ interactionMode: 'plan' }, 'mode-two')).accepted, false)
   const changed = snapshot()
   changed.providerChecks[0] = { ...data.providerChecks[0], providerInstance: 'other' }
-  changed.setup = { providerInstance: 'other', workModeRevision: 'draft-two', workModes: catalog.defaultModes }
+  changed.setup = partialWire({
+    providerInstance: 'other',
+    workModeRevision: 'draft-two',
+    workModes: catalog.defaultModes
+  })
   source.update(changed)
   finish(receipt(commands[0], false))
   assert.equal((await pending).accepted, false)

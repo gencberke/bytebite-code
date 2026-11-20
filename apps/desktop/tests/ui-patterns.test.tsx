@@ -62,7 +62,7 @@ test('UI SDK switch pattern checks the application settings control', async (t) 
     await t.test('checks the named settings switch and exercises its keyboard state', async () => {
       const changes: boolean[] = []
       function Harness() {
-        const [keepRunning, setKeepRunning] = React.useState(applicationSettings.keepRunning)
+        const [keepRunning, setKeepRunning] = React.useState<boolean>(applicationSettings.keepRunning)
         return (
           <ApplicationSettings
             view={{ ...applicationSettings, keepRunning }}
@@ -124,9 +124,10 @@ test('UI SDK switch pattern checks the application settings control', async (t) 
       // jsdom has no focus-visible heuristic: treat every focus as a keyboard focus, which is
       // what the browser reports for focus moved by script after a keyboard-opened dialog.
       const matches = window.Element.prototype.matches
-      window.Element.prototype.matches = function (selector: string) {
+      // The cast stands for DOM's overloaded type-predicate signature, which a plain function cannot declare.
+      window.Element.prototype.matches = function (this: Element, selector: string) {
         return selector === ':focus-visible' ? true : matches.call(this, selector)
-      }
+      } as Element['matches']
       const container = document.createElement('div')
       document.body.append(container)
       const root = createRoot(container)

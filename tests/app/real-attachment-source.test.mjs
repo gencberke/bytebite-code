@@ -3,13 +3,21 @@ import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { ComposerFlow } from '../../apps/desktop/src/app/composer-flow.ts'
 import { RealAttachments } from '../../apps/desktop/src/real-source/attachment-source.ts'
+import { partialWire } from './wire-fixture.ts'
+/** @import { AttachmentTarget, PreparedNativeSend } from '../../apps/desktop/src/app-source/attachment-source.ts' */
+/** @import { MessageAttachment, MessageAttachmentContent } from '../../apps/desktop/src/generated/contracts.ts' */
 
+/** @type {AttachmentTarget} */
 const draft = { kind: 'draft', id: 'project:ledger' }
+/** @type {AttachmentTarget} */
 const other = { kind: 'draft', id: 'new' }
+/** @type {AttachmentTarget} */
 const session = { kind: 'session', id: 'saved' }
 const text = new File(['fixture contents'], 'notes #1.txt', { type: 'text/plain' })
 const path = '/private/fixture notes.txt'
+/** @type {(id: string, name?: string) => MessageAttachment} */
 const metadata = (id, name = text.name) => ({ id, name, kind: 'text', mimeType: 'text/plain', sizeBytes: 16 })
+/** @type {(id: string) => MessageAttachmentContent} */
 const reply = (id) => ({ attachment: metadata(id), dataBase64: 'Zml4dHVyZQ==', textPreview: 'fixture' })
 const fixture = (overrides = {}) => {
   const calls = []
@@ -73,7 +81,7 @@ test('a delayed picker result stays with the draft that opened it and a path ret
   assert.equal(source.draft(draft)[0].status, 'error')
   assert.deepEqual(source.draft(other), [])
   await source.retry(draft, clientId, () => allow)
-  const sent = await source.prepareSend(draft, [clientId])
+  const sent = /** @type {Extract<PreparedNativeSend, { ready: true }>} */ (await source.prepareSend(draft, [clientId]))
   assert.deepEqual(sent.attachmentIds, ['ready'])
   assert.equal(picks, 3)
 })
@@ -145,7 +153,7 @@ test('attachment-only Send waits for the capture and does not follow a changed d
       commandId: () => 'submit',
       submit: async (command) => {
         calls.push(command)
-        return { accepted: true, sessionId: 'new-session' }
+        return partialWire({ accepted: true, sessionId: 'new-session' })
       }
     },
     () => {
@@ -204,13 +212,13 @@ test('an attached queue entry keeps captured settings and never uses the steerin
       commandId: () => 'queued',
       submit: async (command) => {
         calls.push(command)
-        return { accepted: true, sessionId: session.id }
+        return partialWire({ accepted: true, sessionId: session.id })
       },
-      workControl: {
-        read: () => ({ sessions: { [session.id]: { next: { selection: next } } } }),
+      workControl: partialWire({
+        read: () => partialWire({ sessions: { [session.id]: { next: { selection: next } } } }),
         steer: () => assert.fail('attached input cannot steer'),
         enqueue: () => assert.fail('attached input requires its own admission command')
-      }
+      })
     },
     () => ({
       target: session,

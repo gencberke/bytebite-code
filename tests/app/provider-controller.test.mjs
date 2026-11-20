@@ -8,9 +8,6 @@ import { createMockSessionSource } from '../../apps/desktop/src/mock/session-sou
 const platform = {
   chooseWorkspace: async () => {
     throw new Error('Unexpected platform operation')
-  },
-  quit: async () => {
-    throw new Error('Unexpected platform operation')
   }
 }
 

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { changesBoundary } from '../../apps/desktop/src/screens/changes-mapping.ts'
+/** @import { SessionChanges } from '../../apps/desktop/src/app-source/changes-source.ts' */
 
 test('the baseline notice describes the selected scope and never labels untracked work as a captured diff', () => {
+  /** @type {SessionChanges} */
   const state = {
     git: 'available',
     baselinePosition: 0,
