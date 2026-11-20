@@ -86,6 +86,11 @@ First parity pass, 2026-11-13, dirty tree on HEAD `eb28811`. Evidence: [`artifac
 | Narrow window (760 px) | Unchanged. | Captured. | `narrow` is paired with `settledSession` only; there is no approved narrow fixture. | Not accepted. |
 | Center header / folder identity | No change. The title-less header stays. | Not applicable. | PAR-2 open design question. | No new placement approved. |
 
+The Claude file approval uses the provisional `approval-card/fileEdit` baseline
+from `c1ababc`. Claude supplies its own target and one-time choices. The
+`tool-run/declined` fixture shows the expanded run after a denial. Both states
+await owner acceptance in [GEN-112](https://linear.app/gencberke/issue/GEN-112).
+
 The owner's review queue is in Linear ([GEN-30](https://linear.app/gencberke/issue/GEN-30) and the issues assigned to the owner); this checkpoint retains visual evidence. Historical owner decisions pending at this parity pass (UI-6, approval options, the Connection details row and the cut-off reply were settled by D-37):
 
 - the pinned baseline revision: the owner wants a design walk-through first, surface by surface, and then a revision they approve (2026-11-13);

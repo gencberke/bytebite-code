@@ -183,6 +183,7 @@ stored headers without this optional field remain readable.
 | Fully verified `system/init` | `ModelResolved`; first Turn also emits `ConversationConfirmed` |
 | `stream_event` text delta | `ItemDelta`; the complete `assistant` text block gives a completed `ItemUpdated` without duplicating streamed text |
 | Thinking, tool use, tool result, subagent messages (`parent_tool_use_id`) | `ItemDelta`, `ItemUpdated`. Thinking may arrive with empty text and only a signature (observed); an empty thinking block creates no visible Item. |
+| An errored tool result for a tool use whose approval the user denied in Sphyrna | The matching tool Item completes as declined with the provider's output. |
 | A tool result that Claude Code itself rejected (for example `Blocked: standalone sleep …`) | The tool Item completes as failed with that text; no Request is created (observed). |
 | `can_use_tool` for any tool except `AskUserQuestion` | `Approval` |
 | `can_use_tool` for `AskUserQuestion` (`requires_user_interaction: true`) | `Question` |
@@ -205,7 +206,9 @@ and switching the session to Accept edits. None is offered: the first is a
 persistent rule (off by decision), and the others widen access or change the
 verified mode in the middle of a Turn. Respect `defaultToNo` and
 `suppressAlwaysAllowRule` when present: never preselect or shortcut an approve
-option. Show the command, `description` and `blocked_path` when given.
+option. Show the command or file path in the approval before the user answers.
+Show a separate access path when `blocked_path` names a different target, and
+keep the provider's `description` in Details.
 
 **Questions.** Each native question maps to one Question: id from its position,
 `header`, `prompt` from `question`, options from `label` and `description`,

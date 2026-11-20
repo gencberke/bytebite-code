@@ -599,7 +599,7 @@ async fn run_turn(
     rt.write(&json!({"type":"user","message":{"role":"user","content":request.text},"parent_tool_use_id":null})).await?;
     let mut verified = false;
     let mut pending = request::Requests::new();
-    let mut submitted: HashMap<String, String> = HashMap::new();
+    let mut submitted: HashMap<String, request::Submitted> = HashMap::new();
     let mut seen = HashSet::new();
     let mut stopping = false;
     let mut deadline = None;
@@ -642,7 +642,13 @@ async fn run_turn(
                             rt.write(&json!({"type":"control_response","response":{"subtype":"success","request_id":reference,"response":answer}})).await?;
                             let tool_id = p.tool_id().to_owned();
                             pending.remove(&reference);
-                            submitted.insert(reference.clone(), tool_id);
+                            submitted.insert(
+                                reference.clone(),
+                                request::Submitted {
+                                    tool_id,
+                                    denied: option_id == "deny",
+                                },
+                            );
                             let _ = events.send(ProviderEvent::ResponseSubmitted { reference });
                         }
                     }
@@ -660,7 +666,13 @@ async fn run_turn(
                             rt.write(&json!({"type":"control_response","response":{"subtype":"success","request_id":reference,"response":answer}})).await?;
                             let tool_id = p.tool_id().to_owned();
                             pending.remove(&reference);
-                            submitted.insert(reference.clone(), tool_id);
+                            submitted.insert(
+                                reference.clone(),
+                                request::Submitted {
+                                    tool_id,
+                                    denied: false,
+                                },
+                            );
                             let _ = events.send(ProviderEvent::ResponseSubmitted { reference });
                         }
                     }
@@ -869,17 +881,17 @@ async fn run_turn(
                                     let id = block["tool_use_id"]
                                         .as_str()
                                         .ok_or("Claude tool result missing id")?;
-                                    let resolved_requests: Vec<_> = submitted
-                                        .iter()
-                                        .filter(|(_, tool_id)| tool_id.as_str() == id)
-                                        .map(|(request_id, _)| request_id.clone())
-                                        .collect();
-                                    for request_id in resolved_requests {
-                                        submitted.remove(&request_id);
+                                    let mut denied = false;
+                                    submitted.retain(|request_id, response| {
+                                        if response.tool_id != id {
+                                            return true;
+                                        }
+                                        denied |= response.denied;
                                         let _ = events.send(ProviderEvent::RequestResolved {
-                                            reference: request_id,
+                                            reference: request_id.clone(),
                                         });
-                                    }
+                                        false
+                                    });
                                     {
                                         let fallback = ("Tool result".to_string(), String::new());
                                         let (name, text) = tools.get(id).unwrap_or(&fallback);
@@ -894,10 +906,10 @@ async fn run_turn(
                                             text: text.clone(),
                                             work: Some(WorkItem {
                                                 title: name.clone(),
-                                                status: if block["is_error"] == true {
-                                                    WorkStatus::Failed
-                                                } else {
-                                                    WorkStatus::Succeeded
+                                                status: match (block["is_error"] == true, denied) {
+                                                    (true, true) => WorkStatus::Declined,
+                                                    (true, false) => WorkStatus::Failed,
+                                                    (false, _) => WorkStatus::Succeeded,
                                                 },
                                                 output,
                                                 output_dropped_bytes: 0,

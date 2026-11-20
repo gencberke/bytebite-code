@@ -26,6 +26,30 @@ export const openRunWithFailure = defineFixture({
   )
 })
 
+export const declined = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <ToolRun
+        run={{
+          summary: 'Used 1 tool',
+          live: false,
+          calls: [
+            {
+              id: 'declined-write',
+              kind: 'other',
+              target: 'Write',
+              status: 'declined',
+              verb: 'Did not use',
+              output: 'Denied'
+            }
+          ]
+        }}
+        defaultExpanded
+      />
+    </ChatFrame>
+  )
+})
+
 export const unconfirmedOutcome = defineFixture({
   render: () => (
     <ChatFrame>

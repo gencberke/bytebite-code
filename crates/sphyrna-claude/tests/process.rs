@@ -1,6 +1,6 @@
 #![cfg(target_os = "macos")]
 use sphyrna_claude::ClaudeProvider;
-use sphyrna_contracts::{InteractionMode, ModelSelection, WorkModes};
+use sphyrna_contracts::{InteractionMode, ModelSelection, WorkModes, WorkStatus};
 use sphyrna_provider::{
     Provider, ProviderControl, ResponsePermit, StartRequest,
     protocol::{Outcome, ProviderEvent},
@@ -148,7 +148,16 @@ async fn approval_allow_uses_original_input_once() {
     let (controls, mut events, task) = f.start();
     loop {
         match next(&mut events).await {
-            ProviderEvent::Approval { reference, .. } => {
+            ProviderEvent::Approval {
+                reference,
+                subject,
+                scope,
+                is_command,
+                ..
+            } => {
+                assert!(subject.ends_with("/workspace/approved.txt"), "{subject}");
+                assert!(scope.is_empty(), "{scope}");
+                assert!(!is_command);
                 controls
                     .send(ProviderControl::Answer {
                         reference,
@@ -250,7 +259,7 @@ async fn rejected_tool_completes_as_failed() {
                 work: Some(work),
                 ..
             } => {
-                if matches!(work.status, sphyrna_contracts::WorkStatus::Failed) {
+                if matches!(work.status, WorkStatus::Failed) {
                     failed = true;
                 }
             }
@@ -349,15 +358,30 @@ async fn withdrawn_request_rejects_late_answer() {
 async fn denial_does_not_apply_tool_input() {
     let f = Fixture::new("approval");
     let (controls, mut events, task) = f.start();
+    let mut approval_item = None;
+    let mut result = None;
     loop {
         match next(&mut events).await {
-            ProviderEvent::Approval { reference, .. } => controls
-                .send(ProviderControl::Answer {
-                    reference,
-                    option_id: "deny".into(),
-                    permit: ResponsePermit::default(),
-                })
-                .unwrap(),
+            ProviderEvent::Approval {
+                reference,
+                item_reference,
+                ..
+            } => {
+                approval_item = Some(item_reference);
+                controls
+                    .send(ProviderControl::Answer {
+                        reference,
+                        option_id: "deny".into(),
+                        permit: ResponsePermit::default(),
+                    })
+                    .unwrap();
+            }
+            ProviderEvent::ItemUpdated {
+                reference,
+                completed: true,
+                work: Some(work),
+                ..
+            } => result = Some((reference, work.status)),
             ProviderEvent::Terminal {
                 outcome: Outcome::Completed,
             } => break,
@@ -365,6 +389,13 @@ async fn denial_does_not_apply_tool_input() {
         }
     }
     task.await.unwrap().unwrap();
+    assert_eq!(
+        result,
+        Some((
+            approval_item.expect("approval for the tool"),
+            WorkStatus::Declined
+        ))
+    );
     assert!(!f.root.join("workspace/approved.txt").exists());
 }
 #[tokio::test]

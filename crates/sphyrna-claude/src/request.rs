@@ -19,6 +19,12 @@ pub struct NativeQuestion {
     options: Vec<String>,
     multi: bool,
 }
+
+pub struct Submitted {
+    pub tool_id: String,
+    pub denied: bool,
+}
+
 /// A model may propose a plan, but it cannot change the mode of the current Turn.
 /// Return the completed plan separately so it survives the denied transition.
 pub fn mode_transition(request: &Value) -> Result<Option<Option<(String, String)>>, String> {
@@ -132,15 +138,17 @@ pub fn normalize(id: &str, request: &Value) -> Result<(Pending, ProviderEvent), 
             },
         ))
     } else {
-        let subject = input["command"].as_str().unwrap_or(tool).to_string();
-        let details = format!(
-            "{}{}",
-            request["description"].as_str().unwrap_or(""),
-            request["blocked_path"]
-                .as_str()
-                .map(|p| format!("\nBlocked path: {p}"))
-                .unwrap_or_default()
-        );
+        let command = input["command"].as_str().filter(|s| !s.trim().is_empty());
+        let is_command = command.is_some();
+        let path = ["file_path", "notebook_path", "path", "filename", "fileName"]
+            .into_iter()
+            .filter_map(|field| input[field].as_str())
+            .find(|s| !s.trim().is_empty());
+        let blocked_path = request["blocked_path"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty());
+        let subject = command.or(path).or(blocked_path).unwrap_or(tool).to_owned();
+        let scope = blocked_path.filter(|p| *p != subject).unwrap_or("").into();
         let options = vec![
             ApprovalOption {
                 id: "allow".into(),
@@ -163,10 +171,10 @@ pub fn normalize(id: &str, request: &Value) -> Result<(Pending, ProviderEvent), 
                 item_reference: item.into(),
                 title: format!("{tool} approval"),
                 subject,
-                is_command: tool == "Bash",
+                is_command,
                 reason: request["decision_reason"].as_str().unwrap_or("").into(),
-                scope: "Once".into(),
-                details,
+                scope,
+                details: request["description"].as_str().unwrap_or("").into(),
                 options,
             },
         ))
