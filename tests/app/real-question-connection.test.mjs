@@ -153,10 +153,11 @@ function fixture(initial, controls) {
     snapshot: initial,
     controls,
     read: undefined,
+    connecting: undefined,
     answer: undefined,
     channel: undefined,
     async invoke(name, args) {
-      if (name === 'connect') return this.snapshot
+      if (name === 'connect') return this.connecting ? this.connecting() : this.snapshot
       if (name === 'read_session_control') {
         reads.push(args.sessionId)
         return this.read ? this.read(args.sessionId) : structuredClone(this.controls[args.sessionId])
@@ -433,6 +434,44 @@ test('a selected read from before resync cannot clear the synchronization fence'
       f.commands.some((command) => command.kind === 'answerQuestion'),
       false
     )
+  } finally {
+    f.close()
+  }
+})
+
+test('a Session selected while the connection renews shows a question that arrived meanwhile', async () => {
+  const f = fixture(snapshot(10, [summary('a'), summary('b')]), {
+    a: sessionControl('a', 10, []),
+    b: sessionControl('b', 10, [])
+  })
+  try {
+    await tick()
+    await f.controller.select('a')
+    await tick()
+    let renewed
+    f.transport.connecting = () => new Promise((resolve) => (renewed = resolve))
+    f.transport.channel({ kind: 'resyncRequired' })
+    await tick()
+    await f.controller.select('b')
+    await tick()
+    assert.equal(f.controller.read().control.sequence, 10)
+
+    // A question reaches B before the replacement snapshot; only that snapshot reports it.
+    const q1 = questionRequest('q1')
+    f.transport.controls.b = sessionControl('b', 20, [q1])
+    f.transport.connecting = undefined
+    const readsBefore = f.reads.length
+    renewed(snapshot(20, [summary('a'), summary('b', 1)]))
+    await tick()
+    await tick()
+    assert.equal(f.controller.read().selected, 'b')
+    assert.equal(f.controller.read().control.sequence, 20)
+    assert.deepEqual(
+      f.controller.read().conversation.questions.map((entry) => entry.id),
+      ['q1']
+    )
+    assert.deepEqual(f.reads.slice(readsBefore), ['b'], 'only the selected Session is reread')
+    assert.equal(f.controller.read().error, undefined)
   } finally {
     f.close()
   }

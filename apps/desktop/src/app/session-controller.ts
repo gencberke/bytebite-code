@@ -124,6 +124,9 @@ export class SessionController {
             : {})
         })
         if (replaceHistory) {
+          // A Session selected during the renewal read its control before this
+          // snapshot; retire that read like the one the gap interrupted.
+          this.currentHistory?.disconnect()
           this.awaitingHistorySnapshot = false
           const selected = this.state.selected
           if (selected && !snapshot.sessions.some((session) => session.id === selected)) this.removed(selected)
@@ -520,7 +523,8 @@ export class SessionController {
           this.update({ selected: id, ...(generation === this.selectionGeneration ? { error: undefined } : {}) })
           await this.connection.select(id)
           this.historyResyncs = 0
-          this.awaitingHistorySnapshot = false
+          // A renewal still in flight stays pending: its snapshot rereads this
+          // Session's control, which may report Requests this read missed.
           this.openHistory()
         } finally {
           if (this.inFlightSelection === flight) this.inFlightSelection = undefined
