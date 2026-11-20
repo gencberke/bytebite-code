@@ -13,7 +13,7 @@ holds the technical detail an issue links to. Historical package assignments are
 | [Workspace Changes read boundary](changes-read-boundary.md) | active | GEN-13 findings. The workspace binding (GEN-95) and the private Git configuration (GEN-93) are done; per-file patches (GEN-96) and partial results (GEN-99) remain. |
 | [History text and recovery](history-recovery.md) | queued | GEN-13 findings; text fidelity is done (GEN-94). Recovery after a lost anchor (GEN-98), file revision fencing (GEN-97) and body release (GEN-100) remain. |
 | [UI system and design acceptance](ui-system-acceptance.md) | queued | GEN-63 and GEN-30; prepare valid evidence for the owner walkthrough. |
-| [Session work controls](session-work-controls.md) | draft | GEN-19; agree next-message selection, Pause, and provider-specific steering behavior. |
+| [Session work controls](session-work-controls.md) | draft | Specify next-message selection and provider-specific steering, and verify queue ordering and recovery for GEN-19. |
 | [M1 investigations](m1-investigations.md) | queued | The Claude protocol investigation is done ([GEN-14](https://linear.app/gencberke/issue/GEN-14)); installable packaging ([GEN-28](https://linear.app/gencberke/issue/GEN-28)) remains. No current model-call or configuration authority. |
 | [Orca reference captures](orca-screenshot-brief.md) | queued, partially performed | Confirm outstanding reference needs before another capture assignment ([GEN-51](https://linear.app/gencberke/issue/GEN-51)). |
 

@@ -938,3 +938,18 @@ agreement with the owner first, so they could not start.
 The rules are in [AGENTS](../AGENTS.md), the [working agreement](working-agreement.md),
 the [spec workflow](workflows/spec.md), the [engine workflow](workflows/engine-slice.md),
 the [journey workflow](workflows/journey.md) and [tracking](workflows/tracking.md).
+
+## D-51: Queued work pauses on Stop and recovery
+
+Status: accepted
+
+Owner, 2026-11-20, [GEN-19](https://linear.app/gencberke/issue/GEN-19).
+The desktop app follows T3 Code's queue controls here. It offers **Resume**
+for a held queue and has no separate **Pause** button. The existing
+programmatic `PauseQueue` command remains available to engine callers.
+
+[D-39](#d-39-m1-mock-coverage-and-owner-refinements) still governs queue
+ordering and recovery. Normal completion advances queued work in FIFO order.
+Stop, failure and app restart hold remaining entries and their captured choices
+until the user resumes the queue. The [queue spec](specs/queued-messages-draft.md)
+defines the dispatch and recovery boundaries.
