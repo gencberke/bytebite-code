@@ -5,11 +5,31 @@ import { join } from 'node:path'
 import { fileDiffRows, copyFileDiff } from './file-diff.mjs'
 import { CodexApp, until, exists, jsonLines, alive } from './codex-app.mjs'
 import { closeProviders, openProviders, providerRow } from './provider-profiles.mjs'
+import { passiveStartup } from './durable-history.mjs'
+
+// Must match the scripted peer's STREAMED_CHUNKS, REPORTED_FAILURE and SILENT_EXIT_CODE.
+const STREAMED_CHUNKS = ['Codex peer is working.', ' Second streamed chunk.', ' Third streamed chunk.']
+const REPORTED_FAILURE = 'Scripted Codex reported a failure: fixture usage limit'
+const SILENT_EXIT_CODE = 37
+const peerJournal = (app) => jsonLines(join(app.control, 'peer.jsonl'))
+const occurrences = (text, part) => text.split(part).length - 1
 export async function runCodexAcceptance({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
-  const results = ['C1', 'C2-command', 'C2-file', 'C2-permission', 'C3', 'C4', 'C5-exit', 'C5-capability', 'C6'].map(
-    (id) => ({ id, status: 'unverified' })
-  )
+  const results = [
+    'C1',
+    'C1-stream',
+    'C2-command',
+    'C2-file',
+    'C2-permission',
+    'C3',
+    'C4',
+    'C5-exit',
+    'C5-capability',
+    'C5-reported',
+    'C5-silent-exit',
+    'C6',
+    'C6-menu'
+  ].map((id) => ({ id, status: 'unverified' }))
   if (only && !results.some((r) => r.id === only)) throw new Error(`Unknown Codex native case: ${only}`)
   const failures = []
   const scenario = async (id, script, body, customize) => {
@@ -113,6 +133,40 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       app.executable = join(app.discoveryRoot, 'home', '.local', 'bin', 'codex')
     }
   )
+  await scenario('C1-stream', 'streamed', async (app) => {
+    await app.setup()
+    const journalBefore = (await peerJournal(app)).length
+    const traceBefore = (await app.records()).length
+    await app.send()
+    await app.partial()
+    assert.equal(await app.text(), STREAMED_CHUNKS[0])
+    await app.gate('more')
+    await until(
+      async () => (await app.text()) === STREAMED_CHUNKS.join('') && (await app.state()) === 'working',
+      'every streamed chunk visible while working'
+    )
+    await app.capture('streamed')
+    await app.gate('continue')
+    await app.terminal('completed')
+    const text = await app.text()
+    assert.equal(text, STREAMED_CHUNKS.join(''))
+    for (const chunk of STREAMED_CHUNKS)
+      assert.equal(occurrences(text, chunk.trim()), 1, `streamed chunk shown once: ${chunk}`)
+    assert.equal((await app.browser.$$('[data-slot="assistant-message"]')).length, 1)
+    const journal = (await peerJournal(app)).slice(journalBefore)
+    const spawned = journal.filter((r) => r.stage === 'spawned')
+    const turns = journal.filter((r) => r.stage === 'turn-started')
+    assert.equal(spawned.length, 1, 'one provider process for the Turn')
+    assert.equal(turns.length, 1, 'one Turn started')
+    assert.equal(turns[0].pid, spawned[0].pid, 'the Turn ran in the process launched for it')
+    assert.equal(journal.filter((r) => r.stage === 'conversation-started').length, 1)
+    const spawns = (await app.records()).slice(traceBefore).filter((r) => r.direction === 'spawn')
+    assert.equal(spawns.length, 1, 'the adapter launched one app-server for the Turn')
+    app.result.providerLaunches = { peer: spawned.map((r) => r.pid), adapter: spawns.map((r) => r.message.pid) }
+    app.result.assertions.push(
+      'Three streamed deltas shown while working; after the completed Item the visible text holds each chunk exactly once; one provider process launched for the Turn'
+    )
+  })
   for (const type of ['command', 'file', 'permission'])
     await scenario(`C2-${type}`, `approval-${type}`, async (app) => {
       await app.setup()
@@ -333,6 +387,42 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       )
       await app.appearance('failed-work')
     })
+  await scenario('C5-reported', 'reported-failure', async (app) => {
+    await app.setup()
+    await app.send()
+    await app.partial()
+    await app.gate('continue')
+    await app.terminal('failed')
+    assert.match(app.result.error, /Turn failed/)
+    assert.ok(app.result.error.includes(REPORTED_FAILURE), `provider error visible: ${app.result.error}`)
+    assert.equal(await app.text(), STREAMED_CHUNKS[0])
+    assert.equal(await app.browser.$('[data-work-status="running"]').isExisting(), false)
+    assert.equal(await app.browser.$('button[aria-label="Stop the agent"]').isExisting(), false)
+    app.result.assertions.push(
+      "Provider-reported Turn failure shows the provider's error; accepted partial text retained"
+    )
+  })
+  await scenario('C5-silent-exit', 'silent-exit', async (app) => {
+    await app.setup()
+    await app.send()
+    await app.partial()
+    const peer = (await peerJournal(app)).find((r) => r.stage === 'turn-started').pid
+    assert.equal(alive(peer), true)
+    await app.gate('continue')
+    await app.terminal('failed')
+    assert.equal((await peerJournal(app)).find((r) => r.stage === 'exiting')?.value.code, SILENT_EXIT_CODE)
+    // The product names the exit, not its code; whether the code shows is recorded, not required.
+    assert.match(app.result.error, /Turn failed/)
+    assert.match(app.result.error, /Codex exited before the turn finished/)
+    app.result.exitCodeShown = app.result.error.includes(String(SILENT_EXIT_CODE))
+    assert.equal(await app.text(), STREAMED_CHUNKS[0])
+    assert.equal(await app.browser.$('[data-work-status="running"]').isExisting(), false)
+    await until(() => !alive(peer), 'exited provider child reaped', 10000)
+    await app.gone()
+    app.result.assertions.push(
+      `Provider exit ${SILENT_EXIT_CODE} without a terminal event shows a visible failure naming the exit; partial text retained; child gone`
+    )
+  })
   await scenario('C6', 'running', async (app) => {
     const sentinel = spawn('/bin/sleep', ['120'], { stdio: 'ignore' })
     const sentinelExited = new Promise((resolve, reject) => {
@@ -417,6 +507,49 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
         }
       }
     }
+  })
+  await scenario('C6-menu', 'ordinary', async (app) => {
+    await app.setup()
+    const prompt = 'Read fixture.txt and keep working until the application quits.'
+    await app.send(prompt)
+    await app.partial()
+    const peer = (await peerJournal(app)).find((r) => r.stage === 'turn-started').pid
+    assert.equal(alive(peer), true)
+    await app.quitFromMenu()
+    assert.equal(alive(peer), false)
+    const records = await app.records()
+    await app.open()
+    const startup = await passiveStartup(app, records)
+    await app.selectSession(app.result.initialIdentity.session)
+    assert.equal((await app.browser.$$('[data-session-id]')).length, 1)
+    assert.equal(await app.state(), 'interrupted')
+    const users = await app.browser.$$('[data-slot="user-message"]')
+    assert.equal(users.length, 1)
+    assert.ok((await users[0].getText()).includes(prompt), 'the accepted user message is restored')
+    assert.equal((await app.browser.$$('[data-slot="assistant-message"]')).length, 0)
+    assert.equal(await app.text(), '')
+    const alerts = (await app.browser.$$('[role="alert"]').map((alert) => alert.getText())).join('\n')
+    assert.match(alerts, /Application closed/)
+    app.result.visibleRelaunchResult = { visible: true, text: alerts }
+    await app.capture('relaunch-history')
+    assert.deepEqual(await app.records(), startup, 'reading restored history starts no provider')
+    assert.equal((await peerJournal(app)).filter((r) => r.stage === 'turn-started').length, 1)
+    app.result.assertions.push(
+      'Quit Sphyrna in the macOS application menu reaped the live provider; relaunch restores the same interrupted Session with its user message, no unfinished assistant text, the Application closed alert and no provider start'
+    )
+    // Fixture inspection stays separate from the preceding application flow.
+    const origin = await app.browser.getUrl()
+    for (const theme of ['light', 'dark']) {
+      await app.browser.url(
+        new URL(`/fixtures.html?file=components/session-timeline/session-turn&theme=${theme}&motion=reduced`, origin)
+          .href
+      )
+      await app.browser.$('[data-fixture-state="ready"]').waitForDisplayed({ timeout: 15000 })
+      assert.ok((await app.browser.$$('[data-slot="session-turn"]')).length > 0)
+      await app.capture(`fixtures-${theme}`)
+    }
+    await app.browser.url(origin)
+    await app.browser.$('[data-engine-ready="true"]').waitForExist()
   })
   if (failures.length) throw new Error(`Failed cases: ${failures.join('; ')}`)
 }

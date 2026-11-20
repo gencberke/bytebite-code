@@ -24,6 +24,12 @@ if (!/utf-?8/i.test(process.env.LC_ALL || process.env.LC_CTYPE || process.env.LA
 const UNVERIFIED_EXIT = 3
 const selectedCase = process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : undefined
 const installedQuestions = process.argv.includes('--installed-questions')
+if (/^A[1346]$/.test(selectedCase ?? '')) {
+  console.error(
+    `${selectedCase} was retired; its Codex replacements are C1-stream, C5-reported, C5-silent-exit and C6-menu`
+  )
+  process.exit(2)
+}
 if (installedQuestions && (!process.argv.includes('--live') || !['codex', 'claude'].includes(selectedCase)))
   throw new Error('Installed questions require --live --case codex or --live --case claude')
 if (process.argv.includes('--installed-titles')) {
@@ -178,7 +184,7 @@ if (!process.argv.includes('--runner')) {
     }
     await writeFile(join(run, 'staging.json'), JSON.stringify(stage, null, 2))
     console.log(
-      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--work-modes') ? (process.argv.includes('--live') ? 'WML-Codex and WML-Claude' : 'WM-Codex and WM-Claude') : process.argv.includes('--claude') ? (process.argv.includes('--live') ? 'CL1–CL6' : 'CS1–CS6') : process.argv.includes('--paged-history') ? 'PH1–PH9 native cases' : process.argv.includes('--projects') ? 'PJ1–PJ6 and migration' : process.argv.includes('--continuation') ? (process.argv.includes('--live') ? 'LT1–LT2' : 'T1–T8') : process.argv.includes('--mock') ? 'Mock journey walkthroughs' : process.argv.includes('--ui-parity') ? 'UI parity captures' : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--foundation') ? 'N1–N5' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'A1–A6, C1–C6, H1–H5, N1–N5, PH1–PH9, T1–T8, PJ1–PJ6, controls, M1 closeout, CS1–CS6 and WM'} in native WebKit`
+      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--work-modes') ? (process.argv.includes('--live') ? 'WML-Codex and WML-Claude' : 'WM-Codex and WM-Claude') : process.argv.includes('--claude') ? (process.argv.includes('--live') ? 'CL1–CL6' : 'CS1–CS6') : process.argv.includes('--paged-history') ? 'PH1–PH9 native cases' : process.argv.includes('--projects') ? 'PJ1–PJ6 and migration' : process.argv.includes('--continuation') ? (process.argv.includes('--live') ? 'LT1–LT2' : 'T1–T8') : process.argv.includes('--mock') ? 'Mock journey walkthroughs' : process.argv.includes('--ui-parity') ? 'UI parity captures' : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--foundation') ? 'N1–N5' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'C1–C6, H1–H5, N1–N5, PH1–PH9, T1–T8, PJ1–PJ6, controls, M1 closeout, CS1–CS6, WM and test-adapter A2/A5'} in native WebKit`
     )
     result = spawnSync(
       process.execPath,
@@ -244,6 +250,15 @@ if (!process.argv.includes('--runner')) {
     // The runner ended before recording an outcome.
     recorded = { status: 'failed', error: 'The native runner ended without recording a result' }
     await writeFile(join(run, 'results.json'), JSON.stringify(recorded, null, 2))
+  }
+  // Test-adapter suites run on the test-support fake provider, so list them apart from real-adapter evidence.
+  const suites = recorded.suites ?? recorded.completed ?? []
+  for (const [evidence, heading] of [
+    ['real-adapter', 'Real-adapter suites'],
+    ['test-adapter', 'Test-adapter evidence (test-support fake provider, not a product adapter)']
+  ]) {
+    const listed = suites.filter((entry) => (entry.evidence ?? 'real-adapter') === evidence)
+    if (listed.length) console.log(`${heading}: ${listed.map((entry) => `${entry.suite} ${entry.status}`).join(', ')}`)
   }
   console.log(
     `Native acceptance ${result.status === 0 ? 'passed' : recorded.status === 'unverified' ? 'UNVERIFIED' : 'FAILED'}: ${run}`
@@ -378,7 +393,7 @@ try {
       only: process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : undefined
     })
     results.push({ suite: 'live-codex', status: 'passed', results: 'live/results.json' })
-  } else if (/^A[1-6]$/.test(selectedCase ?? '') && !process.argv.includes('--codex')) {
+  } else if (/^A[25]$/.test(selectedCase ?? '') && !process.argv.includes('--codex')) {
     const { runAcceptance } = await import('../tests/native/walking-skeleton.mjs')
     const directory = join(run, 'skeleton')
     await mkdir(directory, { recursive: true })
@@ -389,25 +404,33 @@ try {
       workspaceRoot: await mkdtemp(join(tmpdir(), 'sphyrna-native-')),
       only: selectedCase
     })
-    results.push({ suite: 'skeleton', status: 'passed', results: 'skeleton/results.json' })
+    results.push({ suite: 'skeleton', evidence: 'test-adapter', status: 'passed', results: 'skeleton/results.json' })
   } else {
     // The default run. Every suite runs even after an earlier one fails, so one
     // failure never hides the state of the rest.
     const all = !process.argv.includes('--codex')
     if (all && selectedCase) throw new Error(`No suite selects case ${selectedCase}; name its suite`)
     const suites = []
-    const suite = (name, body, hidden = false) => suites.push({ name, body, hidden })
+    // Evidence says which provider a suite drives: 'test-adapter' (the test-support fake
+    // provider, not a product adapter) is reported apart from real-adapter suites.
+    const suite = (name, body, hidden = false, evidence = 'real-adapter') =>
+      suites.push({ name, body, hidden, evidence })
     if (all)
-      suite('skeleton', async (directory) => {
-        const { runAcceptance } = await import('../tests/native/walking-skeleton.mjs')
-        await mkdir(directory, { recursive: true })
-        await runAcceptance({
-          service,
-          binary,
-          run: directory,
-          workspaceRoot: await mkdtemp(join(tmpdir(), 'sphyrna-native-'))
-        })
-      })
+      suite(
+        'skeleton',
+        async (directory) => {
+          const { runAcceptance } = await import('../tests/native/walking-skeleton.mjs')
+          await mkdir(directory, { recursive: true })
+          await runAcceptance({
+            service,
+            binary,
+            run: directory,
+            workspaceRoot: await mkdtemp(join(tmpdir(), 'sphyrna-native-'))
+          })
+        },
+        false,
+        'test-adapter'
+      )
     suite('codex', async (directory) => {
       const { runCodexAcceptance } = await import('../tests/native/codex-deterministic.mjs')
       await runCodexAcceptance({ service, binary, run: directory, only: selectedCase })
@@ -458,15 +481,16 @@ try {
       )
     }
     const requested = process.env.SPHYRNA_ACCEPTANCE_BACKGROUND
-    for (const { name, body, hidden } of suites) {
+    for (const { name, body, hidden, evidence } of suites) {
       if (hidden) process.env.SPHYRNA_ACCEPTANCE_BACKGROUND = '1'
       try {
         await body(join(run, name))
-        results.push({ suite: name, status: 'passed', results: `${name}/results.json`, hiddenWindow: hidden })
+        results.push({ suite: name, evidence, status: 'passed', results: `${name}/results.json`, hiddenWindow: hidden })
       } catch (error) {
         console.error(error)
         results.push({
           suite: name,
+          evidence,
           status: error.code === 'NATIVE_INPUT_UNVERIFIED' ? 'unverified' : 'failed',
           results: `${name}/results.json`,
           hiddenWindow: hidden,

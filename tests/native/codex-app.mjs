@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, writeFile, access } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout } from 'node:timers/promises'
-import { hostPid, requestTeardown } from './app-quit.mjs'
+import { hostPid, requestNativeQuit, requestTeardown } from './app-quit.mjs'
 
 export async function until(check, description, timeout = 15000) {
   const end = Date.now() + timeout
@@ -397,6 +397,14 @@ export class CodexApp {
     })
     await this.gone()
     await until(() => !alive(pid), 'host completed shutdown before driver teardown', 10000)
+    await this.service.cleanupWdioSession(this.browser)
+    this.browser = undefined
+  }
+  /** Quits through Quit Sphyrna in the macOS application menu, then waits for owned processes and the host. */
+  async quitFromMenu() {
+    const pid = await requestNativeQuit(this.control, 'app-menu', until)
+    await this.gone()
+    await until(() => !alive(pid), 'host exits after application-menu Quit', 10000)
     await this.service.cleanupWdioSession(this.browser)
     this.browser = undefined
   }

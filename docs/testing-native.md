@@ -18,7 +18,9 @@ Real-mode acceptance uses the actual Tauri binary and its webview. It enters tex
 
 The external provider may be the scripted fake child process. Its scenarios control output, waits, terminal events, errors and process exit. Scenario configuration belongs to development/test setup, not product UI. Keep the adapter, contracts, command path, state updates and subscription code real.
 
-Test setup can choose a scenario and a temporary workspace. Read-only backend diagnostics may support an assertion, but cannot substitute for the required visible outcome. No API credentials, paid model calls or edits to the user's projects are needed for skeleton acceptance.
+Test setup can choose a scenario and a temporary workspace. Read-only backend diagnostics may support an assertion, but cannot substitute for the required visible outcome. No API credentials, paid model calls or edits to the user's projects are needed for scripted acceptance.
+
+The remaining walking-skeleton cases, A2 (gated Stop) and A5 (renderer reload), run on the test-support fake provider (`SPHYRNA_TEST_DRIVER=fake`), not a product adapter. They are **test-adapter evidence**: the runner labels the `skeleton` suite `evidence: "test-adapter"` in `results.json` and prints it apart from the real-adapter suites. The former A1, A3, A4 and A6 are retired; their points are covered through the production Codex adapter by `C1-stream`, `C5-reported`, `C5-silent-exit` and `C6-menu`, and `--case A1`, `A3`, `A4` or `A6` exits 2 naming those replacements.
 
 ## First real-provider gate
 
@@ -60,7 +62,12 @@ tests for native RPC correlation and response/terminal races that UI cannot forc
 do not duplicate ordinary flows across new unit suites.
 
 The scripted `C5-exit` case checks that Details reveals the provider's bounded
-failure excerpt. Use `pnpm test:native --ui-parity --case failure` to compare
+failure excerpt. `C5-reported` has the peer end the Turn with a failed status and
+its own error, which the alert shows with the partial text kept. `C5-silent-exit`
+has the peer exit with code 37 mid-Turn, with no terminal event and no stderr:
+the alert reads "Codex exited before the turn finished." (the product copy names
+the exit but not its code; the result records `exitCodeShown`), the partial text
+stays and the child is reaped. Use `pnpm test:native --ui-parity --case failure` to compare
 that state with its pending fixture in light and dark. The headless
 `crash_diagnostics` suite exercises Codex and Claude exits, successful Turns
 with stderr, child cleanup, saved details and the typed local error log.
@@ -181,8 +188,8 @@ composer against the approved states in both themes. The unchanged version,
 Quit and offline cases can run individually as `provider-update-outdated`,
 `provider-update-quit` or `provider-update-offline`. The Quit case sends macOS
 Command-Q to the acceptance host PID and observes the application's menu
-callback before releasing the blocked installer. `--case A6` presses Quit
-Sphyrna through the native application menu. The focused Quit cases need a
+callback before releasing the blocked installer. `--codex --case C6-menu` presses
+Quit Sphyrna through the native application menu during a running Codex Turn. The focused Quit cases need a
 visible macOS test session and permission for native keyboard or Accessibility
 input respectively. Routine teardown uses an acceptance-only shutdown command.
 
@@ -279,7 +286,7 @@ plain text. Evidence and narrower adoption/read-revision limits are on the
 - A runner unable to open or control the native app reports failure or an unmet prerequisite. It must not silently skip scenarios while returning an overall passing result. Record manual native observations separately if automation is blocked, and leave the automated criterion open.
 - Expose focused acceptance commands and an aggregate repo check command that includes native acceptance. Choose them by change impact during development and at delivery. The aggregate must report unmet native prerequisites clearly rather than claiming full verification.
 
-The shared runner originated in the walking-skeleton package. Commands are below; skeleton evidence lives in [walking-skeleton-brief.md](archive/walking-skeleton-brief.md) and Codex C/L evidence in [first-codex-brief.md](archive/first-codex-brief.md).
+The shared runner originated in the walking-skeleton package. Commands are below; historical skeleton evidence lives in [walking-skeleton-brief.md](archive/walking-skeleton-brief.md) and Codex C/L evidence in [first-codex-brief.md](archive/first-codex-brief.md). Today only A2 and A5 remain of the skeleton, as test-adapter evidence.
 
 `pnpm test:native --built --ui-parity --case external-tools` drives scripted
 Codex MCP calls and a web search while running and after completion. It checks
@@ -303,9 +310,10 @@ Run from the repository root:
 | `pnpm test:native --mock` | All ten mock journeys through the shared UI in the isolated native webview; captures, unchanged host store and zero provider traffic. The acceptance-only mock host mode suppresses automatic provider checks; ordinary builds and real native cases always check. Separate from real acceptance. |
 | `pnpm check` | Sixteen steps: documentation structure, Rust boundaries, tooling tests, `cargo fmt --check`, Prettier format, clippy, normal host compile without acceptance, UI typecheck, lint, `check:ui`, generated-type freshness, app tests, rendered-component tests, engine and checkpoint integration and wire serialization, the detail-stream cost check, then the default `pnpm test:native` run (it builds the native app first). Every step runs even after a failure. `--quick` omits only that last step and opens no windows; the full command opens test windows and needs the owner's word ([testing](testing.md#command-routes)). The native build runs the UI typecheck and Vite production build, including the fixture gallery. |
 | `pnpm test:native` arguments | Every argument must be a suite flag, `--built`, `--release` or `--case <id>`; anything else, such as a misspelt flag or several flags passed as one shell word, exits 2 naming it before anything is built or opened. |
-| `pnpm test:native` | Builds the external peers and the real Tauri binary, then drives the A, C, deterministic H, N, PH, T and PJ suites, the controls and [M1 closeout cases](#m1-closeout), scripted Claude `CS1`–`CS6` and the scripted work modes through the bundled frontend with embedded WebDriver. Every suite runs all of its cases even after a failure. Exit 0 passed, 1 failed, 3 when nothing failed but physical input was not exercised; `results.json` starts as `running` and a run that ends without an outcome is recorded as failed. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
+| `pnpm test:native` | Builds the external peers and the real Tauri binary, then drives the test-adapter skeleton cases A2 and A5 (reported separately as test-adapter evidence), the C, deterministic H, N, PH, T and PJ suites, the controls and [M1 closeout cases](#m1-closeout), scripted Claude `CS1`–`CS6` and the scripted work modes through the bundled frontend with embedded WebDriver. Every suite runs all of its cases even after a failure. Exit 0 passed, 1 failed, 3 when nothing failed but physical input was not exercised; `results.json` starts as `running` and a run that ends without an outcome is recorded as failed. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
 | `pnpm test:engine` | Real-process lifecycle/approval/discovery/ownership regressions, real SQLite rollback/restart invariants and contract wire serialization. |
-| `pnpm test:codex:native` | Build and run only C1, C2-command, C2-file, C2-permission, C3, C4, C5-exit, C5-capability and C6 with the production Codex adapter and external native-protocol peer. |
+| `pnpm test:codex:native` | Build and run only C1, C1-stream, C2-command, C2-file, C2-permission, C3, C4, C5-exit, C5-capability, C5-reported, C5-silent-exit, C6 and C6-menu with the production Codex adapter and external native-protocol peer. `--codex --case <id>` runs one; C6-menu drives the native application menu and needs Accessibility permission. |
+| `pnpm test:native --case A2` / `--case A5` | One walking-skeleton case on the test-support fake provider; test-adapter evidence, not product-adapter evidence. |
 | `pnpm test:codex:live` | Explicit L1–L4 against installed Codex and existing sign-in; bounded model calls in disposable folders. `--built` reuses the acceptance binary for a matched deterministic/live delivery. |
 | `pnpm test:native --history` | Only deterministic H cases: H1, H2, H3-pending, H3-submitted, H4, H5-corrupt, H5-newer, H5-unusable, H5-transaction. `--case <exact id>` focuses one; bare `H3` and `H5` select nothing and fail with "No history case selected". |
 | `pnpm test:native --history --live --case H6` | One actual gpt-6-luna / medium file-writing Turn, Quit/relaunch and zero-replay trace. Explicit only; never part of `pnpm check`. |
@@ -343,18 +351,20 @@ artifact hook are also compiled only with `acceptance`.
 build/WebDriver logs, per-scenario results/screenshots, and child PID/stage logs.
 `artifacts/native/latest-run.txt` points to the latest attempt. A build failure is recorded as `failed`; a runner error is `unverified` only when physical input could not be exercised (`NATIVE_INPUT_UNVERIFIED`, exit 3), otherwise `failed`. The Codex suites list their scenarios as `unverified` up front, so scenarios not reached after a crash stay `unverified`; failed setup is a nonzero command.
 `artifacts/check/<UTC-run-id>/` contains each aggregate step's log and result.
-Deterministic runs have separate `skeleton/`, `codex/` and `history/` results; explicit live runs use `live/`. Codex condition bounds are 15s (45s passive setup, 180s live work), and owned-process checks are 10s. Each Codex result includes actual disk effects, visible state, native response correlation and owned PIDs. Model prose is never the file/permission oracle. All artifacts are ignored by Git. The initial native-tooling smoke is separately
-saved under `artifacts/native-smoke/` and is not counted as A1.
+Deterministic runs have separate `skeleton/` (test-adapter), `codex/` and `history/` results; explicit live runs use `live/`. Each suite entry in the run's `results.json` carries `evidence` (`real-adapter` or `test-adapter`), and the command's closing summary lists the two groups separately. Codex condition bounds are 15s (45s passive setup, 180s live work), and owned-process checks are 10s. Each Codex result includes actual disk effects, visible state, native response correlation and owned PIDs. Model prose is never the file/permission oracle. All artifacts are ignored by Git. The initial native-tooling smoke is separately
+saved under `artifacts/native-smoke/` and is not counted as acceptance.
 
 Native terminal assertions require a displayed turn bar and the appropriate
 user-visible result prefix (Worked for / Interrupted after / Failed after), with
 elapsed time left variable. Failed alerts must be displayed. The gated Stop also
-checks visible Stopping text; A6 checks restored interrupted history after application-menu Quit and relaunch, with the
-accepted user message retained and unfinished assistant text omitted (D-24). Per-scenario result JSON records the observed visible text in addition
+checks visible Stopping text; C6-menu checks restored interrupted history after application-menu Quit and relaunch, with the
+accepted user message retained, unfinished assistant text omitted, the Application closed alert shown and no provider
+started beyond the one passive startup check (D-24). C1-stream streams three deltas before the completed Item and checks
+each chunk appears exactly once and one provider process served the Turn. Per-scenario result JSON records the observed visible text in addition
 to engine-state diagnostics.
 
 The scenarios create temporary workspaces and gate only the external peer.
-They wait for visible state/text or a peer stage, with 12s (walking skeleton) or 15s (Codex suites) condition bounds,
+They wait for visible state/text or a peer stage, with 12s (test-adapter skeleton) or 15s (Codex suites) condition bounds,
 30s native startup and 5s WebDriver requests without retries. Peer cleanup is
 bounded at 7s in the walking skeleton and 10s for the Codex suites' owned-process checks. Routine teardown waits for the host's shutdown path
 before emergency service teardown/PID cleanup, and leaked children fail the run.
@@ -396,8 +406,8 @@ default run covers `external-tools` under `controls/` and Claude MCP approval
 in `claude/CS6`. To run one closeout case, use `--ui-parity --case <id>`.
 
 The default run reports `attachments-native-pick` as requiring a person
-unless the foreground picker handoff is enabled. A4 drives the macOS Quit
-menu and `provider-update-quit` drives Command-Q. Relaunches that use the
+unless the foreground picker handoff is enabled. `C6-menu` (in `--codex`) drives
+the macOS Quit menu and `provider-update-quit` drives Command-Q. Relaunches that use the
 host teardown command prove shutdown and persistence independently of those
 menu inputs.
 
@@ -407,7 +417,7 @@ menu inputs.
 SQLite store and external scripted Codex peer as the existing runner. Every
 scenario has an isolated `SPHYRNA_DATA_DIR` inside its disposable stage; that
 selector exists only in acceptance builds. The normal host resolves its own
-application-local directory. A6/C6 retain runtime-cleanup assertions and now
+application-local directory. C6 and C6-menu retain runtime-cleanup assertions and
 expect restored interrupted history rather than an empty relaunch.
 
 H1 restores exact completed content/IDs/order/approval receipt after Quit,

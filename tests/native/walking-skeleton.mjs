@@ -2,7 +2,12 @@ import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
-import { hostPid, requestNativeQuit, requestTeardown } from './app-quit.mjs'
+import { hostPid, requestTeardown } from './app-quit.mjs'
+
+// These cases run on the test-support fake provider, not a product adapter: their results are
+// test-adapter evidence. The Codex suite covers streaming, reported failure, unexpected exit and
+// application-menu Quit through the production Codex adapter (C1-stream, C5-reported,
+// C5-silent-exit, C6-menu).
 
 const PARTIAL = 'The fake provider is streaming.'
 const FINAL = `${PARTIAL} Completed through the real engine.`
@@ -45,7 +50,7 @@ function alive(pid) {
 }
 
 export async function runAcceptance({ service, binary, run, workspaceRoot, only }) {
-  const ids = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6'].filter((id) => !only || id === only)
+  const ids = ['A2', 'A5'].filter((id) => !only || id === only)
   assert.ok(ids.length, `Unknown walking-skeleton case: ${only}`)
   const results = ids.map((id) => ({ id, status: 'unverified' }))
   const failures = []
@@ -144,14 +149,12 @@ export async function runAcceptance({ service, binary, run, workspaceRoot, only 
       details.assertions.push(`Visible ${expected} result text, same identities, no working/stopping control`)
       await capture(expected)
     }
-    const quit = async (input) => {
+    const quit = async () => {
       const pid = await hostPid(control)
-      if (input) await requestNativeQuit(control, input, until)
-      else
-        await requestTeardown(browser).catch((error) => {
-          // Native exit can close the HTTP connection before the response arrives.
-          details.quitResponse = String(error)
-        })
+      await requestTeardown(browser).catch((error) => {
+        // Native exit can close the HTTP connection before the response arrives.
+        details.quitResponse = String(error)
+      })
       const pids = [...new Set((await journal(control)).map((entry) => entry.pid))]
       for (const peer of pids) await until(() => !alive(peer), `provider ${peer} reaped on quit`, 7000)
       await until(() => !alive(pid), 'host completed shutdown before driver teardown', 10000)
@@ -211,14 +214,6 @@ export async function runAcceptance({ service, binary, run, workspaceRoot, only 
     }
   }
 
-  await scenario('A1', 'success', async (test) => {
-    await test.begin()
-    await test.release()
-    await test.terminal('completed')
-    assert.equal(await test.text(), FINAL)
-    assert.equal((await journal(test.control)).filter((entry) => entry.stage === 'started').length, 1)
-    test.details.assertions.push('Final visible text contains every chunk exactly once; provider launched once')
-  })
   await scenario('A2', 'delayed-interrupt', async (test) => {
     await test.begin()
     // Appearance overrides change presentation only; no domain state or IPC is injected.
@@ -273,24 +268,6 @@ export async function runAcceptance({ service, binary, run, workspaceRoot, only 
       'Stopping observed while terminal gate was closed; terminal Interrupted retains text; late output ignored'
     )
   })
-  await scenario('A3', 'reported-failure', async (test) => {
-    await test.begin()
-    await test.release()
-    await test.terminal('failed')
-    assert.match(await test.browser.$('[role="alert"]').getText(), /Fake provider reported a failure/)
-    assert.equal(await test.text(), PARTIAL)
-    test.details.assertions.push('Provider-reported error visible with accepted text retained')
-  })
-  await scenario('A4', 'unexpected-exit', async (test) => {
-    await test.begin()
-    await test.release()
-    await test.terminal('failed')
-    assert.match(await test.browser.$('[role="alert"]').getText(), /exited without a terminal event.*23/)
-    assert.equal(await test.text(), PARTIAL)
-    for (const entry of await journal(test.control))
-      await until(() => !alive(entry.pid), 'unexpected child exit reaped')
-    test.details.assertions.push('Unexpected exit 23 produces visible failure and the child is gone')
-  })
   await scenario('A5', 'success', async (test) => {
     await test.begin()
     const before = await test.identity()
@@ -315,43 +292,6 @@ export async function runAcceptance({ service, binary, run, workspaceRoot, only 
     test.details.assertions.push(
       'Renderer-only reload preserved Session/Turn/Item identities and the original provider process; no duplicated or missing text'
     )
-  })
-  await scenario('A6', 'success', async (test) => {
-    await test.begin()
-    const pid = (await journal(test.control)).find((entry) => entry.stage === 'started').pid
-    assert.equal(alive(pid), true)
-    await test.quit('app-menu')
-    assert.equal(alive(pid), false)
-    await test.start()
-    await test.browser.$('[data-session-row-id] [role="button"]').waitForExist()
-    await test.browser.$('[data-session-row-id] [role="button"]').click()
-    await test.browser.$('[data-turn-status]').waitForExist()
-    assert.equal((await test.browser.$$('[data-session-id]')).length, 1)
-    assert.equal((await test.browser.$$('[data-slot="user-message"]')).length, 1)
-    assert.equal((await test.browser.$$('[data-slot="assistant-message"]')).length, 0)
-    assert.equal(await test.state(), 'interrupted')
-    await test.browser.$('[data-slot="turn-bar"][aria-expanded="false"]').click()
-    assert.equal((await test.identity()).session, test.details.initialIdentity.session)
-    assert.match(await test.browser.$('[role="alert"]').getText(), /Application closed/)
-    test.details.visibleRelaunchResult = { visible: true, text: await test.browser.$('[role="alert"]').getText() }
-    await test.capture('relaunch-history')
-    assert.equal((await journal(test.control)).filter((entry) => entry.stage === 'started').length, 1)
-    test.details.assertions.push(
-      'The macOS application menu Quit reaped a live child; relaunch restores the same interrupted Session and user message, omits unfinished assistant text and starts no provider'
-    )
-    // Keep fixture inspection distinct from application acceptance.
-    const origin = await test.browser.getUrl()
-    for (const theme of ['light', 'dark']) {
-      await test.browser.url(
-        new URL(`/fixtures.html?file=components/session-timeline/session-turn&theme=${theme}&motion=reduced`, origin)
-          .href
-      )
-      await test.browser.$('[data-fixture-state="ready"]').waitForDisplayed({ timeout: 12000 })
-      assert.ok((await test.browser.$$('[data-slot="session-turn"]')).length > 0)
-      await test.capture(`fixtures-${theme}`)
-    }
-    await test.browser.url(origin)
-    await test.browser.$('[data-engine-ready="true"]').waitForExist()
   })
   if (failures.length) throw new Error(`Failed cases: ${failures.join('; ')}`)
   assert.ok(results.every((result) => result.status === 'passed'))

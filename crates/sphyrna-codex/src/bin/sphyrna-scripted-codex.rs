@@ -2,6 +2,15 @@ use serde_json::{Value, json};
 use std::{fs::OpenOptions, io::Write, path::PathBuf, process::Stdio, time::Duration};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+/// The `streamed` scenario's agent-message deltas; the first is the shared partial text.
+const STREAMED_CHUNKS: [&str; 3] = [
+    "Codex peer is working.",
+    " Second streamed chunk.",
+    " Third streamed chunk.",
+];
+const REPORTED_FAILURE: &str = "Scripted Codex reported a failure: fixture usage limit";
+const SILENT_EXIT_CODE: i32 = 37;
+
 async fn send(message: Value) {
     let mut out = tokio::io::stdout();
     out.write_all(format!("{message}\n").as_bytes())
@@ -389,6 +398,7 @@ async fn main() {
     let mut paging_revision = 0;
     let mut pressure_source_emitted = false;
     let mut pressure_more_emitted = false;
+    let mut streamed_more = false;
     let approval_kind = if scenario.contains("file") {
         "fileChange"
     } else if scenario.contains("permission") {
@@ -528,7 +538,7 @@ async fn main() {
                             active=false;continue;
                         }
                         notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&workspace,"inProgress")})).await;
-                        notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":"Codex peer is working."})).await;
+                        notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":STREAMED_CHUNKS[0]})).await;
                         if !scenario.starts_with("mcp-approval") {
                             notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("work","commandExecution",&workspace,"inProgress")})).await;
                         }
@@ -817,6 +827,39 @@ async fn main() {
                         journal(&dir,"pressure-more-emitted",json!({"bytes":3*1024*1024/2}));
                     }
                     if pressure_source_emitted { continue; }
+                }
+                if scenario=="streamed" {
+                    if !streamed_more && dir.join("more").exists() {
+                        for delta in &STREAMED_CHUNKS[1..] {
+                            notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":delta})).await;
+                        }
+                        streamed_more=true;journal(&dir,"streamed-more",json!({"chunks":STREAMED_CHUNKS.len()}));
+                    }
+                    if streamed_more && dir.join("continue").exists() {
+                        notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("work","commandExecution",&workspace,"completed")})).await;
+                        let mut reply=item("assistant","agentMessage",&workspace,"completed");reply["text"]=json!(STREAMED_CHUNKS.concat());
+                        notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":reply})).await;
+                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
+                        active=false;journal(&dir,"terminal",json!("completed"));
+                    }
+                    continue;
+                }
+                // The provider reports its own Turn failure; the streamed message stays unfinished.
+                if scenario=="reported-failure" {
+                    if dir.join("continue").exists() {
+                        notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("work","commandExecution",&workspace,"completed")})).await;
+                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"failed","error":{"message":REPORTED_FAILURE,"codexErrorInfo":null,"additionalDetails":null},"items":[]}})).await;
+                        active=false;journal(&dir,"terminal",json!("failed"));
+                    }
+                    continue;
+                }
+                // Exit mid-Turn with a distinct code, no terminal event and nothing on stderr.
+                if scenario=="silent-exit" {
+                    if dir.join("continue").exists() {
+                        journal(&dir,"exiting",json!({"code":SILENT_EXIT_CODE}));
+                        std::process::exit(SILENT_EXIT_CODE);
+                    }
+                    continue;
                 }
                 let requires_approval=(scenario=="paged-history" && dir.join("paging-approval").exists()) || (!scenario.starts_with("detached-") && !matches!(scenario.as_str(),"ordinary"|"setup"|"running"|"closed-input"|"continuation-detached"|"older-version"|"newer-version"|"continuation-output"|"diff-large"|"diff-unavailable"|"large-content"|"large-output"|"paged-history"));
                 if requires_approval && !approval_sent {

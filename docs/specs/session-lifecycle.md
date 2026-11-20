@@ -75,8 +75,9 @@ Headless checks cover duplicate commands, Stop/completion ordering and a raced s
 
 ## Acceptance
 
-Existing A1–A6, C1–C6 and H1–H5 keep passing through the new commands and
-store; H5's transaction case checks the new rows and the receipt. New cases use
+Existing C1–C6 (including the scripted Codex cases that replaced A1, A3, A4
+and A6), H1–H5 and the test-adapter cases A2 and A5 keep passing through the
+new commands and store; H5's transaction case checks the new rows and the receipt. New cases use
 the actual app, a real store and the scripted external peers unless marked
 headless.
 
