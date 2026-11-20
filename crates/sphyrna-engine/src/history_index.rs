@@ -89,6 +89,8 @@ pub(super) struct TurnHeader {
     pub model_effort: Option<HistoryTextValue>,
     #[serde(default)]
     pub resolved_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<sphyrna_contracts::TurnProgress>,
     #[serde(default)]
     pub work_modes: Option<sphyrna_contracts::WorkModes>,
     pub runtime_mode: HistoryTextValue,
@@ -435,6 +437,7 @@ fn index_turn(tx: &Transaction<'_>, turn: &Turn) -> Result<(), String> {
             .map(|v| put_text(tx, session, owner, "modelEffort", v))
             .transpose()?,
         resolved_model: turn.resolved_model.clone(),
+        progress: turn.progress.clone(),
         work_modes: turn.work_modes.clone(),
         runtime_mode: put_text(tx, session, owner, "runtimeMode", &turn.runtime_mode)?,
         error: turn

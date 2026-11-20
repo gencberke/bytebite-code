@@ -14,6 +14,7 @@ fn turn(session: &str, position: u32) -> Turn {
             effort: None,
         },
         resolved_model: None,
+        progress: None,
         runtime_mode: "mode".into(),
         status: TurnStatus::Completed,
         error: None,
@@ -1550,6 +1551,7 @@ fn normalized_turn(store: &HistoryStore, session: &str, id: &str) -> Turn {
                 .map(|text| complete_text(store, session, text)),
         },
         resolved_model: value.resolved_model,
+        progress: value.progress,
         runtime_mode: complete_text(store, session, &value.runtime_mode),
         error: value
             .error
@@ -2946,6 +2948,7 @@ fn b2_corrupt_turn_projection_rolls_back_stop_receipt_and_effect() {
                 Runtime {
                     controls,
                     task: None,
+                    final_usage: None,
                     turn_id: turn_id.clone(),
                     setup_generation: 0,
                     check_generation: 0,
@@ -3050,6 +3053,7 @@ fn b2_corrupt_later_request_projection_publishes_no_partial_stop() {
             Runtime {
                 controls,
                 task: None,
+                final_usage: None,
                 turn_id: turn_id.clone(),
                 setup_generation: 0,
                 check_generation: 0,
@@ -5275,6 +5279,7 @@ fn steering_stop_before_write_and_crash_after_write_preserve_delivery_truth() {
                     setup_generation: 0,
                     check_generation: 0,
                     provider_instance: instance.clone(),
+                    final_usage: None,
                 },
             );
             instance
@@ -5339,4 +5344,65 @@ fn steering_stop_before_write_and_crash_after_write_preserve_delivery_truth() {
             assert_eq!(recovered.dispatch(command), receipt);
         }
     }
+}
+
+#[test]
+fn turn_usage_stays_partial_after_recovery_without_terminal_settlement() {
+    let (dir, engine, session, turn_id) = live_engine_fixture();
+    let mut usage = TurnUsage {
+        counts: TokenCounts {
+            input_tokens: Some(20),
+            output_tokens: Some(3),
+            ..Default::default()
+        },
+        source: TurnUsageSource::CodexThreadCounters,
+        coverage: TurnUsageCoverage::Partial,
+        scope: TurnUsageScope::MainAgent,
+    };
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::UsageUpdated {
+            usage: Some(usage),
+            context: None,
+        },
+    );
+    let (controls, _receiver) = mpsc::unbounded_channel();
+    engine.0.state.lock().unwrap().runtimes.insert(
+        session.clone(),
+        Runtime {
+            controls,
+            task: None,
+            final_usage: None,
+            turn_id: turn_id.clone(),
+            setup_generation: 0,
+            check_generation: 0,
+            provider_instance: "default".into(),
+        },
+    );
+    usage.coverage = TurnUsageCoverage::Complete;
+    usage.counts.output_tokens = Some(7);
+    engine.ingest(&session, &turn_id, ProviderEvent::UsageFinalized { usage });
+    assert_eq!(
+        engine.0.state.lock().unwrap().runtimes[&session].final_usage,
+        Some(usage),
+    );
+    drop(engine);
+
+    let reopened = Engine::open(
+        dir.path().into(),
+        Arc::new(sphyrna_provider_test_support::ProcessProvider::new(
+            PathBuf::from("/missing-unused"),
+        )),
+        dir.path().into(),
+    );
+    let turn = reopened
+        .read_session_control(&session)
+        .unwrap()
+        .latest_turn
+        .unwrap();
+    assert_eq!(turn.status, TurnStatus::Interrupted);
+    let usage = turn.progress.unwrap().usage.unwrap();
+    assert_eq!(usage.coverage, TurnUsageCoverage::Partial);
+    assert_eq!(usage.counts.output_tokens, Some(3));
 }

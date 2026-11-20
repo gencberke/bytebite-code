@@ -4,6 +4,7 @@ mod question;
 pub use executable::ExecutableSearch;
 mod runtime;
 mod steering;
+mod turn_progress;
 use async_trait::async_trait;
 use runtime::Runtime;
 use serde_json::{Value, json};
@@ -502,7 +503,7 @@ impl Provider for CodexProvider {
         .await?;
         let mut terminal = None;
         let result=async {
-            let ((thread_id,turn_id,question_turn_live,settings_confirmed),mut stopping) = {
+            let ((thread_id,turn_id,question_turn_live,settings_confirmed,predecessor),mut stopping) = {
             let prepare=async {
                 runtime.initialize(true).await?;
                 let account=runtime.rpc("sphyrna:account","account/read",json!({"refreshToken":false})).await?;
@@ -530,6 +531,9 @@ impl Provider for CodexProvider {
                 // A matching resume response proves the mode already effective on this
                 // exact thread; stale pre-turn notifications do not acknowledge this Turn.
                 let interaction = match modes.interaction_mode { InteractionMode::Default => "default", InteractionMode::Plan => "plan" };
+                let predecessor = request.conversation_reference.as_ref().and_then(|_| {
+                    thread["thread"]["turns"].as_array()?.last()?["id"].as_str().map(str::to_owned)
+                });
                 let resumed_mode = &thread["collaborationMode"];
                 let settings_confirmed = method == "thread/resume"
                     && resumed_mode["mode"] == interaction
@@ -538,11 +542,11 @@ impl Provider for CodexProvider {
                     && thread.get("reasoningEffort") == Some(&json!(request.model_selection.effort));
                 runtime.early.retain(|message| message["method"] != "thread/settings/updated");
                 let turn=runtime.rpc("sphyrna:turn","turn/start",json!({"threadId":thread_id,"cwd":request.workspace,"model":request.model_selection.model,"effort":request.model_selection.effort,"approvalPolicy":selected_policy.approval,"approvalsReviewer":"user","sandboxPolicy":thread["sandbox"],"collaborationMode":{"mode":interaction,"settings":{"model":request.model_selection.model,"reasoning_effort":request.model_selection.effort}},"input":[{"type":"text","text":request.text,"text_elements":[]}]})).await?;
-                Ok::<_,String>((thread_id,str_field(&turn["turn"],"id")?.to_string(),turn["turn"]["status"] == "inProgress",settings_confirmed))
+                Ok::<_,String>((thread_id,str_field(&turn["turn"],"id")?.to_string(),turn["turn"]["status"] == "inProgress",settings_confirmed,predecessor))
             };
             tokio::pin!(prepare);
             let mut stopping=false;let mut startup_stop=None;
-            let (thread_id,turn_id,question_turn_live,settings_confirmed)=loop {
+            let (thread_id,turn_id,question_turn_live,settings_confirmed,predecessor)=loop {
                 tokio::select! {
                     biased;
                     _=time::sleep_until(startup_stop.unwrap_or_else(||Instant::now()+Duration::from_secs(3600))),if startup_stop.is_some()=>return Err("Codex startup did not settle within the Stop deadline".into()),
@@ -556,9 +560,9 @@ impl Provider for CodexProvider {
                     result=&mut prepare=>break result?,
                 }
             };
-            ((thread_id,turn_id,question_turn_live,settings_confirmed),stopping)
+            ((thread_id,turn_id,question_turn_live,settings_confirmed,predecessor),stopping)
             };
-            let mut state=RunState { settings_confirmed, thread_id, turn_id, question_turn_live, selected_policy, modes, selection: request.model_selection.clone(), workspace: request.workspace.clone(), approvals:HashMap::new(), questions:HashMap::new(), seen_question_ids:HashSet::new(), seen_approval_ids:HashSet::new(), items:HashMap::new(),control_error:None,stop_deadline:None };
+            let mut state=RunState { usage: turn_progress::Usage::new(request.conversation_reference.is_none(), predecessor), settings_confirmed, thread_id, turn_id, question_turn_live, selected_policy, modes, selection: request.model_selection.clone(), workspace: request.workspace.clone(), approvals:HashMap::new(), questions:HashMap::new(), seen_question_ids:HashSet::new(), seen_approval_ids:HashSet::new(), items:HashMap::new(),control_error:None,stop_deadline:None };
             let mut monitor=time::interval(Duration::from_millis(200));
             let mut stop_queued=stopping;
             let mut pending_steer: Option<steering::PendingSteer> = None;
@@ -626,14 +630,18 @@ impl Provider for CodexProvider {
                     continue;
                 }
                 if let Some(outcome)=state.handle(&mut runtime, &events, message, stopping).await? {
-                    terminal=Some(outcome);
+                    let usage = matches!(outcome, Outcome::Completed).then(|| state.usage.final_usage()).flatten();
+                    terminal=Some((outcome, usage));
                     return Ok(());
                 }
             }
         }.await;
         runtime.shutdown().await?;
         result?;
-        if let Some(outcome) = terminal {
+        if let Some((outcome, usage)) = terminal {
+            if let Some(usage) = usage {
+                let _ = events.send(ProviderEvent::UsageFinalized { usage });
+            }
             let _ = events.send(ProviderEvent::Terminal { outcome });
         }
         Ok(())
@@ -641,6 +649,7 @@ impl Provider for CodexProvider {
 }
 
 struct RunState {
+    usage: turn_progress::Usage,
     settings_confirmed: bool,
     thread_id: String,
     turn_id: String,
@@ -666,6 +675,7 @@ impl RunState {
         stopping: bool,
     ) -> Result<Option<Outcome>, String> {
         let Self {
+            usage,
             settings_confirmed,
             thread_id,
             turn_id,
@@ -685,6 +695,29 @@ impl RunState {
         let method = message.get("method").and_then(Value::as_str);
         let p = &message["params"];
         if let Some(method) = method {
+            if message.get("id").is_none()
+                && matches!(method, "thread/tokenUsage/updated" | "turn/plan/updated")
+            {
+                if p["threadId"].as_str() == Some(thread_id.as_str())
+                    && let Some(reported_turn) = p["turnId"].as_str()
+                {
+                    match method {
+                        "thread/tokenUsage/updated" if reported_turn == turn_id => {
+                            let _ = events.send(usage.current(&p["tokenUsage"]));
+                        }
+                        "thread/tokenUsage/updated" => {
+                            usage.preceding(reported_turn, &p["tokenUsage"])
+                        }
+                        _ if reported_turn == turn_id => {
+                            if let Some(tasks) = turn_progress::tasks(p) {
+                                let _ = events.send(ProviderEvent::TasksUpdated { tasks });
+                            }
+                        }
+                        _ => (),
+                    }
+                }
+                return Ok(None);
+            }
             // Resume may emit telemetry for the conversation's previous Turn.
             // Only messages that can affect this Turn need Turn correlation;
             // every blocking request still goes through the checks below.

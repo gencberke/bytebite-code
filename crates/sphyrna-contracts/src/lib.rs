@@ -5,11 +5,13 @@ mod appearance;
 mod editor;
 mod history;
 mod session_view;
+mod turn_progress;
 mod workspace_changes;
 pub use appearance::*;
 pub use editor::*;
 pub use history::*;
 pub use session_view::*;
+pub use turn_progress::*;
 pub use workspace_changes::*;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -114,6 +116,9 @@ pub struct Turn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub automatic_restart_chain: Option<Vec<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub progress: Option<TurnProgress>,
     #[serde(default)]
     pub work_modes: Option<WorkModes>,
     #[serde(default)]
@@ -1054,6 +1059,16 @@ pub fn typescript() -> String {
         SteerReceipt::decl(&config),
         MessageQueue::decl(&config),
         QueuedMessage::decl(&config),
+        TaskStatus::decl(&config),
+        TurnTask::decl(&config),
+        TurnTasks::decl(&config),
+        TokenCounts::decl(&config),
+        TurnUsageSource::decl(&config),
+        TurnUsageCoverage::decl(&config),
+        TurnUsageScope::decl(&config),
+        TurnUsage::decl(&config),
+        TurnContextUsage::decl(&config),
+        TurnProgress::decl(&config),
         TurnStatus::decl(&config),
         Turn::decl(&config),
         ItemKind::decl(&config),

@@ -47,7 +47,7 @@ closed. The installed CLI may omit a notification when collaboration settings
 are unchanged. Post-start acknowledgement is not a pre-execution filesystem boundary. Native proposed Plan deltas become Plan
 Items and completed native text replaces streamed text. Plans remain visible
 when completed work folds and are paged separately in saved history. The task
-progress list (`turn/plan/updated`) is a different native concept.
+progress list (`turn/plan/updated`) is a separate [Turn progress](turn-progress.md) snapshot.
 
 Selections configure the next accepted message. Active Turns and existing queue
 entries retain their captured modes. Draft commands bind to the provider instance

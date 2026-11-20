@@ -52,6 +52,7 @@ enum Scenario {
     MissingTerminal,
     MalformedOutput,
     Resume,
+    TurnProgress,
     InitializeError,
     ModeMismatch,
     CwdMismatch,
@@ -92,6 +93,7 @@ impl Scenario {
             Ok("missing-terminal") => Ok(Self::MissingTerminal),
             Ok("malformed-output") => Ok(Self::MalformedOutput),
             Ok("resume") => Ok(Self::Resume),
+            Ok("turn-progress") => Ok(Self::TurnProgress),
             Ok("initialize-error") => Ok(Self::InitializeError),
             Ok("mode-mismatch") => Ok(Self::ModeMismatch),
             Ok("cwd-mismatch") => Ok(Self::CwdMismatch),
@@ -413,6 +415,104 @@ impl Peer {
             "requires_user_interaction":self.scenario.asks_question()}}))
     }
 
+    fn turn_progress(&self) -> Result<(), String> {
+        let resumed = self.options.resume.is_some();
+        let report = !self.directory.join("no-progress").exists();
+        let model = "claude-haiku-5-5";
+        let assistant = |id: &str, parent: Value, usage: Value, content: Value| {
+            send(
+                json!({"type":"assistant","uuid":id,"session_id":self.session,"parent_tool_use_id": parent,
+                "message":{"id":id,"role":"assistant","model":model,"usage":usage,"content":content}}),
+            )
+        };
+        let task_call = |id: &str, name: &str, input: Value| {
+            assistant(
+                id,
+                Value::Null,
+                Value::Null,
+                json!([{"type":"tool_use","id":id,"name":name,"input":input}]),
+            )
+        };
+        let task_result = |id: &str, error: bool, result: Value| {
+            send(
+                json!({"type":"user","session_id":self.session,"parent_tool_use_id":null,
+                "tool_use_result":result,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":id,
+                "is_error":error,"content":"scripted task result"}]}}),
+            )
+        };
+        if report {
+            let reported = if resumed {
+                json!({"input_tokens":7,"cache_read_input_tokens":3,"output_tokens":5})
+            } else {
+                json!({"input_tokens":4,"cache_read_input_tokens":12,"cache_creation_input_tokens":1,"output_tokens":7})
+            };
+            let text = json!([{"type":"text","text":"Reported progress"}]);
+            assistant("root-usage", Value::Null, reported.clone(), text.clone())?;
+            assistant("root-usage", Value::Null, reported, text.clone())?;
+            assistant(
+                "child-usage",
+                json!("subagent"),
+                json!({"input_tokens":999,"output_tokens":999}),
+                text,
+            )?;
+            assistant(
+                "placeholder",
+                Value::Null,
+                json!({"output_tokens":0}),
+                json!([]),
+            )?;
+            if resumed {
+                task_call(
+                    "create",
+                    "TaskCreate",
+                    json!({"subject":"Write regression"}),
+                )?;
+                task_result(
+                    "create",
+                    false,
+                    json!({"task":{"id":"42","subject":"Write regression"}}),
+                )?;
+                task_call(
+                    "update",
+                    "TaskUpdate",
+                    json!({"taskId":"42","status":"in_progress"}),
+                )?;
+                task_result("update", false, json!({"taskId":"42","success":true}))?;
+                task_call(
+                    "denied-update",
+                    "TaskUpdate",
+                    json!({"taskId":"42","status":"completed"}),
+                )?;
+                task_result(
+                    "denied-update",
+                    true,
+                    json!({"taskId":"42","success":false}),
+                )?;
+            } else {
+                task_call(
+                    "todo-1",
+                    "TodoWrite",
+                    json!({"todos":[{"content":"Read source","status":"in_progress"}]}),
+                )?;
+                task_call(
+                    "todo-2",
+                    "TodoWrite",
+                    json!({"todos":[{"content":"Read source","status":"completed"}]}),
+                )?;
+            }
+        }
+        let totals = if resumed {
+            json!({"input_tokens":930,"cache_read_input_tokens":90,"output_tokens":114})
+        } else {
+            json!({"input_tokens":30,"cache_read_input_tokens":9,"cache_creation_input_tokens":2,
+                "output_tokens":14,"output_tokens_details":{"thinking_tokens":5}})
+        };
+        send(
+            json!({"type":"result","subtype":"success","session_id":self.session,"is_error":false,
+            "usage":totals,"modelUsage":{(model):{"contextWindow":2000}}}),
+        )
+    }
+
     fn user_message(&mut self, frame: &Value) -> Result<bool, String> {
         if !self.initialized || self.active || self.finished {
             return Err("user message outside initialized idle state".into());
@@ -453,6 +553,10 @@ impl Peer {
             Scenario::Text | Scenario::Resume | Scenario::BadAuth | Scenario::CatalogFailure => {
                 text_start(&self.session)?;
                 finish_text(&self.session, &self.options.model)?;
+                self.finished = true;
+            }
+            Scenario::TurnProgress => {
+                self.turn_progress()?;
                 self.finished = true;
             }
             Scenario::BlocksEmpty | Scenario::BlocksThinking => {

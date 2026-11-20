@@ -61,6 +61,7 @@ pub struct HistorySnapshot {
 struct Runtime {
     controls: mpsc::UnboundedSender<ProviderControl>,
     task: Option<JoinHandle<()>>,
+    final_usage: Option<TurnUsage>,
     turn_id: String,
     setup_generation: u64,
     check_generation: u64,
@@ -1969,6 +1970,7 @@ impl Engine {
                                 position: 0,
                                 model_selection: selection.clone(),
                                 resolved_model: None,
+                                progress: None,
                                 runtime_mode: modes
                                     .as_ref()
                                     .and_then(|m| {
@@ -2432,6 +2434,7 @@ impl Engine {
                     Runtime {
                         controls,
                         task: Some(task),
+                        final_usage: None,
                         turn_id: runtime_turn,
                         setup_generation,
                         check_generation,

@@ -154,6 +154,7 @@ impl Engine {
             session_id: session_id.clone(),
             model_selection: selection.clone(),
             resolved_model: None,
+            progress: None,
             runtime_mode: modes
                 .as_ref()
                 .and_then(|m| {

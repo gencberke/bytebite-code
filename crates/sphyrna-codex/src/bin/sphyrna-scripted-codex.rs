@@ -23,6 +23,28 @@ fn journal(dir: &std::path::Path, stage: &str, value: Value) {
     );
     f.write_all(line.as_bytes()).unwrap();
 }
+fn token_counts(input: u32, output: u32) -> Value {
+    json!({
+        "inputTokens": input, "cachedInputTokens": input / 10,
+        "outputTokens": output, "reasoningOutputTokens": output / 2,
+        "totalTokens": input + output
+    })
+}
+
+async fn usage(thread: &str, turn: &str, total: (u32, u32), last: (u32, u32)) {
+    notify(
+        "thread/tokenUsage/updated",
+        json!({
+            "threadId": thread, "turnId": turn, "tokenUsage": {
+                "total": token_counts(total.0, total.1),
+                "last": token_counts(last.0, last.1),
+                "modelContextWindow": 1000
+            }
+        }),
+    )
+    .await;
+}
+
 async fn notify(method: &str, mut params: Value) {
     if method == "item/started" {
         params["startedAtMs"] = json!(0);
@@ -185,7 +207,12 @@ async fn main() {
     };
     let mut thread = String::new();
     let mut resumed = false;
-    let turn = "native-turn";
+    let progress_turn = format!("native-turn-{}", std::process::id());
+    let turn = if scenario == "turn-progress" {
+        progress_turn.as_str()
+    } else {
+        "native-turn"
+    };
     let mut workspace = std::env::current_dir().unwrap();
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut ticker = tokio::time::interval(Duration::from_millis(10));
@@ -280,6 +307,11 @@ async fn main() {
                             response["result"]["collaborationMode"]=json!({"mode":mode,"settings":{"model":p["model"],"reasoning_effort":p["config"]["model_reasoning_effort"]}});
                             response["result"]["reasoningEffort"]=if scenario == "modes-resume-effort-conflict" {json!("high")} else {p["config"]["model_reasoning_effort"].clone()};
                         }
+                        if scenario == "turn-progress" {
+                            let previous = std::fs::read_to_string(dir.join("progress-turn")).unwrap();
+                            response["result"]["thread"]["turns"] = json!([{"id":previous,"status":"completed","items":[]}]);
+                            usage(&thread, &previous, (260, 25), (160, 15)).await;
+                        }
                         send(response).await;
                     },
                     Some("turn/start")=>{
@@ -291,6 +323,34 @@ async fn main() {
                         }
                         send(json!({"id":id,"result":{"turn":{"id":turn,"status":if scenario=="question-not-live"{"completed"}else{"inProgress"},"items":[]}}})).await;
                         active=true;journal(&dir,"turn-started",json!({"cwd":workspace,"model":p["model"]}));
+                        if scenario == "turn-progress" {
+                            let steps = |done: bool| json!([
+                                {"step":"Inspect files","status":if done {"completed"} else {"inProgress"}},
+                                {"step":"Write tests","status":if done {"inProgress"} else {"pending"}}
+                            ]);
+                            notify("turn/plan/updated",json!({"threadId":thread,"turnId":turn,"explanation":"Reported tasks","plan":steps(false)})).await;
+                            let reports = if resumed {
+                                [((310,31),(50,6)), ((340,39),(30,8))]
+                            } else {
+                                [((100,10),(100,10)), ((260,25),(160,15))]
+                            };
+                            for (total, last) in reports {
+                                usage(&thread, turn, total, last).await;
+                                usage(&thread, turn, total, last).await;
+                            }
+                            if resumed {
+                                let old = std::fs::read_to_string(dir.join("progress-turn")).unwrap();
+                                usage(&thread, &old, (990, 990), (990, 990)).await;
+                                notify("turn/plan/updated",json!({"threadId":thread,"turnId":old,"plan":[]})).await;
+                            }
+                            notify("turn/plan/updated",json!({"threadId":thread,"turnId":turn,"explanation":"Reported tasks","plan":steps(true)})).await;
+                            notify("turn/plan/updated",json!({"threadId":thread,"turnId":turn,"plan":[{"step":"Invalid","status":"unknown"}]})).await;
+                            notify("item/plan/delta",json!({"threadId":thread,"turnId":turn,"itemId":"plan","delta":"Draft plan"})).await;
+                            notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":{"id":"plan","type":"plan","text":"Final written plan"}})).await;
+                            std::fs::write(dir.join("progress-turn"), turn).unwrap();
+                            notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;
+                            active=false;continue;
+                        }
                         if scenario.starts_with("modes-") {
                             notify("item/plan/delta",json!({"threadId":thread,"turnId":turn,"itemId":"plan","delta":"Draft plan"})).await;
                             notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":{"id":"plan","type":"plan","text":"Authoritative plan"}})).await;

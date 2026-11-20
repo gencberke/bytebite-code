@@ -462,6 +462,7 @@ impl Engine {
             session_id: session_id.clone(),
             model_selection: entry.model_selection.clone(),
             resolved_model: None,
+            progress: None,
             runtime_mode: entry.runtime_mode,
             status: TurnStatus::Working,
             error: None,

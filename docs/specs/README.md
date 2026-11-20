@@ -13,6 +13,7 @@ Implemented identifies a domain with an accepted implementation baseline, not a 
 | [Session lifecycle](session-lifecycle.md) | implemented | Multi-Session commands, live detail, sequencing, settlement and recovery; A/N obligations. |
 | [Codex](codex.md) | implemented | Setup, protocol, approvals, version policy and C/L obligations. |
 | [Claude Code](claude-code.md) | agreed (D-44); built and connected, owner acceptance pending ([GEN-15](https://linear.app/gencberke/issue/GEN-15)) | Native CLI over stream-JSON with stdio approvals, one runtime per Turn, verification order, runtime modes and capability table. |
+| [Turn progress](turn-progress.md) | draft, engine and adapters implemented | Proposed Plans, task progress, provider-reported Turn usage and latest context. |
 | [Durable history](durable-history.md) | implemented | Completed content, transactions, migration and H obligations. Accepted at schema v4; the current source is schema v8. |
 | [Settings storage](settings-storage.md) | draft, provisional engine foundation | Schema v5 settings table and key-agnostic read/write seam. Appearance is connected. Session view and editor have typed saved values. |
 | [Editor links](editor-links.md) | draft, host operation implemented | Saved editor choice, Session file resolution, positioned launch and failure feedback. |

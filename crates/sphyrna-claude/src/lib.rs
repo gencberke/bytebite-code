@@ -1,12 +1,13 @@
 mod request;
 mod runtime;
 mod stream;
+mod turn_progress;
 use async_trait::async_trait;
 use runtime::Runtime;
 use serde_json::{Value, json};
 use sphyrna_contracts::{
-    InteractionMode, ItemKind, ModelInfo, ProviderAvailability, ProviderCapabilities, WorkItem,
-    WorkModeCatalog, WorkModeInfo, WorkModes, WorkStatus,
+    InteractionMode, ItemKind, ModelInfo, ProviderAvailability, ProviderCapabilities, TurnUsage,
+    WorkItem, WorkModeCatalog, WorkModeInfo, WorkModes, WorkStatus,
 };
 use sphyrna_provider::{
     Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
@@ -554,7 +555,10 @@ impl Provider for ClaudeProvider {
         rt.cleanup()
             .map_err(|e| format!("Claude cleanup failed: {e}"))?;
         match outcome {
-            Ok(Some(outcome)) => {
+            Ok(Some(TurnEnd { outcome, usage })) => {
+                if let Some(usage) = usage {
+                    let _ = events.send(ProviderEvent::UsageFinalized { usage });
+                }
                 events
                     .send(ProviderEvent::Terminal { outcome })
                     .map_err(|_| "Engine unavailable".to_string())?;
@@ -608,6 +612,20 @@ fn verify_init(
     }
     Ok(())
 }
+struct TurnEnd {
+    outcome: Outcome,
+    usage: Option<TurnUsage>,
+}
+
+impl From<Outcome> for TurnEnd {
+    fn from(outcome: Outcome) -> Self {
+        Self {
+            outcome,
+            usage: None,
+        }
+    }
+}
+
 async fn run_turn(
     rt: &mut Runtime,
     request: &StartRequest,
@@ -616,8 +634,8 @@ async fn run_turn(
     version: &str,
     controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
     events: &mpsc::UnboundedSender<ProviderEvent>,
-) -> Result<Option<Outcome>, String> {
-    let init = tokio::select! { result=rt.initialize()=>result.map_err(|e|format!("Claude {version}: {e}"))?, control=controls.recv()=>{match control {Some(ProviderControl::Interrupt)=>return Ok(Some(Outcome::Interrupted)),_=>return Ok(None)}}};
+) -> Result<Option<TurnEnd>, String> {
+    let init = tokio::select! { result=rt.initialize()=>result.map_err(|e|format!("Claude {version}: {e}"))?, control=controls.recv()=>{match control {Some(ProviderControl::Interrupt)=>return Ok(Some(Outcome::Interrupted.into())),_=>return Ok(None)}}};
     verify_mode(&init, mode)?;
     let selected = init["models"]
         .as_array()
@@ -650,6 +668,8 @@ async fn run_turn(
     let mut stopping = false;
     let mut deadline = None;
     let mut streams = stream::Streams::default();
+    let mut usage = turn_progress::Usage::default();
+    let mut tasks = turn_progress::Tasks::default();
     let mut tools: HashMap<String, (String, String)> = HashMap::new();
     let startup_deadline = Instant::now() + Duration::from_secs(15);
     enum Incoming {
@@ -732,7 +752,7 @@ async fn run_turn(
                     }
                 }
             },
-            Incoming::Deadline => return Ok(Some(Outcome::Interrupted)),
+            Incoming::Deadline => return Ok(Some(Outcome::Interrupted.into())),
             Incoming::StartupDeadline => {
                 let _ = rt.write(&json!({"type":"control_request","request_id":"sphyrna:interrupt","request":{"subtype":"interrupt"}})).await;
                 return Err("Claude did not confirm the workspace and model in time".into());
@@ -742,7 +762,7 @@ async fn run_turn(
                     Ok(v) => v,
                     Err(e) => {
                         if stopping {
-                            return Ok(Some(Outcome::Interrupted));
+                            return Ok(Some(Outcome::Interrupted.into()));
                         }
                         return Err(e);
                     }
@@ -750,9 +770,18 @@ async fn run_turn(
                 let kind = frame["type"].as_str().unwrap_or("");
                 if kind == "result" {
                     if stopping {
-                        return Ok(Some(Outcome::Interrupted));
+                        return Ok(Some(Outcome::Interrupted.into()));
                     }
-                    if frame["is_error"] == true || frame["subtype"] != "success" {
+                    let completed = frame["is_error"] != true && frame["subtype"] == "success";
+                    let outcome = if completed {
+                        if !verified {
+                            return Err(
+                                "Claude returned a result before confirming workspace and model"
+                                    .into(),
+                            );
+                        }
+                        Outcome::Completed
+                    } else {
                         let message = frame["errors"]
                             .as_array()
                             .map(|e| {
@@ -764,14 +793,23 @@ async fn run_turn(
                             .filter(|s| !s.is_empty())
                             .or_else(|| frame["result"].as_str().map(String::from))
                             .unwrap_or_else(|| "Claude Turn failed".into());
-                        return Ok(Some(Outcome::Failed { message }));
-                    }
-                    if !verified {
-                        return Err(
-                            "Claude returned a result before confirming workspace and model".into(),
+                        Outcome::Failed { message }
+                    };
+                    let mut final_usage = None;
+                    if verified && frame["session_id"].as_str() == Some(reference) {
+                        if let Some(event) = usage.reported_context_window(&frame) {
+                            let _ = events.send(event);
+                        }
+                        final_usage = turn_progress::result_usage(
+                            &frame,
+                            request.conversation_reference.is_none(),
+                            completed,
                         );
                     }
-                    return Ok(Some(Outcome::Completed));
+                    return Ok(Some(TurnEnd {
+                        outcome,
+                        usage: final_usage,
+                    }));
                 }
                 if stopping {
                     continue;
@@ -875,6 +913,10 @@ async fn run_turn(
                             .as_array()
                             .ok_or("Claude assistant missing content")?;
                         let references = streams.snapshot_references(&frame)?;
+                        let root = turn_progress::root(&frame);
+                        if root && let Some(event) = usage.assistant(&frame["message"]) {
+                            let _ = events.send(event);
+                        }
                         for (reference, block) in references.into_iter().zip(content) {
                             match block["type"].as_str() {
                                 Some("text") => {
@@ -908,6 +950,12 @@ async fn run_turn(
                                         .as_str()
                                         .ok_or("Claude tool missing name")?
                                         .to_owned();
+                                    if root
+                                        && let Some(event) =
+                                            tasks.start(&tool_id, &name, &block["input"])
+                                    {
+                                        let _ = events.send(event);
+                                    }
                                     let text = block["input"].to_string();
                                     tools.insert(tool_id.clone(), (name.clone(), text.clone()));
                                     let _ = events.send(ProviderEvent::ItemUpdated {
@@ -930,6 +978,18 @@ async fn run_turn(
                     }
                     "user" => {
                         if let Some(blocks) = frame["message"]["content"].as_array() {
+                            let structured = if blocks
+                                .iter()
+                                .filter(|block| block["type"] == "tool_result")
+                                .count()
+                                == 1
+                            {
+                                frame
+                                    .get("tool_use_result")
+                                    .filter(|value| !value.is_null())
+                            } else {
+                                None
+                            };
                             for block in blocks {
                                 if block["type"] == "tool_result" {
                                     let id = block["tool_use_id"]
@@ -946,6 +1006,16 @@ async fn run_turn(
                                         });
                                         false
                                     });
+                                    if turn_progress::root(&frame)
+                                        && let Some(event) = tasks.result(
+                                            id,
+                                            block["is_error"] != true && !denied,
+                                            &block["content"],
+                                            structured,
+                                        )
+                                    {
+                                        let _ = events.send(event);
+                                    }
                                     {
                                         let fallback = ("Tool result".to_string(), String::new());
                                         let (name, text) = tools.get(id).unwrap_or(&fallback);

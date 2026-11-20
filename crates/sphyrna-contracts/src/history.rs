@@ -1,5 +1,7 @@
 //! Bounded, read-only projections of saved Session history.
-use super::{ApprovalRequest, ItemKind, RequestStatus, SessionSummary, TurnStatus, WorkStatus};
+use super::{
+    ApprovalRequest, ItemKind, RequestStatus, SessionSummary, TurnProgress, TurnStatus, WorkStatus,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -115,6 +117,9 @@ pub struct HistoryItem {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnOverview {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub progress: Option<TurnProgress>,
     pub id: String,
     pub session_id: String,
     pub position: u32,

@@ -483,3 +483,99 @@ async fn question_withdrawal_and_tool_confirmation_have_distinct_durable_receipt
         restarted.shutdown().await;
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_root_usage_and_tasks_survive_resume_without_counting_cumulative_results() {
+    use sphyrna_contracts::{
+        EngineUpdate, HistoryWindow, TaskStatus, TurnUsageCoverage, TurnUsageScope, TurnUsageSource,
+    };
+    let fixture = Fixture::new();
+    fs::write(fixture.control.join("scenario"), "turn-progress").unwrap();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    wait(|| {
+        engine
+            .snapshot()
+            .setup
+            .is_some_and(|setup| !setup.checking && setup.selection.is_some())
+    })
+    .await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    engine.shutdown().await;
+    drop(engine);
+
+    let engine = fixture.open("other");
+    let first = engine
+        .read_session_history(&session, HistoryWindow::Latest)
+        .unwrap()
+        .entries
+        .pop()
+        .unwrap();
+    assert_eq!(first.status, TurnStatus::Completed);
+    let first = first.progress.unwrap();
+    let original = first.usage.unwrap();
+    assert_eq!(original.source, TurnUsageSource::ClaudeResult);
+    assert_eq!(original.scope, TurnUsageScope::MainAgent);
+    assert_eq!(original.coverage, TurnUsageCoverage::Complete);
+    assert_eq!(original.counts.input_tokens, Some(41));
+    assert_eq!(original.counts.cached_input_tokens, Some(9));
+    assert_eq!(original.counts.cache_creation_input_tokens, Some(2));
+    assert_eq!(original.counts.output_tokens, Some(14));
+    assert_eq!(original.counts.reasoning_output_tokens, Some(5));
+    assert_eq!(first.context.unwrap().used_tokens, 24);
+    assert_eq!(first.context.unwrap().max_tokens, Some(2000));
+    let tasks = first.tasks.unwrap();
+    assert_eq!(tasks.steps[0].id, "todo-1");
+    assert_eq!(tasks.steps[0].status, TaskStatus::Completed);
+
+    let mut events = engine.subscribe().events;
+    follow(&engine, &session, "follow-progress");
+    wait_turn(&engine, &session, 2).await;
+    wait(|| {
+        engine
+            .read_session_control(&session)
+            .is_ok_and(|control| !control.runtime_present)
+    })
+    .await;
+    let mut statuses = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let EngineUpdate::TurnChanged { turn, .. } = event.update
+            && let Some(tasks) = turn.progress.and_then(|p| p.tasks)
+        {
+            assert_eq!(tasks.steps[0].id, "42");
+            statuses.push(tasks.steps[0].status);
+        }
+    }
+    assert!(statuses.contains(&TaskStatus::Pending));
+    assert_eq!(statuses.last(), Some(&TaskStatus::InProgress));
+    fs::write(fixture.control.join("no-progress"), "").unwrap();
+    follow(&engine, &session, "follow-without-progress");
+    wait_turn(&engine, &session, 3).await;
+    engine.shutdown().await;
+    drop(engine);
+
+    let engine = fixture.open("claude");
+    let restored = engine
+        .read_session_history(&session, HistoryWindow::Latest)
+        .unwrap();
+    assert_eq!(restored.entries.len(), 3);
+    assert_eq!(
+        restored.entries[0].progress.as_ref().unwrap().usage,
+        Some(original)
+    );
+    let second = restored.entries[1].progress.as_ref().unwrap();
+    let usage = second.usage.unwrap();
+    assert_eq!(usage.source, TurnUsageSource::ClaudeAssistantReports);
+    assert_eq!(usage.coverage, TurnUsageCoverage::Partial);
+    assert_eq!(usage.counts.input_tokens, Some(10));
+    assert_eq!(usage.counts.output_tokens, Some(5));
+    assert_eq!(usage.counts.reasoning_output_tokens, None);
+    assert_eq!(second.context.unwrap().used_tokens, 15);
+    assert_eq!(
+        second.tasks.as_ref().unwrap().steps[0].status,
+        TaskStatus::InProgress
+    );
+    assert_eq!(restored.entries[2].status, TurnStatus::Completed);
+    assert!(restored.entries[2].progress.is_none());
+}

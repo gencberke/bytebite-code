@@ -51,6 +51,15 @@ impl Engine {
         if !turn.status.is_active() {
             return;
         }
+        if let ProviderEvent::UsageFinalized { usage } = &event {
+            if usage.is_valid()
+                && let Some(runtime) = state.runtimes.get_mut(session_id)
+                && runtime.turn_id == turn_id
+            {
+                runtime.final_usage = Some(*usage);
+            }
+            return;
+        }
         if let ProviderEvent::VersionDetected { version, tested } = &event {
             // A Turn's provider was bound at acceptance. A later draft inspection
             // belongs to a newer generation and must not be overwritten by it.
@@ -167,8 +176,49 @@ impl Engine {
         };
         match event {
             ProviderEvent::VersionDetected { .. }
+            | ProviderEvent::UsageFinalized { .. }
             | ProviderEvent::SteeringReady
             | ProviderEvent::SteerResult { .. } => unreachable!(),
+            ProviderEvent::TasksUpdated { tasks } => {
+                if !tasks.is_valid()
+                    || turn
+                        .progress
+                        .as_ref()
+                        .and_then(|progress| progress.tasks.as_ref())
+                        == Some(&tasks)
+                {
+                    return;
+                }
+                let mut turn = turn.clone();
+                turn.progress
+                    .get_or_insert_with(TurnProgress::default)
+                    .tasks = Some(tasks);
+                changes.push(EntityUpdate::TurnChanged {
+                    session_id: session_id.into(),
+                    turn,
+                });
+            }
+            ProviderEvent::UsageUpdated { usage, context } => {
+                let mut turn = turn.clone();
+                let mut progress = turn.progress.take().unwrap_or_default();
+                let previous = progress.clone();
+                if let Some(usage) = usage.filter(|usage| {
+                    usage.coverage == TurnUsageCoverage::Partial && usage.is_valid()
+                }) {
+                    progress.usage = Some(usage);
+                }
+                if let Some(context) = context.filter(|context| context.max_tokens != Some(0)) {
+                    progress.context = Some(context);
+                }
+                if progress == previous {
+                    return;
+                }
+                turn.progress = Some(progress);
+                changes.push(EntityUpdate::TurnChanged {
+                    session_id: session_id.into(),
+                    turn,
+                });
+            }
             ProviderEvent::ModelResolved { model } => {
                 if !valid_resolved_model(&model) || turn.resolved_model.is_some() {
                     return;
@@ -496,6 +546,19 @@ impl Engine {
                         TurnStatus::Failed
                     }
                 };
+                if let Some(mut usage) = state
+                    .runtimes
+                    .get(session_id)
+                    .filter(|runtime| runtime.turn_id == turn_id)
+                    .and_then(|runtime| runtime.final_usage)
+                {
+                    if turn.status != TurnStatus::Completed {
+                        usage.coverage = TurnUsageCoverage::Partial;
+                    }
+                    turn.progress
+                        .get_or_insert_with(TurnProgress::default)
+                        .usage = Some(usage);
+                }
                 turn.settled_at_ms = Some(now());
                 if turn.status != TurnStatus::Completed {
                     summary.queue.paused = true;

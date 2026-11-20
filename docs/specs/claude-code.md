@@ -257,7 +257,7 @@ labels.
 | App quits or crashes mid-Turn | On relaunch, the owned runtime is reaped before any send; the Turn is interrupted; the Session stays continuable. Claude Code leaves that Turn unfinished in its transcript. |
 | Conversation missing on resume | Observed: exit 1, `No conversation found with session ID`, an error `result`. Failed Turn, text kept, no replacement. |
 | Workspace deleted mid-Turn | The provider warns and shell commands fail; the adapter shows the warning; the Turn settles from `result`. |
-| Usage | Not built yet (token usage is remaining M1 work). Intended: shown only when reported; resumed-conversation totals are documented as cumulative and are not summed again; cost is labelled as an estimate. |
+| Usage | The engine records reported root usage and context under [Turn progress](turn-progress.md). Resumed-conversation totals are kept out of current Turn usage. Desktop display and native verification are pending. |
 
 ## Acceptance scenarios
 

@@ -17,6 +17,10 @@ fn quote(path: &Path) -> String {
 }
 
 fn fixture(root: &Path) -> (Engine, PathBuf, PathBuf) {
+    fixture_for(root, "ordinary")
+}
+
+fn fixture_for(root: &Path, scenario: &str) -> (Engine, PathBuf, PathBuf) {
     let control = root.join("control");
     let workspace = root.join("workspace");
     std::fs::create_dir_all(&control).unwrap();
@@ -34,7 +38,7 @@ fn fixture(root: &Path) -> (Engine, PathBuf, PathBuf) {
     .canonicalize()
     .unwrap();
     let script = format!(
-        "#!/bin/sh\nexport SPHYRNA_CODEX_SCENARIO='ordinary'\nexport SPHYRNA_CODEX_CONTROL_DIR={}\nif [ \"${{1:-}}\" = '--version' ]; then\n  /bin/pwd -P >> {}\n  if [ -f host-sentinel ]; then : > {}; fi\n  if [ -f {} ]; then\n    printf '%s' \"$$\" > {}\n    /usr/bin/python3 -c 'import os,sys,time; os.setsid(); open(sys.argv[1],\"w\").write(str(os.getpid())); time.sleep(60)' {} &\n    wait\n    exit 0\n  fi\n  if [ -f {} ]; then exec /usr/bin/python3 -c 'print(\"x\" * 70000)'; fi\n  if [ -f {} ]; then printf 'broken\\n'; exit 13; fi\nfi\nexec {} \"$@\"\n",
+        "#!/bin/sh\nexport SPHYRNA_CODEX_SCENARIO='{scenario}'\nexport SPHYRNA_CODEX_CONTROL_DIR={}\nif [ \"${{1:-}}\" = '--version' ]; then\n  /bin/pwd -P >> {}\n  if [ -f host-sentinel ]; then : > {}; fi\n  if [ -f {} ]; then\n    printf '%s' \"$$\" > {}\n    /usr/bin/python3 -c 'import os,sys,time; os.setsid(); open(sys.argv[1],\"w\").write(str(os.getpid())); time.sleep(60)' {} &\n    wait\n    exit 0\n  fi\n  if [ -f {} ]; then exec /usr/bin/python3 -c 'print(\"x\" * 70000)'; fi\n  if [ -f {} ]; then printf 'broken\\n'; exit 13; fi\nfi\nexec {} \"$@\"\n",
         quote(&control),
         quote(&control.join("cwds")),
         quote(&control.join("saw-host-sentinel")),
@@ -1230,4 +1234,102 @@ async fn codex_ignores_late_steer_response_and_plan_has_no_steering_path() {
     );
     assert_eq!(peer_requests(&control, "turn/steer").len(), 2);
     engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn codex_turn_progress_fences_prior_usage_and_keeps_plan_and_tasks_after_restart() {
+    use sphyrna_contracts::{
+        EngineUpdate, HistoryWindow, TaskStatus, TurnUsageCoverage, TurnUsageSource,
+    };
+    let directory = TempDir::new().unwrap();
+    let (engine, _, _) = fixture_for(directory.path(), "turn-progress");
+    ready(&engine).await;
+    let mut events = engine.subscribe().events;
+    let started = engine.dispatch(Command::StartSession {
+        command_id: "start-progress".into(),
+        text: "report a plan and tasks".into(),
+    });
+    assert!(started.accepted, "{started:?}");
+    let session = started.session_id.unwrap();
+    wait(|| {
+        engine.read_session_control(&session).is_ok_and(|state| {
+            state
+                .latest_turn
+                .is_some_and(|turn| turn.status == TurnStatus::Completed)
+        })
+    })
+    .await;
+    let mut live_ids = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let EngineUpdate::TurnChanged { turn, .. } = event.update
+            && let Some(tasks) = turn.progress.and_then(|progress| progress.tasks)
+        {
+            live_ids.push(
+                tasks
+                    .steps
+                    .into_iter()
+                    .map(|step| step.id)
+                    .collect::<Vec<_>>(),
+            );
+        }
+    }
+    assert!(live_ids.len() >= 2);
+    assert!(live_ids.iter().all(|ids| ids == &["step-1", "step-2"]));
+    engine.shutdown().await;
+    drop(engine);
+
+    let (reopened, _, _) = fixture_for(directory.path(), "turn-progress");
+    let first = reopened
+        .read_session_history(&session, HistoryWindow::Latest)
+        .unwrap()
+        .entries
+        .pop()
+        .unwrap();
+    let first_progress = first.progress.unwrap();
+    let first_usage = first_progress.usage.unwrap();
+    assert_eq!(first_usage.source, TurnUsageSource::CodexThreadCounters);
+    assert_eq!(first_usage.coverage, TurnUsageCoverage::Complete);
+    assert_eq!(first_usage.counts.input_tokens, Some(260));
+    assert_eq!(first_usage.counts.output_tokens, Some(25));
+    assert_eq!(first_progress.context.unwrap().used_tokens, 175);
+    assert_eq!(first.plan_count, 1);
+    let tasks = first_progress.tasks.unwrap();
+    assert_eq!(tasks.steps[0].status, TaskStatus::Completed);
+    assert_eq!(tasks.steps[1].status, TaskStatus::InProgress);
+
+    let follow = reopened.dispatch(Command::SendMessage {
+        command_id: "resume-progress".into(),
+        session_id: session.clone(),
+        text: "repeat counters".into(),
+    });
+    assert!(follow.accepted, "{follow:?}");
+    wait(|| {
+        reopened
+            .read_session_control(&session)
+            .unwrap()
+            .latest_turn
+            .is_some_and(|turn| turn.position == 1 && turn.status == TurnStatus::Completed)
+    })
+    .await;
+    reopened.shutdown().await;
+    drop(reopened);
+
+    let (restored, _, _) = fixture_for(directory.path(), "turn-progress");
+    let page = restored
+        .read_session_history(&session, HistoryWindow::Latest)
+        .unwrap();
+    assert_eq!(page.entries.len(), 2);
+    let progress = page.entries[1].progress.as_ref().unwrap();
+    let usage = progress.usage.unwrap();
+    assert_eq!(usage.coverage, TurnUsageCoverage::Complete);
+    assert_eq!(usage.counts.input_tokens, Some(80));
+    assert_eq!(usage.counts.output_tokens, Some(14));
+    assert_eq!(usage.counts.cached_input_tokens, Some(8));
+    assert_eq!(usage.counts.reasoning_output_tokens, Some(7));
+    assert_eq!(progress.context.unwrap().used_tokens, 38);
+    assert_eq!(progress.context.unwrap().max_tokens, Some(1000));
+    assert_eq!(
+        page.entries[0].progress.as_ref().unwrap().usage,
+        Some(first_usage)
+    );
 }

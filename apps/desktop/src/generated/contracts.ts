@@ -85,9 +85,29 @@ export type MessageQueue = { entries: Array<QueuedMessage>, paused: boolean, pau
 
 export type QueuedMessage = { workModes: WorkModes | null, id: string, text: string, modelSelection: ModelSelection, runtimeMode: string, };
 
+export type TaskStatus = "pending" | "inProgress" | "completed";
+
+export type TurnTask = { id: string, text: string, status: TaskStatus, };
+
+export type TurnTasks = { explanation: string | null, steps: Array<TurnTask>, };
+
+export type TokenCounts = { inputTokens: number | null, outputTokens: number | null, cachedInputTokens: number | null, cacheCreationInputTokens: number | null, reasoningOutputTokens: number | null, };
+
+export type TurnUsageSource = "codexThreadCounters" | "claudeResult" | "claudeAssistantReports";
+
+export type TurnUsageCoverage = "partial" | "complete";
+
+export type TurnUsageScope = "mainAgent";
+
+export type TurnUsage = { counts: TokenCounts, source: TurnUsageSource, coverage: TurnUsageCoverage, scope: TurnUsageScope, };
+
+export type TurnContextUsage = { usedTokens: number, maxTokens: number | null, };
+
+export type TurnProgress = { tasks: TurnTasks | null, usage: TurnUsage | null, context: TurnContextUsage | null, };
+
 export type TurnStatus = "working" | "stopping" | "completed" | "interrupted" | "failed";
 
-export type Turn = { automaticRestartChain?: Array<number>, workModes: WorkModes | null, position: number, id: string, sessionId: string, modelSelection: ModelSelection, resolvedModel?: string | null, runtimeMode: string, status: TurnStatus, error: string | null, startedAtMs: number, settledAtMs: number | null, };
+export type Turn = { automaticRestartChain?: Array<number>, progress?: TurnProgress, workModes: WorkModes | null, position: number, id: string, sessionId: string, modelSelection: ModelSelection, resolvedModel?: string | null, runtimeMode: string, status: TurnStatus, error: string | null, startedAtMs: number, settledAtMs: number | null, };
 
 export type ItemKind = "userMessage" | "assistantMessage" | "reasoning" | "commandExecution" | "fileChange" | "tool" | "notice" | "plan";
 
@@ -137,7 +157,7 @@ export type HistoryWorkItem = { title: HistoryTextValue, status: WorkStatus, out
 
 export type HistoryItem = { id: string, sessionId: string, turnId: string, position: number, kind: ItemKind, completed: boolean, createdAtMs: number, text: HistoryTextValue, work: HistoryWorkItem | null, };
 
-export type TurnOverview = { id: string, sessionId: string, position: number, status: TurnStatus, startedAtMs: number, settledAtMs: number | null, modelProvider: HistoryTextValue, modelId: HistoryTextValue, modelEffort: HistoryTextValue | null, resolvedModel?: string | null, runtimeMode: HistoryTextValue, error: HistoryTextValue | null, userMessage: HistoryItem, finalAssistantMessage: HistoryItem | null, itemCount: number, requestCount: number, noticeCount: number, planCount: number, hasUnfinishedContent: boolean, hasUnfinishedMessageContent: boolean, };
+export type TurnOverview = { progress?: TurnProgress, id: string, sessionId: string, position: number, status: TurnStatus, startedAtMs: number, settledAtMs: number | null, modelProvider: HistoryTextValue, modelId: HistoryTextValue, modelEffort: HistoryTextValue | null, resolvedModel?: string | null, runtimeMode: HistoryTextValue, error: HistoryTextValue | null, userMessage: HistoryItem, finalAssistantMessage: HistoryItem | null, itemCount: number, requestCount: number, noticeCount: number, planCount: number, hasUnfinishedContent: boolean, hasUnfinishedMessageContent: boolean, };
 
 export type SessionControl = { restartContinuation?: RestartContinuation, epoch: string, sequence: number, sessionId: string, summary: SessionSummary, latestTurn: TurnOverview | null, runtimePresent: boolean, pendingRequests: Array<ApprovalRequest>, };
 

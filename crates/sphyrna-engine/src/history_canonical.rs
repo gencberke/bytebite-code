@@ -89,6 +89,10 @@ pub(super) fn turn(db: &Connection, id: &str) -> Result<Turn, String> {
             .resolved_model
             .as_ref()
             .is_some_and(|model| !super::provider_ingest::valid_resolved_model(model))
+        || header
+            .progress
+            .as_ref()
+            .is_some_and(|progress| !progress.is_valid())
         || serde_json::to_string(&header.status).map_err(|e| e.to_string())? != status
     {
         return Err("Normalized Turn identity differs".into());
@@ -107,6 +111,7 @@ pub(super) fn turn(db: &Connection, id: &str) -> Result<Turn, String> {
             effort: optional_text(db, &session, id, "modelEffort", &header.model_effort)?,
         },
         resolved_model: header.resolved_model,
+        progress: header.progress,
         work_modes: header.work_modes,
         runtime_mode: text(db, &session, id, "runtimeMode", &header.runtime_mode)?,
         error: optional_text(db, &session, id, "error", &header.error)?,
@@ -276,6 +281,7 @@ pub(super) fn action_turn(db: &Connection, summary: &SessionSummary) -> Result<T
         settled_at_ms: header.settled_at_ms,
         model_selection: summary.latest_model_selection.clone(),
         resolved_model: header.resolved_model,
+        progress: header.progress,
         work_modes: header.work_modes,
         runtime_mode: text(
             db,

@@ -200,6 +200,10 @@ pub(super) fn verify_turn_header(
             .resolved_model
             .as_ref()
             .is_some_and(|model| !super::provider_ingest::valid_resolved_model(model))
+        || turn
+            .progress
+            .as_ref()
+            .is_some_and(|progress| !progress.is_valid())
         || row.status.as_deref() != serde_json::to_string(&turn.status).ok().as_deref()
     {
         return Err(invalid());
@@ -923,6 +927,7 @@ impl HistoryStore {
             model_id: turn.model_id,
             model_effort: turn.model_effort,
             resolved_model: turn.resolved_model,
+            progress: turn.progress,
             runtime_mode: turn.runtime_mode,
             error: turn.error,
             user_message,
