@@ -5,6 +5,8 @@ edition.workspace = true
 
 [dependencies]
 sphyrna-contracts = { path = "../sphyrna-contracts" }
+base64 = "0.22"
+serde_json.workspace = true
 async-trait.workspace = true
 serde.workspace = true
 tokio.workspace = true

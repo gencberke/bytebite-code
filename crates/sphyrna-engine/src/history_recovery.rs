@@ -38,12 +38,23 @@ struct ActiveTurn {
     pending: Vec<PendingRequest>,
 }
 
+#[cfg(test)]
 pub(super) fn startup(
     store: &mut HistoryStore,
     summaries: &mut [SessionSummary],
     notice: &str,
     timestamp: f64,
-) -> Result<u32, String> {
+) -> Result<(u32, HashMap<String, super::restart_continuation::Offer>), String> {
+    startup_with_registry(store, summaries, None, notice, timestamp)
+}
+
+pub(super) fn startup_with_registry(
+    store: &mut HistoryStore,
+    summaries: &mut [SessionSummary],
+    registry: Option<&super::ProviderRegistry>,
+    notice: &str,
+    timestamp: f64,
+) -> Result<(u32, HashMap<String, super::restart_continuation::Offer>), String> {
     let tx = store.connection.transaction().map_err(|e| e.to_string())?;
     let mut sequence: u32 = tx
         .query_row("SELECT sequence FROM metadata WHERE id=1", [], |row| {
@@ -254,8 +265,39 @@ pub(super) fn startup(
     }
 
     let mut interrupted = HashSet::new();
+    let mut offers = HashMap::new();
     let mut changes = 0_u32;
     for mut turn in active {
+        let summary = summaries
+            .iter()
+            .find(|summary| summary.id == turn.session)
+            .expect("validated active Session");
+        if turn.header.status == TurnStatus::Working
+            && turn.pending.is_empty()
+            && summary.queue.entries.is_empty()
+            && summary
+                .provider_conversation_reference
+                .as_ref()
+                .is_some_and(|id| !id.trim().is_empty())
+        {
+            // Accepted input alone is not evidence that a provider Turn started.
+            let observed: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind<>'\"userMessage\"')",
+                params![turn.session, turn.header.id], |row| row.get(0),
+            ).map_err(|error| error.to_string())?;
+            if observed {
+                offers.insert(
+                    turn.session.clone(),
+                    super::restart_continuation::Offer::new(
+                        turn.header.id.clone(),
+                        turn.header
+                            .automatic_restart_chain
+                            .clone()
+                            .unwrap_or_default(),
+                    ),
+                );
+            }
+        }
         for mut pending in turn.pending {
             pending.request.status = RequestStatus::Expired;
             pending.request.uncertain = pending.request.selected_option.is_some()
@@ -322,8 +364,37 @@ pub(super) fn startup(
     let mut summary_updates = Vec::new();
     for (index, original) in summaries.iter().enumerate() {
         let changed = interrupted.contains(&original.id);
-        if changed || (!original.queue.entries.is_empty() && !original.queue.paused) {
-            let mut summary = original.clone();
+        let mut summary = original.clone();
+        if let Some(update) = super::steering::recover_steer(&tx, &mut summary)? {
+            write_current_update(&tx, &update)?;
+            history_index::index_update(&tx, &update)?;
+            bump(&mut changes)?;
+        }
+        let current_home = registry
+            .and_then(|registry| registry.adapter(&original.provider_instance))
+            .and_then(|provider| {
+                provider.configuration_directory(std::path::Path::new(&original.workspace))
+            });
+        let bound_legacy = original.provider_config_home.is_none() && current_home.is_some();
+        if bound_legacy {
+            summary.provider_config_home = current_home.clone();
+        }
+        const DIRECTORY_CHANGED: &str =
+            "Restore the original provider configuration directory to continue this Session";
+        if let Some(saved) = &summary.provider_config_home
+            && registry
+                .is_some_and(|registry| registry.adapter(&original.provider_instance).is_some())
+        {
+            if current_home.as_ref() != Some(saved) {
+                summary.continuation_unavailable_reason = Some(DIRECTORY_CHANGED.into());
+            } else if summary.continuation_unavailable_reason.as_deref() == Some(DIRECTORY_CHANGED)
+                && summary.provider_conversation_reference.is_some()
+            {
+                summary.continuation_unavailable_reason = None;
+            }
+        }
+        let hold = changed || (!original.queue.entries.is_empty() && !original.queue.paused);
+        if hold {
             if changed {
                 summary.latest_turn_status = TurnStatus::Interrupted;
             }
@@ -333,6 +404,8 @@ pub(super) fn startup(
             summary.pending_requests = 0;
             summary.pending_questions = 0;
             summary.last_activity_at_ms = timestamp;
+        }
+        if summary != *original {
             let update = EntityUpdate::SessionChanged {
                 session: summary.clone(),
             };
@@ -353,5 +426,5 @@ pub(super) fn startup(
     for (index, summary) in summary_updates {
         summaries[index] = summary;
     }
-    Ok(sequence)
+    Ok((sequence, offers))
 }

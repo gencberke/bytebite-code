@@ -70,6 +70,25 @@ preflight rules remain unchanged. Keeping the catalog rather than clearing it
 remains an owner choice (PC-08); it is not persisted and makes no claim about
 identity across runs.
 
+## Provider PATH on macOS
+
+The ordinary desktop host starts one background login-shell PATH lookup per app
+process. This runs independently of the provider checks. Codex and Claude use
+the result for both executable discovery and the PATH of provider processes
+and their child tools. This also applies when a provider instance sets an
+explicit executable. Provider profiles retain their own configuration home.
+
+The login shell's absolute PATH entries lead, then inherited entries, then
+standard user and system locations. Duplicates keep their first position. The
+host reads only PATH and leaves its own environment unchanged. The probe tries
+the preferred shell, the account shell and the system zsh in that order, and
+may try the launchd PATH within the same five-second budget. An unsuccessful,
+incompatible, overlong or timed-out probe leaves the inherited and standard
+locations available. It does not report a provider error by itself.
+
+The acceptance host uses the controlled test environment without starting the
+login shell.
+
 ## Safety boundary and limitations
 
 The Codex adapter's existing passive path checks the executable version, initializes
@@ -83,21 +102,14 @@ are distinct from installed-CLI evidence; live service sign-in is not proven by
 a local auth report. The real provider Settings source maps both Codex and
 Claude checks, and the host registers the `claude` instance beside `default`.
 
-The current provider registry is immutable during an engine run and E1 defines no
-provider-configuration setting. Consequently the host/startup and workspace triggers
-are connected, but automatic invalidation from a real provider-settings edit remains
-open. The future settings owner must invoke the instance-scoped invalidation after
-its durable change, without using a retry to reassign an existing instance ID.
-
-The registry also cannot detect a caller or external environment remapping the same
-ID to a different driver or account across restarts. Codex discovery can resolve a
-different executable and the account response is not retained as a durable identity.
-Do not expose instance reassignment or claim account-safe continuation until an
-identity scheme, legacy migration and recovery policy are decided. One alternative
-is a separately persisted driver and account identity with migration; another is a
-loader that guarantees immutable binding and blocks ambiguous existing Sessions.
-Both require owner and implementation review. A retry is a check of the existing
-binding, not permission to substitute another instance.
+The ordinary desktop host supports named profiles. Committing an add or a
+configuration edit triggers a check for that instance. Removal retires its
+binding, fences outstanding checks and clears the old check row. A running
+Turn keeps its adapter. An admission already checking an edited binding
+revalidates its revision before it can start. Other instances keep their
+checks and acknowledgements. A profile edit that selects a different driver
+or configuration directory starts with an empty catalog. See the
+[registry](provider-registry.md) for the Session and restart rules.
 
 ## Provisional default Codex presentation
 
@@ -114,10 +126,10 @@ last-successful catalog is labelled stale and cannot supply a usable selection.
 Capabilities come from the adapter; plan support comes from its work-mode catalog.
 Instance creation/edit/removal and other unimplemented settings pages are absent
 in real mode. Mock still exposes their simulated M1 experience. The existing
-launch Check action validates the typed workspace, and saved Session model/options
-remain fixed. Provider success/acknowledgement does not validate an invalid workspace.
+launch Check action validates the typed workspace. A saved Session can configure
+its next model and options through the engine. Provider success/acknowledgement does not validate an invalid workspace.
 
 [Journey evidence](../journeys.md#r5-j01-automatic-provider-state) records the native
 flow and independent code/design review. Visual coverage remains partial and
-owner acceptance is pending. Real instance identity/CRUD and complete
-provider-specific failure classification remain later integration work.
+owner acceptance is pending. The provider Settings view still needs to connect profile management and
+verify provider-specific failure feedback.

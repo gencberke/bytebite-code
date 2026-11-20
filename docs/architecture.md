@@ -222,8 +222,9 @@ A2 exercised disposable stores; the owner's store/workspaces were not used.
 Explicit Quit awaits owned runtimes. Startup recovery interrupts active work and
 expires dead-process Requests without replay. Completed history remains readable
 without provider availability. Sessions retain provider-native conversation
-references for explicit follow-up; prior Items/Requests are not replayed and no
-replacement conversation is invented. [Session lifecycle](specs/session-lifecycle.md),
+references for follow-up. After orphan cleanup, eligible interrupted Turns can receive
+a fresh continuation, manually or through the opt-in countdown. Earlier Items and
+Requests are never replayed. [Session lifecycle](specs/session-lifecycle.md),
 [durable history](specs/durable-history.md) and [continuation](specs/session-continuation.md)
 retain their surviving guarantees; the paging extension changes the read boundary.
 
@@ -321,10 +322,12 @@ Start with the fewest that keep the boundaries enforceable. Split further only w
 | adapter crates | `sphyrna-codex` and `sphyrna-claude`: provider protocol and policy translation. | contracts, provider, runtime |
 | `apps/desktop/src-tauri` | The binary: wires adapters into the engine and exposes it to the web view.                | everything above         |
 
-Production dependencies preserve these boundaries: the engine never depends on an adapter crate or Tauri, and adapters never depend on the engine. A driver's headless integration tests may link the engine as a dev dependency; it is absent from the production dependency graph. Adapter protocol details are in each adapter crate's README. The production host preserves
-`default` as Codex and registers Claude separately as `claude`; new-session UI
-selection is not connected by this engine slice. Existing Sessions and recovery
-records never change owner when the primary provider changes.
+Production dependencies preserve these boundaries: the engine never depends on an adapter crate or Tauri, and adapters never depend on the engine. A driver's headless integration tests may link the engine as a dev dependency; it is absent from the production dependency graph. Adapter protocol details are in each adapter crate's README. The production host registers the built-in Codex and Claude adapters and supplies the
+factory for named profiles. The engine owns profile revisions and binds each Session to
+its provider instance and native configuration directory. The runtime passes the selected
+profile's home to each child and uses the same resolved executable search path for
+provider discovery and launch. See [provider registry](specs/provider-registry.md) and
+[provider checks](specs/provider-checks.md).
 
 The mechanical check `pnpm check:rust-boundaries` walks declared normal/build
 workspace dependency paths, including optional and target-specific declarations;

@@ -1,6 +1,8 @@
 //! macOS runtime ownership: a private launchd job gives fork/exec descendants an
 //! inherited kernel coalition, independent of current parents and process groups.
 pub const FRAME_LIMIT: usize = 8 * 1024 * 1024;
+mod shell_path;
+pub use shell_path::{prepare_provider_path, provider_path};
 
 use serde::{Deserialize, Serialize};
 use sphyrna_provider::RuntimeRegistry;
@@ -8,6 +10,25 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+
+/// Resolve the native CLI home in the same working directory as its process.
+pub fn configuration_directory(
+    configured: Option<&Path>,
+    variable: &str,
+    default_folder: &str,
+    workspace: &Path,
+) -> Option<PathBuf> {
+    let path = configured
+        .map(Path::to_owned)
+        .or_else(|| {
+            std::env::var_os(variable)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        })
+        .or_else(|| std::env::home_dir().map(|home| home.join(default_folder)))?;
+    let absolute = workspace.join(path);
+    Some(absolute.canonicalize().unwrap_or(absolute))
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Identity {
@@ -30,6 +51,8 @@ struct Bootstrap {
     environment: Vec<(Vec<u8>, Vec<u8>)>,
     #[serde(default)]
     version_probe: bool,
+    #[serde(default)]
+    request_input: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -42,6 +65,7 @@ pub struct VersionStatus {
 mod mac {
     use super::*;
     use std::{
+        collections::BTreeMap,
         ffi::{CStr, OsString},
         fs::OpenOptions,
         io::{self, Read, Write},
@@ -351,15 +375,35 @@ mod mac {
             workspace: &Path,
             arguments: &[&str],
             registry: Option<Arc<dyn RuntimeRegistry>>,
+            home_environment: Option<(&str, &Path)>,
         ) -> Result<(Self, Input, Output), String> {
-            Self::spawn_mode(executable, workspace, arguments, registry, false).await
+            Self::spawn_mode(
+                executable,
+                workspace,
+                arguments,
+                registry,
+                home_environment,
+                false,
+                false,
+            )
+            .await
         }
         pub async fn spawn_version(
             executable: &Path,
             workspace: &Path,
             registry: Option<Arc<dyn RuntimeRegistry>>,
+            home_environment: Option<(&str, &Path)>,
         ) -> Result<(Self, Input, Output), String> {
-            Self::spawn_mode(executable, workspace, &["--version"], registry, true).await
+            Self::spawn_mode(
+                executable,
+                workspace,
+                &["--version"],
+                registry,
+                home_environment,
+                true,
+                false,
+            )
+            .await
         }
         /// Run a bounded, noninteractive probe and retain its exit status.
         pub async fn spawn_probe(
@@ -367,16 +411,50 @@ mod mac {
             workspace: &Path,
             arguments: &[&str],
             registry: Option<Arc<dyn RuntimeRegistry>>,
+            home_environment: Option<(&str, &Path)>,
         ) -> Result<(Self, Input, Output), String> {
-            Self::spawn_mode(executable, workspace, arguments, registry, true).await
+            Self::spawn_mode(
+                executable,
+                workspace,
+                arguments,
+                registry,
+                home_environment,
+                true,
+                false,
+            )
+            .await
         }
+
+        /// Run a bounded request with prompt input and retain the child's exit status.
+        pub async fn spawn_request(
+            executable: &Path,
+            workspace: &Path,
+            arguments: &[&str],
+            registry: Arc<dyn RuntimeRegistry>,
+            home_environment: Option<(&str, &Path)>,
+        ) -> Result<(Self, Input, Output), String> {
+            Self::spawn_mode(
+                executable,
+                workspace,
+                arguments,
+                Some(registry),
+                home_environment,
+                true,
+                true,
+            )
+            .await
+        }
+
         async fn spawn_mode(
             executable: &Path,
             workspace: &Path,
             arguments: &[&str],
             registry: Option<Arc<dyn RuntimeRegistry>>,
+            home_environment: Option<(&str, &Path)>,
             version_probe: bool,
+            request_input: bool,
         ) -> Result<(Self, Input, Output), String> {
+            let path_environment = provider_path().await;
             let own = identity(std::process::id())
                 .ok_or("Provider runtime ownership is unavailable on this macOS version")?;
             let current = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -477,13 +555,30 @@ mod mac {
             }
             job.root = root;
             job.record()?;
+            // Send the child environment through the existing private socket, not the job plist.
+            let mut environment: BTreeMap<_, _> = std::env::vars_os().collect();
+            if let Some(path) = path_environment {
+                environment.insert("PATH".into(), path);
+            }
+            if let Some((key, home)) = home_environment {
+                // Recheck the configured path immediately before authorizing the launcher.
+                if !home
+                    .canonicalize()
+                    .is_ok_and(|resolved| resolved == home && resolved.is_dir())
+                {
+                    return Err("The configured provider directory is missing or has changed. Restore it and retry.".into());
+                }
+                environment.insert(key.into(), home.as_os_str().to_owned());
+            }
             let bootstrap = Bootstrap {
                 executable: executable.as_os_str().as_bytes().to_vec(),
                 arguments: arguments.iter().map(|a| a.as_bytes().to_vec()).collect(),
-                environment: std::env::vars_os()
+                environment: environment
+                    .into_iter()
                     .map(|(k, v)| (k.as_bytes().to_vec(), v.as_bytes().to_vec()))
                     .collect(),
                 version_probe,
+                request_input,
             };
             let bytes = serde_json::to_vec(&bootstrap).map_err(|e| e.to_string())?;
             if bytes.len() > crate::FRAME_LIMIT {
@@ -602,17 +697,8 @@ mod mac {
             BlockingStream::connect(directory.join("stdin.sock")).map_err(|e| e.to_string())?;
         let output =
             BlockingStream::connect(directory.join("stdout.sock")).map_err(|e| e.to_string())?;
-        input.shutdown(Shutdown::Write).map_err(|e| e.to_string())?;
+        let bootstrap = read_bootstrap(&mut input)?;
         output.shutdown(Shutdown::Read).map_err(|e| e.to_string())?;
-        let mut length = [0; 4];
-        input.read_exact(&mut length).map_err(|e| e.to_string())?;
-        let length = u32::from_be_bytes(length) as usize;
-        if length > crate::FRAME_LIMIT {
-            return Err("Runtime launch data is oversized".into());
-        }
-        let mut bytes = vec![0; length];
-        input.read_exact(&mut bytes).map_err(|e| e.to_string())?;
-        let bootstrap: Bootstrap = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
         // Read exactly the launch frame so no following JSONL bytes are consumed.
         // Separate sockets preserve independent stdin closure and stdout draining.
         let mut command = Command::new(OsString::from_vec(bootstrap.executable));
@@ -627,13 +713,19 @@ mod mac {
             )
             .stderr(Stdio::null());
         if bootstrap.version_probe {
-            drop(input);
+            let stdin = if bootstrap.request_input {
+                let input: std::os::fd::OwnedFd = input.into();
+                Stdio::from(input)
+            } else {
+                drop(input);
+                Stdio::null()
+            };
             // Keep one copy open until the status file is durable enough to read.
             // The provider and every descendant remain in this launchd coalition.
             let child_output: std::os::fd::OwnedFd =
                 output.try_clone().map_err(|e| e.to_string())?.into();
             let status = match command
-                .stdin(Stdio::null())
+                .stdin(stdin)
                 .stdout(Stdio::from(child_output))
                 .spawn()
             {
@@ -671,9 +763,48 @@ mod mac {
             .exec();
         Err(format!("Could not execute Provider: {error}"))
     }
+    fn read_bootstrap(input: &mut BlockingStream) -> Result<Bootstrap, String> {
+        // Probes close the host input after sending the frame. On macOS the
+        // half-close then reports ENOTCONN while the buffered frame is still readable.
+        if let Err(error) = input.shutdown(Shutdown::Write)
+            && error.raw_os_error() != Some(libc::ENOTCONN)
+        {
+            return Err(error.to_string());
+        }
+        let mut length = [0; 4];
+        input.read_exact(&mut length).map_err(|e| e.to_string())?;
+        let length = u32::from_be_bytes(length) as usize;
+        if length > crate::FRAME_LIMIT {
+            return Err("Runtime launch data is oversized".into());
+        }
+        let mut bytes = vec![0; length];
+        input.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+        serde_json::from_slice(&bytes).map_err(|error| error.to_string())
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn reads_probe_bootstrap_after_host_closes_input() {
+            let (mut host, mut launcher) = BlockingStream::pair().unwrap();
+            let bootstrap = Bootstrap {
+                executable: b"/usr/bin/true".to_vec(),
+                arguments: vec![b"--version".to_vec()],
+                environment: Vec::new(),
+                version_probe: true,
+                request_input: false,
+            };
+            let frame = serde_json::to_vec(&bootstrap).unwrap();
+            host.write_all(&(frame.len() as u32).to_be_bytes()).unwrap();
+            host.write_all(&frame).unwrap();
+            drop(host);
+            let received = read_bootstrap(&mut launcher).unwrap();
+            assert_eq!(received.executable, bootstrap.executable);
+            assert_eq!(received.arguments, bootstrap.arguments);
+            assert!(received.version_probe);
+        }
 
         struct ChildGuard(std::process::Child);
         impl Drop for ChildGuard {
@@ -720,6 +851,7 @@ mod unsupported {
             _: &Path,
             _: &[&str],
             _: Option<Arc<dyn RuntimeRegistry>>,
+            _: Option<(&str, &Path)>,
         ) -> Result<(Self, Input, Output), String> {
             Err("Provider runtime ownership is currently supported only on macOS".into())
         }
@@ -727,6 +859,7 @@ mod unsupported {
             _: &Path,
             _: &Path,
             _: Option<Arc<dyn RuntimeRegistry>>,
+            _: Option<(&str, &Path)>,
         ) -> Result<(Self, Input, Output), String> {
             Err("Provider runtime ownership is currently supported only on macOS".into())
         }
@@ -735,8 +868,18 @@ mod unsupported {
             _: &Path,
             _: &[&str],
             _: Option<Arc<dyn RuntimeRegistry>>,
+            _: Option<(&str, &Path)>,
         ) -> Result<(Self, Input, Output), String> {
             Err("Provider runtime ownership is currently supported only on macOS".into())
+        }
+        pub async fn spawn_request(
+            _: &Path,
+            _: &Path,
+            _: &[&str],
+            _: Arc<dyn RuntimeRegistry>,
+            _: Option<(&str, &Path)>,
+        ) -> Result<(Self, Input, Output), String> {
+            Err("Provider runtime ownership is only supported on macOS".into())
         }
         pub fn version_status(&self) -> Result<VersionStatus, String> {
             Err("Provider runtime ownership is currently supported only on macOS".into())
@@ -768,3 +911,41 @@ mod unsupported {
 pub use unsupported::launcher;
 #[cfg(not(target_os = "macos"))]
 pub use unsupported::{Input, Job, Output};
+
+/// Pass private input on stdin and collect bounded stdout after an owned
+/// one-shot process has exited. Stderr uses the launcher's discarded stream.
+pub async fn request(
+    executable: &Path,
+    workspace: &Path,
+    arguments: &[&str],
+    registry: Arc<dyn RuntimeRegistry>,
+    home_environment: Option<(&str, &Path)>,
+    prompt: &str,
+    output_limit: u64,
+) -> Result<Vec<u8>, String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (mut job, mut input, output) =
+        Job::spawn_request(executable, workspace, arguments, registry, home_environment).await?;
+    let result = async {
+        let mut bytes = Vec::new();
+        let send = async move {
+            input.write_all(prompt.as_bytes()).await?;
+            input.shutdown().await
+        };
+        let mut output = output.take(output_limit.saturating_add(1));
+        tokio::try_join!(send, output.read_to_end(&mut bytes))
+            .map_err(|error| format!("Could not exchange one-shot provider output: {error}"))?;
+        if bytes.len() as u64 > output_limit {
+            return Err("Provider response exceeds the title output limit".into());
+        }
+        let status = job.version_status()?;
+        if !status.success || status.error.is_some() {
+            return Err("Provider could not generate a title".into());
+        }
+        Ok(bytes)
+    }
+    .await;
+    job.cleanup()?;
+    result
+}

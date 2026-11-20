@@ -47,7 +47,7 @@ closed. The installed CLI may omit a notification when collaboration settings
 are unchanged. Post-start acknowledgement is not a pre-execution filesystem boundary. Native proposed Plan deltas become Plan
 Items and completed native text replaces streamed text. Plans remain visible
 when completed work folds and are paged separately in saved history. The task
-progress list (`turn/plan/updated`) is a different native concept.
+progress list (`turn/plan/updated`) is a separate [Turn progress](turn-progress.md) snapshot.
 
 Selections configure the next accepted message. Active Turns and existing queue
 entries retain their captured modes. Draft commands bind to the provider instance
@@ -64,6 +64,17 @@ App ids identify Sessions, Turns, Items and Requests; native ids correlate work 
 Pending approval is observable engine state. It makes the UI show attention and
 the approval card while keeping Stop available; it does not settle the Turn.
 The composer follows the Session continuation state.
+
+## Active steering
+
+Tested Codex builds advertise live steering after confirming an in-progress
+Turn in Default interaction. The recorded installed-provider evidence covers
+that interaction, so Plan and untested builds do not expose the operation.
+The adapter sends `turn/steer` with its native thread ID and expected active
+Turn ID. A response must return the same Turn ID. The intake and outcome
+rules are in [Session continuation](session-continuation.md#steer-an-active-turn).
+Source: pinned T3 Code `CodexAdapterV2.ts` and the
+[Codex controls findings](../reference/codex-controls-findings.md).
 
 ## States and transitions
 

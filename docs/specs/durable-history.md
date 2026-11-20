@@ -2,7 +2,7 @@
 
 Status: implemented. Current schema and behavior are described here; [testing](../testing.md) records prior evidence and limits. This documentation change is not a fresh acceptance run.
 
-The accepted baseline uses one local SQLite store with schema v4: Projects, Sessions, Turns, Items, Requests, command receipts, owned-runtime records and sequence metadata. The provisional [settings storage](settings-storage.md) and [provider registry](provider-registry.md) foundations extended the source to schema v6 (the current source is schema v8, below); their engine evidence and connected acceptance are separate from that baseline. One application owns a store at a time. The host supplies the application-local data directory; UI and adapters do not write it. There is no stored event log or process-bound effect-intent outbox (D-27). A2 changes the current source to schema v8 normalized history with summary/indexed-recovery startup and bounded control/page/text reads. The [paged-history extension](paged-history.md) stays draft: selected real native first-flow verification is recorded, while its full acceptance remains open. The prior eager full-history read boundary is historical.
+The accepted baseline uses one local SQLite store with schema v4: Projects, Sessions, Turns, Items, Requests, command receipts, owned-runtime records and sequence metadata. The provisional [settings storage](settings-storage.md) and [provider registry](provider-registry.md) foundations extended the source to schema v6 (the current source is schema v9, below); their engine evidence and connected acceptance are separate from that baseline. One application owns a store at a time. The host supplies the application-local data directory; UI and adapters do not write it. There is no stored event log or process-bound effect-intent outbox (D-27). A2 introduced schema v8 normalized history with summary/indexed-recovery startup and bounded control/page/text reads. The [paged-history extension](paged-history.md) stays draft: selected real native first-flow verification is recorded, while its full acceptance remains open. The prior eager full-history read boundary is historical.
 
 ## Entities and ownership
 
@@ -61,7 +61,14 @@ owner for runtime records, backfilling earlier records as `default`. Migration
 steps share one transaction, preserve existing data and follow the same
 non-destructive rules on failure or unknown newer versions.
 
-Startup recovery interrupts every active Turn, expires live Requests and is idempotent. It does not replay effects. History is readable without provider availability and while owned-runtime recovery runs. Before any new provider work, application-owned runtime records are reaped; failure retains the record and refuses work. Cleanup identifies only owned work, not unrelated processes. This does not undo workspace changes or prove their cessation at the instant of host loss. Explicit Quit awaits owned runtime cleanup and saves truthful interrupted state.
+Startup recovery interrupts every active Turn, expires live Requests and is idempotent. It does not replay effects. History is readable without provider availability and while owned-runtime recovery runs. Before any new provider work, application-owned runtime records are reaped; failure retains the record and refuses work. Cleanup identifies only owned work, not unrelated processes. This does not undo workspace changes or prove their cessation at the instant of host loss.
+
+Recovery saves the interruption and settles lost Requests before exposing any
+[restart continuation](session-continuation.md#restart-continuation).
+Explicit Quit durably marks active Turns interrupted before waiting for runtime
+cleanup. A subsequent process loss during that cleanup therefore keeps work
+held. The saved Turn includes recent automatic continuation provenance so the
+retry limit survives process loss.
 
 D-39 adds a separate passive provider check at application startup, described in
 the provisional [provider-check spec](provider-checks.md). It may inspect version,
@@ -91,6 +98,10 @@ Bound startup ownership and write waits so failure becomes an error, not an
 indefinite frozen window. Ordinary development defaults to its own application
 store; every acceptance scenario uses an explicitly isolated disposable store.
 The normal app has no test-only data-path selector, failure injection or listener.
+
+Schema v9 adds the original bytes and prepared content for
+[message attachments](message-attachments.md). Attachment ownership commits with
+the message or queued entry. Startup reclaims unclaimed draft data.
 
 ## Invariants and acceptance
 

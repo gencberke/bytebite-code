@@ -26,11 +26,15 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
         json!({"kind":"selectSession","commandId":"11","sessionId":null}),
         json!({"kind":"saveSetting","commandId":"12","setting":{"key":"key","value":null}}),
         json!({"kind":"clearSetting","commandId":"13","key":"key"}),
+        json!({"kind":"configureSessionModel","commandId":"18","sessionId":"s","expectedProviderInstance":"codex-a","expectedCatalogRevision":"rev","modelSelection":{"provider":"Codex","model":"fixture","effort":"medium"}}),
+        json!({"kind":"steerTurn","commandId":"steer","sessionId":"s","expectedTurnId":"t","expectedProviderInstance":"codex","text":"guidance"}),
+        json!({"kind":"steerQueuedMessage","commandId":"promote","sessionId":"s","expectedTurnId":"t","expectedProviderInstance":"codex","messageId":"q"}),
         json!({"kind":"queueMessage","commandId":"12","sessionId":"s","text":"next","modelSelection":{"provider":"fake","model":"m","effort":null}}),
         json!({"kind":"removeQueuedMessage","commandId":"13","sessionId":"s","messageId":"q"}),
         json!({"kind":"pauseQueue","commandId":"14","sessionId":"s"}),
         json!({"kind":"resumeQueue","commandId":"15","sessionId":"s"}),
         json!({"kind":"answerQuestion","commandId":"16","sessionId":"s","requestId":"r","answers":[{"questionId":"q","optionIds":["o"],"text":""}]}),
+        json!({"kind":"addProviderProfile","commandId":"profile","config":{"driver":"claude","displayName":"Work","configHome":"/config","executablePath":null}}),
         json!({"kind":"recheckProvider","commandId":"17","providerInstance":"codex-a"}),
     ] {
         let command: Command = serde_json::from_value(wire.clone()).unwrap();
@@ -56,6 +60,8 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
     );
     assert_eq!(
         serde_json::to_value(Snapshot {
+            provider_profiles: None,
+            restart_continuations: None,
             epoch: "run-1".into(),
             provider_checks: vec![],
             projects: vec![],
@@ -135,4 +141,15 @@ fn paged_updates_preserve_wire_tags_and_revision_fields() {
             json!({"sequence":42,"update":wire})
         );
     }
+}
+
+#[test]
+fn title_model_setting_round_trips_without_provider_credentials_or_extra_fields() {
+    use sphyrna_contracts::TitleModelSelection;
+    let model = json!({"providerInstance":"claude-work","model":"haiku","effort":null});
+    let selection: TitleModelSelection = serde_json::from_value(model.clone()).unwrap();
+    assert_eq!(serde_json::to_value(selection).unwrap(), model);
+    assert!(serde_json::from_value::<TitleModelSelection>(
+        json!({"providerInstance":"claude-work","model":"haiku","effort":"high","configDirectory":"/private"})
+    ).is_err());
 }

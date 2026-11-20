@@ -938,3 +938,36 @@ agreement with the owner first, so they could not start.
 The rules are in [AGENTS](../AGENTS.md), the [working agreement](working-agreement.md),
 the [spec workflow](workflows/spec.md), the [engine workflow](workflows/engine-slice.md),
 the [journey workflow](workflows/journey.md) and [tracking](workflows/tracking.md).
+
+## D-51: Queued work pauses on Stop and recovery
+
+Status: accepted
+
+Owner, 2026-11-20, [GEN-19](https://linear.app/gencberke/issue/GEN-19).
+The desktop app follows T3 Code's queue controls here. It offers **Resume**
+for a held queue and has no separate **Pause** button. The existing
+programmatic `PauseQueue` command remains available to engine callers.
+
+[D-39](#d-39-m1-mock-coverage-and-owner-refinements) still governs queue
+ordering and recovery. Normal completion advances queued work in FIFO order.
+Stop, failure and app restart hold remaining entries and their captured choices
+until the user resumes the queue. The [queue spec](specs/queued-messages-draft.md)
+defines the dispatch and recovery boundaries.
+
+## D-52: A provider login belongs to its configuration directory
+
+Status: accepted
+
+Owner, 2026-11-20, [GEN-16](https://linear.app/gencberke/issue/GEN-16).
+For continuation, the provider driver and its configuration directory identify
+the login context. If the user signs out of the CLI and signs in to another
+account in the same directory, an existing Session may continue there. Sphyrna
+does not require a durable personal account identifier from either CLI. A
+different driver or directory cannot silently resume the old conversation.
+See the [provider registry](specs/provider-registry.md).
+
+
+The owner delegated the legacy migration choice. At the first upgrade each
+pre-existing built-in Session adopts the CLI directory resolved at that time.
+New Sessions capture the directory on creation. Older releases recorded no
+directory with which to check the initial adoption.

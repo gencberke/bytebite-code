@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use sphyrna_contracts::{
-    Command, ModelInfo, ModelSelection, ProviderAvailability, ProviderCapabilities, TurnStatus,
+    Command, ModelInfo, ModelSelection, ProviderAvailability, ProviderCapabilities, ProviderDriver,
+    ProviderProfile, ProviderProfileConfig, Setting, TurnStatus,
 };
 use sphyrna_engine::{Engine, ProviderRegistry};
 use sphyrna_provider::{
@@ -25,6 +26,7 @@ struct ObservedRun {
 
 #[derive(Clone)]
 struct Peer {
+    config_home: Option<PathBuf>,
     name: &'static str,
     requires_setup: bool,
     untested: bool,
@@ -32,24 +34,33 @@ struct Peer {
     runs: Arc<Mutex<Vec<ObservedRun>>>,
     reaped: Arc<Mutex<Vec<String>>>,
     inspect_gate: Option<Arc<tokio::sync::Notify>>,
+    version: &'static str,
+    admission_gate: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
 }
 
 impl Peer {
     fn new(name: &'static str) -> Self {
         Self {
             name,
+            config_home: None,
             requires_setup: false,
             untested: false,
             retain_runtime: false,
             runs: Arc::new(Mutex::new(vec![])),
             reaped: Arc::new(Mutex::new(vec![])),
             inspect_gate: None,
+            version: "same-version",
+            admission_gate: None,
         }
     }
 }
 
 #[async_trait]
 impl Provider for Peer {
+    fn configuration_directory(&self, _: &std::path::Path) -> Option<PathBuf> {
+        self.config_home.clone()
+    }
+
     fn for_turn(&self) -> Arc<dyn Provider> {
         Arc::new(self.clone())
     }
@@ -71,6 +82,17 @@ impl Provider for Peer {
             tested: false,
         }))
     }
+    async fn prepare_version_owned(
+        self: Arc<Self>,
+        _: PathBuf,
+        _: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<Option<ProviderVersion>, String> {
+        if let Some((started, release)) = &self.admission_gate {
+            started.notify_one();
+            release.notified().await;
+        }
+        self.prepare_version()
+    }
     async fn inspect(
         &self,
         _: PathBuf,
@@ -81,7 +103,7 @@ impl Provider for Peer {
         }
         Ok(ProviderAvailability {
             executable: self.name.into(),
-            version: "same-version".into(),
+            version: self.version.into(),
             tested: !self.untested,
             models: vec![ModelInfo {
                 id: "model".into(),
@@ -729,5 +751,551 @@ async fn switching_during_check_cannot_overwrite_selected_draft() {
     let setup = engine.subscribe().snapshot.setup.unwrap();
     assert_eq!(setup.provider_instance, "beta-id");
     assert_eq!(setup.selection.unwrap().provider, "beta");
+    engine.shutdown().await;
+}
+
+fn active_profiles(engine: &Engine) -> Vec<ProviderProfile> {
+    engine
+        .subscribe()
+        .snapshot
+        .provider_profiles
+        .unwrap_or_default()
+}
+
+fn profile_config(name: &str, home: &std::path::Path) -> ProviderProfileConfig {
+    ProviderProfileConfig {
+        driver: ProviderDriver::Codex,
+        display_name: name.into(),
+        config_home: home.to_string_lossy().into_owned(),
+        executable_path: None,
+    }
+}
+
+fn edit_profile(
+    engine: &Engine,
+    command_id: &str,
+    previous: &ProviderProfile,
+    config: ProviderProfileConfig,
+) -> sphyrna_contracts::CommandReceipt {
+    engine.dispatch(Command::EditProviderProfile {
+        command_id: command_id.into(),
+        profile_id: previous.id.clone(),
+        expected_revision: previous.revision.clone(),
+        config,
+    })
+}
+
+async fn named_check_version(engine: &Engine, instance: &str, version: &str) {
+    wait(|| {
+        engine
+            .subscribe()
+            .snapshot
+            .provider_checks
+            .iter()
+            .any(|check| {
+                check.provider_instance == instance
+                    && !check.checking
+                    && check
+                        .availability
+                        .as_ref()
+                        .is_some_and(|availability| availability.version == version)
+            })
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn named_profile_writes_and_receipts_are_atomic_and_restore_after_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let open = || {
+        let named = Peer {
+            requires_setup: true,
+            ..Peer::new("named")
+        };
+        let providers = registry("default", &Peer::new("legacy"), None)
+            .with_named_provider_factory(move |_| Arc::new(named.clone()));
+        Engine::open_with_registry(home.path().into(), providers, root.path().into())
+    };
+    let engine = open();
+    let relative = engine.dispatch(Command::AddProviderProfile {
+        command_id: "relative".into(),
+        config: profile_config("relative", std::path::Path::new("not-absolute")),
+    });
+    assert!(!relative.accepted && relative.error.unwrap().contains("absolute"));
+    let add = Command::AddProviderProfile {
+        command_id: "add".into(),
+        config: profile_config("Personal", home.path()),
+    };
+    let added = engine.dispatch(add.clone());
+    assert!(added.accepted, "{added:?}");
+    assert_eq!(engine.dispatch(add.clone()), added);
+    let saved = active_profiles(&engine).pop().unwrap();
+    assert_eq!(
+        added.provider_profile_id.as_deref(),
+        Some(saved.id.as_str())
+    );
+    named_check_version(&engine, &saved.provider_instance, "same-version").await;
+    let duplicate = engine.dispatch(Command::AddProviderProfile {
+        command_id: "duplicate".into(),
+        config: profile_config(" personal ", home.path()),
+    });
+    assert!(!duplicate.accepted && duplicate.error.unwrap().contains("name"));
+    const KEY: &str = "sphyrna.providerProfiles";
+    for command in [
+        Command::SaveSetting {
+            command_id: "generic-save".into(),
+            setting: Setting {
+                key: KEY.into(),
+                value: serde_json::Value::Null,
+            },
+        },
+        Command::ClearSetting {
+            command_id: "generic-clear".into(),
+            key: KEY.into(),
+        },
+    ] {
+        assert!(!engine.dispatch(command).accepted);
+    }
+    assert!(
+        engine
+            .read_settings()
+            .unwrap()
+            .settings
+            .iter()
+            .all(|setting| setting.key != KEY)
+    );
+    let db = rusqlite::Connection::open(root.path().join("history.sqlite3")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER reject_edit BEFORE INSERT ON receipts WHEN NEW.command_id='edit'
+         BEGIN SELECT RAISE(ABORT, 'injected receipt failure'); END;",
+    )
+    .unwrap();
+    let edit = profile_config("Renamed", home.path());
+    let rejected = edit_profile(&engine, "edit", &saved, edit.clone());
+    assert!(!rejected.accepted && rejected.provider_profile_id.is_none());
+    assert_eq!(
+        active_profiles(&engine).as_slice(),
+        std::slice::from_ref(&saved)
+    );
+    engine.shutdown().await;
+    drop(engine);
+    db.execute_batch("DROP TRIGGER reject_edit").unwrap();
+    drop(db);
+
+    let engine = open();
+    assert_eq!(
+        active_profiles(&engine).as_slice(),
+        std::slice::from_ref(&saved)
+    );
+    assert_eq!(engine.dispatch(add), added);
+    let edited = edit_profile(&engine, "edit", &saved, edit);
+    assert!(edited.accepted, "{edited:?}");
+    let renamed = active_profiles(&engine).pop().unwrap();
+    assert_eq!(renamed.id, saved.id);
+    assert_eq!(renamed.provider_instance, saved.provider_instance);
+    assert_ne!(renamed.revision, saved.revision);
+    let before = engine.subscribe().snapshot;
+    let unchanged = edit_profile(
+        &engine,
+        "unchanged",
+        &renamed,
+        profile_config("Renamed", home.path()),
+    );
+    assert!(unchanged.accepted);
+    let after = engine.subscribe().snapshot;
+    assert_eq!(before.provider_profiles, after.provider_profiles);
+    let stale = edit_profile(
+        &engine,
+        "stale",
+        &saved,
+        profile_config("Stale", home.path()),
+    );
+    assert!(!stale.accepted && stale.error.unwrap().contains("changed"));
+    named_check_version(&engine, &renamed.provider_instance, "same-version").await;
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn named_profile_rebind_keeps_saved_conversations_and_reaping_on_the_original_binding() {
+    let root = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let replacement_home = tempfile::tempdir().unwrap();
+    let original = Peer {
+        requires_setup: true,
+        ..Peer::new("named")
+    };
+    let replacement = Peer {
+        requires_setup: true,
+        ..Peer::new("replacement")
+    };
+    let builtin = Peer::new("builtin");
+    let open = || {
+        let original = original.clone();
+        let replacement = replacement.clone();
+        let original_home = home.path().canonicalize().unwrap();
+        let providers =
+            registry("default", &builtin, None).with_named_provider_factory(move |profile| {
+                assert_eq!(profile.driver, ProviderDriver::Codex);
+                if std::path::Path::new(&profile.config_home) == original_home {
+                    Arc::new(original.clone())
+                } else {
+                    Arc::new(replacement.clone())
+                }
+            });
+        Engine::open_with_registry(work.path().into(), providers, root.path().into())
+    };
+    let engine = open();
+    assert!(
+        engine
+            .dispatch(Command::AddProviderProfile {
+                command_id: "add".into(),
+                config: profile_config("Named", home.path()),
+            })
+            .accepted
+    );
+    let profile = active_profiles(&engine).pop().unwrap();
+    assert!(
+        engine
+            .dispatch(Command::SelectProvider {
+                command_id: "select".into(),
+                provider_instance: profile.provider_instance.clone(),
+            })
+            .accepted
+    );
+    wait(|| {
+        engine
+            .subscribe()
+            .snapshot
+            .setup
+            .is_some_and(|setup| setup.selection.is_some())
+    })
+    .await;
+    let created = start(&engine, "named-start");
+    assert!(created.accepted, "{created:?}");
+    let session = created.session_id.unwrap();
+    settled(&engine, &session, 1).await;
+    wait(|| {
+        !engine
+            .read_session_control(&session)
+            .unwrap()
+            .runtime_present
+    })
+    .await;
+
+    let renamed = edit_profile(
+        &engine,
+        "rename",
+        &profile,
+        profile_config("Renamed", home.path()),
+    );
+    assert!(renamed.accepted, "{renamed:?}");
+    named_check_version(&engine, &profile.provider_instance, "same-version").await;
+    assert!(send(&engine, "same-directory", &session).accepted);
+    settled(&engine, &session, 2).await;
+    assert_eq!(
+        original.runs.lock().unwrap()[1]
+            .conversation_reference
+            .as_deref(),
+        Some("named-conversation")
+    );
+    assert!(
+        engine
+            .dispatch(Command::PauseQueue {
+                command_id: "pause".into(),
+                session_id: session.clone(),
+            })
+            .accepted
+    );
+    assert!(enqueue(&engine, "queue", &session, "named").accepted);
+
+    let renamed = active_profiles(&engine).pop().unwrap();
+    let revised = edit_profile(
+        &engine,
+        "rebind",
+        &renamed,
+        profile_config("New directory", replacement_home.path()),
+    );
+    assert!(revised.accepted, "{revised:?}");
+    let newer = active_profiles(&engine).pop().unwrap();
+    assert_eq!(newer.id, renamed.id);
+    assert_ne!(newer.provider_instance, renamed.provider_instance);
+    let old = engine.read_session_control(&session).unwrap().summary;
+    assert_eq!(old.provider_instance, profile.provider_instance);
+    assert!(old.continuation_unavailable_reason.is_some());
+    assert!(old.queue.paused);
+    assert_eq!(old.queue.entries.len(), 1);
+    assert!(
+        !engine
+            .dispatch(Command::ResumeQueue {
+                command_id: "resume-retired".into(),
+                session_id: session.clone(),
+            })
+            .accepted
+    );
+    assert!(
+        !engine
+            .dispatch(Command::Configure {
+                command_id: "select-missing-workspace".into(),
+                workspace: work.path().to_string_lossy().into_owned(),
+                model: None,
+                effort: None,
+                project_id: None,
+            })
+            .accepted
+    );
+
+    let removed = engine.dispatch(Command::RemoveProviderProfile {
+        command_id: "remove".into(),
+        profile_id: newer.id.clone(),
+        expected_revision: newer.revision.clone(),
+    });
+    assert!(removed.accepted, "{removed:?}");
+    assert!(active_profiles(&engine).is_empty());
+    engine.shutdown().await;
+    drop(engine);
+
+    let db = rusqlite::Connection::open(root.path().join("history.sqlite3")).unwrap();
+    for (id, token, instance) in [
+        ("runtime-old", "original-token", &profile.provider_instance),
+        (
+            "runtime-replacement",
+            "replacement-token",
+            &newer.provider_instance,
+        ),
+    ] {
+        db.execute(
+            "INSERT INTO owned_runtimes(id,token,provider_instance) VALUES(?1,?2,?3)",
+            rusqlite::params![id, token, instance],
+        )
+        .unwrap();
+    }
+    drop(db);
+    let engine = open();
+    wait(|| engine.subscribe().snapshot.runtime_recovery_error.is_none()).await;
+    assert_eq!(*original.reaped.lock().unwrap(), ["original-token"]);
+    assert_eq!(*replacement.reaped.lock().unwrap(), ["replacement-token"]);
+    assert!(builtin.reaped.lock().unwrap().is_empty());
+    let old = engine.detail(&session).unwrap().session;
+    assert!(old.queue.paused);
+    let removed = engine.dispatch(Command::RemoveQueuedMessage {
+        command_id: "remove-retired-message".into(),
+        session_id: session.clone(),
+        message_id: old.queue.entries[0].id.clone(),
+    });
+    assert!(removed.accepted, "{removed:?}");
+    let refused = send(&engine, "no-substitution", &session);
+    assert!(!refused.accepted && refused.error.unwrap().contains("instance is unavailable"));
+    assert_eq!(original.runs.lock().unwrap().len(), 2);
+    assert!(replacement.runs.lock().unwrap().is_empty());
+    assert!(builtin.runs.lock().unwrap().is_empty());
+    engine.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn named_profile_edit_fences_stale_checks_and_admission_and_rejects_a_substituted_home() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let replacement_home = root.path().join("replacement");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::create_dir(&replacement_home).unwrap();
+    let initial = Peer {
+        requires_setup: true,
+        version: "initial",
+        ..Peer::new("named")
+    };
+    let blocked = Peer {
+        requires_setup: true,
+        version: "stale",
+        inspect_gate: Some(Arc::new(tokio::sync::Notify::new())),
+        admission_gate: Some((
+            Arc::new(tokio::sync::Notify::new()),
+            Arc::new(tokio::sync::Notify::new()),
+        )),
+        ..Peer::new("named")
+    };
+    let current = Peer {
+        requires_setup: true,
+        version: "current",
+        ..Peer::new("named")
+    };
+    let factory_initial = initial.clone();
+    let factory_blocked = blocked.clone();
+    let factory_current = current.clone();
+    let providers = registry("default", &Peer::new("legacy"), None).with_named_provider_factory(
+        move |profile| match profile.executable_path.as_deref() {
+            Some("/blocked") => Arc::new(factory_blocked.clone()),
+            Some("/current") => Arc::new(factory_current.clone()),
+            _ => Arc::new(factory_initial.clone()),
+        },
+    );
+    let engine = Engine::new_with_registry(root.path().into(), providers);
+    let config = profile_config("Named", &home);
+    assert!(
+        engine
+            .dispatch(Command::AddProviderProfile {
+                command_id: "add".into(),
+                config: config.clone(),
+            })
+            .accepted
+    );
+    let profile = active_profiles(&engine).pop().unwrap();
+    assert!(
+        engine
+            .dispatch(Command::SelectProvider {
+                command_id: "select".into(),
+                provider_instance: profile.provider_instance.clone(),
+            })
+            .accepted
+    );
+    wait(|| {
+        engine
+            .subscribe()
+            .snapshot
+            .setup
+            .is_some_and(|setup| setup.selection.is_some())
+    })
+    .await;
+    let session = start(&engine, "start").session_id.unwrap();
+    settled(&engine, &session, 1).await;
+    wait(|| {
+        !engine
+            .read_session_control(&session)
+            .unwrap()
+            .runtime_present
+    })
+    .await;
+
+    let blocked_config = ProviderProfileConfig {
+        executable_path: Some("/blocked".into()),
+        ..config.clone()
+    };
+    assert!(edit_profile(&engine, "block", &profile, blocked_config).accepted);
+    let first_edit = active_profiles(&engine).pop().unwrap();
+    let pending = tokio::task::spawn_blocking({
+        let engine = engine.clone();
+        let session = session.clone();
+        move || send(&engine, "old-admission", &session)
+    });
+    let (started, release) = blocked.admission_gate.as_ref().unwrap();
+    timeout(Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    let current_config = ProviderProfileConfig {
+        executable_path: Some("/current".into()),
+        ..config
+    };
+    let edit = edit_profile(&engine, "current", &first_edit, current_config);
+    blocked.inspect_gate.as_ref().unwrap().notify_one();
+    release.notify_one();
+    assert!(edit.accepted, "{edit:?}");
+    let stale = pending.await.unwrap();
+    assert!(!stale.accepted && stale.error.unwrap().contains("profile changed"));
+    assert!(blocked.runs.lock().unwrap().is_empty());
+    named_check_version(&engine, &profile.provider_instance, "current").await;
+    assert!(send(&engine, "fresh-admission", &session).accepted);
+    settled(&engine, &session, 2).await;
+    wait(|| {
+        !engine
+            .read_session_control(&session)
+            .unwrap()
+            .runtime_present
+    })
+    .await;
+    assert_eq!(
+        current.runs.lock().unwrap()[0]
+            .conversation_reference
+            .as_deref(),
+        Some("named-conversation")
+    );
+
+    std::fs::remove_dir(&home).unwrap();
+    std::os::unix::fs::symlink(&replacement_home, &home).unwrap();
+    assert!(!send(&engine, "substituted-home", &session).accepted);
+    let recheck = engine.dispatch(Command::RecheckProvider {
+        command_id: "recheck-substituted-home".into(),
+        provider_instance: profile.provider_instance.clone(),
+    });
+    assert!(recheck.accepted, "{recheck:?}");
+    assert!(
+        engine
+            .subscribe()
+            .snapshot
+            .provider_checks
+            .iter()
+            .any(|check| {
+                check.provider_instance == profile.provider_instance
+                    && check.availability.is_none()
+                    && check
+                        .error
+                        .as_deref()
+                        .is_some_and(|error| error.contains("directory"))
+            })
+    );
+    assert_eq!(current.runs.lock().unwrap().len(), 1);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn legacy_builtin_session_binds_once_and_restores_only_in_its_original_directory() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let first_home = tempfile::tempdir().unwrap();
+    let second_home = tempfile::tempdir().unwrap();
+    let open = |home: Option<PathBuf>| {
+        let mut peer = Peer::new("Codex");
+        peer.config_home = home;
+        Engine::open_with_registry(
+            workspace.path().into(),
+            registry("default", &peer, None),
+            directory.path().into(),
+        )
+    };
+    let engine = open(None);
+    let session = start(&engine, "legacy").session_id.unwrap();
+    settled(&engine, &session, 1).await;
+    engine.shutdown().await;
+    drop(engine);
+
+    let original = first_home.path().to_owned();
+    let engine = open(Some(original.clone()));
+    assert_eq!(
+        engine.subscribe().snapshot.sessions[0]
+            .provider_config_home
+            .as_ref(),
+        Some(&original)
+    );
+    assert!(send(&engine, "after-upgrade", &session).accepted);
+    settled(&engine, &session, 2).await;
+    engine.shutdown().await;
+    drop(engine);
+
+    let other = second_home.path().to_owned();
+    let engine = open(Some(other.clone()));
+    let saved = &engine.subscribe().snapshot.sessions[0];
+    assert_eq!(saved.provider_config_home.as_ref(), Some(&original));
+    assert!(
+        saved
+            .continuation_unavailable_reason
+            .as_ref()
+            .unwrap()
+            .contains("directory")
+    );
+    assert!(!send(&engine, "wrong-directory", &session).accepted);
+    let new = start(&engine, "new-home").session_id.unwrap();
+    settled(&engine, &new, 1).await;
+    assert_eq!(
+        engine.detail(&new).unwrap().session.provider_config_home,
+        Some(other)
+    );
+    engine.shutdown().await;
+    drop(engine);
+
+    let engine = open(Some(original));
+    assert!(send(&engine, "restored-directory", &session).accepted);
+    settled(&engine, &session, 3).await;
+    assert!(!send(&engine, "do-not-rebind-new-session", &new).accepted);
     engine.shutdown().await;
 }

@@ -2,7 +2,10 @@
 
 Status: implemented (2026-11-13; strict-reviewed under the owner's overnight authorization; deterministic T1–T8, headless invariants and live LT1/LT2/L2 passed; evidence in [continuation delivery record](../archive/session-continuation-brief.md)).
 Source: D-24, D-26, D-28, D-29; inventory O1, O3, O6, O9, O10 (recovery only),
-O18, P1, P7 and S4; [session lifecycle](session-lifecycle.md), which this builds on. The installed
+O18, P1, P7 and S4; restart behavior follows D-39, D-50, D-51 and T3 Code
+`bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`,
+`apps/server/src/orchestration-v2/RestartContinuation.ts`.
+[Session lifecycle](session-lifecycle.md), which this builds on. The installed
 `codex-cli 0.167.0` stable schema (generated 2026-11-12) has `thread/resume`,
 `thread/read`, `thread/fork`, `turn/steer` and `thread/revert`. Observed runtime behavior and limits are recorded in
 [codex-continuation-findings.md](../reference/codex-continuation-findings.md). The adapter passes explicit resume parameters and
@@ -17,10 +20,9 @@ with `--resume` under the same rules. It also covers the two
 Codex daily-use decisions that touch the same adapter loop: untested versions
 (D-28) and unsupported activity (D-29).
 
-It does not steer a message while a Turn is active, change the model inside a
-Session, continue automatically after a restart, or rebuild a provider
-conversation from saved Items. Queueing a message is covered by
-[queued messages](queued-messages-draft.md).
+Continuing after a restart uses the provider's saved
+conversation. [Queued messages](queued-messages-draft.md) covers the lifecycle
+of waiting work.
 
 ## Entities
 
@@ -38,7 +40,7 @@ conversation from saved Items. Queueing a message is covered by
 | State | Trigger | Result |
 | --- | --- | --- |
 | New Session, first message | Provider confirms the conversation | Store the reference with the Session before the Turn can be reported complete. The conversation is created as durable on the provider side, not ephemeral. |
-| Continuable Session, no active Turn | Send a message | Refused while older queued entries remain ([queued messages](queued-messages-draft.md)). Otherwise accept once, add a Turn with the user's message, start a runtime, resume the stored conversation with the same workspace, model selection and fixed runtime mode, verify what the provider says it enforces exactly as on a first Turn, then start the provider turn. |
+| Continuable Session, no active Turn | Send a message | Refused while older queued entries remain ([queued messages](queued-messages-draft.md)). Otherwise accept once, add a Turn with the user's message, start a runtime, resume the stored conversation in the same workspace with the next-message choices captured for the Turn, then verify the provider’s effective settings. |
 | Any Session, Turn active | Send a message | Refused with a visible reason. Stop remains available. |
 | Session without a reference | Send a message | Refused. The composer is read-only and says this Session cannot be continued; "New session" is offered. No provider is contacted. |
 | Follow-up starting | Provider or its sign-in is unavailable, or the workspace no longer exists | The workspace case, and a Session's provider instance that is no longer registered ([provider registry](provider-registry.md)), are refused before a Turn is created. The others fail the new Turn with an actionable message; the user's message stays in history. |
@@ -52,12 +54,94 @@ conversation from saved Items. Queueing a message is covered by
 | Active Turn | A request that blocks on an answer Sphyrna cannot give | Unchanged: explicit capability error and bounded cleanup. |
 | Active Turn | Command output grows past the bound | Keep the most recent 8 MiB (the existing frame bound, D-29), show a marker with how much was dropped, continue. The individual JSON frame guard remains separate. |
 
-After Quit or loss and relaunch, a continuable Session is read without the
-provider, as today. Continuing is always an explicit send.
+After Quit or loss and relaunch, saved history is readable before provider
+checks finish. A follow-up can use the ordinary composer or, when eligible, the
+restart continuation controls.
+
+## Restart continuation
+
+An unexpected restart can offer continuation for the last Turn when it was
+working, has a saved provider Item showing that work began, and has a confirmed
+conversation reference. The original provider instance and its home must still
+be available. A Turn already stopping, a Quit, a lost callback, or any held
+queue entry prevents an offer. Startup finishes reaping the previous app's
+owned runtimes before exposing the offer.
+
+**Continue now** starts a new follow-up in the original Session. It asks the
+provider to check whether an interrupted state-changing action already took
+effect or is still running before repeating it, and to report uncertainty when
+it cannot verify the outcome. The follow-up resumes the original conversation
+with the usual admission checks. No old message, command or callback is
+replayed. A refused admission keeps the offer available for a manual retry and
+ends any countdown.
+
+Automatic continuation is off by default. With it enabled, eligible offers
+start an engine-owned ten-second countdown. The saved setting is
+`general.autoContinue`. **Cancel** clears the countdown for that offer and
+leaves **Continue now** available. Disabling the setting disarms automatic
+continuation, including while admission is checking the provider. A fresh
+message supersedes a scheduled continuation. The engine rechecks the offer,
+the original Turn, the provider binding and the queue after admission checks,
+before committing the new Turn. Offers and deadlines belong to the recovery run
+that created them.
+
+The engine limits a contiguous chain to three automatic continuation Turns in
+five minutes. It saves that provenance with the new Turn, so restarting does
+not reset the limit. A manual follow-up ends the chain.
+
+
+## Next-message model selection
+
+A saved Session can set its next model and reasoning effort on its original
+provider instance. The command carries the revision of that instance's current
+successful catalog. A different provider instance, missing or stale catalog,
+or unsupported model or effort rejects the change. Omitting effort selects the
+model's catalog default. The accepted setting is durable and ships in Session
+updates. A saved Session without the setting uses the latest Turn's selection
+for direct sends.
+
+A direct send captures the selection during admission. If it changes while the
+provider version is being checked, the send is refused and the draft can be
+resubmitted. The active Turn and [accepted queue entries](queued-messages-draft.md#captured-model-and-reasoning-effort)
+keep their own selections.
+
+T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41` separates the next-model
+command from a run's captured selection. Sphyrna's Codex adapter sends the
+requested choices on the resumed thread and new Turn. Its Claude adapter passes
+the requested model and effort to the new CLI process while resuming the same
+conversation. A provider refusal or mismatch fails the Turn and holds any
+remaining queue. The saved choice remains available to change.
+
+## Steer an active Turn
+
+Steer sends guidance to the exact active Turn on its current provider instance.
+A draft or a queued message can supply the guidance. The provider advertises
+readiness only once its live Turn and effective settings are confirmed. The
+command includes the Session, expected app Turn and provider instance. A
+changed target or a request during Stop is refused. Each accepted command ID
+has one durable admission receipt and at most one native write.
+
+Admission records the guidance as submitting. An acknowledgement for the exact
+native Turn marks it applied, which means the provider accepted the input. A
+native refusal or cancellation before writing marks it rejected. A lost,
+malformed or wrong-Turn acknowledgement marks the delivery uncertain. The
+outcome and original text remain in Session history. Stop, native terminal
+events and application recovery settle any outstanding request. The command
+never starts a new Turn or retries an uncertain delivery.
+
+For a queued message, admission reserves that entry in place while delivery is
+pending. A rejection releases it in its original position. Applied or uncertain
+delivery removes it from the runnable queue. All other entries retain their
+order and existing pause rules. This preserves ordinary queue continuation
+without replaying possibly applied guidance.
 
 ## Commands and events
 
 - Send a message to a Session: command id, Session id, text.
+- Continue interrupted Turn or cancel restart continuation: command id, Session
+  id, interrupted Turn id.
+- The connection snapshot, Session control and sequenced restart-continuation
+  updates carry the current offer and optional deadline.
 - Acknowledge an untested provider version: command id, provider instance, version.
 - Session summaries say whether the Session is continuable and, if not, why.
 - Provider availability carries the detected version and whether it is in the tested list.

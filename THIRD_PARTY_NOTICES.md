@@ -43,6 +43,7 @@ SOFTWARE.
 - Used as a behavioral reference for the engine, including the independently written lifecycle and testing descriptions in `docs/specs/walking-skeleton.md`, `docs/specs/first-codex-turn.md`, `docs/reference/codex-first-provider-findings.md` and `docs/testing.md`. These behavioral documents are independently written; the A3 rendering adaptation is listed separately below.
 - History paging was also investigated for the independently written `docs/reference/t3code-history-paging-findings.md`, `docs/specs/paged-history.md` and `docs/paged-history-contract.md`; no source or document text was copied, and T3's transport/service layout and oversized-row exception are not adopted.
 - Queue decision separation was investigated for GEN-60 in `docs/reference/journey-j04-work-control-findings.md`. The input-only policy examples and plan/commit/effect separation informed the independently written `sphyrna-queue` boundary; no T3 implementation or document text was copied, and its event log/outbox and queue exceptions are not adopted.
+- The managed workspace naming convention in `crates/sphyrna-engine/src/managed_workspace.rs` follows `apps/server/src/project/ManagedProjectFolders.ts`. The Rust implementation is independently written.
 - Checkpoint storage/rollback, scratch promotion and separate title generation informed the independently written M1 planning follow-up in `docs/reference/engine-reuse-findings.md` and `docs/archive/mock-first-m1-run.md`; no source or document text was copied.
 
 ## OpenAI Codex protocol
@@ -51,7 +52,7 @@ SOFTWARE.
 - `crates/sphyrna-codex/` independently implements the stdio protocol and scripted peer using that schema's field names, enum variants and payload shapes. No upstream implementation or full SDK is copied. Ignored versioned schema snapshots and their hashes remain review evidence under `artifacts/codex/protocol-0.167.0/`.
 - The native folder picker uses the standard `tauri-plugin-dialog` dependency (MIT/Apache-2.0), retaining its package licenses; no plugin implementation is copied into Sphyrna.
 
-- A3 `apps/desktop/src/components/session-timeline/file-change-diff.tsx` adapts the visible-row offset compaction from `apps/web/src/lib/diffRendering.ts:132` (`compactPartialHunkOffsets`) at the same pinned T3 revision. It keeps source line coordinates intact while normalizing the public Pierre partial-patch render indices. No T3 runtime, store or local Pierre patch is imported. Its MIT notice follows.
+- A3 `apps/desktop/src/components/session-timeline/file-change-patch.ts` adapts the visible-row offset compaction from `apps/web/src/lib/diffRendering.ts:132` (`compactPartialHunkOffsets`) at the same pinned T3 revision. It keeps source line coordinates intact while normalizing the public Pierre partial-patch render indices. No T3 runtime, store or local Pierre patch is imported. Its MIT notice follows.
 
 ```text
 MIT License

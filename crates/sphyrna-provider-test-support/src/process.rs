@@ -142,6 +142,7 @@ impl Provider for ProcessProvider {
                             }
                         },
                         Some(ProviderControl::Shutdown) | None => return Ok(false),
+                        Some(ProviderControl::Steer { .. }) => return Err("Fake provider does not support steering".into()),
                         Some(ProviderControl::Answer { .. }) => return Err("Fake provider does not support approvals".into()),
                         Some(ProviderControl::AnswerQuestion { reference, answers, permit }) => {
                             if interrupt_deadline.is_none() && permit.is_live() {

@@ -1,8 +1,9 @@
 #![cfg(target_os = "macos")]
-use sphyrna_claude::ClaudeProvider;
-use sphyrna_contracts::{InteractionMode, ModelSelection, WorkModes};
+use sphyrna_claude::{ClaudeProvider, ExecutableSearch};
+use sphyrna_contracts::{InteractionMode, ModelSelection, WorkModes, WorkStatus};
 use sphyrna_provider::{
     Provider, ProviderControl, ResponsePermit, StartRequest,
+    attached_input::PreparedAttachment,
     protocol::{Outcome, ProviderEvent},
 };
 use std::{os::unix::fs::PermissionsExt, path::PathBuf, sync::Arc, time::Duration};
@@ -34,7 +35,22 @@ impl Fixture {
         });
         let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
         let executable = root.join("claude");
-        std::fs::write(&executable,format!("#!/bin/sh\nexport SPHYRNA_CLAUDE_SCENARIO={}\nexport SPHYRNA_CLAUDE_CONTROL_DIR={}\nexec {} \"$@\"\n",quote(scenario),quote(root.to_str().unwrap()),quote(&peer))).unwrap();
+        let script = format!(
+            r#"#!/bin/sh
+export SPHYRNA_CLAUDE_SCENARIO={}
+export SPHYRNA_CLAUDE_CONTROL_DIR={}
+phase="$1"
+for arg do
+  case "$arg" in --safe-mode|--session-id|--resume) phase="$arg";; esac
+done
+printf '%s\t%s\t%s\n' "$phase" "${{CLAUDE_CONFIG_DIR-}}" "${{HOME-}}" >> "$SPHYRNA_CLAUDE_CONTROL_DIR/launches"
+exec {} "$@"
+"#,
+            quote(scenario),
+            quote(root.to_str().unwrap()),
+            quote(&peer)
+        );
+        std::fs::write(&executable, script).unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
         Self {
             root,
@@ -58,10 +74,24 @@ impl Fixture {
         mpsc::UnboundedReceiver<ProviderEvent>,
         tokio::task::JoinHandle<Result<(), String>>,
     ) {
+        self.start_turn(self.provider.clone(), work_modes, None, vec![])
+    }
+
+    fn start_turn(
+        &self,
+        provider: Arc<dyn Provider>,
+        work_modes: Option<WorkModes>,
+        conversation_reference: Option<String>,
+        attachments: Vec<PreparedAttachment>,
+    ) -> (
+        mpsc::UnboundedSender<ProviderControl>,
+        mpsc::UnboundedReceiver<ProviderEvent>,
+        tokio::task::JoinHandle<Result<(), String>>,
+    ) {
         let (ct, cr) = mpsc::unbounded_channel();
         let (et, er) = mpsc::unbounded_channel();
-        let p = self.provider.clone();
         let request = StartRequest {
+            attachments,
             work_modes,
             workspace: self.root.join("workspace"),
             text: "Hello".into(),
@@ -70,14 +100,14 @@ impl Fixture {
                 model: "scripted-model".into(),
                 effort: Some("medium".into()),
             },
-            conversation_reference: None,
+            conversation_reference,
             acknowledged_versions: vec![],
             runtime_registry: None,
         };
         (
             ct,
             er,
-            tokio::spawn(async move { p.run(request, cr, et).await }),
+            tokio::spawn(async move { provider.run(request, cr, et).await }),
         )
     }
 }
@@ -148,7 +178,16 @@ async fn approval_allow_uses_original_input_once() {
     let (controls, mut events, task) = f.start();
     loop {
         match next(&mut events).await {
-            ProviderEvent::Approval { reference, .. } => {
+            ProviderEvent::Approval {
+                reference,
+                subject,
+                scope,
+                is_command,
+                ..
+            } => {
+                assert!(subject.ends_with("/workspace/approved.txt"), "{subject}");
+                assert!(scope.is_empty(), "{scope}");
+                assert!(!is_command);
                 controls
                     .send(ProviderControl::Answer {
                         reference,
@@ -250,7 +289,7 @@ async fn rejected_tool_completes_as_failed() {
                 work: Some(work),
                 ..
             } => {
-                if matches!(work.status, sphyrna_contracts::WorkStatus::Failed) {
+                if matches!(work.status, WorkStatus::Failed) {
                     failed = true;
                 }
             }
@@ -323,7 +362,7 @@ async fn withdrawn_request_rejects_late_answer() {
     };
     std::fs::write(f.root.join("withdraw"), "").unwrap();
     loop {
-        if let ProviderEvent::RequestResolved { reference: r } = next(&mut events).await {
+        if let ProviderEvent::RequestCancelled { reference: r } = next(&mut events).await {
             assert_eq!(r, reference);
             break;
         }
@@ -349,15 +388,30 @@ async fn withdrawn_request_rejects_late_answer() {
 async fn denial_does_not_apply_tool_input() {
     let f = Fixture::new("approval");
     let (controls, mut events, task) = f.start();
+    let mut approval_item = None;
+    let mut result = None;
     loop {
         match next(&mut events).await {
-            ProviderEvent::Approval { reference, .. } => controls
-                .send(ProviderControl::Answer {
-                    reference,
-                    option_id: "deny".into(),
-                    permit: ResponsePermit::default(),
-                })
-                .unwrap(),
+            ProviderEvent::Approval {
+                reference,
+                item_reference,
+                ..
+            } => {
+                approval_item = Some(item_reference);
+                controls
+                    .send(ProviderControl::Answer {
+                        reference,
+                        option_id: "deny".into(),
+                        permit: ResponsePermit::default(),
+                    })
+                    .unwrap();
+            }
+            ProviderEvent::ItemUpdated {
+                reference,
+                completed: true,
+                work: Some(work),
+                ..
+            } => result = Some((reference, work.status)),
             ProviderEvent::Terminal {
                 outcome: Outcome::Completed,
             } => break,
@@ -365,6 +419,13 @@ async fn denial_does_not_apply_tool_input() {
         }
     }
     task.await.unwrap().unwrap();
+    assert_eq!(
+        result,
+        Some((
+            approval_item.expect("approval for the tool"),
+            WorkStatus::Declined
+        ))
+    );
     assert!(!f.root.join("workspace/approved.txt").exists());
 }
 #[tokio::test]
@@ -401,6 +462,7 @@ async fn unsupported_effort_is_rejected_before_user_message() {
     let (_ct, cr) = mpsc::unbounded_channel();
     let (et, _er) = mpsc::unbounded_channel();
     let request = StartRequest {
+        attachments: vec![],
         work_modes: None,
         workspace: f.root.join("workspace"),
         text: "Hello".into(),
@@ -496,6 +558,7 @@ async fn untested_version_requires_exact_acknowledgement() {
     let script=std::fs::read_to_string(&executable).unwrap().replacen("#!/bin/sh\n", "#!/bin/sh\nif [ \"${1:-}\" = '--version' ]; then echo '2.1.999 (Claude Code)'; exit 0; fi\n",1);
     std::fs::write(&executable, script).unwrap();
     let request = |acknowledged_versions| StartRequest {
+        attachments: vec![],
         work_modes: None,
         workspace: f.root.join("workspace"),
         text: "Hello".into(),
@@ -893,4 +956,123 @@ async fn rejected_full_access_never_sends_user_message() {
         .unwrap_err();
     assert!(error.contains("permission mode mismatch"), "{error}");
     assert!(!f.root.join("user-received").exists());
+}
+
+#[tokio::test]
+async fn configured_home_reaches_claude_checks_admission_and_turns() {
+    let inherited = std::env::var("CLAUDE_CONFIG_DIR").unwrap_or_default();
+    let os_home = std::env::var("HOME").unwrap_or_default();
+    let default = Fixture::new("text");
+    default
+        .provider
+        .inspect(default.root.join("workspace"), None)
+        .await
+        .unwrap();
+    let expected: String = ["--version", "auth", "--safe-mode"]
+        .into_iter()
+        .map(|command| format!("{command}\t{inherited}\t{os_home}\n"))
+        .collect();
+    assert_eq!(
+        std::fs::read_to_string(default.root.join("launches")).unwrap(),
+        expected
+    );
+
+    let expected_os_home = os_home.as_str();
+    let exercise = |installed| async move {
+        let f = Fixture::new("text");
+        let root = f.root.canonicalize().unwrap();
+        let workspace = root.join("workspace");
+        let home = root.join("separate Claude account");
+        std::fs::create_dir(&home).unwrap();
+        let provider = if installed {
+            ClaudeProvider::installed(ExecutableSearch::new(vec![root.clone()], None, vec![]))
+        } else {
+            ClaudeProvider::new(root.join("claude"))
+        }
+        .with_home(home.clone());
+        provider.inspect(workspace.clone(), None).await.unwrap();
+
+        let first = provider.for_turn();
+        first
+            .clone()
+            .prepare_version_owned(workspace, None)
+            .await
+            .unwrap();
+        let (_controls, mut events, task) = f.start_turn(first, None, None, vec![]);
+        timeout(Duration::from_secs(20), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let reference = std::iter::from_fn(|| events.try_recv().ok())
+            .find_map(|event| match event {
+                ProviderEvent::ConversationConfirmed { reference } => Some(reference),
+                _ => None,
+            })
+            .unwrap();
+        let (_controls, _events, task) =
+            f.start_turn(provider.for_turn(), None, Some(reference), vec![]);
+        timeout(Duration::from_secs(20), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+
+        let launches = std::fs::read_to_string(root.join("launches")).unwrap();
+        let expected: String = [
+            "--version",
+            "auth",
+            "--safe-mode", // passive setup
+            "--version",
+            "--session-id", // prepared admission and first Turn
+            "--version",
+            "--resume", // version fallback and resumed Turn
+        ]
+        .into_iter()
+        .map(|command| format!("{command}\t{}\t{expected_os_home}\n", home.display()))
+        .collect();
+        assert_eq!(launches, expected);
+    };
+    tokio::join!(exercise(false), exercise(true));
+    assert_eq!(
+        std::env::var("CLAUDE_CONFIG_DIR").unwrap_or_default(),
+        inherited
+    );
+    assert_eq!(std::env::var("HOME").unwrap_or_default(), os_home);
+}
+
+#[tokio::test]
+async fn sends_native_image_and_document_text_blocks() {
+    let fixture = Fixture::new("text");
+    let (_controls, _events, task) = fixture.start_turn(
+        fixture.provider.clone(),
+        None,
+        None,
+        vec![
+            PreparedAttachment::Image {
+                mime_type: "image/png".into(),
+                bytes: vec![1, 2, 3],
+            },
+            PreparedAttachment::Text {
+                name: "document.docx".into(),
+                text: "extracted DOCX text".into(),
+            },
+        ],
+    );
+    timeout(Duration::from_secs(10), task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let content: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(fixture.root.join("attached-user-content")).unwrap())
+            .unwrap();
+    assert_eq!(
+        content,
+        serde_json::json!([
+            {"type":"text","text":"Hello"},
+            {"type":"image","source":{"type":"base64","media_type":"image/png","data":"AQID"}},
+            {"type":"text","text":"Attached file: document.docx\nextracted DOCX text"},
+        ])
+    );
 }

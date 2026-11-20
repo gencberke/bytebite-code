@@ -1,6 +1,9 @@
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use sphyrna_contracts::{Command, EngineUpdate, Setting};
+use sphyrna_contracts::{
+    Command, EngineUpdate, ReasoningDetail, SESSION_VIEW_SETTING_KEY, SessionViewPreferences,
+    Setting, ToolDetail,
+};
 use sphyrna_engine::Engine;
 use sphyrna_provider::{Provider, ProviderControl, StartRequest, protocol::ProviderEvent};
 use std::{path::PathBuf, sync::Arc};
@@ -119,6 +122,88 @@ fn settings_are_fenced_ordered_durable_and_distinguish_null_from_absence() {
         open(dir.path().into()).read_settings().unwrap().settings,
         current.settings[..1]
     );
+}
+
+#[test]
+fn session_view_uses_per_field_defaults_and_round_trips_saved_choices() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(dir.path().into());
+    let read = |engine: &Engine| {
+        let snapshot = engine.read_settings().unwrap();
+        let stored = snapshot
+            .settings
+            .iter()
+            .find(|setting| setting.key == SESSION_VIEW_SETTING_KEY);
+        SessionViewPreferences::from_setting(stored.map(|setting| &setting.value))
+    };
+    let folded = SessionViewPreferences {
+        reasoning: ReasoningDetail::Folded,
+        tool_calls: ToolDetail::Folded,
+        command_output: ToolDetail::Folded,
+    };
+    assert_eq!(read(&engine), folded);
+
+    // An older or newer writer may leave missing or unrecognized fields in the store.
+    assert!(
+        engine
+            .dispatch(save(
+                "older-view",
+                SESSION_VIEW_SETTING_KEY,
+                json!({"reasoning": "open", "toolCalls": "hidden", "futureField": true}),
+            ))
+            .accepted
+    );
+    drop(engine);
+
+    let engine = open(dir.path().into());
+    assert_eq!(
+        read(&engine),
+        SessionViewPreferences {
+            reasoning: ReasoningDetail::Open,
+            ..folded
+        }
+    );
+    let selection = SessionViewPreferences {
+        reasoning: ReasoningDetail::Hidden,
+        tool_calls: ToolDetail::Open,
+        command_output: ToolDetail::Open,
+    };
+    let value = serde_json::to_value(selection).unwrap();
+    assert_eq!(
+        value,
+        json!({"reasoning": "hidden", "toolCalls": "open", "commandOutput": "open"})
+    );
+    let mut subscription = engine.subscribe();
+    let command = save("saved-view", SESSION_VIEW_SETTING_KEY, value.clone());
+    let receipt = engine.dispatch(command.clone());
+    assert!(receipt.accepted);
+    assert_eq!(receipt.command_id, "saved-view");
+
+    let event = subscription.events.try_recv().unwrap();
+    assert_eq!(
+        event.update,
+        EngineUpdate::SettingChanged {
+            setting: Setting {
+                key: SESSION_VIEW_SETTING_KEY.into(),
+                value: value.clone(),
+            },
+        }
+    );
+    assert_eq!(engine.read_settings().unwrap().sequence, event.sequence);
+    assert_eq!(read(&engine), selection);
+
+    let unchanged = engine.dispatch(save("unchanged-view", SESSION_VIEW_SETTING_KEY, value));
+    assert!(unchanged.accepted);
+    assert_ne!(unchanged.command_id, receipt.command_id);
+    assert!(subscription.events.try_recv().is_err());
+    drop(engine);
+    drop(subscription);
+
+    let restored = open(dir.path().into());
+    let mut subscription = restored.subscribe();
+    assert_eq!(read(&restored), selection);
+    assert_eq!(restored.dispatch(command), receipt);
+    assert!(subscription.events.try_recv().is_err());
 }
 
 #[test]

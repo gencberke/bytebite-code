@@ -5,7 +5,7 @@
 //! not a claim of compatibility with any installed Claude Code version.
 //!
 //! Set `SPHYRNA_CLAUDE_SCENARIO` to `text`, `approval`, `approval-cancel`,
-//! `question`, `interrupt`, `missing-terminal`, `malformed-output`, or `resume`.
+//! `question`, `question-cancel`, `interrupt`, `missing-terminal`, `malformed-output`, or `resume`.
 //! Additional scenarios: `initialize-error`, `mode-mismatch`, `cwd-mismatch`,
 //! `model-mismatch`, `session-mismatch`, `oversized-output`, `fragmented-output`,
 //! `tool-error`, `interrupt-no-terminal`, `descendant`, `bad-auth`, and
@@ -13,7 +13,7 @@
 //! `early-permission`, and `orphan-tool-result`. Failure and interruption
 //! frames are synthetic fixtures.
 //! `SPHYRNA_CLAUDE_CONTROL_DIR` names an existing disposable directory. Touch
-//! `withdraw` then `complete` for approval cancellation, or `terminal` after an
+//! `withdraw` then `complete` for request cancellation, or `terminal` after an
 //! interrupt receipt, to release those stages. A late withdrawn answer creates
 //! `late-answer-received`; resume state is stored only in that directory.
 
@@ -47,10 +47,12 @@ enum Scenario {
     Approval,
     ApprovalCancel,
     Question,
+    QuestionCancel,
     Interrupt,
     MissingTerminal,
     MalformedOutput,
     Resume,
+    TurnProgress,
     InitializeError,
     ModeMismatch,
     CwdMismatch,
@@ -76,16 +78,22 @@ enum Scenario {
 }
 
 impl Scenario {
+    fn asks_question(self) -> bool {
+        matches!(self, Self::Question | Self::QuestionCancel)
+    }
+
     fn from_env() -> Result<Self, String> {
         match env::var("SPHYRNA_CLAUDE_SCENARIO").as_deref() {
             Ok("text") => Ok(Self::Text),
             Ok("approval") => Ok(Self::Approval),
             Ok("approval-cancel") => Ok(Self::ApprovalCancel),
             Ok("question") => Ok(Self::Question),
+            Ok("question-cancel") => Ok(Self::QuestionCancel),
             Ok("interrupt") => Ok(Self::Interrupt),
             Ok("missing-terminal") => Ok(Self::MissingTerminal),
             Ok("malformed-output") => Ok(Self::MalformedOutput),
             Ok("resume") => Ok(Self::Resume),
+            Ok("turn-progress") => Ok(Self::TurnProgress),
             Ok("initialize-error") => Ok(Self::InitializeError),
             Ok("mode-mismatch") => Ok(Self::ModeMismatch),
             Ok("cwd-mismatch") => Ok(Self::CwdMismatch),
@@ -211,7 +219,7 @@ fn options(args: &[String]) -> Result<Options, String> {
 fn validate_scenario_options(scenario: Scenario, options: &Options) -> Result<(), String> {
     let required_tool = match scenario {
         Scenario::Approval | Scenario::ApprovalCancel | Scenario::EarlyPermission => "Write",
-        Scenario::Question => "AskUserQuestion",
+        Scenario::Question | Scenario::QuestionCancel => "AskUserQuestion",
         _ => return Ok(()),
     };
     if options.permission_prompts == "none"
@@ -349,7 +357,7 @@ impl Peer {
     fn init(&self) -> Result<(), String> {
         let tools = match self.scenario {
             Scenario::Approval | Scenario::ApprovalCancel | Scenario::ToolError => vec!["Write"],
-            Scenario::Question => vec!["AskUserQuestion"],
+            Scenario::Question | Scenario::QuestionCancel => vec!["AskUserQuestion"],
             _ => Vec::new(),
         };
         send(
@@ -367,7 +375,7 @@ impl Peer {
             json!({"plan":"# Plan\n1. Inspect files"})
         } else if self.scenario == Scenario::EnterPlan {
             json!({})
-        } else if self.scenario == Scenario::Question {
+        } else if self.scenario.asks_question() {
             json!({"questions":questions()})
         } else {
             json!({"file_path":self.workspace.join("approved.txt"), "content":"approved\n"})
@@ -379,7 +387,7 @@ impl Peer {
             "EnterPlanMode"
         } else if self.scenario == Scenario::ExitPlan {
             "ExitPlanMode"
-        } else if self.scenario == Scenario::Question {
+        } else if self.scenario.asks_question() {
             "AskUserQuestion"
         } else {
             "Write"
@@ -404,7 +412,105 @@ impl Peer {
         send(json!({"type":"control_request", "request_id":REQUEST,
             "request":{"subtype":"can_use_tool", "tool_name":name,
             "tool_use_id":TOOL, "input":input, "permission_suggestions":[],
-            "requires_user_interaction":self.scenario == Scenario::Question}}))
+            "requires_user_interaction":self.scenario.asks_question()}}))
+    }
+
+    fn turn_progress(&self) -> Result<(), String> {
+        let resumed = self.options.resume.is_some();
+        let report = !self.directory.join("no-progress").exists();
+        let model = "claude-haiku-5-5";
+        let assistant = |id: &str, parent: Value, usage: Value, content: Value| {
+            send(
+                json!({"type":"assistant","uuid":id,"session_id":self.session,"parent_tool_use_id": parent,
+                "message":{"id":id,"role":"assistant","model":model,"usage":usage,"content":content}}),
+            )
+        };
+        let task_call = |id: &str, name: &str, input: Value| {
+            assistant(
+                id,
+                Value::Null,
+                Value::Null,
+                json!([{"type":"tool_use","id":id,"name":name,"input":input}]),
+            )
+        };
+        let task_result = |id: &str, error: bool, result: Value| {
+            send(
+                json!({"type":"user","session_id":self.session,"parent_tool_use_id":null,
+                "tool_use_result":result,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":id,
+                "is_error":error,"content":"scripted task result"}]}}),
+            )
+        };
+        if report {
+            let reported = if resumed {
+                json!({"input_tokens":7,"cache_read_input_tokens":3,"output_tokens":5})
+            } else {
+                json!({"input_tokens":4,"cache_read_input_tokens":12,"cache_creation_input_tokens":1,"output_tokens":7})
+            };
+            let text = json!([{"type":"text","text":"Reported progress"}]);
+            assistant("root-usage", Value::Null, reported.clone(), text.clone())?;
+            assistant("root-usage", Value::Null, reported, text.clone())?;
+            assistant(
+                "child-usage",
+                json!("subagent"),
+                json!({"input_tokens":999,"output_tokens":999}),
+                text,
+            )?;
+            assistant(
+                "placeholder",
+                Value::Null,
+                json!({"output_tokens":0}),
+                json!([]),
+            )?;
+            if resumed {
+                task_call(
+                    "create",
+                    "TaskCreate",
+                    json!({"subject":"Write regression"}),
+                )?;
+                task_result(
+                    "create",
+                    false,
+                    json!({"task":{"id":"42","subject":"Write regression"}}),
+                )?;
+                task_call(
+                    "update",
+                    "TaskUpdate",
+                    json!({"taskId":"42","status":"in_progress"}),
+                )?;
+                task_result("update", false, json!({"taskId":"42","success":true}))?;
+                task_call(
+                    "denied-update",
+                    "TaskUpdate",
+                    json!({"taskId":"42","status":"completed"}),
+                )?;
+                task_result(
+                    "denied-update",
+                    true,
+                    json!({"taskId":"42","success":false}),
+                )?;
+            } else {
+                task_call(
+                    "todo-1",
+                    "TodoWrite",
+                    json!({"todos":[{"content":"Read source","status":"in_progress"}]}),
+                )?;
+                task_call(
+                    "todo-2",
+                    "TodoWrite",
+                    json!({"todos":[{"content":"Read source","status":"completed"}]}),
+                )?;
+            }
+        }
+        let totals = if resumed {
+            json!({"input_tokens":930,"cache_read_input_tokens":90,"output_tokens":114})
+        } else {
+            json!({"input_tokens":30,"cache_read_input_tokens":9,"cache_creation_input_tokens":2,
+                "output_tokens":14,"output_tokens_details":{"thinking_tokens":5}})
+        };
+        send(
+            json!({"type":"result","subtype":"success","session_id":self.session,"is_error":false,
+            "usage":totals,"modelUsage":{(model):{"contextWindow":2000}}}),
+        )
     }
 
     fn user_message(&mut self, frame: &Value) -> Result<bool, String> {
@@ -442,11 +548,22 @@ impl Peer {
         .map_err(|e| e.to_string())?;
         fs::write(self.directory.join("user-received"), "received")
             .map_err(|error| format!("record user message: {error}"))?;
+        if frame["message"]["content"].is_array() {
+            fs::write(
+                self.directory.join("attached-user-content"),
+                frame["message"]["content"].to_string(),
+            )
+            .map_err(|error| format!("record attachment blocks: {error}"))?;
+        }
         self.init()?;
         match self.scenario {
             Scenario::Text | Scenario::Resume | Scenario::BadAuth | Scenario::CatalogFailure => {
                 text_start(&self.session)?;
                 finish_text(&self.session, &self.options.model)?;
+                self.finished = true;
+            }
+            Scenario::TurnProgress => {
+                self.turn_progress()?;
                 self.finished = true;
             }
             Scenario::BlocksEmpty | Scenario::BlocksThinking => {
@@ -577,6 +694,7 @@ impl Peer {
             | Scenario::EarlyPermission
             | Scenario::ApprovalCancel
             | Scenario::Question
+            | Scenario::QuestionCancel
             | Scenario::ToolError => {
                 self.request_tool()?;
                 if self.scenario == Scenario::ToolError {
@@ -662,6 +780,7 @@ impl Peer {
                     | Scenario::EarlyPermission
                     | Scenario::ApprovalCancel
                     | Scenario::Question
+                    | Scenario::QuestionCancel
             )
         {
             return Err("answer without a pending request".into());
@@ -683,7 +802,7 @@ impl Peer {
                 "scripted tool error".to_owned()
             }
             Some("deny") => "Denied".to_owned(),
-            Some("allow") if self.scenario == Scenario::Question => {
+            Some("allow") if self.scenario.asks_question() => {
                 let updated = &choice["updatedInput"];
                 if updated["questions"] != questions() || !updated["answers"].is_object() {
                     return Err("invalid question answers".into());
@@ -705,6 +824,11 @@ impl Peer {
             }
             _ => return Err("invalid permission decision".into()),
         };
+        if self.scenario == Scenario::QuestionCancel {
+            fs::write(self.directory.join("answer-received"), &content)
+                .map_err(|error| format!("record answer: {error}"))?;
+            return Ok(());
+        }
         send(
             json!({"type":"user", "session_id":self.session, "parent_tool_use_id":null,
             "message":{"role":"user","content":[{"type":"tool_result",
@@ -766,8 +890,10 @@ impl Peer {
     }
 
     fn release_gates(&mut self) -> Result<(), String> {
-        if self.scenario == Scenario::ApprovalCancel
-            && self.active
+        if matches!(
+            self.scenario,
+            Scenario::ApprovalCancel | Scenario::QuestionCancel
+        ) && self.active
             && !self.finished
             && !self.withdrawn
             && self.directory.join("withdraw").exists()
@@ -797,9 +923,68 @@ impl Peer {
     }
 }
 
+fn title_request(directory: &Path, arguments: &[String]) -> Result<(), String> {
+    use std::io::Read;
+
+    let has = |flag: &str| arguments.iter().any(|arg| arg == flag);
+    let has_value =
+        |flag: &str, value: &str| arguments.windows(2).any(|pair| pair == [flag, value]);
+    for flag in [
+        "--disable-slash-commands",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+    ] {
+        assert!(has(flag), "{flag}");
+    }
+    for (flag, value) in [
+        ("--output-format", "json"),
+        ("--settings", r#"{"disableAllHooks":true}"#),
+        ("--setting-sources", ""),
+        ("--tools", ""),
+        ("--mcp-config", r#"{"mcpServers":{}}"#),
+        ("--permission-mode", "dontAsk"),
+    ] {
+        assert!(has_value(flag, value), "{flag}");
+    }
+    assert!(!has("--resume") && !has("--session-id") && !has("--permission-prompt-tool"));
+    let workspace = env::current_dir().unwrap();
+    assert_eq!(fs::read_dir(&workspace).unwrap().count(), 0);
+    let mut input = String::new();
+    io::stdin()
+        .read_to_string(&mut input)
+        .map_err(|error| error.to_string())?;
+    fs::write(
+        directory.join("title-call"),
+        json!({"arguments":arguments,"input":input,"workspace":workspace,
+            "configHome":env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from)})
+        .to_string(),
+    )
+    .map_err(|error| error.to_string())?;
+    while directory.join("hold-title").exists() {
+        thread::sleep(Duration::from_millis(10));
+    }
+    println!(
+        "{}",
+        json!({"type":"result","subtype":"success","is_error":false,"structured_output":{"title":"Generated Claude title"}})
+    );
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<_> = env::args().skip(1).collect();
     if args == ["--version"] {
+        if let Some(dir) = env::var_os("SPHYRNA_CLAUDE_CONTROL_DIR") {
+            let mut probes = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(PathBuf::from(dir).join("version-probes.jsonl"))
+                .map_err(|error| error.to_string())?;
+            let probe = json!({
+                "workspace": env::current_dir().map_err(|error| error.to_string())?,
+                "configHome": env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from)
+            });
+            writeln!(probes, "{probe}").map_err(|error| error.to_string())?;
+        }
         println!("2.1.311 (Claude Code)");
         return Ok(());
     }
@@ -814,13 +999,16 @@ fn run() -> Result<(), String> {
         }
         return Ok(());
     }
-    let options = options(&args)?;
     let directory = env::var_os("SPHYRNA_CLAUDE_CONTROL_DIR")
         .map(PathBuf::from)
         .ok_or("SPHYRNA_CLAUDE_CONTROL_DIR is required")?;
     if !Path::new(&directory).is_dir() {
         return Err("control directory must already exist".into());
     }
+    if args.iter().any(|arg| arg == "--json-schema") {
+        return title_request(&directory, &args);
+    }
+    let options = options(&args)?;
     let scenario = Scenario::from_env()?;
     let mut peer = Peer {
         scenario,

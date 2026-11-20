@@ -3,6 +3,7 @@ use rusqlite::{Connection, params};
 
 fn turn(session: &str, position: u32) -> Turn {
     Turn {
+        automatic_restart_chain: None,
         work_modes: None,
         id: format!("turn-{position}"),
         session_id: session.into(),
@@ -13,6 +14,7 @@ fn turn(session: &str, position: u32) -> Turn {
             effort: None,
         },
         resolved_model: None,
+        progress: None,
         runtime_mode: "mode".into(),
         status: TurnStatus::Completed,
         error: None,
@@ -22,6 +24,7 @@ fn turn(session: &str, position: u32) -> Turn {
 }
 fn item(session: &str, turn_id: &str, position: u32, kind: ItemKind, text: String) -> Item {
     Item {
+        attachments: None,
         id: format!("item-{position}"),
         session_id: session.into(),
         turn_id: turn_id.into(),
@@ -73,6 +76,8 @@ fn populated(store: &mut HistoryStore) -> (String, Item, String) {
         ));
     }
     let session = Session {
+        provider_config_home: None,
+        next_model_selection: None,
         next_work_modes: None,
         id: session_id.clone(),
         title: "Test".into(),
@@ -681,6 +686,7 @@ fn receipt_lookup_and_deletion_keep_the_deletion_receipt() {
     let mut store = HistoryStore::memory().unwrap();
     let (session, _, _) = populated(&mut store);
     let first = CommandReceipt {
+        provider_profile_id: None,
         command_id: "prior".into(),
         accepted: true,
         session_id: Some(session.clone()),
@@ -692,6 +698,7 @@ fn receipt_lookup_and_deletion_keep_the_deletion_receipt() {
     assert_eq!(store.receipt("prior").unwrap(), Some(first));
     assert_eq!(store.receipt("missing").unwrap(), None);
     let deleted = CommandReceipt {
+        provider_profile_id: None,
         command_id: "delete".into(),
         accepted: true,
         session_id: Some(session.clone()),
@@ -854,7 +861,7 @@ fn current_v6_fixture_migrates_atomically_and_preserves_original_records() {
                 .connection
                 .pragma_query_value(None, "user_version", |r| r.get(0))
                 .unwrap();
-            assert_eq!(version, 8);
+            assert_eq!(version, 9);
             for (id, payload) in payloads {
                 let original: Item = serde_json::from_str(&payload).unwrap();
                 assert_eq!(
@@ -1431,7 +1438,7 @@ fn genuine_runtime_v6_fixtures_preserve_records_and_question_receipts() {
                 .connection
                 .pragma_query_value(None, "user_version", |row| row.get(0))
                 .unwrap();
-            assert_eq!(actual_version, 8);
+            assert_eq!(actual_version, 9);
             let stored_summary: SessionSummary = serde_json::from_str(
                 &store
                     .connection
@@ -1528,6 +1535,7 @@ fn normalized_turn(store: &HistoryStore, session: &str, id: &str) -> Turn {
         .unwrap();
     let value = page.entries.into_iter().find(|turn| turn.id == id).unwrap();
     Turn {
+        automatic_restart_chain: None,
         work_modes: None,
         id: value.id,
         session_id: value.session_id,
@@ -1544,6 +1552,7 @@ fn normalized_turn(store: &HistoryStore, session: &str, id: &str) -> Turn {
                 .map(|text| complete_text(store, session, text)),
         },
         resolved_model: value.resolved_model,
+        progress: value.progress,
         runtime_mode: complete_text(store, session, &value.runtime_mode),
         error: value
             .error
@@ -1595,6 +1604,7 @@ fn normalized_item(store: &HistoryStore, session: &str, turn: &str, id: &str) ->
         }
     });
     Item {
+        attachments: None,
         id: value.id,
         session_id: value.session_id,
         turn_id: value.turn_id,
@@ -1861,7 +1871,7 @@ fn v8_canonical_migration_preserves_genuine_v6_records_and_request_foreign_key()
             .connection
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 8);
+        assert_eq!(version, 9);
         for table in ["turns", "items"] {
             let exists: bool = store
                 .connection
@@ -2348,7 +2358,7 @@ fn indexed_startup_recovery_expires_submitted_questions_without_reading_cold_bod
             );
             assert_eq!(store.summaries().unwrap()[0], summary);
         } else {
-            assert_eq!(outcome.unwrap(), sequence + 4);
+            assert_eq!(outcome.unwrap().0, sequence + 4);
             let raw: String = store
                 .connection
                 .query_row("SELECT payload FROM requests LIMIT 1", [], |row| row.get(0))
@@ -2373,6 +2383,7 @@ fn indexed_recovery_pauses_settled_queues_and_preserves_empty_answer_uncertainty
     let (session, _, _) = populated(&mut store);
     let mut summary = store.summaries().unwrap().remove(0);
     summary.queue.entries.push(QueuedMessage {
+        attachments: None,
         work_modes: None,
         id: "queued".into(),
         text: "next".into(),
@@ -2452,6 +2463,7 @@ fn indexed_recovery_does_not_publish_summary_on_late_storage_failure() {
     populated(&mut store);
     let mut summary = store.summaries().unwrap().remove(0);
     summary.queue.entries.push(QueuedMessage {
+        attachments: None,
         work_modes: None,
         id: "queued".into(),
         text: "next".into(),
@@ -2509,7 +2521,7 @@ fn r5_j06_r3_existing_v8_recovery_refuses_corrupt_active_headers_atomically() {
             .connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 8);
+        assert_eq!(version, 9);
         let command: String = store
             .connection
             .query_row(
@@ -2940,6 +2952,7 @@ fn b2_corrupt_turn_projection_rolls_back_stop_receipt_and_effect() {
                 Runtime {
                     controls,
                     task: None,
+                    final_usage: None,
                     turn_id: turn_id.clone(),
                     setup_generation: 0,
                     check_generation: 0,
@@ -3044,6 +3057,7 @@ fn b2_corrupt_later_request_projection_publishes_no_partial_stop() {
             Runtime {
                 controls,
                 task: None,
+                final_usage: None,
                 turn_id: turn_id.clone(),
                 setup_generation: 0,
                 check_generation: 0,
@@ -3481,6 +3495,7 @@ fn b2_cold_positions_continue_after_restart_without_hydrating_items() {
         .unwrap();
         state.sessions.get_mut(&session).unwrap().turn(latest);
         let mut receipt = CommandReceipt {
+            provider_profile_id: None,
             command_id: "probe".into(),
             accepted: false,
             project_id: None,
@@ -3495,6 +3510,7 @@ fn b2_cold_positions_continue_after_restart_without_hydrating_items() {
             &mut changes,
             session.clone(),
             "next".into(),
+            None,
         );
         assert!(effect.is_some() && receipt.accepted, "{receipt:?}");
         let found_turn = changes
@@ -5235,4 +5251,164 @@ fn interrupted_plan_discloses_unpersisted_delta_after_restart() {
         plans.entries[0].text.byte_length, "0",
         "the unsaved delta is not presented as persisted content"
     );
+}
+
+#[test]
+fn steering_stop_before_write_and_crash_after_write_preserve_delivery_truth() {
+    for stop_before_write in [true, false] {
+        let (dir, engine, session, turn) = live_engine_fixture();
+        let (controls, mut received) = mpsc::unbounded_channel();
+        let instance = {
+            let mut state = engine.0.state.lock().unwrap();
+            let mut summary = state.sessions[&session].summary.clone();
+            let instance = summary.provider_instance.clone();
+            summary.queue.entries.push(QueuedMessage {
+                id: "queued-guidance".into(),
+                attachments: None,
+                text: "Keep original wording".into(),
+                model_selection: summary.latest_model_selection.clone(),
+                runtime_mode: "fixture".into(),
+                work_modes: None,
+            });
+            assert!(engine.transition(
+                &mut state,
+                vec![EntityUpdate::SessionChanged { session: summary }],
+                None,
+                true,
+            ));
+            state.runtimes.insert(
+                session.clone(),
+                Runtime {
+                    controls,
+                    task: None,
+                    turn_id: turn.clone(),
+                    setup_generation: 0,
+                    check_generation: 0,
+                    provider_instance: instance.clone(),
+                    final_usage: None,
+                },
+            );
+            instance
+        };
+        engine.ingest(&session, &turn, ProviderEvent::SteeringReady);
+        let command = Command::SteerQueuedMessage {
+            command_id: "promote".into(),
+            session_id: session.clone(),
+            expected_turn_id: turn.clone(),
+            expected_provider_instance: instance,
+            message_id: "queued-guidance".into(),
+        };
+        let receipt = engine.dispatch(command.clone());
+        assert!(receipt.accepted, "{receipt:?}");
+        let ProviderControl::Steer { permit, .. } = received.try_recv().unwrap() else {
+            panic!("Expected a steer control");
+        };
+        if stop_before_write {
+            assert!(
+                engine
+                    .dispatch(Command::Interrupt {
+                        command_id: "stop".into(),
+                        session_id: session.clone(),
+                        turn_id: turn,
+                    })
+                    .accepted
+            );
+            assert!(!permit.try_submit());
+            let stopped = engine.read_session_control(&session).unwrap().summary;
+            assert_eq!(stopped.latest_steer.unwrap().status, SteerStatus::Rejected);
+            assert!(stopped.queue.paused);
+            assert_eq!(stopped.queue.entries[0].id, "queued-guidance");
+        } else {
+            assert!(permit.try_submit());
+            drop(engine);
+            let recovered = Engine::open(
+                dir.path().into(),
+                Arc::new(sphyrna_provider_test_support::ProcessProvider::new(
+                    PathBuf::from("/missing-unused"),
+                )),
+                dir.path().into(),
+            );
+            let control = recovered.read_session_control(&session).unwrap();
+            assert!(control.summary.steerable_turn_id.is_none());
+            assert_eq!(control.summary.latest_turn_status, TurnStatus::Interrupted);
+            assert!(control.summary.queue.paused);
+            assert!(control.summary.queue.entries.is_empty());
+            let steer = control.summary.latest_steer.unwrap();
+            assert_eq!(steer.status, SteerStatus::Uncertain);
+            assert_eq!(steer.text, "Keep original wording");
+            assert!(
+                recovered
+                    .detail(&session)
+                    .unwrap()
+                    .session
+                    .items
+                    .iter()
+                    .any(|item| {
+                        item.id == steer.item_id && item.text.contains("delivery is uncertain")
+                    })
+            );
+            assert_eq!(recovered.dispatch(command), receipt);
+        }
+    }
+}
+
+#[test]
+fn turn_usage_stays_partial_after_recovery_without_terminal_settlement() {
+    let (dir, engine, session, turn_id) = live_engine_fixture();
+    let mut usage = TurnUsage {
+        counts: TokenCounts {
+            input_tokens: Some(20),
+            output_tokens: Some(3),
+            ..Default::default()
+        },
+        source: TurnUsageSource::CodexThreadCounters,
+        coverage: TurnUsageCoverage::Partial,
+        scope: TurnUsageScope::MainAgent,
+    };
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::UsageUpdated {
+            usage: Some(usage),
+            context: None,
+        },
+    );
+    let (controls, _receiver) = mpsc::unbounded_channel();
+    engine.0.state.lock().unwrap().runtimes.insert(
+        session.clone(),
+        Runtime {
+            controls,
+            task: None,
+            final_usage: None,
+            turn_id: turn_id.clone(),
+            setup_generation: 0,
+            check_generation: 0,
+            provider_instance: "default".into(),
+        },
+    );
+    usage.coverage = TurnUsageCoverage::Complete;
+    usage.counts.output_tokens = Some(7);
+    engine.ingest(&session, &turn_id, ProviderEvent::UsageFinalized { usage });
+    assert_eq!(
+        engine.0.state.lock().unwrap().runtimes[&session].final_usage,
+        Some(usage),
+    );
+    drop(engine);
+
+    let reopened = Engine::open(
+        dir.path().into(),
+        Arc::new(sphyrna_provider_test_support::ProcessProvider::new(
+            PathBuf::from("/missing-unused"),
+        )),
+        dir.path().into(),
+    );
+    let turn = reopened
+        .read_session_control(&session)
+        .unwrap()
+        .latest_turn
+        .unwrap();
+    assert_eq!(turn.status, TurnStatus::Interrupted);
+    let usage = turn.progress.unwrap().usage.unwrap();
+    assert_eq!(usage.coverage, TurnUsageCoverage::Partial);
+    assert_eq!(usage.counts.output_tokens, Some(3));
 }

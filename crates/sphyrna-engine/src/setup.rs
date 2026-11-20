@@ -11,7 +11,7 @@ impl Engine {
         changes: &mut Vec<EntityUpdate>,
         instance: String,
     ) -> Option<Effect> {
-        let Some(descriptor) = self.0.providers.descriptor(&instance) else {
+        let Some(descriptor) = state.providers.descriptor(&instance) else {
             receipt.error = Some("Provider instance not found".into());
             return None;
         };
@@ -40,8 +40,7 @@ impl Engine {
             .filter(|path| path.is_dir());
         let setup = SetupState {
             work_mode_revision: id(),
-            work_modes: self
-                .0
+            work_modes: state
                 .providers
                 .get(&instance)
                 .and_then(|p| p.work_mode_catalog())
@@ -56,8 +55,7 @@ impl Engine {
             availability: None,
             selection: None,
             error: None,
-            runtime_mode: self
-                .0
+            runtime_mode: state
                 .providers
                 .get(&instance)
                 .and_then(|p| p.work_mode_catalog())
@@ -86,8 +84,16 @@ impl Engine {
             workspace,
             project_id,
         } = target;
-        if state.setup.is_none() {
+        let Some(current_setup) = &state.setup else {
             receipt.error = Some("This provider does not require setup".into());
+            return None;
+        };
+        if state
+            .providers
+            .descriptor(&current_setup.provider_instance)
+            .is_none()
+        {
+            receipt.error = Some("Choose a provider for the draft".into());
             return None;
         }
         let target = if let Some(project_id) = &project_id {
@@ -101,17 +107,30 @@ impl Engine {
         } else {
             workspace
         };
-        let path = match std::fs::canonicalize(&target) {
-            Ok(path) if path.is_dir() => path,
-            _ => {
-                let error = format!("Choose an existing workspace directory: {target}");
-                self.invalid_target(state, changes, target, project_id, error.clone());
-                receipt.error = Some(error);
-                return None;
+        let managed =
+            project_id.is_none() && target.is_empty() && self.0.managed_workspace_root.is_some();
+        let path = if managed {
+            None
+        } else {
+            match std::fs::canonicalize(&target) {
+                Ok(path) if path.is_dir() => Some(path),
+                _ => {
+                    let error = format!("Choose an existing workspace directory: {target}");
+                    self.invalid_target(state, changes, target, project_id, error.clone());
+                    receipt.error = Some(error);
+                    return None;
+                }
             }
         };
+        if project_id.is_none() && path.is_some() && self.requires_managed_workspace() {
+            receipt.error = Some("Choose a Project or use a managed workspace".into());
+            return None;
+        }
         let mut setup = state.setup.clone().unwrap();
-        let workspace = path.to_string_lossy().to_string();
+        let workspace = path
+            .as_deref()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default();
         if workspace != setup.workspace || project_id != setup.project_id {
             setup.work_mode_revision = id();
         }
@@ -149,7 +168,7 @@ impl Engine {
         changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
         Some(Effect::Inspect {
             generation,
-            workspace: Some(path),
+            workspace: path,
             model,
             effort,
         })
@@ -172,6 +191,7 @@ impl Engine {
         if let Some(mut check) = state.provider_checks.get(&instance).cloned() {
             check.checking = false;
             check.availability = None;
+            check.catalog_revision = None;
             check.error = Some(error.clone());
             changes.push(EntityUpdate::ProviderCheckChanged { check });
         }

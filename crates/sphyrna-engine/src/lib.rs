@@ -1,4 +1,7 @@
+mod attachment_content;
+mod attachments;
 mod continuation;
+mod editor;
 mod history_canonical;
 mod history_index;
 mod history_live;
@@ -6,23 +9,32 @@ mod history_projection;
 mod history_read;
 mod history_recovery;
 mod history_store;
+mod local_errors;
+mod managed_workspace;
 mod organization;
 mod provider_checks;
 mod provider_ingest;
+mod provider_profiles;
 mod provider_registry;
 mod question;
 mod queue;
+mod restart_continuation;
 mod session_state;
+mod session_title;
 mod setup;
+mod steering;
 mod workspace_changes;
 use history_store::HistoryStore;
+pub use local_errors::{ErrorLog, ErrorProvider, LocalError};
+use managed_workspace::ManagedWorkspace;
 pub use provider_registry::ProviderRegistry;
 use rusqlite::{OptionalExtension, params};
 use session_state::SessionState;
 use sphyrna_contracts::*;
 use sphyrna_provider::{
     Provider, ProviderControl, ProviderVersion, ResponsePermit, RuntimeRegistry, StartRequest,
-    protocol::{Outcome, ProviderEvent},
+    SteerPermit,
+    protocol::{Outcome, ProviderEvent, SteerResult},
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -54,6 +66,7 @@ pub struct HistorySnapshot {
 struct Runtime {
     controls: mpsc::UnboundedSender<ProviderControl>,
     task: Option<JoinHandle<()>>,
+    final_usage: Option<TurnUsage>,
     turn_id: String,
     setup_generation: u64,
     check_generation: u64,
@@ -71,12 +84,15 @@ struct State {
     sessions: HashMap<String, SessionState>,
     projects: HashMap<String, Project>,
     settings: BTreeMap<String, Setting>,
+    providers: ProviderRegistry,
     provider_checks: BTreeMap<String, ProviderCheck>,
     provider_check_generations: HashMap<String, u64>,
     provider_observed_versions: HashMap<String, (u64, String)>,
     provider_check_attempted: HashSet<String>,
     provider_check_jobs: HashMap<String, JoinHandle<()>>,
     finishing_check_jobs: Vec<JoinHandle<()>>,
+    title_jobs: HashMap<String, JoinHandle<()>>,
+    finishing_title_jobs: Vec<JoinHandle<()>>,
     admissions: HashMap<String, Admission>,
     queue_kicks: Vec<watch::Receiver<bool>>,
     startup_checks_started: bool,
@@ -94,8 +110,11 @@ struct State {
     closing: bool,
     setup_generation: u64,
     response_permits: HashMap<String, HashMap<String, ResponsePermit>>,
+    steer_permits: HashMap<String, SteerPermit>,
     acknowledged_versions: HashSet<(String, String)>,
     runtime_recovery_error: Option<String>,
+    restart_offers: HashMap<String, restart_continuation::Offer>,
+    restart_ready: bool,
 }
 impl State {
     fn cancel_provider_check(&mut self, instance: &str) {
@@ -128,9 +147,18 @@ impl State {
             .contains(&(instance.to_string(), version.to_string()))
     }
     fn snapshot(&self) -> Snapshot {
+        let restart_continuations: Vec<_> = self
+            .order
+            .iter()
+            .filter_map(|id| self.restart_view(id))
+            .collect();
         Snapshot {
+            restart_continuations: (!restart_continuations.is_empty())
+                .then_some(restart_continuations),
             epoch: self.epoch.clone(),
             provider_checks: self.provider_checks.values().cloned().collect(),
+            provider_profiles: (!self.providers.active_profiles.is_empty())
+                .then(|| self.providers.active_profiles.clone()),
             projects: self.ordered_projects(),
             runtime_recovery_error: self.runtime_recovery_error.clone(),
             sequence: self.sequence,
@@ -145,6 +173,16 @@ impl State {
     }
     fn apply(&mut self, update: &EntityUpdate) {
         match update {
+            EntityUpdate::ProviderProfilesChanged {
+                profiles: active,
+                retired,
+            } => {
+                self.providers
+                    .replace_profiles(active.clone(), retired.clone());
+            }
+            EntityUpdate::ProviderCheckRemoved { provider_instance } => {
+                self.provider_checks.remove(provider_instance);
+            }
             EntityUpdate::ProviderCheckChanged { check } => {
                 self.provider_checks
                     .insert(check.provider_instance.clone(), check.clone());
@@ -176,6 +214,7 @@ impl State {
                     state.detail.pinned = session.pinned;
                     state.detail.unread = session.unread;
                     state.detail.queue = session.queue.clone();
+                    state.detail.next_model_selection = session.next_model_selection.clone();
                     state.detail.next_work_modes = session.next_work_modes.clone();
                     state.detail.last_activity_at_ms = session.last_activity_at_ms;
                     state.detail.provider_conversation_reference =
@@ -253,9 +292,10 @@ struct Inner {
     #[cfg(test)]
     queue_start_hook: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     updates: broadcast::Sender<EngineEvent>,
-    providers: ProviderRegistry,
     recovery_worker: Mutex<Option<std::thread::JoinHandle<()>>>,
     fixture_workspace: PathBuf,
+    managed_workspace_root: Option<PathBuf>,
+    error_log: Option<ErrorLog>,
 }
 #[derive(Clone)]
 struct Admission {
@@ -283,6 +323,8 @@ enum AdmissionResult {
 }
 type AdmissionWorker = std::thread::JoinHandle<AdmissionResult>;
 struct PreparedVersion {
+    model_selection: Option<ModelSelection>,
+    binding_revision: Option<String>,
     work_modes: Option<WorkModes>,
     provider: Arc<dyn Provider>,
     provider_instance: String,
@@ -363,8 +405,8 @@ fn now() -> f64 {
 }
 
 impl Engine {
-    fn valid_work_modes(&self, instance: &str, modes: Option<&WorkModes>) -> bool {
-        let Some(provider) = self.0.providers.get(instance) else {
+    fn valid_work_modes(state: &State, instance: &str, modes: Option<&WorkModes>) -> bool {
+        let Some(provider) = state.providers.get(instance) else {
             return false;
         };
         match (provider.work_mode_catalog(), modes) {
@@ -387,7 +429,14 @@ impl Engine {
         )
     }
     pub fn new_with_registry(workspace: PathBuf, providers: ProviderRegistry) -> Self {
-        Self::initialize(workspace, providers, HistoryStore::memory(), None)
+        Self::initialize(
+            workspace,
+            providers,
+            HistoryStore::memory(),
+            None,
+            None,
+            None,
+        )
     }
     pub fn open(workspace: PathBuf, provider: Arc<dyn Provider>, directory: PathBuf) -> Self {
         Self::open_with_registry(
@@ -401,6 +450,43 @@ impl Engine {
         providers: ProviderRegistry,
         directory: PathBuf,
     ) -> Self {
+        Self::open_store(workspace, providers, directory, None, None)
+    }
+
+    /// Open the desktop store with per-Session folders for the projectless target.
+    /// Native acceptance builds may pass a fixture workspace as the initial target.
+    pub fn open_with_managed_workspaces(
+        workspace: PathBuf,
+        providers: ProviderRegistry,
+        directory: PathBuf,
+    ) -> Self {
+        Self::open_with_managed_workspaces_and_errors(workspace, providers, directory, None)
+    }
+
+    /// Attach the local error recorder before opening the store or starting recovery.
+    pub fn open_with_managed_workspaces_and_errors(
+        workspace: PathBuf,
+        providers: ProviderRegistry,
+        directory: PathBuf,
+        error_log: Option<ErrorLog>,
+    ) -> Self {
+        let managed_workspace_root = directory.join("scratch");
+        Self::open_store(
+            workspace,
+            providers,
+            directory,
+            Some(managed_workspace_root),
+            error_log,
+        )
+    }
+
+    fn open_store(
+        workspace: PathBuf,
+        providers: ProviderRegistry,
+        directory: PathBuf,
+        managed_workspace_root: Option<PathBuf>,
+        error_log: Option<ErrorLog>,
+    ) -> Self {
         let path = directory
             .join("history.sqlite3")
             .to_string_lossy()
@@ -410,6 +496,8 @@ impl Engine {
             providers,
             HistoryStore::open(&directory),
             Some(path),
+            managed_workspace_root,
+            error_log,
         )
     }
     pub fn unavailable(
@@ -423,6 +511,8 @@ impl Engine {
             ProviderRegistry::new("default", provider).unwrap(),
             Err(error),
             Some(path),
+            None,
+            None,
         )
     }
     fn initialize(
@@ -430,29 +520,11 @@ impl Engine {
         providers: ProviderRegistry,
         store: Result<HistoryStore, String>,
         path: Option<String>,
+        managed_workspace_root: Option<PathBuf>,
+        error_log: Option<ErrorLog>,
     ) -> Self {
         let descriptor = providers.primary().descriptor();
-        let provider_checks = providers
-            .entries()
-            .map(|(id, provider)| {
-                let descriptor = provider.descriptor();
-                (
-                    id.to_string(),
-                    ProviderCheck {
-                        work_mode_catalog: provider.work_mode_catalog(),
-                        provider_instance: id.to_string(),
-                        provider: descriptor.name,
-                        capabilities: descriptor.capabilities,
-                        check_required: descriptor.requires_setup,
-                        acknowledged_versions: Vec::new(),
-                        checking: false,
-                        availability: None,
-                        last_successful_catalog: None,
-                        error: None,
-                    },
-                )
-            })
-            .collect();
+        let provider_checks = providers.checks().collect();
         let setup = descriptor.requires_setup.then(|| SetupState {
             work_mode_revision: id(),
             work_modes: providers
@@ -487,12 +559,15 @@ impl Engine {
             sessions: HashMap::new(),
             projects: HashMap::new(),
             settings: BTreeMap::new(),
+            providers,
             provider_checks,
             provider_check_generations: HashMap::new(),
             provider_observed_versions: HashMap::new(),
             provider_check_attempted: HashSet::new(),
             provider_check_jobs: HashMap::new(),
             finishing_check_jobs: vec![],
+            title_jobs: HashMap::new(),
+            finishing_title_jobs: vec![],
             admissions: HashMap::new(),
             queue_kicks: vec![],
             startup_checks_started: false,
@@ -513,20 +588,29 @@ impl Engine {
             closing: false,
             setup_generation: 0,
             response_permits: HashMap::new(),
+            steer_permits: HashMap::new(),
             acknowledged_versions: HashSet::new(),
             runtime_recovery_error: None,
+            restart_offers: HashMap::new(),
+            restart_ready: false,
         };
         let mut owned = vec![];
         let loaded = store.and_then(|mut store| {
             let mut summaries = store.summaries()?;
             let projects = store.projects()?.into_iter().map(|project| (project.id.clone(),project)).collect();
-            let settings = store.settings()?.into_iter().map(|setting| (setting.key.clone(),setting)).collect();
+            let mut settings: BTreeMap<_, _> = store.settings()?.into_iter().map(|setting| (setting.key.clone(),setting)).collect();
+            if let Some(saved) = settings.remove(provider_profiles::SETTING_KEY) {
+                let profiles = provider_profiles::decode(saved.value, &state.providers)?;
+                state.providers.replace_profiles(profiles.active, profiles.retired);
+                state.provider_checks.extend(state.providers.checks());
+            }
             let runtimes = store.owned_runtimes()?;
             let positions = summaries.iter().map(|summary|store.positions(&summary.id)).collect::<Result<Vec<_>,_>>()?;
-            let sequence = history_recovery::startup(&mut store, &mut summaries, "Application lost its live connection. This Turn was interrupted; unfinished content was not saved.", now())?;
+            let (sequence, restart_offers) = history_recovery::startup_with_registry(&mut store, &mut summaries, Some(&state.providers), "Application lost its live connection. This Turn was interrupted; unfinished content was not saved.", now())?;
             state.projects=projects;
             state.settings=settings;
             state.sequence=sequence;
+            state.restart_offers=restart_offers;
             owned=runtimes;
             for (summary,(next_turn,next_item)) in summaries.into_iter().zip(positions) {
                 state.order.push(summary.id.clone());
@@ -538,6 +622,9 @@ impl Engine {
         match loaded {
             Ok(store) => state.store = Some(store),
             Err(error) => {
+                if let Some(log) = &error_log {
+                    log.record(LocalError::StorageOpen);
+                }
                 state.storage = Some(StorageState {
                     path: path.unwrap_or_else(|| ":memory:".into()),
                     error: Some(error),
@@ -553,18 +640,19 @@ impl Engine {
             #[cfg(test)]
             queue_start_hook: Mutex::new(None),
             updates,
-            providers,
             recovery_worker: Mutex::new(None),
             fixture_workspace: workspace,
+            managed_workspace_root,
+            error_log,
         }));
         if !owned.is_empty() && engine.0.state.lock().unwrap().store.is_some() {
             // Keep the single-store lock until the recovery worker has finished.
             let inner = engine.0.clone();
-            let providers = engine.0.providers.clone();
+            let providers = engine.0.state.lock().unwrap().providers.clone();
             let worker = std::thread::spawn(move || {
                 for (id, token, provider_instance) in owned {
                     let result = providers
-                        .get(&provider_instance)
+                        .reaper(&provider_instance)
                         .ok_or_else(|| {
                             format!("Provider instance '{provider_instance}' is unavailable")
                         })
@@ -578,8 +666,10 @@ impl Engine {
                                 .remove_runtime(&id, &provider_instance)
                         });
                     if let Err(error) = result {
+                        let engine = Engine(inner.clone());
+                        engine.record_local_error(LocalError::Recovery);
                         let mut state = inner.state.lock().unwrap();
-                        Engine(inner.clone()).publish(
+                        engine.publish(
                             &mut state,
                             EntityUpdate::RuntimeRecoveryChanged {
                                 error: Some(format!(
@@ -690,13 +780,20 @@ impl Engine {
             events: self.0.updates.subscribe(),
         }
     }
+    fn record_local_error(&self, error: LocalError) {
+        if let Some(log) = &self.0.error_log {
+            log.record(error);
+        }
+    }
     fn storage_failed(state: &State) -> bool {
         state.storage.as_ref().is_some_and(|s| s.error.is_some())
     }
     fn fail_storage(&self, state: &mut State, error: &str) {
+        self.record_local_error(LocalError::StorageWrite);
         self.fail_storage_operation(state, "write", error);
     }
     fn fail_storage_read(&self, state: &mut State, error: &str) {
+        self.record_local_error(LocalError::StorageRead);
         self.fail_storage_operation(state, "read", error);
     }
     fn fail_storage_operation(&self, state: &mut State, operation: &str, error: &str) {
@@ -708,10 +805,14 @@ impl Engine {
                 .unwrap_or_else(|| ":memory:".into()),
             error: Some(format!("History {operation} failed: {error}")),
         };
+        state.cancel_titles();
         for permits in state.response_permits.values() {
             for permit in permits.values() {
                 permit.revoke();
             }
+        }
+        for permit in state.steer_permits.values() {
+            permit.revoke_before_submit();
         }
         for runtime in state.runtimes.values() {
             let _ = runtime.controls.send(ProviderControl::Shutdown);
@@ -730,6 +831,7 @@ impl Engine {
         if let Some(job) = state.startup_check_waiter.take() {
             job.abort();
         }
+        state.restart_offers.clear();
         self.publish(state, EntityUpdate::StorageChanged { storage });
         let checking: Vec<_> = state
             .provider_checks
@@ -740,11 +842,13 @@ impl Engine {
         for mut check in checking {
             check.checking = false;
             check.availability = None;
+            check.catalog_revision = None;
             check.error = Some("History is unavailable; provider check stopped".into());
             self.publish(state, EntityUpdate::ProviderCheckChanged { check });
         }
     }
     fn sequence_exhausted(state: &mut State) {
+        state.restart_offers.clear();
         state.storage = Some(StorageState {
             path: state
                 .storage
@@ -753,10 +857,14 @@ impl Engine {
                 .unwrap_or_else(|| ":memory:".into()),
             error: Some("History sequence exhausted".into()),
         });
+        state.cancel_titles();
         for permits in state.response_permits.values() {
             for permit in permits.values() {
                 permit.revoke();
             }
+        }
+        for permit in state.steer_permits.values() {
+            permit.revoke_before_submit();
         }
         for runtime in state.runtimes.values() {
             let _ = runtime.controls.send(ProviderControl::Shutdown);
@@ -797,6 +905,12 @@ impl Engine {
         state.apply(&update);
         let wire = (|| -> Result<EngineUpdate, String> {
             Ok(match update {
+                EntityUpdate::ProviderProfilesChanged {
+                    profiles: active, ..
+                } => EngineUpdate::ProviderProfilesChanged { profiles: active },
+                EntityUpdate::ProviderCheckRemoved { provider_instance } => {
+                    EngineUpdate::ProviderCheckRemoved { provider_instance }
+                }
                 EntityUpdate::ProviderCheckChanged { check } => {
                     EngineUpdate::ProviderCheckChanged { check }
                 }
@@ -1214,12 +1328,14 @@ impl Engine {
         }
     }
     pub fn dispatch(&self, command: Command) -> CommandReceipt {
-        self.dispatch_prepared(command, None)
+        self.dispatch_prepared(command, None, None, None)
     }
     fn dispatch_prepared(
         &self,
         command: Command,
         prepared: Option<PreparedVersion>,
+        mut managed_workspace: Option<ManagedWorkspace>,
+        restart_ticket: Option<String>,
     ) -> CommandReceipt {
         let mut state = self.0.state.lock().unwrap();
         match state
@@ -1233,7 +1349,9 @@ impl Engine {
             }
             _ => {}
         }
+        let (operation, attached) = attachments::message_operation(&command);
         let mut receipt = CommandReceipt {
+            provider_profile_id: None,
             project_id: None,
             command_id: command.id().into(),
             accepted: false,
@@ -1241,14 +1359,19 @@ impl Engine {
             turn_id: None,
             error: None,
         };
-        receipt.session_id = match &command {
-            Command::AnswerRequest { session_id, .. }
+        receipt.session_id = match operation.as_ref() {
+            Command::ConfigureSessionModel { session_id, .. }
+            | Command::SteerTurn { session_id, .. }
+            | Command::SteerQueuedMessage { session_id, .. }
+            | Command::AnswerRequest { session_id, .. }
             | Command::AnswerQuestion { session_id, .. }
             | Command::QueueMessage { session_id, .. }
             | Command::RemoveQueuedMessage { session_id, .. }
             | Command::PauseQueue { session_id, .. }
             | Command::ResumeQueue { session_id, .. }
             | Command::SendMessage { session_id, .. }
+            | Command::ContinueInterruptedTurn { session_id, .. }
+            | Command::CancelRestartContinuation { session_id, .. }
             | Command::Interrupt { session_id, .. }
             | Command::RenameSession { session_id, .. }
             | Command::PinSession { session_id, .. }
@@ -1261,8 +1384,17 @@ impl Engine {
             receipt.error = Some("History is unavailable; no command was accepted".into());
             return receipt;
         }
-        let needs_latest = match &command {
+        if prepared.is_none()
+            && let Command::ContinueInterruptedTurn { session_id, .. } = &command
+            && state.preparing_restart(session_id, command.id())
+        {
+            // A competing delivery must not save a refusal over this command's receipt.
+            receipt.error = Some("Continuation is already being prepared.".into());
+            return receipt;
+        }
+        let needs_latest = match operation.as_ref() {
             Command::SendMessage { session_id, .. }
+            | Command::ContinueInterruptedTurn { session_id, .. }
             | Command::QueueMessage { session_id, .. }
             | Command::ResumeQueue { session_id, .. }
             | Command::Interrupt { session_id, .. } => Some(session_id.as_str()),
@@ -1298,10 +1430,23 @@ impl Engine {
         let mut changes = vec![];
         let mut effect = None;
         let mut next_selection = None;
-        if state.closing {
-            receipt.error = Some("Application is shutting down".into());
+        let was_auto_continue = state.auto_continue();
+        let prepared_attachments = if state.closing {
+            Err("Application is shutting down".into())
+        } else if let Some((target, ids, text)) = attached {
+            self.load_message_attachments(&state, target, ids, text)
+                .map(Some)
         } else {
-            match command.clone() {
+            Ok(None)
+        };
+        if let Err(error) = prepared_attachments {
+            receipt.error = Some(error);
+        } else {
+            let prepared_attachments = prepared_attachments.unwrap();
+            match operation.as_ref().clone() {
+                Command::SubmitAttachedMessage { .. } => {
+                    unreachable!("normalized attached operation")
+                }
                 Command::RecheckProvider {
                     provider_instance, ..
                 } => {
@@ -1312,9 +1457,61 @@ impl Engine {
                         provider_instance,
                     );
                 }
+                Command::AddProviderProfile { config, .. } => {
+                    effect = self.change_provider_profile(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        provider_profiles::ProfileChange::Add(config),
+                    );
+                }
+                Command::EditProviderProfile {
+                    profile_id,
+                    expected_revision,
+                    config,
+                    ..
+                } => {
+                    effect = self.change_provider_profile(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        provider_profiles::ProfileChange::Edit {
+                            profile_id,
+                            expected_revision,
+                            config,
+                        },
+                    );
+                }
+                Command::RemoveProviderProfile {
+                    profile_id,
+                    expected_revision,
+                    ..
+                } => {
+                    effect = self.change_provider_profile(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        provider_profiles::ProfileChange::Remove {
+                            profile_id,
+                            expected_revision,
+                        },
+                    );
+                }
                 Command::SaveSetting { setting, .. } => {
-                    if setting.key.trim().is_empty() {
+                    if setting.key == provider_profiles::SETTING_KEY {
+                        receipt.error = Some("Provider profiles require a provider command".into());
+                    } else if setting.key == restart_continuation::SETTING
+                        && !setting.value.is_boolean()
+                    {
+                        receipt.error =
+                            Some("Automatic continuation requires a boolean setting".into());
+                    } else if setting.key.trim().is_empty() {
                         receipt.error = Some("Setting key must not be empty".into());
+                    } else if setting.key == TITLE_MODEL_SETTING_KEY
+                        && state.settings.get(&setting.key) != Some(&setting)
+                        && let Err(error) = session_title::validate_title_setting(&state, &setting)
+                    {
+                        receipt.error = Some(error);
                     } else {
                         if state.settings.get(&setting.key) != Some(&setting) {
                             changes.push(EntityUpdate::SettingChanged { setting });
@@ -1323,7 +1520,9 @@ impl Engine {
                     }
                 }
                 Command::ClearSetting { key, .. } => {
-                    if key.trim().is_empty() {
+                    if key == provider_profiles::SETTING_KEY {
+                        receipt.error = Some("Provider profiles require a provider command".into());
+                    } else if key.trim().is_empty() {
                         receipt.error = Some("Setting key must not be empty".into());
                     } else {
                         if state.settings.contains_key(&key) {
@@ -1341,6 +1540,26 @@ impl Engine {
                         &mut changes,
                         provider_instance,
                     );
+                }
+                Command::ConfigureSessionModel {
+                    session_id,
+                    expected_provider_instance,
+                    expected_catalog_revision,
+                    model_selection,
+                    ..
+                } => {
+                    if let Err(error) = self.configure_session_model(
+                        &state,
+                        &mut changes,
+                        &session_id,
+                        &expected_provider_instance,
+                        &expected_catalog_revision,
+                        model_selection,
+                    ) {
+                        receipt.error = Some(error);
+                    } else {
+                        receipt.accepted = true;
+                    }
                 }
                 Command::ConfigureWorkModes {
                     session_id,
@@ -1367,7 +1586,7 @@ impl Engine {
                         };
                     let catalog = instance
                         .as_ref()
-                        .and_then(|id| self.0.providers.get(id))
+                        .and_then(|id| state.providers.get(id))
                         .and_then(|p| p.work_mode_catalog());
                     if !target_matches {
                         receipt.error =
@@ -1457,6 +1676,9 @@ impl Engine {
                         && setup.project_id.as_ref() == Some(&project_id)
                     {
                         setup.project_id = None;
+                        if self.0.managed_workspace_root.is_some() {
+                            setup.workspace.clear();
+                        }
                         setup.checking = false;
                         setup.selection = None;
                         setup.availability = None;
@@ -1550,11 +1772,87 @@ impl Engine {
                         });
                     }
                 }
+                Command::ContinueInterruptedTurn {
+                    session_id,
+                    turn_id,
+                    ..
+                } => {
+                    effect = self.prepare_restart(
+                        &mut state,
+                        &mut receipt,
+                        &mut changes,
+                        restart_continuation::Attempt {
+                            session_id: &session_id,
+                            turn_id: &turn_id,
+                            ticket: restart_ticket.as_deref(),
+                            prepared: prepared.is_some(),
+                        },
+                    );
+                }
+                Command::CancelRestartContinuation {
+                    session_id,
+                    turn_id,
+                    ..
+                } => {
+                    if self.can_cancel_restart(&state, &session_id, &turn_id) {
+                        receipt.accepted = true;
+                        receipt.turn_id = Some(turn_id);
+                    } else {
+                        receipt.error = Some("No continuation is scheduled for this Turn.".into());
+                    }
+                }
+                Command::SteerTurn {
+                    session_id,
+                    expected_turn_id,
+                    expected_provider_instance,
+                    text,
+                    ..
+                } => {
+                    effect = self.steer(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        steering::SteerTarget {
+                            session_id,
+                            turn_id: expected_turn_id,
+                            provider_instance: expected_provider_instance,
+                        },
+                        steering::SteerInput::Draft(text),
+                    );
+                }
+                Command::SteerQueuedMessage {
+                    session_id,
+                    expected_turn_id,
+                    expected_provider_instance,
+                    message_id,
+                    ..
+                } => {
+                    effect = self.steer(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        steering::SteerTarget {
+                            session_id,
+                            turn_id: expected_turn_id,
+                            provider_instance: expected_provider_instance,
+                        },
+                        steering::SteerInput::Queued(message_id),
+                    );
+                }
                 Command::SendMessage {
                     session_id, text, ..
                 } => {
-                    effect =
-                        self.send_message(&state, &mut receipt, &mut changes, session_id, text);
+                    effect = self.send_message(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        session_id.clone(),
+                        text,
+                        prepared_attachments.as_ref(),
+                    );
+                    if effect.is_some() && prepared.is_none() {
+                        self.disarm_restart(&mut state, &session_id);
+                    }
                 }
                 Command::AnswerRequest {
                     session_id,
@@ -1598,6 +1896,9 @@ impl Engine {
                         &mut changes,
                         session_id,
                         sphyrna_queue::Command::Enqueue {
+                            attachments: prepared_attachments
+                                .as_ref()
+                                .and_then(attachments::LoadAttachments::summaries),
                             entry_id: id(),
                             text,
                             selection: model_selection,
@@ -1640,68 +1941,34 @@ impl Engine {
                     );
                 }
                 Command::StartSession { text, .. } => {
-                    let workspace = state
-                        .setup
-                        .as_ref()
-                        .map(|s| PathBuf::from(&s.workspace))
-                        .unwrap_or_else(|| self.0.fixture_workspace.clone());
-                    let canonical = std::fs::canonicalize(&workspace)
-                        .ok()
-                        .filter(|p| p.is_dir());
                     if let Some(error) = &state.runtime_recovery_error {
                         receipt.error = Some(error.clone());
-                    } else if text.trim().is_empty() {
+                    } else if text.trim().is_empty() && prepared_attachments.is_none() {
                         receipt.error = Some("Enter a message".into());
-                    } else if canonical.is_none() {
-                        receipt.error = Some(format!(
-                            "Choose an existing workspace directory: {}",
-                            workspace.display()
-                        ));
-                    } else if state
-                        .setup
-                        .as_ref()
-                        .and_then(|s| s.project_id.as_ref())
-                        .is_some_and(|id| {
-                            state.projects.get(id).is_none_or(|p| {
-                                Some(p.root.as_str())
-                                    != canonical.as_ref().and_then(|path| path.to_str())
-                            })
-                        })
-                    {
-                        receipt.error = Some(format!(
-                            "The Project folder no longer matches its workspace: {}",
-                            workspace.display()
-                        ));
-                    } else if state.setup.as_ref().is_some_and(|setup| {
-                        !self.valid_work_modes(&setup.provider_instance, setup.work_modes.as_ref())
-                    }) {
-                        receipt.error =
-                            Some("The selected work mode is no longer supported".into());
-                    } else if state.setup.as_ref().is_some_and(|s| {
-                        self.0
-                            .providers
-                            .descriptor(&s.provider_instance)
-                            .is_some_and(|d| d.requires_setup)
-                            && (s.checking
-                                || s.availability.is_none()
-                                || s.selection.is_none()
-                                || s.error.is_some())
-                    }) {
-                        receipt.error =
-                            Some("Complete provider setup before sending a message".into());
                     } else {
-                        let workspace = canonical.unwrap().to_string_lossy().into_owned();
-                        if state.workspace_busy(&workspace) {
-                            receipt.error =
-                                Some(format!("A Turn is already active in {workspace}"));
-                        } else {
+                        let workspace = match self.first_session_workspace(
+                            &state,
+                            &text,
+                            &mut managed_workspace,
+                        ) {
+                            Ok(workspace) if state.workspace_busy(&workspace) => {
+                                receipt.error =
+                                    Some(format!("A Turn is already active in {workspace}"));
+                                None
+                            }
+                            Ok(workspace) => Some(workspace),
+                            Err(error) => {
+                                receipt.error = Some(error);
+                                None
+                            }
+                        };
+                        if let Some(workspace) = workspace {
                             let provider_instance = state
                                 .setup
                                 .as_ref()
                                 .map(|s| s.provider_instance.clone())
-                                .unwrap_or_else(|| self.0.providers.primary_id().to_string());
-                            let descriptor = self
-                                .0
+                                .unwrap_or_else(|| state.providers.primary_id().to_string());
+                            let descriptor = state
                                 .providers
                                 .descriptor(&provider_instance)
                                 .expect("selected provider registered");
@@ -1719,28 +1986,52 @@ impl Engine {
                                 .as_ref()
                                 .and_then(|s| s.work_modes.clone())
                                 .or_else(|| {
-                                    self.0
+                                    state
                                         .providers
                                         .get(&provider_instance)
                                         .and_then(|p| p.work_mode_catalog())
                                         .map(|c| c.default_modes)
                                 });
-                            let session_id = id();
+                            let session_id = managed_workspace
+                                .as_ref()
+                                .map(|workspace| workspace.session_id.clone())
+                                .unwrap_or_else(id);
                             let turn_id = id();
                             let timestamp = now();
                             let summary = SessionSummary {
+                                provider_config_home: state
+                                    .providers
+                                    .adapter(&provider_instance)
+                                    .and_then(|p| {
+                                        p.configuration_directory(std::path::Path::new(&workspace))
+                                    }),
+                                next_model_selection: None,
+                                steerable_turn_id: None,
+                                latest_steer: None,
                                 next_work_modes: modes.clone(),
                                 queue: MessageQueue::default(),
                                 project_id: state.setup.as_ref().and_then(|s| s.project_id.clone()),
                                 pinned: false,
                                 unread: false,
                                 id: session_id.clone(),
-                                title: text.chars().take(64).collect(),
+                                title: if text.trim().is_empty() {
+                                    prepared_attachments
+                                        .as_ref()
+                                        .and_then(|attachments| attachments.metadata.first())
+                                        .map(|attachment| session_title::fallback(&attachment.name))
+                                        .unwrap_or_else(|| "Attachments".into())
+                                } else {
+                                    session_title::fallback(&text)
+                                },
                                 workspace: workspace.clone(),
                                 provider: descriptor.name,
                                 provider_instance: provider_instance.clone(),
                                 provider_conversation_reference: None,
-                                continuation_unavailable_reason: Some("This Session cannot be continued because its provider conversation was not confirmed".into()),
+                                continuation_unavailable_reason: Some(
+                                    "This Session cannot be continued because its provider \
+                                     conversation was not confirmed"
+                                        .into(),
+                                ),
                                 created_at_ms: timestamp,
                                 last_activity_at_ms: timestamp,
                                 latest_turn_status: TurnStatus::Working,
@@ -1749,16 +2040,18 @@ impl Engine {
                                 pending_questions: 0,
                             };
                             let turn = Turn {
+                                automatic_restart_chain: None,
                                 work_modes: modes.clone(),
                                 id: turn_id.clone(),
                                 session_id: session_id.clone(),
                                 position: 0,
                                 model_selection: selection.clone(),
                                 resolved_model: None,
+                                progress: None,
                                 runtime_mode: modes
                                     .as_ref()
                                     .and_then(|m| {
-                                        self.0
+                                        state
                                             .providers
                                             .get(&provider_instance)
                                             .and_then(|p| p.work_mode_catalog())
@@ -1771,6 +2064,9 @@ impl Engine {
                                 settled_at_ms: None,
                             };
                             let item = Item {
+                                attachments: prepared_attachments
+                                    .as_ref()
+                                    .and_then(attachments::LoadAttachments::summaries),
                                 id: id(),
                                 session_id: session_id.clone(),
                                 turn_id: turn_id.clone(),
@@ -1802,6 +2098,9 @@ impl Engine {
                                 turn_id,
                                 provider_instance: provider_instance.clone(),
                                 request: StartRequest {
+                                    attachments: prepared_attachments
+                                        .map(|attachments| attachments.input)
+                                        .unwrap_or_default(),
                                     work_modes: modes,
                                     workspace: PathBuf::from(workspace),
                                     text,
@@ -1829,6 +2128,9 @@ impl Engine {
                             receipt.session_id = Some(session_id.clone());
                             receipt.turn_id = Some(turn_id.clone());
                             if turn.status == TurnStatus::Working {
+                                if let Some(permit) = state.steer_permits.get(&session_id) {
+                                    permit.revoke_before_submit();
+                                }
                                 turn.status = TurnStatus::Stopping;
                                 changes.push(EntityUpdate::TurnChanged {
                                     session_id: session_id.clone(),
@@ -1842,6 +2144,7 @@ impl Engine {
                                 );
                                 let mut summary = session.summary.clone();
                                 summary.latest_turn_status = TurnStatus::Stopping;
+                                summary.steerable_turn_id = None;
                                 summary.pending_requests = 0;
                                 summary.pending_questions = 0;
                                 summary.queue.paused = true;
@@ -1900,18 +2203,31 @@ impl Engine {
                 request.workspace.clone(),
                 request.runtime_registry.clone(),
                 request.work_modes.clone(),
+                request.model_selection.clone(),
+                !request.attachments.is_empty(),
             )),
             _ => None,
         };
-        if let Some((provider_instance, workspace, registry, work_modes)) = start {
+        if let Some((
+            provider_instance,
+            workspace,
+            registry,
+            work_modes,
+            model_selection,
+            has_attachments,
+        )) = start
+        {
             let Some(preflight) = prepared.as_ref() else {
-                let provider = self
-                    .0
+                let provider = state
                     .providers
-                    .get(&provider_instance)
+                    .adapter(&provider_instance)
                     .expect("Start requires a registered provider instance")
                     .for_turn();
                 let generation = state.setup_generation;
+                let binding_revision = state
+                    .providers
+                    .binding_revision(&provider_instance)
+                    .map(str::to_owned);
                 let check_generation = state
                     .provider_check_generations
                     .get(&provider_instance)
@@ -1938,13 +2254,17 @@ impl Engine {
                 let receipt = self.dispatch_prepared(
                     command,
                     Some(PreparedVersion {
-                        work_modes: work_modes.clone(),
+                        model_selection: Some(model_selection),
+                        work_modes,
+                        binding_revision,
                         provider,
                         provider_instance,
                         generation,
                         check_generation,
                         result,
                     }),
+                    managed_workspace,
+                    restart_ticket,
                 );
                 drop(guard);
                 return receipt;
@@ -1954,8 +2274,20 @@ impl Engine {
                 refusal = Some(
                     "Work mode changed while checking the provider. Send the message again.".into(),
                 );
+            } else if preflight.model_selection.as_ref() != Some(&model_selection) {
+                refusal = Some(
+                    "Model selection changed while checking the provider. Send the message again."
+                        .into(),
+                );
+            } else if preflight.binding_revision.as_deref()
+                != state.providers.binding_revision(&provider_instance)
+            {
+                refusal = Some(
+                    "Provider profile changed while checking its version. Send the message again."
+                        .into(),
+                );
             } else if preflight.provider_instance != provider_instance
-                || ((matches!(command, Command::StartSession { .. })
+                || ((matches!(operation.as_ref(), Command::StartSession { .. })
                     || state
                         .setup
                         .as_ref()
@@ -1966,11 +2298,19 @@ impl Engine {
                     "Provider setup changed while checking its version. Send the message again."
                         .to_string(),
                 );
+            } else if has_attachments && !preflight.provider.descriptor().capabilities.attachments {
+                refusal = Some("This provider cannot send attachments.".into());
             } else if let AdmissionResult::Cancelled = &preflight.result {
                 refusal = Some("Provider version check cancelled".to_string());
             } else if let AdmissionResult::Unavailable(error) = &preflight.result {
+                self.record_local_error(LocalError::ProviderAdmission(ErrorProvider::from_name(
+                    &model_selection.provider,
+                )));
                 refusal = Some(format!("Provider version check failed: {error}"));
             } else if let AdmissionResult::Completed(Err(error)) = &preflight.result {
+                self.record_local_error(LocalError::ProviderAdmission(ErrorProvider::from_name(
+                    &model_selection.provider,
+                )));
                 if let (
                     Command::SendMessage { .. },
                     Some(Effect::Start {
@@ -1978,7 +2318,7 @@ impl Engine {
                         turn_id,
                         ..
                     }),
-                ) = (&command, &effect)
+                ) = (operation.as_ref(), &effect)
                 {
                     let timestamp = now();
                     let turn = changes
@@ -2032,8 +2372,11 @@ impl Engine {
                 next_selection = None;
                 receipt.accepted = false;
                 receipt.turn_id = None;
-                receipt.session_id = match &command {
-                    Command::SendMessage { session_id, .. } => Some(session_id.clone()),
+                receipt.session_id = match operation.as_ref() {
+                    Command::SendMessage { session_id, .. }
+                    | Command::ContinueInterruptedTurn { session_id, .. } => {
+                        Some(session_id.clone())
+                    }
                     _ => None,
                 };
                 receipt.error = Some(error);
@@ -2076,16 +2419,44 @@ impl Engine {
         }
         if !self.transition(&mut state, changes, Some(&receipt), true) {
             receipt.accepted = false;
+            receipt.provider_profile_id = None;
             receipt.session_id = None;
             receipt.turn_id = None;
             receipt.error = Some("History write failed; command was not accepted".into());
             return receipt;
         }
+        if receipt.accepted
+            && let Some(workspace) = managed_workspace
+        {
+            workspace.keep();
+        }
         if let Some(selected) = next_selection {
             state.selected_session = selected;
         }
+        if state.auto_continue() != was_auto_continue {
+            self.restart_setting_changed(&mut state);
+        }
+        if let Command::ContinueInterruptedTurn { session_id, .. } = &command {
+            self.finish_restart(&mut state, session_id, &receipt, restart_ticket.as_deref());
+        }
         if receipt.accepted {
-            match &command {
+            match operation.as_ref() {
+                Command::SendMessage { session_id, .. }
+                | Command::DeleteSession { session_id, .. }
+                | Command::QueueMessage { session_id, .. } => {
+                    self.remove_restart(&mut state, session_id)
+                }
+                Command::CancelRestartContinuation { session_id, .. }
+                | Command::Interrupt { session_id, .. } => {
+                    self.disarm_restart(&mut state, session_id)
+                }
+                _ => {}
+            }
+            match operation.as_ref() {
+                Command::RenameSession { session_id, .. }
+                | Command::DeleteSession { session_id, .. } => {
+                    state.cancel_title(session_id);
+                }
                 Command::PauseQueue { session_id, .. } => {
                     Self::cancel_queued_admissions(&state, session_id, None);
                 }
@@ -2112,13 +2483,16 @@ impl Engine {
     }
     fn execute(&self, state: &mut State, effect: Effect, prepared: Option<PreparedVersion>) {
         match effect {
+            Effect::RefreshProviderProfile { previous, current } => {
+                self.refresh_provider_profile(state, previous, current);
+            }
             Effect::InvalidateTarget => {
                 state.setup_generation += 1;
                 let id = state
                     .setup
                     .as_ref()
                     .map(|s| s.provider_instance.clone())
-                    .unwrap_or_else(|| self.0.providers.primary_id().to_string());
+                    .unwrap_or_else(|| state.providers.primary_id().to_string());
                 *state
                     .provider_check_generations
                     .entry(id.to_string())
@@ -2127,6 +2501,7 @@ impl Engine {
                 if let Some(mut check) = state.provider_checks.get(&id).cloned() {
                     check.checking = false;
                     check.availability = None;
+                    check.catalog_revision = None;
                     check.error = Some("Provider target changed; retry the check".into());
                     self.publish(state, EntityUpdate::ProviderCheckChanged { check });
                 }
@@ -2146,6 +2521,9 @@ impl Engine {
                 provider_instance,
                 request,
             } => {
+                let title_seed = (request.conversation_reference.is_none()
+                    && !request.text.trim().is_empty())
+                .then(|| request.text.clone());
                 let (controls, control_rx) = mpsc::unbounded_channel();
                 let engine = Arc::downgrade(&self.0);
                 let prepared = prepared.expect("Start was prepared before commit");
@@ -2163,13 +2541,17 @@ impl Engine {
                     Runtime {
                         controls,
                         task: Some(task),
+                        final_usage: None,
                         turn_id: runtime_turn,
                         setup_generation,
                         check_generation,
                         provider_instance,
                     },
                 );
-                self.publish_control(state, session_id, true);
+                self.publish_control(state, session_id.clone(), true);
+                if let Some(seed) = title_seed {
+                    self.schedule_title(state, session_id, seed);
+                }
             }
             Effect::AcknowledgeVersion {
                 provider_instance,
@@ -2180,8 +2562,13 @@ impl Engine {
                     .insert((provider_instance, version));
             }
             Effect::KickQueue { session_id } => self.schedule_queue(state, session_id),
+            Effect::Steer {
+                session_id,
+                control,
+            } => self.execute_steer(state, session_id, control),
             Effect::Interrupt { session_id } => {
                 revoke(state, &session_id);
+                self.stop_steer(state, &session_id);
                 if let Some(runtime) = state.runtimes.get(&session_id) {
                     let _ = runtime.controls.send(ProviderControl::Interrupt);
                 }
@@ -2291,12 +2678,27 @@ impl Engine {
             finishing_runtimes,
             check_jobs,
             finishing_check_jobs,
+            title_jobs,
             startup_check_waiter,
             admissions,
             queue_kicks,
         ) = {
             let mut state = self.0.state.lock().unwrap();
             state.closing = true;
+            for permit in state.steer_permits.values() {
+                permit.revoke_before_submit();
+            }
+            state.restart_offers.clear();
+            if !Self::storage_failed(&state) {
+                let changes = recovery(
+                    &state,
+                    "Application closed during this Turn. Unfinished content was not saved; work outcome is unconfirmed.",
+                );
+                if !changes.is_empty() {
+                    self.transition(&mut state, changes, None, true);
+                }
+            }
+            state.cancel_titles();
             for permits in state.response_permits.values() {
                 for permit in permits.values() {
                     permit.revoke();
@@ -2319,6 +2721,7 @@ impl Engine {
                 std::mem::take(&mut state.finishing_runtimes),
                 check_jobs,
                 std::mem::take(&mut state.finishing_check_jobs),
+                std::mem::take(&mut state.finishing_title_jobs),
                 startup_check_waiter,
                 admissions,
                 state.queue_kicks.clone(),
@@ -2347,6 +2750,9 @@ impl Engine {
         if let Some(job) = startup_check_waiter {
             let _ = job.await;
         }
+        for job in title_jobs {
+            let _ = job.await;
+        }
         for runtime in runtimes.values() {
             let _ = runtime.controls.send(ProviderControl::Shutdown);
         }
@@ -2364,17 +2770,30 @@ impl Engine {
         }
         let mut state = self.0.state.lock().unwrap();
         if !Self::storage_failed(&state) {
-            let changes = recovery(
-                &state,
-                "Application closed during this Turn. Unfinished content was not saved; work outcome is unconfirmed.",
-            );
-            if !changes.is_empty() {
-                self.transition(&mut state, changes, None, true);
+            let pending: Vec<_> = state
+                .sessions
+                .values()
+                .filter_map(|session| {
+                    let steer = session.summary.latest_steer.as_ref()?;
+                    (steer.status == SteerStatus::Submitting)
+                        .then(|| (session.summary.id.clone(), steer.turn_id.clone()))
+                })
+                .collect();
+            for (session, turn) in pending {
+                self.settle_interrupted_steer(&mut state, &session, &turn);
             }
         }
     }
 }
 enum Effect {
+    RefreshProviderProfile {
+        previous: Option<String>,
+        current: Option<String>,
+    },
+    Steer {
+        session_id: String,
+        control: ProviderControl,
+    },
     InvalidateTarget,
     AcknowledgeVersion {
         provider_instance: String,
@@ -2431,6 +2850,14 @@ fn revoke(state: &mut State, session_id: &str) {
         }
     }
 }
+fn has_proposed_response(request: &ApprovalRequest) -> bool {
+    request.selected_option.is_some()
+        || request
+            .question
+            .as_ref()
+            .is_some_and(|q| q.answers.is_some())
+}
+
 fn close_requests(
     session: &SessionState,
     turn_id: &str,
@@ -2442,11 +2869,7 @@ fn close_requests(
         if request.turn_id == turn_id && request.status == RequestStatus::Pending {
             let mut request = request.clone();
             request.status = status;
-            request.uncertain = request.selected_option.is_some()
-                || request
-                    .question
-                    .as_ref()
-                    .is_some_and(|q| q.answers.is_some());
+            request.uncertain = has_proposed_response(&request);
             changes.push(EntityUpdate::RequestChanged {
                 session_id: session.summary.id.clone(),
                 request,
@@ -2498,6 +2921,7 @@ fn recovery(state: &State, notice: &str) -> Vec<EntityUpdate> {
             if changed {
                 summary.latest_turn_status = TurnStatus::Interrupted;
             }
+            summary.steerable_turn_id = None;
             summary.queue.paused = true;
             summary.queue.pause_reason = Some("Application restarted or closed".into());
             if state.selected_session.as_deref() != Some(session.summary.id.as_str()) {

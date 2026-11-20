@@ -1,6 +1,48 @@
 use super::*;
 
 impl Engine {
+    pub(super) fn configure_session_model(
+        &self,
+        state: &State,
+        changes: &mut Vec<EntityUpdate>,
+        session_id: &str,
+        expected_provider_instance: &str,
+        expected_catalog_revision: &str,
+        selection: ModelSelection,
+    ) -> Result<(), String> {
+        let session = state.sessions.get(session_id).ok_or("Session not found")?;
+        if state
+            .providers
+            .for_saved_session(&session.summary)
+            .is_none()
+            || session.summary.provider_instance != expected_provider_instance
+            || session.summary.provider != selection.provider
+            || state
+                .providers
+                .descriptor(expected_provider_instance)
+                .is_none_or(|descriptor| descriptor.name != selection.provider)
+        {
+            return Err("The Session's provider instance changed; choose the model again".into());
+        }
+        let (availability, revision) = provider_checks::session_catalog(state, &session.summary)
+            .ok_or("The Session's provider model catalog is unavailable")?;
+        if revision != expected_catalog_revision {
+            return Err("The provider model catalog changed; choose the model again".into());
+        }
+        let selection = setup::select(
+            availability,
+            &session.summary.provider,
+            Some(selection.model),
+            selection.effort,
+        )?;
+        if session.summary.next_model_selection.as_ref() != Some(&selection) {
+            let mut summary = session.summary.clone();
+            summary.next_model_selection = Some(selection);
+            changes.push(EntityUpdate::SessionChanged { session: summary });
+        }
+        Ok(())
+    }
+
     pub(super) fn send_message(
         &self,
         state: &State,
@@ -8,12 +50,13 @@ impl Engine {
         changes: &mut Vec<EntityUpdate>,
         session_id: String,
         text: String,
+        attachments: Option<&attachments::LoadAttachments>,
     ) -> Option<Effect> {
         if let Some(error) = &state.runtime_recovery_error {
             receipt.error = Some(error.clone());
             return None;
         }
-        if text.trim().is_empty() {
+        if text.trim().is_empty() && attachments.is_none() {
             receipt.error = Some("Enter a message".into());
             return None;
         }
@@ -30,10 +73,9 @@ impl Engine {
             receipt.error = Some("This Session cannot be continued because its provider conversation was not confirmed. Start a new session.".into());
             return None;
         };
-        if self
-            .0
+        if state
             .providers
-            .get(&session.detail.provider_instance)
+            .for_saved_session(&session.summary)
             .is_none()
         {
             receipt.error = Some("The original provider instance is unavailable".into());
@@ -50,7 +92,8 @@ impl Engine {
             receipt.error = Some("This Session is still working or cleaning up".into());
             return None;
         }
-        if !self.valid_work_modes(
+        if !Self::valid_work_modes(
+            state,
             &session.detail.provider_instance,
             session.summary.next_work_modes.as_ref(),
         ) {
@@ -75,6 +118,19 @@ impl Engine {
             return None;
         }
         let previous = session.detail.turns.last().expect("Session has a Turn");
+        let selection = session
+            .summary
+            .next_model_selection
+            .as_ref()
+            .unwrap_or(&previous.model_selection);
+        if session.summary.next_model_selection.is_some()
+            && provider_checks::session_catalog(state, &session.summary)
+                .is_some_and(|(availability, _)| !selection.matches_catalog(&availability.models))
+        {
+            receipt.error =
+                Some("The selected model or reasoning effort is no longer supported".into());
+            return None;
+        }
         let (Ok(turn_position), Ok(item_position)) = (
             u32::try_from(session.next_turn),
             u32::try_from(session.next_item),
@@ -85,23 +141,25 @@ impl Engine {
         let timestamp = now();
         let turn_id = id();
         let modes = session.summary.next_work_modes.clone().or_else(|| {
-            self.0
+            state
                 .providers
                 .get(&session.detail.provider_instance)
                 .and_then(|p| p.work_mode_catalog())
                 .map(|c| c.default_modes)
         });
         let turn = Turn {
+            automatic_restart_chain: None,
             work_modes: modes.clone(),
             position: turn_position,
             id: turn_id.clone(),
             session_id: session_id.clone(),
-            model_selection: previous.model_selection.clone(),
+            model_selection: selection.clone(),
             resolved_model: None,
+            progress: None,
             runtime_mode: modes
                 .as_ref()
                 .and_then(|m| {
-                    self.0
+                    state
                         .providers
                         .get(&session.detail.provider_instance)
                         .and_then(|p| p.work_mode_catalog())
@@ -114,6 +172,7 @@ impl Engine {
             settled_at_ms: None,
         };
         let item = Item {
+            attachments: attachments.and_then(attachments::LoadAttachments::summaries),
             position: item_position,
             completed: true,
             id: id(),
@@ -127,7 +186,7 @@ impl Engine {
         };
         let mut summary = session.summary.clone();
         summary.latest_turn_status = TurnStatus::Working;
-        summary.latest_model_selection = previous.model_selection.clone();
+        summary.latest_model_selection = selection.clone();
         summary.last_activity_at_ms = timestamp;
         changes.extend([
             EntityUpdate::TurnChanged {
@@ -148,10 +207,13 @@ impl Engine {
             turn_id,
             provider_instance: session.detail.provider_instance.clone(),
             request: StartRequest {
+                attachments: attachments
+                    .map(|attachments| attachments.input.clone())
+                    .unwrap_or_default(),
                 work_modes: modes,
                 workspace,
                 text,
-                model_selection: previous.model_selection.clone(),
+                model_selection: selection.clone(),
                 conversation_reference: Some(reference.clone()),
                 acknowledged_versions: state.acknowledged(&session.detail.provider_instance),
                 runtime_registry: Some(Arc::new(StoreRuntimeRegistry::new(

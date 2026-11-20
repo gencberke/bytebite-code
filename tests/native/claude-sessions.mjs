@@ -50,10 +50,21 @@ async function answerApprovals(app, expected) {
   await app.terminal(expected)
 }
 
-// Scripted cases name the scripted Claude peer scenario they run against. CS3
-// (approval denied) is not listed yet: the app shows a denied Claude tool as
-// failed instead of declined, so its truthful-outcome assertions fail today.
-const scripted = { CS1: 'text', CS2: 'approval', CS4: 'question', CS5: 'interrupt' }
+async function captureFixtures(app, fixtures) {
+  const origin = await app.browser.getUrl()
+  for (const [file, state, name] of fixtures) {
+    await app.browser.url(
+      new URL(`/fixtures.html?file=components/${file}&state=${state}&bare=1&motion=reduced`, origin).href
+    )
+    await app.browser.$('[data-fixture-root]').waitForExist()
+    await app.appearance(name)
+  }
+  await app.browser.url(origin)
+  await app.browser.$('[data-engine-ready="true"]').waitForExist()
+}
+
+// Scripted cases name the external Claude peer scenario they run against.
+const scripted = { CS1: 'text', CS2: 'approval', CS3: 'approval', CS4: 'question', CS5: 'interrupt' }
 
 export async function runClaudeAcceptance({ service, binary, run, only, live }) {
   const cases = live ? ['CL1', 'CL2', 'CL3', 'CL4', 'CL5', 'CL6'] : Object.keys(scripted)
@@ -103,27 +114,22 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           await app.browser.setWindowSize(760, 850)
           await app.appearance('claude-draft-narrow')
           await app.browser.setWindowSize(1280, 850)
-          const origin = await app.browser.getUrl()
-          for (const [file, state, name] of [
+          await captureFixtures(app, [
             ['new-session/new-session', 'providerPickerOpen', 'fixture-provider-picker'],
             ['new-session/new-session', 'gitProjectReady', 'fixture-claude-draft'],
             ['new-session/launch-connection', 'readyDetailsOpen', 'fixture-connection']
-          ]) {
-            await app.browser.url(
-              new URL(`/fixtures.html?file=components/${file}&state=${state}&bare=1&motion=reduced`, origin).href
-            )
-            await app.browser.$('[data-fixture-root]').waitForExist()
-            await app.appearance(name)
-          }
-          await app.browser.url(origin)
-          await app.browser.$('[data-engine-ready="true"]').waitForExist()
+          ])
         } else if (id === 'CS2' || id === 'CS3') {
           // The scripted peer asks to Write approved.txt and writes it only when allowed.
           const allow = id === 'CS2'
           const target = join(app.workspace, 'approved.txt')
           await app.send('Write approved.txt in this workspace.')
-          assert.match(await app.approval(), /Write/)
+          const approval = await app.approval()
+          assert.match(approval, /Write/)
+          assert.match(approval, /approved\.txt/, 'approval card names the target before the answer')
+          assert.doesNotMatch(approval, /Needs access to:\s*Once/)
           assert.equal(await exists(target), false, 'nothing written before the answer')
+          if (allow) await app.appearance('file-approval')
           const request = (await requests(app)).at(-1).message
           assert.equal(request.request.subtype, 'can_use_tool')
           await app.choose(allow ? 'Allow once' : 'Deny')
@@ -140,7 +146,10 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           assert.match(receipt, /Resolved/)
           const work = (await app.browser.$$('[data-slot="tool-run"]').map((run) => run.getText())).join('\n')
           if (allow) assert.doesNotMatch(work, /declined|Did not/)
-          else assert.match(work, /declined|Did not/)
+          else {
+            assert.match(work, /declined|Did not/)
+            assert.doesNotMatch(work, /failed/i)
+          }
           const saved = inspect(app).history.sessions[0]
           assert.equal(saved.turns.at(-1).status, 'completed')
           const tool = saved.items.find((item) => item.work)
@@ -150,10 +159,17 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           assert.equal(saved.requests[0].selectedOption, allow ? 'allow' : 'deny')
           app.result.receipt = receipt
           app.result.assertions.push(
+            'The approval card named approved.txt before the answer',
             allow
               ? 'Allow once reached the scripted provider; the tool wrote its file; resolved receipt and succeeded work shown and saved'
               : 'Deny reached the scripted provider; no file written; resolved receipt and declined work shown and saved'
           )
+          if (allow) {
+            await captureFixtures(app, [['session-requests/approval-card', 'fileEdit', 'fixture-file-approval']])
+          } else {
+            await app.appearance('declined-tool-run')
+            await captureFixtures(app, [['session-timeline/tool-run', 'declined', 'fixture-declined-tool-run']])
+          }
         } else if (id === 'CS4') {
           await app.send('Ask me how to format the report.')
           const card = app.browser.$('[data-question-request]')

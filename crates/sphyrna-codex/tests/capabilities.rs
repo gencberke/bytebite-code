@@ -10,9 +10,7 @@ fn adapter_descriptors_only_advertise_currently_implemented_operations() {
     assert!(
         available.continuation && available.interrupt && available.approvals && available.questions
     );
-    assert!(
-        !available.steering && !available.rollback && !available.fork && !available.attachments
-    );
+    assert!(available.steering && available.attachments && !available.rollback && !available.fork);
     let fake = ProcessProvider::new(PathBuf::from("/not-started/fake"));
     let available = fake.descriptor().capabilities;
     assert!(available.interrupt);

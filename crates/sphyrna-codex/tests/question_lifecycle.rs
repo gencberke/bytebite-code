@@ -198,10 +198,13 @@ async fn preserves_exact_answers_without_claiming_outcomeless_closure_confirms_d
                     .any(|i| i.text.contains("Resolution notification sent."))
             })
             .await;
-        assert_eq!(
-            after_resolution.sessions[0].requests[0].status,
-            RequestStatus::Pending
-        );
+        let session = &after_resolution.sessions[0];
+        assert_eq!(session.turns[0].status, TurnStatus::Working);
+        assert_eq!(session.requests[0].status, RequestStatus::Expired);
+        assert!(session.requests[0].uncertain);
+        let control = h.engine.read_session_control(&session.id).unwrap();
+        assert!(control.pending_requests.is_empty());
+        assert_eq!(control.summary.pending_questions, 0);
         h.gate("continue");
         let terminal = h.wait(ended).await;
         assert_eq!(terminal.sessions[0].turns[0].status, TurnStatus::Completed);
@@ -262,7 +265,14 @@ async fn another_question_can_arrive_while_the_first_answer_is_unconfirmed() {
         .await;
     h.gate("resolution");
     let pair = h.wait(|s| request_count(s, 2)).await;
-    assert_eq!(pair.sessions[0].requests[0].status, RequestStatus::Pending);
+    assert_eq!(pair.sessions[0].requests[0].status, RequestStatus::Expired);
+    assert!(pair.sessions[0].requests[0].uncertain);
+    let control = h.engine.read_session_control(&pair.sessions[0].id).unwrap();
+    assert_eq!(control.summary.pending_questions, 1);
+    assert_eq!(
+        control.pending_requests[0].id,
+        pair.sessions[0].requests[1].id
+    );
     let second = &pair.sessions[0].requests[1]
         .question
         .as_ref()
@@ -432,26 +442,13 @@ async fn invalid_answers_never_reach_the_native_peer() {
 }
 
 #[tokio::test]
-async fn stop_after_submission_and_cleanup_resolution_remains_uncertain() {
+async fn stop_after_submission_before_provider_closure_remains_uncertain() {
     let h = Harness::new("question-number");
     h.start().await;
     let pending = h.wait(|s| request_count(s, 1)).await;
     assert!(h.answer("answer", 0, answers(&pending, 0)).accepted);
     h.wait(|s| s.sessions[0].requests[0].response_submitted)
         .await;
-    h.gate("resolution");
-    let submitted = h
-        .wait(|s| {
-            s.sessions[0]
-                .items
-                .iter()
-                .any(|i| i.text.contains("Resolution notification sent."))
-        })
-        .await;
-    assert_eq!(
-        submitted.sessions[0].requests[0].status,
-        RequestStatus::Pending
-    );
     h.stop();
     h.gate("interrupt-terminal");
     let stopped = h.wait(ended).await;
@@ -494,6 +491,7 @@ async fn native_preclosure_expires_without_failing_the_turn() {
         .wait(|s| s.sessions[0].requests[0].status == RequestStatus::Expired)
         .await;
     assert!(!closed.sessions[0].requests[0].response_submitted);
+    assert!(!closed.sessions[0].requests[0].uncertain);
     assert!(!h.answer("late", 0, answers(&pending, 0)).accepted);
     h.gate("continue");
     let terminal = h.wait(ended).await;

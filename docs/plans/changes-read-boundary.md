@@ -99,5 +99,11 @@ Review required. The 2026-11-18 review of `7196ca5` covered authorization,
 Git and filesystem reads, refresh, patch display and copy. The dated
 [review record](../journeys.md#gen-13-independent-foundation-review--2026-11-18)
 links the findings. GEN-93 changed the reviewed Git read path on 2026-11-20
-(self-checked only, no independent review); open findings: GEN-96, GEN-99.
-Recheck changed paths on the assembled patch.
+(self-checked only, no independent review).
+
+2026-11-20, GPT-6 / Codex, lead chat `01a1f7ce-328c-7112-be5d-ed3bf59547c0`:
+reviewed GEN-96's assembled per-row producer (`working_changes.rs` blob
+`0d0c142`), Pierre parser and renderer (`5e159cc`, `eae357d`) against the
+Git, component and native cases. No blocking source findings for this slice.
+GEN-99 remains open for partial status listings. The review of the earlier
+GEN-93 isolation change remains outstanding.

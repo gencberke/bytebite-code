@@ -171,7 +171,7 @@ Run from the repository root:
 | `pnpm test:app` | Shared controller/world checks for ordering, background consistency, reset and cancellation. |
 | `pnpm test:native --mock` | All ten mock journeys through the shared UI in the isolated native webview; captures, unchanged host store and zero provider traffic. The acceptance-only mock host mode suppresses automatic provider checks; ordinary builds and real native cases always check. Separate from real acceptance. |
 | `pnpm check` | Sixteen steps: documentation structure, Rust boundaries, tooling tests, `cargo fmt --check`, Prettier format, clippy, normal host compile without acceptance, UI typecheck, lint, `check:ui`, generated-type freshness, app tests, rendered-component tests, engine and checkpoint integration and wire serialization, the detail-stream cost check, then the default `pnpm test:native` run (it builds the native app first). Every step runs even after a failure. `--quick` omits only that last step and opens no windows; the full command opens test windows and needs the owner's word ([testing](testing.md#command-routes)). The native build runs the UI typecheck and Vite production build, including the fixture gallery. |
-| `pnpm test:native` | Builds the external peers and the real Tauri binary, then drives the A, C, deterministic H, N, PH, T and PJ suites, the controls cases (provider state, workspace Changes, queue and questions), scripted Claude `CS1`, `CS2`, `CS4` and `CS5` and the scripted work modes through the bundled frontend with embedded WebDriver. Every suite runs all of its cases even after a failure. Exit 0 passed, 1 failed, 3 when nothing failed but physical input was not exercised; `results.json` starts as `running` and a run that ends without an outcome is recorded as failed. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
+| `pnpm test:native` | Builds the external peers and the real Tauri binary, then drives the A, C, deterministic H, N, PH, T and PJ suites, the controls cases (provider state, workspace Changes, queue and questions), scripted Claude `CS1`–`CS5` and the scripted work modes through the bundled frontend with embedded WebDriver. Every suite runs all of its cases even after a failure. Exit 0 passed, 1 failed, 3 when nothing failed but physical input was not exercised; `results.json` starts as `running` and a run that ends without an outcome is recorded as failed. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
 | `pnpm test:engine` | Real-process lifecycle/approval/discovery/ownership regressions, real SQLite rollback/restart invariants and contract wire serialization. |
 | `pnpm test:codex:native` | Build and run only C1, C2-command, C2-file, C2-permission, C3, C4, C5-exit, C5-capability and C6 with the production Codex adapter and external native-protocol peer. |
 | `pnpm test:codex:live` | Explicit L1–L4 against installed Codex and existing sign-in; bounded model calls in disposable folders. `--built` reuses the acceptance binary for a matched deterministic/live delivery. |
@@ -180,7 +180,7 @@ Run from the repository root:
 | `pnpm test:native --foundation` | Session foundation cases N1-completed, N1-pending, N1-failure, N2–N5 (`--case N1` selects the three N1 cases). No live cases. |
 | `pnpm test:native --continuation` | Continuation cases T1–T8; `--live` adds LT1–LT2 (`--case LT1` or `LT2` implies live). |
 | `pnpm test:native --projects` | Project and session cases PJ1–PJ6, PJMigration-success, PJMigration-rollback (`--case PJMigration` selects both). No live cases. |
-| `pnpm test:native --claude` | Scripted Claude cases CS1, CS2, CS4 and CS5, which run without a live model; `--claude --live` runs CL1–CL6 against installed Claude. |
+| `pnpm test:native --claude` | Scripted Claude cases CS1–CS5, which run without a live model; `--claude --live` runs CL1–CL6 against installed Claude. |
 | `pnpm test:native --work-modes` | Scripted WM-Codex and WM-Claude; `--live` runs WML-Codex, WML-Claude and, by `--case`, WML-Claude-restrictions. |
 | `pnpm test:native --paged-history` | Paged-history cases PH1–PH9. No live cases. |
 | `pnpm test:native --ui-focus` | Explicit F1–F6 native fixture inspection, isolated from provider work. `--built --case F5` reuses the acceptance binary and focuses the palette regression. Full physical-input prerequisites must pass; otherwise exits nonzero as `unverified`. |
@@ -554,8 +554,11 @@ and stale delayed reads that native input cannot deterministically schedule.
 The [journey record](journeys.md#a3-current-uncommitted-workspace-changes) records actual
 runs, comparison and remaining limits; no broader paging/live/M1 pass is implied.
 
-The workspace case applies the actual copied executable/symlink patches in a
-second disposable repository and checks mode, type and bytes. It also checks
+The workspace case applies OS clipboard patches in a second disposable
+repository. It checks executable and symlink modes, file/directory replacements
+one row at a time, and both sections of a tracked file changing to a symlink.
+It exercises custom diff prefixes and compares both rendered lines with the
+pending `trackedTypeChange` fixture. It also checks
 that unavailable counts do not say zero in accessible disclosure text. The
 focused rendered-content regression is
 `pnpm --dir apps/desktop exec tsx --tsconfig tsconfig.app.json --test tests/changed-file-counts.test.tsx`.
@@ -707,16 +710,16 @@ Only the external Claude and Codex executables are scripted. The app, IPC,
 engine, adapters, runtime owner and SQLite are real. The other scripted cases
 use the same setup and run without a live model:
 
-- CS2: a Write approval answered Allow once; the scripted tool writes its file,
-  the receipt and the succeeded work are shown and saved, and the Turn completes.
+- CS2: the approval card names the Write target before Allow once; the scripted
+  tool writes its file, the receipt and the succeeded work are shown and saved,
+  and the Turn completes.
+- CS3: the user denies the Write approval, the scripted tool writes no file,
+  the receipt and the declined work are shown and saved, and the Turn completes.
 - CS4: AskUserQuestion answered in the question card; the exact answers reach
   the provider, the receipt shows them and the Turn completes.
 - CS5: Stop while a Turn streams; the interrupt goes over the native protocol,
   output after it is not shown, the provider processes end, the composer can
   send again and the interrupted Turn is saved.
-
-CS3 (approval denied) is not in the suite yet: the app shows a denied Claude
-tool as failed rather than declined.
 
 `pnpm test:native --claude --live --case CL1` opts into the installed Claude CLI
 and existing sign-in. Live calls require explicit owner authorization and are

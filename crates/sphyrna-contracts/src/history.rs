@@ -1,5 +1,7 @@
 //! Bounded, read-only projections of saved Session history.
-use super::{ApprovalRequest, ItemKind, RequestStatus, SessionSummary, TurnStatus, WorkStatus};
+use super::{
+    ApprovalRequest, ItemKind, RequestStatus, SessionSummary, TurnProgress, TurnStatus, WorkStatus,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -101,6 +103,9 @@ pub struct HistoryWorkItem {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub attachments: Option<Vec<super::MessageAttachment>>,
     pub id: String,
     pub session_id: String,
     pub turn_id: String,
@@ -115,6 +120,9 @@ pub struct HistoryItem {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnOverview {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub progress: Option<TurnProgress>,
     pub id: String,
     pub session_id: String,
     pub position: u32,
@@ -142,6 +150,9 @@ pub struct TurnOverview {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionControl {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub restart_continuation: Option<super::RestartContinuation>,
     pub epoch: String,
     pub sequence: u32,
     pub session_id: String,

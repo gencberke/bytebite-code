@@ -1,11 +1,21 @@
+mod attachments;
+pub use attachments::*;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod appearance;
+mod editor;
 mod history;
+mod local_errors;
+mod session_view;
+mod turn_progress;
 mod workspace_changes;
 pub use appearance::*;
+pub use editor::*;
 pub use history::*;
+pub use local_errors::*;
+pub use session_view::*;
+pub use turn_progress::*;
 pub use workspace_changes::*;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -79,6 +89,9 @@ pub struct MessageQueue {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct QueuedMessage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub attachments: Option<Vec<MessageAttachment>>,
     #[serde(default)]
     pub work_modes: Option<WorkModes>,
     pub id: String,
@@ -106,6 +119,13 @@ impl TurnStatus {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Turn {
+    // Recent contiguous automatic recovery attempts, in chronological order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub automatic_restart_chain: Option<Vec<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub progress: Option<TurnProgress>,
     #[serde(default)]
     pub work_modes: Option<WorkModes>,
     #[serde(default)]
@@ -139,6 +159,9 @@ pub enum ItemKind {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Item {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub attachments: Option<Vec<MessageAttachment>>,
     #[serde(default)]
     pub position: u32,
     pub completed: bool,
@@ -155,6 +178,12 @@ pub struct Item {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub provider_config_home: Option<std::path::PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub next_model_selection: Option<ModelSelection>,
     #[serde(default)]
     pub next_work_modes: Option<WorkModes>,
     #[serde(default)]
@@ -182,9 +211,42 @@ pub struct Session {
     pub requests: Vec<ApprovalRequest>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SteerStatus {
+    Submitting,
+    Applied,
+    Rejected,
+    Uncertain,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SteerReceipt {
+    pub command_id: String,
+    pub turn_id: String,
+    pub item_id: String,
+    pub queue_message_id: Option<String>,
+    pub text: String,
+    pub status: SteerStatus,
+    pub reason: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub provider_config_home: Option<std::path::PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub next_model_selection: Option<ModelSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub steerable_turn_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub latest_steer: Option<Box<SteerReceipt>>,
     #[serde(default)]
     pub next_work_modes: Option<WorkModes>,
     #[serde(default)]
@@ -212,10 +274,26 @@ pub struct SessionSummary {
     pub pending_questions: u32,
 }
 
+impl ModelSelection {
+    pub fn matches_catalog(&self, models: &[ModelInfo]) -> bool {
+        models.iter().any(|model| {
+            model.id == self.model
+                && self
+                    .effort
+                    .as_ref()
+                    .is_none_or(|effort| model.efforts.contains(effort))
+        })
+    }
+}
+
 impl Session {
     pub fn summary(&self) -> SessionSummary {
         let turn = self.turns.last().expect("Session has a Turn");
         SessionSummary {
+            provider_config_home: self.provider_config_home.clone(),
+            next_model_selection: self.next_model_selection.clone(),
+            steerable_turn_id: None,
+            latest_steer: None,
             next_work_modes: self.next_work_modes.clone(),
             queue: self.queue.clone(),
             project_id: self.project_id.clone(),
@@ -275,6 +353,16 @@ pub struct StorageState {
 }
 
 /// A stored value has no product meaning until its key is defined by a domain.
+pub const TITLE_MODEL_SETTING_KEY: &str = "titleModel";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TitleModelSelection {
+    pub provider_instance: String,
+    pub model: String,
+    pub effort: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Setting {
@@ -290,9 +378,55 @@ pub struct SettingsSnapshot {
     pub settings: Vec<Setting>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderDriver {
+    Codex,
+    Claude,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderProfileConfig {
+    pub driver: ProviderDriver,
+    pub display_name: String,
+    pub config_home: String,
+    pub executable_path: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderProfile {
+    pub id: String,
+    pub revision: String,
+    pub provider_instance: String,
+    pub driver: ProviderDriver,
+    pub display_name: String,
+    pub config_home: String,
+    pub executable_path: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RestartContinuation {
+    pub session_id: String,
+    pub turn_id: String,
+    pub reason: String,
+    pub can_continue: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub auto_continue_at: Option<f64>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub provider_profiles: Option<Vec<ProviderProfile>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub restart_continuations: Option<Vec<RestartContinuation>>,
     pub epoch: String,
     #[serde(default)]
     pub provider_checks: Vec<ProviderCheck>,
@@ -319,6 +453,13 @@ pub struct EngineEvent {
     rename_all_fields = "camelCase"
 )]
 pub enum EntityUpdate {
+    ProviderProfilesChanged {
+        profiles: Vec<ProviderProfile>,
+        retired: Vec<ProviderProfile>,
+    },
+    ProviderCheckRemoved {
+        provider_instance: String,
+    },
     ProviderCheckChanged {
         check: ProviderCheck,
     },
@@ -379,6 +520,12 @@ pub enum EntityUpdate {
     rename_all_fields = "camelCase"
 )]
 pub enum EngineUpdate {
+    ProviderProfilesChanged {
+        profiles: Vec<ProviderProfile>,
+    },
+    ProviderCheckRemoved {
+        provider_instance: String,
+    },
     ProviderCheckChanged {
         check: ProviderCheck,
     },
@@ -423,6 +570,10 @@ pub enum EngineUpdate {
         trim_start_bytes: u32,
         output_dropped_bytes: Option<u32>,
     },
+    RestartContinuationChanged {
+        session_id: String,
+        continuation: Option<RestartContinuation>,
+    },
     SessionControlChanged {
         session_id: String,
         runtime_present: bool,
@@ -459,6 +610,42 @@ pub enum ConnectionEvent {
     rename_all_fields = "camelCase"
 )]
 pub enum Command {
+    ConfigureSessionModel {
+        command_id: String,
+        session_id: String,
+        expected_provider_instance: String,
+        expected_catalog_revision: String,
+        model_selection: ModelSelection,
+    },
+    AddProviderProfile {
+        command_id: String,
+        config: ProviderProfileConfig,
+    },
+    EditProviderProfile {
+        command_id: String,
+        profile_id: String,
+        expected_revision: String,
+        config: ProviderProfileConfig,
+    },
+    RemoveProviderProfile {
+        command_id: String,
+        profile_id: String,
+        expected_revision: String,
+    },
+    SteerTurn {
+        command_id: String,
+        session_id: String,
+        expected_turn_id: String,
+        expected_provider_instance: String,
+        text: String,
+    },
+    SteerQueuedMessage {
+        command_id: String,
+        session_id: String,
+        expected_turn_id: String,
+        expected_provider_instance: String,
+        message_id: String,
+    },
     ConfigureWorkModes {
         command_id: String,
         expected_provider_instance: String,
@@ -571,6 +758,22 @@ pub enum Command {
         command_id: String,
         session_id: String,
     },
+    ContinueInterruptedTurn {
+        command_id: String,
+        session_id: String,
+        turn_id: String,
+    },
+    CancelRestartContinuation {
+        command_id: String,
+        session_id: String,
+        turn_id: String,
+    },
+    SubmitAttachedMessage {
+        command_id: String,
+        target: AttachedMessageTarget,
+        text: String,
+        attachment_ids: Vec<String>,
+    },
     SendMessage {
         command_id: String,
         session_id: String,
@@ -595,7 +798,13 @@ pub enum Command {
 impl Command {
     pub fn id(&self) -> &str {
         match self {
-            Self::ConfigureWorkModes { command_id, .. }
+            Self::ConfigureSessionModel { command_id, .. }
+            | Self::AddProviderProfile { command_id, .. }
+            | Self::EditProviderProfile { command_id, .. }
+            | Self::RemoveProviderProfile { command_id, .. }
+            | Self::SteerTurn { command_id, .. }
+            | Self::SteerQueuedMessage { command_id, .. }
+            | Self::ConfigureWorkModes { command_id, .. }
             | Self::RecheckProvider { command_id, .. }
             | Self::SaveSetting { command_id, .. }
             | Self::ClearSetting { command_id, .. }
@@ -618,6 +827,9 @@ impl Command {
             | Self::RemoveQueuedMessage { command_id, .. }
             | Self::PauseQueue { command_id, .. }
             | Self::ResumeQueue { command_id, .. }
+            | Self::ContinueInterruptedTurn { command_id, .. }
+            | Self::CancelRestartContinuation { command_id, .. }
+            | Self::SubmitAttachedMessage { command_id, .. }
             | Self::SendMessage { command_id, .. }
             | Self::AcknowledgeVersion { command_id, .. }
             | Self::StartSession { command_id, .. }
@@ -629,6 +841,9 @@ impl Command {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandReceipt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub provider_profile_id: Option<String>,
     #[serde(default)]
     pub project_id: Option<String>,
     pub command_id: String,
@@ -652,6 +867,9 @@ pub struct ModelInfo {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderCapabilities {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title_generation: Option<bool>,
     pub continuation: bool,
     pub interrupt: bool,
     pub approvals: bool,
@@ -682,6 +900,9 @@ pub struct ProviderCatalog {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderCheck {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub catalog_revision: Option<String>,
     #[serde(default)]
     pub work_mode_catalog: Option<WorkModeCatalog>,
     pub provider_instance: String,
@@ -825,15 +1046,31 @@ pub struct ApprovalRequest {
 pub fn typescript() -> String {
     let config = ts_rs::Config::default();
     let declarations = [
+        MessageAttachmentKind::decl(&config),
+        MessageAttachment::decl(&config),
+        MessageAttachmentInput::decl(&config),
+        AttachedMessageTarget::decl(&config),
+        MessageAttachmentContent::decl(&config),
         StorageState::decl(&config),
+        LocalErrorLogSnapshot::decl(&config),
         Setting::decl(&config),
         SettingsSnapshot::decl(&config),
+        TitleModelSelection::decl(&config),
         AppearanceMode::decl(&config),
         ColorTheme::decl(&config),
         TransparencyLevel::decl(&config),
         WindowMaterial::decl(&config),
         MotionPreference::decl(&config),
         AppearancePreferences::decl(&config),
+        ReasoningDetail::decl(&config),
+        ToolDetail::decl(&config),
+        SessionViewPreferences::decl(&config),
+        EditorPreference::decl(&config),
+        EditorOpenRequest::decl(&config),
+        EditorOpenResult::decl(&config),
+        ProviderDriver::decl(&config),
+        ProviderProfileConfig::decl(&config),
+        ProviderProfile::decl(&config),
         ProviderCapabilities::decl(&config),
         ModelInfo::decl(&config),
         ProviderAvailability::decl(&config),
@@ -855,14 +1092,27 @@ pub fn typescript() -> String {
         WorkModeInfo::decl(&config),
         WorkModeCatalog::decl(&config),
         ModelSelection::decl(&config),
+        SteerStatus::decl(&config),
+        SteerReceipt::decl(&config),
         MessageQueue::decl(&config),
         QueuedMessage::decl(&config),
+        TaskStatus::decl(&config),
+        TurnTask::decl(&config),
+        TurnTasks::decl(&config),
+        TokenCounts::decl(&config),
+        TurnUsageSource::decl(&config),
+        TurnUsageCoverage::decl(&config),
+        TurnUsageScope::decl(&config),
+        TurnUsage::decl(&config),
+        TurnContextUsage::decl(&config),
+        TurnProgress::decl(&config),
         TurnStatus::decl(&config),
         Turn::decl(&config),
         ItemKind::decl(&config),
         Item::decl(&config),
         Session::decl(&config),
         Project::decl(&config),
+        RestartContinuation::decl(&config),
         Snapshot::decl(&config),
         EngineEvent::decl(&config),
         ConnectionEvent::decl(&config),

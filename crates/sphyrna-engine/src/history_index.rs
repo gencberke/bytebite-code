@@ -76,6 +76,8 @@ PRAGMA user_version=7;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct TurnHeader {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatic_restart_chain: Option<Vec<f64>>,
     pub id: String,
     pub session_id: String,
     pub position: u32,
@@ -87,6 +89,8 @@ pub(super) struct TurnHeader {
     pub model_effort: Option<HistoryTextValue>,
     #[serde(default)]
     pub resolved_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<sphyrna_contracts::TurnProgress>,
     #[serde(default)]
     pub work_modes: Option<sphyrna_contracts::WorkModes>,
     pub runtime_mode: HistoryTextValue,
@@ -411,6 +415,7 @@ fn index_turn(tx: &Transaction<'_>, turn: &Turn) -> Result<(), String> {
         retire_field(tx, session, owner, "error")?;
     }
     let header = TurnHeader {
+        automatic_restart_chain: turn.automatic_restart_chain.clone(),
         id: owner.clone(),
         session_id: session.clone(),
         position: turn.position,
@@ -432,6 +437,7 @@ fn index_turn(tx: &Transaction<'_>, turn: &Turn) -> Result<(), String> {
             .map(|v| put_text(tx, session, owner, "modelEffort", v))
             .transpose()?,
         resolved_model: turn.resolved_model.clone(),
+        progress: turn.progress.clone(),
         work_modes: turn.work_modes.clone(),
         runtime_mode: put_text(tx, session, owner, "runtimeMode", &turn.runtime_mode)?,
         error: turn
@@ -546,6 +552,7 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
         (None, None)
     };
     let header = HistoryItem {
+        attachments: item.attachments.clone(),
         id: owner.clone(),
         session_id: session.clone(),
         turn_id: item.turn_id.clone(),

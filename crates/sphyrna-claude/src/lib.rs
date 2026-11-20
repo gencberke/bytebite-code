@@ -1,12 +1,14 @@
 mod request;
 mod runtime;
 mod stream;
+mod title;
+mod turn_progress;
 use async_trait::async_trait;
 use runtime::Runtime;
 use serde_json::{Value, json};
 use sphyrna_contracts::{
-    InteractionMode, ItemKind, ModelInfo, ProviderAvailability, ProviderCapabilities, WorkItem,
-    WorkModeCatalog, WorkModeInfo, WorkModes, WorkStatus,
+    InteractionMode, ItemKind, ModelInfo, ProviderAvailability, ProviderCapabilities, TurnUsage,
+    WorkItem, WorkModeCatalog, WorkModeInfo, WorkModes, WorkStatus,
 };
 use sphyrna_provider::{
     Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
@@ -28,25 +30,33 @@ use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct ExecutableSearch {
-    path: Vec<PathBuf>,
+    path: Option<Vec<PathBuf>>,
     home: Option<PathBuf>,
     system: Vec<PathBuf>,
 }
 impl ExecutableSearch {
     pub fn environment() -> Self {
-        Self::new(
-            std::env::var_os("PATH")
-                .map(|v| std::env::split_paths(&v).collect())
-                .unwrap_or_default(),
-            std::env::var_os("HOME").map(PathBuf::from),
-            vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()],
-        )
+        Self {
+            path: None,
+            home: std::env::var_os("HOME").map(PathBuf::from),
+            system: vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()],
+        }
     }
     pub fn new(path: Vec<PathBuf>, home: Option<PathBuf>, system: Vec<PathBuf>) -> Self {
-        Self { path, home, system }
+        Self {
+            path: Some(path),
+            home,
+            system,
+        }
     }
-    fn resolve(&self) -> Result<PathBuf, String> {
-        let mut paths = self.path.clone();
+    async fn resolve(&self) -> Result<PathBuf, String> {
+        let mut paths = match &self.path {
+            Some(paths) => paths.clone(),
+            None => sphyrna_runtime::provider_path()
+                .await
+                .map(|path| std::env::split_paths(&path).collect())
+                .unwrap_or_default(),
+        };
         if let Some(home) = &self.home {
             paths.extend([home.join(".local/bin"), home.join("bin")]);
         }
@@ -116,6 +126,7 @@ struct Selection {
 pub struct ClaudeProvider {
     selected: Arc<Mutex<Selection>>,
     search: Option<ExecutableSearch>,
+    home: Option<PathBuf>,
     prepared: Arc<Mutex<Option<Result<String, String>>>>,
     mode: Mode,
 }
@@ -124,6 +135,7 @@ impl ClaudeProvider {
         Self {
             selected: Arc::new(Mutex::new(Selection::default())),
             search: Some(search),
+            home: None,
             prepared: Arc::new(Mutex::new(None)),
             mode: Mode::Manual,
         }
@@ -135,6 +147,7 @@ impl ClaudeProvider {
                 path: Some(executable),
             })),
             search: None,
+            home: None,
             prepared: Arc::new(Mutex::new(None)),
             mode: Mode::Manual,
         }
@@ -143,6 +156,19 @@ impl ClaudeProvider {
         self.mode = mode;
         self
     }
+    /// Select a native Claude config directory for this instance. Pass an absolute, canonical path.
+    pub fn with_home(mut self, home: PathBuf) -> Self {
+        self.home = Some(home);
+        let selection = self.selected.lock().unwrap().clone();
+        self.selected = Arc::new(Mutex::new(selection));
+        self.prepared = Arc::new(Mutex::new(None));
+        self
+    }
+
+    fn home_environment(&self) -> Option<(&'static str, &Path)> {
+        self.home.as_deref().map(|home| ("CLAUDE_CONFIG_DIR", home))
+    }
+
     fn executable(&self) -> Result<PathBuf, String> {
         let path = self.selected.lock().unwrap().path.clone();
         match path {
@@ -159,8 +185,10 @@ async fn probe(
     workspace: &Path,
     args: &[&str],
     registry: Option<Arc<dyn RuntimeRegistry>>,
+    home_environment: Option<(&str, &Path)>,
 ) -> Result<Vec<u8>, String> {
-    let (mut job, input, output) = Job::spawn_probe(executable, workspace, args, registry).await?;
+    let (mut job, input, output) =
+        Job::spawn_probe(executable, workspace, args, registry, home_environment).await?;
     drop(input);
     let result = time::timeout(Duration::from_secs(10), async {
         let mut data = vec![];
@@ -197,8 +225,16 @@ async fn version(
     executable: &Path,
     workspace: &Path,
     registry: Option<Arc<dyn RuntimeRegistry>>,
+    home_environment: Option<(&str, &Path)>,
 ) -> Result<String, String> {
-    let data = probe(executable, workspace, &["--version"], registry).await?;
+    let data = probe(
+        executable,
+        workspace,
+        &["--version"],
+        registry,
+        home_environment,
+    )
+    .await?;
     let v = String::from_utf8(data)
         .map_err(|_| "Claude version is not UTF-8")?
         .trim()
@@ -260,6 +296,15 @@ fn models(init: &Value) -> Result<Vec<ModelInfo>, String> {
 }
 #[async_trait]
 impl Provider for ClaudeProvider {
+    fn configuration_directory(&self, workspace: &std::path::Path) -> Option<PathBuf> {
+        sphyrna_runtime::configuration_directory(
+            self.home.as_deref(),
+            "CLAUDE_CONFIG_DIR",
+            ".claude",
+            workspace,
+        )
+    }
+
     fn for_turn(&self) -> Arc<dyn Provider> {
         let mut p = self.clone();
         p.selected = Arc::new(Mutex::new(self.selected.lock().unwrap().clone()));
@@ -274,7 +319,7 @@ impl Provider for ClaudeProvider {
         let result = match self.executable() {
             Ok(path) => {
                 self.selected.lock().unwrap().path = Some(path.clone());
-                version(&path, &workspace, registry).await
+                version(&path, &workspace, registry, self.home_environment()).await
             }
             Err(e) => Err(e),
         };
@@ -332,6 +377,8 @@ impl Provider for ClaudeProvider {
             requires_setup: true,
             runtime_mode: self.mode.label().into(),
             capabilities: ProviderCapabilities {
+                title_generation: Some(true),
+                attachments: true,
                 continuation: true,
                 interrupt: true,
                 approvals: true,
@@ -339,6 +386,12 @@ impl Provider for ClaudeProvider {
                 ..Default::default()
             },
         }
+    }
+    async fn generate_title(
+        &self,
+        request: sphyrna_provider::title::TitleRequest,
+    ) -> Result<String, String> {
+        self.title(request).await
     }
     fn reap_runtime(&self, token: &str) -> Result<(), String> {
         Job::reap(token)
@@ -354,23 +407,22 @@ impl Provider for ClaudeProvider {
                 .generation
                 .checked_add(1)
                 .ok_or("Claude setup generation exhausted")?;
-            let path = if let Some(search) = &self.search {
+            if self.search.is_some() {
                 selected.path = None;
-                search.resolve()?
-            } else {
-                selected
-                    .path
-                    .clone()
-                    .ok_or("Claude executable unavailable")?
-            };
-            (selected.generation, path)
+            }
+            (selected.generation, selected.path.clone())
         };
-        let v = version(&path, &workspace, registry.clone()).await?;
+        let path = match &self.search {
+            Some(search) => search.resolve().await?,
+            None => path.ok_or("Claude executable unavailable")?,
+        };
+        let v = version(&path, &workspace, registry.clone(), self.home_environment()).await?;
         let auth = probe(
             &path,
             &workspace,
             &["auth", "status", "--json"],
             registry.clone(),
+            self.home_environment(),
         )
         .await?;
         let auth: Value =
@@ -397,6 +449,7 @@ impl Provider for ClaudeProvider {
                 "manual",
             ],
             registry,
+            self.home_environment(),
         )
         .await?;
         let result = async {
@@ -430,7 +483,15 @@ impl Provider for ClaudeProvider {
         let path = self.executable()?;
         let v = match prepared {
             Some(v) => v?,
-            None => version(&path, &request.workspace, request.runtime_registry.clone()).await?,
+            None => {
+                version(
+                    &path,
+                    &request.workspace,
+                    request.runtime_registry.clone(),
+                    self.home_environment(),
+                )
+                .await?
+            }
         };
         let is_tested = tested(&v);
         events
@@ -488,6 +549,7 @@ impl Provider for ClaudeProvider {
             &request.workspace,
             &args,
             request.runtime_registry.clone(),
+            self.home_environment(),
         )
         .await?;
         let outcome = run_turn(
@@ -508,7 +570,10 @@ impl Provider for ClaudeProvider {
         rt.cleanup()
             .map_err(|e| format!("Claude cleanup failed: {e}"))?;
         match outcome {
-            Ok(Some(outcome)) => {
+            Ok(Some(TurnEnd { outcome, usage })) => {
+                if let Some(usage) = usage {
+                    let _ = events.send(ProviderEvent::UsageFinalized { usage });
+                }
                 events
                     .send(ProviderEvent::Terminal { outcome })
                     .map_err(|_| "Engine unavailable".to_string())?;
@@ -562,6 +627,20 @@ fn verify_init(
     }
     Ok(())
 }
+struct TurnEnd {
+    outcome: Outcome,
+    usage: Option<TurnUsage>,
+}
+
+impl From<Outcome> for TurnEnd {
+    fn from(outcome: Outcome) -> Self {
+        Self {
+            outcome,
+            usage: None,
+        }
+    }
+}
+
 async fn run_turn(
     rt: &mut Runtime,
     request: &StartRequest,
@@ -570,8 +649,8 @@ async fn run_turn(
     version: &str,
     controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
     events: &mpsc::UnboundedSender<ProviderEvent>,
-) -> Result<Option<Outcome>, String> {
-    let init = tokio::select! { result=rt.initialize()=>result.map_err(|e|format!("Claude {version}: {e}"))?, control=controls.recv()=>{match control {Some(ProviderControl::Interrupt)=>return Ok(Some(Outcome::Interrupted)),_=>return Ok(None)}}};
+) -> Result<Option<TurnEnd>, String> {
+    let init = tokio::select! { result=rt.initialize()=>result.map_err(|e|format!("Claude {version}: {e}"))?, control=controls.recv()=>{match control {Some(ProviderControl::Interrupt)=>return Ok(Some(Outcome::Interrupted.into())),_=>return Ok(None)}}};
     verify_mode(&init, mode)?;
     let selected = init["models"]
         .as_array()
@@ -596,14 +675,16 @@ async fn run_turn(
     {
         return Err("Selected Claude effort is unavailable".into());
     }
-    rt.write(&json!({"type":"user","message":{"role":"user","content":request.text},"parent_tool_use_id":null})).await?;
+    rt.write(&json!({"type":"user","message":{"role":"user","content":sphyrna_provider::attached_input::claude_content(&request.text, &request.attachments)},"parent_tool_use_id":null})).await?;
     let mut verified = false;
     let mut pending = request::Requests::new();
-    let mut submitted: HashMap<String, String> = HashMap::new();
+    let mut submitted: HashMap<String, request::Submitted> = HashMap::new();
     let mut seen = HashSet::new();
     let mut stopping = false;
     let mut deadline = None;
     let mut streams = stream::Streams::default();
+    let mut usage = turn_progress::Usage::default();
+    let mut tasks = turn_progress::Tasks::default();
     let mut tools: HashMap<String, (String, String)> = HashMap::new();
     let startup_deadline = Instant::now() + Duration::from_secs(15);
     enum Incoming {
@@ -629,6 +710,14 @@ async fn run_turn(
                     rt.write(&json!({"type":"control_request","request_id":"sphyrna:interrupt","request":{"subtype":"interrupt"}})).await?;
                 }
                 Some(ProviderControl::Shutdown) | None => return Ok(None),
+                Some(ProviderControl::Steer { command_id, .. }) => {
+                    let _ = events.send(ProviderEvent::SteerResult {
+                        command_id,
+                        result: sphyrna_provider::protocol::SteerResult::Rejected {
+                            reason: "The Claude adapter does not support active steering".into(),
+                        },
+                    });
+                }
                 Some(ProviderControl::Answer {
                     reference,
                     option_id,
@@ -642,7 +731,13 @@ async fn run_turn(
                             rt.write(&json!({"type":"control_response","response":{"subtype":"success","request_id":reference,"response":answer}})).await?;
                             let tool_id = p.tool_id().to_owned();
                             pending.remove(&reference);
-                            submitted.insert(reference.clone(), tool_id);
+                            submitted.insert(
+                                reference.clone(),
+                                request::Submitted {
+                                    tool_id,
+                                    denied: option_id == "deny",
+                                },
+                            );
                             let _ = events.send(ProviderEvent::ResponseSubmitted { reference });
                         }
                     }
@@ -660,13 +755,19 @@ async fn run_turn(
                             rt.write(&json!({"type":"control_response","response":{"subtype":"success","request_id":reference,"response":answer}})).await?;
                             let tool_id = p.tool_id().to_owned();
                             pending.remove(&reference);
-                            submitted.insert(reference.clone(), tool_id);
+                            submitted.insert(
+                                reference.clone(),
+                                request::Submitted {
+                                    tool_id,
+                                    denied: false,
+                                },
+                            );
                             let _ = events.send(ProviderEvent::ResponseSubmitted { reference });
                         }
                     }
                 }
             },
-            Incoming::Deadline => return Ok(Some(Outcome::Interrupted)),
+            Incoming::Deadline => return Ok(Some(Outcome::Interrupted.into())),
             Incoming::StartupDeadline => {
                 let _ = rt.write(&json!({"type":"control_request","request_id":"sphyrna:interrupt","request":{"subtype":"interrupt"}})).await;
                 return Err("Claude did not confirm the workspace and model in time".into());
@@ -676,7 +777,7 @@ async fn run_turn(
                     Ok(v) => v,
                     Err(e) => {
                         if stopping {
-                            return Ok(Some(Outcome::Interrupted));
+                            return Ok(Some(Outcome::Interrupted.into()));
                         }
                         return Err(e);
                     }
@@ -684,9 +785,18 @@ async fn run_turn(
                 let kind = frame["type"].as_str().unwrap_or("");
                 if kind == "result" {
                     if stopping {
-                        return Ok(Some(Outcome::Interrupted));
+                        return Ok(Some(Outcome::Interrupted.into()));
                     }
-                    if frame["is_error"] == true || frame["subtype"] != "success" {
+                    let completed = frame["is_error"] != true && frame["subtype"] == "success";
+                    let outcome = if completed {
+                        if !verified {
+                            return Err(
+                                "Claude returned a result before confirming workspace and model"
+                                    .into(),
+                            );
+                        }
+                        Outcome::Completed
+                    } else {
                         let message = frame["errors"]
                             .as_array()
                             .map(|e| {
@@ -698,14 +808,23 @@ async fn run_turn(
                             .filter(|s| !s.is_empty())
                             .or_else(|| frame["result"].as_str().map(String::from))
                             .unwrap_or_else(|| "Claude Turn failed".into());
-                        return Ok(Some(Outcome::Failed { message }));
-                    }
-                    if !verified {
-                        return Err(
-                            "Claude returned a result before confirming workspace and model".into(),
+                        Outcome::Failed { message }
+                    };
+                    let mut final_usage = None;
+                    if verified && frame["session_id"].as_str() == Some(reference) {
+                        if let Some(event) = usage.reported_context_window(&frame) {
+                            let _ = events.send(event);
+                        }
+                        final_usage = turn_progress::result_usage(
+                            &frame,
+                            request.conversation_reference.is_none(),
+                            completed,
                         );
                     }
-                    return Ok(Some(Outcome::Completed));
+                    return Ok(Some(TurnEnd {
+                        outcome,
+                        usage: final_usage,
+                    }));
                 }
                 if stopping {
                     continue;
@@ -798,7 +917,7 @@ async fn run_turn(
                             .as_str()
                             .ok_or("Claude cancellation missing id")?;
                         if pending.remove(id).is_some() || submitted.remove(id).is_some() {
-                            let _ = events.send(ProviderEvent::RequestResolved {
+                            let _ = events.send(ProviderEvent::RequestCancelled {
                                 reference: id.into(),
                             });
                         }
@@ -809,6 +928,10 @@ async fn run_turn(
                             .as_array()
                             .ok_or("Claude assistant missing content")?;
                         let references = streams.snapshot_references(&frame)?;
+                        let root = turn_progress::root(&frame);
+                        if root && let Some(event) = usage.assistant(&frame["message"]) {
+                            let _ = events.send(event);
+                        }
                         for (reference, block) in references.into_iter().zip(content) {
                             match block["type"].as_str() {
                                 Some("text") => {
@@ -842,6 +965,12 @@ async fn run_turn(
                                         .as_str()
                                         .ok_or("Claude tool missing name")?
                                         .to_owned();
+                                    if root
+                                        && let Some(event) =
+                                            tasks.start(&tool_id, &name, &block["input"])
+                                    {
+                                        let _ = events.send(event);
+                                    }
                                     let text = block["input"].to_string();
                                     tools.insert(tool_id.clone(), (name.clone(), text.clone()));
                                     let _ = events.send(ProviderEvent::ItemUpdated {
@@ -864,21 +993,43 @@ async fn run_turn(
                     }
                     "user" => {
                         if let Some(blocks) = frame["message"]["content"].as_array() {
+                            let structured = if blocks
+                                .iter()
+                                .filter(|block| block["type"] == "tool_result")
+                                .count()
+                                == 1
+                            {
+                                frame
+                                    .get("tool_use_result")
+                                    .filter(|value| !value.is_null())
+                            } else {
+                                None
+                            };
                             for block in blocks {
                                 if block["type"] == "tool_result" {
                                     let id = block["tool_use_id"]
                                         .as_str()
                                         .ok_or("Claude tool result missing id")?;
-                                    let resolved_requests: Vec<_> = submitted
-                                        .iter()
-                                        .filter(|(_, tool_id)| tool_id.as_str() == id)
-                                        .map(|(request_id, _)| request_id.clone())
-                                        .collect();
-                                    for request_id in resolved_requests {
-                                        submitted.remove(&request_id);
+                                    let mut denied = false;
+                                    submitted.retain(|request_id, response| {
+                                        if response.tool_id != id {
+                                            return true;
+                                        }
+                                        denied |= response.denied;
                                         let _ = events.send(ProviderEvent::RequestResolved {
-                                            reference: request_id,
+                                            reference: request_id.clone(),
                                         });
+                                        false
+                                    });
+                                    if turn_progress::root(&frame)
+                                        && let Some(event) = tasks.result(
+                                            id,
+                                            block["is_error"] != true && !denied,
+                                            &block["content"],
+                                            structured,
+                                        )
+                                    {
+                                        let _ = events.send(event);
                                     }
                                     {
                                         let fallback = ("Tool result".to_string(), String::new());
@@ -894,10 +1045,10 @@ async fn run_turn(
                                             text: text.clone(),
                                             work: Some(WorkItem {
                                                 title: name.clone(),
-                                                status: if block["is_error"] == true {
-                                                    WorkStatus::Failed
-                                                } else {
-                                                    WorkStatus::Succeeded
+                                                status: match (block["is_error"] == true, denied) {
+                                                    (true, true) => WorkStatus::Declined,
+                                                    (true, false) => WorkStatus::Failed,
+                                                    (false, _) => WorkStatus::Succeeded,
                                                 },
                                                 output,
                                                 output_dropped_bytes: 0,

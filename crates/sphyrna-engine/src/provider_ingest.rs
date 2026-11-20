@@ -10,6 +10,37 @@ impl Engine {
         if state.closing || Self::storage_failed(&state) {
             return;
         }
+        match &event {
+            ProviderEvent::SteeringReady => {
+                if let Some(session) = state.sessions.get(session_id)
+                    && session.summary.latest_turn_status == TurnStatus::Working
+                    && state
+                        .runtimes
+                        .get(session_id)
+                        .is_some_and(|runtime| runtime.turn_id == turn_id)
+                    && session.summary.steerable_turn_id.is_none()
+                {
+                    let mut summary = session.summary.clone();
+                    summary.steerable_turn_id = Some(turn_id.into());
+                    self.publish(
+                        &mut state,
+                        EntityUpdate::SessionChanged { session: summary },
+                    );
+                }
+                return;
+            }
+            ProviderEvent::SteerResult { command_id, result } => {
+                self.settle_steer(&mut state, session_id, turn_id, command_id, result.clone());
+                return;
+            }
+            ProviderEvent::Terminal { .. } => {
+                self.settle_interrupted_steer(&mut state, session_id, turn_id);
+                if Self::storage_failed(&state) {
+                    return;
+                }
+            }
+            _ => {}
+        }
         let Some(session) = state.sessions.get(session_id) else {
             return;
         };
@@ -18,6 +49,15 @@ impl Engine {
         };
         let turn = &session.detail.turns[*index];
         if !turn.status.is_active() {
+            return;
+        }
+        if let ProviderEvent::UsageFinalized { usage } = &event {
+            if usage.is_valid()
+                && let Some(runtime) = state.runtimes.get_mut(session_id)
+                && runtime.turn_id == turn_id
+            {
+                runtime.final_usage = Some(*usage);
+            }
             return;
         }
         if let ProviderEvent::VersionDetected { version, tested } = &event {
@@ -128,9 +168,57 @@ impl Engine {
         let mut summary = session.summary.clone();
         let mut revoke_request = None;
         let terminal = matches!(&event, ProviderEvent::Terminal { .. });
-        let resolved = matches!(&event, ProviderEvent::RequestResolved { .. });
+        let settlement = match &event {
+            ProviderEvent::RequestResolved { .. } => Some(RequestStatus::Resolved),
+            ProviderEvent::RequestExpired { .. } => Some(RequestStatus::Expired),
+            ProviderEvent::RequestCancelled { .. } => Some(RequestStatus::Cancelled),
+            _ => None,
+        };
         match event {
-            ProviderEvent::VersionDetected { .. } => unreachable!(),
+            ProviderEvent::VersionDetected { .. }
+            | ProviderEvent::UsageFinalized { .. }
+            | ProviderEvent::SteeringReady
+            | ProviderEvent::SteerResult { .. } => unreachable!(),
+            ProviderEvent::TasksUpdated { tasks } => {
+                if !tasks.is_valid()
+                    || turn
+                        .progress
+                        .as_ref()
+                        .and_then(|progress| progress.tasks.as_ref())
+                        == Some(&tasks)
+                {
+                    return;
+                }
+                let mut turn = turn.clone();
+                turn.progress
+                    .get_or_insert_with(TurnProgress::default)
+                    .tasks = Some(tasks);
+                changes.push(EntityUpdate::TurnChanged {
+                    session_id: session_id.into(),
+                    turn,
+                });
+            }
+            ProviderEvent::UsageUpdated { usage, context } => {
+                let mut turn = turn.clone();
+                let mut progress = turn.progress.take().unwrap_or_default();
+                let previous = progress.clone();
+                if let Some(usage) = usage.filter(|usage| {
+                    usage.coverage == TurnUsageCoverage::Partial && usage.is_valid()
+                }) {
+                    progress.usage = Some(usage);
+                }
+                if let Some(context) = context.filter(|context| context.max_tokens != Some(0)) {
+                    progress.context = Some(context);
+                }
+                if progress == previous {
+                    return;
+                }
+                turn.progress = Some(progress);
+                changes.push(EntityUpdate::TurnChanged {
+                    session_id: session_id.into(),
+                    turn,
+                });
+            }
             ProviderEvent::ModelResolved { model } => {
                 if !valid_resolved_model(&model) || turn.resolved_model.is_some() {
                     return;
@@ -166,7 +254,9 @@ impl Engine {
                     return;
                 }
                 summary.provider_conversation_reference = Some(reference);
-                summary.continuation_unavailable_reason = None;
+                if !state.providers.is_retired(&summary.provider_instance) {
+                    summary.continuation_unavailable_reason = None;
+                }
                 summary.last_activity_at_ms = now();
                 self.transition(
                     &mut state,
@@ -404,7 +494,9 @@ impl Engine {
                 }
             }
             ProviderEvent::ResponseSubmitted { reference }
-            | ProviderEvent::RequestResolved { reference } => {
+            | ProviderEvent::RequestResolved { reference }
+            | ProviderEvent::RequestExpired { reference }
+            | ProviderEvent::RequestCancelled { reference } => {
                 let Some(index) = session.request_references.get(&(turn_id.into(), reference))
                 else {
                     return;
@@ -413,21 +505,16 @@ impl Engine {
                 if request.status != RequestStatus::Pending {
                     return;
                 }
-                if !resolved
-                    && request.selected_option.is_none()
-                    && request
-                        .question
-                        .as_ref()
-                        .is_none_or(|q| q.answers.is_none())
-                {
-                    return;
-                }
-                if resolved {
-                    request.status = if request.response_submitted {
-                        RequestStatus::Resolved
-                    } else {
-                        RequestStatus::Expired
+                if let Some(status) = settlement {
+                    request.status = match status {
+                        RequestStatus::Resolved if !request.response_submitted => {
+                            RequestStatus::Expired
+                        }
+                        status => status,
                     };
+                    if request.status != RequestStatus::Resolved {
+                        request.uncertain = request.response_submitted;
+                    }
                     if let Err(error) =
                         adjust_pending(&mut summary, request.question.is_some(), false)
                     {
@@ -435,8 +522,10 @@ impl Engine {
                         return;
                     }
                     revoke_request = Some(request.id.clone());
-                } else {
+                } else if has_proposed_response(&request) {
                     request.response_submitted = true;
+                } else {
+                    return;
                 }
                 changes.push(EntityUpdate::RequestChanged {
                     session_id: session_id.into(),
@@ -449,6 +538,9 @@ impl Engine {
                     Outcome::Completed => TurnStatus::Completed,
                     Outcome::Interrupted => TurnStatus::Interrupted,
                     Outcome::Failed { message } => {
+                        self.record_local_error(LocalError::ProviderTurn(
+                            ErrorProvider::from_name(&summary.provider),
+                        ));
                         turn.error = Some(if turn.position > 0 {
                             format!("{message} This Turn may exist only in Sphyrna history.")
                         } else {
@@ -457,6 +549,19 @@ impl Engine {
                         TurnStatus::Failed
                     }
                 };
+                if let Some(mut usage) = state
+                    .runtimes
+                    .get(session_id)
+                    .filter(|runtime| runtime.turn_id == turn_id)
+                    .and_then(|runtime| runtime.final_usage)
+                {
+                    if turn.status != TurnStatus::Completed {
+                        usage.coverage = TurnUsageCoverage::Partial;
+                    }
+                    turn.progress
+                        .get_or_insert_with(TurnProgress::default)
+                        .usage = Some(usage);
+                }
                 turn.settled_at_ms = Some(now());
                 if turn.status != TurnStatus::Completed {
                     summary.queue.paused = true;
@@ -464,6 +569,7 @@ impl Engine {
                         Some("The previous Turn did not complete normally".into());
                 }
                 summary.latest_turn_status = turn.status;
+                summary.steerable_turn_id = None;
                 if state.selected_session.as_deref() != Some(session_id) {
                     summary.unread = true;
                 }
@@ -554,6 +660,7 @@ fn referenced_item(
         return Err("Completed assistant work is missing from provider state".into());
     }
     Ok(Some(Item {
+        attachments: None,
         id: saved.id.clone(),
         session_id: saved.session_id.clone(),
         turn_id: saved.turn_id.clone(),
@@ -641,6 +748,7 @@ fn new_item(
     provider_reference: Option<String>,
 ) -> Result<Item, String> {
     Ok(Item {
+        attachments: None,
         completed: false,
         id: id(),
         session_id: session.summary.id.clone(),

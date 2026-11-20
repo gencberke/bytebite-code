@@ -23,6 +23,28 @@ fn journal(dir: &std::path::Path, stage: &str, value: Value) {
     );
     f.write_all(line.as_bytes()).unwrap();
 }
+fn token_counts(input: u32, output: u32) -> Value {
+    json!({
+        "inputTokens": input, "cachedInputTokens": input / 10,
+        "outputTokens": output, "reasoningOutputTokens": output / 2,
+        "totalTokens": input + output
+    })
+}
+
+async fn usage(thread: &str, turn: &str, total: (u32, u32), last: (u32, u32)) {
+    notify(
+        "thread/tokenUsage/updated",
+        json!({
+            "threadId": thread, "turnId": turn, "tokenUsage": {
+                "total": token_counts(total.0, total.1),
+                "last": token_counts(last.0, last.1),
+                "modelContextWindow": 1000
+            }
+        }),
+    )
+    .await;
+}
+
 async fn notify(method: &str, mut params: Value) {
     if method == "item/started" {
         params["startedAtMs"] = json!(0);
@@ -139,6 +161,78 @@ async fn pressure_stream(
     }
 }
 
+async fn title_exec(directory: &std::path::Path, arguments: &[String]) {
+    let has = |flag: &str| arguments.iter().any(|arg| arg == flag);
+    let has_value =
+        |flag: &str, value: &str| arguments.windows(2).any(|pair| pair == [flag, value]);
+    for flag in [
+        "--ephemeral",
+        "--strict-config",
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--skip-git-repo-check",
+        "-",
+    ] {
+        assert!(has(flag), "{flag}");
+    }
+    for setting in [
+        r#"approval_policy="never""#,
+        "features.hooks=false",
+        "features.plugins=false",
+        "features.apps=false",
+        "features.shell_tool=false",
+        "features.shell_snapshot=false",
+        "features.code_mode=false",
+        "mcp_servers={}",
+        "features.multi_agent=false",
+        "features.multi_agent_v2=false",
+        "features.in_app_browser=false",
+        "features.browser_use=false",
+        "features.browser_use_external=false",
+        "features.computer_use=false",
+        "features.view_image=false",
+        "features.image_generation=false",
+        "features.memories=false",
+        "features.standalone_web_search=false",
+        "project_doc_max_bytes=0",
+        r#"web_search="disabled""#,
+    ] {
+        assert!(has_value("--config", setting), "{setting}");
+    }
+    assert!(has_value("--sandbox", "read-only"));
+    assert!(!has("resume") && !has("--cd") && !has("--add-dir"));
+    let workspace = std::env::current_dir().unwrap();
+    let schema = arguments
+        .windows(2)
+        .find(|pair| pair[0] == "--output-schema")
+        .unwrap();
+    assert_eq!(
+        PathBuf::from(&schema[1]),
+        workspace.join("title-schema.json")
+    );
+    assert_eq!(std::fs::read_dir(&workspace).unwrap().count(), 1);
+    let mut input = String::new();
+    tokio::io::AsyncReadExt::read_to_string(&mut tokio::io::stdin(), &mut input)
+        .await
+        .unwrap();
+    journal(
+        directory,
+        "title-exec",
+        json!({"arguments":arguments,"input":input,"workspace":workspace}),
+    );
+    while directory.join("hold-title").exists() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    if directory.join("invalid-title").exists() {
+        println!(
+            r#"{{"title":"bad
+second line"}}"#
+        );
+    } else {
+        println!(r#"{{"title":"Generated Codex title"}}"#);
+    }
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let scenario = std::env::var("SPHYRNA_CODEX_SCENARIO").unwrap_or_else(|_| "ordinary".into());
@@ -166,6 +260,10 @@ async fn main() {
         return;
     }
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|argument| argument == "exec") {
+        title_exec(&dir, &args[2..]).await;
+        return;
+    }
     let config = |key: &str, default: &str| -> String {
         args.windows(2)
             .find_map(|pair| {
@@ -185,7 +283,12 @@ async fn main() {
     };
     let mut thread = String::new();
     let mut resumed = false;
-    let turn = "native-turn";
+    let progress_turn = format!("native-turn-{}", std::process::id());
+    let turn = if scenario == "turn-progress" {
+        progress_turn.as_str()
+    } else {
+        "native-turn"
+    };
     let mut workspace = std::env::current_dir().unwrap();
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut ticker = tokio::time::interval(Duration::from_millis(10));
@@ -193,6 +296,7 @@ async fn main() {
     let mut approval_sent = false;
     let mut answered: Option<(Value, Value)> = None;
     let mut interrupted = false;
+    let mut held_steer = None;
     let mut correlated = std::collections::HashMap::<String, Value>::new();
     let mut first_resolved = false;
     let mut request_closed = false;
@@ -238,7 +342,12 @@ async fn main() {
                     Some("config/read")=>send(json!({"id":id,"result":{"config":{"approval_policy":approval,"approvals_reviewer":"user","sandbox_mode":sandbox},"origins":{},"fixturePadding":if scenario=="setup"{"x".repeat(128*1024)}else{String::new()}}})).await,
                     Some("model/list")=>{
                         while dir.join("hold-models").exists() { tokio::time::sleep(Duration::from_millis(10)).await; }
-                        send(json!({"id":id,"result":{"data":[{"id":"scripted-model","model":"scripted-model","displayName":"Scripted Codex model","description":if scenario=="setup"{"Fixture model catalog. ".repeat(8192)}else{"Deterministic native protocol model".into()},"hidden":false,"isDefault":true,"defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Fixture effort"}]}],"nextCursor":null}})).await; },
+                        let mut models = vec![json!({"id":"scripted-model","model":"scripted-model","displayName":"Scripted Codex model","description":if scenario=="setup"{"Fixture model catalog. ".repeat(8192)}else{"Deterministic native protocol model".into()},"hidden":false,"isDefault":true,"defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Fixture effort"}]})];
+                        if dir.join("extended-model-catalog").exists() {
+                            models.push(json!({"id":"alternate","model":"alternate","displayName":"Alternate","description":"Fixture model","hidden":false,"isDefault":false,"defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Fixture effort"},{"reasoningEffort":"high","description":"Fixture effort"}]}));
+                        }
+                        send(json!({"id":id,"result":{"data":models,"nextCursor":null}})).await;
+                    },
                     Some("thread/start")=>{
                         if dir.join("start-failure").exists() { send(json!({"id":id,"error":{"code":-32603,"message":"scripted conversation start failed"}})).await; continue; }
                         assert_eq!(p["approvalPolicy"],approval);assert_eq!(p["approvalsReviewer"],"user");assert_eq!(p["sandbox"],sandbox);
@@ -260,14 +369,24 @@ async fn main() {
                         // Resume can report conversation telemetry for an earlier Turn.
                         notify("thread/tokenUsage/updated",json!({"threadId":thread,"turnId":"completed-prior-turn","tokenUsage":{"total":{},"last":{}}})).await;
                         let network=dir.join("resume-mismatch").exists();
+                        let resumed_model = if dir.join("resume-model-mismatch").exists() {
+                            json!("scripted-model")
+                        } else {
+                            p["model"].clone()
+                        };
                         if scenario=="modes-resume-stale" {
                             notify("thread/settings/updated",json!({"threadId":thread,"threadSettings":{"collaborationMode":{"mode":"default","settings":{"model":p["model"],"reasoning_effort":p["config"]["model_reasoning_effort"]}},"model":p["model"],"effort":p["config"]["model_reasoning_effort"],"cwd":workspace,"approvalPolicy":approval,"approvalsReviewer":"user","sandboxPolicy":sandbox_wire}})).await;
                         }
-                        let mut response=json!({"id":id,"result":{"thread":{"id":thread,"sessionId":thread,"cliVersion":"0.167.0","createdAt":0,"updatedAt":0,"cwd":workspace,"ephemeral":false,"modelProvider":"openai","preview":"","projectId":null,"source":"appServer","status":{"type":"idle"},"turns":[]},"modelProvider":"openai","model":p["model"],"cwd":workspace,"approvalPolicy":approval,"approvalsReviewer":"user","sandbox":if network {json!({"type":"workspaceWrite","networkAccess":true,"writableRoots":[]})} else {sandbox_wire.clone()}}});
+                        let mut response=json!({"id":id,"result":{"thread":{"id":thread,"sessionId":thread,"cliVersion":"0.167.0","createdAt":0,"updatedAt":0,"cwd":workspace,"ephemeral":false,"modelProvider":"openai","preview":"","projectId":null,"source":"appServer","status":{"type":"idle"},"turns":[]},"modelProvider":"openai","model":resumed_model,"cwd":workspace,"approvalPolicy":approval,"approvalsReviewer":"user","sandbox":if network {json!({"type":"workspaceWrite","networkAccess":true,"writableRoots":[]})} else {sandbox_wire.clone()}}});
                         if scenario.starts_with("modes-resume-") && scenario != "modes-resume-absent" && scenario != "modes-resume-stale" {
                             let mode = if scenario == "modes-resume-match" || scenario == "modes-resume-effort-conflict" {"default"} else {"plan"};
                             response["result"]["collaborationMode"]=json!({"mode":mode,"settings":{"model":p["model"],"reasoning_effort":p["config"]["model_reasoning_effort"]}});
                             response["result"]["reasoningEffort"]=if scenario == "modes-resume-effort-conflict" {json!("high")} else {p["config"]["model_reasoning_effort"].clone()};
+                        }
+                        if scenario == "turn-progress" {
+                            let previous = std::fs::read_to_string(dir.join("progress-turn")).unwrap();
+                            response["result"]["thread"]["turns"] = json!([{"id":previous,"status":"completed","items":[]}]);
+                            usage(&thread, &previous, (260, 25), (160, 15)).await;
                         }
                         send(response).await;
                     },
@@ -280,6 +399,34 @@ async fn main() {
                         }
                         send(json!({"id":id,"result":{"turn":{"id":turn,"status":if scenario=="question-not-live"{"completed"}else{"inProgress"},"items":[]}}})).await;
                         active=true;journal(&dir,"turn-started",json!({"cwd":workspace,"model":p["model"]}));
+                        if scenario == "turn-progress" {
+                            let steps = |done: bool| json!([
+                                {"step":"Inspect files","status":if done {"completed"} else {"inProgress"}},
+                                {"step":"Write tests","status":if done {"inProgress"} else {"pending"}}
+                            ]);
+                            notify("turn/plan/updated",json!({"threadId":thread,"turnId":turn,"explanation":"Reported tasks","plan":steps(false)})).await;
+                            let reports = if resumed {
+                                [((310,31),(50,6)), ((340,39),(30,8))]
+                            } else {
+                                [((100,10),(100,10)), ((260,25),(160,15))]
+                            };
+                            for (total, last) in reports {
+                                usage(&thread, turn, total, last).await;
+                                usage(&thread, turn, total, last).await;
+                            }
+                            if resumed {
+                                let old = std::fs::read_to_string(dir.join("progress-turn")).unwrap();
+                                usage(&thread, &old, (990, 990), (990, 990)).await;
+                                notify("turn/plan/updated",json!({"threadId":thread,"turnId":old,"plan":[]})).await;
+                            }
+                            notify("turn/plan/updated",json!({"threadId":thread,"turnId":turn,"explanation":"Reported tasks","plan":steps(true)})).await;
+                            notify("turn/plan/updated",json!({"threadId":thread,"turnId":turn,"plan":[{"step":"Invalid","status":"unknown"}]})).await;
+                            notify("item/plan/delta",json!({"threadId":thread,"turnId":turn,"itemId":"plan","delta":"Draft plan"})).await;
+                            notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":{"id":"plan","type":"plan","text":"Final written plan"}})).await;
+                            std::fs::write(dir.join("progress-turn"), turn).unwrap();
+                            notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;
+                            active=false;continue;
+                        }
                         if scenario.starts_with("modes-") {
                             notify("item/plan/delta",json!({"threadId":thread,"turnId":turn,"itemId":"plan","delta":"Draft plan"})).await;
                             notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":{"id":"plan","type":"plan","text":"Authoritative plan"}})).await;
@@ -352,6 +499,15 @@ async fn main() {
                             std::thread::spawn(move || { let _ = child.wait(); });
                         }
                     },
+                    Some("turn/steer")=>{
+                        if !active || interrupted || p["threadId"] != thread || p["expectedTurnId"] != turn || dir.join("steer-refuse").exists() {
+                            send(json!({"id":id,"error":{"code":-32600,"message":"scripted steer refused"}})).await;
+                        } else if dir.join("steer-hold").exists() {
+                            held_steer=Some(id.clone());
+                        } else {
+                            send(json!({"id":id,"result":{"turnId":turn}})).await;
+                        }
+                    },
                     Some("turn/interrupt")=>{interrupted=true;send(json!({"id":id,"result":{}})).await;journal(&dir,"interrupt",json!({}));},
                     None if message.get("error").is_some()=>{
                         journal(&dir,"refusal",message.clone());refusal_received=true;
@@ -371,6 +527,9 @@ async fn main() {
                 }
             },
             _=ticker.tick(),if active=>{
+                if dir.join("steer-reply").exists() && let Some(id) = held_steer.take() {
+                    send(json!({"id":id,"error":{"code":-32600,"message":"late steer refusal"}})).await;
+                }
                 if interrupted {
                     if !dir.join("interrupt-terminal").exists(){continue;}
                     if scenario=="correlation" {notify("serverRequest/resolved",json!({"threadId":thread,"requestId":"7"})).await;}

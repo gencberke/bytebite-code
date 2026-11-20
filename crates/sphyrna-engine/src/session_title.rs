@@ -1,0 +1,173 @@
+use super::*;
+use sphyrna_provider::title::{TIMEOUT, TitleRequest};
+use std::fs;
+
+struct TitleWorkspace(PathBuf);
+
+impl TitleWorkspace {
+    fn create() -> Result<Self, String> {
+        let temporary_root = std::env::temp_dir()
+            .canonicalize()
+            .map_err(|error| error.to_string())?;
+        let path = temporary_root.join(format!("sphyrna-title-{}", id()));
+        let mut directory = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            directory.mode(0o700);
+        }
+        directory.create(&path).map_err(|error| error.to_string())?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for TitleWorkspace {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+pub(super) fn fallback(text: &str) -> String {
+    text.chars().take(64).collect()
+}
+
+fn title_choice(
+    state: &State,
+    selection: TitleModelSelection,
+) -> Result<(ModelSelection, &ProviderAvailability), String> {
+    let check = state
+        .provider_checks
+        .get(&selection.provider_instance)
+        .filter(|check| {
+            !check.checking && check.error.is_none() && check.catalog_revision.is_some()
+        })
+        .ok_or("The title provider's model catalog is unavailable")?;
+    if check.capabilities.title_generation != Some(true) {
+        return Err("This provider does not support title generation".into());
+    }
+    let availability = check
+        .availability
+        .as_ref()
+        .filter(|availability| availability.tested)
+        .ok_or("Title generation requires a checked, tested provider version")?;
+    let selection = setup::select(
+        availability,
+        &check.provider,
+        Some(selection.model),
+        selection.effort,
+    )?;
+    Ok((selection, availability))
+}
+
+pub(super) fn validate_title_setting(state: &State, setting: &Setting) -> Result<(), String> {
+    let selection: TitleModelSelection = serde_json::from_value(setting.value.clone())
+        .map_err(|_| "Choose a provider, model, and reasoning effort for titles")?;
+    if selection.provider_instance.trim().is_empty() || selection.model.trim().is_empty() {
+        return Err("Choose a provider and model for titles".into());
+    }
+    title_choice(state, selection).map(|_| ())
+}
+
+impl Engine {
+    pub(super) fn schedule_title(
+        &self,
+        state: &mut State,
+        session_id: String,
+        first_message: String,
+    ) {
+        let Some(title_model) = state.settings.get(TITLE_MODEL_SETTING_KEY) else {
+            return;
+        };
+        let Ok(selection) =
+            serde_json::from_value::<TitleModelSelection>(title_model.value.clone())
+        else {
+            return;
+        };
+        let binding = selection.provider_instance.clone();
+        let Ok((selection, availability)) = title_choice(state, selection) else {
+            return;
+        };
+        let Some(provider) = state.providers.get(&binding) else {
+            return;
+        };
+        let provider = provider.for_turn();
+        let expected_version = availability.version.clone();
+        let expected_executable = availability.executable.clone();
+        let engine = Arc::downgrade(&self.0);
+        let target = session_id.clone();
+        let job = tokio::spawn(async move {
+            let result = tokio::time::timeout(TIMEOUT, async {
+                let workspace = TitleWorkspace::create()?;
+                let runtime_registry = Arc::new(StoreRuntimeRegistry::new(engine.clone(), binding));
+                provider
+                    .generate_title(TitleRequest {
+                        workspace: workspace.0.clone(),
+                        first_message,
+                        selection,
+                        expected_version,
+                        expected_executable,
+                        runtime_registry,
+                    })
+                    .await
+            })
+            .await;
+            if let Some(inner) = engine.upgrade() {
+                let engine = Self(inner);
+                let mut state = engine.0.state.lock().unwrap();
+                let Some(job) = state.title_jobs.remove(&target) else {
+                    return;
+                };
+                state.retain_finished_title_job(job);
+                if state.closing || Self::storage_failed(&state) {
+                    return;
+                }
+                let Ok(Ok(title)) = result else {
+                    return;
+                };
+                let title = title.trim();
+                if title.is_empty()
+                    || title.chars().count() > 64
+                    || title.chars().any(char::is_control)
+                {
+                    return;
+                }
+                let Some(session) = state.sessions.get(&target) else {
+                    return;
+                };
+                if session.summary.title != title {
+                    let mut summary = session.summary.clone();
+                    summary.title = title.into();
+                    engine.transition(
+                        &mut state,
+                        vec![EntityUpdate::SessionChanged { session: summary }],
+                        None,
+                        true,
+                    );
+                }
+            }
+        });
+        state.title_jobs.insert(session_id, job);
+    }
+}
+
+impl State {
+    fn retain_finished_title_job(&mut self, job: JoinHandle<()>) {
+        self.finishing_title_jobs.retain(|job| !job.is_finished());
+        self.finishing_title_jobs.push(job);
+    }
+
+    pub(super) fn cancel_title(&mut self, session_id: &str) {
+        if let Some(job) = self.title_jobs.remove(session_id) {
+            job.abort();
+            self.retain_finished_title_job(job);
+        }
+    }
+
+    pub(super) fn cancel_titles(&mut self) {
+        let jobs = std::mem::take(&mut self.title_jobs);
+        for job in jobs.into_values() {
+            job.abort();
+            self.retain_finished_title_job(job);
+        }
+    }
+}

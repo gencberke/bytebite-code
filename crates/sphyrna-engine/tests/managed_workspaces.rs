@@ -1,0 +1,392 @@
+use async_trait::async_trait;
+use serde_json::Value;
+use sphyrna_contracts::{Command, CommandReceipt, ModelInfo, ProviderAvailability, TurnStatus};
+use sphyrna_engine::{Engine, ProviderRegistry};
+use sphyrna_provider::{
+    Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
+    protocol::ProviderEvent,
+};
+use sphyrna_provider_test_support::ProcessProvider;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use tempfile::TempDir;
+use tokio::{
+    sync::mpsc,
+    time::{Duration, sleep, timeout},
+};
+
+fn process_peer(control: &Path) -> ProcessProvider {
+    let executable = std::env::var_os("SPHYRNA_FAKE_PROVIDER")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/debug/sphyrna-fake-provider")
+        });
+    let mut peer = ProcessProvider::new(executable);
+    peer.scenario = "queue".into();
+    peer.control_dir = Some(control.into());
+    peer
+}
+
+fn open_managed(store: &Path, provider: Arc<dyn Provider>) -> Engine {
+    Engine::open_with_managed_workspaces(
+        PathBuf::new(),
+        ProviderRegistry::new("default", provider).unwrap(),
+        store.into(),
+    )
+}
+
+fn first(command_id: &str, text: &str) -> Command {
+    Command::StartSession {
+        command_id: command_id.into(),
+        text: text.into(),
+    }
+}
+
+fn followup(session_id: &str, command_id: &str, text: &str) -> Command {
+    Command::SendMessage {
+        command_id: command_id.into(),
+        session_id: session_id.into(),
+        text: text.into(),
+    }
+}
+
+fn accepted_id(receipt: &CommandReceipt) -> &str {
+    assert!(receipt.accepted, "{receipt:?}");
+    receipt.session_id.as_deref().unwrap()
+}
+
+async fn wait(mut ready: impl FnMut() -> bool) {
+    timeout(Duration::from_secs(5), async {
+        while !ready() {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("timed out waiting for engine state");
+}
+
+async fn complete(engine: &Engine, session_id: &str, text: &str, control: &Path) {
+    fs::write(control.join(format!("continue-{text}")), "").unwrap();
+    wait(|| {
+        let control = engine.read_session_control(session_id).unwrap();
+        control.summary.latest_turn_status == TurnStatus::Completed && !control.runtime_present
+    })
+    .await;
+}
+
+fn inputs(control: &Path) -> Vec<Value> {
+    fs::read_to_string(control.join("peer.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|entry| entry["stage"] == "input")
+        .collect()
+}
+
+#[tokio::test]
+async fn managed_sessions_keep_distinct_paths_and_resume_the_same_workspace_after_restart() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let store = root.join("store");
+    let scratch = store.join("scratch");
+    let old_workspace = root.join("original workspace");
+    fs::create_dir(&old_workspace).unwrap();
+    fs::write(old_workspace.join("legacy.txt"), "legacy data").unwrap();
+    let provider = Arc::new(process_peer(&root));
+
+    let engine = Engine::open(old_workspace.clone(), provider.clone(), store.clone());
+    let legacy = engine.dispatch(first("legacy", "Existing session"));
+    let legacy_id = accepted_id(&legacy);
+    complete(&engine, legacy_id, "Existing session", &root).await;
+    let legacy_summary = engine.read_session_control(legacy_id).unwrap().summary;
+    engine.shutdown().await;
+    drop(engine);
+
+    let engine = open_managed(&store, provider.clone());
+    assert!(!scratch.exists());
+    let blank = engine.dispatch(first("blank", "  "));
+    assert!(!blank.accepted);
+    assert!(!scratch.exists());
+
+    let text = "Sketch: A SMALL, safe task next";
+    let initial = engine.dispatch(first("first", text));
+    let session_id = accepted_id(&initial);
+    assert_eq!(engine.dispatch(first("first", text)), initial);
+    // The first Turn is still waiting in its own folder when the second starts.
+    let second = engine.dispatch(first("second", text));
+    let second_id = accepted_id(&second);
+    let summary = engine.read_session_control(session_id).unwrap().summary;
+    let workspace = PathBuf::from(&summary.workspace);
+    let second_workspace = PathBuf::from(
+        engine
+            .read_session_control(second_id)
+            .unwrap()
+            .summary
+            .workspace,
+    );
+    assert!(summary.project_id.is_none());
+    assert_eq!(workspace.parent(), Some(scratch.as_path()));
+    assert_eq!(second_workspace.parent(), workspace.parent());
+    assert_ne!(workspace, second_workspace);
+    let name = workspace.file_name().unwrap().to_str().unwrap();
+    assert!(name.contains("-sketch-a-small-safe-task-"), "{name}");
+    assert!(name.ends_with(&session_id[session_id.len() - 8..]));
+    assert!(fs::read_dir(&workspace).unwrap().next().is_none());
+    assert_eq!(fs::read_dir(&scratch).unwrap().count(), 2);
+    fs::write(workspace.join("result.txt"), "work survives").unwrap();
+    complete(&engine, session_id, text, &root).await;
+    complete(&engine, second_id, text, &root).await;
+    let first_summary = engine.read_session_control(session_id).unwrap().summary;
+    engine.shutdown().await;
+    drop(engine);
+
+    let engine = open_managed(&store, provider.clone());
+    assert_eq!(
+        engine.read_session_control(session_id).unwrap().summary,
+        first_summary
+    );
+    assert_eq!(
+        engine.read_session_control(legacy_id).unwrap().summary,
+        legacy_summary
+    );
+    assert_eq!(engine.dispatch(first("first", text)), initial);
+    assert_eq!(inputs(&root).len(), 3);
+    let continued = engine.dispatch(followup(session_id, "resume", "Resume original"));
+    assert_eq!(accepted_id(&continued), session_id);
+    complete(&engine, session_id, "Resume original", &root).await;
+    let inputs = inputs(&root);
+    assert_eq!(Path::new(inputs[0]["cwd"].as_str().unwrap()), old_workspace);
+    assert_eq!(
+        inputs[1..3]
+            .iter()
+            .map(|entry| PathBuf::from(entry["cwd"].as_str().unwrap()))
+            .collect::<std::collections::HashSet<_>>(),
+        [workspace.clone(), second_workspace.clone()].into()
+    );
+    assert_eq!(Path::new(inputs[3]["cwd"].as_str().unwrap()), workspace);
+    assert_eq!(
+        inputs[3]["conversation_reference"],
+        first_summary.provider_conversation_reference.unwrap()
+    );
+
+    let moved = workspace.with_extension("moved");
+    fs::rename(&workspace, &moved).unwrap();
+    let refused = engine.dispatch(followup(session_id, "missing-workspace", "Refuse"));
+    assert!(!refused.accepted);
+    assert!(refused.error.unwrap().contains(&summary.workspace));
+    assert!(engine.detail(session_id).is_ok());
+    assert!(!workspace.exists());
+    fs::rename(moved, &workspace).unwrap();
+    assert!(
+        engine
+            .dispatch(Command::DeleteSession {
+                session_id: session_id.into(),
+                command_id: "delete".into(),
+            })
+            .accepted
+    );
+    engine.shutdown().await;
+    drop(engine);
+
+    let engine = open_managed(&store, provider);
+    assert!(engine.detail(session_id).is_err());
+    assert!(engine.detail(second_id).is_ok());
+    assert!(engine.detail(legacy_id).is_ok());
+    assert_eq!(
+        fs::read_to_string(workspace.join("result.txt")).unwrap(),
+        "work survives"
+    );
+    assert_eq!(
+        fs::read_to_string(old_workspace.join("legacy.txt")).unwrap(),
+        "legacy data"
+    );
+    engine.shutdown().await;
+}
+
+#[derive(Clone)]
+struct SetupPeer {
+    process: ProcessProvider,
+    check_paths: Arc<Mutex<Vec<PathBuf>>>,
+    admission_paths: Arc<Mutex<Vec<PathBuf>>>,
+    refuse_admission: Arc<AtomicBool>,
+}
+
+#[async_trait]
+impl Provider for SetupPeer {
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        Arc::new(self.clone())
+    }
+
+    fn descriptor(&self) -> ProviderDescriptor {
+        ProviderDescriptor {
+            requires_setup: true,
+            ..self.process.descriptor()
+        }
+    }
+
+    async fn inspect(
+        &self,
+        workspace: PathBuf,
+        _: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<ProviderAvailability, String> {
+        assert!(workspace.is_dir());
+        self.check_paths.lock().unwrap().push(workspace);
+        Ok(ProviderAvailability {
+            executable: "scripted peer".into(),
+            version: "1".into(),
+            tested: true,
+            models: ["default", "chosen"]
+                .into_iter()
+                .map(|model| ModelInfo {
+                    id: model.into(),
+                    label: model.into(),
+                    efforts: vec!["medium".into(), "high".into()],
+                    default_effort: "medium".into(),
+                    is_default: model == "default",
+                })
+                .collect(),
+        })
+    }
+
+    async fn prepare_version_owned(
+        self: Arc<Self>,
+        workspace: PathBuf,
+        _: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<Option<ProviderVersion>, String> {
+        assert!(workspace.is_dir());
+        self.admission_paths.lock().unwrap().push(workspace);
+        if self.refuse_admission.load(Ordering::Relaxed) {
+            return Err("scripted version check failure".into());
+        }
+        Ok(None)
+    }
+
+    async fn run(
+        &self,
+        request: StartRequest,
+        controls: mpsc::UnboundedReceiver<ProviderControl>,
+        events: mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<(), String> {
+        self.process.run(request, controls, events).await
+    }
+}
+
+fn configure(command_id: &str, workspace: &str, project_id: Option<String>, pick: bool) -> Command {
+    Command::Configure {
+        workspace: workspace.into(),
+        project_id,
+        command_id: command_id.into(),
+        model: pick.then(|| "chosen".into()),
+        effort: pick.then(|| "high".into()),
+    }
+}
+
+#[tokio::test]
+async fn managed_draft_checks_neutrally_and_starts_with_the_selected_model() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let store = root.join("store");
+    let scratch = store.join("scratch");
+    let project_dir = root.join("project");
+    fs::create_dir(&project_dir).unwrap();
+
+    let peer = Arc::new(SetupPeer {
+        process: process_peer(&root),
+        check_paths: Arc::default(),
+        admission_paths: Arc::default(),
+        refuse_admission: Arc::default(),
+    });
+    let engine = open_managed(&store, peer.clone());
+    let setup = || engine.subscribe().snapshot.setup.unwrap();
+    assert!(setup().workspace.is_empty());
+    engine.start_provider_checks();
+    wait(|| setup().selection.is_some()).await;
+    assert!(!scratch.exists());
+    assert_eq!(setup().selection.unwrap().model, "default");
+
+    let project = engine.dispatch(Command::AddProject {
+        command_id: "add project".into(),
+        folder: project_dir.to_string_lossy().into(),
+    });
+    assert!(project.accepted);
+    assert!(
+        engine
+            .dispatch(configure("project", "", project.project_id, false))
+            .accepted
+    );
+    wait(|| setup().selection.is_some()).await;
+    assert_eq!(Path::new(&setup().workspace), project_dir);
+
+    let missing = root.join("missing folder");
+    let refusal = engine.dispatch(configure("missing", missing.to_str().unwrap(), None, false));
+    assert!(!refusal.accepted);
+    assert!(refusal.error.unwrap().contains(missing.to_str().unwrap()));
+    assert!(
+        engine
+            .dispatch(configure("managed", "", None, false))
+            .accepted
+    );
+    wait(|| setup().selection.is_some()).await;
+    assert!(setup().workspace.is_empty());
+    assert!(setup().project_id.is_none());
+    assert!(engine.dispatch(configure("model", "", None, true)).accepted);
+    let selection = setup().selection.unwrap();
+    assert_eq!(selection.model, "chosen");
+    assert_eq!(selection.effort.as_deref(), Some("high"));
+    assert!(!scratch.exists());
+    let check_paths = peer.check_paths.lock().unwrap().clone();
+    assert_eq!(check_paths.len(), 3);
+    assert_eq!(check_paths[1], project_dir);
+    assert!(!check_paths[0].exists());
+    assert!(!check_paths[2].exists());
+
+    // Filesystem failure must leave no Session or provider work and let a fresh send retry.
+    fs::write(&scratch, "occupied").unwrap();
+    let rejected = engine.dispatch(first("blocked", "Try again"));
+    assert!(!rejected.accepted);
+    assert!(rejected.error.unwrap().contains(scratch.to_str().unwrap()));
+    assert!(engine.subscribe().snapshot.sessions.is_empty());
+    assert!(!root.join("peer.jsonl").exists());
+    assert_eq!(fs::read_to_string(&scratch).unwrap(), "occupied");
+    fs::remove_file(&scratch).unwrap();
+    assert!(peer.admission_paths.lock().unwrap().is_empty());
+
+    peer.refuse_admission.store(true, Ordering::Relaxed);
+    let rejected = engine.dispatch(first("bad version", "Try again"));
+    assert!(!rejected.accepted);
+    assert!(
+        rejected
+            .error
+            .unwrap()
+            .contains("scripted version check failure")
+    );
+    assert!(engine.subscribe().snapshot.sessions.is_empty());
+    assert!(fs::read_dir(&scratch).unwrap().next().is_none());
+    assert!(!root.join("peer.jsonl").exists());
+    peer.refuse_admission.store(false, Ordering::Relaxed);
+
+    let receipt = engine.dispatch(first("retry", "Try again"));
+    let session_id = accepted_id(&receipt);
+    complete(&engine, session_id, "Try again", &root).await;
+    let summary = engine.read_session_control(session_id).unwrap().summary;
+    assert_eq!(
+        Path::new(&summary.workspace).parent(),
+        Some(scratch.as_path())
+    );
+    let admission_paths = peer.admission_paths.lock().unwrap().clone();
+    assert_eq!(admission_paths.len(), 2);
+    assert!(!admission_paths[0].exists());
+    assert_eq!(admission_paths[1], Path::new(&summary.workspace));
+    let inputs = inputs(&root);
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0]["model_selection"]["model"], "chosen");
+    assert_eq!(inputs[0]["model_selection"]["effort"], "high");
+    engine.shutdown().await;
+}

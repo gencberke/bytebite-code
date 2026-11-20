@@ -1,8 +1,9 @@
 import { useCallback, useMemo, useState, type CSSProperties } from 'react'
-import { DEFAULT_VIRTUAL_FILE_METRICS, parsePatchFiles } from '@pierre/diffs'
+import { DEFAULT_VIRTUAL_FILE_METRICS } from '@pierre/diffs'
 import { FileDiff, Virtualizer } from '@pierre/diffs/react'
 import type { DiffHunkView } from './timeline-view'
 import { diffText } from './diff-lines'
+import { parseFileChangePatch } from './file-change-patch'
 
 /** Keep the existing presentation/copy model while the library owns diff layout. */
 function patchFromHunks(hunks: DiffHunkView[]) {
@@ -88,35 +89,10 @@ export function FileChangeDiff({
   const measure = useCallback((node: HTMLDivElement | null) => {
     if (node) setLineHeight(Number.parseFloat(getComputedStyle(node).lineHeight))
   }, [])
-  const parsed = useMemo(() => {
-    try {
-      const file = parsePatchFiles(patch ?? patchFromHunks(hunks), { disableLineMatching: true, throwOnError: true })[0]
-        ?.files[0]
-      if (file) {
-        file.lang = 'text'
-        // Partial patches omit context: render offsets count visible rows, not file coordinates.
-        // This normalization follows T3 Code's compactPartialHunkOffsets; see third-party notices.
-        if (file.isPartial) {
-          let unified = 0
-          let split = 0
-          for (const hunk of file.hunks) {
-            hunk.unifiedLineStart = unified
-            hunk.splitLineStart = split
-            unified += hunk.unifiedLineCount
-            split += hunk.splitLineCount
-          }
-          file.unifiedLineCount = unified
-          file.splitLineCount = split
-        }
-      }
-      return { file, error: file ? undefined : 'Line diff unavailable.' }
-    } catch {
-      return { file: undefined, error: 'Line diff unavailable.' }
-    }
-  }, [hunks, patch])
-  const diff = parsed.file
-  const widest =
-    diff?.hunks.reduce(
+  const sections = useMemo(() => parseFileChangePatch(patch ?? patchFromHunks(hunks)), [hunks, patch])
+  const widest = sections
+    .flatMap((file) => file.hunks)
+    .reduce(
       (width, hunk) =>
         Math.max(
           width,
@@ -124,7 +100,7 @@ export function FileChangeDiff({
           String(hunk.deletionStart + Math.max(0, hunk.deletionCount - 1)).length
         ),
       1
-    ) ?? 1
+    )
   const style = {
     '--sphyrna-diff-gutter': `${widest + 2}ch`,
     '--diff-view-background': surface === 'editor' ? 'var(--editor-surface)' : 'var(--chat-code-surface)',
@@ -146,26 +122,29 @@ export function FileChangeDiff({
       }
     >
       <Virtualizer className="max-h-72 overflow-auto" config={{ overscrollSize: 300 }}>
-        {parsed.error ? (
+        {sections.length === 0 ? (
           <p role="status" className="px-3 py-2 text-xs text-muted-foreground">
-            {parsed.error}
+            Line diff unavailable.
           </p>
-        ) : diff && lineHeight ? (
-          <FileDiff
-            fileDiff={diff}
-            options={displayOptions}
-            metrics={{
-              ...DEFAULT_VIRTUAL_FILE_METRICS,
-              lineHeight,
-              // Row-sized batches avoid 1.6.4 rounding the final short hunk out of view.
-              hunkLineCount: 1,
-              hunkSeparatorHeight: lineHeight,
-              spacing: 0,
-              paddingTop: 0,
-              paddingBottom: 0
-            }}
-            disableWorkerPool
-          />
+        ) : lineHeight ? (
+          sections.map((file, index) => (
+            <FileDiff
+              key={index}
+              fileDiff={file}
+              options={displayOptions}
+              metrics={{
+                ...DEFAULT_VIRTUAL_FILE_METRICS,
+                lineHeight,
+                // Row-sized batches avoid 1.6.4 rounding the final short hunk out of view.
+                hunkLineCount: 1,
+                hunkSeparatorHeight: lineHeight,
+                spacing: 0,
+                paddingTop: 0,
+                paddingBottom: 0
+              }}
+              disableWorkerPool
+            />
+          ))
         ) : null}
       </Virtualizer>
     </div>

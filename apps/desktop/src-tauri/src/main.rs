@@ -4,25 +4,29 @@ use sphyrna_claude::ExecutableSearch as ClaudeExecutableSearch;
 use sphyrna_codex::{CodexProvider, ExecutableSearch};
 use sphyrna_contracts::WorkspaceChangesSnapshot;
 use sphyrna_contracts::{
-    Command, CommandReceipt, ConnectionEvent, HistoryFileChange, HistoryItem,
-    HistoryItemCollection, HistoryPage, HistoryQuestionAnswer, HistoryQuestionSelection,
-    HistoryReadError, HistoryReadErrorCode, HistoryRequest, HistoryTextChunk, HistoryTextRef,
-    HistoryTextWindow, HistoryWindow, SessionControl, SettingsSnapshot, Snapshot, TurnOverview,
+    Command, CommandReceipt, ConnectionEvent, EditorOpenRequest, EditorOpenResult,
+    HistoryFileChange, HistoryItem, HistoryItemCollection, HistoryPage, HistoryQuestionAnswer,
+    HistoryQuestionSelection, HistoryReadError, HistoryReadErrorCode, HistoryRequest,
+    HistoryTextChunk, HistoryTextRef, HistoryTextWindow, HistoryWindow, LocalErrorLogSnapshot,
+    SessionControl, SettingsSnapshot, Snapshot, TurnOverview,
 };
-use sphyrna_engine::{Engine, ProviderRegistry};
+use sphyrna_engine::{Engine, ErrorLog, LocalError, ProviderRegistry};
 use sphyrna_provider::Provider;
 #[cfg(feature = "acceptance")]
 use sphyrna_provider_test_support::ProcessProvider;
 use std::{
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
 };
 use tauri::{Manager, State, ipc::Channel};
 use tokio::sync::Mutex;
 
+mod attachment_commands;
+mod editor;
+mod named_provider;
 mod window_appearance;
 
 #[derive(Default)]
@@ -82,22 +86,75 @@ impl Drop for RendererConnection {
 }
 
 #[tauri::command]
-async fn dispatch(engine: State<'_, Engine>, command: Command) -> Result<CommandReceipt, String> {
+async fn dispatch(
+    engine: State<'_, Engine>,
+    errors: State<'_, Option<ErrorLog>>,
+    command: Command,
+) -> Result<CommandReceipt, String> {
     let engine = engine.inner().clone();
     tauri::async_runtime::spawn_blocking(move || engine.dispatch(command))
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|error| {
+            if let Some(log) = errors.inner() {
+                log.record(LocalError::HostOperation);
+            }
+            error.to_string()
+        })
+}
+
+#[tauri::command]
+async fn open_editor(
+    engine: State<'_, Engine>,
+    errors: State<'_, Option<ErrorLog>>,
+    request: EditorOpenRequest,
+) -> Result<EditorOpenResult, String> {
+    let engine = engine.inner().clone();
+    let result = async {
+        let launch =
+            tauri::async_runtime::spawn_blocking(move || editor::prepare(&engine, &request))
+                .await
+                .map_err(|_| "Editor launch preparation failed".to_owned())??;
+        launch.run().await
+    }
+    .await;
+    if result.is_err()
+        && let Some(log) = errors.inner()
+    {
+        log.record(LocalError::EditorOpen);
+    }
+    result
 }
 
 #[tauri::command]
 async fn read_workspace_changes(
     engine: State<'_, Engine>,
+    errors: State<'_, Option<ErrorLog>>,
     session_id: String,
 ) -> Result<WorkspaceChangesSnapshot, String> {
     let engine = engine.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || engine.read_workspace_changes(&session_id))
+    let result =
+        tauri::async_runtime::spawn_blocking(move || engine.read_workspace_changes(&session_id))
+            .await
+            .map_err(|_| "Workspace Changes reader failed".to_owned())
+            .and_then(|result| result);
+    if result.is_err()
+        && let Some(log) = errors.inner()
+    {
+        log.record(LocalError::WorkspaceChanges);
+    }
+    result
+}
+
+#[tauri::command]
+async fn read_local_error_log(
+    errors: State<'_, Option<ErrorLog>>,
+) -> Result<LocalErrorLogSnapshot, String> {
+    let log = errors.inner().clone().ok_or(
+        "The local error log could not start. Check application data access and relaunch.",
+    )?;
+    tauri::async_runtime::spawn_blocking(move || log.read())
         .await
-        .map_err(|_| "Workspace Changes reader failed".to_owned())?
+        .map_err(|_| "The local error log reader stopped. Try again.".to_owned())?
 }
 
 async fn history_worker<T: Send + 'static>(
@@ -303,6 +360,8 @@ fn quit_app(app: tauri::AppHandle) {
 }
 
 fn main() {
+    #[cfg(not(feature = "acceptance"))]
+    sphyrna_runtime::prepare_provider_path();
     #[cfg(feature = "acceptance")]
     if let Some(dir) = std::env::var_os("SPHYRNA_CONTROL_DIR") {
         let default_hook = std::panic::take_hook();
@@ -311,6 +370,7 @@ fn main() {
             default_hook(info);
         }));
     }
+    // An empty initial workspace selects a managed Session under app-local data.
     let workspace = PathBuf::new();
     #[cfg(not(feature = "acceptance"))]
     let provider: Arc<dyn Provider> =
@@ -394,9 +454,14 @@ fn main() {
         }
         providers
     };
+    let providers = providers.with_named_provider_factory(named_provider::create);
+    let startup_errors = Arc::new(OnceLock::<ErrorLog>::new());
+    let setup_errors = startup_errors.clone();
     // Test scenario selection and gates are deliberately unavailable to ordinary builds.
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(attachment_commands::AttachmentSelections::default())
+        .on_webview_event(attachment_commands::on_webview_event)
         .setup(move |app| {
             #[cfg(not(feature = "acceptance"))]
             let directory = app.path().app_local_data_dir().map_err(|e| e.to_string());
@@ -406,10 +471,20 @@ fn main() {
                 .ok_or_else(|| {
                     "Acceptance build requires an isolated SPHYRNA_DATA_DIR".to_string()
                 });
+            let errors = directory
+                .as_deref()
+                .ok()
+                .and_then(|path| ErrorLog::start(path).ok());
+            if let Some(log) = &errors {
+                let _ = setup_errors.set(log.clone());
+            }
             let engine = match directory {
-                Ok(directory) => {
-                    Engine::open_with_registry(workspace.clone(), providers.clone(), directory)
-                }
+                Ok(directory) => Engine::open_with_managed_workspaces_and_errors(
+                    workspace.clone(),
+                    providers.clone(),
+                    directory,
+                    errors.clone(),
+                ),
                 Err(error) => Engine::unavailable(
                     workspace.clone(),
                     provider.clone(),
@@ -429,6 +504,7 @@ fn main() {
                 window_appearance::follow(engine.clone(), window);
             }
             app.manage(engine);
+            app.manage(errors);
             if automatic_checks {
                 tauri::async_runtime::spawn(async move {
                     checks_engine.start_provider_checks();
@@ -445,6 +521,12 @@ fn main() {
         })
         .manage(RendererConnection::default())
         .invoke_handler(tauri::generate_handler![
+            attachment_commands::pick_attachment_files,
+            attachment_commands::prepare_message_attachment,
+            attachment_commands::remove_draft_attachment,
+            attachment_commands::read_draft_attachment,
+            attachment_commands::read_message_attachment,
+            attachment_commands::read_queued_attachment,
             dispatch,
             read_workspace_changes,
             read_session_control,
@@ -456,6 +538,8 @@ fn main() {
             read_item_changes,
             read_history_text,
             read_settings,
+            read_local_error_log,
+            open_editor,
             connect,
             quit_app
         ]);
@@ -485,7 +569,15 @@ fn main() {
         }
         context
     };
-    let app = builder.build(context).expect("build Sphyrna");
+    let app = builder
+        .build(context)
+        .inspect_err(|_| {
+            if let Some(log) = startup_errors.get() {
+                log.record(LocalError::HostStartup);
+                let _ = log.flush();
+            }
+        })
+        .expect("build Sphyrna");
     let shutting_down = Arc::new(AtomicBool::new(false));
     let reaped = Arc::new(AtomicBool::new(false));
     app.run(move |app, event| {
@@ -497,8 +589,12 @@ fn main() {
                 let app = app.clone();
                 let engine = app.state::<Engine>().inner().clone();
                 let reaped = reaped.clone();
+                let errors = app.state::<Option<ErrorLog>>().inner().clone();
                 tauri::async_runtime::spawn(async move {
                     engine.shutdown().await;
+                    if let Some(log) = errors {
+                        let _ = tauri::async_runtime::spawn_blocking(move || log.flush()).await;
+                    }
                     reaped.store(true, Ordering::SeqCst);
                     app.exit(0);
                 });

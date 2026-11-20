@@ -1,7 +1,7 @@
 #![cfg(target_os = "macos")]
 
 use sphyrna_claude::ClaudeProvider;
-use sphyrna_contracts::{Command, TurnStatus};
+use sphyrna_contracts::{Command, ModelSelection, TurnStatus};
 use sphyrna_engine::{Engine, ProviderRegistry};
 use std::{
     fs,
@@ -49,9 +49,10 @@ impl Fixture {
             fs::write(control.join("scenario"), "resume").unwrap();
             let executable = control.join("claude");
             let script = format!(
-                "#!/bin/sh\nexport SPHYRNA_CLAUDE_CONTROL_DIR={}\nexport SPHYRNA_CLAUDE_SCENARIO=\"$(cat {})\"\nexec {} \"$@\"\n",
+                "#!/bin/sh\nexport SPHYRNA_CLAUDE_CONTROL_DIR={}\nexport SPHYRNA_CLAUDE_SCENARIO=\"$(cat {})\"\nprintf '%s\\n' \"$*\" >> {}\nexec {} \"$@\"\n",
                 quote(control),
                 quote(&control.join("scenario")),
+                quote(&control.join("invocations")),
                 quote(&peer)
             );
             fs::write(&executable, script).unwrap();
@@ -270,4 +271,559 @@ async fn failed_mode_verification_never_sends_the_user_message() {
     assert!(detail.provider_conversation_reference.is_none());
     assert!(!fixture.control.join("user-received").exists());
     engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_resumes_captured_queue_and_then_sends_persisted_next_selection() {
+    let fixture = Fixture::new();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    let reference = engine
+        .detail(&session)
+        .unwrap()
+        .session
+        .provider_conversation_reference
+        .unwrap();
+    let catalog = |engine: &Engine, instance: &str| {
+        engine
+            .subscribe()
+            .snapshot
+            .provider_checks
+            .into_iter()
+            .find(|check| check.provider_instance == instance)
+            .unwrap()
+    };
+    wait(|| catalog(&engine, "other").catalog_revision.is_some()).await;
+    let original_catalog = catalog(&engine, "claude");
+    let revision = original_catalog.catalog_revision.unwrap();
+    let selection = |model: &str, effort: &str| ModelSelection {
+        provider: original_catalog.provider.clone(),
+        model: model.into(),
+        effort: Some(effort.into()),
+    };
+    let configure = |command_id: &str, instance: &str, revision: String, model_selection| {
+        engine.dispatch(Command::ConfigureSessionModel {
+            command_id: command_id.into(),
+            session_id: session.clone(),
+            expected_provider_instance: instance.into(),
+            expected_catalog_revision: revision,
+            model_selection,
+        })
+    };
+    let captured = selection("scripted-model", "high");
+    let next = selection("haiku", "low");
+    let other_revision = catalog(&engine, "other").catalog_revision.unwrap();
+    let mismatch = configure(
+        "wrong-instance",
+        "other",
+        other_revision.clone(),
+        captured.clone(),
+    );
+    assert!(!mismatch.accepted && mismatch.error.unwrap().contains("provider instance"));
+    let mismatch = configure("wrong-catalog", "claude", other_revision, captured.clone());
+    assert!(!mismatch.accepted && mismatch.error.unwrap().contains("catalog changed"));
+    let configured = configure(
+        "configure-captured",
+        "claude",
+        revision.clone(),
+        captured.clone(),
+    );
+    assert!(configured.accepted, "{configured:?}");
+    let paused = engine.dispatch(Command::PauseQueue {
+        command_id: "pause".into(),
+        session_id: session.clone(),
+    });
+    assert!(paused.accepted, "{paused:?}");
+    let queued = engine.dispatch(Command::QueueMessage {
+        command_id: "queue".into(),
+        session_id: session.clone(),
+        text: "captured queued message".into(),
+        model_selection: captured.clone(),
+    });
+    assert!(queued.accepted, "{queued:?}");
+    let configured = configure("configure-next", "claude", revision, next.clone());
+    assert!(configured.accepted, "{configured:?}");
+    engine.shutdown().await;
+    drop(engine);
+
+    let engine = fixture.open("other");
+    wait(|| engine.subscribe().snapshot.runtime_recovery_error.is_none()).await;
+    let restored = engine.detail(&session).unwrap().session;
+    assert_eq!(restored.next_model_selection, Some(next.clone()));
+    assert!(restored.queue.paused);
+    assert_eq!(restored.queue.entries[0].model_selection, captured);
+    let resume = engine.dispatch(Command::ResumeQueue {
+        command_id: "resume".into(),
+        session_id: session.clone(),
+    });
+    assert!(resume.accepted, "{resume:?}");
+    wait_turn(&engine, &session, 2).await;
+    engine.shutdown().await;
+    drop(engine);
+
+    let engine = fixture.open("other");
+    wait(|| engine.subscribe().snapshot.runtime_recovery_error.is_none()).await;
+    follow(&engine, &session, "direct");
+    wait_turn(&engine, &session, 3).await;
+    let restored = engine.detail(&session).unwrap().session;
+    assert_eq!(
+        restored.turns[0].model_selection,
+        selection("haiku", "medium")
+    );
+    assert_eq!(restored.turns[1].model_selection, captured);
+    assert_eq!(restored.turns[2].model_selection, next);
+    assert_eq!(
+        restored.provider_conversation_reference.as_deref(),
+        Some(reference.as_str())
+    );
+    for turn in restored.turns {
+        assert_eq!(turn.status, TurnStatus::Completed, "{:?}", turn.error);
+    }
+    let invocations = fs::read_to_string(fixture.control.join("invocations")).unwrap();
+    let resumed: Vec<_> = invocations
+        .lines()
+        .filter(|args| args.contains("--resume"))
+        .map(|args| {
+            let args: Vec<_> = args.split_whitespace().collect();
+            let value = |flag| args[args.iter().position(|arg| *arg == flag).unwrap() + 1];
+            (value("--model"), value("--effort"), value("--resume"))
+        })
+        .collect();
+    assert_eq!(
+        resumed,
+        [
+            ("scripted-model", "high", reference.as_str()),
+            ("haiku", "low", reference.as_str()),
+        ]
+    );
+    assert!(!fixture.other_control.join("user-received").exists());
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn question_withdrawal_and_tool_confirmation_have_distinct_durable_receipts() {
+    use sphyrna_contracts::{QuestionAnswer, RequestStatus};
+
+    for (scenario, send_answer, expected_status, uncertain) in [
+        ("question-cancel", false, RequestStatus::Cancelled, false),
+        ("question-cancel", true, RequestStatus::Cancelled, true),
+        ("question", true, RequestStatus::Resolved, false),
+    ] {
+        let fixture = Fixture::new();
+        fs::write(fixture.control.join("scenario"), scenario).unwrap();
+        let engine = fixture.open("claude");
+        ready(&engine, &fixture.workspace).await;
+        let session_id = start(&engine);
+        let control = || engine.read_session_control(&session_id).unwrap();
+        wait(|| control().summary.pending_questions == 1).await;
+        let pending = control();
+        let request = &pending.pending_requests[0];
+        assert_eq!(request.status, RequestStatus::Pending);
+        assert_eq!(pending.latest_turn.unwrap().status, TurnStatus::Working);
+        let answers: Vec<_> = request
+            .question
+            .as_ref()
+            .unwrap()
+            .questions
+            .iter()
+            .map(|question| QuestionAnswer {
+                question_id: question.id.clone(),
+                option_ids: vec![question.options[0].id.clone()],
+                text: String::new(),
+            })
+            .collect();
+        let answer = |command_id: &str| {
+            engine.dispatch(Command::AnswerQuestion {
+                command_id: command_id.into(),
+                session_id: session_id.clone(),
+                request_id: request.id.clone(),
+                answers: answers.clone(),
+            })
+        };
+        if send_answer {
+            assert!(answer("answer").accepted);
+        }
+        if scenario == "question-cancel" {
+            if send_answer {
+                wait(|| {
+                    fixture.control.join("answer-received").exists()
+                        && control().pending_requests[0].response_submitted
+                })
+                .await;
+            }
+            fs::write(fixture.control.join("withdraw"), "").unwrap();
+            wait(|| control().pending_requests.is_empty()).await;
+            let closed = control();
+            assert_eq!(closed.latest_turn.unwrap().status, TurnStatus::Working);
+            assert_eq!(closed.summary.pending_questions, 0);
+            assert!(!answer("after-withdrawal").accepted);
+            fs::write(fixture.control.join("complete"), "").unwrap();
+        }
+
+        wait_turn(&engine, &session_id, 1).await;
+        assert_eq!(control().latest_turn.unwrap().status, TurnStatus::Completed);
+        assert!(control().pending_requests.is_empty());
+        assert!(!fixture.control.join("late-answer-received").exists());
+        engine.shutdown().await;
+        drop(engine);
+
+        let restarted = fixture.open("claude");
+        let saved = restarted.detail(&session_id).unwrap().session;
+        let receipt = &saved.requests[0];
+        assert_eq!(receipt.id, request.id);
+        assert_eq!(receipt.status, expected_status);
+        assert_eq!(receipt.response_submitted, send_answer);
+        assert_eq!(receipt.uncertain, uncertain);
+        assert_eq!(
+            receipt.question.as_ref().unwrap().answers,
+            send_answer.then_some(answers),
+        );
+        restarted.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_root_usage_and_tasks_survive_resume_without_counting_cumulative_results() {
+    use sphyrna_contracts::{
+        EngineUpdate, HistoryWindow, TaskStatus, TurnUsageCoverage, TurnUsageScope, TurnUsageSource,
+    };
+    let fixture = Fixture::new();
+    fs::write(fixture.control.join("scenario"), "turn-progress").unwrap();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    wait(|| {
+        engine
+            .snapshot()
+            .setup
+            .is_some_and(|setup| !setup.checking && setup.selection.is_some())
+    })
+    .await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    engine.shutdown().await;
+    drop(engine);
+
+    let engine = fixture.open("other");
+    let first = engine
+        .read_session_history(&session, HistoryWindow::Latest)
+        .unwrap()
+        .entries
+        .pop()
+        .unwrap();
+    assert_eq!(first.status, TurnStatus::Completed);
+    let first = first.progress.unwrap();
+    let original = first.usage.unwrap();
+    assert_eq!(original.source, TurnUsageSource::ClaudeResult);
+    assert_eq!(original.scope, TurnUsageScope::MainAgent);
+    assert_eq!(original.coverage, TurnUsageCoverage::Complete);
+    assert_eq!(original.counts.input_tokens, Some(41));
+    assert_eq!(original.counts.cached_input_tokens, Some(9));
+    assert_eq!(original.counts.cache_creation_input_tokens, Some(2));
+    assert_eq!(original.counts.output_tokens, Some(14));
+    assert_eq!(original.counts.reasoning_output_tokens, Some(5));
+    assert_eq!(first.context.unwrap().used_tokens, 24);
+    assert_eq!(first.context.unwrap().max_tokens, Some(2000));
+    let tasks = first.tasks.unwrap();
+    assert_eq!(tasks.steps[0].id, "todo-1");
+    assert_eq!(tasks.steps[0].status, TaskStatus::Completed);
+
+    let mut events = engine.subscribe().events;
+    follow(&engine, &session, "follow-progress");
+    wait_turn(&engine, &session, 2).await;
+    wait(|| {
+        engine
+            .read_session_control(&session)
+            .is_ok_and(|control| !control.runtime_present)
+    })
+    .await;
+    let mut statuses = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let EngineUpdate::TurnChanged { turn, .. } = event.update
+            && let Some(tasks) = turn.progress.and_then(|p| p.tasks)
+        {
+            assert_eq!(tasks.steps[0].id, "42");
+            statuses.push(tasks.steps[0].status);
+        }
+    }
+    assert!(statuses.contains(&TaskStatus::Pending));
+    assert_eq!(statuses.last(), Some(&TaskStatus::InProgress));
+    fs::write(fixture.control.join("no-progress"), "").unwrap();
+    follow(&engine, &session, "follow-without-progress");
+    wait_turn(&engine, &session, 3).await;
+    engine.shutdown().await;
+    drop(engine);
+
+    let engine = fixture.open("claude");
+    let restored = engine
+        .read_session_history(&session, HistoryWindow::Latest)
+        .unwrap();
+    assert_eq!(restored.entries.len(), 3);
+    assert_eq!(
+        restored.entries[0].progress.as_ref().unwrap().usage,
+        Some(original)
+    );
+    let second = restored.entries[1].progress.as_ref().unwrap();
+    let usage = second.usage.unwrap();
+    assert_eq!(usage.source, TurnUsageSource::ClaudeAssistantReports);
+    assert_eq!(usage.coverage, TurnUsageCoverage::Partial);
+    assert_eq!(usage.counts.input_tokens, Some(10));
+    assert_eq!(usage.counts.output_tokens, Some(5));
+    assert_eq!(usage.counts.reasoning_output_tokens, None);
+    assert_eq!(second.context.unwrap().used_tokens, 15);
+    assert_eq!(
+        second.tasks.as_ref().unwrap().steps[0].status,
+        TaskStatus::InProgress
+    );
+    assert_eq!(restored.entries[2].status, TurnStatus::Completed);
+    assert!(restored.entries[2].progress.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn global_title_binding_is_independent_and_same_text_manual_rename_wins() {
+    let fixture = Fixture::new();
+    let home = fixture.root.path().join("named account");
+    fs::create_dir(&home).unwrap();
+    let home = home.canonicalize().unwrap();
+    let open = || {
+        let registry = ProviderRegistry::new(
+            "claude",
+            Arc::new(ClaudeProvider::new(fixture.executable.clone())),
+        )
+        .unwrap()
+        .with_named_provider_factory(|profile| {
+            Arc::new(
+                ClaudeProvider::new(PathBuf::from(profile.executable_path.as_ref().unwrap()))
+                    .with_home(PathBuf::from(&profile.config_home)),
+            )
+        });
+        Engine::open_with_registry(
+            fixture.workspace.clone(),
+            registry,
+            fixture.root.path().join("store"),
+        )
+    };
+    let engine = open();
+    ready(&engine, &fixture.workspace).await;
+    let added = engine.dispatch(Command::AddProviderProfile {
+        command_id: "add-title-account".into(),
+        config: sphyrna_contracts::ProviderProfileConfig {
+            driver: sphyrna_contracts::ProviderDriver::Claude,
+            display_name: "Title account".into(),
+            config_home: home.to_str().unwrap().into(),
+            executable_path: Some(fixture.other_executable.to_str().unwrap().into()),
+        },
+    });
+    assert!(added.accepted, "{added:?}");
+    let binding = engine
+        .subscribe()
+        .snapshot
+        .provider_profiles
+        .unwrap()
+        .into_iter()
+        .find(|profile| Some(&profile.id) == added.provider_profile_id.as_ref())
+        .unwrap()
+        .provider_instance;
+    wait(|| {
+        let snapshot = engine.subscribe().snapshot;
+        snapshot
+            .setup
+            .is_some_and(|setup| !setup.checking && setup.selection.is_some())
+            && snapshot.provider_checks.iter().any(|check| {
+                check.provider_instance == binding
+                    && !check.checking
+                    && check.availability.is_some()
+            })
+    })
+    .await;
+    let setting = Command::SaveSetting {
+        command_id: "title-model".into(),
+        setting: sphyrna_contracts::Setting {
+            key: sphyrna_contracts::TITLE_MODEL_SETTING_KEY.into(),
+            value: serde_json::json!({"providerInstance":binding,"model":"scripted-model","effort":"high"}),
+        },
+    };
+    let saved = engine.dispatch(setting.clone());
+    assert!(saved.accepted, "{saved:?}");
+    let first = start(&engine);
+    wait(|| engine.read_session_control(&first).unwrap().summary.title == "Generated Claude title")
+        .await;
+    let args: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(fixture.other_control.join("title-call")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(args["configHome"], serde_json::json!(home));
+    let probes = fs::read_to_string(fixture.other_control.join("version-probes.jsonl")).unwrap();
+    assert!(
+        probes.lines().any(|line| {
+            let probe: serde_json::Value = serde_json::from_str(line).unwrap();
+            probe["workspace"] == args["workspace"] && probe["configHome"] == args["configHome"]
+        }),
+        "{probes}"
+    );
+    let arguments: Vec<_> = args["arguments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    assert!(
+        arguments
+            .windows(2)
+            .any(|pair| pair == ["--model", "scripted-model"])
+    );
+    assert!(
+        arguments
+            .windows(2)
+            .any(|pair| pair == ["--effort", "high"])
+    );
+    assert_eq!(
+        engine.detail(&first).unwrap().session.turns[0]
+            .model_selection
+            .model,
+        "haiku"
+    );
+    assert_ne!(
+        Path::new(args["workspace"].as_str().unwrap()),
+        fixture.workspace.canonicalize().unwrap()
+    );
+    assert!(args["input"].as_str().unwrap().ends_with("first message"));
+    assert!(!fixture.control.join("title-call").exists());
+    assert!(!fixture.other_control.join("session").exists());
+    assert!(!fixture.other_control.join("user-received").exists());
+    wait(|| !engine.read_session_control(&first).unwrap().runtime_present).await;
+
+    fs::remove_file(fixture.other_control.join("title-call")).unwrap();
+    fs::write(fixture.other_control.join("hold-title"), "").unwrap();
+    let delayed = engine.dispatch(Command::StartSession {
+        command_id: "delayed-title".into(),
+        text: "Keep this manual title".into(),
+    });
+    assert!(delayed.accepted, "{delayed:?}");
+    let delayed = delayed.session_id.unwrap();
+    wait(|| fixture.other_control.join("title-call").exists()).await;
+    let current_title = engine.read_session_control(&delayed).unwrap().summary.title;
+    let renamed = engine.dispatch(Command::RenameSession {
+        command_id: "explicit-rename".into(),
+        session_id: delayed.clone(),
+        title: current_title,
+    });
+    assert!(renamed.accepted, "{renamed:?}");
+    fs::remove_file(fixture.other_control.join("hold-title")).unwrap();
+    wait(|| {
+        !engine
+            .read_session_control(&delayed)
+            .unwrap()
+            .runtime_present
+    })
+    .await;
+    fs::remove_file(fixture.other_control.join("title-call")).unwrap();
+    fs::write(fixture.other_control.join("hold-title"), "").unwrap();
+    let deleted = engine.dispatch(Command::StartSession {
+        command_id: "delete-title".into(),
+        text: "Delete the Session during generation".into(),
+    });
+    assert!(deleted.accepted, "{deleted:?}");
+    let deleted = deleted.session_id.unwrap();
+    wait(|| {
+        fixture.other_control.join("title-call").exists()
+            && !engine
+                .read_session_control(&deleted)
+                .unwrap()
+                .runtime_present
+    })
+    .await;
+    let removed = engine.dispatch(Command::DeleteSession {
+        command_id: "delete".into(),
+        session_id: deleted.clone(),
+    });
+    assert!(removed.accepted, "{removed:?}");
+    fs::remove_file(fixture.other_control.join("hold-title")).unwrap();
+    fs::remove_file(fixture.other_control.join("title-call")).unwrap();
+    fs::write(fixture.other_control.join("hold-title"), "").unwrap();
+    let shutdown = engine.dispatch(Command::StartSession {
+        command_id: "shutdown-title".into(),
+        text: "Keep this shutdown title".into(),
+    });
+    assert!(shutdown.accepted, "{shutdown:?}");
+    let shutdown = shutdown.session_id.unwrap();
+    wait(|| fixture.other_control.join("title-call").exists()).await;
+    let call: serde_json::Value =
+        serde_json::from_slice(&fs::read(fixture.other_control.join("title-call")).unwrap())
+            .unwrap();
+    let title_workspace = Path::new(call["workspace"].as_str().unwrap());
+    assert!(title_workspace.is_dir());
+    timeout(Duration::from_secs(5), engine.shutdown())
+        .await
+        .unwrap();
+    assert!(!title_workspace.exists());
+    drop(engine);
+    fs::remove_file(fixture.other_control.join("hold-title")).unwrap();
+
+    let recovered = open();
+    assert_eq!(
+        recovered
+            .read_session_control(&shutdown)
+            .unwrap()
+            .summary
+            .title,
+        "Keep this shutdown title"
+    );
+    assert_eq!(recovered.dispatch(setting), saved);
+    assert_eq!(
+        recovered.read_settings().unwrap().settings[0].value["providerInstance"],
+        binding
+    );
+    assert_eq!(
+        recovered
+            .read_session_control(&first)
+            .unwrap()
+            .summary
+            .title,
+        "Generated Claude title"
+    );
+    assert_eq!(
+        recovered
+            .read_session_control(&delayed)
+            .unwrap()
+            .summary
+            .title,
+        "Keep this manual title"
+    );
+    assert!(recovered.read_session_control(&deleted).is_err());
+    recovered.shutdown().await;
+    drop(recovered);
+
+    let without_title_provider = Engine::open_with_registry(
+        fixture.workspace.clone(),
+        ProviderRegistry::new(
+            "claude",
+            Arc::new(ClaudeProvider::new(fixture.executable.clone())),
+        )
+        .unwrap(),
+        fixture.root.path().join("store"),
+    );
+    ready(&without_title_provider, &fixture.workspace).await;
+    let fallback = without_title_provider.dispatch(Command::StartSession {
+        command_id: "unavailable-title".into(),
+        text: "Fallback from the first message".into(),
+    });
+    assert!(fallback.accepted, "{fallback:?}");
+    let fallback = fallback.session_id.unwrap();
+    wait_turn(&without_title_provider, &fallback, 1).await;
+    without_title_provider.shutdown().await;
+    assert_eq!(
+        without_title_provider
+            .read_session_control(&fallback)
+            .unwrap()
+            .summary
+            .title,
+        "Fallback from the first message"
+    );
+    assert_eq!(
+        without_title_provider.read_settings().unwrap().settings[0].value["providerInstance"],
+        binding
+    );
+    assert!(!fixture.control.join("title-call").exists());
 }

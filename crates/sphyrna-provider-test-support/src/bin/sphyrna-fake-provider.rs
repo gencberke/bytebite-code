@@ -23,7 +23,7 @@ impl Script {
                 .open(dir.join("peer.jsonl"))
                 .unwrap();
             entry["pid"] = serde_json::json!(std::process::id());
-            writeln!(file, "{entry}").unwrap();
+            file.write_all(format!("{entry}\n").as_bytes()).unwrap();
         }
     }
     async fn control(&mut self, input: &mut Input) -> bool {
@@ -165,7 +165,13 @@ async fn main() {
     };
     script.journal("started");
     if scenario.starts_with("queue") || scenario.starts_with("question") {
-        script.journal_value(serde_json::json!({"stage":"input", "text":text, "conversation_reference":conversation_reference, "model_selection":model_selection}));
+        script.journal_value(serde_json::json!({
+            "stage": "input",
+            "cwd": std::env::current_dir().unwrap(),
+            "text": text,
+            "conversation_reference": conversation_reference,
+            "model_selection": model_selection,
+        }));
         if scenario != "queue-unconfirmed" {
             emit(ProviderEvent::ConversationConfirmed {
                 reference: conversation_reference.unwrap_or_else(|| "fake-conversation".into()),

@@ -3,6 +3,9 @@ mod executable;
 mod question;
 pub use executable::ExecutableSearch;
 mod runtime;
+mod steering;
+mod title;
+mod turn_progress;
 use async_trait::async_trait;
 use runtime::Runtime;
 use serde_json::{Value, json};
@@ -31,6 +34,7 @@ use tokio::{
 pub struct CodexProvider {
     executable: Arc<Mutex<ExecutableSelection>>,
     search: Option<ExecutableSearch>,
+    home: Option<PathBuf>,
     prepared_version: Arc<Mutex<Option<Result<String, String>>>>,
     pub trace_dir: Option<PathBuf>,
 }
@@ -38,12 +42,14 @@ pub struct CodexProvider {
 struct ExecutableSelection {
     generation: u64,
     path: Option<PathBuf>,
+    title_uses_builtin_endpoint: bool,
 }
 impl CodexProvider {
     pub fn installed(search: ExecutableSearch) -> Self {
         Self {
             executable: Arc::new(Mutex::new(ExecutableSelection::default())),
             search: Some(search),
+            home: None,
             prepared_version: Arc::new(Mutex::new(None)),
             trace_dir: None,
         }
@@ -53,21 +59,39 @@ impl CodexProvider {
             executable: Arc::new(Mutex::new(ExecutableSelection {
                 generation: 0,
                 path: Some(executable),
+                title_uses_builtin_endpoint: false,
             })),
             search: None,
+            home: None,
             prepared_version: Arc::new(Mutex::new(None)),
             trace_dir: None,
         }
     }
-    fn resolve_executable(&self) -> Result<PathBuf, String> {
+    /// Select a native Codex config directory for this instance. Pass an absolute, canonical path.
+    pub fn with_home(mut self, home: PathBuf) -> Self {
+        self.home = Some(home);
+        let mut selection = self.executable.lock().unwrap().clone();
+        selection.title_uses_builtin_endpoint = false;
+        self.executable = Arc::new(Mutex::new(selection));
+        self.prepared_version = Arc::new(Mutex::new(None));
+        self
+    }
+
+    fn home_environment(&self) -> Option<(&'static str, &Path)> {
+        self.home.as_deref().map(|home| ("CODEX_HOME", home))
+    }
+
+    async fn resolve_executable(&self) -> Result<PathBuf, String> {
         let selected = self.executable.lock().unwrap().path.clone();
         match selected {
             Some(path) if path.is_file() => Ok(path),
-            _ => self
-                .search
-                .as_ref()
-                .ok_or("Codex is not available. Install Codex and retry.")?
-                .resolve(),
+            _ => {
+                self.search
+                    .as_ref()
+                    .ok_or("Codex is not available. Install Codex and retry.")?
+                    .resolve()
+                    .await
+            }
         }
     }
 }
@@ -84,11 +108,13 @@ async fn version(
     executable: &Path,
     workspace: &Path,
     registry: Option<Arc<dyn RuntimeRegistry>>,
+    home_environment: Option<(&str, &Path)>,
 ) -> Result<String, String> {
     const MAX_VERSION_BYTES: u64 = 64 * 1024;
-    let (mut job, input, output) = runtime_job::Job::spawn_version(executable, workspace, registry)
-        .await
-        .map_err(|error| format!("Could not start owned Codex version check: {error}"))?;
+    let (mut job, input, output) =
+        runtime_job::Job::spawn_version(executable, workspace, registry, home_environment)
+            .await
+            .map_err(|error| format!("Could not start owned Codex version check: {error}"))?;
     drop(input);
     let result = time::timeout(Duration::from_secs(10), async {
         let mut bytes = Vec::new();
@@ -201,6 +227,15 @@ fn str_field<'a>(value: &'a Value, key: &str) -> Result<&'a str, String> {
 
 #[async_trait]
 impl Provider for CodexProvider {
+    fn configuration_directory(&self, workspace: &std::path::Path) -> Option<PathBuf> {
+        sphyrna_runtime::configuration_directory(
+            self.home.as_deref(),
+            "CODEX_HOME",
+            ".codex",
+            workspace,
+        )
+    }
+
     fn for_turn(&self) -> Arc<dyn Provider> {
         let mut bound = self.clone();
         bound.executable = Arc::new(Mutex::new(self.executable.lock().unwrap().clone()));
@@ -212,10 +247,10 @@ impl Provider for CodexProvider {
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<Option<ProviderVersion>, String> {
-        let result = match self.resolve_executable() {
+        let result = match self.resolve_executable().await {
             Ok(executable) => {
                 self.executable.lock().unwrap().path = Some(executable.clone());
-                version(&executable, &workspace, registry).await
+                version(&executable, &workspace, registry, self.home_environment()).await
             }
             Err(error) => Err(error),
         };
@@ -233,10 +268,13 @@ impl Provider for CodexProvider {
             requires_setup: true,
             runtime_mode: "workspace-write · on-request · user approvals".into(),
             capabilities: sphyrna_contracts::ProviderCapabilities {
+                title_generation: Some(true),
+                attachments: true,
                 continuation: true,
                 interrupt: true,
                 approvals: true,
                 questions: true,
+                steering: true,
                 ..Default::default()
             },
         }
@@ -268,6 +306,12 @@ impl Provider for CodexProvider {
             supports_plan: true,
             plan_runtime_label: None,
         })
+    }
+    async fn generate_title(
+        &self,
+        request: sphyrna_provider::title::TitleRequest,
+    ) -> Result<String, String> {
+        self.title(request).await
     }
     fn reap_runtime(&self, token: &str) -> Result<(), String> {
         let Some(directory) = &self.trace_dir else {
@@ -307,19 +351,23 @@ impl Provider for CodexProvider {
                 .generation
                 .checked_add(1)
                 .ok_or("Codex setup generation exhausted")?;
-            let executable = if let Some(search) = &self.search {
-                // Invalidate before discovery: even a missing CLI supersedes older work.
+            // Invalidate before discovery: even a missing CLI supersedes older work.
+            if self.search.is_some() {
                 selected.path = None;
-                search.resolve()?
-            } else {
-                selected
-                    .path
-                    .clone()
-                    .ok_or("Codex executable is unavailable")?
-            };
-            (selected.generation, executable)
+            }
+            (selected.generation, selected.path.clone())
         };
-        let version = version(&executable, &workspace, registry.clone()).await?;
+        let executable = match &self.search {
+            Some(search) => search.resolve().await?,
+            None => executable.ok_or("Codex executable is unavailable")?,
+        };
+        let version = version(
+            &executable,
+            &workspace,
+            registry.clone(),
+            self.home_environment(),
+        )
+        .await?;
         let mut runtime = Runtime::spawn(
             &executable,
             &workspace,
@@ -327,6 +375,7 @@ impl Provider for CodexProvider {
             registry,
             "workspace-write",
             "on-request",
+            self.home_environment(),
         )
         .await?;
         let result = async {
@@ -343,15 +392,21 @@ impl Provider for CodexProvider {
                     "Codex is not signed in. Sign in with the Codex CLI, then retry setup.".into(),
                 );
             }
-            ModePolicy::for_id("workspace-write")?.verify_config(
-                &runtime
-                    .rpc(
-                        "sphyrna:config",
-                        "config/read",
-                        json!({"includeLayers":false}),
-                    )
-                    .await?,
-            )?;
+            let config = runtime
+                .rpc(
+                    "sphyrna:config",
+                    "config/read",
+                    json!({"includeLayers":false}),
+                )
+                .await?;
+            ModePolicy::for_id("workspace-write")?.verify_config(&config)?;
+            let config = &config["config"];
+            let title_uses_builtin_endpoint = (config["model_provider"].is_null()
+                || config["model_provider"] == "openai")
+                && config["openai_base_url"].is_null()
+                && config["mcp_servers"].as_object().is_none_or(|servers| {
+                    servers.values().all(|server| server["enabled"] == false)
+                });
             let mut models = vec![];
             let mut cursor = Value::Null;
             for page in 0..4 {
@@ -390,24 +445,28 @@ impl Provider for CodexProvider {
             if !cursor.is_null() || models.is_empty() {
                 return Err("Codex returned an unavailable or oversized model catalog".into());
             }
-            Ok(ProviderAvailability {
-                executable: executable.to_string_lossy().into(),
-                tested: tested_version(&version),
-                version,
-                models,
-            })
+            Ok((
+                ProviderAvailability {
+                    executable: executable.to_string_lossy().into(),
+                    tested: tested_version(&version),
+                    version,
+                    models,
+                },
+                title_uses_builtin_endpoint,
+            ))
         }
         .await;
         runtime.shutdown().await?;
-        if result.is_ok() {
+        if let Ok((_, title_uses_builtin_endpoint)) = &result {
             let mut selected = self.executable.lock().unwrap();
             // Cleanup may finish after a newer inspection. Only its own generation
             // can select an executable; an old success cannot undo a newer failure.
             if selected.generation == generation {
                 selected.path = Some(executable);
+                selected.title_uses_builtin_endpoint = *title_uses_builtin_endpoint;
             }
         }
-        result
+        result.map(|(availability, _)| availability)
     }
     async fn run(
         &self,
@@ -429,11 +488,12 @@ impl Provider for CodexProvider {
                 (executable, detected)
             }
             None => {
-                let executable = self.resolve_executable()?;
+                let executable = self.resolve_executable().await?;
                 let detected = version(
                     &executable,
                     &request.workspace,
                     request.runtime_registry.clone(),
+                    self.home_environment(),
                 )
                 .await?;
                 (executable, detected)
@@ -460,11 +520,12 @@ impl Provider for CodexProvider {
             request.runtime_registry.clone(),
             selected_policy.sandbox,
             selected_policy.approval,
+            self.home_environment(),
         )
         .await?;
         let mut terminal = None;
         let result=async {
-            let ((thread_id,turn_id,question_turn_live,settings_confirmed),mut stopping) = {
+            let ((thread_id,turn_id,question_turn_live,settings_confirmed,predecessor),mut stopping) = {
             let prepare=async {
                 runtime.initialize(true).await?;
                 let account=runtime.rpc("sphyrna:account","account/read",json!({"refreshToken":false})).await?;
@@ -492,6 +553,9 @@ impl Provider for CodexProvider {
                 // A matching resume response proves the mode already effective on this
                 // exact thread; stale pre-turn notifications do not acknowledge this Turn.
                 let interaction = match modes.interaction_mode { InteractionMode::Default => "default", InteractionMode::Plan => "plan" };
+                let predecessor = request.conversation_reference.as_ref().and_then(|_| {
+                    thread["thread"]["turns"].as_array()?.last()?["id"].as_str().map(str::to_owned)
+                });
                 let resumed_mode = &thread["collaborationMode"];
                 let settings_confirmed = method == "thread/resume"
                     && resumed_mode["mode"] == interaction
@@ -499,30 +563,40 @@ impl Provider for CodexProvider {
                     && resumed_mode["settings"].get("reasoning_effort") == Some(&json!(request.model_selection.effort))
                     && thread.get("reasoningEffort") == Some(&json!(request.model_selection.effort));
                 runtime.early.retain(|message| message["method"] != "thread/settings/updated");
-                let turn=runtime.rpc("sphyrna:turn","turn/start",json!({"threadId":thread_id,"cwd":request.workspace,"model":request.model_selection.model,"effort":request.model_selection.effort,"approvalPolicy":selected_policy.approval,"approvalsReviewer":"user","sandboxPolicy":thread["sandbox"],"collaborationMode":{"mode":interaction,"settings":{"model":request.model_selection.model,"reasoning_effort":request.model_selection.effort}},"input":[{"type":"text","text":request.text,"text_elements":[]}]})).await?;
-                Ok::<_,String>((thread_id,str_field(&turn["turn"],"id")?.to_string(),turn["turn"]["status"] == "inProgress",settings_confirmed))
+                let turn=runtime.rpc("sphyrna:turn","turn/start",json!({"threadId":thread_id,"cwd":request.workspace,"model":request.model_selection.model,"effort":request.model_selection.effort,"approvalPolicy":selected_policy.approval,"approvalsReviewer":"user","sandboxPolicy":thread["sandbox"],"collaborationMode":{"mode":interaction,"settings":{"model":request.model_selection.model,"reasoning_effort":request.model_selection.effort}},"input":sphyrna_provider::attached_input::codex_content(&request.text, &request.attachments)})).await?;
+                Ok::<_,String>((thread_id,str_field(&turn["turn"],"id")?.to_string(),turn["turn"]["status"] == "inProgress",settings_confirmed,predecessor))
             };
             tokio::pin!(prepare);
             let mut stopping=false;let mut startup_stop=None;
-            let (thread_id,turn_id,question_turn_live,settings_confirmed)=loop {
+            let (thread_id,turn_id,question_turn_live,settings_confirmed,predecessor)=loop {
                 tokio::select! {
                     biased;
                     _=time::sleep_until(startup_stop.unwrap_or_else(||Instant::now()+Duration::from_secs(3600))),if startup_stop.is_some()=>return Err("Codex startup did not settle within the Stop deadline".into()),
                     control=controls.recv()=>match control {
                         Some(ProviderControl::Shutdown)|None=>return Ok(()),
                         Some(ProviderControl::Interrupt)=>{stopping=true;startup_stop.get_or_insert(Instant::now()+Duration::from_secs(5));},
+                        Some(ProviderControl::Steer{command_id,..})=>steering::reject(&events,command_id,"Codex has no steerable Turn yet"),
                         Some(ProviderControl::Answer{..})=>return Err("Codex approval response before a live Turn".into()),
                         Some(ProviderControl::AnswerQuestion{..})=>return Err("Codex question response before a live Turn".into()),
                     },
                     result=&mut prepare=>break result?,
                 }
             };
-            ((thread_id,turn_id,question_turn_live,settings_confirmed),stopping)
+            ((thread_id,turn_id,question_turn_live,settings_confirmed,predecessor),stopping)
             };
-            let mut state=RunState { settings_confirmed, thread_id, turn_id, question_turn_live, selected_policy, modes, selection: request.model_selection.clone(), workspace: request.workspace.clone(), approvals:HashMap::new(), questions:HashMap::new(), seen_question_ids:HashSet::new(), seen_approval_ids:HashSet::new(), items:HashMap::new(),control_error:None,stop_deadline:None };
+            let mut state=RunState { usage: turn_progress::Usage::new(request.conversation_reference.is_none(), predecessor), settings_confirmed, thread_id, turn_id, question_turn_live, selected_policy, modes, selection: request.model_selection.clone(), workspace: request.workspace.clone(), approvals:HashMap::new(), questions:HashMap::new(), seen_question_ids:HashSet::new(), seen_approval_ids:HashSet::new(), items:HashMap::new(),control_error:None,stop_deadline:None };
             let mut monitor=time::interval(Duration::from_millis(200));
             let mut stop_queued=stopping;
+            let mut pending_steer: Option<steering::PendingSteer> = None;
+            let mut steering_ready = false;
             loop {
+                if !steering_ready && !stopping && tested && question_turn_live
+                    && state.modes.interaction_mode == InteractionMode::Default
+                    && state.settings_confirmed && runtime.early.is_empty()
+                {
+                    steering_ready = true;
+                    let _ = events.send(ProviderEvent::SteeringReady);
+                }
                 if stop_queued {
                     stop_queued=false;state.stop_deadline=Some(Instant::now()+Duration::from_secs(5));state.approvals.clear();state.questions.clear();
                     if let Err(error)=runtime.write(&json!({"id":"sphyrna:interrupt","method":"turn/interrupt","params":{"threadId":state.thread_id,"turnId":state.turn_id}})).await {state.control_error=Some(error);}
@@ -531,10 +605,21 @@ impl Provider for CodexProvider {
                     tokio::select! {
                         biased;
                         _=time::sleep_until(state.stop_deadline.unwrap_or_else(||Instant::now()+Duration::from_secs(3600))),if state.stop_deadline.is_some()=>return Err(format!("Codex did not settle within the control deadline{}",state.control_error.as_ref().map(|e|format!(": {e}")).unwrap_or_default())),
+                        _=time::sleep_until(pending_steer.as_ref().map_or_else(|| Instant::now() + Duration::from_secs(3600), steering::PendingSteer::deadline)),if pending_steer.is_some()=>{
+                            pending_steer.take().expect("pending steer timer").expire(&events);
+                            continue;
+                        },
                         control=controls.recv()=>{
                             match control {
                                 Some(ProviderControl::Shutdown)|None=>return Ok(()),
                                 Some(ProviderControl::Interrupt)=>{if !stopping {stopping=true;stop_queued=true;}},
+                                Some(ProviderControl::Steer{command_id,text,permit}) => {
+                                    if !steering_ready || stopping || pending_steer.is_some() {
+                                        steering::reject(&events, command_id, "Codex cannot steer this Turn now");
+                                    } else {
+                                        pending_steer = steering::send(&mut runtime, &events, &state.thread_id, &state.turn_id, command_id, text, permit).await?;
+                                    }
+                                },
                                 Some(ProviderControl::Answer{reference,option_id,permit})=>{
                                     if !stopping && permit.is_live() && let Some(approval)=state.approvals.remove(&reference) {
                                             let response=approval.choices.iter().find(|(id,_)|id==&option_id).ok_or("Invalid Codex approval choice")?.1.clone();
@@ -563,15 +648,22 @@ impl Provider for CodexProvider {
                         _=monitor.tick()=>{if runtime.root_exited() {state.stop_deadline.get_or_insert(Instant::now()+Duration::from_secs(1));} continue;},
                     }
                 };
+                if steering::handle_response(&message, &state.turn_id, &mut pending_steer, &events) {
+                    continue;
+                }
                 if let Some(outcome)=state.handle(&mut runtime, &events, message, stopping).await? {
-                    terminal=Some(outcome);
+                    let usage = matches!(outcome, Outcome::Completed).then(|| state.usage.final_usage()).flatten();
+                    terminal=Some((outcome, usage));
                     return Ok(());
                 }
             }
         }.await;
         runtime.shutdown().await?;
         result?;
-        if let Some(outcome) = terminal {
+        if let Some((outcome, usage)) = terminal {
+            if let Some(usage) = usage {
+                let _ = events.send(ProviderEvent::UsageFinalized { usage });
+            }
             let _ = events.send(ProviderEvent::Terminal { outcome });
         }
         Ok(())
@@ -579,6 +671,7 @@ impl Provider for CodexProvider {
 }
 
 struct RunState {
+    usage: turn_progress::Usage,
     settings_confirmed: bool,
     thread_id: String,
     turn_id: String,
@@ -604,6 +697,7 @@ impl RunState {
         stopping: bool,
     ) -> Result<Option<Outcome>, String> {
         let Self {
+            usage,
             settings_confirmed,
             thread_id,
             turn_id,
@@ -623,6 +717,29 @@ impl RunState {
         let method = message.get("method").and_then(Value::as_str);
         let p = &message["params"];
         if let Some(method) = method {
+            if message.get("id").is_none()
+                && matches!(method, "thread/tokenUsage/updated" | "turn/plan/updated")
+            {
+                if p["threadId"].as_str() == Some(thread_id.as_str())
+                    && let Some(reported_turn) = p["turnId"].as_str()
+                {
+                    match method {
+                        "thread/tokenUsage/updated" if reported_turn == turn_id => {
+                            let _ = events.send(usage.current(&p["tokenUsage"]));
+                        }
+                        "thread/tokenUsage/updated" => {
+                            usage.preceding(reported_turn, &p["tokenUsage"])
+                        }
+                        _ if reported_turn == turn_id => {
+                            if let Some(tasks) = turn_progress::tasks(p) {
+                                let _ = events.send(ProviderEvent::TasksUpdated { tasks });
+                            }
+                        }
+                        _ => (),
+                    }
+                }
+                return Ok(None);
+            }
             // Resume may emit telemetry for the conversation's previous Turn.
             // Only messages that can affect this Turn need Turn correlation;
             // every blocking request still goes through the checks below.
@@ -811,15 +928,10 @@ impl RunState {
                             })
                             .map(|(reference, _)| reference.clone());
                         if let Some(reference) = reference {
-                            let request = questions.remove(&reference).unwrap();
-                            if !request.submitted {
-                                // The engine treats a closure before submission as expiry, not success.
-                                let _ = events.send(ProviderEvent::RequestResolved { reference });
-                            }
-                            // A closure has no answer outcome and may have been sent before our
-                            // response, even if handled after it. Normal Turn completion does not
-                            // remove that ambiguity. Terminal settlement retains accepted answers
-                            // as expired and delivery-uncertain instead of inventing confirmation.
+                            questions.remove(&reference);
+                            // This notification retires the path, but has no answer outcome,
+                            // even if it arrived after a successful response write.
+                            let _ = events.send(ProviderEvent::RequestExpired { reference });
                         }
                     }
                 }

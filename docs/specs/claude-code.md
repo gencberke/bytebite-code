@@ -53,7 +53,7 @@ advertises the matching capability string in `system/init` (for example
 | Interrupt (Stop) | yes | `interrupt` control request; live success receipt, terminal result and cleanup observed on 2026-11-16 |
 | Approvals | yes | `can_use_tool` control requests over stdio (observed allow and deny) |
 | Questions | yes | `AskUserQuestion` arrives as a `can_use_tool` request (observed) |
-| Steering a running Turn | no | needs a long-lived runtime; later |
+| Steering a running Turn | no | T3 uses the SDK query’s priority input. Exact active-Turn delivery and acknowledgement are unverified on the direct stdio path. |
 | Rollback | no | resume-at-message exists in the SDK; exact Revert is gated separately ([GEN-42](https://linear.app/gencberke/issue/GEN-42)) |
 | Fork | no | native fork exists; not an M1 capability |
 | Attachments | no until specified | image input shape not yet investigated |
@@ -161,8 +161,8 @@ tools and no session persistence; Turns load the user's normal setup.
 | Starting | `system/init` mismatch | Stopping | `interrupt` written; Turn will fail with the mismatch |
 | Running | Text, thinking, tool use or tool result | Running | Items created or updated with stable identities |
 | Running | `can_use_tool` control request | Waiting | Request created and shown; Stop remains available |
-| Waiting | User answers and the response is written | Running | Response submitted; resolved when the provider continues or withdraws |
-| Waiting | `control_cancel_request` for that request | Running | Request cancelled; a later answer is refused |
+| Waiting | User answers and the response is written | Running | Response submitted; a matching tool result confirms it |
+| Waiting or response submitted | `control_cancel_request` for that request | Running | Request cancelled; an accepted answer is retained with uncertain delivery, and later answers are refused |
 | Running or Waiting | Stop | Stopping | Pending answers revoked; `interrupt` written |
 | Stopping | `result` received, or deadline passed | Cleaning | On deadline: stdin closed, then signal escalation |
 | Running | `result` success | Cleaning | Completed content persisted |
@@ -183,11 +183,13 @@ stored headers without this optional field remain readable.
 | Fully verified `system/init` | `ModelResolved`; first Turn also emits `ConversationConfirmed` |
 | `stream_event` text delta | `ItemDelta`; the complete `assistant` text block gives a completed `ItemUpdated` without duplicating streamed text |
 | Thinking, tool use, tool result, subagent messages (`parent_tool_use_id`) | `ItemDelta`, `ItemUpdated`. Thinking may arrive with empty text and only a signature (observed); an empty thinking block creates no visible Item. |
+| An errored tool result for a tool use whose approval the user denied in Sphyrna | The matching tool Item completes as declined with the provider's output. |
 | A tool result that Claude Code itself rejected (for example `Blocked: standalone sleep …`) | The tool Item completes as failed with that text; no Request is created (observed). |
 | `can_use_tool` for any tool except `AskUserQuestion` | `Approval` |
 | `can_use_tool` for `AskUserQuestion` (`requires_user_interaction: true`) | `Question` |
 | Response written to stdin | `ResponseSubmitted` |
-| Provider continues past or withdraws the request | `RequestResolved` |
+| Matching provider tool result after response submission | `RequestResolved` |
+| Provider explicitly withdraws the request | `RequestCancelled` |
 | `result` | `Terminal` (completed, interrupted or failed). Frames after `result` (observed: `system/task_summary`) are drained and ignored. |
 | `system/api_retry`, `permission_denied`, `rate_limit_event`, `status`, `thinking_tokens`, `task_summary`, `post_turn_summary`, `ui_invalidate`, unknown frames | Ignored or shown as notices where useful; an unknown blocking request fails the Turn explicitly. |
 
@@ -205,7 +207,9 @@ and switching the session to Accept edits. None is offered: the first is a
 persistent rule (off by decision), and the others widen access or change the
 verified mode in the middle of a Turn. Respect `defaultToNo` and
 `suppressAlwaysAllowRule` when present: never preselect or shortcut an approve
-option. Show the command, `description` and `blocked_path` when given.
+option. Show the command or file path in the approval before the user answers.
+Show a separate access path when `blocked_path` names a different target, and
+keep the provider's `description` in Details.
 
 **Questions.** Each native question maps to one Question: id from its position,
 `header`, `prompt` from `question`, options from `label` and `description`,
@@ -253,7 +257,7 @@ labels.
 | App quits or crashes mid-Turn | On relaunch, the owned runtime is reaped before any send; the Turn is interrupted; the Session stays continuable. Claude Code leaves that Turn unfinished in its transcript. |
 | Conversation missing on resume | Observed: exit 1, `No conversation found with session ID`, an error `result`. Failed Turn, text kept, no replacement. |
 | Workspace deleted mid-Turn | The provider warns and shell commands fail; the adapter shows the warning; the Turn settles from `result`. |
-| Usage | Not built yet (token usage is remaining M1 work). Intended: shown only when reported; resumed-conversation totals are documented as cumulative and are not summed again; cost is labelled as an estimate. |
+| Usage | The engine records reported root usage and context under [Turn progress](turn-progress.md). Resumed-conversation totals are kept out of current Turn usage. Desktop display and native verification are pending. |
 
 ## Acceptance scenarios
 

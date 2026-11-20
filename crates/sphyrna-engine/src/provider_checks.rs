@@ -28,6 +28,20 @@ fn target(setup: &SetupState) -> Option<PathBuf> {
         .filter(|path| path.is_dir())
 }
 
+pub(super) fn session_catalog<'a>(
+    state: &'a State,
+    session: &SessionSummary,
+) -> Option<(&'a ProviderAvailability, &'a str)> {
+    let check = state.provider_checks.get(&session.provider_instance)?;
+    if check.provider != session.provider || check.checking || check.error.is_some() {
+        return None;
+    }
+    Some((
+        check.availability.as_ref()?,
+        check.catalog_revision.as_deref()?,
+    ))
+}
+
 pub(super) fn note_version(
     state: &mut State,
     instance: &str,
@@ -57,6 +71,7 @@ pub(super) fn note_version(
         return None;
     }
     check.availability = None;
+    check.catalog_revision = None;
     check.error = Some("Provider version changed; recheck is required".into());
     Some(EntityUpdate::ProviderCheckChanged { check })
 }
@@ -143,6 +158,7 @@ impl Engine {
         for mut check in checks {
             check.checking = false;
             check.availability = None;
+            check.catalog_revision = None;
             check.error = Some(error.into());
             self.publish(state, EntityUpdate::ProviderCheckChanged { check });
         }
@@ -156,6 +172,7 @@ impl Engine {
     }
 
     fn start_unchecked(&self, state: &mut State) {
+        self.start_restart_continuations(state);
         let pending: Vec<_> = state
             .provider_checks
             .values()
@@ -168,37 +185,48 @@ impl Engine {
             .map(|check| check.provider_instance.clone())
             .collect();
         for instance in pending {
-            if state
-                .setup
-                .as_ref()
-                .is_some_and(|setup| setup.provider_instance == instance)
-            {
-                state.setup_generation += 1;
-                let generation = state.setup_generation;
-                let mut setup = state.setup.clone().expect("primary requires setup");
-                let workspace = target(&setup);
-                if workspace.is_none() && !setup.workspace.is_empty() {
-                    self.inspect_instance(state, instance, None, None, None, None);
-                    continue;
-                }
-                setup.checking = true;
+            self.start_unchecked_instance(state, instance);
+        }
+    }
+
+    pub(super) fn start_unchecked_instance(&self, state: &mut State, instance: String) {
+        if state
+            .setup
+            .as_ref()
+            .is_some_and(|setup| setup.provider_instance == instance)
+        {
+            state.setup_generation += 1;
+            let generation = state.setup_generation;
+            let mut setup = state.setup.clone().expect("primary requires setup");
+            let workspace = target(&setup);
+            if workspace.is_none() && !setup.workspace.is_empty() {
+                setup.checking = false;
                 setup.untested_version = None;
                 setup.acknowledged_version = None;
                 setup.availability = None;
                 setup.selection = None;
-                setup.error = None;
+                setup.error = Some("Choose an existing workspace directory".into());
                 self.publish(state, EntityUpdate::DraftChanged { setup: Some(setup) });
-                self.inspect_instance(
-                    state,
-                    instance,
-                    Some(generation),
-                    workspace,
-                    state.setup_model.clone(),
-                    state.setup_effort.clone(),
-                );
-            } else {
                 self.inspect_instance(state, instance, None, None, None, None);
+                return;
             }
+            setup.checking = true;
+            setup.untested_version = None;
+            setup.acknowledged_version = None;
+            setup.availability = None;
+            setup.selection = None;
+            setup.error = None;
+            self.publish(state, EntityUpdate::DraftChanged { setup: Some(setup) });
+            self.inspect_instance(
+                state,
+                instance,
+                Some(generation),
+                workspace,
+                state.setup_model.clone(),
+                state.setup_effort.clone(),
+            );
+        } else {
+            self.inspect_instance(state, instance, None, None, None, None);
         }
     }
 
@@ -298,14 +326,30 @@ impl Engine {
         let mut check = state.provider_checks[&instance].clone();
         check.checking = true;
         check.availability = None;
+        check.catalog_revision = None;
         check.error = None;
         self.publish(state, EntityUpdate::ProviderCheckChanged { check });
+        let Some(provider) = state.providers.get(&instance) else {
+            let error = "The provider configuration directory no longer exists or has changed";
+            let mut check = state.provider_checks[&instance].clone();
+            check.checking = false;
+            check.error = Some(error.into());
+            self.publish(state, EntityUpdate::ProviderCheckChanged { check });
+            if setup_generation.is_some_and(|generation| generation == state.setup_generation)
+                && let Some(mut setup) = state
+                    .setup
+                    .clone()
+                    .filter(|s| s.provider_instance == instance)
+            {
+                setup.checking = false;
+                setup.availability = None;
+                setup.selection = None;
+                setup.error = Some(error.into());
+                self.publish(state, EntityUpdate::DraftChanged { setup: Some(setup) });
+            }
+            return;
+        };
         let weak = Arc::downgrade(&self.0);
-        let provider = self
-            .0
-            .providers
-            .get(&instance)
-            .expect("registered check instance");
         let registry: Arc<dyn RuntimeRegistry> =
             Arc::new(StoreRuntimeRegistry::new(weak.clone(), instance.clone()));
         let job_instance = instance.clone();
@@ -352,8 +396,14 @@ impl Engine {
                         models: availability.models.clone(),
                     });
                     check.availability = Some(availability.clone());
+                    check.catalog_revision = Some(id());
                 }
-                Err(error) => check.error = Some(error.clone()),
+                Err(error) => {
+                    engine.record_local_error(LocalError::ProviderCheck(ErrorProvider::from_name(
+                        &check.provider,
+                    )));
+                    check.error = Some(error.clone());
+                }
             }
             engine.publish(&mut state, EntityUpdate::ProviderCheckChanged { check });
             if setup_generation.is_some_and(|expected| state.setup_generation == expected)

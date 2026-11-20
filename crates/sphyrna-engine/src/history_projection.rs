@@ -216,6 +216,16 @@ pub(super) fn prepare(
     let mut events = Vec::new();
     for change in changes {
         let update = match &change {
+            EntityUpdate::ProviderProfilesChanged {
+                profiles: active, ..
+            } => EngineUpdate::ProviderProfilesChanged {
+                profiles: active.clone(),
+            },
+            EntityUpdate::ProviderCheckRemoved { provider_instance } => {
+                EngineUpdate::ProviderCheckRemoved {
+                    provider_instance: provider_instance.clone(),
+                }
+            }
             EntityUpdate::ProviderCheckChanged { check } => EngineUpdate::ProviderCheckChanged {
                 check: check.clone(),
             },

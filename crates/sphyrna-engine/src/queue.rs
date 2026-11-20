@@ -21,20 +21,54 @@ impl Engine {
             receipt.error = Some("Session not found".into());
             return None;
         };
+        if (state
+            .providers
+            .is_retired(&session.summary.provider_instance)
+            || (session.summary.provider_config_home.is_some()
+                && state
+                    .providers
+                    .for_saved_session(&session.summary)
+                    .is_none()))
+            && matches!(
+                &command,
+                sphyrna_queue::Command::Enqueue { .. } | sphyrna_queue::Command::Resume
+            )
+        {
+            receipt.error = Some("The original provider instance is unavailable".into());
+            return None;
+        }
+        if let sphyrna_queue::Command::Remove { entry_id, .. } = &command
+            && steering::pending_queue_message(&session.summary, entry_id)
+        {
+            receipt.error = Some("Wait for the steering request for this message to settle".into());
+            return None;
+        }
         let latest = session.detail.turns.last();
-        let models = state
-            .setup
-            .as_ref()
-            .filter(|setup| {
-                setup.provider_instance == session.detail.provider_instance
-                    && setup.provider == session.detail.provider
-            })
-            .and_then(|setup| setup.availability.as_ref())
-            .map(|availability| availability.models.as_slice());
+        let models = if let Some(next) = &session.summary.next_model_selection {
+            if let sphyrna_queue::Command::Enqueue { selection, .. } = &command
+                && selection != next
+            {
+                receipt.error =
+                    Some("The next model selection changed; queue the message again".into());
+                return None;
+            }
+            provider_checks::session_catalog(state, &session.summary)
+                .map(|(availability, _)| availability.models.as_slice())
+        } else {
+            state
+                .setup
+                .as_ref()
+                .filter(|setup| {
+                    setup.provider_instance == session.detail.provider_instance
+                        && setup.provider == session.detail.provider
+                })
+                .and_then(|setup| setup.availability.as_ref())
+                .map(|availability| availability.models.as_slice())
+        };
         let enqueue = matches!(&command, sphyrna_queue::Command::Enqueue { .. });
         let catalog = enqueue
             .then(|| {
-                self.0
+                state
                     .providers
                     .get(&session.detail.provider_instance)
                     .and_then(|provider| provider.work_mode_catalog())
@@ -72,12 +106,12 @@ impl Engine {
             }
         };
         if enqueue
-            && self
-                .0
+            && state
                 .providers
                 .get(&session.detail.provider_instance)
                 .is_some()
-            && !self.valid_work_modes(
+            && !Self::valid_work_modes(
+                state,
                 &session.detail.provider_instance,
                 session.summary.next_work_modes.as_ref(),
             )
@@ -123,7 +157,15 @@ impl Engine {
                 hook();
             }
         }
-        let (entry_id, generation, check_generation, provider_instance, provider, admission) = {
+        let (
+            entry_id,
+            generation,
+            check_generation,
+            binding_revision,
+            provider_instance,
+            provider,
+            admission,
+        ) = {
             let mut state = inner.state.lock().unwrap();
             let Some(session) = state.sessions.get(&session_id) else {
                 return;
@@ -147,7 +189,7 @@ impl Engine {
             let entry_id = entry.id.clone();
             let provider_instance = session.detail.provider_instance.clone();
             let workspace = PathBuf::from(&session.detail.workspace);
-            let Some(owner) = inner.providers.get(&provider_instance) else {
+            let Some(owner) = state.providers.for_saved_session(&session.summary) else {
                 let mut summary = session.summary.clone();
                 summary.queue = sphyrna_queue::paused(
                     &summary.queue,
@@ -163,6 +205,13 @@ impl Engine {
             };
             let unavailable = if let Some(error) = &state.runtime_recovery_error {
                 Some(error.clone())
+            } else if entry
+                .attachments
+                .as_ref()
+                .is_some_and(|inputs| !inputs.is_empty())
+                && !owner.descriptor().capabilities.attachments
+            {
+                Some("The original provider cannot send the queued attachments.".into())
             } else if !workspace.is_dir()
                 || std::fs::canonicalize(&workspace).ok().as_ref() != Some(&workspace)
             {
@@ -182,6 +231,10 @@ impl Engine {
                 return;
             }
             let provider = owner.for_turn();
+            let binding_revision = state
+                .providers
+                .binding_revision(&provider_instance)
+                .map(str::to_owned);
             let generation = state.setup_generation;
             let check_generation = state
                 .provider_check_generations
@@ -204,6 +257,7 @@ impl Engine {
                 entry_id,
                 generation,
                 check_generation,
+                binding_revision,
                 provider_instance,
                 provider,
                 admission,
@@ -221,6 +275,8 @@ impl Engine {
                 session_id,
                 entry_id,
                 PreparedVersion {
+                    model_selection: None,
+                    binding_revision,
                     work_modes: None,
                     generation,
                     check_generation,
@@ -240,12 +296,13 @@ impl Engine {
         prepared: PreparedVersion,
     ) {
         let PreparedVersion {
-            work_modes: _,
+            binding_revision,
             generation,
             check_generation,
             provider_instance,
             provider,
             result,
+            ..
         } = prepared;
         let result = match result {
             AdmissionResult::Completed(result) => result,
@@ -277,6 +334,32 @@ impl Engine {
             return;
         }
         let workspace = PathBuf::from(&session.detail.workspace);
+        let head = &session.summary.queue.entries[0];
+        let attached = if let Some(expected) = &head.attachments {
+            if !provider.descriptor().capabilities.attachments {
+                Err("The original provider cannot send the queued attachments.".into())
+            } else {
+                attachments::load(
+                    &state,
+                    Some(&session_id),
+                    Some(&entry_id),
+                    &expected
+                        .iter()
+                        .map(|attachment| attachment.id.clone())
+                        .collect::<Vec<_>>(),
+                    &head.text,
+                )
+                .and_then(|loaded| {
+                    if loaded.metadata == *expected {
+                        Ok(loaded.input)
+                    } else {
+                        Err("The queued attachment metadata changed.".into())
+                    }
+                })
+            }
+        } else {
+            Ok(vec![])
+        };
         let refusal = if state
             .setup
             .as_ref()
@@ -284,18 +367,30 @@ impl Engine {
             && generation != state.setup_generation
         {
             Some("Provider setup changed while checking its version".into())
+        } else if binding_revision.as_deref()
+            != state.providers.binding_revision(&provider_instance)
+        {
+            Some("Provider profile changed while checking its version".into())
         } else if let Some(error) = &state.runtime_recovery_error {
             Some(error.clone())
         } else if let Err(error) = &result {
+            self.record_local_error(LocalError::ProviderAdmission(ErrorProvider::from_name(
+                &session.summary.provider,
+            )));
             Some(format!("Provider version check failed: {error}"))
         } else if let Ok(Some(version)) = &result
             && !version.tested
             && !state.version_acknowledged(&provider_instance, &version.version)
         {
             Some("Acknowledge the untested provider version before resuming".into())
-        } else if self.0.providers.get(&provider_instance).is_none() {
+        } else if state
+            .providers
+            .for_saved_session(&session.summary)
+            .is_none()
+        {
             Some("The original provider instance is unavailable".into())
-        } else if !self.valid_work_modes(
+        } else if !Self::valid_work_modes(
+            &state,
             &provider_instance,
             session
                 .summary
@@ -316,7 +411,7 @@ impl Engine {
         } else {
             None
         };
-        if let Some(reason) = refusal {
+        if let Some(reason) = refusal.or_else(|| attached.as_ref().err().cloned()) {
             let mut summary = session.summary.clone();
             summary.queue = sphyrna_queue::paused(&summary.queue, reason);
             let mut changes = vec![EntityUpdate::SessionChanged { session: summary }];
@@ -377,7 +472,7 @@ impl Engine {
                 message,
                 turn_position,
                 item_position,
-            } => (queue, message, turn_position, item_position),
+            } => (queue, *message, turn_position, item_position),
         };
         let mut summary = session.summary.clone();
         summary.queue = queue;
@@ -389,19 +484,21 @@ impl Engine {
         let timestamp = now();
         let turn_id = id();
         let modes = entry.work_modes.clone().or_else(|| {
-            self.0
+            state
                 .providers
                 .get(&provider_instance)
                 .and_then(|p| p.work_mode_catalog())
                 .map(|c| c.default_modes)
         });
         let turn = Turn {
+            automatic_restart_chain: None,
             work_modes: modes.clone(),
             position: turn_position,
             id: turn_id.clone(),
             session_id: session_id.clone(),
             model_selection: entry.model_selection.clone(),
             resolved_model: None,
+            progress: None,
             runtime_mode: entry.runtime_mode,
             status: TurnStatus::Working,
             error: None,
@@ -409,6 +506,7 @@ impl Engine {
             settled_at_ms: None,
         };
         let item = Item {
+            attachments: entry.attachments.clone(),
             position: item_position,
             completed: true,
             id: id(),
@@ -424,6 +522,7 @@ impl Engine {
         summary.latest_model_selection = entry.model_selection.clone();
         summary.last_activity_at_ms = timestamp;
         let request = StartRequest {
+            attachments: attached.expect("attachment refusal was handled"),
             work_modes: modes,
             workspace,
             text: entry.text,
@@ -487,6 +586,8 @@ impl Engine {
                     request,
                 },
                 Some(PreparedVersion {
+                    model_selection: None,
+                    binding_revision,
                     work_modes: None,
                     provider,
                     provider_instance,

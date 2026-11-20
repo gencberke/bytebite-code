@@ -17,6 +17,10 @@ fn quote(path: &Path) -> String {
 }
 
 fn fixture(root: &Path) -> (Engine, PathBuf, PathBuf) {
+    fixture_for(root, "ordinary")
+}
+
+fn fixture_for(root: &Path, scenario: &str) -> (Engine, PathBuf, PathBuf) {
     let control = root.join("control");
     let workspace = root.join("workspace");
     std::fs::create_dir_all(&control).unwrap();
@@ -34,7 +38,7 @@ fn fixture(root: &Path) -> (Engine, PathBuf, PathBuf) {
     .canonicalize()
     .unwrap();
     let script = format!(
-        "#!/bin/sh\nexport SPHYRNA_CODEX_SCENARIO='ordinary'\nexport SPHYRNA_CODEX_CONTROL_DIR={}\nif [ \"${{1:-}}\" = '--version' ]; then\n  /bin/pwd -P >> {}\n  if [ -f host-sentinel ]; then : > {}; fi\n  if [ -f {} ]; then\n    printf '%s' \"$$\" > {}\n    /usr/bin/python3 -c 'import os,sys,time; os.setsid(); open(sys.argv[1],\"w\").write(str(os.getpid())); time.sleep(60)' {} &\n    wait\n    exit 0\n  fi\n  if [ -f {} ]; then exec /usr/bin/python3 -c 'print(\"x\" * 70000)'; fi\n  if [ -f {} ]; then printf 'broken\\n'; exit 13; fi\nfi\nexec {} \"$@\"\n",
+        "#!/bin/sh\nexport SPHYRNA_CODEX_SCENARIO='{scenario}'\nexport SPHYRNA_CODEX_CONTROL_DIR={}\nif [ \"${{1:-}}\" = '--version' ]; then\n  /bin/pwd -P >> {}\n  if [ -f host-sentinel ]; then : > {}; fi\n  if [ -f {} ]; then\n    printf '%s' \"$$\" > {}\n    /usr/bin/python3 -c 'import os,sys,time; os.setsid(); open(sys.argv[1],\"w\").write(str(os.getpid())); time.sleep(60)' {} &\n    wait\n    exit 0\n  fi\n  if [ -f {} ]; then exec /usr/bin/python3 -c 'print(\"x\" * 70000)'; fi\n  if [ -f {} ]; then printf 'broken\\n'; exit 13; fi\nfi\nexec {} \"$@\"\n",
         quote(&control),
         quote(&control.join("cwds")),
         quote(&control.join("saw-host-sentinel")),
@@ -721,4 +725,703 @@ fn crashed_host_recovers_inflight_admission() {
         assert!(engine.snapshot().sessions.is_empty());
         engine.shutdown().await;
     });
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_sends_selected_options_and_dispatches_captured_options() {
+    let root = TempDir::new().unwrap();
+    let (engine, control, _) = fixture(root.path());
+    std::fs::write(control.join("extended-model-catalog"), "").unwrap();
+    ready(&engine).await;
+    let first = engine.dispatch(Command::StartSession {
+        command_id: "start".into(),
+        text: "first".into(),
+    });
+    assert!(first.accepted, "{first:?}");
+    let session = first.session_id.unwrap();
+    let selection = |model: &str, effort: &str| ModelSelection {
+        provider: "Codex".into(),
+        model: model.into(),
+        effort: Some(effort.into()),
+    };
+    let catalog_revision = || {
+        engine.subscribe().snapshot.provider_checks[0]
+            .catalog_revision
+            .clone()
+            .unwrap()
+    };
+    let configure = |command_id: &str, revision: String, model_selection: ModelSelection| {
+        engine.dispatch(Command::ConfigureSessionModel {
+            command_id: command_id.into(),
+            session_id: session.clone(),
+            expected_provider_instance: "default".into(),
+            expected_catalog_revision: revision,
+            model_selection,
+        })
+    };
+    let queue = |command_id: &str, model_selection| {
+        engine.dispatch(Command::QueueMessage {
+            command_id: command_id.into(),
+            session_id: session.clone(),
+            text: "queued message".into(),
+            model_selection,
+        })
+    };
+    let settled = |count: usize| {
+        let control = engine.read_session_control(&session).unwrap();
+        !control.runtime_present
+            && control
+                .latest_turn
+                .is_some_and(|turn| turn.position as usize + 1 == count && !turn.status.is_active())
+    };
+    wait(|| {
+        engine
+            .detail(&session)
+            .unwrap()
+            .session
+            .provider_conversation_reference
+            .is_some()
+    })
+    .await;
+    let initial_revision = catalog_revision();
+    let check = engine.dispatch(Command::RecheckProvider {
+        command_id: "refresh".into(),
+        provider_instance: "default".into(),
+    });
+    assert!(check.accepted, "{check:?}");
+    ready(&engine).await;
+    let revision = catalog_revision();
+    assert_ne!(initial_revision, revision);
+    let stale = configure("stale", initial_revision, selection("alternate", "high"));
+    assert!(!stale.accepted && stale.error.unwrap().contains("catalog changed"));
+    let unsupported = configure(
+        "unsupported",
+        revision.clone(),
+        selection("alternate", "max"),
+    );
+    assert!(!unsupported.accepted && unsupported.error.unwrap().contains("reasoning effort"));
+    assert!(configure("next", revision.clone(), selection("alternate", "high")).accepted);
+    let saved = engine.detail(&session).unwrap().session;
+    assert_eq!(
+        saved.turns[0].model_selection,
+        selection("scripted-model", "low")
+    );
+    assert!(saved.turns[0].status.is_active());
+    assert_eq!(
+        saved.next_model_selection,
+        Some(selection("alternate", "high"))
+    );
+    let stale_enqueue = queue("stale-queue", selection("scripted-model", "low"));
+    assert!(
+        !stale_enqueue.accepted
+            && stale_enqueue
+                .error
+                .unwrap()
+                .contains("next model selection changed")
+    );
+    assert!(queue("queue", selection("alternate", "high")).accepted);
+    assert!(configure("later", revision, selection("alternate", "low")).accepted);
+    std::fs::write(control.join("continue"), "").unwrap();
+    wait(|| settled(2)).await;
+    let direct = engine.dispatch(Command::SendMessage {
+        command_id: "direct".into(),
+        session_id: session.clone(),
+        text: "direct message".into(),
+    });
+    assert!(direct.accepted, "{direct:?}");
+    wait(|| settled(3)).await;
+    let saved = engine.detail(&session).unwrap().session;
+    let reference = saved.provider_conversation_reference.unwrap();
+    for turn in saved.turns {
+        assert_eq!(turn.status, TurnStatus::Completed, "{:?}", turn.error);
+    }
+    std::fs::write(control.join("resume-model-mismatch"), "").unwrap();
+    let refused_model = engine.dispatch(Command::SendMessage {
+        command_id: "provider-refused".into(),
+        session_id: session.clone(),
+        text: "model not applied".into(),
+    });
+    assert!(refused_model.accepted, "{refused_model:?}");
+    wait(|| settled(4)).await;
+    let saved = engine.detail(&session).unwrap().session;
+    assert_eq!(saved.turns[3].status, TurnStatus::Failed);
+    assert!(
+        saved.turns[3]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("selected model")
+    );
+    assert_eq!(
+        saved.next_model_selection,
+        Some(selection("alternate", "low"))
+    );
+    assert!(saved.queue.paused);
+    let journal: Vec<serde_json::Value> = std::fs::read_to_string(control.join("peer.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let starts: Vec<_> = journal
+        .iter()
+        .filter(|frame| frame["stage"] == "received" && frame["value"]["method"] == "turn/start")
+        .map(|frame| {
+            let params = &frame["value"]["params"];
+            (
+                params["model"].as_str().unwrap(),
+                params["effort"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        starts,
+        [
+            ("scripted-model", "low"),
+            ("alternate", "high"),
+            ("alternate", "low")
+        ]
+    );
+    let resumes: Vec<_> = journal
+        .iter()
+        .filter(|frame| frame["stage"] == "conversation-resume")
+        .map(|frame| &frame["value"])
+        .collect();
+    assert_eq!(resumes.len(), 3);
+    for (resume, effort) in resumes.iter().zip(["high", "low", "low"]) {
+        assert_eq!(resume["id"], reference);
+        assert_eq!(resume["params"]["model"], "alternate");
+        assert_eq!(resume["params"]["config"]["model_reasoning_effort"], effort);
+    }
+    engine.shutdown().await;
+}
+
+fn steer_summary(engine: &Engine, session: &str) -> sphyrna_contracts::SessionSummary {
+    engine.read_session_control(session).unwrap().summary
+}
+
+fn direct_steer(session: &str, turn: &str, instance: &str, command: &str) -> Command {
+    Command::SteerTurn {
+        command_id: command.into(),
+        session_id: session.into(),
+        expected_turn_id: turn.into(),
+        expected_provider_instance: instance.into(),
+        text: "Keep the scope small.".into(),
+    }
+}
+
+fn promote(session: &str, turn: &str, message: &str, command: &str) -> Command {
+    Command::SteerQueuedMessage {
+        command_id: command.into(),
+        session_id: session.into(),
+        expected_turn_id: turn.into(),
+        expected_provider_instance: "default".into(),
+        message_id: message.into(),
+    }
+}
+
+fn queue_for_steer(engine: &Engine, session: &str, label: &str) -> String {
+    let queued = engine.dispatch(Command::QueueMessage {
+        command_id: format!("queue-{label}"),
+        session_id: session.into(),
+        text: label.into(),
+        model_selection: ModelSelection {
+            provider: "Codex".into(),
+            model: "scripted-model".into(),
+            effort: Some("low".into()),
+        },
+    });
+    assert!(queued.accepted, "{queued:?}");
+    steer_summary(engine, session)
+        .queue
+        .entries
+        .last()
+        .unwrap()
+        .id
+        .clone()
+}
+
+fn peer_requests(control: &Path, method: &str) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(control.join("peer.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|entry| entry["stage"] == "received" && entry["value"]["method"] == method)
+        .map(|entry| entry["value"].clone())
+        .collect()
+}
+
+async fn start_steerable(engine: &Engine) -> (String, String) {
+    ready(engine).await;
+    let started = engine.dispatch(Command::StartSession {
+        command_id: "start".into(),
+        text: "Start working".into(),
+    });
+    assert!(started.accepted, "{started:?}");
+    let (session, turn) = (started.session_id.unwrap(), started.turn_id.unwrap());
+    wait(|| steer_summary(engine, &session).steerable_turn_id.as_deref() == Some(turn.as_str()))
+        .await;
+    (session, turn)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_steers_once_and_promotes_only_the_acknowledged_queue_entry() {
+    use sphyrna_contracts::SteerStatus;
+    let root = TempDir::new().unwrap();
+    let (engine, control, _) = fixture(root.path());
+    let (session, turn) = start_steerable(&engine).await;
+    let first = queue_for_steer(&engine, &session, "First queued text");
+    let guidance = queue_for_steer(&engine, &session, "Promoted guidance");
+    let last = queue_for_steer(&engine, &session, "Last queued text");
+    let pending = |status| {
+        steer_summary(&engine, &session)
+            .latest_steer
+            .is_some_and(|s| s.status == status)
+    };
+
+    for command in [
+        direct_steer(&session, "stale", "default", "wrong-turn"),
+        direct_steer(&session, &turn, "different", "wrong-instance"),
+    ] {
+        assert!(!engine.dispatch(command).accepted);
+    }
+    assert!(peer_requests(&control, "turn/steer").is_empty());
+    let direct = direct_steer(&session, &turn, "default", "direct");
+    let admitted = engine.dispatch(direct.clone());
+    assert!(admitted.accepted, "{admitted:?}");
+    assert_eq!(engine.dispatch(direct), admitted);
+    wait(|| pending(SteerStatus::Applied)).await;
+
+    std::fs::write(control.join("steer-refuse"), "").unwrap();
+    assert!(
+        engine
+            .dispatch(promote(&session, &turn, &guidance, "refused"))
+            .accepted
+    );
+    wait(|| pending(SteerStatus::Rejected)).await;
+    let ids = || {
+        steer_summary(&engine, &session)
+            .queue
+            .entries
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(), [first.clone(), guidance.clone(), last.clone()]);
+    std::fs::remove_file(control.join("steer-refuse")).unwrap();
+    let promotion = promote(&session, &turn, &guidance, "promoted");
+    let admitted = engine.dispatch(promotion.clone());
+    assert!(admitted.accepted, "{admitted:?}");
+    wait(|| pending(SteerStatus::Applied)).await;
+    assert_eq!(engine.dispatch(promotion), admitted);
+    assert_eq!(ids(), [first, last]);
+
+    let turn_starts = peer_requests(&control, "turn/start");
+    let wire = peer_requests(&control, "turn/steer");
+    assert_eq!(turn_starts.len(), 1);
+    assert_eq!(wire.len(), 3);
+    for (frame, expected) in wire.iter().zip([
+        "Keep the scope small.",
+        "Promoted guidance",
+        "Promoted guidance",
+    ]) {
+        let params = &frame["params"];
+        assert_eq!(params["threadId"], turn_starts[0]["params"]["threadId"]);
+        assert_eq!(params["expectedTurnId"], "native-turn");
+        assert_eq!(params["input"][0]["text"], expected);
+    }
+    std::fs::write(control.join("continue"), "").unwrap();
+    wait(|| {
+        let detail = engine.detail(&session).unwrap().session;
+        detail.turns.len() == 3
+            && detail
+                .turns
+                .iter()
+                .all(|turn| turn.status == TurnStatus::Completed)
+    })
+    .await;
+    let turn_starts = peer_requests(&control, "turn/start");
+    let inputs = turn_starts
+        .iter()
+        .map(|frame| frame["params"]["input"][0]["text"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        inputs,
+        ["Start working", "First queued text", "Last queued text"]
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_during_a_sent_steer_keeps_uncertainty_and_does_not_replay() {
+    use sphyrna_contracts::{ItemKind, SteerStatus};
+    let root = TempDir::new().unwrap();
+    let (engine, control, _) = fixture(root.path());
+    let (session, turn) = start_steerable(&engine).await;
+    let ambiguous = queue_for_steer(&engine, &session, "Possibly delivered guidance");
+    let survivor = queue_for_steer(&engine, &session, "Still queued");
+    std::fs::write(control.join("steer-hold"), "").unwrap();
+    let promotion = promote(&session, &turn, &ambiguous, "uncertain");
+    let admitted = engine.dispatch(promotion.clone());
+    assert!(admitted.accepted, "{admitted:?}");
+    wait(|| peer_requests(&control, "turn/steer").len() == 1).await;
+    let waiting = steer_summary(&engine, &session);
+    assert_eq!(
+        waiting.latest_steer.unwrap().status,
+        SteerStatus::Submitting
+    );
+    assert_eq!(waiting.queue.entries[0].id, ambiguous);
+    assert!(
+        !engine
+            .dispatch(Command::RemoveQueuedMessage {
+                command_id: "remove-pending".into(),
+                session_id: session.clone(),
+                message_id: ambiguous,
+            })
+            .accepted
+    );
+    assert!(
+        !engine
+            .dispatch(direct_steer(&session, &turn, "default", "another"))
+            .accepted
+    );
+    assert!(
+        engine
+            .dispatch(Command::Interrupt {
+                command_id: "stop".into(),
+                session_id: session.clone(),
+                turn_id: turn.clone(),
+            })
+            .accepted
+    );
+    assert!(
+        !engine
+            .dispatch(direct_steer(&session, &turn, "default", "after-stop"))
+            .accepted
+    );
+    std::fs::write(control.join("interrupt-terminal"), "").unwrap();
+    wait(|| steer_summary(&engine, &session).latest_turn_status == TurnStatus::Interrupted).await;
+    let stopped = steer_summary(&engine, &session);
+    assert_eq!(stopped.latest_steer.unwrap().status, SteerStatus::Uncertain);
+    assert!(stopped.steerable_turn_id.is_none() && stopped.queue.paused);
+    assert_eq!(
+        stopped
+            .queue
+            .entries
+            .iter()
+            .map(|entry| &entry.id)
+            .collect::<Vec<_>>(),
+        [&survivor]
+    );
+    engine.shutdown().await;
+    drop(engine);
+
+    let (engine, control, _) = fixture(root.path());
+    assert_eq!(engine.dispatch(promotion), admitted);
+    let restored = steer_summary(&engine, &session);
+    assert_eq!(
+        restored.latest_steer.unwrap().status,
+        SteerStatus::Uncertain
+    );
+    assert!(
+        engine
+            .detail(&session)
+            .unwrap()
+            .session
+            .items
+            .iter()
+            .any(|item| {
+                item.kind == ItemKind::Notice && item.text.contains("Possibly delivered guidance")
+            })
+    );
+    std::fs::write(control.join("continue"), "").unwrap();
+    assert!(
+        engine
+            .dispatch(Command::ResumeQueue {
+                command_id: "resume".into(),
+                session_id: session.clone(),
+            })
+            .accepted
+    );
+    wait(|| {
+        engine.detail(&session).unwrap().session.turns.len() == 2
+            && steer_summary(&engine, &session).latest_turn_status == TurnStatus::Completed
+    })
+    .await;
+    assert_eq!(peer_requests(&control, "turn/steer").len(), 1);
+    let wire = peer_requests(&control, "turn/start");
+    assert_eq!(wire.len(), 2);
+    assert_eq!(wire[1]["params"]["input"][0]["text"], "Still queued");
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_ignores_late_steer_response_and_plan_has_no_steering_path() {
+    use sphyrna_contracts::{InteractionMode, SteerStatus, WorkModes};
+    let root = TempDir::new().unwrap();
+    let (engine, control, _) = fixture(root.path());
+    let (session, turn) = start_steerable(&engine).await;
+    std::fs::write(control.join("steer-hold"), "").unwrap();
+    assert!(
+        engine
+            .dispatch(direct_steer(&session, &turn, "default", "timeout"))
+            .accepted
+    );
+    wait(|| {
+        steer_summary(&engine, &session)
+            .latest_steer
+            .is_some_and(|steer| steer.status == SteerStatus::Uncertain)
+    })
+    .await;
+    std::fs::write(control.join("steer-reply"), "").unwrap();
+    std::fs::remove_file(control.join("steer-hold")).unwrap();
+    assert!(
+        engine
+            .dispatch(direct_steer(&session, &turn, "default", "next"))
+            .accepted
+    );
+    wait(|| {
+        steer_summary(&engine, &session)
+            .latest_steer
+            .is_some_and(|steer| steer.status == SteerStatus::Applied)
+    })
+    .await;
+    assert_eq!(
+        steer_summary(&engine, &session).latest_turn_status,
+        TurnStatus::Working
+    );
+
+    std::fs::write(control.join("continue"), "").unwrap();
+    wait(|| {
+        let observed = engine.read_session_control(&session).unwrap();
+        observed.summary.latest_turn_status == TurnStatus::Completed && !observed.runtime_present
+    })
+    .await;
+    std::fs::remove_file(control.join("continue")).unwrap();
+    let setup = engine.subscribe().snapshot.setup.unwrap();
+    let changed = engine.dispatch(Command::ConfigureWorkModes {
+        command_id: "plan".into(),
+        session_id: None,
+        expected_provider_instance: setup.provider_instance,
+        expected_draft_revision: Some(setup.work_mode_revision),
+        modes: WorkModes {
+            runtime_mode: "workspace-write".into(),
+            interaction_mode: InteractionMode::Plan,
+        },
+    });
+    assert!(changed.accepted, "{changed:?}");
+    let plan = engine.dispatch(Command::StartSession {
+        command_id: "start-plan".into(),
+        text: "Plan".into(),
+    });
+    assert!(plan.accepted, "{plan:?}");
+    let plan_session = plan.session_id.unwrap();
+    let plan_turn = plan.turn_id.unwrap();
+    wait(|| peer_requests(&control, "turn/start").len() == 2).await;
+    assert!(
+        !engine
+            .dispatch(direct_steer(
+                &plan_session,
+                &plan_turn,
+                "default",
+                "plan-steer"
+            ))
+            .accepted
+    );
+    assert!(
+        steer_summary(&engine, &plan_session)
+            .steerable_turn_id
+            .is_none()
+    );
+    assert_eq!(peer_requests(&control, "turn/steer").len(), 2);
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn codex_turn_progress_fences_prior_usage_and_keeps_plan_and_tasks_after_restart() {
+    use sphyrna_contracts::{
+        EngineUpdate, HistoryWindow, TaskStatus, TurnUsageCoverage, TurnUsageSource,
+    };
+    let directory = TempDir::new().unwrap();
+    let (engine, _, _) = fixture_for(directory.path(), "turn-progress");
+    ready(&engine).await;
+    let mut events = engine.subscribe().events;
+    let started = engine.dispatch(Command::StartSession {
+        command_id: "start-progress".into(),
+        text: "report a plan and tasks".into(),
+    });
+    assert!(started.accepted, "{started:?}");
+    let session = started.session_id.unwrap();
+    wait(|| {
+        engine.read_session_control(&session).is_ok_and(|state| {
+            state
+                .latest_turn
+                .is_some_and(|turn| turn.status == TurnStatus::Completed)
+        })
+    })
+    .await;
+    let mut live_ids = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let EngineUpdate::TurnChanged { turn, .. } = event.update
+            && let Some(tasks) = turn.progress.and_then(|progress| progress.tasks)
+        {
+            live_ids.push(
+                tasks
+                    .steps
+                    .into_iter()
+                    .map(|step| step.id)
+                    .collect::<Vec<_>>(),
+            );
+        }
+    }
+    assert!(live_ids.len() >= 2);
+    assert!(live_ids.iter().all(|ids| ids == &["step-1", "step-2"]));
+    engine.shutdown().await;
+    drop(engine);
+
+    let (reopened, _, _) = fixture_for(directory.path(), "turn-progress");
+    let first = reopened
+        .read_session_history(&session, HistoryWindow::Latest)
+        .unwrap()
+        .entries
+        .pop()
+        .unwrap();
+    let first_progress = first.progress.unwrap();
+    let first_usage = first_progress.usage.unwrap();
+    assert_eq!(first_usage.source, TurnUsageSource::CodexThreadCounters);
+    assert_eq!(first_usage.coverage, TurnUsageCoverage::Complete);
+    assert_eq!(first_usage.counts.input_tokens, Some(260));
+    assert_eq!(first_usage.counts.output_tokens, Some(25));
+    assert_eq!(first_progress.context.unwrap().used_tokens, 175);
+    assert_eq!(first.plan_count, 1);
+    let tasks = first_progress.tasks.unwrap();
+    assert_eq!(tasks.steps[0].status, TaskStatus::Completed);
+    assert_eq!(tasks.steps[1].status, TaskStatus::InProgress);
+
+    let follow = reopened.dispatch(Command::SendMessage {
+        command_id: "resume-progress".into(),
+        session_id: session.clone(),
+        text: "repeat counters".into(),
+    });
+    assert!(follow.accepted, "{follow:?}");
+    wait(|| {
+        reopened
+            .read_session_control(&session)
+            .unwrap()
+            .latest_turn
+            .is_some_and(|turn| turn.position == 1 && turn.status == TurnStatus::Completed)
+    })
+    .await;
+    reopened.shutdown().await;
+    drop(reopened);
+
+    let (restored, _, _) = fixture_for(directory.path(), "turn-progress");
+    let page = restored
+        .read_session_history(&session, HistoryWindow::Latest)
+        .unwrap();
+    assert_eq!(page.entries.len(), 2);
+    let progress = page.entries[1].progress.as_ref().unwrap();
+    let usage = progress.usage.unwrap();
+    assert_eq!(usage.coverage, TurnUsageCoverage::Complete);
+    assert_eq!(usage.counts.input_tokens, Some(80));
+    assert_eq!(usage.counts.output_tokens, Some(14));
+    assert_eq!(usage.counts.cached_input_tokens, Some(8));
+    assert_eq!(usage.counts.reasoning_output_tokens, Some(7));
+    assert_eq!(progress.context.unwrap().used_tokens, 38);
+    assert_eq!(progress.context.unwrap().max_tokens, Some(1000));
+    assert_eq!(
+        page.entries[0].progress.as_ref().unwrap().usage,
+        Some(first_usage)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_titles_use_a_dedicated_read_only_request_and_keep_fallback_on_invalid_output() {
+    let root = TempDir::new().unwrap();
+    let (engine, control, workspace) = fixture(root.path());
+    ready(&engine).await;
+    let setting = engine.dispatch(Command::SaveSetting {
+        command_id: "title-model".into(),
+        setting: sphyrna_contracts::Setting {
+            key: sphyrna_contracts::TITLE_MODEL_SETTING_KEY.into(),
+            value: serde_json::json!({"providerInstance":"default","model":"scripted-model","effort":"low"}),
+        },
+    });
+    assert!(setting.accepted, "{setting:?}");
+    let command = Command::StartSession {
+        command_id: "first-title".into(),
+        text: "Explain the transaction boundaries".into(),
+    };
+    let receipt = engine.dispatch(command.clone());
+    assert!(receipt.accepted, "{receipt:?}");
+    let session = receipt.session_id.clone().unwrap();
+    assert_eq!(engine.dispatch(command), receipt);
+    wait(|| {
+        engine.read_session_control(&session).unwrap().summary.title == "Generated Codex title"
+    })
+    .await;
+    let read_calls = || -> Vec<serde_json::Value> {
+        std::fs::read_to_string(control.join("peer.jsonl"))
+            .unwrap()
+            .lines()
+            .filter_map(|row| serde_json::from_str::<serde_json::Value>(row).ok())
+            .filter(|row| row["stage"] == "title-exec")
+            .map(|row| row["value"].clone())
+            .collect()
+    };
+    let calls = read_calls();
+    assert_eq!(calls.len(), 1);
+    let args: Vec<&str> = calls[0]["arguments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    assert!(
+        args.windows(2)
+            .any(|pair| pair == ["--model", "scripted-model"])
+    );
+    assert!(
+        args.windows(2)
+            .any(|pair| pair == ["--config", r#"model_reasoning_effort="low""#])
+    );
+    let title_workspace = PathBuf::from(calls[0]["workspace"].as_str().unwrap());
+    assert_ne!(title_workspace, workspace.canonicalize().unwrap());
+    assert!(!title_workspace.exists());
+    assert!(
+        calls[0]["input"]
+            .as_str()
+            .unwrap()
+            .ends_with("Explain the transaction boundaries")
+    );
+    assert_eq!(engine.detail(&session).unwrap().session.turns.len(), 1);
+    assert!(
+        engine
+            .read_session_control(&session)
+            .unwrap()
+            .runtime_present
+    );
+    assert!(!workspace.join("title-schema.json").exists());
+
+    std::fs::write(control.join("continue"), "").unwrap();
+    wait(|| {
+        !engine
+            .read_session_control(&session)
+            .unwrap()
+            .runtime_present
+    })
+    .await;
+    std::fs::write(control.join("invalid-title"), "").unwrap();
+    let original = "Ş".repeat(80);
+    let second = engine.dispatch(Command::StartSession {
+        command_id: "invalid-title".into(),
+        text: original,
+    });
+    assert!(second.accepted, "{second:?}");
+    let second = second.session_id.unwrap();
+    wait(|| read_calls().len() == 2 && owned_count(root.path()) == 0).await;
+    assert_eq!(
+        engine.read_session_control(&second).unwrap().summary.title,
+        "Ş".repeat(64)
+    );
+    engine.shutdown().await;
 }

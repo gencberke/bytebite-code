@@ -1,9 +1,16 @@
 use serde::{Deserialize, Serialize};
-use sphyrna_contracts::{ApprovalOption, ItemKind, Question, WorkItem};
+use sphyrna_contracts::{
+    ApprovalOption, ItemKind, Question, TurnContextUsage, TurnTasks, TurnUsage, WorkItem,
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ProviderEvent {
+    SteeringReady,
+    SteerResult {
+        command_id: String,
+        result: SteerResult,
+    },
     ModelResolved {
         model: String,
     },
@@ -22,6 +29,16 @@ pub enum ProviderEvent {
     },
     Terminal {
         outcome: Outcome,
+    },
+    UsageFinalized {
+        usage: TurnUsage,
+    },
+    TasksUpdated {
+        tasks: TurnTasks,
+    },
+    UsageUpdated {
+        usage: Option<TurnUsage>,
+        context: Option<TurnContextUsage>,
     },
     ItemDelta {
         reference: String,
@@ -64,6 +81,22 @@ pub enum ProviderEvent {
     RequestResolved {
         reference: String,
     },
+    /// The provider retired its response path without an answer outcome.
+    RequestExpired {
+        reference: String,
+    },
+    /// The provider explicitly withdrew its response path.
+    RequestCancelled {
+        reference: String,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SteerResult {
+    Applied,
+    Rejected { reason: String },
+    Uncertain { reason: String },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
