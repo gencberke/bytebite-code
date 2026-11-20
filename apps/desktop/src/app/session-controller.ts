@@ -6,7 +6,8 @@ import type {
   RestartContinuation,
   SessionControl,
   Snapshot,
-  HistoryTextValue
+  HistoryTextValue,
+  HistoryWindow
 } from '../generated/contracts'
 import { SessionHistoryState } from './session-history-state.ts'
 import { HistoryCacheBudget, HistoryReadPool } from './history-cache-budget.ts'
@@ -50,6 +51,20 @@ export type SessionControllerState = {
   history?: HistoryState
   revert?: RevertState
   questionDrafts: Record<string, QuestionDraft>
+}
+
+/** A typed missing-entity read error for this Session's requested entity. */
+function missingEntity(error: unknown, sessionId: string, entityId: string) {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === 'entityNotFound' &&
+    'sessionId' in error &&
+    error.sessionId === sessionId &&
+    'entityId' in error &&
+    error.entityId === entityId
+  )
 }
 
 /** Application-lifetime ordering and drafts, shared by real and mock sources. */
@@ -275,6 +290,8 @@ export class SessionController {
         this.state.timeline?.close()
         for (const candidate of ready)
           if (candidate.ready) view.ordinaryText.adoptReady(candidate.value, candidate.sequence, candidate.ready)
+        // A published replacement ends the run of consecutive recoveries.
+        this.historyResyncs = 0
         this.update({ timeline: view, control, historyRead: undefined, ...this.conversationUpdate() })
       } else this.update({ control, ...this.conversationUpdate() })
     }
@@ -288,16 +305,7 @@ export class SessionController {
       () => {},
       (error) => {
         if (this.closed || this.currentHistory !== view) return
-        if (
-          preserve &&
-          this.historyAnchor &&
-          typeof error === 'object' &&
-          error !== null &&
-          'code' in error &&
-          error.code === 'entityNotFound' &&
-          'entityId' in error &&
-          error.entityId === this.historyAnchor
-        ) {
+        if (preserve && this.historyAnchor && missingEntity(error, selected, this.historyAnchor)) {
           this.historyAnchor = undefined
           this.historyItemAnchor = undefined
           this.historyEntryAnchor = undefined
@@ -325,9 +333,12 @@ export class SessionController {
             : typeof error === 'object' && error !== null && 'message' in error
               ? String(error.message)
               : String(error)
-        if (preparingAnchor) this.update({ historyRead: { pending: false, error: message } })
+        const recovering = view.refreshing() && !this.awaitingHistorySnapshot
+        // An exhausted allowance leaves the frozen view with history Retry for this Session.
+        if (preparingAnchor || (recovering && this.historyResyncs >= 2))
+          this.update({ historyRead: { pending: false, error: message } })
         else this.setError(message)
-        if (view.refreshing() && !this.awaitingHistorySnapshot && this.historyResyncs++ < 2)
+        if (recovering && this.historyResyncs++ < 2)
           queueMicrotask(() => {
             if (this.currentHistory === view) this.openHistory(true)
           })
@@ -346,13 +357,42 @@ export class SessionController {
           const turn = view.turns.entry(anchor.turnId)
           if (turn && turn.userMessage.id !== anchor.itemId && turn.finalAssistantMessage?.id !== anchor.itemId) {
             const items = view.items(turn.id, 'all')
-            if (!(await items.request({ kind: 'around', anchorId: anchor.itemId }))) return
-            const item = items.entry(anchor.itemId)
+            const active = turn.status === 'working' || turn.status === 'stopping'
+            // A removed nested anchor falls back within its surviving parent,
+            // where that collection opens by default, before the frozen view retires.
             if (
-              item?.work?.changeCount &&
-              !(await view
-                .changes(turn.id, item.id)
-                .request(anchor.entryId ? { kind: 'around', anchorId: anchor.entryId } : { kind: 'first' }))
+              !(await this.readNestedAnchor(
+                view,
+                (window) => items.request(window),
+                anchor.itemId,
+                active ? 'latest' : 'first',
+                () => {
+                  if (this.historyAnchor === anchor.turnId && this.historyItemAnchor === anchor.itemId) {
+                    this.historyItemAnchor = undefined
+                    this.historyEntryAnchor = undefined
+                  }
+                  anchor.itemId = undefined
+                  anchor.entryId = undefined
+                }
+              ))
+            )
+              return
+            const item = anchor.itemId ? items.entry(anchor.itemId) : undefined
+            const files = item?.work?.changeCount ? view.changes(turn.id, item.id) : undefined
+            if (
+              item &&
+              files &&
+              !(await this.readNestedAnchor(
+                view,
+                (window) => files.request(window),
+                anchor.entryId,
+                'first',
+                () => {
+                  if (this.historyItemAnchor === item.id && this.historyEntryAnchor === anchor.entryId)
+                    this.historyEntryAnchor = undefined
+                  anchor.entryId = undefined
+                }
+              ))
             )
               return
           }
@@ -377,6 +417,23 @@ export class SessionController {
         changed()
       }
     })()
+  }
+  /** Reads around a nested anchor; a typed missing anchor of this Session reads its parent's default window instead. */
+  private async readNestedAnchor(
+    view: SessionHistoryState,
+    request: (window: HistoryWindow) => Promise<boolean>,
+    anchorId: string | undefined,
+    fallback: 'first' | 'latest',
+    removed: () => void
+  ) {
+    if (!anchorId) return request({ kind: fallback })
+    try {
+      return await request({ kind: 'around', anchorId })
+    } catch (error) {
+      if (this.currentHistory !== view || !missingEntity(error, view.scope.sessionId, anchorId)) throw error
+      removed()
+      return request({ kind: fallback })
+    }
   }
   reloadHistory = () => {
     this.historyResyncs = 0
