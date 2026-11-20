@@ -11,7 +11,7 @@ holds the technical detail an issue links to. Historical package assignments are
 | [Workspace Changes read boundary](changes-read-boundary.md) | active | Workspace binding, Git configuration isolation, per-file patches and partial results for large status listings (GEN-93, GEN-95, GEN-96, GEN-99). |
 | [History text and recovery](history-recovery.md) | queued | GEN-13 findings on history text and recovery (GEN-94, GEN-97, GEN-98, GEN-100). |
 | [Paged history](paged-history-brief.md) | draft | Technical scope and acceptance matrix for the built paging ([GEN-11](https://linear.app/gencberke/issue/GEN-11)). |
-| [Structure revision after M1](structure-revision.md) | draft | Research input for the brainstorm with the owner after the M1 review ([GEN-66](https://linear.app/gencberke/issue/GEN-66)). Assigns nothing. |
+| [Hardening round after M1](structure-revision.md) | draft | Proposal for the round between M1 and M2: measurement, crash safety, one place per rule, speed by measurement and UI state, with what M2 adds on that base ([GEN-66](https://linear.app/gencberke/issue/GEN-66)). Awaits a critique and the owner's agreement; assigns nothing. |
 
 Archived plans (engine checks, Claude engine, M1 investigations, UI system
 acceptance, session work controls, Orca reference captures) are listed in the

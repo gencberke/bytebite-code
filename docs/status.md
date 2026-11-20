@@ -56,9 +56,10 @@ Two things shape every remaining feature:
   fixtures are the approved baseline ([UI parity](workflows/ui-parity.md)).
 - **Code structure:** the structure changes from the architecture plan are tracked
   under [GEN-55](https://linear.app/gencberke/issue/GEN-55). Each one is the first step of the feature it blocks
-  ([architecture](architecture.md#planned-structure-changes)). The larger
-  revision after M1 is shaped with the owner; its research input is the
-  [structure revision](plans/structure-revision.md) plan.
+  ([architecture](architecture.md#planned-structure-changes)). The round
+  after M1 that hardens it and prepares M2 is drafted in the
+  [structure revision](plans/structure-revision.md) plan; it waits for a
+  critique and the owner's agreement.
 
 ## Before you work
 

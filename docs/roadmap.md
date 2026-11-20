@@ -77,10 +77,10 @@ The proposed architecture sizing point is after accepted M1 and before M2
 orchestration: [GEN-66](https://linear.app/gencberke/issue/GEN-66) reconciles the
 delivered source with the remaining structure work and proposes bounded slices.
 M1's feature prerequisites remain in M1. This is not a blanket rewrite or an
-assumption that every proposal will still be needed. A source scan of
-2026-11-20 is recorded as input in the
-[structure revision](plans/structure-revision.md) plan; the owner shapes the
-revision with the lead session after the M1 review.
+assumption that every proposal will still be needed. The
+[structure revision](plans/structure-revision.md) plan holds the draft of that
+round, written with the owner on 2026-11-20; it waits for a critique and the
+owner's agreement.
 
 ## M1 delivery order
 

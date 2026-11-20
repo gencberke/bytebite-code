@@ -173,9 +173,10 @@ changes that M2 orchestration needs. It covers child and independent Sessions,
 background continuation, workspace ownership and window-close lifetime. It does
 not move the prerequisite changes above out of M1 or reactivate the historical
 rewrite. A substantial revision needs a concrete scope agreed with the owner;
-performance changes use GEN-62's measurements. A source scan of 2026-11-20 is
-recorded as input in the [structure revision](plans/structure-revision.md)
-plan; the owner shapes the revision with the lead session after the M1 review.
+performance changes use GEN-62's measurements. The
+[structure revision](plans/structure-revision.md) plan holds the draft of that
+scope, written with the owner on 2026-11-20; it is not agreed yet, and the
+limits above hold until it is.
 
 ## Current durable-history boundary
 
