@@ -148,6 +148,11 @@ probe claims no native performance benefit.
 When the affected coverage is unknown, say so and choose checks deliberately;
 unknown coverage never silently selects zero checks.
 
+Native timings come from the release profile: `pnpm native:build --release
+--stage` builds and stages it with an identity record, and `--release` makes
+the native runner use it ([release-profile build](testing-native.md#release-profile-build-for-measurements)).
+Debug-build timings are not performance evidence.
+
 ## Command routes
 
 Run from the repository root. `pnpm docs:check` plus whitespace checks covers

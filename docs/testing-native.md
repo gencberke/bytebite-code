@@ -302,6 +302,7 @@ Run from the repository root:
 | `pnpm test:app` | Shared controller/world checks for ordering, background consistency, reset and cancellation. |
 | `pnpm test:native --mock` | All ten mock journeys through the shared UI in the isolated native webview; captures, unchanged host store and zero provider traffic. The acceptance-only mock host mode suppresses automatic provider checks; ordinary builds and real native cases always check. Separate from real acceptance. |
 | `pnpm check` | Sixteen steps: documentation structure, Rust boundaries, tooling tests, `cargo fmt --check`, Prettier format, clippy, normal host compile without acceptance, UI typecheck, lint, `check:ui`, generated-type freshness, app tests, rendered-component tests, engine and checkpoint integration and wire serialization, the detail-stream cost check, then the default `pnpm test:native` run (it builds the native app first). Every step runs even after a failure. `--quick` omits only that last step and opens no windows; the full command opens test windows and needs the owner's word ([testing](testing.md#command-routes)). The native build runs the UI typecheck and Vite production build, including the fixture gallery. |
+| `pnpm test:native` arguments | Every argument must be a suite flag, `--built`, `--release` or `--case <id>`; anything else, such as a misspelt flag or several flags passed as one shell word, exits 2 naming it before anything is built or opened. |
 | `pnpm test:native` | Builds the external peers and the real Tauri binary, then drives the A, C, deterministic H, N, PH, T and PJ suites, the controls and [M1 closeout cases](#m1-closeout), scripted Claude `CS1`–`CS6` and the scripted work modes through the bundled frontend with embedded WebDriver. Every suite runs all of its cases even after a failure. Exit 0 passed, 1 failed, 3 when nothing failed but physical input was not exercised; `results.json` starts as `running` and a run that ends without an outcome is recorded as failed. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
 | `pnpm test:engine` | Real-process lifecycle/approval/discovery/ownership regressions, real SQLite rollback/restart invariants and contract wire serialization. |
 | `pnpm test:codex:native` | Build and run only C1, C2-command, C2-file, C2-permission, C3, C4, C5-exit, C5-capability and C6 with the production Codex adapter and external native-protocol peer. |
@@ -512,6 +513,25 @@ This avoids the observed rebuilt launchd helper Documents-consent prerequisite
 without changing production runtime policy or macOS security settings. Normal
 development launches from protected folders can still require consent. Stage
 cleanup receipts and executable hashes are part of acceptance evidence.
+
+## Release-profile build for measurements
+
+`pnpm native:build --release --stage` builds the host (acceptance feature and
+configuration, no packaging), the runtime launcher and the scripted/fake
+providers in the release profile, stages them like the native runner does and
+writes `identity.json` beside the staged `bin/`: source commit and
+uncommitted-change identity, whether it changed during the build, profile,
+Cargo features per package, the exact build commands and the SHA-256 of every
+staged executable. A copy goes to `artifacts/native-build/<time>/identity.json`;
+`artifacts/native-build/latest-stage.txt` names the stage, which stays until it is
+removed by hand. The host keeps the acceptance feature, so the embedded WebDriver
+is part of every measured build.
+
+To drive cases with release executables, add `--release` to a runner command:
+`pnpm test:native --built --release …` stages `target/release`, and without
+`--built` the runner builds the release profile first. `source.json` then records
+`"profile": "release"` and `staging.json` the hashes of the release executables
+run. Compare those hashes with the identity record to tie a measurement to its build.
 
 ## Evidence limits
 

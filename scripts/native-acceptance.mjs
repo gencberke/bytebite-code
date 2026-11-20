@@ -4,8 +4,16 @@ import { mkdir, mkdtemp, readFile, writeFile, copyFile, cp, link, rm } from 'nod
 import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { stageProcesses, cleanupStage, preserveFixtures } from './process-staging.mjs'
+import { stageProcesses, cleanupStage, preserveFixtures, nativeExecutables } from './process-staging.mjs'
 import { sourceChanged, sourceIdentity } from './source-identity.mjs'
+import { NATIVE_USAGE, parseNativeArguments } from './native-arguments.mjs'
+
+try {
+  parseNativeArguments(process.argv.slice(2))
+} catch (error) {
+  console.error(`${error.message}\n${NATIVE_USAGE}`)
+  process.exit(2)
+}
 
 // pbpaste and pbcopy transcode through the caller's locale. Without a UTF-8
 // one they turn non-ASCII clipboard text into "?", which fails every copy
@@ -44,11 +52,12 @@ if (!process.argv.includes('--runner')) {
   const installedTitles = process.argv.includes('--installed-titles')
   const source = sourceIdentity()
   const reusedBuild = process.argv.includes('--built')
+  const profile = process.argv.includes('--release') ? 'release' : 'debug'
   const recordSource = (after) => {
     const changed = after ? sourceChanged(source, after) : null
     writeFileSync(
       join(run, 'source.json'),
-      JSON.stringify({ source, sourceChangedDuringRun: changed, reusedBuild }, null, 2)
+      JSON.stringify({ source, sourceChangedDuringRun: changed, reusedBuild, profile }, null, 2)
     )
     if (changed)
       console.log('Warning: files changed during native acceptance. The result does not describe one exact tree.')
@@ -116,7 +125,10 @@ if (!process.argv.includes('--runner')) {
   })
   if (!reusedBuild) {
     console.log('Building native acceptance application')
-    const build = spawnSync('pnpm', ['native:build'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    const build = spawnSync('pnpm', ['native:build', ...(profile === 'release' ? ['--release'] : [])], {
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024
+    })
     await writeFile(join(run, 'build.log'), `${build.stdout ?? ''}${build.stderr ?? ''}${build.error ?? ''}`)
     if (build.status !== 0) {
       await writeFile(
@@ -127,15 +139,7 @@ if (!process.argv.includes('--runner')) {
       process.exit(build.status ?? 1)
     }
   }
-  const stage = await stageProcesses(
-    [
-      'sphyrna-desktop',
-      'sphyrna-fake-provider',
-      'sphyrna-runtime-launcher',
-      'sphyrna-scripted-codex',
-      'sphyrna-scripted-claude'
-    ].map((name) => resolve('target/debug', name))
-  )
+  const stage = await stageProcesses(nativeExecutables(profile))
   const stagedRun = join(stage.root, 'run')
   let result
   let failure
