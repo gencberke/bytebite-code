@@ -142,7 +142,7 @@ export class CodexApp {
     this.result.capabilities = this.browser.capabilities
     await this.browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
   }
-  async selectSession(id) {
+  async selectSession(id, { expand = true } = {}) {
     const row = this.browser.$(
       id ? `[data-session-row-id="${id}"] [role="button"]` : '[data-session-row-id] [role="button"]'
     )
@@ -150,7 +150,7 @@ export class CodexApp {
     await row.click()
     await this.browser.$('[data-turn-status]').waitForExist({ timeout: 15000 })
     if (id) assert.equal((await this.identity()).session, id)
-    await this.expandWork()
+    if (expand) await this.expandWork()
   }
   async newSession() {
     await this.browser.$('nav[aria-label="Sidebar"]').$('button*=New session').click()

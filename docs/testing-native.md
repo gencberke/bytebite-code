@@ -232,7 +232,9 @@ red/green results, images and remaining PH/physical-input limits.
 
 `pnpm test:native --ui-parity --case chat-scroll` exercises real streaming,
 near-end following, reader-held settlement, Jump to latest, same-Session
-continuation, confirmed Stop, retained draft/navigation and actual file effect.
+continuation, confirmed Stop and actual file effect. It reselects the Session
+without expanding its work and checks that both Turns stay folded, the draft
+survives, and the view lands at the end with Jump to latest hidden.
 It saves light/dark and full/reduced-motion states plus a narrow view. Its
 viewport positioning uses DOM scrolling, not domain injection or physical input
 acceptance. A motion-mode screenshot alone does not verify animation timing.

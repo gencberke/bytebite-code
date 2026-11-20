@@ -92,10 +92,14 @@ export async function chatScroll(app) {
   await app.appearance('stopped')
 
   await app.newSession()
-  await app.selectSession(session)
+  // Inspect the initial view before expansion clicks move the reader away from the end.
+  await app.selectSession(session, { expand: false })
+  await waitForHistoryContent(app.browser)
   await atEnd(app)
+  assert.equal(await app.browser.$('button=Jump to latest').isExisting(), false)
   assert.equal(await message(app).getValue(), 'Keep my unsent draft')
   assert.equal((await app.browser.$$('[data-turn-status]')).length, 2)
+  assert.equal((await app.browser.$$('[data-slot="turn-bar"][aria-expanded="false"]')).length, 2)
   const traffic = (await app.records()).filter((record) => record.direction === 'out')
   assert.equal(traffic.filter((record) => record.message.method === 'turn/start').length, 2)
   assert.equal(traffic.filter((record) => record.message.method === 'turn/interrupt').length, 1)
@@ -103,7 +107,7 @@ export async function chatScroll(app) {
   await app.appearance('narrow-reselected')
   app.result.scroll = { nearEnd, reading, afterReselect: await metrics(app) }
   app.result.assertions.push(
-    'Native streamed reply follows the end; reading older content survives settlement; Jump to latest returns to the end; second Turn uses the same Session; confirmed Stop and navigation retain the draft; real provider file effect and exact start/interrupt counts'
+    'Native streamed reply follows the end; reading older content survives settlement; Jump to latest returns to the end; second Turn uses the same Session; reopening after confirmed Stop lands at the end with both Turns folded and the draft intact; real provider file effect and exact start/interrupt counts'
   )
   assert.equal(nearEnd.jumpVisible, false, 'the existing near-end following zone does not show Jump')
 }
