@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { rm } from 'node:fs/promises'
+import { mkdir, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { until } from './codex-app.mjs'
 import { inspect, passiveStartup } from './durable-history.mjs'
@@ -54,31 +54,38 @@ export async function providerState(app) {
   await checkAgain().click()
   await state('ready')
   await close()
-  await app.connectionDetails()
-  await browser.$('input[aria-label="Workspace path"]').setValue(join(app.workspace, 'missing-folder'))
-  await app.checkCodex()
-  await until(
-    async () =>
-      (await browser.$('[data-slot="provider-setup"]').getText()).includes('Choose an existing workspace directory'),
-    'invalid workspace refused'
-  )
-  await settings()
-  await app.gate('older-version')
-  await checkAgain().click()
-  await state('unsupported')
-  assert.match(await row().getText(), /Install Codex 0\.167\.0 or newer/)
-  await app.appearance('settings-older-version')
-  const resize = async (width, height) => {
-    await browser.setWindowSize(width, height)
-    const inner = await browser.execute(() => ({ width: innerWidth, height: innerHeight }))
-    await browser.setWindowSize(width * 2 - inner.width, height * 2 - inner.height)
+  const folder = join(app.workspace, 'fixture-project')
+  const hidden = `${folder}-hidden`
+  await mkdir(folder)
+  await app.seedProject(folder)
+  await rename(folder, hidden)
+  try {
+    await app.chooseProject('fixture-project')
+    await until(
+      async () =>
+        (await browser.$('[data-slot="provider-setup"]').getText()).includes('Choose an existing workspace directory'),
+      'invalid workspace refused'
+    )
+    await settings()
+    await app.gate('older-version')
+    await checkAgain().click()
+    await state('unsupported')
+    assert.match(await row().getText(), /Install Codex 0\.167\.0 or newer/)
+    await app.appearance('settings-older-version')
+    const resize = async (width, height) => {
+      await browser.setWindowSize(width, height)
+      const inner = await browser.execute(() => ({ width: innerWidth, height: innerHeight }))
+      await browser.setWindowSize(width * 2 - inner.width, height * 2 - inner.height)
+    }
+    await resize(760, 850)
+    await app.appearance('settings-narrow')
+    await resize(1280, 850)
+    await close()
+    assert.equal(await browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
+    assert.match(await browser.$('[data-slot="provider-setup"]').getText(), /Choose an existing workspace directory/)
+  } finally {
+    await rename(hidden, folder)
   }
-  await resize(760, 850)
-  await app.appearance('settings-narrow')
-  await resize(1280, 850)
-  await close()
-  assert.equal(await browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
-  assert.match(await browser.$('[data-slot="provider-setup"]').getText(), /Choose an existing workspace directory/)
   await settings()
   await rm(join(app.control, 'older-version'))
   await app.gate('newer-version')
@@ -95,6 +102,7 @@ export async function providerState(app) {
   )
   await close()
   await app.gate('extended-model-catalog')
+  await app.chooseProject('fixture-project')
   await app.setup()
   assert.equal(await browser.$('[data-slot="provider-version-notice"]').isExisting(), false)
   assert.match(await browser.$('button[aria-label="Model and options, Codex"]').getText(), /Scripted Codex model/)

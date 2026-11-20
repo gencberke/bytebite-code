@@ -177,6 +177,9 @@ its Project, pinned and unread. Changes to any of these arrive as live updates.
 - Side panel (after T3 Code's right panel): each Session keeps its own side panel, open or closed and showing its tool list or one tool. The window bar's side panel button opens or closes the selected Session's panel; it reopens on the tool shown last, otherwise on the tool list. The list offers only available tools (Changes today, letter D); a tool's letter opens it while focus is not in a text field, and the arrow keys move between tools. A tool's back button returns to the list. ⌘⇧D shows Changes, or closes the panel when it already shows Changes. As in T3 Code the panels survive a restart (owner choice 2026-11-20): they are kept in the settings store's `sidePanels` key ([Settings storage](settings-storage.md#defined-keys)), and a deleted Session's panel is dropped on the next save.
 - New session: the Project picker lists existing Projects, "Without a project" and "Add project…". A new draft defaults to "Without a project". The app allocates the workspace on first send. The Session then shows its saved workspace above the conversation. Earlier projectless Sessions keep their folders in Recents and can continue there. To start new work in an existing folder, add it as a Project. A "+" on each group header starts a draft in that Project.
 - A Session without a Project offers "Make this folder a project".
+- New session checks the provider automatically for the selected target. Setup
+  errors offer a retry in the launch view. Settings › Providers contains the
+  provider version, command and manual Check again action (D-55).
 - Shortcuts from answer 13 that this screen layer now owns: ⌘N new session, ⌘↑ and ⌘↓ previous and next Session in list order.
 
 ## Acceptance

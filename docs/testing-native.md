@@ -79,7 +79,7 @@ pending-fixture pairs in light and dark under `ui-parity/pairs/`.
 
 `pnpm test:native --ui-parity --case providers` exercises the real default Codex
 source through compact Providers settings: held automatic check, stale catalog
-after a failed refresh, retry, an older release with an invalid typed workspace,
+after a failed refresh, retry, an older release with a missing Project folder,
 and a newer release with successful first work after correcting the workspace.
 Only the external peer is scripted. The case captures light/dark, full/reduced
 motion and a 760-pixel narrow view. It verifies that the newer release clears
@@ -597,8 +597,8 @@ cases to the default native run. Use `pnpm test:native --projects` or
 `--case PJ1` through `PJ6`; `--case PJMigration` runs success and rollback.
 Use `pnpm test:native --built --projects --case PJManaged` for the managed
 workspace launch and relaunch without a preselected workspace. The case uses
-isolated app data outside the checkout and captures the picker, connection
-details and workspace notice alongside their fixtures in light and dark.
+isolated app data outside the checkout and captures the picker and workspace
+notice alongside their fixtures in light and dark.
 Fixtures under `tests/fixtures/projects-and-sessions/` are an unchanged logical
 dump from the accepted 1b native N2 run, with provenance and hashes.
 

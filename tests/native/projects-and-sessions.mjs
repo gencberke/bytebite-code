@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename as renameFile, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
@@ -11,7 +11,6 @@ const dbPath = (app) => join(app.dataDir, 'history.sqlite3')
 const sessions = (app) => inspect(app).history.sessions
 const managedCaptures = [
   ['picker', '[data-slot="popover-content"]', 'new-session/new-session', 'managedPickerOpen'],
-  ['connection', '[data-slot="provider-setup"]', 'new-session/launch-connection', 'managedDetailsOpen'],
   ['workspace', '[data-slot="workspace-session"]', 'session-list/workspace-session', 'managed']
 ]
 function projects(app) {
@@ -128,7 +127,6 @@ async function rename(app, selector, value) {
   await app.browser.keys('Enter')
 }
 async function setupTarget(app) {
-  await app.checkCodex()
   await until(
     async () => !(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly')),
     'target ready',
@@ -224,12 +222,7 @@ async function managedLaunch(app) {
   await managed().click()
   await until(async () => (await project().getAttribute('aria-expanded')) === 'false', 'Project picker closed')
   await readyToSend()
-  await app.connectionDetails()
-  assert.equal(await browser.$('[data-slot="managed-workspace"]').getText(), 'Without a project')
-  assert.equal(await browser.$('input[aria-label="Workspace path"]').isExisting(), false)
-  await until(() => browser.$('button=Check Codex').isEnabled(), 'managed provider check settled')
-  await browser.execute(() => document.activeElement?.blur?.())
-  await managedCapture(app, ...managedCaptures[1].slice(0, 2))
+  assert.equal(await browser.$('button=Connection details').isExisting(), false)
   if (await exists(scratch)) assert.deepEqual(await readdir(scratch), [], 'workspace allocation waits for first send')
 
   await app.gate('continue')
@@ -242,7 +235,7 @@ async function managedLaunch(app) {
   assert.equal(first.workspace.startsWith(`${scratch}/`), true)
   const notice = browser.$('[data-slot="workspace-session"]')
   assert.equal(await notice.getText(), first.workspace)
-  await managedCapture(app, ...managedCaptures[2].slice(0, 2))
+  await managedCapture(app, ...managedCaptures[1].slice(0, 2))
 
   await app.newSession()
   assert.equal(await project().getText(), 'Without a project')
@@ -300,7 +293,7 @@ async function managedLaunch(app) {
     'Managed launch is ready without the folder chooser and creates no workspace until the first message',
     'Two projectless Sessions have separate app-managed folders and appear under Recents',
     'Both histories survive relaunch and the follow-up resumes the original Codex conversation in its original folder',
-    'Light and dark fixture and app captures cover the picker, connection details and saved workspace notice'
+    'Light and dark fixture and app captures cover the picker and saved workspace notice'
   )
 }
 
@@ -436,18 +429,13 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     if (process.env.SPHYRNA_MANUAL_PICKER !== '1') app.result.inputLimit = 'Native folder chooser was not exercised'
   })
   await scenario('PJ2', async (app) => {
+    const third = await create(app, 'Folder Session')
     const a = await add(app, await folder())
     const b = await add(app, await folder())
     await draftProject(app, a)
     const first = await create(app, 'First Project Session')
     await draftProject(app, b)
     const second = await create(app, 'Second Project Session')
-    await app.newSession()
-    app.workspace = await folder()
-    await app.setup()
-    await app.send('Folder Session')
-    const third = (await app.identity()).session
-    await app.terminal('completed')
     const before = await saved(app, 'before-relaunch')
     assert.equal(before.history.sessions.find((s) => s.id === first).projectId, a.id)
     assert.equal(before.history.sessions.find((s) => s.id === second).projectId, b.id)
@@ -486,7 +474,9 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     await app.browser.$('button[aria-label="New session tab"]').click()
     await app.browser.$('[data-tab-id="#new-session"][data-current="true"]').waitForExist()
     await app.browser.$(`[data-tab-id="${first}"]`).waitForExist()
-    app.workspace = await folder()
+    const otherWorkspace = await folder()
+    await app.seedProject(otherWorkspace)
+    await app.chooseProject(basename(otherWorkspace))
     await app.setup()
     // Gate settlement while another Session is selected.
     await rm(join(app.control, 'continue'))

@@ -79,11 +79,15 @@ const config = (app, value) =>
 const scriptedCalls = async (app) =>
   (await jsonLines(join(app.control, 'peer.jsonl'))).filter((entry) => entry.stage === 'title-exec')
 
+export async function prepareScriptedTitles(app) {
+  await mkdir(app.control, { recursive: true })
+  await app.gate('extended-model-catalog')
+  await config(app, { mcp_servers: userMcp })
+}
+
 export async function scriptedTitles(app, capture) {
   const pick = { providerInstance: 'default', model: 'alternate', effort: 'high' }
   const option = JSON.stringify([pick.providerInstance, pick.model])
-  await app.gate('extended-model-catalog')
-  await config(app, { mcp_servers: userMcp })
   await app.setup()
   await page(app, 'General')
   await waitSave(app, 'saved')

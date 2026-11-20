@@ -99,9 +99,6 @@ export async function chooseProvider(app, name) {
 async function chooseProfile(app, name) {
   const { browser } = app
   await chooseProvider(app, name)
-  await app.connectionDetails()
-  await browser.$('input[aria-label="Workspace path"]').setValue(app.workspace)
-  await app.checkCodex()
   await until(
     async () => !(await browser.$('textarea[aria-label="Message"]').getProperty('readOnly')),
     'ready to send with named profile'

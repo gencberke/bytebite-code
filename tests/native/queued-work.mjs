@@ -181,7 +181,6 @@ export function captureSteeringReceiptFixtures(app) {
 
 /** UI commands, durable store and real Codex adapter; only the external peer is scripted. */
 export async function queuedWork(app) {
-  await app.gate('extended-model-catalog')
   await app.setup()
   await app.send('Start the queue fixture')
   await app.partial()

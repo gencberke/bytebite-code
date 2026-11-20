@@ -32,7 +32,7 @@ import {
 } from './provider-updates.mjs'
 import { appearanceSettings } from './appearance-settings.mjs'
 import { applicationSettings } from './application-settings.mjs'
-import { scriptedTitles } from './session-titles.mjs'
+import { prepareScriptedTitles, scriptedTitles } from './session-titles.mjs'
 import { editorLinks } from './editor-links.mjs'
 import { localErrorLog } from './local-error-log.mjs'
 import { restartContinuation } from './restart-continuation.mjs'
@@ -238,13 +238,6 @@ async function openTurns(app) {
 
 const message = (app) => app.browser.$('textarea[aria-label="Message"]')
 
-/** The setup check opens Connection details; the launch states are compared with it closed. */
-async function closeConnectionDetails(app) {
-  const disclosure = app.browser.$('button=Connection details')
-  if ((await disclosure.isExisting()) && (await disclosure.getAttribute('aria-expanded')) === 'true')
-    await disclosure.click()
-}
-
 /** The window size includes its title bar; grow it until the page itself has the size. */
 async function viewport(browser, width, height) {
   await browser.setWindowSize(width, height)
@@ -261,15 +254,6 @@ async function ready(app) {
   )
 }
 
-async function folderTarget(app, path) {
-  await app.newSession()
-  await app.connectionDetails()
-  await app.browser.$('input[aria-label="Workspace path"]').setValue(path)
-  await app.checkCodex()
-  await ready(app)
-  await closeConnectionDetails(app)
-}
-
 async function projectTarget(app, name) {
   await app.browser.$(`button[aria-label="New session in ${name}"]`).click()
   await until(
@@ -278,14 +262,12 @@ async function projectTarget(app, name) {
       (await app.browser.$('button[aria-label="Project"]').getText()).includes(name),
     `draft in ${name}`
   )
-  await app.checkCodex()
   await ready(app)
-  await closeConnectionDetails(app)
 }
 
 async function start(app, text) {
   await app.send(text)
-  return (await app.identity()).session
+  return app.browser.$('[data-session-id]').getAttribute('data-session-id')
 }
 
 async function settledTurns(app, count) {
@@ -406,7 +388,10 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await mkdir(app.control, { recursive: true })
     await app.gate('extended-model-catalog')
   })
-  await scenario('queue', 'ordinary', queuedWork)
+  await scenario('queue', 'ordinary', queuedWork, async (app) => {
+    await mkdir(app.control, { recursive: true })
+    await app.gate('extended-model-catalog')
+  })
   await scenario('queue-recovery', 'ordinary', queuedRecovery)
   await scenario('questions', 'question-number', questionAnswers)
   await scenario('question-stop', 'question-number', questionStop)
@@ -414,35 +399,30 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   await scenario('question-expiry', 'question-preclose', questionExpiry)
 
   // Launch view, sidebar organization, a streaming and a settled Turn, follow-up while working.
-  await scenario('main', 'ordinary', async (app) => {
-    const paths = await folders(['sphyrna', 'ledger-api', 'scratch'])
-    app.workspace = paths.scratch
-    await shot(app, 'launch-first')
-    await app.connectionDetails()
-    await app.browser.$('input[aria-label="Workspace path"]').setValue(paths.scratch)
-    await app.checkCodex()
-    const sidebarRow = app.browser.$(`[data-session-row-id="${design}"]`)
-    await until(async () => (await sidebarRow.getText()).includes('Codex peer is working.'), 'live sidebar reply')
+  const main = async (app) => {
     await ready(app)
-    // Ready and checked, as in the readyDetailsOpen fixture.
-    await app.connectionDetails()
-    await shot(app, 'launch-connection-open')
-    await closeConnectionDetails(app)
+    assert.equal(await app.browser.$('button=Connection details').isExisting(), false)
     await shot(app, 'launch-folder')
-    for (const name of ['sphyrna', 'ledger-api'])
-      if (!(await dispatch(app, { kind: 'addProject', commandId: randomUUID(), folder: paths[name] })).accepted)
-        throw new Error(`Project ${name} was not added`)
-    await projectTarget(app, 'sphyrna')
+    await app.gate('continue')
+    await start(app, 'Scratch notes on the release checklist')
+    await settledTurns(app, 1)
+    await rm(join(app.control, 'continue'))
+    await app.newSession()
+    for (const name of ['sphyrna', 'ledger-api']) await app.seedProject(join(app.workspace, '..', name))
+    await app.chooseProject('sphyrna')
+    await ready(app)
+    assert.equal(await app.browser.$('button=Connection details').isExisting(), false)
     await shot(app, 'launch-project')
     await app.browser.$('button[aria-label="Model and options, Codex"]').click()
     await app.browser.$('input[placeholder="Search models"]').waitForDisplayed()
     await shot(app, 'launch-model-open')
-    await until(async () => (await sidebarRow.getText()).includes('Codex peer finished.'), 'settled sidebar reply')
     await app.browser.keys('Escape')
 
     // First Turn held by the peer: streaming text and running work.
     const design = await start(app, 'Design reference HTML')
     await app.partial()
+    const sidebarRow = app.browser.$(`[data-session-row-id="${design}"]`)
+    await until(async () => (await sidebarRow.getText()).includes('Codex peer is working.'), 'live sidebar reply')
     await shot(app, 'working')
     // UI-3/J04: drafting stays editable and Stop keeps the composer send slot.
     assert.equal(await message(app).getProperty('readOnly'), false, 'message box is editable while a Turn works')
@@ -457,6 +437,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     app.result.assertions.push('UI-3/J04: draft typed while working; Stop stays in the composer')
     await app.gate('continue')
     await app.terminal('completed', { expand: false })
+    await until(async () => (await sidebarRow.getText()).includes('Codex peer finished.'), 'settled sidebar reply')
     await shot(app, 'settled-folded')
     await openTurns(app)
     await shot(app, 'settled-expanded')
@@ -471,9 +452,6 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await settledTurns(app, 1)
     await projectTarget(app, 'ledger-api')
     const payments = await start(app, 'Add idempotency keys to payments')
-    await settledTurns(app, 1)
-    await folderTarget(app, paths.scratch)
-    await start(app, 'Scratch notes on the release checklist')
     await settledTurns(app, 1)
     await dispatch(app, { kind: 'pinSession', commandId: randomUUID(), sessionId: chart, pinned: true })
     await dispatch(app, { kind: 'markSession', commandId: randomUUID(), sessionId: design, unread: true })
@@ -523,12 +501,13 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await viewport(app.browser, 760, 700)
     await shot(app, 'narrow-settled')
     await viewport(app.browser, VIEWPORT.width, VIEWPORT.height)
+  }
+  await scenario('main', 'ordinary', main, async (app) => {
+    const paths = await folders(['sphyrna', 'ledger-api', 'scratch'])
+    app.workspace = paths.scratch
   })
 
   // A live approval, then its receipt after the provider resolves it.
-    const expanded = await card.getText()
-    assert.match(expanded, /Allow it again until this turn ends/)
-    assert.doesNotMatch(expanded, /"networkApprovalContext"|"threadId"/)
   await scenario('approval', 'approval-command', async (app) => {
     await app.setup()
     await start(app, 'Add a comment to src/a.ts.')
@@ -544,6 +523,9 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     assert.match(summary, /Allow for this turn/)
     assert.match(summary, /Decline/)
     await details.click()
+    const expanded = await card.getText()
+    assert.match(expanded, /Allow it again until this turn ends/)
+    assert.doesNotMatch(expanded, /"networkApprovalContext"|"threadId"/)
     // The card keeps its focus ring in the fixture; the click left focus on Details.
     await app.browser.execute(() => document.querySelector('[data-slot="request-card"]')?.focus())
     await shot(app, 'approval-details-open', { keepFocus: true })
@@ -572,7 +554,6 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await app.browser.$('button[aria-label="Stop the agent"]').click()
     await until(async () => (await app.state()) === 'stopping', 'Stopping')
     await shot(app, 'stopping')
-    assert.match(app.result.error, /Codex exited before the turn finished\./)
     await app.gate('interrupt-terminal')
     await app.terminal('interrupted', { expand: false })
     await shot(app, 'interrupted-folded')
@@ -588,6 +569,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await app.approval()
     await app.gate('continue')
     await app.terminal('failed', { expand: false })
+    assert.match(app.result.error, /Codex exited before the turn finished\./)
     await shot(app, 'failed-folded')
     await openTurns(app)
     await shot(app, 'failed-expanded')
@@ -630,15 +612,13 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     'setup',
     async (app) => {
       const failedCheck = async (pattern, name) => {
-        await app.connectionDetails()
-        await app.browser.$('input[aria-label="Workspace path"]').setValue(app.workspace)
-        await app.checkCodex()
         await until(async () => pattern.test(await app.browser.$('[role="alert"]').getText()), 'setup error', 45000)
-        await closeConnectionDetails(app)
+        assert.equal(await app.browser.$('button=Connection details').isExisting(), false)
         await shot(app, name)
       }
       await failedCheck(/not available/, 'launch-missing')
       await copyFile(app.scriptedExecutable, app.executable)
+      await app.retryProviderSetup()
       await failedCheck(/not signed in/, 'launch-signed-out')
     },
     async (app) => {
@@ -949,7 +929,6 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   }
   if (only?.startsWith('attachments')) {
     const capture = (app) => (name) => shot(app, name, { keepFocus: true })
-    await scenario('attachments-native-drop', 'ordinary', (app) => nativeAttachmentInput(app, { dropOnly: true }))
     await scenario('attachments-codex', 'ordinary', async (app) => {
       await codexAttachments(app, capture(app))
       await captureFixtures(app, 'attachments')
@@ -957,6 +936,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await scenario('attachments-claude', 'resume', claudeAttachments, undefined, ClaudeApp)
     await scenario('attachments-native-input', 'ordinary', nativeAttachmentInput)
     await scenario('attachments-native-paste', 'ordinary', (app) => nativeAttachmentInput(app, { pasteOnly: true }))
+    await scenario('attachments-native-drop', 'ordinary', (app) => nativeAttachmentInput(app, { dropOnly: true }))
   }
   if (only?.startsWith('provider-update')) {
     const updateCapture = (app) => (name) => shot(app, name, { keepFocus: true })
@@ -988,10 +968,6 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   }
   await scenario('version', 'older-version', async (app) => {
     await app.setup()
-    const connection = await app.browser.$('[data-slot="provider-setup"]').getText()
-    assert.match(connection, /0\.166\.0/)
-    assert.doesNotMatch(connection, /codex-cli /)
-    await closeConnectionDetails(app)
     const warning = () => app.browser.$(regions.providerNotice)
     await warning().waitForDisplayed()
     assert.match(await warning().getText(), /Codex 0\.166\.0.*Install Codex 0\.167\.0 or newer/)
@@ -1021,7 +997,6 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       'ordinary',
       async (app) => {
         await app.setup()
-        await closeConnectionDetails(app)
         const id = await start(app, 'Open a Session on the supported fixture release')
         await app.gate('continue')
         await app.terminal('completed', { expand: false })
@@ -1173,11 +1148,16 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     })
   }
   if (only === 'titles') {
-    await scenario('titles', 'ordinary', async (app) => {
-      await scriptedTitles(app, (name) => shot(app, name))
-      await captureFixtures(app, 'titles')
-      assert.deepEqual(app.result.missingPairs ?? [], [])
-    })
+    await scenario(
+      'titles',
+      'ordinary',
+      async (app) => {
+        await scriptedTitles(app, (name) => shot(app, name))
+        await captureFixtures(app, 'titles')
+        assert.deepEqual(app.result.missingPairs ?? [], [])
+      },
+      prepareScriptedTitles
+    )
   }
   if (only === 'application-settings') {
     await scenario('application-settings', 'ordinary', async (app) => {
@@ -1290,8 +1270,6 @@ const fixtureStates = [
   ['session-requests/request-timeline', 'receiptStates'],
   ['new-session/new-session', 'folderWithoutGit'],
   ['new-session/new-session', 'gitProjectReady'],
-  ['new-session/launch-connection', 'ready'],
-  ['new-session/launch-connection', 'readyDetailsOpen'],
   ['new-session/launch-connection', 'missingCli'],
   ['new-session/launch-connection', 'signedOut'],
   ['composer/work-modes', 'codexIdle'],
@@ -1622,11 +1600,6 @@ const pairs = [
     id: 'launch-project',
     design: [shotName('new-session/new-session', 'gitProjectReady'), 'root'],
     app: ['launch-project', 'center']
-  },
-  {
-    id: 'launch-connection',
-    design: [shotName('new-session/launch-connection', 'readyDetailsOpen'), 'root'],
-    app: ['launch-connection-open', 'center']
   },
   {
     id: 'launch-missing',

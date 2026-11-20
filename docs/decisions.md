@@ -1092,9 +1092,9 @@ Owner, 2026-11-20, looking at the first fixture/app pairs of the redesign
 
 1. **Connection details goes.** New session shows no Connection details row,
    departing from D-37 item 5. Version and command live in Settings ›
-   Providers; the folder comes from the Project picker. The row today also
-   holds the manual workspace field that native cases use, so the app keeps
-   it until a folder can be chosen another way (GEN-140).
+   Providers. Choose a Project or use an app-managed workspace from the
+   Project picker. The launch view keeps provider check feedback and retry
+   for setup failures (GEN-140).
 2. **Session actions on the tab.** A Session's actions sit behind a "···" on
    its tab, shown on hover and focus beside the close button; the sidebar
    row's menus repeat them. The window bar keeps fork and the side panel but

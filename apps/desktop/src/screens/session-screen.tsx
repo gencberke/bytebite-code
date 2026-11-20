@@ -31,7 +31,7 @@ import { RecoveryNotice } from '@/components/session-timeline/recovery-notice'
 import { WorkControlDock } from '@/components/composer/work-control-dock'
 import type { WorkModes } from '@/app-source/work-control-source'
 import { ContextUsageRing } from '@/components/composer/context-usage-ring'
-import { LaunchConnection } from '@/components/new-session/launch-connection'
+import { LaunchConnectionNotice } from '@/components/new-session/launch-connection'
 import { NewSessionLaunch } from '@/components/new-session/new-session-launch'
 import { ProjectPicker } from '@/components/new-session/project-picker'
 import { ProviderInstancePicker } from '@/components/new-session/provider-instance-picker'
@@ -73,7 +73,6 @@ import {
   recentFolders,
   sessionTabs
 } from './session-list-mapping'
-import { providerSetup } from './setup-mapping'
 import { contextUsageView, conversationArtifacts, turnTaskList, turnTokensLabel } from './conversation-mapping'
 import { SettingsScreen } from './settings-screen'
 import { useAppearance } from './use-appearance'
@@ -819,12 +818,12 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 notice={
                   <>
                     {notices}
-                    <LaunchConnection
-                      view={providerSetup(setup, versionNotice ? (compatibilityMessage ?? undefined) : undefined)}
-                      managed={managedDraft}
-                      workspaceReadOnly={managed && !mockWorkspaces}
-                      workspace={workspace}
-                      onWorkspaceChange={controller.editWorkspace}
+                    <LaunchConnectionNotice
+                      provider={setup.provider}
+                      checking={setup.checking}
+                      error={
+                        versionNotice && setup.error === compatibilityMessage ? undefined : (setup.error ?? undefined)
+                      }
                       onRefresh={() =>
                         controller.source.providers &&
                         providers &&

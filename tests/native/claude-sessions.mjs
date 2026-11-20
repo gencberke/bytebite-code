@@ -89,12 +89,7 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
             'Claude ready again',
             45000
           )
-          if ((await app.browser.$('button=Connection details').getAttribute('aria-expanded')) === 'true')
-            await app.browser.$('button=Connection details').click()
           await app.appearance('claude-draft')
-          await app.connectionDetails()
-          await app.appearance('claude-connection')
-          await app.browser.$('button=Connection details').click()
           await app.send('Read fixture.txt and reply briefly.')
           await app.terminal('completed')
           assert.equal(inspect(app).history.sessions[0].providerInstance, 'claude')
@@ -149,8 +144,7 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           await app.browser.setWindowSize(1280, 850)
           await captureFixtures(app, [
             ['new-session/new-session', 'providerPickerOpen', 'fixture-provider-picker'],
-            ['new-session/new-session', 'gitProjectReady', 'fixture-claude-draft'],
-            ['new-session/launch-connection', 'readyDetailsOpen', 'fixture-connection']
+            ['new-session/new-session', 'gitProjectReady', 'fixture-claude-draft']
           ])
         } else if (id === 'CS2' || id === 'CS3') {
           // The scripted peer asks to Write approved.txt and writes it only when allowed.

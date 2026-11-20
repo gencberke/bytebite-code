@@ -86,9 +86,6 @@ export async function installedProviderChecks(app) {
   for (const [, name] of checks) {
     const { browser } = app
     await chooseProvider(app, name)
-    await app.connectionDetails()
-    await browser.$('input[aria-label="Workspace path"]').setValue(app.workspace)
-    await app.checkCodex()
     await until(
       async () =>
         (await browser.$(`button[aria-label="Model and options, ${name}"]`).isExisting()) &&

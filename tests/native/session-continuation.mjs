@@ -402,8 +402,7 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
         'Settled and cancelled approvals remain unchanged across Turns that reuse the same native request ID; current answer is sent once'
       )
     })
-    await scenario('T7', 'ordinary', async (app) => {
-      await app.gate('older-version')
+    const olderVersion = async (app) => {
       await app.setup()
       const warning = () => app.browser.$('[data-slot="provider-version-notice"][data-compatibility="unsupported"]')
       await warning().waitForDisplayed()
@@ -439,6 +438,10 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       app.result.assertions.push(
         'An older release warns and permits work, a provider handshake can still fail, and a newer release resumes the saved Session after relaunch'
       )
+    }
+    await scenario('T7', 'ordinary', olderVersion, async (app) => {
+      await mkdir(app.control, { recursive: true })
+      await app.gate('older-version')
     })
     await scenario('T8', 'continuation-output', async (app) => {
       await app.setup()

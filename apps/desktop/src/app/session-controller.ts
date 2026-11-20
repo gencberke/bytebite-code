@@ -473,11 +473,6 @@ export class SessionController {
     const { selected, selectionPending } = this.state
     if (!this.closed && !selectionPending && selected) this.source.editor?.retry(selected)
   }
-  editWorkspace = (value: string) => {
-    this.desiredProjectId = null
-    this.update({ draftProjectId: null, workspaceDraft: { value, checked: false } })
-  }
-
   private removed(id: string) {
     this.source.editor?.remove(id)
     this.composer.removeSession(id)

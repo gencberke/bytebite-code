@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { providerEntry, providerVersionLabel } from '../../apps/desktop/src/screens/provider-mapping.ts'
-import { providerSetup } from '../../apps/desktop/src/screens/setup-mapping.ts'
 import { applicationSettingsView } from '../../apps/desktop/src/screens/settings-mapping.ts'
 import { RealProviders } from '../../apps/desktop/src/real-source/provider-source.ts'
 
@@ -125,10 +124,6 @@ test('only a recognized Codex release display drops its CLI prefix', () => {
   const instance = source.read().instances[0]
   assert.equal(instance.version, reported)
   assert.equal(providerEntry(instance, []).version, '0.167.0')
-  assert.equal(
-    providerSetup({ provider: 'Codex', availability: { ...availability, version: reported } }).version,
-    '0.167.0'
-  )
   assert.equal(providerVersionLabel('Codex', '0.167.0'), '0.167.0')
   assert.equal(providerVersionLabel('Codex', 'codex-cli dev build'), 'codex-cli dev build')
   assert.equal(providerVersionLabel('Codex', 'codex-cli 0.168.0-beta.1'), 'codex-cli 0.168.0-beta.1')

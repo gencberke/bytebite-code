@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, writeFile, access } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -156,14 +157,30 @@ export class CodexApp {
     await this.browser.$('nav[aria-label="Sidebar"]').$('button*=New session').click()
     await until(async () => !(await this.browser.$('[data-turn-status]').isExisting()), 'new-session view')
   }
-  async connectionDetails() {
-    const disclosure = this.browser.$('button=Connection details')
-    if ((await disclosure.getAttribute('aria-expanded')) !== 'true') await disclosure.click()
+  async seedProject(folder) {
+    // Prepare a disposable Project before exercising actual selection in the picker.
+    // The physical Projects cases exercise Add project through the native chooser.
+    const [receipt] = await this.browser.execute(
+      async (command) => [await window.__TAURI_INTERNALS__.invoke('dispatch', { command })],
+      { kind: 'addProject', commandId: randomUUID(), folder }
+    )
+    assert.equal(receipt.accepted, true, receipt.error)
   }
-  async checkCodex() {
-    await this.connectionDetails()
-    const check = this.browser.$('[data-slot="provider-setup"] label + button')
-    await until(() => check.isEnabled(), 'provider check ready', 45000)
+  async chooseProject(name) {
+    const picker = this.browser.$('button[aria-label="Project"]')
+    await picker.click()
+    const option = await until(async () => {
+      for (const row of await this.browser.$$('[role="option"]:has([data-slot="project-tile"])')) {
+        if ((await row.$('span.truncate').getText()) === name) return row
+      }
+      return false
+    }, `Project option ${name}`)
+    await option.click()
+    await until(async () => (await picker.$('span.truncate').getText()) === name, `selected Project ${name}`)
+  }
+  async retryProviderSetup(provider = 'Codex') {
+    const check = this.browser.$('[data-slot="provider-setup"]').$(`button=Check ${provider}`)
+    await check.waitForEnabled({ timeout: 45000 })
     await check.click()
   }
   async expandWork() {
@@ -185,9 +202,6 @@ export class CodexApp {
     }
   }
   async setup() {
-    await this.connectionDetails()
-    await this.browser.$('input[aria-label="Workspace path"]').setValue(this.workspace)
-    await this.checkCodex()
     const picker = this.browser.$('button[aria-label="Model and options, Codex"]')
     await until(
       async () =>
@@ -237,7 +251,6 @@ export class CodexApp {
     }
     this.result.model = await picker.getText()
     this.result.effort = await picker.getText()
-    this.result.resolvedWorkspace = await this.browser.$('[data-slot="resolved-workspace"]').getText()
     await this.capture('setup')
   }
   async send(prompt = `Read fixture.txt and finish the ${this.id} fixture.`) {

@@ -1098,8 +1098,10 @@ export async function historyMultiRestart(app) {
   const a = (await app.identity()).session
   const originalWorkspace = app.workspace
   await app.newSession()
-  app.workspace = join(originalWorkspace, 'second-workspace')
-  await mkdir(join(app.workspace, '.codex'), { recursive: true })
+  const secondWorkspace = join(originalWorkspace, 'second-workspace')
+  await mkdir(join(secondWorkspace, '.codex'), { recursive: true })
+  await app.seedProject(secondWorkspace)
+  await app.chooseProject('second-workspace')
   await app.setup()
   await app.send('Second active Session before application loss')
   await until(async () => (await app.text()).includes('UNFINISHED_SECRET_FRAGMENT_H2'), 'second active provider work')

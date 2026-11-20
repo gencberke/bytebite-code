@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { showChanges, until } from './codex-app.mjs'
 
@@ -220,7 +220,6 @@ async function captureTypeChangeFixture(app) {
 
 export async function workspaceChanges(app) {
   await app.setup()
-  await app.browser.$('button=Connection details').click()
   git(app, 'init', '-q')
   git(app, 'config', 'user.name', 'Sphyrna native fixture')
   git(app, 'config', 'user.email', 'test@example.invalid')
@@ -355,7 +354,8 @@ export async function workspaceChanges(app) {
   await writeFile(join(otherWorkspace, 'fixture.txt'), 'SPHYRNA fixture 42\n')
   await panel(app).$('button[aria-label="Close changes"]').click()
   await app.newSession()
-  app.workspace = otherWorkspace
+  await app.seedProject(otherWorkspace)
+  await app.chooseProject(basename(otherWorkspace))
   await app.setup()
   await app.send('Open a different non-Git workspace')
   await app.terminal('completed')
@@ -368,7 +368,6 @@ export async function workspaceChanges(app) {
   await app.selectSession(session)
   if (!(await panel(app).isExisting())) await showChanges(app.browser)
   await loaded(app, 8)
-  app.workspace = originalWorkspace
   app.result.assertions.push('Switching actual Sessions shows the selected workspace and clears previous files')
 
   // Honest no-repo / unavailable / error / retry states, exercised through visible controls.

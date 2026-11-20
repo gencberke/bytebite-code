@@ -4,6 +4,7 @@ import { copyFile, readFile, writeFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileDiffRows, copyFileDiff } from './file-diff.mjs'
 import { CodexApp, until, exists, jsonLines, alive } from './codex-app.mjs'
+import { closeProviders, openProviders, providerRow } from './provider-profiles.mjs'
 export async function runCodexAcceptance({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
   const results = ['C1', 'C2-command', 'C2-file', 'C2-permission', 'C3', 'C4', 'C5-exit', 'C5-capability', 'C6'].map(
@@ -29,22 +30,24 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     'C1',
     'setup',
     async (app) => {
-      const check = async (pattern) => {
-        await app.connectionDetails()
-        await app.browser.$('input[aria-label="Workspace path"]').setValue(app.workspace)
-        await app.checkCodex()
+      const error = async (pattern) => {
         await until(async () => pattern.test(await app.browser.$('[role="alert"]').getText()), 'actionable setup error')
         app.result.assertions.push(await app.browser.$('[role="alert"]').getText())
       }
-      await check(/not available/)
+      await error(/not available/)
       await copyFile(app.scriptedExecutable, app.executable)
-      await check(/not signed in/)
+      await app.retryProviderSetup()
+      await error(/not signed in/)
       await app.gate('protocol-ready')
-      await check(/not signed in/)
+      await app.retryProviderSetup()
+      await error(/not signed in/)
       await app.gate('auth-ready')
+      await app.retryProviderSetup()
       await app.setup()
-      app.result.discoveryExecutable = await app.browser.$('[data-slot="provider-setup"]').getText()
+      await openProviders(app)
+      app.result.discoveryExecutable = await (await providerRow(app, 'Codex', 'ready')).getText()
       assert.ok(app.result.discoveryExecutable.includes(app.executable))
+      await closeProviders(app)
       const passive = await jsonLines(join(app.control, 'peer.jsonl'))
       assert.equal(
         passive.some((r) => r.stage === 'turn-started' || r.value.method === 'thread/start'),

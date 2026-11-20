@@ -63,11 +63,6 @@ export class ClaudeApp extends CodexApp {
   }
   async setup() {
     await this.selectProvider('Claude')
-    await this.connectionDetails()
-    await this.browser.$('input[aria-label="Workspace path"]').setValue(this.workspace)
-    const check = this.browser.$('[data-slot="provider-setup"] label + button')
-    await until(() => check.isEnabled(), 'provider check ready', 45000)
-    await check.click()
     const picker = this.browser.$('button[aria-label="Model and options, Claude"]')
     await until(
       async () =>

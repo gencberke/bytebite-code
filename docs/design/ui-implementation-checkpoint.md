@@ -20,6 +20,12 @@ the GEN-30 checklist). A later visible change is compared with it and needs its
 own acceptance. The surface table and the
 [mock-first register](mock-first-baseline.md) below describe earlier builds.
 
+For New session, D-55's current revision uses
+`new-session/new-session` for the Project and folder launches and
+`new-session/launch-connection` for checking and setup errors. The open
+Connection details states and their pairs are retired under
+[GEN-140](https://linear.app/gencberke/issue/GEN-140).
+
 **States built with the M1 connections:** `new-session/new-session:managedPickerOpen`,
 `new-session/launch-connection:managedDetailsOpen` and
 `session-list/workspace-session:managed` ([GEN-18](https://linear.app/gencberke/issue/GEN-18));
@@ -98,7 +104,7 @@ First parity pass, 2026-11-13, dirty tree on HEAD `eb28811`. Evidence: [`artifac
 
 | Surface / state | Source change | Runtime behavior verification | Visual comparison (pair id) | Owner acceptance |
 | --- | --- | --- | --- | --- |
-| Sidebar: pinned section, Project groups, Recents, Session rows | Composites only. Owner's [D-37](../decisions.md#d-37-project-groups-recents-approval-options-and-launch-connection): no Project count or chevron, the tile starts at the section label, and projectless Sessions sit under Recents. Row actions overlay the time on hover. Project tile colours are distinct. Model labels come from the catalog. | Verified (main case; PJ2 asserts the Recents placement). | `sidebar-full`, `sidebar-working` against the D-37-updated `projectView`. Search, branch and child count are absent (unsupported). | Not accepted. UI-6 settled by D-37. |
+| Sidebar: pinned section, Project groups, Recents, Session rows | Composites only. Owner's [D-37](../decisions.md#d-37-project-groups-recents-approval-options-and-launch-connection): no Project count or chevron, the tile starts at the section label, and projectless Sessions sit under Recents. Row actions overlay the time on hover. Project tile colours are distinct. Model labels come from the catalog. | Verified (main case; PJ2 asserts the Recents placement). | `sidebar-full`, `sidebar-working` against the D-37-updated `projectView`. The connected second line shows the latest Turn preview beside the model and provider mark. Search, branch and child count are absent (unsupported). | Not accepted. UI-6 settled by D-37. |
 | Collapsed Project group, Project bar | Clicking the Project bar folds the group (D-37). It has `aria-expanded`/`aria-controls`, hover and open-menu backgrounds, and gets focus back after a rename. | Folding verified. Focus after rename was not exercised natively. | `sidebar-collapsed-group` against pending `projectGroupFolded`. With no chevron, only the missing rows show that a group is folded (owner's choice). The rename field shifts the name about 7 px. | Not accepted. |
 | Session row menu, Remove Project dialog | `SessionMenuButton` and `RemoveProjectDialog` composites. Project menu has icons and a separator before Remove. | Verified (open, rename, pin, remove). | `sidebar-row-menu` matches pending `rowActionsMenuOpen`. The keyboard-opened menu highlights "Rename" (capture method). Project menu (`main/project-menu-*`) has no fixture. | Not accepted. |
 | Status bar | Working-Session count only. | Verified. | `status-bar`: CPU/memory and keep-awake are absent (unsupported). The bar is empty when nothing is working. | Not accepted. |

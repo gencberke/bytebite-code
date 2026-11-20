@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { CodexApp, until, jsonLines } from './codex-app.mjs'
@@ -264,7 +264,8 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
     assert.equal(inspect(app).history.sessions.length, 1)
     assert.deepEqual(await starts(app), before)
     const workspaceB = await realpath(await mkdtemp(join(tmpdir(), 'sphyrna-N4-second-')))
-    app.workspace = workspaceB
+    await app.seedProject(workspaceB)
+    await app.chooseProject(basename(workspaceB))
     await app.setup()
     await app.send('Workspace B')
     const b = (await app.identity()).session

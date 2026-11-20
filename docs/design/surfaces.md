@@ -169,7 +169,7 @@ The parity pass records named exports, reference version and owner approval.
 - [Turn flow](../../apps/desktop/src/components/session-timeline/session-turn.fixture.tsx)
   and [grouped work](../../apps/desktop/src/components/session-timeline/tool-run.fixture.tsx)
 - [Approval](../../apps/desktop/src/components/session-requests/approval-card.fixture.tsx)
-- [Launch connection](../../apps/desktop/src/components/new-session/launch-connection.fixture.tsx)
+- [Launch setup notices](../../apps/desktop/src/components/new-session/launch-connection.fixture.tsx)
 - [Shell](../../apps/desktop/src/components/app-shell/app-shell.fixture.tsx),
   [Session tabs](../../apps/desktop/src/components/session-tabs/session-tab-strip.fixture.tsx)
   and [side panel](../../apps/desktop/src/components/side-panel/panel-tools.fixture.tsx)
