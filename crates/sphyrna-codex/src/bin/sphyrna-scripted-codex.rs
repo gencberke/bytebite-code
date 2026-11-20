@@ -161,6 +161,78 @@ async fn pressure_stream(
     }
 }
 
+async fn title_exec(directory: &std::path::Path, arguments: &[String]) {
+    let has = |flag: &str| arguments.iter().any(|arg| arg == flag);
+    let has_value =
+        |flag: &str, value: &str| arguments.windows(2).any(|pair| pair == [flag, value]);
+    for flag in [
+        "--ephemeral",
+        "--strict-config",
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--skip-git-repo-check",
+        "-",
+    ] {
+        assert!(has(flag), "{flag}");
+    }
+    for setting in [
+        r#"approval_policy="never""#,
+        "features.hooks=false",
+        "features.plugins=false",
+        "features.apps=false",
+        "features.shell_tool=false",
+        "features.shell_snapshot=false",
+        "features.code_mode=false",
+        "mcp_servers={}",
+        "features.multi_agent=false",
+        "features.multi_agent_v2=false",
+        "features.in_app_browser=false",
+        "features.browser_use=false",
+        "features.browser_use_external=false",
+        "features.computer_use=false",
+        "features.view_image=false",
+        "features.image_generation=false",
+        "features.memories=false",
+        "features.standalone_web_search=false",
+        "project_doc_max_bytes=0",
+        r#"web_search="disabled""#,
+    ] {
+        assert!(has_value("--config", setting), "{setting}");
+    }
+    assert!(has_value("--sandbox", "read-only"));
+    assert!(!has("resume") && !has("--cd") && !has("--add-dir"));
+    let workspace = std::env::current_dir().unwrap();
+    let schema = arguments
+        .windows(2)
+        .find(|pair| pair[0] == "--output-schema")
+        .unwrap();
+    assert_eq!(
+        PathBuf::from(&schema[1]),
+        workspace.join("title-schema.json")
+    );
+    assert_eq!(std::fs::read_dir(&workspace).unwrap().count(), 1);
+    let mut input = String::new();
+    tokio::io::AsyncReadExt::read_to_string(&mut tokio::io::stdin(), &mut input)
+        .await
+        .unwrap();
+    journal(
+        directory,
+        "title-exec",
+        json!({"arguments":arguments,"input":input,"workspace":workspace}),
+    );
+    while directory.join("hold-title").exists() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    if directory.join("invalid-title").exists() {
+        println!(
+            r#"{{"title":"bad
+second line"}}"#
+        );
+    } else {
+        println!(r#"{{"title":"Generated Codex title"}}"#);
+    }
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let scenario = std::env::var("SPHYRNA_CODEX_SCENARIO").unwrap_or_else(|_| "ordinary".into());
@@ -188,6 +260,10 @@ async fn main() {
         return;
     }
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|argument| argument == "exec") {
+        title_exec(&dir, &args[2..]).await;
+        return;
+    }
     let config = |key: &str, default: &str| -> String {
         args.windows(2)
             .find_map(|pair| {

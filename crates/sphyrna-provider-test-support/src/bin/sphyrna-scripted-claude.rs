@@ -916,9 +916,68 @@ impl Peer {
     }
 }
 
+fn title_request(directory: &Path, arguments: &[String]) -> Result<(), String> {
+    use std::io::Read;
+
+    let has = |flag: &str| arguments.iter().any(|arg| arg == flag);
+    let has_value =
+        |flag: &str, value: &str| arguments.windows(2).any(|pair| pair == [flag, value]);
+    for flag in [
+        "--disable-slash-commands",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+    ] {
+        assert!(has(flag), "{flag}");
+    }
+    for (flag, value) in [
+        ("--output-format", "json"),
+        ("--settings", r#"{"disableAllHooks":true}"#),
+        ("--setting-sources", ""),
+        ("--tools", ""),
+        ("--mcp-config", r#"{"mcpServers":{}}"#),
+        ("--permission-mode", "dontAsk"),
+    ] {
+        assert!(has_value(flag, value), "{flag}");
+    }
+    assert!(!has("--resume") && !has("--session-id") && !has("--permission-prompt-tool"));
+    let workspace = env::current_dir().unwrap();
+    assert_eq!(fs::read_dir(&workspace).unwrap().count(), 0);
+    let mut input = String::new();
+    io::stdin()
+        .read_to_string(&mut input)
+        .map_err(|error| error.to_string())?;
+    fs::write(
+        directory.join("title-call"),
+        json!({"arguments":arguments,"input":input,"workspace":workspace,
+            "configHome":env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from)})
+        .to_string(),
+    )
+    .map_err(|error| error.to_string())?;
+    while directory.join("hold-title").exists() {
+        thread::sleep(Duration::from_millis(10));
+    }
+    println!(
+        "{}",
+        json!({"type":"result","subtype":"success","is_error":false,"structured_output":{"title":"Generated Claude title"}})
+    );
+    Ok(())
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<_> = env::args().skip(1).collect();
     if args == ["--version"] {
+        if let Some(dir) = env::var_os("SPHYRNA_CLAUDE_CONTROL_DIR") {
+            let mut probes = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(PathBuf::from(dir).join("version-probes.jsonl"))
+                .map_err(|error| error.to_string())?;
+            let probe = json!({
+                "workspace": env::current_dir().map_err(|error| error.to_string())?,
+                "configHome": env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from)
+            });
+            writeln!(probes, "{probe}").map_err(|error| error.to_string())?;
+        }
         println!("2.1.311 (Claude Code)");
         return Ok(());
     }
@@ -933,13 +992,16 @@ fn run() -> Result<(), String> {
         }
         return Ok(());
     }
-    let options = options(&args)?;
     let directory = env::var_os("SPHYRNA_CLAUDE_CONTROL_DIR")
         .map(PathBuf::from)
         .ok_or("SPHYRNA_CLAUDE_CONTROL_DIR is required")?;
     if !Path::new(&directory).is_dir() {
         return Err("control directory must already exist".into());
     }
+    if args.iter().any(|arg| arg == "--json-schema") {
+        return title_request(&directory, &args);
+    }
+    let options = options(&args)?;
     let scenario = Scenario::from_env()?;
     let mut peer = Peer {
         scenario,

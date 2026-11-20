@@ -23,9 +23,39 @@ inside a Project or in a managed workspace, and the list operations on both. It
 turns the flat Session list of the foundation into the Project view.
 
 Not here: the Activity view and its orderings, archive, fork and child Sessions
-(M2); worktrees (M2); search (M3); tags (cut); generated titles (roadmap group
-7); the branch name in rows, which arrives with Git support (group 5); provider
-instance choice (group 3).
+(M2); worktrees (M2); search (M3); tags (cut); the branch name in rows, which arrives with
+Git support (group 5); provider instance choice (group 3).
+
+## Session titles
+
+The first accepted message supplies a durable fallback title of at most 64
+characters. The committed [global title model](settings-storage.md#defined-keys)
+can also generate a concise title from the first message. The title job runs
+independently of the first Turn and uses only a bounded excerpt. Its provider
+instance, model, and reasoning effort come from that setting. Changes to the
+setting affect new Sessions.
+
+The one-shot request has its own owned process and disposable workspace. It
+does not receive the coding workspace, conversation reference, runtime mode,
+or tool results. Codex uses ephemeral execution in read-only mode with
+approvals, shell, browser and desktop actions, web search, subagents, memory,
+project instructions, user configuration, plugins, apps, and hooks disabled. A known alternate endpoint or enabled MCP configuration makes the
+isolated path unavailable. Claude uses print mode with an empty tool list,
+strict empty MCP settings, hooks and slash commands disabled, no settings
+layers, and no Session persistence. A provider error, unusable selection,
+invalid response, or deadline leaves the fallback title. Sphyrna never
+substitutes another title provider.
+
+An explicit rename wins even when the user enters the current title. Deleting
+the Session cancels its job. Relaunch restores committed titles and settings.
+An interrupted title job leaves the fallback and remains finished across
+restart. A repeated creation command returns its existing receipt while the
+Session exists and launches no second title job.
+
+Sources: D-39 and T3 Code `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`
+(`ThreadTitleRegenerationService.ts`, `CodexTextGeneration.ts`,
+`ClaudeTextGeneration.ts`). Codex execution flags follow the
+[0.167.0 CLI source](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/exec/src/cli.rs).
 
 ## Entities
 

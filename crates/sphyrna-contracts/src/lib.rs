@@ -343,6 +343,16 @@ pub struct StorageState {
 }
 
 /// A stored value has no product meaning until its key is defined by a domain.
+pub const TITLE_MODEL_SETTING_KEY: &str = "titleModel";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TitleModelSelection {
+    pub provider_instance: String,
+    pub model: String,
+    pub effort: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Setting {
@@ -840,6 +850,9 @@ pub struct ModelInfo {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderCapabilities {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title_generation: Option<bool>,
     pub continuation: bool,
     pub interrupt: bool,
     pub approvals: bool,
@@ -1019,6 +1032,7 @@ pub fn typescript() -> String {
         StorageState::decl(&config),
         Setting::decl(&config),
         SettingsSnapshot::decl(&config),
+        TitleModelSelection::decl(&config),
         AppearanceMode::decl(&config),
         ColorTheme::decl(&config),
         TransparencyLevel::decl(&config),

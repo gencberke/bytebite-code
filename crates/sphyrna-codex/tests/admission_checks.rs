@@ -1333,3 +1333,95 @@ async fn codex_turn_progress_fences_prior_usage_and_keeps_plan_and_tasks_after_r
         Some(first_usage)
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_titles_use_a_dedicated_read_only_request_and_keep_fallback_on_invalid_output() {
+    let root = TempDir::new().unwrap();
+    let (engine, control, workspace) = fixture(root.path());
+    ready(&engine).await;
+    let setting = engine.dispatch(Command::SaveSetting {
+        command_id: "title-model".into(),
+        setting: sphyrna_contracts::Setting {
+            key: sphyrna_contracts::TITLE_MODEL_SETTING_KEY.into(),
+            value: serde_json::json!({"providerInstance":"default","model":"scripted-model","effort":"low"}),
+        },
+    });
+    assert!(setting.accepted, "{setting:?}");
+    let command = Command::StartSession {
+        command_id: "first-title".into(),
+        text: "Explain the transaction boundaries".into(),
+    };
+    let receipt = engine.dispatch(command.clone());
+    assert!(receipt.accepted, "{receipt:?}");
+    let session = receipt.session_id.clone().unwrap();
+    assert_eq!(engine.dispatch(command), receipt);
+    wait(|| {
+        engine.read_session_control(&session).unwrap().summary.title == "Generated Codex title"
+    })
+    .await;
+    let read_calls = || -> Vec<serde_json::Value> {
+        std::fs::read_to_string(control.join("peer.jsonl"))
+            .unwrap()
+            .lines()
+            .filter_map(|row| serde_json::from_str::<serde_json::Value>(row).ok())
+            .filter(|row| row["stage"] == "title-exec")
+            .map(|row| row["value"].clone())
+            .collect()
+    };
+    let calls = read_calls();
+    assert_eq!(calls.len(), 1);
+    let args: Vec<&str> = calls[0]["arguments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    assert!(
+        args.windows(2)
+            .any(|pair| pair == ["--model", "scripted-model"])
+    );
+    assert!(
+        args.windows(2)
+            .any(|pair| pair == ["--config", r#"model_reasoning_effort="low""#])
+    );
+    let title_workspace = PathBuf::from(calls[0]["workspace"].as_str().unwrap());
+    assert_ne!(title_workspace, workspace.canonicalize().unwrap());
+    assert!(!title_workspace.exists());
+    assert!(
+        calls[0]["input"]
+            .as_str()
+            .unwrap()
+            .ends_with("Explain the transaction boundaries")
+    );
+    assert_eq!(engine.detail(&session).unwrap().session.turns.len(), 1);
+    assert!(
+        engine
+            .read_session_control(&session)
+            .unwrap()
+            .runtime_present
+    );
+    assert!(!workspace.join("title-schema.json").exists());
+
+    std::fs::write(control.join("continue"), "").unwrap();
+    wait(|| {
+        !engine
+            .read_session_control(&session)
+            .unwrap()
+            .runtime_present
+    })
+    .await;
+    std::fs::write(control.join("invalid-title"), "").unwrap();
+    let original = "Ş".repeat(80);
+    let second = engine.dispatch(Command::StartSession {
+        command_id: "invalid-title".into(),
+        text: original,
+    });
+    assert!(second.accepted, "{second:?}");
+    let second = second.session_id.unwrap();
+    wait(|| read_calls().len() == 2 && owned_count(root.path()) == 0).await;
+    assert_eq!(
+        engine.read_session_control(&second).unwrap().summary.title,
+        "Ş".repeat(64)
+    );
+    engine.shutdown().await;
+}

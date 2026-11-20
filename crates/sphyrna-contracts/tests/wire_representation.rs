@@ -142,3 +142,14 @@ fn paged_updates_preserve_wire_tags_and_revision_fields() {
         );
     }
 }
+
+#[test]
+fn title_model_setting_round_trips_without_provider_credentials_or_extra_fields() {
+    use sphyrna_contracts::TitleModelSelection;
+    let model = json!({"providerInstance":"claude-work","model":"haiku","effort":null});
+    let selection: TitleModelSelection = serde_json::from_value(model.clone()).unwrap();
+    assert_eq!(serde_json::to_value(selection).unwrap(), model);
+    assert!(serde_json::from_value::<TitleModelSelection>(
+        json!({"providerInstance":"claude-work","model":"haiku","effort":"high","configDirectory":"/private"})
+    ).is_err());
+}

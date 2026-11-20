@@ -85,6 +85,16 @@ or enforce that restriction on arbitrary values.
   [editor links preference](editor-links.md), stored as the string `system`,
   `vscode` or `cursor`. The host defaults to System when this key is absent and
   reports an unrecognized saved editor when a file link is opened.
+- `titleModel` ([GEN-26](https://linear.app/gencberke/issue/GEN-26)): the
+  `TitleModelSelection` value records a global provider instance, model, and
+  reasoning effort. Null effort resolves to the model's catalog default. A
+  changed selection must match a current tested catalog for an adapter with
+  title support. Saving, clearing, and receipt recovery use the ordinary
+  settings transaction. An older saved selection remains visible if its
+  provider or model becomes unavailable. The app uses the fallback title
+  until the selection becomes usable again.
+  [Session titles](projects-and-sessions.md#session-titles) defines the
+  generation and rename behavior.
 
 ## Integration and open choices
 

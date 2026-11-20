@@ -49,6 +49,8 @@ struct Bootstrap {
     environment: Vec<(Vec<u8>, Vec<u8>)>,
     #[serde(default)]
     version_probe: bool,
+    #[serde(default)]
+    request_input: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -380,6 +382,7 @@ mod mac {
                 registry,
                 home_environment,
                 false,
+                false,
             )
             .await
         }
@@ -396,6 +399,7 @@ mod mac {
                 registry,
                 home_environment,
                 true,
+                false,
             )
             .await
         }
@@ -414,9 +418,31 @@ mod mac {
                 registry,
                 home_environment,
                 true,
+                false,
             )
             .await
         }
+
+        /// Run a bounded request with prompt input and retain the child's exit status.
+        pub async fn spawn_request(
+            executable: &Path,
+            workspace: &Path,
+            arguments: &[&str],
+            registry: Arc<dyn RuntimeRegistry>,
+            home_environment: Option<(&str, &Path)>,
+        ) -> Result<(Self, Input, Output), String> {
+            Self::spawn_mode(
+                executable,
+                workspace,
+                arguments,
+                Some(registry),
+                home_environment,
+                true,
+                true,
+            )
+            .await
+        }
+
         async fn spawn_mode(
             executable: &Path,
             workspace: &Path,
@@ -424,6 +450,7 @@ mod mac {
             registry: Option<Arc<dyn RuntimeRegistry>>,
             home_environment: Option<(&str, &Path)>,
             version_probe: bool,
+            request_input: bool,
         ) -> Result<(Self, Input, Output), String> {
             let own = identity(std::process::id())
                 .ok_or("Provider runtime ownership is unavailable on this macOS version")?;
@@ -545,6 +572,7 @@ mod mac {
                     .map(|(k, v)| (k.as_bytes().to_vec(), v.as_bytes().to_vec()))
                     .collect(),
                 version_probe,
+                request_input,
             };
             let bytes = serde_json::to_vec(&bootstrap).map_err(|e| e.to_string())?;
             if bytes.len() > crate::FRAME_LIMIT {
@@ -688,13 +716,19 @@ mod mac {
             )
             .stderr(Stdio::null());
         if bootstrap.version_probe {
-            drop(input);
+            let stdin = if bootstrap.request_input {
+                let input: std::os::fd::OwnedFd = input.into();
+                Stdio::from(input)
+            } else {
+                drop(input);
+                Stdio::null()
+            };
             // Keep one copy open until the status file is durable enough to read.
             // The provider and every descendant remain in this launchd coalition.
             let child_output: std::os::fd::OwnedFd =
                 output.try_clone().map_err(|e| e.to_string())?.into();
             let status = match command
-                .stdin(Stdio::null())
+                .stdin(stdin)
                 .stdout(Stdio::from(child_output))
                 .spawn()
             {
@@ -802,6 +836,15 @@ mod unsupported {
         ) -> Result<(Self, Input, Output), String> {
             Err("Provider runtime ownership is currently supported only on macOS".into())
         }
+        pub async fn spawn_request(
+            _: &Path,
+            _: &Path,
+            _: &[&str],
+            _: Arc<dyn RuntimeRegistry>,
+            _: Option<(&str, &Path)>,
+        ) -> Result<(Self, Input, Output), String> {
+            Err("Provider runtime ownership is only supported on macOS".into())
+        }
         pub fn version_status(&self) -> Result<VersionStatus, String> {
             Err("Provider runtime ownership is currently supported only on macOS".into())
         }
@@ -832,3 +875,41 @@ mod unsupported {
 pub use unsupported::launcher;
 #[cfg(not(target_os = "macos"))]
 pub use unsupported::{Input, Job, Output};
+
+/// Pass private input on stdin and collect bounded stdout after an owned
+/// one-shot process has exited. Stderr uses the launcher's discarded stream.
+pub async fn request(
+    executable: &Path,
+    workspace: &Path,
+    arguments: &[&str],
+    registry: Arc<dyn RuntimeRegistry>,
+    home_environment: Option<(&str, &Path)>,
+    prompt: &str,
+    output_limit: u64,
+) -> Result<Vec<u8>, String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (mut job, mut input, output) =
+        Job::spawn_request(executable, workspace, arguments, registry, home_environment).await?;
+    let result = async {
+        let mut bytes = Vec::new();
+        let send = async move {
+            input.write_all(prompt.as_bytes()).await?;
+            input.shutdown().await
+        };
+        let mut output = output.take(output_limit.saturating_add(1));
+        tokio::try_join!(send, output.read_to_end(&mut bytes))
+            .map_err(|error| format!("Could not exchange one-shot provider output: {error}"))?;
+        if bytes.len() as u64 > output_limit {
+            return Err("Provider response exceeds the title output limit".into());
+        }
+        let status = job.version_status()?;
+        if !status.success || status.error.is_some() {
+            return Err("Provider could not generate a title".into());
+        }
+        Ok(bytes)
+    }
+    .await;
+    job.cleanup()?;
+    result
+}

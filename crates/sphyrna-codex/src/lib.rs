@@ -4,6 +4,7 @@ mod question;
 pub use executable::ExecutableSearch;
 mod runtime;
 mod steering;
+mod title;
 mod turn_progress;
 use async_trait::async_trait;
 use runtime::Runtime;
@@ -41,6 +42,7 @@ pub struct CodexProvider {
 struct ExecutableSelection {
     generation: u64,
     path: Option<PathBuf>,
+    title_uses_builtin_endpoint: bool,
 }
 impl CodexProvider {
     pub fn installed(search: ExecutableSearch) -> Self {
@@ -57,6 +59,7 @@ impl CodexProvider {
             executable: Arc::new(Mutex::new(ExecutableSelection {
                 generation: 0,
                 path: Some(executable),
+                title_uses_builtin_endpoint: false,
             })),
             search: None,
             home: None,
@@ -67,7 +70,8 @@ impl CodexProvider {
     /// Select a native Codex config directory for this instance. Pass an absolute, canonical path.
     pub fn with_home(mut self, home: PathBuf) -> Self {
         self.home = Some(home);
-        let selection = self.executable.lock().unwrap().clone();
+        let mut selection = self.executable.lock().unwrap().clone();
+        selection.title_uses_builtin_endpoint = false;
         self.executable = Arc::new(Mutex::new(selection));
         self.prepared_version = Arc::new(Mutex::new(None));
         self
@@ -262,6 +266,7 @@ impl Provider for CodexProvider {
             requires_setup: true,
             runtime_mode: "workspace-write · on-request · user approvals".into(),
             capabilities: sphyrna_contracts::ProviderCapabilities {
+                title_generation: Some(true),
                 continuation: true,
                 interrupt: true,
                 approvals: true,
@@ -298,6 +303,12 @@ impl Provider for CodexProvider {
             supports_plan: true,
             plan_runtime_label: None,
         })
+    }
+    async fn generate_title(
+        &self,
+        request: sphyrna_provider::title::TitleRequest,
+    ) -> Result<String, String> {
+        self.title(request).await
     }
     fn reap_runtime(&self, token: &str) -> Result<(), String> {
         let Some(directory) = &self.trace_dir else {
@@ -380,15 +391,21 @@ impl Provider for CodexProvider {
                     "Codex is not signed in. Sign in with the Codex CLI, then retry setup.".into(),
                 );
             }
-            ModePolicy::for_id("workspace-write")?.verify_config(
-                &runtime
-                    .rpc(
-                        "sphyrna:config",
-                        "config/read",
-                        json!({"includeLayers":false}),
-                    )
-                    .await?,
-            )?;
+            let config = runtime
+                .rpc(
+                    "sphyrna:config",
+                    "config/read",
+                    json!({"includeLayers":false}),
+                )
+                .await?;
+            ModePolicy::for_id("workspace-write")?.verify_config(&config)?;
+            let config = &config["config"];
+            let title_uses_builtin_endpoint = (config["model_provider"].is_null()
+                || config["model_provider"] == "openai")
+                && config["openai_base_url"].is_null()
+                && config["mcp_servers"].as_object().is_none_or(|servers| {
+                    servers.values().all(|server| server["enabled"] == false)
+                });
             let mut models = vec![];
             let mut cursor = Value::Null;
             for page in 0..4 {
@@ -427,24 +444,28 @@ impl Provider for CodexProvider {
             if !cursor.is_null() || models.is_empty() {
                 return Err("Codex returned an unavailable or oversized model catalog".into());
             }
-            Ok(ProviderAvailability {
-                executable: executable.to_string_lossy().into(),
-                tested: tested_version(&version),
-                version,
-                models,
-            })
+            Ok((
+                ProviderAvailability {
+                    executable: executable.to_string_lossy().into(),
+                    tested: tested_version(&version),
+                    version,
+                    models,
+                },
+                title_uses_builtin_endpoint,
+            ))
         }
         .await;
         runtime.shutdown().await?;
-        if result.is_ok() {
+        if let Ok((_, title_uses_builtin_endpoint)) = &result {
             let mut selected = self.executable.lock().unwrap();
             // Cleanup may finish after a newer inspection. Only its own generation
             // can select an executable; an old success cannot undo a newer failure.
             if selected.generation == generation {
                 selected.path = Some(executable);
+                selected.title_uses_builtin_endpoint = *title_uses_builtin_endpoint;
             }
         }
-        result
+        result.map(|(availability, _)| availability)
     }
     async fn run(
         &self,

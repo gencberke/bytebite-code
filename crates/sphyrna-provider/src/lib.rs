@@ -1,4 +1,5 @@
 pub mod protocol;
+pub mod title;
 use async_trait::async_trait;
 use sphyrna_contracts::{
     ModelSelection, ProviderAvailability, ProviderCapabilities, QuestionAnswer, WorkModeCatalog,
@@ -155,6 +156,10 @@ pub trait Provider: Send + Sync + 'static {
         _registry: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<ProviderAvailability, String> {
         Err("Provider does not require setup".into())
+    }
+    /// A separate, bounded and isolated text-generation operation.
+    async fn generate_title(&self, _request: title::TitleRequest) -> Result<String, String> {
+        Err("Provider does not support title generation".into())
     }
     /// End only the runtime named by a durable store-owned token.
     fn reap_runtime(&self, _token: &str) -> Result<(), String> {

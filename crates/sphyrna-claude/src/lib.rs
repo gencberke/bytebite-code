@@ -1,6 +1,7 @@
 mod request;
 mod runtime;
 mod stream;
+mod title;
 mod turn_progress;
 use async_trait::async_trait;
 use runtime::Runtime;
@@ -368,6 +369,7 @@ impl Provider for ClaudeProvider {
             requires_setup: true,
             runtime_mode: self.mode.label().into(),
             capabilities: ProviderCapabilities {
+                title_generation: Some(true),
                 continuation: true,
                 interrupt: true,
                 approvals: true,
@@ -375,6 +377,12 @@ impl Provider for ClaudeProvider {
                 ..Default::default()
             },
         }
+    }
+    async fn generate_title(
+        &self,
+        request: sphyrna_provider::title::TitleRequest,
+    ) -> Result<String, String> {
+        self.title(request).await
     }
     fn reap_runtime(&self, token: &str) -> Result<(), String> {
         Job::reap(token)

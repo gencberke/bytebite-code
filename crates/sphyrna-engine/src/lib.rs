@@ -17,6 +17,7 @@ mod question;
 mod queue;
 mod restart_continuation;
 mod session_state;
+mod session_title;
 mod setup;
 mod steering;
 mod workspace_changes;
@@ -86,6 +87,8 @@ struct State {
     provider_check_attempted: HashSet<String>,
     provider_check_jobs: HashMap<String, JoinHandle<()>>,
     finishing_check_jobs: Vec<JoinHandle<()>>,
+    title_jobs: HashMap<String, JoinHandle<()>>,
+    finishing_title_jobs: Vec<JoinHandle<()>>,
     admissions: HashMap<String, Admission>,
     queue_kicks: Vec<watch::Receiver<bool>>,
     startup_checks_started: bool,
@@ -536,6 +539,8 @@ impl Engine {
             provider_check_attempted: HashSet::new(),
             provider_check_jobs: HashMap::new(),
             finishing_check_jobs: vec![],
+            title_jobs: HashMap::new(),
+            finishing_title_jobs: vec![],
             admissions: HashMap::new(),
             queue_kicks: vec![],
             startup_checks_started: false,
@@ -760,6 +765,7 @@ impl Engine {
                 .unwrap_or_else(|| ":memory:".into()),
             error: Some(format!("History {operation} failed: {error}")),
         };
+        state.cancel_titles();
         for permits in state.response_permits.values() {
             for permit in permits.values() {
                 permit.revoke();
@@ -811,6 +817,7 @@ impl Engine {
                 .unwrap_or_else(|| ":memory:".into()),
             error: Some("History sequence exhausted".into()),
         });
+        state.cancel_titles();
         for permits in state.response_permits.values() {
             for permit in permits.values() {
                 permit.revoke();
@@ -1447,6 +1454,11 @@ impl Engine {
                             Some("Automatic continuation requires a boolean setting".into());
                     } else if setting.key.trim().is_empty() {
                         receipt.error = Some("Setting key must not be empty".into());
+                    } else if setting.key == TITLE_MODEL_SETTING_KEY
+                        && state.settings.get(&setting.key) != Some(&setting)
+                        && let Err(error) = session_title::validate_title_setting(&state, &setting)
+                    {
+                        receipt.error = Some(error);
                     } else {
                         if state.settings.get(&setting.key) != Some(&setting) {
                             changes.push(EntityUpdate::SettingChanged { setting });
@@ -1945,7 +1957,7 @@ impl Engine {
                                 pinned: false,
                                 unread: false,
                                 id: session_id.clone(),
-                                title: text.chars().take(64).collect(),
+                                title: session_title::fallback(&text),
                                 workspace: workspace.clone(),
                                 provider: descriptor.name,
                                 provider_instance: provider_instance.clone(),
@@ -2353,6 +2365,10 @@ impl Engine {
                 _ => {}
             }
             match &command {
+                Command::RenameSession { session_id, .. }
+                | Command::DeleteSession { session_id, .. } => {
+                    state.cancel_title(session_id);
+                }
                 Command::PauseQueue { session_id, .. } => {
                     Self::cancel_queued_admissions(&state, session_id, None);
                 }
@@ -2417,6 +2433,10 @@ impl Engine {
                 provider_instance,
                 request,
             } => {
+                let title_seed = request
+                    .conversation_reference
+                    .is_none()
+                    .then(|| request.text.clone());
                 let (controls, control_rx) = mpsc::unbounded_channel();
                 let engine = Arc::downgrade(&self.0);
                 let prepared = prepared.expect("Start was prepared before commit");
@@ -2441,7 +2461,10 @@ impl Engine {
                         provider_instance,
                     },
                 );
-                self.publish_control(state, session_id, true);
+                self.publish_control(state, session_id.clone(), true);
+                if let Some(seed) = title_seed {
+                    self.schedule_title(state, session_id, seed);
+                }
             }
             Effect::AcknowledgeVersion {
                 provider_instance,
@@ -2568,6 +2591,7 @@ impl Engine {
             finishing_runtimes,
             check_jobs,
             finishing_check_jobs,
+            title_jobs,
             startup_check_waiter,
             admissions,
             queue_kicks,
@@ -2587,6 +2611,7 @@ impl Engine {
                     self.transition(&mut state, changes, None, true);
                 }
             }
+            state.cancel_titles();
             for permits in state.response_permits.values() {
                 for permit in permits.values() {
                     permit.revoke();
@@ -2609,6 +2634,7 @@ impl Engine {
                 std::mem::take(&mut state.finishing_runtimes),
                 check_jobs,
                 std::mem::take(&mut state.finishing_check_jobs),
+                std::mem::take(&mut state.finishing_title_jobs),
                 startup_check_waiter,
                 admissions,
                 state.queue_kicks.clone(),
@@ -2635,6 +2661,9 @@ impl Engine {
             let _ = job.await;
         }
         if let Some(job) = startup_check_waiter {
+            let _ = job.await;
+        }
+        for job in title_jobs {
             let _ = job.await;
         }
         for runtime in runtimes.values() {

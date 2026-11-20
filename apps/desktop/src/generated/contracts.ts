@@ -5,6 +5,8 @@ export type Setting = { key: string, value: unknown, };
 
 export type SettingsSnapshot = { sequence: number, settings: Array<Setting>, };
 
+export type TitleModelSelection = { providerInstance: string, model: string, effort: string | null, };
+
 export type AppearanceMode = "system" | "light" | "dark";
 
 export type ColorTheme = "neutral" | "warm" | "cool";
@@ -35,7 +37,7 @@ export type ProviderProfileConfig = { driver: ProviderDriver, displayName: strin
 
 export type ProviderProfile = { id: string, revision: string, providerInstance: string, driver: ProviderDriver, displayName: string, configHome: string, executablePath: string | null, };
 
-export type ProviderCapabilities = { continuation: boolean, interrupt: boolean, approvals: boolean, steering: boolean, questions: boolean, rollback: boolean, fork: boolean, attachments: boolean, };
+export type ProviderCapabilities = { titleGeneration?: boolean, continuation: boolean, interrupt: boolean, approvals: boolean, steering: boolean, questions: boolean, rollback: boolean, fork: boolean, attachments: boolean, };
 
 export type ModelInfo = { id: string, label: string, efforts: Array<string>, defaultEffort: string, isDefault: boolean, };
 
