@@ -345,11 +345,12 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 
 | Module | Owns | Reads | Writes directly |
 | --- | --- | --- | --- |
-| `lib.rs` | `State`, the lock, the command function, admission and its fences, `transition`/`publish`, effects, shutdown and its ordering, stopping all live work | everything | everything |
+| `lib.rs` | `State`, the lock, the command function, running the version check and its fences, `transition`/`publish`, effects, shutdown and its ordering, stopping all live work | everything | everything |
+| `admission` | Whether new work may start: each obstacle's words and what a first message, follow-up, restart continuation or queue head does with it (refuse, keep a failed Turn, pause or wait) | setup, fences, recovery state, the updating gate | nothing |
 | `session_state` | One Session's loaded detail and its Turn/Item/Request indexes | its own Session | its own Session |
 | `session_live` | A Session's live resources and stopping that Session's live work (`SessionLive::stop`), used by stop-all and shutdown | live handles | live handles |
 | `continuation` | Building a follow-up Turn (`SendMessage`, continue) | sessions, runtimes, finishing Sessions, recovery state | nothing; proposes changes |
-| `queue` | Queue commands, the queue kick and queued-head admission | sessions, runtimes, providers, recovery state | queue kicks |
+| `queue` | Queue commands, the queue kick and finding queue-only obstacles for its head | sessions, runtimes, providers, recovery state | queue kicks |
 | `steering` | Steer commands and settling a steer | sessions, Session runtimes and steer permits | Session steer permits |
 | `question` | Answering approval Requests and questions | sessions, runtimes | nothing; proposes changes |
 | `restart_continuation` | Restart offers, their countdown and automatic continuation | sessions, settings, providers, closing | Session restart offers, restart readiness |

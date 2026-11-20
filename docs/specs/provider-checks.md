@@ -197,8 +197,9 @@ target. Installer arguments come from the host. The installer is an owned
 noninteractive job with bounded progress and failure output.
 
 An updating provider refuses new messages and retains the draft. That
-includes queuing and steering new text. Previously queued messages wait and
-existing Turns continue with their launched processes, with Stop and request
+includes queuing and steering new text. Previously queued messages wait
+without pausing the queue, and the head starts once after the update.
+Existing Turns continue with their launched processes, with Stop and request
 responses available. A profile's installation cannot change or be removed
 while that provider is updating. One installer runs at a time. Quit waits
 for an installer that has started; an accepted update whose installer has

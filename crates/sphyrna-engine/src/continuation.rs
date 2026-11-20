@@ -1,3 +1,4 @@
+use super::admission::Obstacle;
 use super::{
     Effect, Engine, State, StoreRuntimeRegistry, attachments, directory_identity, id, now,
     provider_checks, setup,
@@ -62,7 +63,7 @@ impl Engine {
         attachments: Option<&attachments::LoadAttachments>,
     ) -> Option<Effect> {
         if let Some(error) = &state.runtime_recovery_error {
-            receipt.error = Some(error.to_string());
+            receipt.error = Some(Obstacle::RecoveryFailed(error.to_string()).refusal());
             return None;
         }
         if text.trim().is_empty() && attachments.is_none() {
@@ -73,8 +74,8 @@ impl Engine {
             receipt.error = Some("Session not found".into());
             return None;
         };
-        if let Err(error) = state.admit_while_updating(&session.summary.provider_instance) {
-            receipt.error = Some(error);
+        if let Err(message) = state.admit_while_updating(&session.summary.provider_instance) {
+            receipt.error = Some(Obstacle::ProviderUpdating(message).refusal());
             return None;
         }
         if !session.summary.queue.entries.is_empty() {
@@ -91,7 +92,7 @@ impl Engine {
             .for_saved_session(&session.summary)
             .is_none()
         {
-            receipt.error = Some("The original provider instance is unavailable".into());
+            receipt.error = Some(Obstacle::ProviderInstanceUnavailable.refusal());
             return None;
         }
         if session
@@ -122,10 +123,7 @@ impl Engine {
             return None;
         }
         if state.workspace_busy(&session.detail.workspace) {
-            receipt.error = Some(format!(
-                "A Turn is already active in {}",
-                session.detail.workspace
-            ));
+            receipt.error = Some(Obstacle::WorkspaceBusy.refusal());
             return None;
         }
         let Some(previous) = session.detail.turns.last() else {

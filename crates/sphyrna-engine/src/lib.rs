@@ -1,3 +1,4 @@
+mod admission;
 mod attachment_content;
 mod attachments;
 mod continuation;
@@ -32,6 +33,7 @@ mod session_title;
 mod setup;
 mod steering;
 mod workspace_changes;
+use admission::{AdmissionPath, AdmissionVerdict, CheckedStart, DraftChanges, Obstacle};
 use history_store::HistoryStore;
 pub use local_errors::{ErrorLog, ErrorProvider, LocalError};
 use managed_workspace::ManagedWorkspace;
@@ -2146,10 +2148,10 @@ impl Engine {
                             "The draft changed before this message was sent. Send it again from the current draft."
                                 .into(),
                         );
-                    } else if let Err(error) = state.admit_while_updating(provider_instance) {
-                        receipt.error = Some(error);
+                    } else if let Err(message) = state.admit_while_updating(provider_instance) {
+                        receipt.error = Some(Obstacle::ProviderUpdating(message).refusal());
                     } else if let Some(error) = &state.runtime_recovery_error {
-                        receipt.error = Some(error.to_string());
+                        receipt.error = Some(Obstacle::RecoveryFailed(error.to_string()).refusal());
                     } else if text.trim().is_empty() && prepared_attachments.is_none() {
                         receipt.error = Some("Enter a message".into());
                     } else {
@@ -2159,8 +2161,7 @@ impl Engine {
                             &mut managed_workspace,
                         ) {
                             Ok(workspace) if state.workspace_busy(&workspace) => {
-                                receipt.error =
-                                    Some(format!("A Turn is already active in {workspace}"));
+                                receipt.error = Some(Obstacle::WorkspaceBusy.refusal());
                                 None
                             }
                             Ok(workspace) => Some(workspace),
@@ -2497,100 +2498,85 @@ impl Engine {
                 drop(guard);
                 return receipt;
             };
+            let path = match operation.as_ref() {
+                Command::SendMessage { .. } => AdmissionPath::FollowUp,
+                Command::ContinueInterruptedTurn { .. } => AdmissionPath::RestartContinuation,
+                _ => AdmissionPath::FirstMessage,
+            };
+            let obstacle = state.obstacle_after_check(&CheckedStart {
+                path,
+                fences: &preflight.fences,
+                checked_instance: &preflight.provider_instance,
+                provider_instance: &provider_instance,
+                result: &preflight.result,
+                draft: DraftChanges {
+                    work_modes: preflight.work_modes != work_modes,
+                    model_selection: preflight.model_selection.as_ref() != Some(&model_selection),
+                    attachments_unsupported: has_attachments
+                        && !preflight.provider.descriptor().capabilities.attachments,
+                },
+            });
             let mut refusal = None;
-            if preflight.fences.update_changed(&state, &provider_instance) {
-                refusal = Some(
-                    "The provider was updated while this message was preparing. Send again.".into(),
-                );
-            } else if preflight.work_modes != work_modes {
-                refusal = Some(
-                    "Work mode changed while checking the provider. Send the message again.".into(),
-                );
-            } else if preflight.model_selection.as_ref() != Some(&model_selection) {
-                refusal = Some(
-                    "Model selection changed while checking the provider. Send the message again."
-                        .into(),
-                );
-            } else if preflight.fences.binding_changed(&state, &provider_instance) {
-                refusal = Some(
-                    "Provider profile changed while checking its version. Send the message again."
-                        .into(),
-                );
-            } else if preflight.provider_instance != provider_instance
-                || ((matches!(operation.as_ref(), Command::StartSession { .. })
-                    || state
-                        .setup
-                        .as_ref()
-                        .is_some_and(|setup| setup.provider_instance == provider_instance))
-                    && preflight.fences.setup_changed(&state))
+            match obstacle
+                .map(|obstacle| self.decide_admission(path, obstacle, &model_selection.provider))
             {
-                refusal = Some(
-                    "Provider setup changed while checking its version. Send the message again."
-                        .to_string(),
-                );
-            } else if has_attachments && !preflight.provider.descriptor().capabilities.attachments {
-                refusal = Some("This provider cannot send attachments.".into());
-            } else if let AdmissionResult::Cancelled = &preflight.result {
-                refusal = Some("Provider version check cancelled".to_string());
-            } else if let AdmissionResult::Unavailable(error) = &preflight.result {
-                self.record_local_error(LocalError::ProviderAdmission(ErrorProvider::from_name(
-                    &model_selection.provider,
-                )));
-                refusal = Some(format!("Provider version check failed: {error}"));
-            } else if let AdmissionResult::Completed(Err(error)) = &preflight.result {
-                self.record_local_error(LocalError::ProviderAdmission(ErrorProvider::from_name(
-                    &model_selection.provider,
-                )));
-                if let (
-                    Command::SendMessage { .. },
-                    Some(Effect::Start {
-                        session_id,
-                        turn_id,
-                        ..
-                    }),
-                ) = (operation.as_ref(), &effect)
-                {
+                None => {}
+                Some(AdmissionVerdict::Refuse(error)) => refusal = Some(error),
+                Some(AdmissionVerdict::FailTurn(error)) => {
+                    // Accepted as a failed Turn: the message stays, no provider work starts.
                     let timestamp = now();
-                    let turn = changes.iter_mut().find_map(|change| match change {
-                        EntityUpdate::TurnChanged { turn, .. } if turn.id == *turn_id => Some(turn),
+                    let started = match &effect {
+                        Some(Effect::Start {
+                            session_id,
+                            turn_id,
+                            ..
+                        }) => Some((session_id.clone(), turn_id.clone())),
                         _ => None,
-                    });
-                    let turn_found = turn.is_some();
-                    if let Some(turn) = turn {
-                        turn.status = TurnStatus::Failed;
-                        turn.error = Some(format!(
-                            "Provider version check failed: {error} This Turn may exist only in Sphyrna history."
-                        ));
-                        turn.settled_at_ms = Some(timestamp);
-                    }
-                    let summary = changes.iter_mut().find_map(|change| match change {
-                        EntityUpdate::SessionChanged { session } if session.id == *session_id => {
-                            Some(session)
-                        }
-                        _ => None,
-                    });
-                    match summary {
-                        Some(summary) if turn_found => {
-                            summary.latest_turn_status = TurnStatus::Failed;
-                            summary.last_activity_at_ms = timestamp;
-                            summary.queue.paused = true;
-                            summary.queue.pause_reason =
-                                Some("The previous Turn did not complete normally".into());
-                            if state.selected_session.as_deref() != Some(session_id) {
-                                summary.unread = true;
+                    };
+                    let failed = started.is_some_and(|(session_id, turn_id)| {
+                        let turn = changes.iter_mut().find_map(|change| match change {
+                            EntityUpdate::TurnChanged { turn, .. } if turn.id == turn_id => {
+                                Some(turn)
                             }
-                            effect = None;
+                            _ => None,
+                        });
+                        let Some(turn) = turn else {
+                            return false;
+                        };
+                        turn.status = TurnStatus::Failed;
+                        turn.error = Some(error.clone());
+                        turn.settled_at_ms = Some(timestamp);
+                        let summary = changes.iter_mut().find_map(|change| match change {
+                            EntityUpdate::SessionChanged { session }
+                                if session.id == session_id =>
+                            {
+                                Some(session)
+                            }
+                            _ => None,
+                        });
+                        let Some(summary) = summary else {
+                            return false;
+                        };
+                        summary.latest_turn_status = TurnStatus::Failed;
+                        summary.last_activity_at_ms = timestamp;
+                        summary.queue.paused = true;
+                        summary.queue.pause_reason =
+                            Some("The previous Turn did not complete normally".into());
+                        if state.selected_session.as_deref() != Some(session_id.as_str()) {
+                            summary.unread = true;
                         }
+                        true
+                    });
+                    if failed {
+                        effect = None;
+                    } else if let AdmissionResult::Completed(Err(error)) = &preflight.result {
                         // The follow-up always prepares both; without them, refuse.
-                        _ => refusal = Some(format!("Provider version check failed: {error}")),
+                        refusal = Some(Obstacle::CheckFailed(error.clone()).sentence());
                     }
-                } else {
-                    refusal = Some(format!("Provider version check failed: {error}"));
                 }
-            } else if let AdmissionResult::Completed(Ok(Some(version))) = &preflight.result
-                && let Some(message) = version.compatibility.refusal()
-            {
-                refusal = Some(message.into());
+                Some(AdmissionVerdict::Wait | AdmissionVerdict::Pause(_)) => {
+                    unreachable!("only the queue head waits or pauses")
+                }
             }
             if let Some(error) = refusal {
                 changes.clear();

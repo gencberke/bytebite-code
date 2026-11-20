@@ -1,4 +1,4 @@
-use super::local_errors::{ErrorProvider, LocalError};
+use super::admission::{AdmissionPath, AdmissionVerdict, CheckedStart, Obstacle};
 use super::{
     AdmissionFences, AdmissionResult, Effect, Engine, Inner, PreparedVersion, State,
     StoreRuntimeRegistry, attachments, directory_identity, id, now, provider_checks, steering,
@@ -181,7 +181,6 @@ impl Engine {
             };
             if state.closing
                 || Self::storage_failed(&state)
-                || state.provider_is_updating(&session.summary.provider_instance)
                 || session.summary.queue.paused
                 || session
                     .detail
@@ -199,23 +198,32 @@ impl Engine {
             let entry_id = entry.id.clone();
             let provider_instance = session.detail.provider_instance.clone();
             let workspace = PathBuf::from(&session.detail.workspace);
-            let Some(owner) = state.providers.for_saved_session(&session.summary) else {
-                let mut summary = session.summary.clone();
-                summary.queue = sphyrna_queue::paused(
-                    &summary.queue,
-                    "The original provider instance is unavailable".into(),
-                );
-                Self(inner.clone()).transition(
+            let obstacle = if let Err(message) = state.admit_while_updating(&provider_instance) {
+                Some(Obstacle::ProviderUpdating(message))
+            } else if state
+                .providers
+                .for_saved_session(&session.summary)
+                .is_none()
+            {
+                Some(Obstacle::ProviderInstanceUnavailable)
+            } else {
+                state
+                    .runtime_recovery_error
+                    .as_ref()
+                    .map(|error| Obstacle::RecoveryFailed(error.to_string()))
+            };
+            if let Some(obstacle) = obstacle {
+                Self(inner.clone()).hold_queue_head(
                     &mut state,
-                    vec![EntityUpdate::SessionChanged { session: summary }],
-                    None,
-                    true,
+                    &session_id,
+                    AdmissionPath::QueueHead.decide(obstacle),
                 );
                 return;
+            }
+            let Some(owner) = state.providers.for_saved_session(&session.summary) else {
+                return;
             };
-            let unavailable = if let Some(error) = &state.runtime_recovery_error {
-                Some(error.to_string())
-            } else if entry
+            let unavailable = if entry
                 .attachments
                 .as_ref()
                 .is_some_and(|inputs| !inputs.is_empty())
@@ -297,6 +305,31 @@ impl Engine {
         drop(guard);
     }
 
+    /// Apply a queue-head verdict: a wait leaves the queue as it is; a pause
+    /// keeps the head and records the reason until Resume. True once a pause
+    /// is committed.
+    fn hold_queue_head(
+        &self,
+        state: &mut State,
+        session_id: &str,
+        verdict: AdmissionVerdict,
+    ) -> bool {
+        let AdmissionVerdict::Pause(reason) = verdict else {
+            return false;
+        };
+        let Some(session) = state.sessions.get(session_id) else {
+            return false;
+        };
+        let mut summary = session.summary.clone();
+        summary.queue = sphyrna_queue::paused(&summary.queue, reason);
+        self.transition(
+            state,
+            vec![EntityUpdate::SessionChanged { session: summary }],
+            None,
+            true,
+        )
+    }
+
     fn start_queued_prepared(
         &self,
         session_id: String,
@@ -310,11 +343,6 @@ impl Engine {
             result,
             ..
         } = prepared;
-        let result = match result {
-            AdmissionResult::Completed(result) => result,
-            AdmissionResult::Unavailable(error) => Err(error),
-            AdmissionResult::Cancelled => return,
-        };
         let Ok(mut state) = self.0.lock_state() else {
             return;
         };
@@ -323,8 +351,6 @@ impl Engine {
         };
         if state.closing
             || Self::storage_failed(&state)
-            || state.provider_is_updating(&provider_instance)
-            || fences.update_changed(&state, &provider_instance)
             || session.summary.queue.paused
             || state.has_runtime(&session_id)
             || state.finishing_sessions.contains(&session_id)
@@ -370,71 +396,90 @@ impl Engine {
         } else {
             Ok(vec![])
         };
-        let refusal = if state
-            .setup
-            .as_ref()
-            .is_some_and(|setup| setup.provider_instance == provider_instance)
-            && fences.setup_changed(&state)
-        {
-            Some("Provider setup changed while checking its version".into())
-        } else if fences.binding_changed(&state, &provider_instance) {
-            Some("Provider profile changed while checking its version".into())
-        } else if let Some(error) = &state.runtime_recovery_error {
-            Some(error.to_string())
-        } else if let Err(error) = &result {
-            self.record_local_error(LocalError::ProviderAdmission(ErrorProvider::from_name(
+        let obstacle = state
+            .obstacle_after_check(&CheckedStart {
+                path: AdmissionPath::QueueHead,
+                fences: &fences,
+                checked_instance: &provider_instance,
+                provider_instance: &provider_instance,
+                result: &result,
+                draft: Default::default(),
+            })
+            .or_else(|| {
+                state
+                    .providers
+                    .for_saved_session(&session.summary)
+                    .is_none()
+                    .then_some(Obstacle::ProviderInstanceUnavailable)
+            });
+        let verdict = if let Some(obstacle) = obstacle {
+            Some(self.decide_admission(
+                AdmissionPath::QueueHead,
+                obstacle,
                 &session.summary.provider,
-            )));
-            Some(format!("Provider version check failed: {error}"))
-        } else if let Ok(Some(version)) = &result
-            && let Some(message) = version.compatibility.refusal()
-        {
-            Some(message.into())
-        } else if state
-            .providers
-            .for_saved_session(&session.summary)
-            .is_none()
-        {
-            Some("The original provider instance is unavailable".into())
-        } else if !Self::valid_work_modes(
-            &state,
-            &provider_instance,
-            session
-                .summary
-                .queue
-                .entries
-                .first()
-                .and_then(|entry| entry.work_modes.as_ref()),
-        ) {
-            Some("The queued work mode is no longer supported".into())
-        } else if session.detail.provider_conversation_reference.is_none() {
-            Some("The provider conversation was not confirmed".into())
-        } else if !directory_identity::directory_unchanged(&workspace) {
-            Some("The Session workspace no longer exists or has changed".into())
-        } else if state.workspace_busy(&session.detail.workspace) {
-            Some("Another Turn is active or cleaning up in this workspace".into())
+            ))
         } else {
-            None
+            // Obstacles only a queued head meets, in the words of its pause.
+            let queued = if !Self::valid_work_modes(
+                &state,
+                &provider_instance,
+                session
+                    .summary
+                    .queue
+                    .entries
+                    .first()
+                    .and_then(|entry| entry.work_modes.as_ref()),
+            ) {
+                Some("The queued work mode is no longer supported".to_string())
+            } else if session.detail.provider_conversation_reference.is_none() {
+                Some("The provider conversation was not confirmed".into())
+            } else if !directory_identity::directory_unchanged(&workspace) {
+                Some("The Session workspace no longer exists or has changed".into())
+            } else {
+                None
+            };
+            queued
+                .map(AdmissionVerdict::Pause)
+                .or_else(|| {
+                    state
+                        .workspace_busy(&session.detail.workspace)
+                        .then(|| AdmissionPath::QueueHead.decide(Obstacle::WorkspaceBusy))
+                })
+                .or_else(|| {
+                    attached
+                        .as_ref()
+                        .err()
+                        .cloned()
+                        .map(AdmissionVerdict::Pause)
+                })
         };
-        if let Some(reason) = refusal.or_else(|| attached.as_ref().err().cloned()) {
-            let mut summary = session.summary.clone();
-            summary.queue = sphyrna_queue::paused(&summary.queue, reason);
-            if self.transition(
-                &mut state,
-                vec![EntityUpdate::SessionChanged { session: summary }],
-                None,
-                true,
-            ) && let Ok(Some(version)) = &result
-            {
-                self.observe_provider_version(
-                    &mut state,
-                    &provider_instance,
-                    fences.check_generation,
-                    &version.version,
-                );
+        match verdict {
+            None => {}
+            Some(AdmissionVerdict::Wait) => return,
+            Some(AdmissionVerdict::Pause(reason)) => {
+                if self.hold_queue_head(&mut state, &session_id, AdmissionVerdict::Pause(reason))
+                    && let AdmissionResult::Completed(Ok(Some(version))) = &result
+                {
+                    self.observe_provider_version(
+                        &mut state,
+                        &provider_instance,
+                        fences.check_generation,
+                        &version.version,
+                    );
+                }
+                return;
             }
-            return;
+            // AdmissionPath::decide never refuses the queue head; were it to,
+            // the head stays in place rather than panicking under the lock.
+            Some(AdmissionVerdict::Refuse(_) | AdmissionVerdict::FailTurn(_)) => return,
         }
+        // Without an obstacle the check completed and found no refusal.
+        let AdmissionResult::Completed(result) = result else {
+            return;
+        };
+        let Some(session) = state.sessions.get(&session_id) else {
+            return;
+        };
         let (queue, entry, turn_position, item_position) = match sphyrna_queue::prepare_dispatch(
             &session.summary.queue,
             session.next_turn,

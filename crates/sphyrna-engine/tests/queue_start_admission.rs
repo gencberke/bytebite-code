@@ -350,21 +350,20 @@ async fn a_busy_workspace_refuses_the_direct_send_and_pauses_the_queue_head() {
     let queued = fx.idle_session("queued-session").await;
     let busy = fx.start("busy", "hold");
     wait(|| fx.peer.controls.runs.lock().unwrap().len() == 3).await;
-    let workspace = fx.detail(&busy).workspace;
 
     let command = send("direct", &direct);
     let receipt = fx.engine.dispatch(command.clone());
     fx.assert_send_refused(
         command,
         &receipt,
-        &format!("A Turn is already active in {workspace}"),
+        "Another Turn is active or cleaning up in this workspace.",
     );
 
     fx.enqueue(&queued, "queued");
     fx.assert_queue_paused(
         &queued,
         "queued",
-        "Another Turn is active or cleaning up in this workspace",
+        "Another Turn is active or cleaning up in this workspace.",
     )
     .await;
 
@@ -478,7 +477,7 @@ async fn a_setup_change_during_the_check_refuses_the_direct_send_and_pauses_the_
     fx.assert_queue_paused(
         &queued,
         "queued",
-        "Provider setup changed while checking its version",
+        "Provider setup changed while checking its version.",
     )
     .await;
     fx.engine.shutdown().await;

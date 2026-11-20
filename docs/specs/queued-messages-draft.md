@@ -37,7 +37,11 @@ an interrupted Turn, not replayed automatically; remaining entries are paused.
 The queue is also paused, without removing its head, when dispatch cannot verify
 the Session's original provider instance, continuation identity, workspace
 availability, or the version gate. If another
-Turn owns the workspace, retry requires Resume. No silent cross-provider
+Turn owns the workspace, retry requires Resume. An obstacle that refuses a
+direct send keeps the queue head in place with the same sentence as its pause
+reason; the direct refusal may add its next step, such as "Send the message
+again.", where the queue offers Resume instead. While the provider updates,
+the head waits unpaused instead and starts once the update ends. No silent cross-provider
 conversation fallback is permitted. Queue deletion versus dispatch has one
 winner; deleting an already dispatched entry is rejected.
 
