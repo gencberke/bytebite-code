@@ -39,9 +39,9 @@ observations of the UI for those turns.
 ## Owner choices
 
 - **Taken:** Capy's frame and distribution: a darker chrome under the sidebar and
-  window bar, one inset panel with rounded corners for the work, the sidebar's
-  icons on the window bar, sentence-case section headings with their action,
-  a soft current row, the status bar as the sidebar's foot, a borderless user
+  window bar, one inset panel with rounded corners for the work, sentence-case
+  section headings with their action, a soft current row, the status bar as the
+  sidebar's foot (a row of icons), a borderless user
   bubble, the centered Turn bar, a rounded-square send button and the empty
   New session texture.
 - **Color:** Sphyrna stays monochrome. Capy's orange accent is not taken; the
@@ -50,15 +50,24 @@ observations of the UI for those turns.
   strip of thread tools is not taken: Changes stays the right side of the panel.
 - **Kept from Sphyrna:** the model picker with its effort and options panel, the
   launch pickers, the Turn receipt and every conversation composite.
+- **Second look, same day:** search and New session went back into the sidebar
+  as wide rows (Capy's sidebar icons on the window bar were dropped). The status
+  bar became icons only: Settings, then Usage, Resources and Keep computer awake;
+  the working count was removed. The composer became liquid glass over the
+  transcript. Tabs show the provider's mark instead of state. The side panel
+  lists its tools and each Session remembers its own, as T3 Code's right panel
+  does.
 
 ## The connected revision
 
 | Area | What changed |
 | --- | --- |
-| Shell | `AppShell` paints the chrome (`sidebar` tokens) and puts the conversation and the right panel into one `rounded-xl border bg-panel` panel. The window bar carries the traffic lights, the sidebar toggle, Search and New session (`SidebarActions`), the tabs (`SessionTabStrip`) and the Session's actions. The status bar is the sidebar's foot. |
-| Sidebar | `SessionSection` headings are sentence case (`text-label`) with an optional action; the real Projects heading adds a project. The current row is a soft fill. |
-| Tabs | `components/session-tabs/`: the strip follows the app's selection ([Projects and Sessions](../specs/projects-and-sessions.md#ui)). |
-| Conversation | Borderless user bubble, Turn bar centered between hairlines, rounded-square send button. |
+| Shell | `AppShell` paints the chrome (`sidebar` tokens) and puts the conversation and the side panel into one `rounded-xl border bg-panel` panel. The window bar carries the traffic lights, the sidebar toggle, the tabs (`SessionTabStrip`) and the Session's actions. The status bar is the sidebar's foot. |
+| Sidebar | The search pill and the New session row open it (`SidebarContent`). `SessionSection` headings are sentence case (`text-label`) with an optional action; the real Projects heading adds a project. The current row is a soft fill. |
+| Status bar | Icons only (`StatusBarIcon`): Settings; Usage (`ProviderUsageIndicator`, pending design), Resources and Keep computer awake, each with its state in the tooltip. |
+| Tabs | `components/session-tabs/`: provider mark and title; the strip follows the app's selection ([Projects and Sessions](../specs/projects-and-sessions.md#ui)). |
+| Side panel | `components/side-panel/`: the tool list (`PanelTools`), Changes' back button and each Session's own panel (`useSidePanel`). |
+| Conversation | Borderless user bubble, Turn bar centered between hairlines, rounded-square send button and a filled Stop. The composer and the docked task list are `surface-glass`; the transcript runs on beneath them and fades out along the panel's foot. |
 | New Session | No visible title; `backdrop-dither` marks the empty canvas. |
 | Settings | `SettingsPage` uses the same frame: the page list on the chrome, the page in the panel, the breadcrumb on the window bar. |
 | Tokens | Dark chrome `#0f0f0f`, panel about `#1b1b1b`, cards and menus a step above it; the light chrome is `#f3f3f3` under a white panel. Warm and Cool keep the same steps. |

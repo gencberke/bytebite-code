@@ -111,7 +111,7 @@ Chat type scale, and no other sizes inside the session view:
 
 ## Radius and elevation
 
-- Radii derive from `--radius`. Buttons and inputs `rounded-md`; 20 and 24 px controls `rounded-sm`; menus, inset blocks and boxes inside a card or dialog `rounded-lg`; cards, dialogs and the inset panel `rounded-xl`; badges `rounded-full` (the send button is a button like the others, `rounded-md`); small marks such as project tiles `rounded-xs`. Do not introduce a new radius.
+- Radii derive from `--radius`. Buttons and inputs `rounded-md`; 20 and 24 px controls `rounded-sm`; menus, inset blocks and boxes inside a card or dialog `rounded-lg`; cards, dialogs and the inset panel `rounded-xl`; badges `rounded-full` (the send button and Stop are buttons like the others, `rounded-md`, with the default fill); small marks such as project tiles `rounded-xs`. Do not introduce a new radius.
 - Three elevation levels: (1) `border` hairline, the default; (2) `shadow-xs` plus a border for outline buttons, fields and cards; (3) `shadow-floating` for popovers, menus and dialogs. One card may come forward while it is in use, between (2) and (3): the composer holding the draft (`--elevation-lifted`, through `focus-field-within`). A dialog dims and softly blurs the app behind it (`bg-scrim backdrop-blur-xs`). Nothing else adds a shadow.
 - Two layers: `z-10` inside a surface, `z-50` for floating surfaces.
 
@@ -124,11 +124,11 @@ Every button, field, toggle and one-line row takes one of five heights (`--spaci
 | `control-lg` | 36px | The one prominent action of a surface; the search field of a command list | `lg` |
 | `control-md` | 32px | Standalone actions and forms: dialog footers, request decisions, fields, the send button. Sidebar rows. | `default` |
 | `control-sm` | 28px | Toolbars and headers: titlebar, panel headers, launch pickers, notice and settings-row actions. Menu items and transcript lines. | `sm` |
-| `control-xs` | 24px | Inside a dense row, or a block's own header or footer: the composer's toolbar, a code block's header | `xs` |
-| `control-2xs` | 20px | Inline with a line of text; the status bar | `2xs` |
+| `control-xs` | 24px | Inside a dense row, or a block's own header or footer: the composer's toolbar, a code block's header, the status bar's icons | `xs` |
+| `control-2xs` | 20px | Inline with a line of text | `2xs` |
 
 - Write `h-control-sm`, `min-h-control-sm` or `size-control-xs`, never a raw `h-7`. Controls in one row share a step.
-- Bars: the window bar, every panel header and the status bar (the sidebar's foot) are `h-bar` (36px). The status bar's readouts take the 20px step.
+- Bars: the window bar, every panel header and the status bar (the sidebar's foot) are `h-bar` (36px). The status bar holds icons only (`StatusBarIcon`, the 24px step); each names its state in its tooltip.
 - An icon-only control is an `IconButton`. Its `label` is required: it is the accessible name and the tooltip. `hint` adds a `ShortcutHint` after it.
 - A full-width row that acts is a `RowButton`: `wash` in lists, panels and cards, `quiet` for a line of the transcript, `sidebar` on the sidebar, `menu` in a popover that reads as a menu. The caller sets height and padding; hover, pressed, current, focus and disabled come from the primitive.
 - Forms: `Field` puts one label size and one gap above a control. `Input` for text, `NativeSelect` (the platform's select with the field's look) for a short list of plain values, `Switch` for on/off, `ToggleGroup` for one of a few named values.
@@ -164,7 +164,9 @@ The washes are translucent, so one value reads the same on the canvas, a card, a
 | Recipe | Use for |
 | --- | --- |
 | `surface-floating` | Menus, popovers, pickers and the slash menu |
-| `surface-card` | A card lifted off its canvas: the composer, a pending request, a settings group |
+| `surface-card` | A card lifted off its canvas: a pending request, a settings group |
+| `surface-glass` | The composer and the task list docked above it: liquid glass the transcript passes beneath. Nothing else. |
+| `history-fade` | The transcript's scroller: content fades out along the panel's foot under the composer |
 | `surface-inset` | A block set into the conversation: code, a command and its output, a diff, a plan. `BlockHeader` is its title row. |
 | `menu-item`, `menu-label` | Every row and group heading of a menu, picker or command list |
 | `sidebar-row` | A selectable row on the sidebar surface |

@@ -28,11 +28,13 @@ pinned, comparisons run against a provisional working revision and every result
 below stays "Not accepted". No difference has been approved.
 
 **Capy shell revision (2026-11-20):** the shell, sidebar, Session tabs, status
-bar, Turn bar, user bubble, send button, New session and Settings frame follow
-the [Capy appearance study](capy-appearance-study.md). The working revision for
-those surfaces is the current `components/app-shell/app-shell` and
-`components/session-tabs/session-tab-strip` fixtures; every comparison of them
-below predates it. Not compared natively; not accepted.
+bar, side panel, composer, Turn bar, user bubble, send button, New session and
+Settings frame follow the [Capy appearance study](capy-appearance-study.md). The
+working revision for those surfaces is the current `components/app-shell/app-shell`,
+`components/session-tabs/session-tab-strip`, `components/status-bar/status-bar`
+and `components/side-panel/panel-tools` fixtures; every comparison of them below
+predates it. The real status bar now shows Settings only (the working count was
+removed by the owner). Not compared natively; not accepted.
 
 On 2026-11-15 the owner chose to deliver that walk-through as an acceptance
 sub-issue of [GEN-63](https://linear.app/gencberke/issue/GEN-63), together with the
