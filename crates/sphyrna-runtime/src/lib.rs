@@ -1,10 +1,14 @@
 //! macOS runtime ownership: a private launchd job gives fork/exec descendants an
 //! inherited kernel coalition, independent of current parents and process groups.
 pub const FRAME_LIMIT: usize = 8 * 1024 * 1024;
+mod executable_search;
+mod probe;
 pub mod provider_installation;
 mod shell_path;
 #[cfg(target_os = "macos")]
 mod stderr_tail;
+pub use executable_search::{ExecutableSearch, ProviderExecutable};
+pub use probe::{ProbeFailure, ProbeOutput, probe};
 pub use shell_path::{prepare_provider_path, provider_path};
 
 use serde::{Deserialize, Serialize};
@@ -404,22 +408,6 @@ mod mac {
                 registry,
                 home_environment,
                 JobMode::Protocol,
-            )
-            .await
-        }
-        pub async fn spawn_version(
-            executable: &Path,
-            workspace: &Path,
-            registry: Option<Arc<dyn RuntimeRegistry>>,
-            home_environment: Option<(&str, &Path)>,
-        ) -> Result<(Self, Input, Output), String> {
-            Self::spawn_mode(
-                executable,
-                workspace,
-                &["--version"],
-                registry,
-                home_environment,
-                JobMode::Probe,
             )
             .await
         }
@@ -937,14 +925,6 @@ mod unsupported {
             _: &Path,
             _: &Path,
             _: &[&str],
-            _: Option<Arc<dyn RuntimeRegistry>>,
-            _: Option<(&str, &Path)>,
-        ) -> Result<(Self, Input, Output), String> {
-            Err("Provider runtime ownership is currently supported only on macOS".into())
-        }
-        pub async fn spawn_version(
-            _: &Path,
-            _: &Path,
             _: Option<Arc<dyn RuntimeRegistry>>,
             _: Option<(&str, &Path)>,
         ) -> Result<(Self, Input, Output), String> {

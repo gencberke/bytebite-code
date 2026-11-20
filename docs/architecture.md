@@ -311,7 +311,7 @@ Start with the fewest that keep the boundaries enforceable. Split further only w
 | `sphyrna-engine`    | Session state, entity transactions, provider effects, recovery, SQLite and Session-authorized workspace reads; checkpoint settlement is later work. | contracts, queue, provider, checkpoint |
 | `sphyrna-queue` | Input-only queue command and queued-head proposals; no engine, SQL or provider access. | contracts |
 | `sphyrna-checkpoint` | Standalone Git capture foundation and a separate bounded read-only current-workspace query. | contracts |
-| `sphyrna-runtime` | macOS launchd jobs, private transport, coalition cleanup and probe exit status. | provider |
+| `sphyrna-runtime` | macOS launchd jobs, private transport, coalition cleanup and probe exit status; the provider executable search and the bounded setup probe each adapter words in its own messages. | provider |
 | adapter crates | `sphyrna-codex` and `sphyrna-claude`: provider protocol and policy translation. | contracts, provider, runtime |
 | `apps/desktop/src-tauri` | The binary: wires adapters into the engine and exposes it to the web view.                | everything above         |
 

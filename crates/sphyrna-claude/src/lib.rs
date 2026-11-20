@@ -17,7 +17,7 @@ use sphyrna_provider::{
     Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
     protocol::{Outcome, ProviderEvent},
 };
-use sphyrna_runtime::{Job, with_cleanup_error};
+use sphyrna_runtime::{Job, ProbeFailure, ProviderExecutable, with_cleanup_error};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -25,70 +25,18 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::AsyncReadExt,
     sync::mpsc,
     time::{self, Instant},
 };
 use uuid::Uuid;
 
-#[derive(Clone)]
-pub struct ExecutableSearch {
-    path: Option<Vec<PathBuf>>,
-    home: Option<PathBuf>,
-    system: Vec<PathBuf>,
-}
-impl ExecutableSearch {
-    pub fn environment() -> Self {
-        Self {
-            path: None,
-            home: std::env::var_os("HOME").map(PathBuf::from),
-            system: vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()],
-        }
-    }
-    pub fn new(path: Vec<PathBuf>, home: Option<PathBuf>, system: Vec<PathBuf>) -> Self {
-        Self {
-            path: Some(path),
-            home,
-            system,
-        }
-    }
-    async fn resolve(&self) -> Result<PathBuf, String> {
-        let mut paths = match &self.path {
-            Some(paths) => paths.clone(),
-            None => sphyrna_runtime::provider_path()
-                .await
-                .map(|path| std::env::split_paths(&path).collect())
-                .unwrap_or_default(),
-        };
-        if let Some(home) = &self.home {
-            paths.extend([home.join(".local/bin"), home.join("bin")]);
-        }
-        paths.extend(self.system.clone());
-        let mut searched: Vec<PathBuf> = Vec::new();
-        for path in paths {
-            if !searched.contains(&path) {
-                searched.push(path);
-            }
-        }
-        searched
-            .iter()
-            .map(|p| p.join("claude"))
-            .find(|p| p.is_file())
-            .ok_or_else(|| {
-                let searched = searched
-                    .iter()
-                    .map(|p| p.display().to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!(
-                    "Claude Code is not available in PATH or supported install locations. \
-                     Install Claude Code and retry setup. Searched: {searched}."
-                )
-            })?
-            .canonicalize()
-            .map_err(|e| format!("Claude Code install path is unavailable: {e}"))
-    }
-}
+pub use sphyrna_runtime::ExecutableSearch;
+const CLAUDE_EXECUTABLE: ProviderExecutable = ProviderExecutable {
+    binary: "claude",
+    product: "Claude Code",
+    home_folders: &[".local/bin", "bin"],
+    names_searched_folders: true,
+};
 fn missing_at(path: &Path) -> String {
     format!(
         "Claude Code is not available at {}. Install Claude Code or correct the executable path and retry setup.",
@@ -203,7 +151,7 @@ impl ClaudeProvider {
                 self.search
                     .as_ref()
                     .ok_or("Claude Code executable is unavailable")?
-                    .resolve()
+                    .resolve(&CLAUDE_EXECUTABLE)
                     .await
             }
         }
@@ -216,40 +164,39 @@ async fn probe(
     registry: Option<Arc<dyn RuntimeRegistry>>,
     home_environment: Option<(&str, &Path)>,
 ) -> Result<Vec<u8>, String> {
-    let (mut job, input, output) =
-        Job::spawn_probe(executable, workspace, args, registry, home_environment).await?;
-    drop(input);
-    let result = time::timeout(Duration::from_secs(10), async {
-        let mut data = vec![];
-        output
-            .take(65537)
-            .read_to_end(&mut data)
-            .await
-            .map_err(|e| e.to_string())?;
-        if data.len() > 65536 {
-            return Err("Claude check output exceeds 64 KiB".into());
-        }
-        let status = job.version_status()?;
-        if let Some(error) = status.error {
-            return Err(format!("Claude check failed: {error}"));
-        }
-        if !status.success {
-            if args == ["auth", "status", "--json"]
-                && serde_json::from_slice::<Value>(&data)
-                    .is_ok_and(|value| value["loggedIn"] == false)
-            {
-                return Err("Claude Code is not signed in; sign in using the CLI and retry".into());
+    sphyrna_runtime::probe(
+        executable,
+        workspace,
+        args,
+        registry,
+        home_environment,
+        probe_failure,
+        |output| {
+            if !output.success {
+                if args == ["auth", "status", "--json"]
+                    && serde_json::from_slice::<Value>(&output.bytes)
+                        .is_ok_and(|value| value["loggedIn"] == false)
+                {
+                    return Err(
+                        "Claude Code is not signed in; sign in using the CLI and retry".into(),
+                    );
+                }
+                return Err("Claude check failed".into());
             }
-            return Err("Claude check failed".into());
-        }
-        Ok(data)
-    })
+            Ok(output.bytes)
+        },
+    )
     .await
-    .map_err(|_| "Claude check timed out".to_string())
-    .and_then(|x| x);
-    let cleanup = job.cleanup();
-    let data = result.map_err(|error| with_cleanup_error(error, &cleanup))?;
-    cleanup.map(|()| data)
+}
+fn probe_failure(failure: ProbeFailure) -> String {
+    match failure {
+        ProbeFailure::Start(error) | ProbeFailure::Read(error) | ProbeFailure::Cleanup(error) => {
+            error
+        }
+        ProbeFailure::Oversized => "Claude check output exceeds 64 KiB".into(),
+        ProbeFailure::Launch(error) => format!("Claude check failed: {error}"),
+        ProbeFailure::TimedOut => "Claude check timed out".into(),
+    }
 }
 async fn version(
     executable: &Path,
@@ -347,7 +294,7 @@ impl Provider for ClaudeProvider {
     ) -> Option<Arc<dyn sphyrna_provider::maintenance::ProviderInstallation>> {
         use sphyrna_runtime::provider_installation::{self, Cli};
         let executable = match &self.search {
-            Some(search) => search.resolve().await.ok()?,
+            Some(search) => search.resolve(&CLAUDE_EXECUTABLE).await.ok()?,
             None => self.resolve_executable().await.ok()?,
         };
         provider_installation::resolve(Cli::Claude, &executable, registry).await
@@ -467,7 +414,7 @@ impl Provider for ClaudeProvider {
             (selected.generation, selected.path.clone())
         };
         let path = match &self.search {
-            Some(search) => search.resolve().await?,
+            Some(search) => search.resolve(&CLAUDE_EXECUTABLE).await?,
             None => match path {
                 Some(path) if path.is_file() => path,
                 Some(path) => return Err(missing_at(&path)),

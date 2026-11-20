@@ -1,11 +1,10 @@
 mod approval;
 mod attached_input;
-mod executable;
 mod mcp_approval;
 #[cfg(feature = "measure")]
 mod measurement;
 mod question;
-pub use executable::ExecutableSearch;
+pub use sphyrna_runtime::ExecutableSearch;
 mod compatibility;
 mod runtime;
 mod steering;
@@ -32,9 +31,15 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::AsyncReadExt,
     sync::mpsc,
     time::{self, Instant},
+};
+
+const CODEX_EXECUTABLE: runtime_job::ProviderExecutable = runtime_job::ProviderExecutable {
+    binary: "codex",
+    product: "Codex",
+    home_folders: &[".local/bin", ".cargo/bin", "bin"],
+    names_searched_folders: false,
 };
 
 #[derive(Clone)]
@@ -102,7 +107,7 @@ impl CodexProvider {
                 self.search
                     .as_ref()
                     .ok_or("Codex is not available. Install Codex and retry.")?
-                    .resolve()
+                    .resolve(&CODEX_EXECUTABLE)
                     .await
             }
         }
@@ -123,38 +128,30 @@ async fn version(
     registry: Option<Arc<dyn RuntimeRegistry>>,
     home_environment: Option<(&str, &Path)>,
 ) -> Result<String, String> {
-    const MAX_VERSION_BYTES: u64 = 64 * 1024;
-    let (mut job, input, output) =
-        runtime_job::Job::spawn_version(executable, workspace, registry, home_environment)
-            .await
-            .map_err(|error| format!("Could not start owned Codex version check: {error}"))?;
-    drop(input);
-    let result = time::timeout(Duration::from_secs(10), async {
-        let mut bytes = Vec::new();
-        output
-            .take(MAX_VERSION_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .await
-            .map_err(|error| format!("Could not read Codex version: {error}"))?;
-        if bytes.len() as u64 > MAX_VERSION_BYTES {
-            return Err("Codex version output exceeds 64 KiB".into());
-        }
-        let status = job.version_status()?;
-        if let Some(error) = status.error {
-            return Err(format!(
-                "Codex is not available: {error}. Install Codex and retry setup."
-            ));
-        }
-        parse_version(status.success, &bytes)
-    })
+    runtime_job::probe(
+        executable,
+        workspace,
+        &["--version"],
+        registry,
+        home_environment,
+        version_failure,
+        |output| parse_version(output.success, &output.bytes),
+    )
     .await
-    .map_err(|_| "Codex version check timed out".to_string())
-    .and_then(|result| result);
-    let cleanup = job
-        .cleanup()
-        .map_err(|error| format!("Could not clean up Codex version check: {error}"));
-    let version = result.map_err(|error| runtime_job::with_cleanup_error(error, &cleanup))?;
-    cleanup.map(|()| version)
+}
+
+fn version_failure(failure: runtime_job::ProbeFailure) -> String {
+    use runtime_job::ProbeFailure;
+    match failure {
+        ProbeFailure::Start(error) => format!("Could not start owned Codex version check: {error}"),
+        ProbeFailure::Read(error) => format!("Could not read Codex version: {error}"),
+        ProbeFailure::Oversized => "Codex version output exceeds 64 KiB".into(),
+        ProbeFailure::Launch(error) => {
+            format!("Codex is not available: {error}. Install Codex and retry setup.")
+        }
+        ProbeFailure::TimedOut => "Codex version check timed out".into(),
+        ProbeFailure::Cleanup(error) => format!("Could not clean up Codex version check: {error}"),
+    }
 }
 #[derive(Clone, Copy)]
 struct ModePolicy {
@@ -260,7 +257,7 @@ impl Provider for CodexProvider {
     ) -> Option<Arc<dyn sphyrna_provider::maintenance::ProviderInstallation>> {
         use sphyrna_runtime::provider_installation::{self, Cli};
         let executable = match &self.search {
-            Some(search) => search.resolve().await.ok()?,
+            Some(search) => search.resolve(&CODEX_EXECUTABLE).await.ok()?,
             None => self.resolve_executable().await.ok()?,
         };
         provider_installation::resolve(Cli::Codex, &executable, registry).await
@@ -383,7 +380,7 @@ impl Provider for CodexProvider {
             (selected.generation, selected.path.clone())
         };
         let executable = match &self.search {
-            Some(search) => search.resolve().await?,
+            Some(search) => search.resolve(&CODEX_EXECUTABLE).await?,
             None => executable.ok_or("Codex executable is unavailable")?,
         };
         let version = version(

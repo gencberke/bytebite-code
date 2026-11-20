@@ -1,0 +1,72 @@
+use crate::{Job, with_cleanup_error};
+use sphyrna_provider::RuntimeRegistry;
+use std::{path::Path, sync::Arc, time::Duration};
+use tokio::{io::AsyncReadExt, time::timeout};
+
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+const PROBE_OUTPUT_LIMIT: u64 = 64 * 1024;
+
+/// What an owned, noninteractive probe printed and how it exited.
+pub struct ProbeOutput {
+    pub success: bool,
+    pub bytes: Vec<u8>,
+}
+
+/// The stage at which a probe failed, for each provider to word in its own text.
+pub enum ProbeFailure {
+    Start(String),
+    Read(String),
+    /// Stdout exceeded 64 KiB.
+    Oversized,
+    /// The launcher could not execute the CLI.
+    Launch(String),
+    /// The probe did not finish within 10 seconds.
+    TimedOut,
+    Cleanup(String),
+}
+
+/// Run `executable arguments` as an owned job, read at most 64 KiB of stdout
+/// within 10 seconds and hand it to `interpret`. The job is always cleaned up;
+/// a failed cleanup is joined after the first error instead of replacing it.
+pub async fn probe<T>(
+    executable: &Path,
+    workspace: &Path,
+    arguments: &[&str],
+    registry: Option<Arc<dyn RuntimeRegistry>>,
+    home_environment: Option<(&str, &Path)>,
+    describe: fn(ProbeFailure) -> String,
+    interpret: impl FnOnce(ProbeOutput) -> Result<T, String>,
+) -> Result<T, String> {
+    let (mut job, input, output) =
+        Job::spawn_probe(executable, workspace, arguments, registry, home_environment)
+            .await
+            .map_err(|error| describe(ProbeFailure::Start(error)))?;
+    drop(input);
+    let result = timeout(PROBE_TIMEOUT, async {
+        let mut bytes = Vec::new();
+        output
+            .take(PROBE_OUTPUT_LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|error| describe(ProbeFailure::Read(error.to_string())))?;
+        if bytes.len() as u64 > PROBE_OUTPUT_LIMIT {
+            return Err(describe(ProbeFailure::Oversized));
+        }
+        let status = job.version_status()?;
+        if let Some(error) = status.error {
+            return Err(describe(ProbeFailure::Launch(error)));
+        }
+        interpret(ProbeOutput {
+            success: status.success,
+            bytes,
+        })
+    })
+    .await
+    .map_err(|_| describe(ProbeFailure::TimedOut))
+    .and_then(|result| result);
+    let cleanup = job
+        .cleanup()
+        .map_err(|error| describe(ProbeFailure::Cleanup(error)));
+    let value = result.map_err(|error| with_cleanup_error(error, &cleanup))?;
+    cleanup.map(|()| value)
+}
