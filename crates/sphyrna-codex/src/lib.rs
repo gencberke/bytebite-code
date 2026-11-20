@@ -12,6 +12,7 @@ mod title;
 mod title_configuration;
 mod tool_activity;
 mod turn_progress;
+mod turn_run;
 use async_trait::async_trait;
 use runtime::{Runtime, TraceOutput};
 use serde_json::{Value, json};
@@ -30,10 +31,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::{
-    sync::mpsc,
-    time::{self, Instant},
-};
+use tokio::{sync::mpsc, time::Instant};
 
 const CODEX_EXECUTABLE: runtime_job::ProviderExecutable = runtime_job::ProviderExecutable {
     binary: "codex",
@@ -111,6 +109,51 @@ impl CodexProvider {
                     .await
             }
         }
+    }
+}
+
+impl CodexProvider {
+    /// Picks the executable a Turn runs, reports its version and refuses an
+    /// incompatible one before anything is spawned.
+    async fn prepare_run_executable(
+        &self,
+        request: &StartRequest,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<PathBuf, String> {
+        let prepared = self.prepared_version.lock().unwrap().clone();
+        let (executable, detected) = match prepared {
+            Some(result) => {
+                let detected = result?;
+                let executable = self
+                    .executable
+                    .lock()
+                    .unwrap()
+                    .path
+                    .clone()
+                    .ok_or("Prepared Codex executable is unavailable")?;
+                (executable, detected)
+            }
+            None => {
+                let executable = self.resolve_executable().await?;
+                let detected = version(
+                    &executable,
+                    &request.workspace,
+                    request.runtime_registry.clone(),
+                    self.home_environment(),
+                )
+                .await?;
+                (executable, detected)
+            }
+        };
+        events
+            .send(ProviderEvent::VersionDetected {
+                version: detected.clone(),
+            })
+            .map_err(|_| "Engine is unavailable".to_string())?;
+        if let Some(message) = compatibility::classify(&detected).refusal() {
+            return Err(message.into());
+        }
+        Ok(executable)
     }
 }
 
@@ -499,39 +542,7 @@ impl Provider for CodexProvider {
         mut controls: mpsc::UnboundedReceiver<ProviderControl>,
         events: mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<(), String> {
-        let prepared = self.prepared_version.lock().unwrap().clone();
-        let (executable, detected) = match prepared {
-            Some(result) => {
-                let detected = result?;
-                let executable = self
-                    .executable
-                    .lock()
-                    .unwrap()
-                    .path
-                    .clone()
-                    .ok_or("Prepared Codex executable is unavailable")?;
-                (executable, detected)
-            }
-            None => {
-                let executable = self.resolve_executable().await?;
-                let detected = version(
-                    &executable,
-                    &request.workspace,
-                    request.runtime_registry.clone(),
-                    self.home_environment(),
-                )
-                .await?;
-                (executable, detected)
-            }
-        };
-        events
-            .send(ProviderEvent::VersionDetected {
-                version: detected.clone(),
-            })
-            .map_err(|_| "Engine is unavailable".to_string())?;
-        if let Some(message) = compatibility::classify(&detected).refusal() {
-            return Err(message.into());
-        }
+        let executable = self.prepare_run_executable(&request, &events).await?;
         let modes = request.work_modes.clone().unwrap_or_else(default_modes);
         let selected_policy = ModePolicy::for_id(&modes.runtime_mode)?;
         let mut runtime = Runtime::spawn(
@@ -546,173 +557,16 @@ impl Provider for CodexProvider {
         .await?;
         #[cfg(feature = "measure")]
         measurement::provider_spawned(runtime.pid(), &request.workspace);
-        let mut terminal = None;
-        let result=async {
-            let ((thread_id,turn_id,turn_live,settings_confirmed,predecessor),mut stopping) = {
-            let prepare=async {
-                runtime.initialize(true).await?;
-                let account=runtime.rpc("sphyrna:account","account/read",json!({"refreshToken":false})).await?;
-                if account.get("account").is_none_or(Value::is_null) { return Err("Codex is not signed in. Sign in with the Codex CLI, then retry.".into()); }
-                selected_policy.verify_config(&runtime.rpc("sphyrna:config","config/read",json!({"includeLayers":false})).await?)?;
-                let mut params=json!({"cwd":request.workspace,"model":request.model_selection.model,"sandbox":selected_policy.sandbox,"approvalPolicy":selected_policy.approval,"approvalsReviewer":"user","config":{"model_reasoning_effort":request.model_selection.effort,"sandbox_workspace_write":{"writable_roots":[],"network_access":false}}});
-                let method=if let Some(reference)=&request.conversation_reference {
-                    params["threadId"]=json!(reference);
-                    "thread/resume"
-                } else {
-                    params["ephemeral"]=json!(false);
-                    "thread/start"
-                };
-                let thread=runtime.rpc("sphyrna:thread",method,params).await.map_err(|error| {
-                    if method=="thread/resume" && error.contains("no rollout found for thread id") { "Provider conversation is no longer available. No replacement conversation was started.".to_string() } else { error }
-                })?;
-                selected_policy.verify_thread(&thread, &request)?;
-                let thread_id=str_field(&thread["thread"],"id")?.to_string();
-                if let Some(reference)=&request.conversation_reference {
-                    if reference != &thread_id { return Err("Codex resumed a different conversation".into()); }
-                } else {
-                    if thread["thread"]["ephemeral"] != false { return Err("Codex did not confirm a durable conversation".into()); }
-                    events.send(ProviderEvent::ConversationConfirmed { reference: thread_id.clone() }).map_err(|_| "Engine is unavailable".to_string())?;
-                }
-                // A matching resume response proves the mode already effective on this
-                // exact thread; stale pre-turn notifications do not acknowledge this Turn.
-                let interaction = match modes.interaction_mode { InteractionMode::Default => "default", InteractionMode::Plan => "plan" };
-                let predecessor = request.conversation_reference.as_ref().and_then(|_| {
-                    thread["thread"]["turns"].as_array()?.last()?["id"].as_str().map(str::to_owned)
-                });
-                let resumed_mode = &thread["collaborationMode"];
-                let settings_confirmed = method == "thread/resume"
-                    && resumed_mode["mode"] == interaction
-                    && resumed_mode["settings"]["model"] == request.model_selection.model
-                    && resumed_mode["settings"].get("reasoning_effort") == Some(&json!(request.model_selection.effort))
-                    && thread.get("reasoningEffort") == Some(&json!(request.model_selection.effort));
-                runtime.early.retain(|message| message["method"] != "thread/settings/updated");
-                let turn=runtime.rpc("sphyrna:turn","turn/start",json!({"threadId":thread_id,"cwd":request.workspace,"model":request.model_selection.model,"effort":request.model_selection.effort,"approvalPolicy":selected_policy.approval,"approvalsReviewer":"user","sandboxPolicy":thread["sandbox"],"collaborationMode":{"mode":interaction,"settings":{"model":request.model_selection.model,"reasoning_effort":request.model_selection.effort}},"input":attached_input::codex_content(&request.text, &request.attachments)})).await?;
-                Ok::<_,String>((thread_id,str_field(&turn["turn"],"id")?.to_string(),turn["turn"]["status"] == "inProgress",settings_confirmed,predecessor))
-            };
-            tokio::pin!(prepare);
-            let mut stopping=false;let mut startup_stop=None;
-            let (thread_id,turn_id,turn_live,settings_confirmed,predecessor)=loop {
-                tokio::select! {
-                    biased;
-                    _=time::sleep_until(startup_stop.unwrap_or_else(||Instant::now()+Duration::from_secs(3600))),if startup_stop.is_some()=>return Err("Codex startup did not settle within the Stop deadline".into()),
-                    control=controls.recv()=>match control {
-                        Some(ProviderControl::Shutdown)|None=>return Ok(()),
-                        Some(ProviderControl::Interrupt)=>{stopping=true;startup_stop.get_or_insert(Instant::now()+Duration::from_secs(5));},
-                        Some(ProviderControl::Steer{command_id,..})=>steering::reject(&events,command_id,"Codex has no steerable Turn yet"),
-                        Some(ProviderControl::Answer{..})=>return Err("Codex approval response before a live Turn".into()),
-                        Some(ProviderControl::AnswerQuestion{..})=>return Err("Codex question response before a live Turn".into()),
-                    },
-                    result=&mut prepare=>break result?,
-                }
-            };
-            ((thread_id,turn_id,turn_live,settings_confirmed,predecessor),stopping)
-            };
-            let mut state=RunState { usage: turn_progress::Usage::new(request.conversation_reference.is_none(), predecessor), settings_confirmed, thread_id, turn_id, turn_live, selected_policy, modes, selection: request.model_selection.clone(), workspace: request.workspace.clone(), approvals:HashMap::new(), questions:HashMap::new(), seen_question_ids:HashSet::new(), seen_approval_ids:HashSet::new(), items:HashMap::new(),control_error:None,stop_deadline:None };
-            let mut monitor=time::interval(Duration::from_millis(200));
-            let mut stop_queued=stopping;
-            let mut pending_steer: Option<steering::PendingSteer> = None;
-            let mut steering_ready = false;
-            loop {
-                if !steering_ready && !stopping && turn_live
-                    && state.modes.interaction_mode == InteractionMode::Default
-                    && state.settings_confirmed && runtime.early.is_empty()
-                {
-                    steering_ready = true;
-                    let _ = events.send(ProviderEvent::SteeringReady);
-                }
-                if stop_queued {
-                    stop_queued=false;state.stop_deadline=Some(Instant::now()+Duration::from_secs(5));state.approvals.clear();state.questions.clear();
-                    if let Err(error)=runtime.write(&json!({"id":"sphyrna:interrupt","method":"turn/interrupt","params":{"threadId":state.thread_id,"turnId":state.turn_id}})).await {state.control_error=Some(error);}
-                }
-                let message=if let Some(message)=runtime.early.pop_front(){message}else{
-                    tokio::select! {
-                        biased;
-                        _=time::sleep_until(state.stop_deadline.unwrap_or_else(||Instant::now()+Duration::from_secs(3600))),if state.stop_deadline.is_some()=>return Err(format!("Codex did not settle within the control deadline{}",state.control_error.as_ref().map(|e|format!(": {e}")).unwrap_or_default())),
-                        _=time::sleep_until(pending_steer.as_ref().map_or_else(|| Instant::now() + Duration::from_secs(3600), steering::PendingSteer::deadline)),if pending_steer.is_some()=>{
-                            pending_steer.take().expect("pending steer timer").expire(&events);
-                            continue;
-                        },
-                        control=controls.recv()=>{
-                            match control {
-                                Some(ProviderControl::Shutdown)|None=>return Ok(()),
-                                Some(ProviderControl::Interrupt)=>{if !stopping {stopping=true;stop_queued=true;}},
-                                Some(ProviderControl::Steer{command_id,text,permit}) => {
-                                    if !steering_ready || stopping || pending_steer.is_some() {
-                                        steering::reject(&events, command_id, "Codex cannot steer this Turn now");
-                                    } else {
-                                        pending_steer = steering::send(&mut runtime, &events, &state.thread_id, &state.turn_id, command_id, text, permit).await?;
-                                    }
-                                },
-                                Some(ProviderControl::Answer{reference,option_id,permit})=>{
-                                    if !stopping && permit.is_live() && let Some(approval)=state.approvals.remove(&reference) {
-                                            let response=approval.choices.iter().find(|(id,_)|id==&option_id).ok_or("Invalid Codex approval choice")?.1.clone();
-                                            runtime.write(&json!({"id":approval.id,"result":response})).await?;
-                                            let _=events.send(ProviderEvent::ResponseSubmitted{reference:reference.clone()});
-                                            // Keep correlation until serverRequest/resolved, never re-send.
-                                            state.approvals.insert(reference,approval::Approval{id:approval.id,choices:vec![]});
-                                    }
-                                }
-                                Some(ProviderControl::AnswerQuestion{reference,answers,permit})=>{
-                                    if !stopping && permit.is_live() && let Some(question)=state.questions.get_mut(&reference) && !question.submitted {
-                                        let response=question.answer(&answers)?;
-                                        // The permit may be revoked while the control is queued. Once
-                                        // writing starts it cannot be recalled; failure is uncertain.
-                                        if permit.is_live() {
-                                            runtime.write(&json!({"id":question.id,"result":response})).await?;
-                                            question.submitted=true;
-                                            let _=events.send(ProviderEvent::ResponseSubmitted{reference});
-                                        }
-                                    }
-                                },
-                            }
-                            continue;
-                        },
-                        message=runtime.read()=>match message {Ok(message)=>message,Err(error)=>return Err(match &state.control_error {Some(context)=>format!("{error}; {context}"),None=>error})},
-                        _=monitor.tick()=>{if runtime.root_exited() {state.stop_deadline.get_or_insert(Instant::now()+Duration::from_secs(1));} continue;},
-                    }
-                };
-                if steering::handle_response(&message, &state.turn_id, &mut pending_steer, &events) {
-                    continue;
-                }
-                if let Some(outcome)=state.handle(&mut runtime, &events, message, stopping).await? {
-                    let usage = matches!(outcome, Outcome::Completed).then(|| state.usage.final_usage()).flatten();
-                    terminal=Some((outcome, usage));
-                    return Ok(());
-                }
-            }
-        }.await;
-        let result = match result {
-            Err(message) => match runtime.failure_detail().await {
-                Some(detail) => {
-                    terminal = Some((
-                        Outcome::Failed {
-                            message,
-                            detail: Some(detail),
-                        },
-                        None,
-                    ));
-                    Ok(())
-                }
-                None => Err(message),
-            },
-            ok => ok,
-        };
-        let cleanup = runtime.shutdown().await;
-        result.map_err(|error| runtime_job::with_cleanup_error(error, &cleanup))?;
-        match (&mut terminal, cleanup) {
-            // A reported failure keeps its message and detail; the cleanup failure joins it.
-            (Some((Outcome::Failed { message, .. }, _)), cleanup @ Err(_)) => {
-                *message = runtime_job::with_cleanup_error(std::mem::take(message), &cleanup);
-            }
-            (_, cleanup) => cleanup?,
-        }
-        if let Some((outcome, usage)) = terminal {
-            if let Some(usage) = usage {
-                let _ = events.send(ProviderEvent::UsageFinalized { usage });
-            }
-            let _ = events.send(ProviderEvent::Terminal { outcome });
-        }
-        Ok(())
+        let result = turn_run::drive(
+            &mut runtime,
+            &request,
+            modes,
+            selected_policy,
+            &mut controls,
+            &events,
+        )
+        .await;
+        turn_run::finish(runtime, result, &events).await
     }
 }
 
@@ -797,6 +651,7 @@ impl RunState {
         Ok(())
     }
 
+    /// Handles one provider message and returns the Turn's outcome once it ends.
     async fn handle(
         &mut self,
         runtime: &mut Runtime,
@@ -805,401 +660,506 @@ impl RunState {
         stopping: bool,
     ) -> Result<Option<Outcome>, String> {
         let method = message.get("method").and_then(Value::as_str);
-        let p = &message["params"];
+        let params = &message["params"];
         if let (Some(mcp_approval::METHOD), Some(id)) = (method, message.get("id")) {
-            self.handle_mcp_request(runtime, events, id, p, stopping)
+            self.handle_mcp_request(runtime, events, id, params, stopping)
                 .await?;
             return Ok(None);
         }
-        let Self {
-            usage,
-            settings_confirmed,
-            thread_id,
-            turn_id,
-            turn_live,
-            selected_policy,
-            modes,
-            selection,
-            workspace,
-            approvals,
-            questions,
-            seen_question_ids,
-            seen_approval_ids,
-            items,
-            control_error,
-            stop_deadline,
-        } = self;
-        if let Some(method) = method {
-            if message.get("id").is_none()
-                && matches!(method, "thread/tokenUsage/updated" | "turn/plan/updated")
-            {
-                if p["threadId"].as_str() == Some(thread_id.as_str())
-                    && let Some(reported_turn) = p["turnId"].as_str()
-                {
-                    match method {
-                        "thread/tokenUsage/updated" if reported_turn == turn_id => {
-                            let _ = events.send(usage.current(&p["tokenUsage"]));
-                        }
-                        "thread/tokenUsage/updated" => {
-                            usage.preceding(reported_turn, &p["tokenUsage"])
-                        }
-                        _ if reported_turn == turn_id => {
-                            if let Some(tasks) = turn_progress::tasks(p) {
-                                let _ = events.send(ProviderEvent::TasksUpdated { tasks });
-                            }
-                        }
-                        _ => (),
-                    }
-                }
-                return Ok(None);
+        let Some(method) = method else {
+            if message.get("id").is_some() && message.get("error").is_some() {
+                self.fail_control(format!("Codex control response: {}", message["error"]));
             }
-            // Resume may emit telemetry for the conversation's previous Turn.
-            // Only messages that can affect this Turn need Turn correlation;
-            // every blocking request still goes through the checks below.
-            if message.get("id").is_none()
-                && !matches!(
-                    method,
-                    "thread/settings/updated"
-                        | "serverRequest/resolved"
-                        | "item/plan/delta"
-                        | "item/agentMessage/delta"
-                        | "item/reasoning/summaryTextDelta"
-                        | "item/reasoning/textDelta"
-                        | "item/commandExecution/outputDelta"
-                        | "item/started"
-                        | "item/completed"
-                        | "turn/completed"
-                        | "error"
-                )
-            {
-                return Ok(None);
+            return Ok(None);
+        };
+        if message.get("id").is_none()
+            && matches!(method, "thread/tokenUsage/updated" | "turn/plan/updated")
+        {
+            self.on_telemetry(events, method, params);
+            return Ok(None);
+        }
+        if !self.route(runtime, &message, method).await? {
+            return Ok(None);
+        }
+        match message.get("id") {
+            Some(id) => {
+                self.on_request(runtime, events, method, id, params, stopping)
+                    .await?;
+                Ok(None)
             }
-            // Another thread, such as one of Codex's own subagents, does not
-            // belong to this Turn. As in T3 Code, its notifications are ignored
-            // and its blocking requests are refused, and the Turn goes on.
-            if let Some(thread) = p.get("threadId").and_then(Value::as_str)
-                && thread != thread_id
-            {
-                if let Some(id) = message.get("id") {
-                    let error = "The request belongs to another Codex thread";
-                    runtime
-                        .write(&json!({"id":id,"error":{"code":-32600,"message":error}}))
-                        .await?;
-                }
-                return Ok(None);
-            }
-            if let Some(turn) = p.get("turnId").and_then(Value::as_str)
-                && turn != turn_id
-            {
-                return Err("Codex event belongs to another Turn".into());
-            }
-            if let Some(id) = message.get("id") {
-                if !id.is_string() && id.as_i64().is_none() {
-                    return Err("Codex request id must be an integer or string".into());
-                }
-                let key = serde_json::to_string(id).unwrap();
-                if method == "item/tool/requestUserInput" {
-                    if stopping {
-                        return Ok(None);
-                    }
-                    if !*turn_live {
-                        let error = "Codex question arrived without a confirmed live Turn";
-                        let _ = runtime
-                            .write(&json!({"id":id,"error":{"code":-32600,"message":error}}))
-                            .await;
-                        return Err(error.into());
-                    }
-                    if p.get("isBlocking") == Some(&Value::Bool(false))
-                        && p.get("threadId").and_then(Value::as_str) == Some(thread_id.as_str())
-                        && p.get("turnId").and_then(Value::as_str) == Some(turn_id.as_str())
-                        && let Some(item_id) = p
-                            .get("itemId")
-                            .and_then(Value::as_str)
-                            .filter(|id| !id.trim().is_empty())
-                    {
-                        if seen_question_ids.contains(&key)
-                            || seen_approval_ids.contains(&key)
-                            || approvals.contains_key(&key)
-                        {
-                            return Err(
-                                "Codex reused a request id that cannot be safely correlated".into(),
-                            );
-                        }
-                        seen_question_ids.insert(key);
-                        runtime.write(&json!({"id":id,"error":{"code":-32600,"message":"Unsupported Codex nonblocking question"}})).await?;
-                        let _ = events.send(ProviderEvent::ItemUpdated {
-                            completed: true,
-                            reference: item_id.into(),
-                            item_kind: ItemKind::Notice,
-                            text: "Codex requested nonblocking input, which is not supported."
-                                .into(),
-                            work: None,
-                        });
-                        return Ok(None);
-                    }
-                    let result = if seen_question_ids.contains(&key)
-                        || seen_approval_ids.contains(&key)
-                        || approvals.contains_key(&key)
-                    {
-                        Err("Codex reused a request id that cannot be safely correlated".into())
-                    } else {
-                        question::normalize(id.clone(), p, thread_id, turn_id)
-                    };
-                    match result {
-                        Ok((reference, question, event)) => {
-                            seen_question_ids.insert(key);
-                            questions.insert(reference, question);
-                            let _ = events.send(event);
-                        }
-                        Err(error) => {
-                            let _ = runtime
-                                .write(&json!({"id":id,"error":{"code":-32600,"message":error}}))
-                                .await;
-                            return Err(error);
-                        }
-                    }
-                    return Ok(None);
-                }
-                match approval::normalize(method, id.clone(), p) {
-                    Ok((approval, mut event)) => {
-                        if stopping {
-                            return Ok(None);
-                        }
-                        if seen_question_ids.contains(&key)
-                            || !seen_approval_ids.insert(key.clone())
-                        {
-                            return Err("Codex reused an approval request id".into());
-                        }
-                        // A file-change approval names the files its Item already reported.
-                        if method == "item/fileChange/requestApproval"
-                            && let ProviderEvent::Approval {
-                                subject,
-                                item_reference,
-                                ..
-                            } = &mut event
-                            && let Some(paths) = items
-                                .get(item_reference.as_str())
-                                .and_then(|item| item.2.as_ref())
-                                .map(|work| {
-                                    work.changes
-                                        .iter()
-                                        .map(|c| c.path.clone())
-                                        .collect::<Vec<_>>()
-                                        .join("\n")
-                                })
-                                .filter(|paths| !paths.is_empty())
-                        {
-                            *subject = paths;
-                        }
-                        approvals.insert(key, approval);
-                        let _ = events.send(event);
-                    }
-                    Err(error) => {
-                        let _ = runtime
-                            .write(&json!({"id":id,"error":{"code":-32601,"message":error}}))
-                            .await;
-                        return Err(error);
-                    }
-                }
-                return Ok(None);
-            }
+            None => self.on_notification(events, method, params),
+        }
+    }
+
+    /// Usage and task telemetry. Resume may report the conversation's
+    /// previous Turn, which only seeds the usage baseline.
+    fn on_telemetry(
+        &mut self,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+        method: &str,
+        params: &Value,
+    ) {
+        if params["threadId"].as_str() == Some(self.thread_id.as_str())
+            && let Some(reported_turn) = params["turnId"].as_str()
+        {
             match method {
-                "thread/settings/updated" => {
-                    if p["threadId"].as_str() != Some(thread_id.as_str()) {
-                        return Err("Codex settings update has no matching thread".into());
-                    }
-                    let settings = &p["threadSettings"];
-                    let interaction = match modes.interaction_mode {
-                        InteractionMode::Default => "default",
-                        InteractionMode::Plan => "plan",
-                    };
-                    if settings["collaborationMode"]["mode"] != interaction
-                        || settings["collaborationMode"]["settings"]["model"] != selection.model
-                        || settings["collaborationMode"]["settings"]["reasoning_effort"]
-                            != json!(selection.effort)
-                        || settings["model"] != selection.model
-                        || settings["effort"] != json!(selection.effort)
-                        || settings["approvalPolicy"] != selected_policy.approval
-                        || settings["approvalsReviewer"] != "user"
-                        || !selected_policy.verify_sandbox(&settings["sandboxPolicy"])
-                        || settings["cwd"].as_str() != workspace.to_str()
-                    {
-                        return Err(
-                            "Codex reported a different effective work mode, model or workspace"
-                                .into(),
-                        );
-                    }
-                    *settings_confirmed = true;
+                "thread/tokenUsage/updated" if reported_turn == self.turn_id => {
+                    let _ = events.send(self.usage.current(&params["tokenUsage"]));
                 }
-                "serverRequest/resolved" => {
-                    let native_id = &p["requestId"];
-                    let key = serde_json::to_string(native_id).unwrap();
-                    if approvals.remove(&key).is_some() {
-                        let _ = events.send(ProviderEvent::RequestResolved { reference: key });
-                    } else if p.get("threadId").and_then(Value::as_str) == Some(thread_id.as_str())
-                    {
-                        let reference = questions
-                            .iter()
-                            .find(|(_, request)| {
-                                request.id == *native_id
-                                    && request.thread_id == *thread_id
-                                    && request.turn_id == *turn_id
-                                    && !request.item_id.is_empty()
-                            })
-                            .map(|(reference, _)| reference.clone());
-                        if let Some(reference) = reference {
-                            questions.remove(&reference);
-                            // This notification retires the path, but has no answer outcome,
-                            // even if it arrived after a successful response write.
-                            let _ = events.send(ProviderEvent::RequestExpired { reference });
-                        }
+                "thread/tokenUsage/updated" => {
+                    self.usage.preceding(reported_turn, &params["tokenUsage"])
+                }
+                _ if reported_turn == self.turn_id => {
+                    if let Some(tasks) = turn_progress::tasks(params) {
+                        let _ = events.send(ProviderEvent::TasksUpdated { tasks });
                     }
                 }
-                "item/plan/delta"
-                | "item/agentMessage/delta"
-                | "item/reasoning/summaryTextDelta"
-                | "item/reasoning/textDelta" => {
-                    if method == "item/plan/delta"
-                        && (p["threadId"].as_str() != Some(thread_id.as_str())
-                            || p["turnId"].as_str() != Some(turn_id.as_str()))
-                    {
-                        return Err("Codex plan delta has no matching thread and Turn".into());
-                    }
-                    let reference = str_field(p, "itemId")?.to_string();
-                    let text = str_field(p, "delta")?.to_string();
-                    let kind = if method == "item/plan/delta" {
-                        ItemKind::Plan
-                    } else if method == "item/agentMessage/delta" {
-                        ItemKind::AssistantMessage
-                    } else {
-                        ItemKind::Reasoning
-                    };
-                    let item =
-                        items
-                            .entry(reference.clone())
-                            .or_insert((kind, String::new(), None));
-                    item.1.push_str(&text);
-                    let _ = events.send(ProviderEvent::ItemDelta {
+                _ => (),
+            }
+        }
+    }
+
+    /// Decides whether a message belongs to this Turn and should be handled.
+    /// Another thread's messages never change the Turn ("Requests a Turn does
+    /// not own" in the provider registry spec); another Turn's fail it.
+    async fn route(
+        &self,
+        runtime: &mut Runtime,
+        message: &Value,
+        method: &str,
+    ) -> Result<bool, String> {
+        let params = &message["params"];
+        // Resume may emit telemetry for the conversation's previous Turn.
+        // Only messages that can affect this Turn need Turn correlation;
+        // every blocking request still goes through the checks below.
+        if message.get("id").is_none()
+            && !matches!(
+                method,
+                "thread/settings/updated"
+                    | "serverRequest/resolved"
+                    | "item/plan/delta"
+                    | "item/agentMessage/delta"
+                    | "item/reasoning/summaryTextDelta"
+                    | "item/reasoning/textDelta"
+                    | "item/commandExecution/outputDelta"
+                    | "item/started"
+                    | "item/completed"
+                    | "turn/completed"
+                    | "error"
+            )
+        {
+            return Ok(false);
+        }
+        // Another thread, such as one of Codex's own subagents, does not
+        // belong to this Turn. As in T3 Code, its notifications are ignored
+        // and its blocking requests are refused, and the Turn goes on.
+        if let Some(thread) = params.get("threadId").and_then(Value::as_str)
+            && thread != self.thread_id
+        {
+            if let Some(id) = message.get("id") {
+                let error = "The request belongs to another Codex thread";
+                runtime
+                    .write(&json!({"id":id,"error":{"code":-32600,"message":error}}))
+                    .await?;
+            }
+            return Ok(false);
+        }
+        if let Some(turn) = params.get("turnId").and_then(Value::as_str)
+            && turn != self.turn_id
+        {
+            return Err("Codex event belongs to another Turn".into());
+        }
+        Ok(true)
+    }
+
+    /// A blocking request of this Turn: a question or an approval.
+    async fn on_request(
+        &mut self,
+        runtime: &mut Runtime,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+        method: &str,
+        id: &Value,
+        params: &Value,
+        stopping: bool,
+    ) -> Result<(), String> {
+        if !id.is_string() && id.as_i64().is_none() {
+            return Err("Codex request id must be an integer or string".into());
+        }
+        if method == "item/tool/requestUserInput" {
+            self.on_question(runtime, events, id, params, stopping)
+                .await
+        } else {
+            self.on_approval(runtime, events, method, id, params, stopping)
+                .await
+        }
+    }
+
+    fn request_id_reused(&self, key: &str) -> bool {
+        self.seen_question_ids.contains(key)
+            || self.seen_approval_ids.contains(key)
+            || self.approvals.contains_key(key)
+    }
+
+    async fn on_question(
+        &mut self,
+        runtime: &mut Runtime,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+        id: &Value,
+        params: &Value,
+        stopping: bool,
+    ) -> Result<(), String> {
+        let key = serde_json::to_string(id).unwrap();
+        if stopping {
+            return Ok(());
+        }
+        if !self.turn_live {
+            let error = "Codex question arrived without a confirmed live Turn";
+            let _ = runtime
+                .write(&json!({"id":id,"error":{"code":-32600,"message":error}}))
+                .await;
+            return Err(error.into());
+        }
+        if params.get("isBlocking") == Some(&Value::Bool(false))
+            && params.get("threadId").and_then(Value::as_str) == Some(self.thread_id.as_str())
+            && params.get("turnId").and_then(Value::as_str) == Some(self.turn_id.as_str())
+            && let Some(item_id) = params
+                .get("itemId")
+                .and_then(Value::as_str)
+                .filter(|id| !id.trim().is_empty())
+        {
+            if self.request_id_reused(&key) {
+                return Err("Codex reused a request id that cannot be safely correlated".into());
+            }
+            self.seen_question_ids.insert(key);
+            let error = "Unsupported Codex nonblocking question";
+            runtime
+                .write(&json!({"id":id,"error":{"code":-32600,"message":error}}))
+                .await?;
+            let _ = events.send(ProviderEvent::ItemUpdated {
+                completed: true,
+                reference: item_id.into(),
+                item_kind: ItemKind::Notice,
+                text: "Codex requested nonblocking input, which is not supported.".into(),
+                work: None,
+            });
+            return Ok(());
+        }
+        let result = if self.request_id_reused(&key) {
+            Err("Codex reused a request id that cannot be safely correlated".into())
+        } else {
+            question::normalize(id.clone(), params, &self.thread_id, &self.turn_id)
+        };
+        match result {
+            Ok((reference, question, event)) => {
+                self.seen_question_ids.insert(key);
+                self.questions.insert(reference, question);
+                let _ = events.send(event);
+            }
+            Err(error) => {
+                let _ = runtime
+                    .write(&json!({"id":id,"error":{"code":-32600,"message":error}}))
+                    .await;
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    async fn on_approval(
+        &mut self,
+        runtime: &mut Runtime,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+        method: &str,
+        id: &Value,
+        params: &Value,
+        stopping: bool,
+    ) -> Result<(), String> {
+        let key = serde_json::to_string(id).unwrap();
+        match approval::normalize(method, id.clone(), params) {
+            Ok((approval, mut event)) => {
+                if stopping {
+                    return Ok(());
+                }
+                if self.seen_question_ids.contains(&key)
+                    || !self.seen_approval_ids.insert(key.clone())
+                {
+                    return Err("Codex reused an approval request id".into());
+                }
+                // A file-change approval names the files its Item already reported.
+                if method == "item/fileChange/requestApproval"
+                    && let ProviderEvent::Approval {
+                        subject,
+                        item_reference,
+                        ..
+                    } = &mut event
+                    && let Some(paths) = self
+                        .items
+                        .get(item_reference.as_str())
+                        .and_then(|item| item.2.as_ref())
+                        .map(|work| {
+                            work.changes
+                                .iter()
+                                .map(|c| c.path.clone())
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        })
+                        .filter(|paths| !paths.is_empty())
+                {
+                    *subject = paths;
+                }
+                self.approvals.insert(key, approval);
+                let _ = events.send(event);
+            }
+            Err(error) => {
+                let _ = runtime
+                    .write(&json!({"id":id,"error":{"code":-32601,"message":error}}))
+                    .await;
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    /// A notification of this Turn; `turn/completed` ends it.
+    fn on_notification(
+        &mut self,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+        method: &str,
+        params: &Value,
+    ) -> Result<Option<Outcome>, String> {
+        match method {
+            "thread/settings/updated" => self.on_settings_updated(params)?,
+            "serverRequest/resolved" => self.on_request_resolved(events, params),
+            "item/plan/delta"
+            | "item/agentMessage/delta"
+            | "item/reasoning/summaryTextDelta"
+            | "item/reasoning/textDelta" => self.on_text_delta(events, method, params)?,
+            "item/commandExecution/outputDelta" => self.on_output_delta(events, params)?,
+            "item/started" | "item/completed" => self.on_item(events, method, params)?,
+            "turn/completed" => return self.on_turn_completed(events, params).map(Some),
+            "error" if params["willRetry"] == false => self.fail_control(
+                params["error"]["message"]
+                    .as_str()
+                    .unwrap_or("Codex reported a fatal error")
+                    .into(),
+            ),
+            _ => {}
+        }
+        Ok(None)
+    }
+
+    /// A fatal provider error or failed control response bounds how long the
+    /// Turn may take to settle.
+    fn fail_control(&mut self, error: String) {
+        self.control_error = Some(error);
+        self.stop_deadline
+            .get_or_insert(Instant::now() + Duration::from_secs(5));
+    }
+
+    fn on_settings_updated(&mut self, params: &Value) -> Result<(), String> {
+        if params["threadId"].as_str() != Some(self.thread_id.as_str()) {
+            return Err("Codex settings update has no matching thread".into());
+        }
+        let settings = &params["threadSettings"];
+        let interaction = match self.modes.interaction_mode {
+            InteractionMode::Default => "default",
+            InteractionMode::Plan => "plan",
+        };
+        let selection = &self.selection;
+        if settings["collaborationMode"]["mode"] != interaction
+            || settings["collaborationMode"]["settings"]["model"] != selection.model
+            || settings["collaborationMode"]["settings"]["reasoning_effort"]
+                != json!(selection.effort)
+            || settings["model"] != selection.model
+            || settings["effort"] != json!(selection.effort)
+            || settings["approvalPolicy"] != self.selected_policy.approval
+            || settings["approvalsReviewer"] != "user"
+            || !self
+                .selected_policy
+                .verify_sandbox(&settings["sandboxPolicy"])
+            || settings["cwd"].as_str() != self.workspace.to_str()
+        {
+            return Err(
+                "Codex reported a different effective work mode, model or workspace".into(),
+            );
+        }
+        self.settings_confirmed = true;
+        Ok(())
+    }
+
+    fn on_request_resolved(
+        &mut self,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+        params: &Value,
+    ) {
+        let native_id = &params["requestId"];
+        let key = serde_json::to_string(native_id).unwrap();
+        if self.approvals.remove(&key).is_some() {
+            let _ = events.send(ProviderEvent::RequestResolved { reference: key });
+        } else if params.get("threadId").and_then(Value::as_str) == Some(self.thread_id.as_str()) {
+            let reference = self
+                .questions
+                .iter()
+                .find(|(_, request)| {
+                    request.id == *native_id
+                        && request.thread_id == self.thread_id
+                        && request.turn_id == self.turn_id
+                        && !request.item_id.is_empty()
+                })
+                .map(|(reference, _)| reference.clone());
+            if let Some(reference) = reference {
+                self.questions.remove(&reference);
+                // This notification retires the path, but has no answer outcome,
+                // even if it arrived after a successful response write.
+                let _ = events.send(ProviderEvent::RequestExpired { reference });
+            }
+        }
+    }
+
+    fn on_text_delta(
+        &mut self,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+        method: &str,
+        params: &Value,
+    ) -> Result<(), String> {
+        if method == "item/plan/delta"
+            && (params["threadId"].as_str() != Some(self.thread_id.as_str())
+                || params["turnId"].as_str() != Some(self.turn_id.as_str()))
+        {
+            return Err("Codex plan delta has no matching thread and Turn".into());
+        }
+        let reference = str_field(params, "itemId")?.to_string();
+        let text = str_field(params, "delta")?.to_string();
+        let kind = if method == "item/plan/delta" {
+            ItemKind::Plan
+        } else if method == "item/agentMessage/delta" {
+            ItemKind::AssistantMessage
+        } else {
+            ItemKind::Reasoning
+        };
+        let item = self
+            .items
+            .entry(reference.clone())
+            .or_insert((kind, String::new(), None));
+        item.1.push_str(&text);
+        let _ = events.send(ProviderEvent::ItemDelta {
+            reference,
+            item_kind: kind,
+            text,
+        });
+        Ok(())
+    }
+
+    fn on_output_delta(
+        &mut self,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+        params: &Value,
+    ) -> Result<(), String> {
+        let reference = str_field(params, "itemId")?.to_string();
+        let delta = str_field(params, "delta")?;
+        let item = self.items.entry(reference.clone()).or_insert((
+            ItemKind::CommandExecution,
+            String::new(),
+            Some(WorkItem {
+                title: "Command".into(),
+                status: WorkStatus::Running,
+                output: String::new(),
+                output_dropped_bytes: 0,
+                changes: vec![],
+            }),
+        ));
+        if let Some(work) = &mut item.2 {
+            work.output.push_str(delta);
+            let trim_start_bytes = cap_output(&mut work.output);
+            work.output_dropped_bytes = work.output_dropped_bytes.saturating_add(trim_start_bytes);
+            let _ = events.send(ProviderEvent::OutputDelta {
+                reference,
+                text: delta.to_string(),
+                trim_start_bytes,
+            });
+        }
+        Ok(())
+    }
+
+    fn on_item(
+        &mut self,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+        method: &str,
+        params: &Value,
+    ) -> Result<(), String> {
+        let native = &params["item"];
+        let reference = str_field(native, "id")?.to_string();
+        if let Some((kind, text, mut work)) = normalize_item(
+            native,
+            self.items.get(&reference),
+            method == "item/completed",
+        )? {
+            bounded_work(&reference, native, &mut work, &self.items);
+            self.items
+                .insert(reference.clone(), (kind, text.clone(), work.clone()));
+            let _ = events.send(ProviderEvent::ItemUpdated {
+                // A notice records observed unsupported activity, not its work outcome.
+                completed: if matches!(kind, ItemKind::McpToolCall | ItemKind::WebSearch) {
+                    activity_completed(work.as_ref())
+                } else {
+                    kind == ItemKind::Notice || method == "item/completed"
+                },
+                reference,
+                item_kind: kind,
+                text,
+                work,
+            });
+        }
+        Ok(())
+    }
+
+    fn on_turn_completed(
+        &mut self,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+        params: &Value,
+    ) -> Result<Outcome, String> {
+        let turn = &params["turn"];
+        if str_field(turn, "id")? != self.turn_id {
+            return Err("Codex terminal belongs to another Turn".into());
+        }
+        if let Some(final_items) = turn["items"].as_array() {
+            for item in final_items {
+                let reference = str_field(item, "id")?.to_string();
+                if let Some((kind, text, mut work)) =
+                    normalize_item(item, self.items.get(&reference), false)?
+                {
+                    bounded_work(&reference, item, &mut work, &self.items);
+                    let _ = events.send(ProviderEvent::ItemUpdated {
+                        completed: if matches!(kind, ItemKind::McpToolCall | ItemKind::WebSearch) {
+                            activity_completed(work.as_ref())
+                        } else {
+                            terminal_item_completed(item)
+                        },
                         reference,
                         item_kind: kind,
                         text,
+                        work,
                     });
                 }
-                "item/commandExecution/outputDelta" => {
-                    let reference = str_field(p, "itemId")?.to_string();
-                    let delta = str_field(p, "delta")?;
-                    let item = items.entry(reference.clone()).or_insert((
-                        ItemKind::CommandExecution,
-                        String::new(),
-                        Some(WorkItem {
-                            title: "Command".into(),
-                            status: WorkStatus::Running,
-                            output: String::new(),
-                            output_dropped_bytes: 0,
-                            changes: vec![],
-                        }),
-                    ));
-                    if let Some(work) = &mut item.2 {
-                        work.output.push_str(delta);
-                        let trim_start_bytes = cap_output(&mut work.output);
-                        work.output_dropped_bytes =
-                            work.output_dropped_bytes.saturating_add(trim_start_bytes);
-                        let _ = events.send(ProviderEvent::OutputDelta {
-                            reference,
-                            text: delta.to_string(),
-                            trim_start_bytes,
-                        });
-                    }
-                }
-                "item/started" | "item/completed" => {
-                    let native = &p["item"];
-                    let reference = str_field(native, "id")?.to_string();
-                    if let Some((kind, text, mut work)) =
-                        normalize_item(native, items.get(&reference), method == "item/completed")?
-                    {
-                        bounded_work(&reference, native, &mut work, items);
-                        items.insert(reference.clone(), (kind, text.clone(), work.clone()));
-                        let _ = events.send(ProviderEvent::ItemUpdated {
-                            // A notice records observed unsupported activity, not its work outcome.
-                            completed: if matches!(
-                                kind,
-                                ItemKind::McpToolCall | ItemKind::WebSearch
-                            ) {
-                                activity_completed(work.as_ref())
-                            } else {
-                                kind == ItemKind::Notice || method == "item/completed"
-                            },
-                            reference,
-                            item_kind: kind,
-                            text,
-                            work,
-                        });
-                    }
-                }
-                "turn/completed" => {
-                    let turn = &p["turn"];
-                    if str_field(turn, "id")? != turn_id {
-                        return Err("Codex terminal belongs to another Turn".into());
-                    }
-                    if let Some(final_items) = turn["items"].as_array() {
-                        for item in final_items {
-                            let reference = str_field(item, "id")?.to_string();
-                            if let Some((kind, text, mut work)) =
-                                normalize_item(item, items.get(&reference), false)?
-                            {
-                                bounded_work(&reference, item, &mut work, items);
-                                let _ = events.send(ProviderEvent::ItemUpdated {
-                                    completed: if matches!(
-                                        kind,
-                                        ItemKind::McpToolCall | ItemKind::WebSearch
-                                    ) {
-                                        activity_completed(work.as_ref())
-                                    } else {
-                                        terminal_item_completed(item)
-                                    },
-                                    reference,
-                                    item_kind: kind,
-                                    text,
-                                    work,
-                                });
-                            }
-                        }
-                    }
-                    if turn["status"] == "completed" && !*settings_confirmed {
-                        return Err("Codex did not confirm the selected work mode".into());
-                    }
-                    let outcome = match str_field(turn, "status")? {
-                        "completed" => Outcome::Completed,
-                        "interrupted" => Outcome::Interrupted,
-                        "failed" => Outcome::Failed {
-                            detail: None,
-                            message: turn["error"]["message"]
-                                .as_str()
-                                .unwrap_or("Codex Turn failed")
-                                .into(),
-                        },
-                        other => {
-                            return Err(format!("Codex terminal has nonterminal status {other}"));
-                        }
-                    };
-                    return Ok(Some(outcome));
-                }
-                "error" if p["willRetry"] == false => {
-                    *control_error = Some(
-                        p["error"]["message"]
-                            .as_str()
-                            .unwrap_or("Codex reported a fatal error")
-                            .into(),
-                    );
-                    stop_deadline.get_or_insert(Instant::now() + Duration::from_secs(5));
-                }
-                _ => {}
             }
-        } else if message.get("id").is_some() && message.get("error").is_some() {
-            *control_error = Some(format!("Codex control response: {}", message["error"]));
-            stop_deadline.get_or_insert(Instant::now() + Duration::from_secs(5));
         }
-        Ok(None)
+        if turn["status"] == "completed" && !self.settings_confirmed {
+            return Err("Codex did not confirm the selected work mode".into());
+        }
+        Ok(match str_field(turn, "status")? {
+            "completed" => Outcome::Completed,
+            "interrupted" => Outcome::Interrupted,
+            "failed" => Outcome::Failed {
+                detail: None,
+                message: turn["error"]["message"]
+                    .as_str()
+                    .unwrap_or("Codex Turn failed")
+                    .into(),
+            },
+            other => {
+                return Err(format!("Codex terminal has nonterminal status {other}"));
+            }
+        })
     }
 }
 

@@ -1,0 +1,518 @@
+//! One Codex Turn on a spawned app-server: startup until `turn/start`
+//! answers, the control loop that feeds controls and provider messages to
+//! [`RunState`], and the terminal report once the runtime is cleaned up.
+
+use crate::{
+    ModePolicy, RunState, attached_input, runtime::Runtime, runtime_job, steering, str_field,
+    turn_progress,
+};
+use serde_json::{Value, json};
+use sphyrna_contracts::{InteractionMode, TurnUsage, WorkModes};
+use sphyrna_provider::{
+    ProviderControl, StartRequest,
+    protocol::{Outcome, ProviderEvent},
+};
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+    time::Duration,
+};
+use tokio::{
+    sync::mpsc,
+    time::{self, Instant, Interval},
+};
+
+/// The outcome a Turn reports, with the usage a completed Turn finalizes.
+pub(crate) type Terminal = (Outcome, Option<TurnUsage>);
+
+/// What Codex confirmed while the Turn started.
+struct Startup {
+    thread_id: String,
+    turn_id: String,
+    turn_live: bool,
+    settings_confirmed: bool,
+    predecessor: Option<String>,
+}
+
+enum StartupEnd {
+    Started { startup: Startup, stopping: bool },
+    Shutdown,
+}
+
+/// What woke the control loop when no early message was waiting.
+enum Wake {
+    Message(Value),
+    Again,
+    Shutdown,
+}
+
+/// Runs the Turn until it reaches a terminal outcome, the engine shuts it
+/// down (`Ok(None)`), or it fails.
+pub(crate) async fn drive(
+    runtime: &mut Runtime,
+    request: &StartRequest,
+    modes: WorkModes,
+    policy: ModePolicy,
+    controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+    events: &mpsc::UnboundedSender<ProviderEvent>,
+) -> Result<Option<Terminal>, String> {
+    let prepare = start_turn(runtime, request, &modes, policy, events);
+    let (startup, stopping) = match await_startup(prepare, controls, events).await? {
+        StartupEnd::Started { startup, stopping } => (startup, stopping),
+        StartupEnd::Shutdown => return Ok(None),
+    };
+    let state = RunState {
+        usage: turn_progress::Usage::new(
+            request.conversation_reference.is_none(),
+            startup.predecessor,
+        ),
+        settings_confirmed: startup.settings_confirmed,
+        thread_id: startup.thread_id,
+        turn_id: startup.turn_id,
+        turn_live: startup.turn_live,
+        selected_policy: policy,
+        modes,
+        selection: request.model_selection.clone(),
+        workspace: request.workspace.clone(),
+        approvals: HashMap::new(),
+        questions: HashMap::new(),
+        seen_question_ids: HashSet::new(),
+        seen_approval_ids: HashSet::new(),
+        items: HashMap::new(),
+        control_error: None,
+        stop_deadline: None,
+    };
+    TurnLoop {
+        runtime,
+        controls,
+        events,
+        state,
+        monitor: time::interval(Duration::from_millis(200)),
+        stopping,
+        stop_queued: stopping,
+        pending_steer: None,
+        steering_ready: false,
+    }
+    .run()
+    .await
+}
+
+/// Reports the Turn's end after the runtime is cleaned up. A failure with
+/// runtime detail becomes a reported failed Turn; a cleanup failure joins
+/// whichever error or failure is reported.
+pub(crate) async fn finish(
+    mut runtime: Runtime,
+    result: Result<Option<Terminal>, String>,
+    events: &mpsc::UnboundedSender<ProviderEvent>,
+) -> Result<(), String> {
+    let result = match result {
+        Err(message) => match runtime.failure_detail().await {
+            Some(detail) => Ok(Some((
+                Outcome::Failed {
+                    message,
+                    detail: Some(detail),
+                },
+                None,
+            ))),
+            None => Err(message),
+        },
+        ok => ok,
+    };
+    let cleanup = runtime.shutdown().await;
+    let mut terminal = result.map_err(|error| runtime_job::with_cleanup_error(error, &cleanup))?;
+    match (&mut terminal, cleanup) {
+        // A reported failure keeps its message and detail; the cleanup failure joins it.
+        (Some((Outcome::Failed { message, .. }, _)), cleanup @ Err(_)) => {
+            *message = runtime_job::with_cleanup_error(std::mem::take(message), &cleanup);
+        }
+        (_, cleanup) => cleanup?,
+    }
+    if let Some((outcome, usage)) = terminal {
+        if let Some(usage) = usage {
+            let _ = events.send(ProviderEvent::UsageFinalized { usage });
+        }
+        let _ = events.send(ProviderEvent::Terminal { outcome });
+    }
+    Ok(())
+}
+
+/// Signs in, opens or resumes the conversation and starts the Turn.
+async fn start_turn(
+    runtime: &mut Runtime,
+    request: &StartRequest,
+    modes: &WorkModes,
+    policy: ModePolicy,
+    events: &mpsc::UnboundedSender<ProviderEvent>,
+) -> Result<Startup, String> {
+    runtime.initialize(true).await?;
+    let account = runtime
+        .rpc(
+            "sphyrna:account",
+            "account/read",
+            json!({"refreshToken": false}),
+        )
+        .await?;
+    if account.get("account").is_none_or(Value::is_null) {
+        return Err("Codex is not signed in. Sign in with the Codex CLI, then retry.".into());
+    }
+    policy.verify_config(
+        &runtime
+            .rpc(
+                "sphyrna:config",
+                "config/read",
+                json!({"includeLayers": false}),
+            )
+            .await?,
+    )?;
+    let mut params = json!({
+        "cwd": request.workspace,
+        "model": request.model_selection.model,
+        "sandbox": policy.sandbox,
+        "approvalPolicy": policy.approval,
+        "approvalsReviewer": "user",
+        "config": {
+            "model_reasoning_effort": request.model_selection.effort,
+            "sandbox_workspace_write": {"writable_roots": [], "network_access": false},
+        },
+    });
+    let method = if let Some(reference) = &request.conversation_reference {
+        params["threadId"] = json!(reference);
+        "thread/resume"
+    } else {
+        params["ephemeral"] = json!(false);
+        "thread/start"
+    };
+    let thread = runtime
+        .rpc("sphyrna:thread", method, params)
+        .await
+        .map_err(|error| {
+            if method == "thread/resume" && error.contains("no rollout found for thread id") {
+                "Provider conversation is no longer available. No replacement conversation was started.".to_string()
+            } else {
+                error
+            }
+        })?;
+    policy.verify_thread(&thread, request)?;
+    let thread_id = str_field(&thread["thread"], "id")?.to_string();
+    if let Some(reference) = &request.conversation_reference {
+        if reference != &thread_id {
+            return Err("Codex resumed a different conversation".into());
+        }
+    } else {
+        if thread["thread"]["ephemeral"] != false {
+            return Err("Codex did not confirm a durable conversation".into());
+        }
+        events
+            .send(ProviderEvent::ConversationConfirmed {
+                reference: thread_id.clone(),
+            })
+            .map_err(|_| "Engine is unavailable".to_string())?;
+    }
+    // A matching resume response proves the mode already effective on this
+    // exact thread; stale pre-turn notifications do not acknowledge this Turn.
+    let interaction = match modes.interaction_mode {
+        InteractionMode::Default => "default",
+        InteractionMode::Plan => "plan",
+    };
+    let predecessor = request.conversation_reference.as_ref().and_then(|_| {
+        thread["thread"]["turns"].as_array()?.last()?["id"]
+            .as_str()
+            .map(str::to_owned)
+    });
+    let resumed_mode = &thread["collaborationMode"];
+    let settings_confirmed = method == "thread/resume"
+        && resumed_mode["mode"] == interaction
+        && resumed_mode["settings"]["model"] == request.model_selection.model
+        && resumed_mode["settings"].get("reasoning_effort")
+            == Some(&json!(request.model_selection.effort))
+        && thread.get("reasoningEffort") == Some(&json!(request.model_selection.effort));
+    runtime
+        .early
+        .retain(|message| message["method"] != "thread/settings/updated");
+    let turn = runtime
+        .rpc(
+            "sphyrna:turn",
+            "turn/start",
+            json!({
+                "threadId": thread_id,
+                "cwd": request.workspace,
+                "model": request.model_selection.model,
+                "effort": request.model_selection.effort,
+                "approvalPolicy": policy.approval,
+                "approvalsReviewer": "user",
+                "sandboxPolicy": thread["sandbox"],
+                "collaborationMode": {
+                    "mode": interaction,
+                    "settings": {
+                        "model": request.model_selection.model,
+                        "reasoning_effort": request.model_selection.effort,
+                    },
+                },
+                "input": attached_input::codex_content(&request.text, &request.attachments),
+            }),
+        )
+        .await?;
+    Ok(Startup {
+        thread_id,
+        turn_id: str_field(&turn["turn"], "id")?.to_string(),
+        turn_live: turn["turn"]["status"] == "inProgress",
+        settings_confirmed,
+        predecessor,
+    })
+}
+
+/// Waits for startup while answering controls that arrive before a live Turn.
+/// Stop during startup is remembered and bounded by its own deadline.
+async fn await_startup(
+    prepare: impl Future<Output = Result<Startup, String>>,
+    controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+    events: &mpsc::UnboundedSender<ProviderEvent>,
+) -> Result<StartupEnd, String> {
+    tokio::pin!(prepare);
+    let mut stopping = false;
+    let mut startup_stop = None;
+    let startup = loop {
+        tokio::select! {
+            biased;
+            _ = time::sleep_until(idle_until(startup_stop)), if startup_stop.is_some() => {
+                return Err("Codex startup did not settle within the Stop deadline".into());
+            }
+            control = controls.recv() => match control {
+                Some(ProviderControl::Shutdown) | None => return Ok(StartupEnd::Shutdown),
+                Some(ProviderControl::Interrupt) => {
+                    stopping = true;
+                    startup_stop.get_or_insert(Instant::now() + Duration::from_secs(5));
+                }
+                Some(ProviderControl::Steer { command_id, .. }) => {
+                    steering::reject(events, command_id, "Codex has no steerable Turn yet")
+                }
+                Some(ProviderControl::Answer { .. }) => {
+                    return Err("Codex approval response before a live Turn".into());
+                }
+                Some(ProviderControl::AnswerQuestion { .. }) => {
+                    return Err("Codex question response before a live Turn".into());
+                }
+            },
+            result = &mut prepare => break result?,
+        }
+    };
+    Ok(StartupEnd::Started { startup, stopping })
+}
+
+/// A disabled `select!` timer still needs an instant; it is never polled.
+fn idle_until(deadline: Option<Instant>) -> Instant {
+    deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(3600))
+}
+
+/// The live Turn: the runtime, the engine's controls and the Turn's state.
+struct TurnLoop<'a> {
+    runtime: &'a mut Runtime,
+    controls: &'a mut mpsc::UnboundedReceiver<ProviderControl>,
+    events: &'a mpsc::UnboundedSender<ProviderEvent>,
+    state: RunState,
+    monitor: Interval,
+    stopping: bool,
+    stop_queued: bool,
+    pending_steer: Option<steering::PendingSteer>,
+    steering_ready: bool,
+}
+
+impl TurnLoop<'_> {
+    async fn run(mut self) -> Result<Option<Terminal>, String> {
+        loop {
+            self.announce_steering();
+            if self.stop_queued {
+                self.interrupt().await;
+            }
+            let message = match self.runtime.early.pop_front() {
+                Some(message) => message,
+                None => match self.next_message().await? {
+                    Wake::Message(message) => message,
+                    Wake::Again => continue,
+                    Wake::Shutdown => return Ok(None),
+                },
+            };
+            if steering::handle_response(
+                &message,
+                &self.state.turn_id,
+                &mut self.pending_steer,
+                self.events,
+            ) {
+                continue;
+            }
+            if let Some(outcome) = self
+                .state
+                .handle(self.runtime, self.events, message, self.stopping)
+                .await?
+            {
+                let usage = matches!(outcome, Outcome::Completed)
+                    .then(|| self.state.usage.final_usage())
+                    .flatten();
+                return Ok(Some((outcome, usage)));
+            }
+        }
+    }
+
+    /// Steering opens once a live default-mode Turn has confirmed its settings
+    /// and no early message is still waiting.
+    fn announce_steering(&mut self) {
+        if !self.steering_ready
+            && !self.stopping
+            && self.state.turn_live
+            && self.state.modes.interaction_mode == InteractionMode::Default
+            && self.state.settings_confirmed
+            && self.runtime.early.is_empty()
+        {
+            self.steering_ready = true;
+            let _ = self.events.send(ProviderEvent::SteeringReady);
+        }
+    }
+
+    /// Sends the queued Stop once and bounds how long the Turn may take to settle.
+    async fn interrupt(&mut self) {
+        self.stop_queued = false;
+        self.state.stop_deadline = Some(Instant::now() + Duration::from_secs(5));
+        self.state.approvals.clear();
+        self.state.questions.clear();
+        let interrupt = json!({
+            "id": "sphyrna:interrupt",
+            "method": "turn/interrupt",
+            "params": {"threadId": self.state.thread_id, "turnId": self.state.turn_id},
+        });
+        if let Err(error) = self.runtime.write(&interrupt).await {
+            self.state.control_error = Some(error);
+        }
+    }
+
+    async fn next_message(&mut self) -> Result<Wake, String> {
+        let stop_deadline = self.state.stop_deadline;
+        let steer_deadline = self
+            .pending_steer
+            .as_ref()
+            .map(steering::PendingSteer::deadline);
+        tokio::select! {
+            biased;
+            _ = time::sleep_until(idle_until(stop_deadline)), if stop_deadline.is_some() => {
+                let context = self
+                    .state
+                    .control_error
+                    .as_ref()
+                    .map(|e| format!(": {e}"))
+                    .unwrap_or_default();
+                Err(format!("Codex did not settle within the control deadline{context}"))
+            }
+            _ = time::sleep_until(idle_until(steer_deadline)), if steer_deadline.is_some() => {
+                self.pending_steer
+                    .take()
+                    .expect("pending steer timer")
+                    .expire(self.events);
+                Ok(Wake::Again)
+            }
+            control = self.controls.recv() => self.on_control(control).await,
+            message = self.runtime.read() => match message {
+                Ok(message) => Ok(Wake::Message(message)),
+                Err(error) => Err(match &self.state.control_error {
+                    Some(context) => format!("{error}; {context}"),
+                    None => error,
+                }),
+            },
+            _ = self.monitor.tick() => {
+                if self.runtime.root_exited() {
+                    self.state
+                        .stop_deadline
+                        .get_or_insert(Instant::now() + Duration::from_secs(1));
+                }
+                Ok(Wake::Again)
+            }
+        }
+    }
+
+    async fn on_control(&mut self, control: Option<ProviderControl>) -> Result<Wake, String> {
+        match control {
+            Some(ProviderControl::Shutdown) | None => return Ok(Wake::Shutdown),
+            Some(ProviderControl::Interrupt) => {
+                if !self.stopping {
+                    self.stopping = true;
+                    self.stop_queued = true;
+                }
+            }
+            Some(ProviderControl::Steer {
+                command_id,
+                text,
+                permit,
+            }) => {
+                if !self.steering_ready || self.stopping || self.pending_steer.is_some() {
+                    steering::reject(self.events, command_id, "Codex cannot steer this Turn now");
+                } else {
+                    self.pending_steer = steering::send(
+                        self.runtime,
+                        self.events,
+                        &self.state.thread_id,
+                        &self.state.turn_id,
+                        command_id,
+                        text,
+                        permit,
+                    )
+                    .await?;
+                }
+            }
+            Some(ProviderControl::Answer {
+                reference,
+                option_id,
+                permit,
+            }) => {
+                if !self.stopping
+                    && permit.is_live()
+                    && let Some(approval) = self.state.approvals.remove(&reference)
+                {
+                    let response = approval
+                        .choices
+                        .iter()
+                        .find(|(id, _)| id == &option_id)
+                        .ok_or("Invalid Codex approval choice")?
+                        .1
+                        .clone();
+                    self.runtime
+                        .write(&json!({"id": approval.id, "result": response}))
+                        .await?;
+                    let _ = self.events.send(ProviderEvent::ResponseSubmitted {
+                        reference: reference.clone(),
+                    });
+                    // Keep correlation until serverRequest/resolved, never re-send.
+                    self.state.approvals.insert(
+                        reference,
+                        crate::approval::Approval {
+                            id: approval.id,
+                            choices: vec![],
+                        },
+                    );
+                }
+            }
+            Some(ProviderControl::AnswerQuestion {
+                reference,
+                answers,
+                permit,
+            }) => {
+                if !self.stopping
+                    && permit.is_live()
+                    && let Some(question) = self.state.questions.get_mut(&reference)
+                    && !question.submitted
+                {
+                    let response = question.answer(&answers)?;
+                    // The permit may be revoked while the control is queued. Once
+                    // writing starts it cannot be recalled; failure is uncertain.
+                    if permit.is_live() {
+                        self.runtime
+                            .write(&json!({"id": question.id, "result": response}))
+                            .await?;
+                        question.submitted = true;
+                        let _ = self
+                            .events
+                            .send(ProviderEvent::ResponseSubmitted { reference });
+                    }
+                }
+            }
+        }
+        Ok(Wake::Again)
+    }
+}
