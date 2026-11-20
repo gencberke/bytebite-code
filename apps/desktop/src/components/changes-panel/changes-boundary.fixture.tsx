@@ -13,7 +13,7 @@ function Frame({
   state?: ChangesState
 }) {
   return (
-    <div className="flex h-160 w-120 flex-col border bg-sidebar text-sidebar-foreground">
+    <div className="flex h-160 w-120 flex-col rounded-xl border bg-panel text-foreground">
       <ChangesPanel
         state={state}
         scopes={[{ id: 'all', label: 'All changes', detail: '2 tracked turns' }]}

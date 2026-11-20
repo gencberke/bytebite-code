@@ -10,20 +10,26 @@ const SIDEBAR = { initial: 280, min: 220, max: 500 }
 const RIGHT_PANEL = { initial: 480, min: 320, max: 900 }
 
 type AppShellProps = {
-  /** The sidebar's contents under its header. */
+  /** The sidebar's scrolling list. */
   sidebar: ReactNode
-  /** Controls on the right of the center titlebar, such as the session's actions. */
+  /** Controls after the sidebar toggle on the window bar: search and New session. */
+  sidebarActions?: ReactNode
+  /** The window bar's tabs, over the panel. */
+  tabs?: ReactNode
+  /** Controls at the right end of the window bar, such as the session's actions. */
   titlebarActions?: ReactNode
-  /** The center pane: a session view or the landing. */
+  /** The panel's main area: a session view, the New session draft or the landing. */
   children: ReactNode
-  /** An optional panel on the right, such as the diff view. */
+  /** An optional panel on the right of the panel, such as the changes. */
   rightPanel?: ReactNode
+  /** The sidebar's foot. With the sidebar hidden it runs along the bottom of the window. */
   statusBar?: ReactNode
   sidebarCollapsed: boolean
   onSidebarCollapsedChange: (collapsed: boolean) => void
   /**
    * Answer 18: let the window's native material show through. The shell only stops painting
-   * an opaque surface; the material itself comes from the Tauri window (U2).
+   * an opaque surface; the material itself comes from the Tauri window (U2). The sidebar setting
+   * covers the whole chrome: sidebar, window bar and the margin around the panel.
    */
   translucentSidebar?: boolean
   translucentConversation?: boolean
@@ -35,12 +41,15 @@ type AppShellProps = {
 export type TransparencyLevel = 'low' | 'medium' | 'high'
 
 /**
- * The window: sidebar | center | optional right panel, a 36 px titlebar across the top and a
- * thin status bar along the bottom. The titlebars are drag regions for the window.
- * When the sidebar is collapsed, its header controls move onto the center titlebar.
+ * The window, after Capy: everything sits on the chrome (the sidebar surface) except one inset
+ * panel with rounded corners, which holds the conversation and the optional right panel. The
+ * window bar runs across the top: the traffic lights, the sidebar toggle and its actions over the
+ * sidebar, then the tabs and the session's actions over the panel. The bar drags the window.
  */
 export function AppShell({
   sidebar,
+  sidebarActions,
+  tabs,
   titlebarActions,
   children,
   rightPanel,
@@ -54,9 +63,6 @@ export function AppShell({
 }: AppShellProps) {
   const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR.initial)
   const [rightWidth, setRightWidth] = useState(RIGHT_PANEL.initial)
-  const toggle = (
-    <SidebarToggle collapsed={sidebarCollapsed} onToggle={() => onSidebarCollapsedChange(!sidebarCollapsed)} />
-  )
 
   return (
     <div
@@ -65,52 +71,62 @@ export function AppShell({
       data-translucent-conversation={translucentConversation || undefined}
       data-transparency={translucentSidebar || translucentConversation ? transparency : undefined}
       className={cn(
-        'flex h-full min-h-0 flex-col text-foreground',
-        !translucentSidebar && !translucentConversation && 'bg-background',
-        // The status bar sits on the sidebar surface, so it follows the sidebar's setting.
-        translucentSidebar && '[&_[data-slot=status-bar]]:bg-sidebar/(--translucent-sidebar)',
+        'flex h-full min-h-0 flex-col text-sidebar-foreground',
+        translucentSidebar ? 'bg-sidebar/(--translucent-sidebar)' : 'bg-sidebar',
         className
       )}
     >
+      <header data-tauri-drag-region data-translucent={translucentSidebar || undefined} className="flex h-bar shrink-0 items-center">
+        <div
+          data-tauri-drag-region
+          style={sidebarCollapsed ? undefined : { width: sidebarWidth }}
+          className="flex h-full shrink-0 items-center gap-0.5 px-1.5"
+        >
+          <WindowControlsInset />
+          {sidebarCollapsed ? null : <div data-tauri-drag-region className="flex-1 self-stretch" />}
+          <SidebarToggle collapsed={sidebarCollapsed} onToggle={() => onSidebarCollapsedChange(!sidebarCollapsed)} />
+          {sidebarActions}
+        </div>
+        <div data-tauri-drag-region className={cn('flex h-full min-w-0 flex-1 items-center gap-1 pr-2', sidebarCollapsed && 'pl-1')}>
+          {tabs ?? <div data-tauri-drag-region className="flex-1 self-stretch" />}
+          {titlebarActions}
+        </div>
+      </header>
+
       <div className="flex min-h-0 flex-1">
         {sidebarCollapsed ? null : (
           <aside
             aria-label="Sessions"
             data-translucent={translucentSidebar || undefined}
             style={{ width: sidebarWidth }}
-            className={cn('relative flex shrink-0 flex-col border-r border-sidebar-border text-sidebar-foreground', translucentSidebar ? 'bg-sidebar/(--translucent-sidebar)' : 'bg-sidebar')}
+            className="relative flex shrink-0 flex-col"
           >
-            <header data-tauri-drag-region className="flex h-bar shrink-0 items-center px-1.5">
-              <WindowControlsInset />
-              {toggle}
-            </header>
             <div className="flex min-h-0 flex-1 flex-col">{sidebar}</div>
+            {statusBar}
             <PanelResizeHandle edge="right" label="Resize sidebar" width={sidebarWidth} min={SIDEBAR.min} max={SIDEBAR.max} onWidthChange={setSidebarWidth} />
           </aside>
         )}
 
-        <div data-translucent={translucentConversation || undefined} className={cn('flex min-w-0 flex-1 flex-col', translucentConversation ? 'bg-chat-pane/(--translucent-conversation)' : 'bg-chat-pane')}>
-          <header data-tauri-drag-region className="flex h-bar shrink-0 items-center gap-1 px-1.5">
-            {sidebarCollapsed ? (
-              <>
-                <WindowControlsInset />
-                {toggle}
-              </>
+        <div className={cn('flex min-w-0 flex-1 pr-2 pb-2', sidebarCollapsed && 'pl-2')}>
+          <div
+            data-slot="app-panel"
+            data-translucent={translucentConversation || undefined}
+            className={cn(
+              'flex min-w-0 flex-1 overflow-hidden rounded-xl border text-foreground',
+              translucentConversation ? 'bg-panel/(--translucent-conversation)' : 'bg-panel'
+            )}
+          >
+            <main className="flex min-w-0 flex-1 flex-col">{children}</main>
+            {rightPanel ? (
+              <aside style={{ width: rightWidth }} className="relative flex shrink-0 flex-col border-l">
+                <PanelResizeHandle edge="left" label="Resize panel" width={rightWidth} min={RIGHT_PANEL.min} max={RIGHT_PANEL.max} onWidthChange={setRightWidth} />
+                {rightPanel}
+              </aside>
             ) : null}
-            <div data-tauri-drag-region className="flex-1 self-stretch" />
-            {titlebarActions}
-          </header>
-          <main className="flex min-h-0 flex-1 flex-col">{children}</main>
+          </div>
         </div>
-
-        {rightPanel ? (
-          <aside style={{ width: rightWidth }} className="relative flex shrink-0 flex-col border-l border-sidebar-border bg-sidebar text-sidebar-foreground">
-            <PanelResizeHandle edge="left" label="Resize panel" width={rightWidth} min={RIGHT_PANEL.min} max={RIGHT_PANEL.max} onWidthChange={setRightWidth} />
-            {rightPanel}
-          </aside>
-        ) : null}
       </div>
-      {statusBar}
+      {sidebarCollapsed ? statusBar : null}
     </div>
   )
 }
@@ -123,7 +139,7 @@ function SidebarToggle({ collapsed, onToggle }: { collapsed: boolean; onToggle: 
       hint={<ShortcutHint id="toggle-sidebar" />}
       aria-expanded={!collapsed}
       onClick={onToggle}
-      className="text-muted-foreground"
+      className="text-sidebar-secondary-foreground"
     >
       <PanelLeft />
     </IconButton>

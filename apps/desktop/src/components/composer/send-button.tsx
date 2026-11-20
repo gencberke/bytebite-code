@@ -46,7 +46,6 @@ export function SendButton({
       <Button
         size="icon"
         variant="secondary"
-        className="rounded-full"
         disabled={stopping}
         aria-label={stopping ? 'Stopping…' : 'Stop the agent'}
         onClick={onStop}
@@ -63,14 +62,13 @@ export function SendButton({
 
   // Holding the modifier turns the button into a labelled pill, so the alternate is never a surprise.
   const button = alternate ? (
-    <Button className="rounded-full" onClick={() => onSend(mode)} onMouseDown={(event) => event.preventDefault()}>
+    <Button onClick={() => onSend(mode)} onMouseDown={(event) => event.preventDefault()}>
       <Icon />
       {label}
     </Button>
   ) : (
     <Button
       size="icon"
-      className="rounded-full"
       aria-label={label}
       disabled={disabled}
       onClick={() => onSend(mode)}

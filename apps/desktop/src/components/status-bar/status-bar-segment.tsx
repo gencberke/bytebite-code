@@ -8,7 +8,7 @@ export function StatusBarSegment({ className, ...props }: ComponentProps<typeof 
     <Button
       variant="ghost"
       size="2xs"
-      className={cn('px-1 text-2xs font-normal tabular-nums hover:text-sidebar-foreground', className)}
+      className={cn('px-1 text-2xs font-normal whitespace-nowrap tabular-nums hover:text-sidebar-foreground', className)}
       {...props}
     />
   )

@@ -16,17 +16,7 @@ import {
 } from './settings-sections'
 import type { SettingsPageId } from './settings-view'
 
-export function SettingsDemo({
-  pageId: initialPage = 'general',
-  checking = false,
-  responsive = false,
-  onClose = () => undefined
-}: {
-  pageId?: SettingsPageId
-  checking?: boolean
-  responsive?: boolean
-  onClose?: () => void
-}) {
+export function SettingsDemo({ pageId: initialPage = 'general', checking = false }: { pageId?: SettingsPageId; checking?: boolean }) {
   const [pageId, setPageId] = useState(initialPage)
   const [general, setGeneral] = useState<GeneralSettingsValue>({ sidebarView: 'projects', activityOrder: 'attention', keepRunning: true, autoContinue: false })
   const [appearance, setAppearance] = useState<AppearanceSettingsValue>({
@@ -42,7 +32,7 @@ export function SettingsDemo({
   const [notifications, setNotifications] = useState<NotificationSettingsValue>({ enabled: true, workCompletes: true, inputNeeded: true })
 
   return (
-    <SettingsPage pageId={pageId} onPageChange={setPageId} onClose={onClose} responsive={responsive}>
+    <SettingsPage pageId={pageId} onPageChange={setPageId} onClose={() => undefined}>
       {pageId === 'general' ? <GeneralSettings value={general} onValueChange={setGeneral} /> : null}
       {pageId === 'appearance' ? <AppearanceSettings value={appearance} onValueChange={setAppearance} /> : null}
       {pageId === 'session-view' ? <SessionViewSettings detail={detail} onDetailChange={setDetail} /> : null}

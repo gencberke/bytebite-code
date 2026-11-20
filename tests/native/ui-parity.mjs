@@ -100,12 +100,12 @@ async function runCases(selection, { service, binary, run }) {
 const regions = {
   sidebar: 'aside[aria-label="Sessions"]',
   window: 'html',
-  center: '[data-slot="app-shell"] > div:first-child > div',
+  center: '[data-slot="app-panel"]',
   timeline: '[data-slot="session-view"] > div:first-child',
   composer: '[data-slot="composer"]',
   dock: '[data-slot="session-view"] > div:last-child',
   status: '[data-slot="status-bar"]',
-  titlebar: '[data-slot="app-shell"] header'
+  titlebar: '[data-slot="app-shell"] > header'
 }
 
 async function settle(browser) {

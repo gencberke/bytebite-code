@@ -72,7 +72,7 @@ const files: ChangedFileView[] = [
 const fixture = (state: ChangesState) =>
   defineFixture({
     render: () => (
-      <div className="flex h-160 w-120 flex-col border bg-sidebar text-sidebar-foreground">
+      <div className="flex h-160 w-120 flex-col rounded-xl border bg-panel text-foreground">
         <ChangesPanel
           workspace
           state={state}

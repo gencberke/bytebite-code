@@ -22,7 +22,7 @@ export function UserMessage({ message, attachments }: { message: UserMessageView
     <div data-slot="user-message" className="group/user flex flex-col items-end gap-1">
       {attachments}
       {message.text || !attachments ? (
-        <div className="max-w-4/5 rounded-xl border border-chat-user-border bg-chat-user-surface px-3.5 py-2.5 text-sm text-chat-foreground-strong">
+        <div className="max-w-4/5 rounded-xl bg-chat-user-surface px-3.5 py-2.5 text-sm text-chat-foreground-strong">
           <div ref={bodyRef} className={cn(!unfolded && 'max-h-44 overflow-hidden', folded && 'mask-b-from-70%')}>
             <ChatMarkdown text={message.text} />
           </div>

@@ -22,6 +22,9 @@ import type { SessionController } from '@/app/session-controller'
 import { usePresentationTime } from '@/lib/presentation-clock'
 import { AppShell } from '@/components/app-shell/app-shell'
 import { QuitMenuItem } from '@/components/app-shell/quit-menu-item'
+import { SidebarActions } from '@/components/app-shell/sidebar-actions'
+import { SessionTabStrip } from '@/components/session-tabs/session-tab-strip'
+import { useSessionTabs } from '@/components/session-tabs/use-session-tabs'
 import { Composer } from '@/components/composer/composer'
 import { cannotContinue, composerBlockText, composerReadOnly } from '@/components/composer/composer-availability'
 import { sessionOptionsFixedReason } from '@/components/composer/composer-view'
@@ -63,7 +66,14 @@ import { useShortcuts } from '@/lib/use-shortcuts'
 import { composerTurn } from './composer-mapping'
 import { approvalView, awaitingTitle } from './request-mapping'
 import { SessionSidebar } from './session-sidebar'
-import { modelLabeller, orderedProjects, orderedSessions, projectView, recentFolders } from './session-list-mapping'
+import {
+  modelLabeller,
+  orderedProjects,
+  orderedSessions,
+  projectView,
+  recentFolders,
+  sessionTabs
+} from './session-list-mapping'
 import { providerSetup } from './setup-mapping'
 import { conversationArtifacts } from './conversation-mapping'
 import { SettingsScreen } from './settings-screen'
@@ -169,6 +179,16 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const provider = instance?.provider ?? session?.provider ?? setup?.provider ?? 'Codex'
   const allSessions = orderedSessions(snapshot?.sessions ?? [])
   const allProjects = orderedProjects(snapshot?.projects ?? [])
+  const tabs = useSessionTabs({
+    selected,
+    exists: (id) => allSessions.some((row) => row.id === id),
+    onSelect: (id) => {
+      void select(id)
+    },
+    onOpenDraft: () => {
+      void openDraft()
+    }
+  })
   const listOrder = [
     ...allSessions.filter((row) => row.pinned),
     ...allProjects.flatMap((project) => allSessions.filter((row) => !row.pinned && row.projectId === project.id)),
@@ -438,10 +458,30 @@ export function SessionScreen({ controller }: { controller: SessionController })
               onNew={(project) => {
                 void openDraft(project)
               }}
+              onAddProject={() => {
+                void addProject()
+              }}
               sessionActions={sessionActions}
               onCommand={action}
               modelLabel={modelLabel}
               commandId={controller.commandId}
+            />
+          }
+          sidebarActions={
+            <SidebarActions
+              newSessionCurrent={!selected}
+              onNewSession={() => {
+                void openDraft()
+              }}
+            />
+          }
+          tabs={
+            <SessionTabStrip
+              tabs={sessionTabs(tabs.ids, allSessions)}
+              currentId={tabs.current}
+              onSelect={tabs.select}
+              onClose={tabs.close}
+              onNewTab={tabs.openDraftTab}
             />
           }
           titlebarActions={

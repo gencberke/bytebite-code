@@ -130,7 +130,7 @@ export class CodexApp {
     await this.expandWork()
   }
   async newSession() {
-    await this.browser.$('nav[aria-label="Sidebar"]').$('button*=New session').click()
+    await this.browser.$('nav[aria-label="Sidebar"]').$('button[aria-label="New session"]').click()
     await until(async () => !(await this.browser.$('[data-turn-status]').isExisting()), 'new-session view')
   }
   async connectionDetails() {

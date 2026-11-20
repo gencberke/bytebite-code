@@ -4,7 +4,7 @@ import { ChangesDemo } from './changes-demo'
 
 /** The right panel at its default width. */
 function PanelFrame({ children }: { children: ReactNode }) {
-  return <div className="flex h-160 w-120 flex-col border bg-sidebar text-sidebar-foreground">{children}</div>
+  return <div className="flex h-160 w-120 flex-col rounded-xl border bg-panel text-foreground">{children}</div>
 }
 
 export const allChanges = defineFixture({

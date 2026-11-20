@@ -13,16 +13,15 @@ export type StatusBarDemoProps = {
   initialMode?: KeepAwakeMode
   usageOpen?: boolean
   keepAwakeOpen?: boolean
-  onOpenSettings?: () => void
 }
 
-export function StatusBarDemo({ usage = resourceUsage, workingCount = 2, initialMode = 'agent', usageOpen, keepAwakeOpen, onOpenSettings }: StatusBarDemoProps) {
+export function StatusBarDemo({ usage = resourceUsage, workingCount = 2, initialMode = 'agent', usageOpen, keepAwakeOpen }: StatusBarDemoProps) {
   const [mode, setMode] = useState<KeepAwakeMode>(initialMode)
   // In Agent mode the computer stays awake only while a turn runs.
   const active = mode === 'on' || (mode === 'agent' && workingCount > 0)
   return (
     <StatusBar
-      onOpenSettings={onOpenSettings ?? (() => undefined)}
+      onOpenSettings={() => undefined}
       trailing={
         <>
           <WorkingSessionsCount count={workingCount} />

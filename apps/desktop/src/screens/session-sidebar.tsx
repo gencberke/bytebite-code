@@ -1,13 +1,13 @@
-import { SquarePen } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { usePresentationTime } from '@/lib/presentation-clock'
 import type { Command, Project, SessionSummary } from '@/generated/contracts'
 import { SidebarContent } from '@/components/app-shell/sidebar-content'
-import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
 import { ProjectGroup, SessionSection } from '@/components/session-list/session-list-groups'
 import { RemoveProjectDialog } from '@/components/session-list/remove-project-dialog'
 import { SessionContextMenu, SessionMenuButton, type SessionMenuActions } from '@/components/session-list/session-menu'
 import { SessionRow } from '@/components/session-list/session-row'
+import { IconButton } from '@/components/ui/icon-button'
 import { orderedProjects, orderedSessions, projectView, sessionRow } from './session-list-mapping'
 
 type Props = {
@@ -19,6 +19,8 @@ type Props = {
   onRenameDone: () => void
   onSelect: (id: string) => void
   onNew: (project?: Project) => void
+  /** Absent while projects cannot be added. */
+  onAddProject?: () => void
   sessionActions: (session: SessionSummary) => SessionMenuActions
   onCommand: (command: Command) => Promise<boolean>
   /** The provider catalog's display name for a model id, when the catalog knows it. */
@@ -34,6 +36,7 @@ export function SessionSidebar({
   onRenameDone,
   onSelect,
   onNew,
+  onAddProject,
   sessionActions,
   onCommand,
   modelLabel,
@@ -97,24 +100,23 @@ export function SessionSidebar({
     )
   }
   return (
-    <SidebarContent
-      nav={
-        <SidebarNavButton
-          icon={SquarePen}
-          label="New session"
-          shortcut="new-session"
-          current={!selected}
-          onSelect={() => onNew()}
-        />
-      }
-    >
+    <SidebarContent>
       {pinned.length ? (
         <SessionSection label="Pinned" count={pinned.length}>
           {pinned.map((session) => renderSession(session))}
         </SessionSection>
       ) : null}
       {groups.length ? (
-        <SessionSection label="Projects">
+        <SessionSection
+          label="Projects"
+          action={
+            onAddProject ? (
+              <IconButton size="xs" label="Add project" onClick={onAddProject}>
+                <Plus />
+              </IconButton>
+            ) : undefined
+          }
+        >
           {groups.map((project) => {
             const members = ordered.filter((session) => session.projectId === project.id)
             const peers = groups.filter((candidate) => candidate.pinned === project.pinned)

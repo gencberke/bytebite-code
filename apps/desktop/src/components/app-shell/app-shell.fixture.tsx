@@ -22,14 +22,14 @@ import { UserMessage } from '@/components/session-timeline/user-message'
 import { ChangesDemo } from '@/components/changes-panel/changes-demo'
 import { NewSessionDemo } from '@/components/new-session/new-session-demo'
 import { gitProject } from '@/components/new-session/new-session-samples'
-import { SquarePen } from 'lucide-react'
 import desktopBackdrop from '@/fixtures/assets/desktop-backdrop.svg'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { useShortcuts } from '@/lib/use-shortcuts'
 import { AppShell, type TransparencyLevel } from './app-shell'
 import { Landing } from './landing'
-import { SidebarNavButton } from './sidebar-nav-button'
+import { SidebarActions } from './sidebar-actions'
 import { SidebarContent } from './sidebar-content'
+import { SessionTabsDemo } from '@/components/session-tabs/session-tabs-demo'
 import { StatusBarDemo } from '@/components/status-bar/status-bar-demo'
 
 type ScreenProps = {
@@ -72,14 +72,11 @@ function SessionScreen({ sidebar, timeline, dock, composer, center, collapsed = 
         translucentSidebar={translucent !== undefined}
         translucentConversation={translucent === 'both'}
         transparency={transparency}
-        sidebar={
-          <SidebarContent
-            onOpenSearch={() => undefined}
-            nav={<SidebarNavButton icon={SquarePen} label="New session" shortcut="new-session" current={newSessionOpen} onSelect={() => undefined} />}
-          >
-            {sidebar}
-          </SidebarContent>
+        sidebar={<SidebarContent>{sidebar}</SidebarContent>}
+        sidebarActions={
+          <SidebarActions onOpenSearch={() => undefined} newSessionCurrent={newSessionOpen} onNewSession={() => undefined} />
         }
+        tabs={center && !newSessionOpen ? undefined : <SessionTabsDemo draft={newSessionOpen} />}
         titlebarActions={
           center ? undefined : (
           <SessionActions

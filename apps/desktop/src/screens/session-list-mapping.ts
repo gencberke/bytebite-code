@@ -1,27 +1,31 @@
 import type { Project, SessionSummary, SetupState } from '@/generated/contracts'
-import type { ProjectColor, ProjectView, SessionRowView } from '@/components/session-list/session-list-view'
+import type {
+  ProjectColor,
+  ProjectView,
+  SessionRowView,
+  SessionState
+} from '@/components/session-list/session-list-view'
+import { draftTab } from '@/components/session-tabs/session-tabs'
+import type { SessionTabView } from '@/components/session-tabs/session-tab-strip'
+
+function sessionState(session: SessionSummary): SessionState {
+  if (session.pendingRequests > 0)
+    return session.pendingRequests > session.pendingQuestions ? 'needs-approval' : 'needs-answer'
+  if (session.latestTurnStatus === 'working' || session.latestTurnStatus === 'stopping') return 'working'
+  if (session.latestTurnStatus === 'completed') return 'done'
+  if (session.latestTurnStatus === 'failed') return 'failed'
+  return 'idle'
+}
 
 export function sessionRow(
   session: SessionSummary,
   modelLabel: (model: string, providerInstance?: string) => string,
   now: number
 ): Omit<SessionRowView, 'project'> {
-  const pending = session.pendingRequests > 0
-  const state = pending
-    ? session.pendingRequests > session.pendingQuestions
-      ? 'needs-approval'
-      : 'needs-answer'
-    : session.latestTurnStatus === 'working' || session.latestTurnStatus === 'stopping'
-      ? 'working'
-      : session.latestTurnStatus === 'completed'
-        ? 'done'
-        : session.latestTurnStatus === 'failed'
-          ? 'failed'
-          : 'idle'
   return {
     title: session.title,
     unread: session.unread,
-    state,
+    state: sessionState(session),
     timeLabel: relativeTime(session.lastActivityAtMs, now),
     childCount: 0,
     model: modelLabel(session.latestModelSelection.model, session.providerInstance),
@@ -97,4 +101,17 @@ export function recentFolders(sessions: SessionSummary[]) {
 export function modelLabeller(setup: SetupState | null | undefined) {
   const models = setup?.availability?.models ?? []
   return (model: string) => models.find((candidate) => candidate.id === model)?.label ?? model
+}
+
+/**
+ * The window bar's tabs. A tab repeats the sidebar row's title and the states that ask for
+ * attention or show work; a settled Session's tab shows none.
+ */
+export function sessionTabs(ids: string[], sessions: SessionSummary[]): SessionTabView[] {
+  return ids.map((id) => {
+    if (id === draftTab) return { id, title: 'New session', draft: true }
+    const session = sessions.find((candidate) => candidate.id === id)
+    const state = session ? sessionState(session) : 'idle'
+    return { id, title: session?.title ?? 'Session', state: state === 'idle' || state === 'done' ? undefined : state }
+  })
 }

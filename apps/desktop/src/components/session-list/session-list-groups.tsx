@@ -15,16 +15,27 @@ import type { ProjectView } from './session-list-view'
 
 /**
  * A top-level section of the sidebar: Pinned and Projects in the project view; Needs you,
- * Working, Recent or the date groups in the activity view. Space above it and a category
- * label set it apart, so sections never read as more sessions. No rule between sections
- * (owner's choice).
+ * Working, Recent or the date groups in the activity view. Space above it and a sentence-case
+ * heading set it apart, so sections never read as more sessions. No rule between sections
+ * (owner's choice). Its action, such as Add project, sits at the end of the heading (after Capy).
  */
-export function SessionSection({ label, count, children }: { label: string; count?: number; children: ReactNode }) {
+export function SessionSection({
+  label,
+  count,
+  action,
+  children
+}: {
+  label: string
+  count?: number
+  action?: ReactNode
+  children: ReactNode
+}) {
   return (
-    <section aria-label={label} data-slot="session-section" className="flex flex-col gap-0.5 not-first:mt-4">
-      <header className="flex h-control-sm items-center gap-2 px-2 text-label text-sidebar-secondary-foreground">
+    <section aria-label={label} data-slot="session-section" className="flex flex-col gap-0.5 not-first:mt-5">
+      <header className="flex h-control-sm items-center gap-2 pr-1 pl-2 text-label text-sidebar-secondary-foreground">
         <span className="min-w-0 flex-1 truncate">{label}</span>
-        {count !== undefined && <span className="tabular-nums">{count}</span>}
+        {count !== undefined && <span className="text-xs tabular-nums">{count}</span>}
+        {action}
       </header>
       {children}
     </section>
