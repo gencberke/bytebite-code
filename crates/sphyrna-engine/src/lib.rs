@@ -14,6 +14,7 @@ mod managed_workspace;
 mod organization;
 mod provider_checks;
 mod provider_ingest;
+mod provider_maintenance;
 mod provider_profiles;
 mod provider_registry;
 mod question;
@@ -67,6 +68,7 @@ struct Runtime {
     controls: mpsc::UnboundedSender<ProviderControl>,
     task: Option<JoinHandle<()>>,
     final_usage: Option<TurnUsage>,
+    started: bool,
     turn_id: String,
     check_generation: u64,
     provider_instance: String,
@@ -85,6 +87,7 @@ struct State {
     settings: BTreeMap<String, Setting>,
     providers: ProviderRegistry,
     provider_checks: BTreeMap<String, ProviderCheck>,
+    maintenance: provider_maintenance::Maintenance,
     provider_check_generations: HashMap<String, u64>,
     provider_observed_versions: HashMap<String, (u64, String)>,
     provider_check_attempted: HashSet<String>,
@@ -141,6 +144,7 @@ impl State {
             .filter_map(|id| self.restart_view(id))
             .collect();
         Snapshot {
+            provider_updates: Some(self.provider_updates()),
             restart_continuations: (!restart_continuations.is_empty())
                 .then_some(restart_continuations),
             epoch: self.epoch.clone(),
@@ -318,6 +322,7 @@ struct PreparedVersion {
     provider_instance: String,
     generation: u64,
     check_generation: u64,
+    update_revision: u64,
     result: AdmissionResult,
 }
 struct StoreRuntimeRegistry {
@@ -547,6 +552,7 @@ impl Engine {
             settings: BTreeMap::new(),
             providers,
             provider_checks,
+            maintenance: provider_maintenance::Maintenance::default(),
             provider_check_generations: HashMap::new(),
             provider_observed_versions: HashMap::new(),
             provider_check_attempted: HashSet::new(),
@@ -620,6 +626,7 @@ impl Engine {
             state.runtime_recovery_error =
                 Some("Cleaning up work from the previous application run".into());
         }
+        state.remember_provider_updates();
         let engine = Self(Arc::new(Inner {
             state: Mutex::new(state),
             #[cfg(test)]
@@ -1416,6 +1423,7 @@ impl Engine {
         let mut effect = None;
         let mut next_selection = None;
         let was_auto_continue = state.auto_continue();
+        let were_update_checks_enabled = state.update_checks_enabled();
         let prepared_attachments = if state.closing {
             Err("Application is shutting down".into())
         } else if let Some((target, ids, text)) = attached {
@@ -1441,6 +1449,38 @@ impl Engine {
                         &mut changes,
                         provider_instance,
                     );
+                }
+                Command::UpdateProviders {
+                    provider_instance, ..
+                } => {
+                    let targets = self.select_updates(&state, provider_instance.as_deref());
+                    if targets.is_empty() {
+                        receipt.error = Some("No eligible provider update is available.".into());
+                    } else {
+                        receipt.accepted = true;
+                        effect = Some(Effect::UpdateProviders { targets });
+                    }
+                }
+                Command::DismissProviderUpdate {
+                    provider_instance, ..
+                } => {
+                    if self.can_dismiss_provider_update(&state, &provider_instance) {
+                        receipt.accepted = true;
+                        effect = Some(Effect::DismissProviderUpdate { provider_instance });
+                    } else {
+                        receipt.error =
+                            Some("There is no failed or outdated update to dismiss.".into());
+                    }
+                }
+                Command::SetProviderUpdateChecks { enabled, .. } => {
+                    let setting = Setting {
+                        key: provider_maintenance::CHECKS_SETTING.into(),
+                        value: serde_json::Value::Bool(enabled),
+                    };
+                    if state.update_checks_enabled() != enabled {
+                        changes.push(EntityUpdate::SettingChanged { setting });
+                    }
+                    receipt.accepted = true;
                 }
                 Command::AddProviderProfile { config, .. } => {
                     effect = self.change_provider_profile(
@@ -1485,6 +1525,11 @@ impl Engine {
                 Command::SaveSetting { setting, .. } => {
                     if setting.key == provider_profiles::SETTING_KEY {
                         receipt.error = Some("Provider profiles require a provider command".into());
+                    } else if setting.key == provider_maintenance::CHECKS_SETTING
+                        && !setting.value.is_boolean()
+                    {
+                        receipt.error =
+                            Some("Provider update checks require a boolean setting".into());
                     } else if setting.key == restart_continuation::SETTING
                         && !setting.value.is_boolean()
                     {
@@ -1887,7 +1932,13 @@ impl Engine {
                     );
                 }
                 Command::StartSession { text, .. } => {
-                    if let Some(error) = &state.runtime_recovery_error {
+                    let provider_instance = state.setup.as_ref().map_or_else(
+                        || state.providers.primary_id(),
+                        |setup| setup.provider_instance.as_str(),
+                    );
+                    if state.provider_is_updating(provider_instance) {
+                        receipt.error = Some(provider_maintenance::update_wait_message());
+                    } else if let Some(error) = &state.runtime_recovery_error {
                         receipt.error = Some(error.clone());
                     } else if text.trim().is_empty() && prepared_attachments.is_none() {
                         receipt.error = Some("Enter a message".into());
@@ -2180,6 +2231,7 @@ impl Engine {
                     .get(&provider_instance)
                     .copied()
                     .unwrap_or(0);
+                let update_revision = state.update_revision(&provider_instance);
                 let admission = Self::begin_admission(
                     &mut state,
                     Arc::downgrade(&self.0),
@@ -2208,6 +2260,7 @@ impl Engine {
                         provider_instance,
                         generation,
                         check_generation,
+                        update_revision,
                         result,
                     }),
                     managed_workspace,
@@ -2217,7 +2270,11 @@ impl Engine {
                 return receipt;
             };
             let mut refusal = None;
-            if preflight.work_modes != work_modes {
+            if preflight.update_revision != state.update_revision(&provider_instance) {
+                refusal = Some(
+                    "The provider was updated while this message was preparing. Send again.".into(),
+                );
+            } else if preflight.work_modes != work_modes {
                 refusal = Some(
                     "Work mode changed while checking the provider. Send the message again.".into(),
                 );
@@ -2354,6 +2411,9 @@ impl Engine {
         if state.auto_continue() != was_auto_continue {
             self.restart_setting_changed(&mut state);
         }
+        if state.update_checks_enabled() != were_update_checks_enabled {
+            self.update_checks_changed(&mut state);
+        }
         if let Command::ContinueInterruptedTurn { session_id, .. } = &command {
             self.finish_restart(&mut state, session_id, &receipt, restart_ticket.as_deref());
         }
@@ -2404,6 +2464,10 @@ impl Engine {
     }
     fn execute(&self, state: &mut State, effect: Effect, prepared: Option<PreparedVersion>) {
         match effect {
+            Effect::UpdateProviders { targets } => self.launch_provider_updates(state, targets),
+            Effect::DismissProviderUpdate { provider_instance } => {
+                self.dismiss_provider_update(state, &provider_instance)
+            }
             Effect::RefreshProviderProfile { previous, current } => {
                 self.refresh_provider_profile(state, previous, current);
             }
@@ -2462,6 +2526,7 @@ impl Engine {
                         controls,
                         task: Some(task),
                         final_usage: None,
+                        started: false,
                         turn_id: runtime_turn,
                         check_generation,
                         provider_instance,
@@ -2597,6 +2662,8 @@ impl Engine {
             startup_check_waiter,
             admissions,
             queue_kicks,
+            update_probes,
+            updater_jobs,
         ) = {
             let mut state = self.0.state.lock().unwrap();
             state.closing = true;
@@ -2640,6 +2707,8 @@ impl Engine {
                 startup_check_waiter,
                 admissions,
                 state.queue_kicks.clone(),
+                self.cancel_update_probes(&mut state),
+                state.maintenance.jobs.clone(),
             )
         };
         for mut admission in admissions {
@@ -2679,6 +2748,16 @@ impl Engine {
         for task in finishing_runtimes {
             let _ = task.await;
         }
+        for probe in update_probes {
+            let _ = probe.await;
+        }
+        for mut job in updater_jobs {
+            while !*job.borrow_and_update() {
+                if job.changed().await.is_err() {
+                    break;
+                }
+            }
+        }
         let recovery_worker = self.0.recovery_worker.lock().unwrap().take();
         if let Some(worker) = recovery_worker {
             let _ = tokio::task::spawn_blocking(move || worker.join()).await;
@@ -2701,6 +2780,12 @@ impl Engine {
     }
 }
 enum Effect {
+    UpdateProviders {
+        targets: Vec<provider_maintenance::UpdateTarget>,
+    },
+    DismissProviderUpdate {
+        provider_instance: String,
+    },
     RefreshProviderProfile {
         previous: Option<String>,
         current: Option<String>,

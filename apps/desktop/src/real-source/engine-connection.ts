@@ -57,7 +57,8 @@ export function connectEngine(
           ...snapshot.providerChecks.filter((check) => check.providerInstance !== update.check.providerInstance),
           update.check
         ]
-      } else if (update.kind === 'draftChanged') snapshot.setup = update.setup
+      } else if (update.kind === 'providerUpdatesChanged') snapshot.providerUpdates = update.updates
+      else if (update.kind === 'draftChanged') snapshot.setup = update.setup
       else if (update.kind === 'storageChanged') snapshot.storage = update.storage
       else if (update.kind === 'runtimeRecoveryChanged') snapshot.runtimeRecoveryError = update.error
       else if (update.kind === 'restartContinuationChanged') {

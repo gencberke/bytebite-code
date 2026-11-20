@@ -30,6 +30,17 @@ impl StderrCapture {
         Self { tail, drain }
     }
 
+    pub(super) fn latest(&self) -> Option<String> {
+        self.tail
+            .lock()
+            .unwrap()
+            .lines()
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .map(|line| bounded(line.trim()))
+    }
+
     pub(super) async fn finish(mut self) -> Option<String> {
         // A child can retain stderr after the provider itself exits.
         let _ = timeout(DRAIN_DEADLINE, &mut self.drain).await;
@@ -53,7 +64,7 @@ impl Tail {
         self.0.extend(bytes);
     }
 
-    fn excerpt(&self) -> Option<String> {
+    fn lines(&self) -> String {
         let bytes: Vec<_> = self
             .0
             .iter()
@@ -61,7 +72,11 @@ impl Tail {
             .skip_while(|byte| byte & 0xc0 == 0x80)
             .collect();
         let text = String::from_utf8_lossy(&bytes);
-        let text = terminal_text(&text);
+        terminal_text(&text)
+    }
+
+    fn excerpt(&self) -> Option<String> {
+        let text = self.lines();
         let mut lines = text
             .lines()
             .map(str::trim)
@@ -73,14 +88,18 @@ impl Tail {
         } else {
             lines.find(|line| actionable_error(line)).unwrap_or(last)
         };
-        let mut excerpt = line.split_whitespace().collect::<Vec<_>>().join(" ");
-        if excerpt.len() > MAX_FAILURE_DETAIL_BYTES {
-            let end = excerpt.floor_char_boundary(MAX_FAILURE_DETAIL_BYTES - '…'.len_utf8());
-            excerpt.truncate(end);
-            excerpt.push('…');
-        }
-        Some(excerpt)
+        Some(bounded(line))
     }
+}
+
+fn bounded(line: &str) -> String {
+    let mut excerpt = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if excerpt.len() > MAX_FAILURE_DETAIL_BYTES {
+        let end = excerpt.floor_char_boundary(MAX_FAILURE_DETAIL_BYTES - '…'.len_utf8());
+        excerpt.truncate(end);
+        excerpt.push('…');
+    }
+    excerpt
 }
 
 fn actionable_error(line: &str) -> bool {
@@ -98,7 +117,7 @@ fn actionable_error(line: &str) -> bool {
         && (kind == "fatal" || kind.ends_with("error"))
 }
 
-fn terminal_text(text: &str) -> String {
+pub(super) fn terminal_text(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     let mut chars = text.chars();
     while let Some(ch) = chars.next() {

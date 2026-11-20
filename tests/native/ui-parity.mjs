@@ -11,6 +11,16 @@ import { CodexApp, jsonLines, until, waitForHistoryContent } from './codex-app.m
 import { ClaudeApp } from './claude-app.mjs'
 import { claudeTurnProgress, codexTurnProgress } from './turn-progress.mjs'
 import { providerState } from './provider-state.mjs'
+import {
+  prepareProviderUpdateOffline,
+  prepareProviderUpdateOutdated,
+  prepareProviderUpdateQuit,
+  prepareProviderUpdates,
+  providerUpdateOffline,
+  providerUpdateOutdated,
+  providerUpdateQuit,
+  providerUpdates
+} from './provider-updates.mjs'
 import { appearanceSettings } from './appearance-settings.mjs'
 import { applicationSettings } from './application-settings.mjs'
 import { scriptedTitles } from './session-titles.mjs'
@@ -119,6 +129,9 @@ const regions = {
   providerRow: '[data-provider-instance="default"]',
   titleSettings: 'section[aria-label="Session titles"]',
   editorNotice: '[data-slot="editor-attempt"]',
+  claudeUpdateRow: '[data-provider-instance="claude"], [data-provider-instance="claude-default"]',
+  providerUpdatePopup: '[role="dialog"][aria-label="Provider updates"]',
+  checksSwitch: 'button[aria-label="Check for provider updates"]',
   request: '[aria-label="Approval request"]',
   toolRun: '[data-slot="tool-run"]',
   taskDock: '[data-slot="docked-task-list"]',
@@ -280,13 +293,21 @@ const pairCases = ['main', 'approval', 'interrupt', 'failure', 'version', 'fixtu
 export async function runUiParityCapture({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
   const results = []
-  const selected = only === 'pairs' ? pairCases : only ? [only] : undefined
+  const selected =
+    only === 'pairs'
+      ? pairCases
+      : only === 'provider-updates'
+        ? ['provider-update-offline', 'provider-updates', 'provider-update-outdated', 'provider-update-quit']
+        : only
+          ? [only]
+          : undefined
   const scenario = async (id, script, body, prepare, App = CodexApp) => {
     if (selected && !selected.includes(id)) return
     const app = new App(service, binary, run, id, script)
     app.result.captures = []
+    let cleanFixture
     try {
-      await prepare?.(app)
+      cleanFixture = await prepare?.(app)
       await app.run(async () => {
         await viewport(app.browser, VIEWPORT.width, VIEWPORT.height)
         app.result.viewport = await app.browser.execute(() => ({ width: innerWidth, height: innerHeight }))
@@ -296,6 +317,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       // A state that cannot be reached is evidence too; the remaining scenarios still run.
       failures.push(`${id}: ${error.message}`)
     } finally {
+      if (typeof cleanFixture === 'function') await cleanFixture()
       results.push(app.result)
       await writeFile(join(run, 'results.json'), JSON.stringify(results, null, 2))
     }
@@ -683,8 +705,10 @@ export async function runUiParityCapture({ service, binary, run, only }) {
                       ['composer/work-control', 'uncertain']
                     ]
                   : fixtureStates
-      const progress = progressComparisons[selection]
-      const restart = selection === 'restart-continuation' ? restartPairs : undefined
+      const comparison =
+        progressComparisons[selection] ??
+        providerUpdateComparisons[selection] ??
+        (selection === 'restart-continuation' ? restartPairs : undefined)
       if (selection === 'settings') {
         for (const state of ['connectedGeneral', 'connectedSessionView', 'connectedSaveFailed'])
           await fixture(settingsFixture, state)
@@ -695,8 +719,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         for (const [, state] of editorFixtures) await fixture('attachments/attachments', state)
       } else {
         const selectedFixtures =
-          progress?.fixtures ??
-          restart?.fixtures ??
+          comparison?.fixtures ??
           (selection === 'mcp'
             ? [mcpApprovalFixture]
             : selection === 'broken-version'
@@ -707,8 +730,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         for (const [file, state] of selectedFixtures) await fixture(file, state)
       }
       if (
-        !progress &&
-        !restart &&
+        !comparison &&
         ![
           'all',
           'mcp',
@@ -728,8 +750,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       for (const capture of app.result.captures) captures[capture.name] = { ...capture, dir: app.output }
       await mkdir(join(run, 'pairs'), { recursive: true })
       const selectedPairs =
-        progress?.pairs ??
-        restart?.pairs ??
+        comparison?.pairs ??
         (selection === 'editor-links'
           ? editorPairs
           : selection === 'titles'
@@ -795,11 +816,11 @@ export async function runUiParityCapture({ service, binary, run, only }) {
             },
             images,
             [
-              progress ||
+              (comparison && !providerUpdateComparisons[selection]) ||
+              pair.id === 'provider-updates-checks' ||
               selection === 'settings' ||
               selection === 'titles' ||
               selection === 'editor-links' ||
-              !!restart ||
               pair === mcpApprovalPair ||
               providerVersionPairs.includes(pair) ||
               externalToolPairs.includes(pair)
@@ -822,16 +843,41 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           await browser.saveScreenshot(join(run, 'pairs', `${pair.id}-${theme}.png`))
         }
       }
-      if (
-        (progress || restart || selection === 'settings' || selection === 'broken-version') &&
-        app.result.missingPairs?.length
-      )
+      if ((comparison || selection === 'settings' || selection === 'broken-version') && app.result.missingPairs?.length)
         throw new Error(`Missing ${selection} pairs: ${app.result.missingPairs.join(', ')}`)
     } finally {
       await browser.setWindowSize(VIEWPORT.width, VIEWPORT.height)
       await browser.url(origin)
       await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
     }
+  }
+  if (only?.startsWith('provider-update')) {
+    const updateCapture = (app) => (name) => shot(app, name, { keepFocus: true })
+    await scenario(
+      'provider-update-offline',
+      'ordinary',
+      (app) => providerUpdateOffline(app, updateCapture(app)),
+      prepareProviderUpdateOffline
+    )
+    await scenario(
+      'provider-updates',
+      'ordinary',
+      async (app) => {
+        await providerUpdates(app, updateCapture(app))
+        await captureFixtures(app, 'provider-updates')
+      },
+      prepareProviderUpdates
+    )
+    await scenario(
+      'provider-update-outdated',
+      'ordinary',
+      async (app) => {
+        await providerUpdateOutdated(app, updateCapture(app))
+        await captureFixtures(app, 'provider-update-outdated')
+      },
+      prepareProviderUpdateOutdated
+    )
+    await scenario('provider-update-quit', 'ordinary', providerUpdateQuit, prepareProviderUpdateQuit)
   }
   await scenario('version', 'older-version', async (app) => {
     await app.setup()
@@ -1115,6 +1161,34 @@ const progressComparisons = {
     ['claudeLiveContext', 'claude-live-context', 'contextPopup'],
     ['claudePartialUsage', 'claude-partial-usage', 'progressBar'],
     ['claudeUnavailableUsage', 'claude-unavailable-usage', 'progressBar']
+  ])
+}
+
+const updatePairStates = [
+  ['available', 'status-bar/status-bar', 'updateAvailableManual', 'providerUpdatePopup'],
+  ['updating', 'status-bar/status-bar', 'updating', 'providerUpdatePopup'],
+  ['failed', 'status-bar/status-bar', 'updateFailed', 'providerUpdatePopup'],
+  ['updated', 'status-bar/status-bar', 'updated', 'providerUpdatePopup'],
+  ['manual', 'settings/provider-management', 'manualUpdate', 'claudeUpdateRow'],
+  ['settings-failed', 'settings/provider-management', 'updateFailed', 'providerRow'],
+  ['checks', 'settings/provider-management', 'updateChecks', 'checksSwitch'],
+  ['composer', 'composer/composer', 'providerUpdating', 'root', 'dock']
+]
+function providerUpdateComparison(states) {
+  return {
+    fixtures: states.map(([, file, state]) => [file, state]),
+    pairs: states.map(([name, file, state, region, appRegion = region]) => ({
+      id: `provider-updates-${name}`,
+      design: [shotName(file, state), region],
+      app: [`provider-updates-${name}`, appRegion]
+    }))
+  }
+}
+
+const providerUpdateComparisons = {
+  'provider-updates': providerUpdateComparison(updatePairStates),
+  'provider-update-outdated': providerUpdateComparison([
+    ['outdated', 'status-bar/status-bar', 'stillOutdated', 'providerUpdatePopup']
   ])
 }
 

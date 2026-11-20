@@ -47,12 +47,14 @@ import {
   ActionErrorNotice,
   RuntimeRecoveryNotice,
   StorageErrorNotice,
-  ProviderVersionNotice
+  ProviderVersionNotice,
+  ProviderUpdatingNotice
 } from '@/components/session-timeline/state-notices'
 import { TurnActivityLine } from '@/components/session-timeline/turn-activity-line'
 import { HistoryContent } from '@/components/session-timeline/history-content'
 import { SessionActions } from '@/components/session-view/session-actions'
 import { SessionView } from '@/components/session-view/session-view'
+import { ProviderUpdateIndicator } from '@/components/status-bar/provider-update-indicator'
 import { StatusBar } from '@/components/status-bar/status-bar'
 import { PanelTools } from '@/components/side-panel/panel-tools'
 import { useSidePanel } from '@/components/side-panel/use-side-panel'
@@ -77,7 +79,7 @@ import { SettingsScreen } from './settings-screen'
 import { useAppearance } from './use-appearance'
 import type { SettingsPageId } from '@/components/settings/settings-view'
 import { TimelineDetailSettings } from './timeline-detail-settings'
-import { providerChoice, providerMark } from './provider-mapping'
+import { providerChoice, providerMark, providerUpdatesView } from './provider-mapping'
 import { canSteerTurn, workControlView, providerWorkModes } from './work-control-mapping'
 
 /** Legacy sources without the provider projection expose the original default. */
@@ -105,6 +107,11 @@ export function SessionScreen({ controller }: { controller: SessionController })
         : 'button[aria-label="Settings"]'
     setSettingsOpen(true)
   }
+  const openProviderSettings = (returnTo: string) => {
+    setSettingsPage('providers')
+    openSettings()
+    focusReturn.current = returnTo
+  }
   const closeSettings = () => {
     controller.source.diagnostics?.closeLog()
     setSettingsOpen(false)
@@ -119,6 +126,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const session = state.control?.summary
   const instanceId = selected ? session?.providerInstance : state.providers?.selectedId
   const instance = state.providers?.instances.find((entry) => entry.id === instanceId)
+  const providerUpdates = state.providers?.updates
+  const providerUpdate = providerUpdates?.entries.find((entry) => entry.providerInstance === instanceId)
   const setupCompatibility = setup?.availability?.compatibility
   const compatibility = controller.source.providers
     ? instance?.status === 'incompatible'
@@ -271,20 +280,31 @@ export function SessionScreen({ controller }: { controller: SessionController })
       {recoveryError ? <RuntimeRecoveryNotice error={recoveryError} /> : null}
     </>
   )
+  const updateProviders = (providerInstance: string | null) =>
+    action({ kind: 'updateProviders', commandId: controller.commandId(), providerInstance })
+  const latestUpdates = providerUpdatesView(state.providers)
+  const retryUpdates =
+    providerUpdates?.entries.filter((entry) => entry.state === 'failed' && !entry.manualCommand) ?? []
+  const dismissibleUpdates =
+    providerUpdates?.entries.filter((entry) => entry.state === 'failed' || entry.state === 'outdated') ?? []
   const versionNotice =
-    compatibilityMessage &&
-    (compatibility === 'broken' || (compatibility === 'unsupported' && !dismissedVersionWarnings.has(warningKey))) ? (
+    providerUpdate?.state === 'updating' ? (
+      <ProviderUpdatingNotice provider={provider} version={providerUpdate.latestVersion} />
+    ) : compatibilityMessage &&
+      (compatibility === 'broken' || (compatibility === 'unsupported' && !dismissedVersionWarnings.has(warningKey))) ? (
       <ProviderVersionNotice
         provider={provider}
         compatibility={compatibility}
         message={compatibilityMessage}
+        updateVersion={
+          providerUpdate?.state === 'available' && !providerUpdate.manualCommand
+            ? providerUpdate.latestVersion
+            : undefined
+        }
+        onUpdate={providerUpdate ? () => void updateProviders(providerUpdate.providerInstance) : undefined}
         onOpenSettings={
           controller.source.providers
-            ? () => {
-                setSettingsPage('providers')
-                openSettings()
-                focusReturn.current = '[data-slot="provider-version-notice"] button:first-child'
-              }
+            ? () => openProviderSettings('[data-slot="provider-version-notice"] button:first-child')
             : undefined
         }
         onDismiss={() => setDismissedVersionWarnings((warnings) => new Set(warnings).add(warningKey))}
@@ -560,7 +580,41 @@ export function SessionScreen({ controller }: { controller: SessionController })
               />
             )
           }
-          statusBar={<StatusBar onOpenSettings={controller.source.providers ? () => openSettings() : undefined} />}
+          statusBar={
+            <StatusBar
+              onOpenSettings={controller.source.providers ? () => openSettings() : undefined}
+              leading={
+                providerUpdates ? (
+                  <ProviderUpdateIndicator
+                    updates={latestUpdates}
+                    onUpdate={() => void updateProviders(null)}
+                    onRetry={
+                      retryUpdates.length
+                        ? async () => {
+                            for (const entry of retryUpdates) {
+                              if (!(await updateProviders(entry.providerInstance))) break
+                            }
+                          }
+                        : undefined
+                    }
+                    onDismiss={async () => {
+                      for (const entry of dismissibleUpdates) {
+                        if (
+                          !(await action({
+                            kind: 'dismissProviderUpdate',
+                            commandId: controller.commandId(),
+                            providerInstance: entry.providerInstance
+                          }))
+                        )
+                          break
+                      }
+                    }}
+                    onOpenSettings={() => openProviderSettings('[aria-label^="Provider updates,"]')}
+                  />
+                ) : undefined
+              }
+            />
+          }
         >
           <>
             {state.revert?.operation ? (

@@ -9,6 +9,7 @@ export type ComposerBlock =
   | { kind: 'sending' }
   | { kind: 'loading-session' }
   | { kind: 'turn-working' }
+  | { kind: 'provider-updating'; provider: string }
   | { kind: 'no-target' }
   | { kind: 'setup-incomplete'; provider: string }
   | { kind: 'target-unchecked'; provider: string }
@@ -31,6 +32,8 @@ export function composerBlockText(block: ComposerBlock): string {
       return 'Loading session…'
     case 'turn-working':
       return 'Wait for this turn to finish, or stop it'
+    case 'provider-updating':
+      return `${block.provider} is updating`
     case 'no-target':
       return 'Choose a project or folder to start'
     case 'setup-incomplete':
@@ -47,7 +50,7 @@ export function composerBlockText(block: ComposerBlock): string {
  * message can be drafted meanwhile.
  */
 export function composerReadOnly(block: ComposerBlock | undefined) {
-  return block !== undefined && block.kind !== 'turn-working'
+  return block !== undefined && block.kind !== 'turn-working' && block.kind !== 'provider-updating'
 }
 
 /** The engine's reason this Session can take no more messages; a new session is the way on. */

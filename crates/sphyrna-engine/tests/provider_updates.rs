@@ -1,0 +1,526 @@
+use async_trait::async_trait;
+use sphyrna_contracts::{
+    Command, ModelInfo, ModelSelection, ProviderAvailability, ProviderCapabilities, ProviderDriver,
+    ProviderProfileConfig, ProviderUpdate, ProviderUpdateState, TurnStatus,
+};
+use sphyrna_engine::{Engine, ProviderRegistry};
+use sphyrna_provider::{
+    Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
+    maintenance::ProviderInstallation,
+    protocol::{Outcome, ProviderEvent},
+};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering::SeqCst},
+    },
+};
+use tokio::{
+    sync::{Notify, mpsc},
+    time::{Duration, sleep, timeout},
+};
+
+#[derive(Default)]
+struct Installed {
+    version: AtomicU32,
+    mode: AtomicU32,
+    calls: AtomicU32,
+    discoveries: AtomicU32,
+    offline: AtomicU32,
+    hold: Notify,
+    release_turn: Notify,
+    runs: Mutex<Vec<u32>>,
+}
+
+#[derive(Clone)]
+struct Peer {
+    name: &'static str,
+    manual: bool,
+    installed: Arc<Installed>,
+    bound: Option<u32>,
+}
+
+impl Peer {
+    fn new(name: &'static str, manual: bool) -> Self {
+        let installed = Arc::new(Installed::default());
+        installed.version.store(1, SeqCst);
+        Self {
+            name,
+            manual,
+            installed,
+            bound: None,
+        }
+    }
+
+    fn version(&self) -> u32 {
+        self.bound
+            .unwrap_or_else(|| self.installed.version.load(SeqCst))
+    }
+}
+
+#[async_trait]
+impl ProviderInstallation for Peer {
+    fn identity(&self) -> String {
+        self.name.into()
+    }
+    fn command(&self) -> String {
+        format!("installer upgrade {}", self.name)
+    }
+    fn can_update(&self) -> bool {
+        !self.manual
+    }
+
+    async fn latest(&self, _: bool, _: Arc<dyn RuntimeRegistry>) -> Option<String> {
+        (self.installed.offline.load(SeqCst) == 0).then(|| "1.0.2".into())
+    }
+
+    async fn update(
+        &self,
+        _: Arc<dyn RuntimeRegistry>,
+        progress: &mut (dyn FnMut(String) + Send),
+    ) -> Result<(), String> {
+        self.installed.calls.fetch_add(1, SeqCst);
+        progress("Installer started".into());
+        match self.installed.mode.load(SeqCst) {
+            1 => return Err("Installer could not write the package".into()),
+            2 => return Ok(()),
+            _ => {}
+        }
+        self.installed.hold.notified().await;
+        self.installed.version.store(2, SeqCst);
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Provider for Peer {
+    fn descriptor(&self) -> ProviderDescriptor {
+        ProviderDescriptor {
+            name: self.name.into(),
+            requires_setup: true,
+            runtime_mode: "test".into(),
+            capabilities: ProviderCapabilities {
+                continuation: true,
+                ..Default::default()
+            },
+        }
+    }
+
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        Arc::new(Self {
+            bound: Some(self.version()),
+            ..self.clone()
+        })
+    }
+
+    fn prepare_version(&self) -> Result<Option<ProviderVersion>, String> {
+        Ok(Some(ProviderVersion {
+            version: format!("1.0.{}", self.version()),
+            compatibility: Default::default(),
+        }))
+    }
+
+    async fn installation(
+        &self,
+        _: Arc<dyn RuntimeRegistry>,
+    ) -> Option<Arc<dyn ProviderInstallation>> {
+        self.installed.discoveries.fetch_add(1, SeqCst);
+        Some(Arc::new(self.clone()))
+    }
+
+    async fn inspect(
+        &self,
+        _: PathBuf,
+        _: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<ProviderAvailability, String> {
+        Ok(ProviderAvailability {
+            executable: self.name.into(),
+            version: format!("1.0.{}", self.version()),
+            compatibility: Default::default(),
+            title_unavailable_reason: None,
+            models: vec![ModelInfo {
+                id: "test-model".into(),
+                label: "Test model".into(),
+                efforts: vec!["medium".into()],
+                default_effort: "medium".into(),
+                is_default: true,
+            }],
+        })
+    }
+
+    async fn run(
+        &self,
+        request: StartRequest,
+        mut controls: mpsc::UnboundedReceiver<ProviderControl>,
+        events: mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<(), String> {
+        self.installed.runs.lock().unwrap().push(self.version());
+        events
+            .send(ProviderEvent::ConversationConfirmed {
+                reference: "confirmed-conversation".into(),
+            })
+            .unwrap();
+        if request.text == "hold original Turn" {
+            tokio::select! {
+                _ = controls.recv() => return Ok(()),
+                _ = self.installed.release_turn.notified() => {}
+            }
+        }
+        events
+            .send(ProviderEvent::Terminal {
+                outcome: Outcome::Completed,
+            })
+            .unwrap();
+        Ok(())
+    }
+}
+
+fn update(engine: &Engine, id: &str, instance: Option<&str>) -> sphyrna_contracts::CommandReceipt {
+    engine.dispatch(Command::UpdateProviders {
+        command_id: id.into(),
+        provider_instance: instance.map(str::to_owned),
+    })
+}
+
+fn entry(engine: &Engine, id: &str) -> Option<ProviderUpdate> {
+    engine
+        .subscribe()
+        .snapshot
+        .provider_updates
+        .unwrap()
+        .entries
+        .into_iter()
+        .find(|entry| entry.provider_instance == id)
+}
+
+async fn wait<T>(mut read: impl FnMut() -> Option<T>) -> T {
+    timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(value) = read() {
+                return value;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("provider update state reached")
+}
+
+async fn state(engine: &Engine, id: &str, desired: ProviderUpdateState) -> ProviderUpdate {
+    wait(|| entry(engine, id).filter(|entry| entry.state == desired)).await
+}
+
+#[tokio::test]
+async fn running_turn_and_queued_followup_straddle_update_without_reconfiguration() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    let claude = Peer::new("Claude", true);
+    let mut registry = ProviderRegistry::new("codex", Arc::new(codex.clone())).unwrap();
+    registry
+        .register("claude", Arc::new(claude.clone()))
+        .unwrap();
+    let engine = Engine::open_with_registry(
+        workspace.path().canonicalize().unwrap(),
+        registry,
+        store.path().into(),
+    );
+    engine.start_provider_checks();
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert!(
+        state(&engine, "claude", ProviderUpdateState::Available)
+            .await
+            .manual_command
+            .is_some()
+    );
+    let first = engine.dispatch(Command::StartSession {
+        command_id: "first".into(),
+        text: "hold original Turn".into(),
+    });
+    assert!(first.accepted, "{:?}", first.error);
+    let session = first.session_id.unwrap();
+    wait(|| (!codex.installed.runs.lock().unwrap().is_empty()).then_some(())).await;
+    let model_selection = ModelSelection {
+        provider: "Codex".into(),
+        model: "test-model".into(),
+        effort: Some("medium".into()),
+    };
+    let queued = engine.dispatch(Command::QueueMessage {
+        command_id: "before-update".into(),
+        session_id: session.clone(),
+        text: "Run once the new version is ready.".into(),
+        model_selection: model_selection.clone(),
+    });
+    assert!(queued.accepted, "{:?}", queued.error);
+    assert!(update(&engine, "update", None).accepted);
+    wait(|| {
+        entry(&engine, "codex").filter(|entry| entry.output.as_deref() == Some("Installer started"))
+    })
+    .await;
+    let blocked = engine.dispatch(Command::QueueMessage {
+        command_id: "while-updating".into(),
+        session_id: session.clone(),
+        text: "Keep my draft".into(),
+        model_selection,
+    });
+    assert!(
+        blocked
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("updating"))
+    );
+    let other = engine.dispatch(Command::RecheckProvider {
+        command_id: "other-recheck".into(),
+        provider_instance: "claude".into(),
+    });
+    assert!(other.accepted, "{:?}", other.error);
+    assert_eq!(claude.installed.calls.load(SeqCst), 0);
+
+    codex.installed.release_turn.notify_one();
+    wait(|| {
+        let detail = engine.detail(&session).unwrap().session;
+        (detail.turns.len() == 1 && detail.turns[0].status == TurnStatus::Completed).then_some(())
+    })
+    .await;
+    assert_eq!(&*codex.installed.runs.lock().unwrap(), &[1]);
+
+    codex.installed.hold.notify_one();
+    let updated = state(&engine, "codex", ProviderUpdateState::Updated).await;
+    assert_eq!(updated.current_version, "1.0.2");
+    wait(|| {
+        let detail = engine.detail(&session).unwrap().session;
+        (detail.turns.len() == 2 && detail.turns[1].status == TurnStatus::Completed).then_some(())
+    })
+    .await;
+    assert_eq!(&*codex.installed.runs.lock().unwrap(), &[1, 2]);
+    assert!(
+        engine
+            .detail(&session)
+            .unwrap()
+            .session
+            .queue
+            .entries
+            .is_empty()
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn installer_failures_and_unchanged_versions_remain_retryable_and_quit_waits() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    codex.installed.mode.store(1, SeqCst);
+    let engine = Engine::open_with_registry(
+        workspace.path().canonicalize().unwrap(),
+        ProviderRegistry::new("codex", Arc::new(codex.clone())).unwrap(),
+        store.path().into(),
+    );
+    engine.start_provider_checks();
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert!(update(&engine, "fail", None).accepted);
+    let failed = state(&engine, "codex", ProviderUpdateState::Failed).await;
+    assert_eq!(
+        failed.output.as_deref(),
+        Some("Installer could not write the package")
+    );
+    assert!(failed.manual_command.is_none());
+    assert!(failed.fallback_command.is_some());
+
+    codex.installed.offline.store(1, SeqCst);
+    let recheck = engine.dispatch(Command::RecheckProvider {
+        command_id: "offline-recheck".into(),
+        provider_instance: "codex".into(),
+    });
+    assert!(recheck.accepted, "{:?}", recheck.error);
+    // Initial discovery, action revalidation, and an explicit check that keeps
+    // ownership but cannot get a latest version.
+    wait(|| (codex.installed.discoveries.load(SeqCst) == 3).then_some(())).await;
+    assert!(update(&engine, "retry-offline", Some("codex")).accepted);
+    let offline = wait(|| {
+        entry(&engine, "codex").filter(|entry| {
+            entry.state == ProviderUpdateState::Failed
+                && entry
+                    .output
+                    .as_deref()
+                    .is_some_and(|output| output.contains("could not verify the latest version"))
+        })
+    })
+    .await;
+    assert_eq!(offline.latest_version, failed.latest_version);
+    assert_eq!(codex.installed.calls.load(SeqCst), 1);
+
+    codex.installed.offline.store(0, SeqCst);
+    codex.installed.mode.store(2, SeqCst);
+    assert!(update(&engine, "unchanged", Some("codex")).accepted);
+    let outdated = state(&engine, "codex", ProviderUpdateState::Outdated).await;
+    assert_eq!(outdated.current_version, "1.0.1");
+
+    codex.installed.mode.store(0, SeqCst);
+    assert!(update(&engine, "retry", Some("codex")).accepted);
+    wait(|| (codex.installed.calls.load(SeqCst) == 3).then_some(())).await;
+    let mut quit = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.shutdown().await }
+    });
+    assert!(timeout(Duration::from_millis(80), &mut quit).await.is_err());
+    codex.installed.hold.notify_one();
+    timeout(Duration::from_secs(5), quit)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(codex.installed.version.load(SeqCst), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn ownership_checks_share_the_latest_lookup_window_and_short_offline_retry() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    let engine = Engine::open_with_registry(
+        workspace.path().canonicalize().unwrap(),
+        ProviderRegistry::new("codex", Arc::new(codex.clone())).unwrap(),
+        store.path().into(),
+    );
+    engine.start_provider_checks();
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    let discoveries = &codex.installed.discoveries;
+    assert_eq!(discoveries.load(SeqCst), 1);
+    tokio::time::advance(Duration::from_secs(60 * 15)).await;
+    // The poller has had time to run without calling the installer again.
+    sleep(Duration::from_millis(1)).await;
+    assert_eq!(discoveries.load(SeqCst), 1);
+    let recheck = engine.dispatch(Command::RecheckProvider {
+        command_id: "fresh-check".into(),
+        provider_instance: "codex".into(),
+    });
+    assert!(recheck.accepted, "{:?}", recheck.error);
+    codex.installed.offline.store(1, SeqCst);
+    wait(|| (discoveries.load(SeqCst) == 2 && entry(&engine, "codex").is_none()).then_some(()))
+        .await;
+    codex.installed.offline.store(0, SeqCst);
+    tokio::time::advance(Duration::from_secs(60 * 2)).await;
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert_eq!(discoveries.load(SeqCst), 3);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_accepted_update_keeps_its_profile_installation_until_settlement() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let profile_home = tempfile::tempdir().unwrap();
+    let original = Peer::new("Codex", false);
+    let replacement = Peer::new("Codex", false);
+    let old_executable = store
+        .path()
+        .join("old-codex")
+        .to_string_lossy()
+        .into_owned();
+    let new_executable = store
+        .path()
+        .join("new-codex")
+        .to_string_lossy()
+        .into_owned();
+    let registry = ProviderRegistry::new("codex", Arc::new(original.clone()))
+        .unwrap()
+        .with_named_provider_factory({
+            let original = original.clone();
+            let replacement = replacement.clone();
+            let new_executable = new_executable.clone();
+            move |profile| {
+                if profile.executable_path.as_deref() == Some(new_executable.as_str()) {
+                    Arc::new(replacement.clone())
+                } else {
+                    Arc::new(original.clone())
+                }
+            }
+        });
+    let engine = Engine::open_with_registry(
+        workspace.path().canonicalize().unwrap(),
+        registry,
+        store.path().into(),
+    );
+    engine.start_provider_checks();
+    let config = |path: String| ProviderProfileConfig {
+        driver: ProviderDriver::Codex,
+        display_name: "Named Codex".into(),
+        config_home: profile_home.path().to_string_lossy().into_owned(),
+        executable_path: Some(path),
+    };
+    let add = engine.dispatch(Command::AddProviderProfile {
+        command_id: "add".into(),
+        config: config(old_executable.clone()),
+    });
+    assert!(add.accepted, "{:?}", add.error);
+    let profile = engine
+        .subscribe()
+        .snapshot
+        .provider_profiles
+        .unwrap()
+        .remove(0);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert!(
+        state(
+            &engine,
+            &profile.provider_instance,
+            ProviderUpdateState::Available
+        )
+        .await
+        .manual_command
+        .is_none()
+    );
+    assert!(update(&engine, "update", Some(&profile.provider_instance)).accepted);
+
+    let edit = |command_id: &str| {
+        engine.dispatch(Command::EditProviderProfile {
+            command_id: command_id.into(),
+            profile_id: profile.id.clone(),
+            expected_revision: profile.revision.clone(),
+            config: config(new_executable.clone()),
+        })
+    };
+    let blocked = edit("edit-before-installer-start");
+    assert!(!blocked.accepted);
+    assert!(blocked.error.unwrap().contains("provider update"));
+    let removal = engine.dispatch(Command::RemoveProviderProfile {
+        command_id: "remove-during-update".into(),
+        profile_id: profile.id.clone(),
+        expected_revision: profile.revision.clone(),
+    });
+    assert!(!removal.accepted);
+    let still_saved = engine
+        .subscribe()
+        .snapshot
+        .provider_profiles
+        .unwrap()
+        .remove(0);
+    assert_eq!(
+        still_saved.executable_path.as_deref(),
+        Some(old_executable.as_str())
+    );
+
+    wait(|| (original.installed.calls.load(SeqCst) == 1).then_some(())).await;
+    original.installed.hold.notify_one();
+    state(
+        &engine,
+        &profile.provider_instance,
+        ProviderUpdateState::Updated,
+    )
+    .await;
+    assert_eq!(replacement.installed.calls.load(SeqCst), 0);
+    let saved = edit("edit-after-update");
+    assert!(saved.accepted, "{:?}", saved.error);
+    let retargeted = engine
+        .subscribe()
+        .snapshot
+        .provider_profiles
+        .unwrap()
+        .remove(0);
+    assert_eq!(
+        retargeted.executable_path.as_deref(),
+        Some(new_executable.as_str())
+    );
+    engine.shutdown().await;
+}

@@ -60,7 +60,9 @@ export class RealProviders implements ProviderSource {
         }
       ]
     })
-    this.state = { selectedId, instances }
+    this.state = snapshot.providerUpdates
+      ? { selectedId, instances, updates: snapshot.providerUpdates }
+      : { selectedId, instances }
     for (const listener of this.listeners) listener()
   }
   unavailableReason(instanceId: string) {

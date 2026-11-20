@@ -64,6 +64,10 @@ impl Engine {
             receipt.error = Some("Session not found".into());
             return None;
         };
+        if state.provider_is_updating(&session.summary.provider_instance) {
+            receipt.error = Some(provider_maintenance::update_wait_message());
+            return None;
+        }
         if !session.summary.queue.entries.is_empty() {
             receipt.error =
                 Some("Resume or remove queued messages before sending another message".into());

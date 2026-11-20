@@ -176,6 +176,17 @@ impl Engine {
         {
             return Ok((old.id.clone(), None));
         }
+        if let Some(prior) = &previous
+            && state.provider_is_updating(&prior.provider_instance)
+            && profile.as_ref().is_none_or(|next| {
+                next.provider_instance != prior.provider_instance
+                    || next.executable_path != prior.executable_path
+            })
+        {
+            return Err(
+                "Wait for the provider update to finish before changing its installation.".into(),
+            );
+        }
         let profile_id = profile.as_ref().or(previous.as_ref()).unwrap().id.clone();
         let prior_binding = previous
             .as_ref()
@@ -226,6 +237,10 @@ impl Engine {
         current: Option<String>,
     ) {
         if let Some(previous) = &previous {
+            // A label-only edit keeps the update bound to the same installation.
+            if Some(previous) != current.as_ref() || !state.provider_is_updating(previous) {
+                self.forget_installation(state, previous);
+            }
             state.cancel_provider_check(previous);
             *state
                 .provider_check_generations

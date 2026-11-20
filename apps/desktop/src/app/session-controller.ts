@@ -661,6 +661,10 @@ export class SessionController {
       : undefined
     if (workspaceReason) return { kind: 'engine', reason: workspaceReason, continuable: true }
     if (selected && reason) return { kind: 'engine', reason, continuable: false }
+    if (
+      providers?.updates?.entries.some((entry) => entry.providerInstance === instanceId && entry.state === 'updating')
+    )
+      return { kind: 'provider-updating', provider }
     const compatibility = setup?.availability?.compatibility
     const incompatible = instance?.status === 'incompatible' ? instance.reason : undefined
     const versionRefusal = this.source.providers

@@ -59,6 +59,7 @@ export type ProviderUpdateState = 'available' | 'updating' | 'updated' | 'failed
 
 /** One provider in the update indicator. Versions arrive formatted. Owner approved (GEN-137). */
 export type ProviderUpdateEntryView = {
+  instanceId?: string
   provider: ProviderView
   state: ProviderUpdateState
   /** The version it runs now. */
@@ -69,6 +70,8 @@ export type ProviderUpdateEntryView = {
   output?: string
   /** Set when Sphyrna cannot run the update itself: the command the user runs instead. */
   manualCommand?: string
+  /** An alternative after an updatable install failed. Retry remains available. */
+  fallbackCommand?: string
 }
 
 /** The providers with something to say about updates; the indicator is absent without one. */

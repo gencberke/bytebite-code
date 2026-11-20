@@ -59,6 +59,7 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
     );
     assert_eq!(
         serde_json::to_value(Snapshot {
+            provider_updates: None,
             provider_profiles: None,
             restart_continuations: None,
             epoch: "run-1".into(),

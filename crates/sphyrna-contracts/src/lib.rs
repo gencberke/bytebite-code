@@ -429,6 +429,9 @@ pub struct RestartContinuation {
 pub struct Snapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub provider_updates: Option<ProviderUpdates>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub provider_profiles: Option<Vec<ProviderProfile>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -526,6 +529,9 @@ pub enum EntityUpdate {
     rename_all_fields = "camelCase"
 )]
 pub enum EngineUpdate {
+    ProviderUpdatesChanged {
+        updates: ProviderUpdates,
+    },
     ProviderProfilesChanged {
         profiles: Vec<ProviderProfile>,
     },
@@ -662,6 +668,18 @@ pub enum Command {
     RecheckProvider {
         command_id: String,
         provider_instance: String,
+    },
+    UpdateProviders {
+        command_id: String,
+        provider_instance: Option<String>,
+    },
+    DismissProviderUpdate {
+        command_id: String,
+        provider_instance: String,
+    },
+    SetProviderUpdateChecks {
+        command_id: String,
+        enabled: bool,
     },
     SaveSetting {
         command_id: String,
@@ -807,6 +825,9 @@ impl Command {
             | Self::SteerQueuedMessage { command_id, .. }
             | Self::ConfigureWorkModes { command_id, .. }
             | Self::RecheckProvider { command_id, .. }
+            | Self::UpdateProviders { command_id, .. }
+            | Self::DismissProviderUpdate { command_id, .. }
+            | Self::SetProviderUpdateChecks { command_id, .. }
             | Self::SaveSetting { command_id, .. }
             | Self::ClearSetting { command_id, .. }
             | Self::SelectProvider { command_id, .. }
@@ -914,6 +935,51 @@ pub struct ProviderAvailability {
     #[ts(optional)]
     pub title_unavailable_reason: Option<String>,
     pub models: Vec<ModelInfo>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ProviderUpdateState {
+    Available,
+    Updating,
+    Updated,
+    Failed,
+    Outdated,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderUpdate {
+    pub provider_instance: String,
+    pub state: ProviderUpdateState,
+    pub current_version: String,
+    pub latest_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub output: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub manual_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fallback_command: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderManualUpdate {
+    pub provider_instance: String,
+    pub command: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderUpdates {
+    pub checks_enabled: bool,
+    pub entries: Vec<ProviderUpdate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub manual_commands: Option<Vec<ProviderManualUpdate>>,
 }
 
 /// Catalog from the most recent successful check, not proof of current availability.
@@ -1101,6 +1167,10 @@ pub fn typescript() -> String {
         ProviderAvailability::decl(&config),
         ProviderCatalog::decl(&config),
         ProviderCheck::decl(&config),
+        ProviderUpdateState::decl(&config),
+        ProviderUpdate::decl(&config),
+        ProviderManualUpdate::decl(&config),
+        ProviderUpdates::decl(&config),
         SetupState::decl(&config),
         FileChange::decl(&config),
         WorkStatus::decl(&config),

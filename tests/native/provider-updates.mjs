@@ -1,0 +1,309 @@
+import assert from 'node:assert/strict'
+import { chmod, copyFile, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { setTimeout } from 'node:timers/promises'
+import { alive, exists, jsonLines, until } from './codex-app.mjs'
+
+const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`
+const codex = { executable: 'codex', installed: '0.167.0', latest: '0.170.0' }
+const claude = { executable: 'claude', installed: '2.1.311', latest: '2.1.320' }
+const row = (app, id = 'default') => app.browser.$(`[data-provider-instance="${id}"]`)
+const entry = (app) => app.browser.$('button[aria-label^="Provider updates,"]')
+const popover = (app) => app.browser.$('[role="dialog"][aria-label="Provider updates"]')
+const draft = (app) => app.browser.$('textarea[aria-label="Message"]')
+const updateNotice = (app) => app.browser.$('[data-slot="provider-updating-notice"]')
+const modes = new WeakMap()
+
+async function prepare(app, { initial = 'fail', claudeManual = true } = {}) {
+  await mkdir(app.output, { recursive: true })
+  const prefix = join(await realpath(app.output), 'test-brew')
+  const control = join(prefix, 'control')
+  await mkdir(join(prefix, 'bin'), { recursive: true })
+  await mkdir(control)
+  modes.set(app, control)
+  await setMode(app, initial)
+  const packages = { codex, ...(claudeManual ? { 'claude-code': claude } : {}) }
+  await writeFile(join(control, 'casks.json'), JSON.stringify(packages))
+  const installer = join(control, 'installer.mjs')
+  await copyFile(new URL('./provider-update-installer.mjs', import.meta.url), installer)
+  // The fixture's bin contains the only brew the selected executables can prove they belong to.
+  await writeFile(
+    join(prefix, 'bin', 'brew'),
+    `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(installer)} ${quote(prefix)} "$@"\n`,
+    { mode: 0o755 }
+  )
+  for (const [cask, versions] of Object.entries(packages)) {
+    const codexCask = cask === 'codex'
+    const binary = codexCask ? app.scriptedExecutable : join(dirname(app.binary), 'sphyrna-scripted-claude')
+    for (const version of codexCask ? [versions.installed, versions.latest] : [versions.installed]) {
+      const dir = join(prefix, 'Caskroom', cask, version)
+      const release = codexCask ? `codex-cli ${version}` : `${version} (Claude Code)`
+      await mkdir(dir, { recursive: true })
+      await writeFile(
+        join(dir, versions.executable),
+        `#!/bin/sh\nif [ "$1" = '--version' ]; then\n  printf '%s\\n' ${quote(release)}\n  exit 0\nfi\nprintf '%s %s\\n' "$$" ${quote(version)} >> ${quote(join(control, `${cask}-processes`))}\nexec ${quote(binary)} "$@"\n`,
+        { mode: 0o755 }
+      )
+    }
+    await symlink(
+      join(prefix, 'Caskroom', cask, versions.installed, versions.executable),
+      join(prefix, 'bin', versions.executable)
+    )
+  }
+  app.executable = join(prefix, 'bin', 'codex')
+  app.environment = { ...app.environment, PATH: `${join(prefix, 'bin')}:/usr/bin:/bin:/usr/sbin:/sbin` }
+  if (claudeManual) {
+    app.environment = {
+      ...app.environment,
+      SPHYRNA_CLAUDE_EXECUTABLE: join(prefix, 'bin', 'claude'),
+      SPHYRNA_CLAUDE_CONTROL_DIR: join(app.output, 'claude-peer'),
+      SPHYRNA_CLAUDE_SCENARIO: 'resume'
+    }
+    await mkdir(app.environment.SPHYRNA_CLAUDE_CONTROL_DIR)
+    const manualCask = join(prefix, 'Caskroom', 'claude-code')
+    await chmod(manualCask, 0o555)
+    return () => chmod(manualCask, 0o755)
+  }
+}
+
+const setMode = (app, mode) => writeFile(join(modes.get(app), 'mode'), mode)
+const brewCall = (app, task, cask) =>
+  until(
+    async () =>
+      (await jsonLines(join(modes.get(app), 'brew.jsonl'))).find((call) => call.task === task && call.cask === cask),
+    `scripted brew ${task} ${cask}`
+  )
+const installedVersion = (app, pid) =>
+  readFile(join(modes.get(app), 'codex-processes'), 'utf8').then(
+    (contents) =>
+      contents
+        .trim()
+        .split('\n')
+        .find((value) => value.startsWith(`${pid} `))
+        ?.split(' ')[1]
+  )
+async function openUpdate(app, label) {
+  await until(
+    async () => (await entry(app).getAttribute('aria-label')).includes(label),
+    `provider update indicator ${label}`
+  )
+  if (!(await popover(app).isDisplayed())) await entry(app).click()
+  await popover(app).waitForDisplayed()
+}
+
+async function openSettings(app) {
+  const { browser } = app
+  await browser.$('button[aria-label="Settings"]').click()
+  await browser.$('aside[aria-label="Settings pages"]').$('button=Providers').click()
+  await browser.$('h1=Providers').waitForDisplayed()
+}
+
+const closeSettings = (app) => app.browser.$('button[aria-label="Close settings"]').click()
+const checks = (app) => app.browser.$('button[aria-label="Check for provider updates"]')
+const checkState = (app, enabled) =>
+  until(async () => (await checks(app).getAttribute('aria-checked')) === String(enabled), `update checks ${enabled}`)
+
+const turn = (app, index) =>
+  until(
+    async () => {
+      const turns = (await jsonLines(join(app.control, 'peer.jsonl'))).filter((event) => event.stage === 'turn-started')
+      return turns[index]
+    },
+    `scripted Codex Turn ${index + 1}`
+  )
+
+const settled = (app, index) =>
+  until(
+    async () => {
+      const rows = await app.browser.$$('[data-turn-status]')
+      return rows[index] && (await rows[index].getAttribute('data-turn-status')) === 'completed'
+    },
+    `completed Turn ${index + 1}`
+  )
+
+export const prepareProviderUpdates = (app) => prepare(app)
+export const prepareProviderUpdateQuit = (app) => prepare(app, { initial: 'hold', claudeManual: false })
+export const prepareProviderUpdateOffline = (app) => prepare(app, { initial: 'offline', claudeManual: false })
+export const prepareProviderUpdateOutdated = (app) => prepare(app, { initial: 'unchanged', claudeManual: false })
+
+export async function providerUpdates(app, capture) {
+  const { browser } = app
+  const pending = 'Keep my next message through the installer'
+  await app.setup()
+  await openUpdate(app, 'Updates available')
+  assert.match(await popover(app).getText(), /Codex[\s\S]*0\.170\.0/)
+  await popover(app).$('button=Update Codex').waitForDisplayed()
+  await popover(app).$('button[aria-label="Copy the Claude update command"]').waitForExist()
+  await capture('provider-updates-available')
+  await browser.keys('Escape')
+  await openSettings(app)
+  await checkState(app, true)
+  assert.match(await row(app, 'claude').getText(), /brew upgrade --cask claude-code/)
+  assert.equal(await row(app, 'claude').$('button=Update to 2.1.320').isExisting(), false)
+  await capture('provider-updates-manual')
+  await closeSettings(app)
+
+  await app.send('Let the current turn finish while the installer runs')
+  const first = await turn(app, 0)
+  assert.equal(await installedVersion(app, first.pid), codex.installed)
+  await app.partial()
+  const { session: id } = await app.identity()
+  await openUpdate(app, 'Updates available')
+  await popover(app).$('button=Update Codex').click()
+  await openUpdate(app, 'update failed')
+  assert.match(await popover(app).getText(), /Failed to download resource/)
+  await popover(app).$('button=Try again').waitForDisplayed()
+  await capture('provider-updates-failed')
+  await browser.keys('Escape')
+  await openSettings(app)
+  assert.match(await row(app).$('[aria-label="Installer output"]').getText(), /Failed to download resource/)
+  await capture('provider-updates-settings-failed')
+  await closeSettings(app)
+
+  await setMode(app, 'hold')
+  try {
+    await openUpdate(app, 'update failed')
+    await popover(app).$('button=Try again').click()
+    await openUpdate(app, 'Updating Codex')
+    await until(
+      async () => (await popover(app).getText()).includes('==> Upgrading codex'),
+      'scripted installer progress'
+    )
+    await capture('provider-updates-updating')
+    await browser.keys('Escape')
+    await updateNotice(app).waitForDisplayed()
+    assert.match(await updateNotice(app).getText(), /Updating Codex to 0\.170\.0/)
+    await draft(app).setValue(pending)
+    assert.equal(await draft(app).getProperty('readOnly'), false)
+    await browser.keys('Enter')
+    assert.equal(await draft(app).getValue(), pending)
+    assert.equal(await browser.$('button[aria-label="Queue"]').isEnabled(), false)
+    await app.gate('continue')
+    await settled(app, 0)
+    await until(
+      async () =>
+        (await jsonLines(join(app.control, 'peer.jsonl'))).some(
+          (event) => event.pid === first.pid && event.stage === 'terminal' && event.value === 'completed'
+        ),
+      'old-process terminal publication'
+    )
+    await capture('provider-updates-composer')
+    assert.equal(await browser.$('button[aria-label="Send"]').isEnabled(), false)
+    assert.equal(await draft(app).getValue(), pending)
+
+    // The other provider can be chosen and launch a real Turn while Codex remains blocked.
+    await app.newSession()
+    const picker = browser.$('button[aria-label="Provider"]')
+    await picker.click()
+    const other = browser.$('[role="menuitemradio"]*=Claude')
+    if (!(await other.isExisting())) await browser.keys('ArrowDown')
+    await other.waitForDisplayed()
+    await other.click()
+    const claudeWorkspace = join(app.output, 'claude-workspace')
+    await mkdir(claudeWorkspace)
+    await app.connectionDetails()
+    await browser.$('input[aria-label="Workspace path"]').setValue(claudeWorkspace)
+    const check = browser.$('[data-slot="provider-setup"] label + button')
+    await until(() => check.isEnabled(), 'Claude setup can run during the Codex update')
+    await check.click()
+    await until(async () => !(await draft(app).getProperty('readOnly')), 'Claude can send during the Codex update')
+    await app.send('A separate provider can work during the Codex update')
+    await settled(app, 0)
+    assert.ok(await exists(join(modes.get(app), 'claude-code-processes')))
+    await browser.$(`[data-session-row-id="${id}"] [role="button"]`).click()
+    await updateNotice(app).waitForDisplayed()
+    assert.equal(await draft(app).getValue(), pending)
+  } finally {
+    await setMode(app, 'complete')
+  }
+  await openUpdate(app, 'Codex updated: 0.170.0')
+  await capture('provider-updates-updated')
+  await browser.keys('Escape')
+  await until(
+    () => browser.$('button[aria-label="Send"]').isEnabled(),
+    'same draft can send after update without setup'
+  )
+  await browser.$('button[aria-label="Send"]').click()
+  const next = await turn(app, 1)
+  assert.equal(await installedVersion(app, next.pid), codex.latest)
+  await settled(app, 1)
+  assert.equal((await app.identity()).session, id)
+  const installerRuns = (await jsonLines(join(modes.get(app), 'brew.jsonl'))).filter((call) => call.task === 'upgrade')
+  assert.deepEqual(
+    installerRuns.map((call) => call.cask),
+    ['codex', 'codex']
+  )
+  app.result.assertions.push(
+    'Update all runs only automatic installers. Codex fails with installer output, retries, blocks new text while preserving its draft, lets old-version work finish and Claude start, then runs the next Codex Turn on the new version without setup.'
+  )
+}
+
+export async function providerUpdateQuit(app) {
+  await app.setup()
+  let pid
+  try {
+    await openUpdate(app, 'Update available')
+    await popover(app).$('button=Update Codex').click()
+    await brewCall(app, 'upgrade', 'codex')
+    await app.browser.keys('Escape')
+    pid = JSON.parse(await readFile(join(app.control, 'host.json'), 'utf8')).pid
+    await app.browser.$('button[aria-label="More actions"]').click()
+    await app.browser.keys('ArrowDown')
+    await app.browser.$('[role="menuitem"]=Quit Sphyrna').click()
+    await setTimeout(350)
+    assert.equal(alive(pid), true, 'Quit leaves the host running while the installer is blocked')
+    assert.equal(await exists(join(modes.get(app), 'swapped')), false)
+  } finally {
+    await setMode(app, 'complete')
+  }
+  await app.gone()
+  await until(() => !alive(pid), 'host exits after the installer releases')
+  await app.service.cleanupWdioSession(app.browser)
+  app.browser = undefined
+  assert.equal(await readFile(join(modes.get(app), 'swapped'), 'utf8'), codex.latest)
+  assert.equal(alive(pid), false)
+  app.result.assertions.push('Quit waits for the installer and terminates only after the update completes.')
+}
+
+export async function providerUpdateOutdated(app, capture) {
+  await app.setup()
+  await openUpdate(app, 'Update available')
+  await popover(app).$('button=Update Codex').click()
+  await openUpdate(app, 'Codex still needs an update')
+  assert.match(await popover(app).getText(), /Codex still reports 0\.167\.0 after updating/)
+  await popover(app).$('button[aria-label="Copy the Codex update command"]').waitForDisplayed()
+  assert.equal(await exists(join(modes.get(app), 'swapped')), false)
+  assert.ok(await brewCall(app, 'upgrade', 'codex'))
+  await capture('provider-updates-outdated')
+  await popover(app).$('button=Dismiss').click()
+  await entry(app).waitForExist({ reverse: true })
+  app.result.assertions.push(
+    'An installer that exits successfully without changing the version leaves an outdated notice with a copyable command and Dismiss.'
+  )
+}
+
+export async function providerUpdateOffline(app, capture) {
+  await brewCall(app, 'info', 'codex')
+  await openSettings(app)
+  await checkState(app, true)
+  await capture('provider-updates-checks')
+  assert.match(await row(app).getText(), /(?:Ready|Checking)/)
+  assert.equal(await row(app).$('button*=Update to').isExisting(), false)
+  await checks(app).click()
+  await checkState(app, false)
+  await closeSettings(app)
+  assert.equal(await entry(app).isExisting(), false)
+  await app.close()
+  await rm(join(modes.get(app), 'brew.jsonl'), { force: true })
+  await app.open()
+  await openSettings(app)
+  await checkState(app, false)
+  assert.equal(
+    (await jsonLines(join(modes.get(app), 'brew.jsonl'))).some((call) => call.task === 'info'),
+    false
+  )
+  await closeSettings(app)
+  app.result.assertions.push(
+    'Offline lookup leaves the installed version usable and presents no update. Turning checks off persists through relaunch and prevents release lookups.'
+  )
+}

@@ -86,6 +86,9 @@ impl Engine {
             return;
         };
         let binding = selection.provider_instance.clone();
+        if state.provider_is_updating(&binding) {
+            return;
+        }
         let Ok((selection, availability)) = title_choice(state, selection) else {
             return;
         };

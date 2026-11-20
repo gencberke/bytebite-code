@@ -50,6 +50,9 @@ impl Engine {
         generation: u64,
         version: &str,
     ) {
+        if state.provider_is_updating(instance) {
+            return;
+        }
         if state
             .provider_check_generations
             .get(instance)
@@ -83,6 +86,7 @@ impl Engine {
             return;
         }
         state.startup_checks_started = true;
+        self.start_update_poller(&mut state);
         if Self::storage_failed(&state) || state.store.is_none() {
             self.fail_unchecked(
                 &mut state,
@@ -231,6 +235,10 @@ impl Engine {
         changes: &mut Vec<EntityUpdate>,
         instance: String,
     ) -> Option<Effect> {
+        if state.provider_is_updating(&instance) {
+            receipt.error = Some(provider_maintenance::update_wait_message());
+            return None;
+        }
         let Some(check) = state.provider_checks.get(&instance) else {
             receipt.error = Some("Provider instance not found".into());
             return None;
@@ -306,6 +314,9 @@ impl Engine {
         model: Option<String>,
         effort: Option<String>,
     ) {
+        if state.defer_provider_inspection(&instance) {
+            return;
+        }
         state.cancel_provider_check(&instance);
         state.provider_check_attempted.insert(instance.clone());
         let generation = state
@@ -400,6 +411,7 @@ impl Engine {
                 }
             }
             engine.publish(&mut state, EntityUpdate::ProviderCheckChanged { check });
+            engine.probe_installation(&mut state, &job_instance);
             if setup_generation.is_some_and(|expected| state.setup_generation == expected)
                 && state
                     .setup

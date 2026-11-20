@@ -16,6 +16,12 @@ impl Engine {
         if state.closing || Self::storage_failed(&state) {
             return;
         }
+        if !matches!(event, ProviderEvent::VersionDetected { .. })
+            && let Some(runtime) = state.runtimes.get_mut(session_id)
+            && runtime.turn_id == turn_id
+        {
+            runtime.started = true;
+        }
         match &event {
             ProviderEvent::SteeringReady => {
                 if let Some(session) = state.sessions.get(session_id)

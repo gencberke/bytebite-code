@@ -16,6 +16,7 @@ import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Spinner } from '@/components/ui/spinner'
+import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/class-names'
 import {
   Dialog,
@@ -78,9 +79,10 @@ type Props = {
   onCheck(id: string): void
   /** Runs this instance's update, or tries a failed one again (GEN-80). */
   onUpdate?(id: string): void
+  updateChecks?: { enabled: boolean; onChange(enabled: boolean): void }
 }
 /** Pending J01 instance management; the existing read-only provider fixtures remain intact. */
-export function ProviderManagement({ instances, onSave, onRemove, onCheck, onUpdate }: Props) {
+export function ProviderManagement({ instances, onSave, onRemove, onCheck, onUpdate, updateChecks }: Props) {
   const [editing, setEditing] = useState<ProviderEntryView | 'new'>()
   const [removing, setRemoving] = useState<ProviderEntryView>()
   const [removeError, setRemoveError] = useState<string>()
@@ -119,8 +121,8 @@ export function ProviderManagement({ instances, onSave, onRemove, onCheck, onUpd
             const updatable =
               onUpdate &&
               instance.update &&
-              (instance.update.state === 'failed' ||
-                (instance.update.state === 'available' && !instance.update.manualCommand))
+              !instance.update.manualCommand &&
+              (instance.update.state === 'failed' || instance.update.state === 'available')
             return (
               <div key={instance.id} data-provider-instance={instance.id} data-provider-status={instance.status}>
                 <SettingsRow
@@ -147,6 +149,9 @@ export function ProviderManagement({ instances, onSave, onRemove, onCheck, onUpd
                         </span>
                         {instance.update ? (
                           <UpdateStatus update={instance.update} provider={instance.mark.name} />
+                        ) : null}
+                        {instance.manualUpdateCommand && !instance.update?.manualCommand ? (
+                          <UpdateCommand provider={instance.mark.name} command={instance.manualUpdateCommand} />
                         ) : null}
                         {updatable ? (
                           <span className="flex flex-wrap gap-2">
@@ -195,6 +200,18 @@ export function ProviderManagement({ instances, onSave, onRemove, onCheck, onUpd
         ) : (
           <SettingsNote>Add a provider instance to start new work. Saved sessions remain available.</SettingsNote>
         )}
+        {updateChecks ? (
+          <SettingsRow
+            label="Check for provider updates"
+            description="Look for new versions of installed providers. You choose when to install them."
+          >
+            <Switch
+              aria-label="Check for provider updates"
+              checked={updateChecks.enabled}
+              onCheckedChange={updateChecks.onChange}
+            />
+          </SettingsRow>
+        ) : null}
       </SettingsGroup>
       {editing && onSave ? (
         <ProviderInstanceEditor
@@ -363,6 +380,7 @@ export function ProviderInstanceEditor({
  * for an install Sphyrna cannot update.
  */
 function UpdateStatus({ update, provider }: { update: ProviderEntryUpdateView; provider: string }) {
+  const command = update.manualCommand ?? update.fallbackCommand
   return (
     <div className="flex flex-col gap-2 text-xs">
       <p className="flex items-center gap-1.5 text-foreground">
@@ -393,17 +411,23 @@ function UpdateStatus({ update, provider }: { update: ProviderEntryUpdateView; p
           {update.output}
         </pre>
       ) : null}
-      {update.manualCommand && update.state !== 'updating' ? (
-        <div className="flex flex-col gap-1">
-          <span className="text-muted-foreground">
-            {update.state === 'failed' ? 'Update it with its installer:' : 'Sphyrna cannot update this install. Run:'}
-          </span>
-          <div className="surface-inset flex min-w-0 items-center gap-1 py-0.5 pr-0.5 pl-3">
-            <code className="min-w-0 flex-1 py-1 font-mono wrap-anywhere text-foreground">{update.manualCommand}</code>
-            <CopyButton text={update.manualCommand} label={`Copy the ${provider} update command`} />
-          </div>
-        </div>
+      {command && update.state !== 'updating' ? (
+        <UpdateCommand provider={provider} command={command} failed={update.state === 'failed'} />
       ) : null}
+    </div>
+  )
+}
+
+function UpdateCommand({ provider, command, failed }: { provider: string; command: string; failed?: boolean }) {
+  return (
+    <div className="flex flex-col gap-1 text-xs">
+      <span className="text-muted-foreground">
+        {failed ? 'Update it with its installer:' : 'Sphyrna cannot update this install. Run:'}
+      </span>
+      <div className="surface-inset flex min-w-0 items-center gap-1 py-0.5 pr-0.5 pl-3">
+        <code className="min-w-0 flex-1 py-1 font-mono wrap-anywhere text-foreground">{command}</code>
+        <CopyButton text={command} label={`Copy the ${provider} update command`} />
+      </div>
     </div>
   )
 }

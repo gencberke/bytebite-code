@@ -149,3 +149,23 @@ test('a saved title choice shows its provider isolation reason while conversatio
   assert.equal(providers.unavailableReason('default'), undefined)
   assert.equal(providers.defaultSelection('default').model, model.id)
 })
+
+test('update notices follow the latest engine snapshot without changing the provider selection', () => {
+  const source = new RealProviders(() => {
+    throw new Error('Unexpected dispatch')
+  })
+  const selected = { providerInstance: 'default' }
+  const data = snapshot({}, selected)
+  const update = {
+    providerInstance: 'default',
+    state: 'available',
+    currentVersion: '0.167.0',
+    latestVersion: '0.170.0'
+  }
+  source.update({ ...data, providerUpdates: { checksEnabled: true, entries: [update] } })
+  assert.deepEqual(source.read().updates.entries, [update])
+  assert.equal(source.read().selectedId, selected.providerInstance)
+  assert.equal(source.defaultSelection('default').model, model.id)
+  source.update({ ...data, providerUpdates: { checksEnabled: false, entries: [] } })
+  assert.deepEqual(source.read().updates, { checksEnabled: false, entries: [] })
+})

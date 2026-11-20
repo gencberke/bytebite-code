@@ -45,3 +45,43 @@ test('a draft provider refusal cannot block a saved Session on another ready ins
     world.close()
   }
 })
+
+test('an updating provider refuses new text without replacing a running Turn or its editable draft', async () => {
+  const world = new MockWorld(72, 'ready', 'm1')
+  const source = createMockSessionSource(world)
+  const readProviders = source.providers.read
+  let updates
+  source.providers.read = () => ({ ...readProviders(), updates })
+  const controller = new SessionController(source, platform)
+  try {
+    await setImmediate()
+    controller.setDraft('Start work before the update')
+    await controller.send()
+    await setImmediate()
+    const { selected, control } = controller.read()
+    assert.ok(selected)
+    assert.equal(control.latestTurn.status, 'working')
+
+    updates = {
+      checksEnabled: true,
+      entries: [{ providerInstance: 'default', state: 'updating', currentVersion: '0.167.0', latestVersion: '0.170.0' }]
+    }
+    assert.deepEqual(controller.block, { kind: 'provider-updating', provider: 'Codex' })
+    controller.setDraft('Keep this message')
+    await controller.send('queue')
+    assert.equal(controller.read().drafts[selected], 'Keep this message')
+    assert.equal(controller.read().control.summary.queue.entries.length, 0)
+    assert.equal(controller.read().control.latestTurn.id, control.latestTurn.id)
+    assert.equal(controller.read().control.latestTurn.status, 'working')
+
+    await controller.stop()
+    world.clock.advance(500)
+    updates = { ...updates, entries: [] }
+    await controller.send()
+    assert.equal(controller.read().drafts[selected], '')
+    assert.notEqual(controller.read().control.latestTurn.id, control.latestTurn.id)
+  } finally {
+    controller.close()
+    world.close()
+  }
+})

@@ -144,6 +144,15 @@ store remains faulted. After reopening, the original saved Turn uses its
 previous detail preference before a fresh save changes the view. General and Session view captures compare the
 connected capability set to the Application Settings fixture in both themes.
 
+`pnpm test:native --ui-parity --case provider-updates` uses a disposable
+Homebrew cask layout and scripted provider peers. It exercises the real
+installer discovery, Update, manual command, Retry, per-provider sending,
+old and new process versions, an unchanged installed version, Quit waiting,
+and persistent opt-out with an offline installer. The run captures the status bar, Providers page and
+composer against the approved states in both themes. The unchanged version,
+Quit and offline cases can run individually as `provider-update-outdated`,
+`provider-update-quit` or `provider-update-offline`.
+
 `pnpm test:native --ui-parity --case appearance` changes Motion through the real
 Settings page, checks the working indicator, and verifies the saved choice after
 Quit and restart. It also checks the disabled transparency controls and captures

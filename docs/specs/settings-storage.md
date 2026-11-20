@@ -138,3 +138,9 @@ Public settings reads omit it. Save and Clear reject that key. The typed
 [provider registry](provider-registry.md) commands atomically change its
 profile metadata and command receipt. Credentials and CLI settings stay in
 the provider's native configuration.
+
+
+Providers stores the update-check switch as the boolean
+`providers.checkForUpdates`. A missing key enables checks. This setting
+controls version discovery and does not initiate installation. See
+[provider updates](provider-checks.md#provider-updates).

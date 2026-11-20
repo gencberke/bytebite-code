@@ -22,6 +22,7 @@ export type ProviderEntryView = ProviderEntryInput & {
   capabilities: string
   /** A newer version and where its update stands (GEN-80). Owner approved (GEN-137). */
   update?: ProviderEntryUpdateView
+  manualUpdateCommand?: string
 }
 
 export type ProviderEntryUpdateView = {
@@ -31,4 +32,6 @@ export type ProviderEntryUpdateView = {
   output?: string
   /** Set when Sphyrna cannot run the update itself: the command the user runs instead. */
   manualCommand?: string
+  /** An alternative after an updatable install failed. Retry remains available. */
+  fallbackCommand?: string
 }

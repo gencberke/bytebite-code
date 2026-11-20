@@ -1,5 +1,6 @@
 pub mod attached_input;
 pub mod compatibility;
+pub mod maintenance;
 pub mod protocol;
 pub mod title;
 use async_trait::async_trait;
@@ -159,6 +160,18 @@ pub trait Provider: Send + Sync + 'static {
     ) -> Result<ProviderAvailability, String> {
         Err("Provider does not require setup".into())
     }
+    /// Resolve the installation behind the selected executable without mutating it.
+    async fn installation(
+        &self,
+        _registry: Arc<dyn RuntimeRegistry>,
+    ) -> Option<Arc<dyn maintenance::ProviderInstallation>> {
+        None
+    }
+    fn classify_update_target(&self, _version: &str) -> ProviderCompatibility {
+        ProviderCompatibility::Unknown
+    }
+    /// Drop executable discovery cached by this instance, leaving already bound Turns alone.
+    fn refresh_installation(&self) {}
     /// A separate, bounded and isolated text-generation operation.
     async fn generate_title(&self, _request: title::TitleRequest) -> Result<String, String> {
         Err("Provider does not support title generation".into())

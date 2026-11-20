@@ -1,4 +1,4 @@
-import type { CommandReceipt, ModelInfo, ModelSelection } from '../generated/contracts'
+import type { CommandReceipt, ModelInfo, ModelSelection, ProviderUpdates } from '../generated/contracts'
 
 // Shared presentation seam. Instance management is present only when supported.
 export type ProviderDriver = 'Codex' | 'Claude'
@@ -22,7 +22,7 @@ export type ProviderInstance = ProviderInput & {
   titleUnavailableReason?: string
   capabilities: ProviderCapabilities
 }
-export type ProviderState = { selectedId: string; instances: ProviderInstance[] }
+export type ProviderState = { selectedId: string; instances: ProviderInstance[]; updates?: ProviderUpdates }
 
 export interface ProviderSource {
   read(): ProviderState

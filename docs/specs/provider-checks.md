@@ -147,3 +147,61 @@ its next model and options through the engine. Provider success does not validat
 flow and independent code/design review. Visual coverage remains partial and
 owner acceptance is pending. The provider Settings view still needs to connect profile management and
 verify provider-specific failure feedback.
+
+## Provider updates
+
+The ordinary check discovers the installed executable and its version. An
+independent update check then resolves ownership from that executable and
+asks its installer for its newest stable release. Checks default to on and
+can be disabled in Providers. Successful release lookups and unchanged
+installer ownership are reused for an hour. Unavailable lookups retry
+on the short polling interval, after one minute. Offline or malformed answers
+produce no update availability. The engine has no network client for this
+feature.
+
+- Homebrew requires a matching Codex or Claude Code keg or cask and a brew
+  executable which reports that prefix as its own. It checks `brew info
+  --json=v2` for the owning formula or cask. The action uses `brew upgrade`
+  with the matching type. A read-only package is manual-only.
+- npm requires the provider's global package directory and a matching
+  `npm root -g` for the prefix. It uses `npm view` for the latest version and
+  `npm install -g` for that same prefix. A configured mise install uses
+  `mise latest` and `mise upgrade`. A verifiable pnpm global root uses
+  `pnpm view` and `pnpm add -g`; current releases support the package's
+  build permission flag.
+- A recognized standalone Codex or native Claude Code install has its own
+  manual update command. The pinned Claude Code reference uses a direct HTTP
+  release channel. Sphyrna shows the command without claiming a newer release
+  when the owning tool has no proven read-only check. The same applies to
+  identifiable Bun, Yarn and Volta global locations with a manual command.
+  An unrecognized installation supplies neither a version claim nor a guessed
+  command.
+
+When an installer reports a newer release, the status bar and Providers
+show it. Update all includes only the provider kinds whose instances share
+one proven runnable install. Instances with manual or different install
+targets show their respective commands. No update runs automatically. The
+named action proceeds on one click. Before it runs, the app checks ownership
+and the latest release again and refuses a known broken or unsupported
+target. Installer arguments come from the host. The installer is an owned
+noninteractive job with bounded progress and failure output.
+
+An updating provider refuses new messages and retains the draft. That
+includes queuing and steering new text. Previously queued messages wait and
+existing Turns continue with their launched processes, with Stop and request
+responses available. A profile's installation cannot change or be removed
+while that provider is updating. Quit waits for accepted installer work.
+Afterwards all instances of that provider are rediscovered and checked again, including if
+the executable moved. A successful installer exit is reported as Updated
+only when the installed version is verified at or above the target. A
+remaining old or unverified version is Outdated. An installer failure shows
+its bounded output. Failed and outdated notices can be retried if their
+installer is runnable, or dismissed. A fallback command can be copied
+from the notice.
+
+Sources: [GEN-80](https://linear.app/gencberke/issue/GEN-80),
+[D-54](../decisions.md#d-54-provider-versions-follow-t3-code), and T3 Code
+`bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`
+(`packages/provider-core/src/server/{maintenanceResolver,ProviderLatestVersions}.ts`,
+`apps/server/src/provider/{providerMaintenanceRunner,ProviderRegistry}.ts`,
+`apps/server/src/provider/Drivers/{ClaudeMaintenance,CodexDriver}.ts`).

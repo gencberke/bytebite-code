@@ -1,7 +1,8 @@
-import type { ProviderInstance, ProviderSource } from '@/app-source/provider-source'
-import type { SessionSummary } from '@/generated/contracts'
+import type { ProviderInstance, ProviderSource, ProviderState } from '@/app-source/provider-source'
+import type { ProviderUpdate, ProviderUpdates, SessionSummary } from '@/generated/contracts'
 import type { ProviderEntryView } from '@/components/settings/provider-management-view'
 import type { ProviderInstanceView } from '@/components/new-session/new-session-view'
+import type { ProviderUpdatesView } from '@/components/status-bar/status-bar-view'
 import type { ProviderView } from '@/components/session-list/session-list-view'
 
 export function providerMark(name: string): ProviderView {
@@ -21,7 +22,12 @@ export function providerChoice(instance: ProviderInstance, source: ProviderSourc
     unavailableReason: source.unavailableReason(instance.id)
   }
 }
-export function providerEntry(instance: ProviderInstance, sessions: SessionSummary[]): ProviderEntryView {
+export function providerEntry(
+  instance: ProviderInstance,
+  sessions: SessionSummary[],
+  updates?: ProviderUpdates
+): ProviderEntryView {
+  const update = updates?.entries.find((entry) => entry.providerInstance === instance.id)
   return {
     ...instance,
     mark: providerMark(instance.provider),
@@ -29,10 +35,49 @@ export function providerEntry(instance: ProviderInstance, sessions: SessionSumma
     reason: instance.reason ?? undefined,
     catalog: instance.models.map((model) => model.label),
     identityLocked: sessions.some((session) => session.providerInstance === instance.id),
+    update:
+      update && update.state !== 'updated' && update.state !== 'outdated'
+        ? { ...updateDetails(update), state: update.state }
+        : undefined,
+    manualUpdateCommand:
+      update?.state === 'outdated'
+        ? (update.manualCommand ?? update.fallbackCommand)
+        : updates?.manualCommands?.find((entry) => entry.providerInstance === instance.id)?.command,
     capabilities: [
       instance.capabilities.questions ? 'Questions' : 'Questions unavailable',
       instance.capabilities.plan ? 'Plan' : 'Plan unavailable',
       instance.capabilities.steer ? 'Steering' : 'Steering unavailable'
     ].join(' · ')
+  }
+}
+
+/** The status bar identifies each real instance, even when two belong to the same provider. */
+export function providerUpdatesView(state: ProviderState | undefined): ProviderUpdatesView {
+  return {
+    entries: (state?.updates?.entries ?? []).flatMap((update) => {
+      const instance = state?.instances.find((entry) => entry.id === update.providerInstance)
+      if (!instance) return []
+      const provider = providerMark(instance.provider)
+      if (state?.instances.some((entry) => entry.id !== instance.id && entry.provider === instance.provider))
+        provider.name = `${provider.name} · ${instance.name}`
+      return [
+        {
+          ...updateDetails(update),
+          state: update.state,
+          currentVersion: update.currentVersion,
+          provider,
+          instanceId: instance.id
+        }
+      ]
+    })
+  }
+}
+
+function updateDetails(update: ProviderUpdate) {
+  return {
+    latestVersion: update.latestVersion,
+    output: update.output,
+    manualCommand: update.manualCommand,
+    fallbackCommand: update.fallbackCommand
   }
 }

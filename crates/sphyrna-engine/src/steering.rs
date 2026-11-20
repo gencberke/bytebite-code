@@ -53,6 +53,10 @@ impl Engine {
             receipt.error = Some("This Turn no longer accepts steering".into());
             return None;
         }
+        if state.provider_is_updating(&provider_instance) {
+            receipt.error = Some(provider_maintenance::update_wait_message());
+            return None;
+        }
         if pending(&session.summary, &turn_id).is_some() {
             receipt.error = Some("Wait for the current steering request to settle".into());
             return None;

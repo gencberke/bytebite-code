@@ -33,6 +33,7 @@ export function SettingsScreen({
   onClose(): void
 }) {
   const source = controller.source.providers!
+  const updates = state.providers?.updates
   const settings = controller.source.settings
   const settingsState = useSettingsPart(settings)
   const selectedTitle = settingsState?.draft.titleModel
@@ -110,7 +111,7 @@ export function SettingsScreen({
       {shown === 'providers' ? (
         <ProviderManagement
           instances={(state.providers?.instances ?? []).map((instance) =>
-            providerEntry(instance, state.snapshot?.sessions ?? [])
+            providerEntry(instance, state.snapshot?.sessions ?? [], updates)
           )}
           onSave={
             source.create && source.edit
@@ -131,6 +132,30 @@ export function SettingsScreen({
               : undefined
           }
           onCheck={(id) => void controller.workAction(() => source.recheck(id, controller.commandId()))}
+          onUpdate={
+            updates
+              ? (id) => {
+                  void controller.action({
+                    kind: 'updateProviders',
+                    commandId: controller.commandId(),
+                    providerInstance: id
+                  })
+                }
+              : undefined
+          }
+          updateChecks={
+            updates
+              ? {
+                  enabled: updates.checksEnabled,
+                  onChange: (enabled) =>
+                    void controller.action({
+                      kind: 'setProviderUpdateChecks',
+                      commandId: controller.commandId(),
+                      enabled
+                    })
+                }
+              : undefined
+          }
         />
       ) : null}
       {state.error ? <ActionErrorNotice error={state.error} /> : null}

@@ -3798,10 +3798,12 @@ dependencies = [
 name = "sphyrna-runtime"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
  "libc",
  "serde",
  "serde_json",
  "sphyrna-provider",
+ "tempfile",
  "tokio",
 ]
 

@@ -136,7 +136,10 @@ impl Engine {
     }
 
     fn schedule_restart(&self, state: &mut State, session_id: &str) {
-        let enabled = state.auto_continue();
+        let enabled = state.auto_continue()
+            && state.sessions.get(session_id).is_none_or(|session| {
+                !state.provider_is_updating(&session.summary.provider_instance)
+            });
         if let Some(offer) = state.restart_offers.get_mut(session_id)
             && enabled
             && !offer.skip_automatic
@@ -306,6 +309,10 @@ impl Engine {
         receipt: &CommandReceipt,
         ticket: Option<&str>,
     ) {
+        let updating = state
+            .sessions
+            .get(session_id)
+            .is_some_and(|session| state.provider_is_updating(&session.summary.provider_instance));
         let Some(offer) = state.restart_offers.get_mut(session_id) else {
             return;
         };
@@ -321,9 +328,11 @@ impl Engine {
         } else if owned {
             offer.countdown = None;
             offer.attempt = None;
-            offer.skip_automatic = true;
-            if let Some(error) = &receipt.error {
-                offer.reason = error.clone();
+            if !updating {
+                offer.skip_automatic = true;
+                if let Some(error) = &receipt.error {
+                    offer.reason = error.clone();
+                }
             }
             self.publish_restart(state, session_id);
         }

@@ -21,6 +21,12 @@ impl Engine {
             receipt.error = Some("Session not found".into());
             return None;
         };
+        if state.provider_is_updating(&session.summary.provider_instance)
+            && matches!(&command, sphyrna_queue::Command::Enqueue { .. })
+        {
+            receipt.error = Some(provider_maintenance::update_wait_message());
+            return None;
+        }
         if (state
             .providers
             .is_retired(&session.summary.provider_instance)
@@ -161,6 +167,7 @@ impl Engine {
             entry_id,
             generation,
             check_generation,
+            update_revision,
             binding_revision,
             provider_instance,
             provider,
@@ -172,6 +179,7 @@ impl Engine {
             };
             if state.closing
                 || Self::storage_failed(&state)
+                || state.provider_is_updating(&session.summary.provider_instance)
                 || session.summary.queue.paused
                 || session
                     .detail
@@ -241,6 +249,7 @@ impl Engine {
                 .get(&provider_instance)
                 .copied()
                 .unwrap_or(0);
+            let update_revision = state.update_revision(&provider_instance);
             let registry: Arc<dyn RuntimeRegistry> = Arc::new(StoreRuntimeRegistry::new(
                 engine.clone(),
                 provider_instance.clone(),
@@ -257,6 +266,7 @@ impl Engine {
                 entry_id,
                 generation,
                 check_generation,
+                update_revision,
                 binding_revision,
                 provider_instance,
                 provider,
@@ -280,6 +290,7 @@ impl Engine {
                     work_modes: None,
                     generation,
                     check_generation,
+                    update_revision,
                     provider_instance,
                     provider,
                     result,
@@ -299,6 +310,7 @@ impl Engine {
             binding_revision,
             generation,
             check_generation,
+            update_revision,
             provider_instance,
             provider,
             result,
@@ -315,6 +327,8 @@ impl Engine {
         };
         if state.closing
             || Self::storage_failed(&state)
+            || state.provider_is_updating(&provider_instance)
+            || update_revision != state.update_revision(&provider_instance)
             || session.summary.queue.paused
             || state.runtimes.contains_key(&session_id)
             || state.finishing_sessions.contains(&session_id)
@@ -545,6 +559,7 @@ impl Engine {
                     provider_instance: provider_instance.clone(),
                     generation,
                     check_generation,
+                    update_revision,
                     result: AdmissionResult::Completed(result),
                 }),
             );

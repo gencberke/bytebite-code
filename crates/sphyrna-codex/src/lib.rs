@@ -249,6 +249,30 @@ impl Provider for CodexProvider {
         bound.prepared_version = Arc::new(Mutex::new(None));
         Arc::new(bound)
     }
+    async fn installation(
+        &self,
+        registry: Arc<dyn RuntimeRegistry>,
+    ) -> Option<Arc<dyn sphyrna_provider::maintenance::ProviderInstallation>> {
+        use sphyrna_runtime::provider_installation::{self, Cli};
+        let executable = match &self.search {
+            Some(search) => search.resolve().await.ok()?,
+            None => self.resolve_executable().await.ok()?,
+        };
+        provider_installation::resolve(Cli::Codex, &executable, registry).await
+    }
+
+    fn classify_update_target(&self, version: &str) -> sphyrna_contracts::ProviderCompatibility {
+        compatibility::classify(version)
+    }
+
+    fn refresh_installation(&self) {
+        if self.search.is_some() {
+            let mut selected = self.executable.lock().unwrap();
+            selected.generation += 1;
+            selected.path = None;
+        }
+    }
+
     async fn prepare_version_owned(
         self: Arc<Self>,
         workspace: PathBuf,

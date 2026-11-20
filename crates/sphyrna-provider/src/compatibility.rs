@@ -35,7 +35,7 @@ impl CompatibilityPolicy {
     }
 }
 
-fn stable_release(version: &str) -> Option<Release> {
+pub fn stable_release(version: &str) -> Option<Release> {
     fn number(part: &str) -> Option<u32> {
         if !part.bytes().all(|byte| byte.is_ascii_digit()) {
             return None;

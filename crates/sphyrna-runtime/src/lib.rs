@@ -1,6 +1,7 @@
 //! macOS runtime ownership: a private launchd job gives fork/exec descendants an
 //! inherited kernel coalition, independent of current parents and process groups.
 pub const FRAME_LIMIT: usize = 8 * 1024 * 1024;
+pub mod provider_installation;
 mod shell_path;
 #[cfg(target_os = "macos")]
 mod stderr_tail;
@@ -305,6 +306,12 @@ mod mac {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
+    enum JobMode {
+        Protocol,
+        Probe,
+        Request,
+        Installer,
+    }
     pub struct Job {
         pub root: Identity,
         directory: PathBuf,
@@ -388,8 +395,7 @@ mod mac {
                 arguments,
                 registry,
                 home_environment,
-                false,
-                false,
+                JobMode::Protocol,
             )
             .await
         }
@@ -405,8 +411,7 @@ mod mac {
                 &["--version"],
                 registry,
                 home_environment,
-                true,
-                false,
+                JobMode::Probe,
             )
             .await
         }
@@ -424,8 +429,7 @@ mod mac {
                 arguments,
                 registry,
                 home_environment,
-                true,
-                false,
+                JobMode::Probe,
             )
             .await
         }
@@ -444,8 +448,25 @@ mod mac {
                 arguments,
                 Some(registry),
                 home_environment,
-                true,
-                true,
+                JobMode::Request,
+            )
+            .await
+        }
+
+        /// Capture progress and the exit status of an owned installer without stdin.
+        pub async fn spawn_installer(
+            executable: &Path,
+            directory: &Path,
+            arguments: &[&str],
+            registry: Arc<dyn RuntimeRegistry>,
+        ) -> Result<(Self, Input, Output), String> {
+            Self::spawn_mode(
+                executable,
+                directory,
+                arguments,
+                Some(registry),
+                None,
+                JobMode::Installer,
             )
             .await
         }
@@ -456,8 +477,7 @@ mod mac {
             arguments: &[&str],
             registry: Option<Arc<dyn RuntimeRegistry>>,
             home_environment: Option<(&str, &Path)>,
-            version_probe: bool,
-            request_input: bool,
+            mode: JobMode,
         ) -> Result<(Self, Input, Output), String> {
             let path_environment = provider_path().await;
             let own = identity(std::process::id())
@@ -515,7 +535,7 @@ mod mac {
                 .map_err(|e| format!("Could not bind private Provider transport: {e}"))?;
             let output_listener = UnixListener::bind(job.directory.join("stdout.sock"))
                 .map_err(|e| format!("Could not bind private Provider transport: {e}"))?;
-            let stderr_listener = (!version_probe)
+            let stderr_listener = matches!(mode, JobMode::Protocol | JobMode::Installer)
                 .then(|| UnixListener::bind(job.directory.join("stderr.sock")))
                 .transpose()
                 .map_err(|e| format!("Could not bind private Provider stderr: {e}"))?;
@@ -614,8 +634,8 @@ mod mac {
                     .into_iter()
                     .map(|(k, v)| (k.as_bytes().to_vec(), v.as_bytes().to_vec()))
                     .collect(),
-                version_probe,
-                request_input,
+                version_probe: !matches!(mode, JobMode::Protocol),
+                request_input: matches!(mode, JobMode::Request),
             };
             let bytes = serde_json::to_vec(&bootstrap).map_err(|e| e.to_string())?;
             if bytes.len() > crate::FRAME_LIMIT {
@@ -643,6 +663,9 @@ mod mac {
         pub fn root_exited(&self) -> bool {
             info::<UniqueInfo>(self.root.pid, 17)
                 .is_none_or(|id| id.unique_id != self.root.unique_id)
+        }
+        pub fn latest_stderr_line(&self) -> Option<String> {
+            self.stderr.as_ref()?.latest()
         }
         pub async fn failure_detail(&mut self) -> Option<String> {
             self.stderr.take()?.finish().await
@@ -933,6 +956,14 @@ mod unsupported {
         ) -> Result<(Self, Input, Output), String> {
             Err("Provider runtime ownership is only supported on macOS".into())
         }
+        pub async fn spawn_installer(
+            _: &Path,
+            _: &Path,
+            _: &[&str],
+            _: Arc<dyn RuntimeRegistry>,
+        ) -> Result<(Self, Input, Output), String> {
+            Err("Provider runtime ownership is currently supported only on macOS".into())
+        }
         pub fn version_status(&self) -> Result<VersionStatus, String> {
             Err("Provider runtime ownership is currently supported only on macOS".into())
         }
@@ -950,6 +981,9 @@ mod unsupported {
         }
         pub fn root_exited(&self) -> bool {
             true
+        }
+        pub fn latest_stderr_line(&self) -> Option<String> {
+            None
         }
         pub async fn failure_detail(&mut self) -> Option<String> {
             None

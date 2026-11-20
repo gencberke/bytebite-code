@@ -9,11 +9,15 @@ const actions = {
   onCheck() {},
   onUpdate() {}
 }
-function page(instances: ProviderEntryView[]) {
+function page(instances: ProviderEntryView[], checksEnabled?: boolean) {
   return (
     <div className="h-150">
       <SettingsPage pageId="providers" pages={['providers']} onPageChange={() => {}} onClose={() => {}}>
-        <ProviderManagement instances={instances} {...actions} />
+        <ProviderManagement
+          instances={instances}
+          {...actions}
+          updateChecks={checksEnabled === undefined ? undefined : { enabled: checksEnabled, onChange: () => undefined }}
+        />
       </SettingsPage>
     </div>
   )
@@ -170,3 +174,5 @@ export const brokenVersion = defineFixture({
       claude
     ])
 })
+
+export const updateChecks = defineFixture({ width: 1100, render: () => page(providerEntries, true) })

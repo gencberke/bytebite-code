@@ -2955,6 +2955,7 @@ fn b2_corrupt_turn_projection_rolls_back_stop_receipt_and_effect() {
                     controls,
                     task: None,
                     final_usage: None,
+                    started: true,
                     turn_id: turn_id.clone(),
 
                     check_generation: 0,
@@ -3060,6 +3061,7 @@ fn b2_corrupt_later_request_projection_publishes_no_partial_stop() {
                 controls,
                 task: None,
                 final_usage: None,
+                started: true,
                 turn_id: turn_id.clone(),
 
                 check_generation: 0,
@@ -5289,6 +5291,7 @@ fn steering_stop_before_write_and_crash_after_write_preserve_delivery_truth() {
                     check_generation: 0,
                     provider_instance: instance.clone(),
                     final_usage: None,
+                    started: true,
                 },
             );
             instance
@@ -5383,6 +5386,7 @@ fn turn_usage_stays_partial_after_recovery_without_terminal_settlement() {
             controls,
             task: None,
             final_usage: None,
+            started: true,
             turn_id: turn_id.clone(),
 
             check_generation: 0,

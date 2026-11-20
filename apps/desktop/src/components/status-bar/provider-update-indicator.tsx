@@ -12,7 +12,7 @@ type ProviderUpdateIndicatorProps = {
   /** Runs every update Sphyrna can run itself; the button names them, so it asks nothing more. */
   onUpdate: () => void
   /** Tries the failed updates again. */
-  onRetry: () => void
+  onRetry?: () => void
   /** Puts away a failed or still-outdated notice; what remains shows again. */
   onDismiss: () => void
   /** Opens Settings → Providers, where each install's state and command are. */
@@ -37,7 +37,10 @@ export function ProviderUpdateIndicator({
 }: ProviderUpdateIndicatorProps) {
   const state = indicatorState(updates.entries)
   if (!state) return null
-  const summary = summarize(state, updates.entries.filter((entry) => entry.state === state))
+  const summary = summarize(
+    state,
+    updates.entries.filter((entry) => entry.state === state)
+  )
   const runnable = updates.entries.filter((entry) => entry.state === 'available' && !entry.manualCommand)
   const updating = updates.entries.filter((entry) => entry.state === 'updating')
   return (
@@ -64,7 +67,7 @@ export function ProviderUpdateIndicator({
         <div className="px-3 pt-3 font-medium text-muted-foreground">Provider updates</div>
         <ul className="flex flex-col gap-4 px-3">
           {updates.entries.map((entry) => (
-            <UpdateEntry key={entry.provider.name} entry={entry} />
+            <UpdateEntry key={entry.instanceId ?? entry.provider.name} entry={entry} />
           ))}
         </ul>
         <Footer
@@ -75,7 +78,9 @@ export function ProviderUpdateIndicator({
           onRetry={onRetry}
           onDismiss={onDismiss}
           onOpenSettings={onOpenSettings}
-          hasCommand={updates.entries.some((entry) => entry.state === 'outdated' && !!entry.manualCommand)}
+          hasCommand={updates.entries.some(
+            (entry) => entry.state === 'outdated' && !!(entry.manualCommand ?? entry.fallbackCommand)
+          )}
         />
       </PopoverContent>
     </Popover>
@@ -127,6 +132,7 @@ function summarize(state: ProviderUpdateState, entries: ProviderUpdateEntryView[
 
 /** One provider: its mark and name, where its update stands, and what the user can read or copy. */
 function UpdateEntry({ entry }: { entry: ProviderUpdateEntryView }) {
+  const command = entry.manualCommand ?? entry.fallbackCommand
   return (
     <li className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
@@ -155,8 +161,8 @@ function UpdateEntry({ entry }: { entry: ProviderUpdateEntryView }) {
           {entry.provider.name} still reports {entry.currentVersion} after updating.
         </p>
       ) : null}
-      {entry.manualCommand && entry.state !== 'updating' && entry.state !== 'updated' ? (
-        <ManualCommand command={entry.manualCommand} provider={entry.provider.name} failed={entry.state === 'failed'} />
+      {command && entry.state !== 'updating' && entry.state !== 'updated' ? (
+        <ManualCommand command={command} provider={entry.provider.name} failed={entry.state === 'failed'} />
       ) : null}
     </li>
   )
@@ -243,13 +249,13 @@ function Footer({
   runnable: ProviderUpdateEntryView[]
   updating: ProviderUpdateEntryView[]
   onUpdate: () => void
-  onRetry: () => void
+  onRetry?: () => void
   onDismiss: () => void
   onOpenSettings?: () => void
   /** Whether a still-outdated provider shows a command to run. */
   hasCommand: boolean
 }) {
-  if (state === 'updating')
+  if (state === 'updating' && !runnable.length)
     return (
       <p className="px-3 text-muted-foreground">
         Running turns finish on the current version. {sendingWaits(updating)}
@@ -260,18 +266,21 @@ function Footer({
       <Button size="sm" className="w-full" onClick={onUpdate}>
         Update {names(runnable)}
       </Button>
-      <p className="text-muted-foreground">
-        Running turns finish on the current version. {sendingWaits(runnable)}
-      </p>
+      {state !== 'updating' ? (
+        <p className="text-muted-foreground">Running turns finish on the current version. {sendingWaits(runnable)}</p>
+      ) : null}
     </div>
   ) : null
   const settled = state === 'failed' || state === 'outdated'
   return (
     <div className="flex flex-col gap-3 px-3">
+      {state === 'updating' ? (
+        <p className="text-muted-foreground">Running turns finish on the current version. {sendingWaits(updating)}</p>
+      ) : null}
       {state === 'updated' ? <p className="text-muted-foreground">New messages use the updated version.</p> : null}
       {settled ? (
         <div className="flex flex-wrap gap-2">
-          {state === 'failed' ? (
+          {state === 'failed' && onRetry ? (
             <Button size="sm" variant={runnable.length ? 'outline' : 'default'} onClick={onRetry}>
               Try again
             </Button>
