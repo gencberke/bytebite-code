@@ -275,6 +275,7 @@ plain text. Evidence and narrower adoption/read-revision limits are on the
 - Do not enable IPC mocking for acceptance. A Vite/Chrome browser mode is useful for isolated UI work but is not native acceptance.
 - Wait for observable conditions with bounded timeouts; do not depend on arbitrary sleeps. Use fake-provider gates where lifecycle ordering needs to be controlled. Each run owns its temporary directory and child processes and cleans them up on success and failure.
 - Save the tested build/configuration, scenario results, relevant logs and failure screenshots to an ignored artifact directory. Keep reproducible commands and a concise result table in the package delivery record; do not commit bulky recordings or machine-specific artifacts.
+- `source.json` records the commit and uncommitted changes when the native run starts, whether they changed during the run, and whether the build was reused. `build.json` and `staging.json` record executable hashes. For final-tree evidence build during the run. With `--built`, the recorded source identifies the test checkout and the executable hashes identify the reused build.
 - A runner unable to open or control the native app reports failure or an unmet prerequisite. It must not silently skip scenarios while returning an overall passing result. Record manual native observations separately if automation is blocked, and leave the automated criterion open.
 - Expose focused acceptance commands and an aggregate repo check command that includes native acceptance. Choose them by change impact during development and at delivery. The aggregate must report unmet native prerequisites clearly rather than claiming full verification.
 
@@ -284,6 +285,11 @@ The shared runner originated in the walking-skeleton package. Commands are below
 Codex MCP calls and a web search while running and after completion. It checks
 the displayed input and results, the explicit MCP failure, and the durable
 tool Items. The pending fixture pairs use the existing Tool run and line.
+
+`--ui-parity --case mcp-approval` captures the Codex connector approval and
+checks both answers. `--ui-parity --case mcp-decline` checks that a form
+requiring typed input is declined on the wire, leaves a visible explanation
+and completes the Turn.
 
 ## Commands and prerequisites
 
@@ -296,7 +302,7 @@ Run from the repository root:
 | `pnpm test:app` | Shared controller/world checks for ordering, background consistency, reset and cancellation. |
 | `pnpm test:native --mock` | All ten mock journeys through the shared UI in the isolated native webview; captures, unchanged host store and zero provider traffic. The acceptance-only mock host mode suppresses automatic provider checks; ordinary builds and real native cases always check. Separate from real acceptance. |
 | `pnpm check` | Sixteen steps: documentation structure, Rust boundaries, tooling tests, `cargo fmt --check`, Prettier format, clippy, normal host compile without acceptance, UI typecheck, lint, `check:ui`, generated-type freshness, app tests, rendered-component tests, engine and checkpoint integration and wire serialization, the detail-stream cost check, then the default `pnpm test:native` run (it builds the native app first). Every step runs even after a failure. `--quick` omits only that last step and opens no windows; the full command opens test windows and needs the owner's word ([testing](testing.md#command-routes)). The native build runs the UI typecheck and Vite production build, including the fixture gallery. |
-| `pnpm test:native` | Builds the external peers and the real Tauri binary, then drives the A, C, deterministic H, N, PH, T and PJ suites, the controls cases (provider state, workspace Changes, next-message model, queue and questions), scripted Claude `CS1`–`CS5` and the scripted work modes through the bundled frontend with embedded WebDriver. Every suite runs all of its cases even after a failure. Exit 0 passed, 1 failed, 3 when nothing failed but physical input was not exercised; `results.json` starts as `running` and a run that ends without an outcome is recorded as failed. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
+| `pnpm test:native` | Builds the external peers and the real Tauri binary, then drives the A, C, deterministic H, N, PH, T and PJ suites, the controls and [M1 closeout cases](#m1-closeout), scripted Claude `CS1`–`CS6` and the scripted work modes through the bundled frontend with embedded WebDriver. Every suite runs all of its cases even after a failure. Exit 0 passed, 1 failed, 3 when nothing failed but physical input was not exercised; `results.json` starts as `running` and a run that ends without an outcome is recorded as failed. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
 | `pnpm test:engine` | Real-process lifecycle/approval/discovery/ownership regressions, real SQLite rollback/restart invariants and contract wire serialization. |
 | `pnpm test:codex:native` | Build and run only C1, C2-command, C2-file, C2-permission, C3, C4, C5-exit, C5-capability and C6 with the production Codex adapter and external native-protocol peer. |
 | `pnpm test:codex:live` | Explicit L1–L4 against installed Codex and existing sign-in; bounded model calls in disposable folders. `--built` reuses the acceptance binary for a matched deterministic/live delivery. |
@@ -305,11 +311,11 @@ Run from the repository root:
 | `pnpm test:native --foundation` | Session foundation cases N1-completed, N1-pending, N1-failure, N2–N5 (`--case N1` selects the three N1 cases). No live cases. |
 | `pnpm test:native --continuation` | Continuation cases T1–T8; `--live` adds LT1–LT2 (`--case LT1` or `LT2` implies live). |
 | `pnpm test:native --projects` | Project and session cases PJ1–PJ6, PJManaged, PJMigration-success and PJMigration-rollback (`--case PJMigration` selects both). No live cases. |
-| `pnpm test:native --claude` | Scripted Claude cases CS1–CS5, which run without a live model; `--claude --live` runs CL1–CL6 against installed Claude. |
+| `pnpm test:native --claude` | Scripted Claude cases CS1–CS6, which run without a live model; `--claude --live` runs CL1–CL6 against installed Claude. |
 | `pnpm test:native --work-modes` | Scripted WM-Codex and WM-Claude; `--live` runs WML-Codex, WML-Claude and, by `--case`, WML-Claude-restrictions. |
 | `pnpm test:native --paged-history` | Paged-history cases PH1–PH9. No live cases. |
 | `pnpm test:native --ui-focus` | Explicit F1–F6 native fixture inspection, isolated from provider work. `--built --case F5` reuses the acceptance binary and focuses the palette regression. Full physical-input prerequisites must pass; otherwise exits nonzero as `unverified`. |
-| `pnpm test:native --ui-parity` | Explicit design-parity captures ([UI parity](workflows/ui-parity.md)): scripted-peer cases `main`, `approval`, `interrupt`, `failure`, `version`, `setup` (Codex missing, then signed out), then `fixtures` renders each approved state alone (`fixtures.html?bare=1`) in the same webview and joins fixture/app side-by-side pairs, light and dark, under `ui-parity/pairs/`. `main` and `approval` also assert UI-2 to UI-5. `--built` reuses the binary; `--case` runs one case, and `--case pairs` runs just these seven, which the pairs need together. Never part of `pnpm check`. |
+| `pnpm test:native --ui-parity` | Explicit design-parity captures ([UI parity](workflows/ui-parity.md)). `--case pairs` runs `main`, `approval`, `interrupt`, `failure`, `version`, `setup`, `mcp-approval`, `external-tools` and then `fixtures` to join their fixture/app pairs. Both themes are required under `ui-parity/pairs/`. A missing capture or comparison region fails the case. `--case fixtures` captures the fixtures by themselves. The combined pairs run is separate from `pnpm check`. |
 | `pnpm contracts` / `pnpm contracts:check` | Regenerate types / fail on stale committed output before checking frontend consumers. |
 | `pnpm lint` / `pnpm format:check` | Focused static checks. `format:check` runs Prettier only, on the paths in `scripts/format-paths.mjs` (no Rust, no unrelated bulk reformat of U1); Rust format is `cargo fmt --all --check`, a separate `pnpm check` step. |
 
@@ -376,6 +382,23 @@ closure race and terminal/Stop/Quit reparenting while the adapter cannot observe
 the intermediate forks. The shared `sphyrna-runtime-launcher` is built alongside the peers/host.
 Live fixture setup selects the owner's requested model/effort through the actual
 menu and rejects unavailable catalog values before submitting model work.
+
+## M1 closeout
+
+The default `pnpm test:native` runs these M1 cases together, with results
+under `closeout/`: `application-settings`, `titles`, `editor-links`,
+`restart-continuation`, `local-error-log`, `provider-profiles`,
+`provider-checks`, `attachments` (Codex and Claude), `question-lifecycle`,
+`mcp-approval`, `mcp-decline`, `provider-updates` (offline, update and retry,
+still outdated, Command-Q during install), and `version-broken`. The same
+default run covers `external-tools` under `controls/` and Claude MCP approval
+in `claude/CS6`. To run one closeout case, use `--ui-parity --case <id>`.
+
+The default run reports `attachments-native-pick` as requiring a person
+unless the foreground picker handoff is enabled. A4 drives the macOS Quit
+menu and `provider-update-quit` drives Command-Q. Relaunches that use the
+host teardown command prove shutdown and persistence independently of those
+menu inputs.
 
 ## Durable-history acceptance
 
@@ -669,7 +692,9 @@ foreground handoff exits 3 as unverified.
 
 Use `SPHYRNA_MANUAL_PICKER=1 pnpm test:native --built --ui-parity --case attachments-native-paste`
 to repeat only the paste handoff, sending, and saved preview after deletion of
-the scratch source. Use `--case attachments-native-drop` with the same
+the scratch source. Use `--case attachments-native-pick` with the same
+foreground handoff to choose the image, send it and reopen it from saved
+history after removing the picker source. Use `--case attachments-native-drop` with the same
 foreground handoff to check only Finder. It verifies the host drop event and
 the real filename in the draft, provider input and saved preview. The physical
 cases take best-effort screenshots directly.
@@ -928,6 +953,8 @@ use the same setup and run without a live model:
 - CS5: Stop while a Turn streams; the interrupt goes over the native protocol,
   output after it is not shown, the provider processes end, the composer can
   send again and the interrupted Turn is saved.
+- CS6: allow or decline MCP consent in the approval card. The scripted process
+  receives the chosen answer and both Turns complete.
 
 `pnpm test:native --claude --live --case CL1` opts into the installed Claude CLI
 and existing sign-in. Live calls require explicit owner authorization and are

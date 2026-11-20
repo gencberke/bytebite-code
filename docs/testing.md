@@ -188,9 +188,9 @@ holds for every row of the tables above, including the aggregate. Closing an
 issue needs its affected cases and the quick check, not a full run.
 
 A step has three outcomes: passed, failed, or needs a person. The last means
-nothing failed but a case needs physical input no automatic run can give, today
-the macOS folder chooser in the Projects cases. It is listed by name, never
-counted as passed, and does not fail the command.
+the run needs physical input, such as the macOS folder chooser in Projects
+or the native attachment picker. The check names the affected cases. It
+counts them as unverified and returns success if every automated check passed.
 
 Use `pnpm test:codex:native` for scripted Codex
 and `pnpm test:codex:live` only for explicit live evidence. The

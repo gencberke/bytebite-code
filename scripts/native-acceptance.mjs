@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { stageProcesses, cleanupStage, preserveFixtures } from './process-staging.mjs'
+import { sourceChanged, sourceIdentity } from './source-identity.mjs'
 
 // pbpaste and pbcopy transcode through the caller's locale. Without a UTF-8
 // one they turn non-ASCII clipboard text into "?", which fails every copy
@@ -41,7 +42,19 @@ if (/^H\d/.test(selectedCase ?? '') && !process.argv.includes('--history')) proc
 if (!process.argv.includes('--runner')) {
   const run = resolve('artifacts/native', new Date().toISOString().replaceAll(':', '-'))
   const installedTitles = process.argv.includes('--installed-titles')
+  const source = sourceIdentity()
+  const reusedBuild = process.argv.includes('--built')
+  const recordSource = (after) => {
+    const changed = after ? sourceChanged(source, after) : null
+    writeFileSync(
+      join(run, 'source.json'),
+      JSON.stringify({ source, sourceChangedDuringRun: changed, reusedBuild }, null, 2)
+    )
+    if (changed)
+      console.log('Warning: files changed during native acceptance. The result does not describe one exact tree.')
+  }
   await mkdir(run, { recursive: true })
+  recordSource()
   await writeFile(resolve('artifacts/native/latest-run.txt'), `${run}\n`)
   await writeFile(
     join(run, 'results.json'),
@@ -99,8 +112,9 @@ if (!process.argv.includes('--runner')) {
         file,
         JSON.stringify({ status: 'failed', error: 'The native run ended without recording a result' }, null, 2)
       )
+    recordSource(sourceIdentity())
   })
-  if (!process.argv.includes('--built')) {
+  if (!reusedBuild) {
     console.log('Building native acceptance application')
     const build = spawnSync('pnpm', ['native:build'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
     await writeFile(join(run, 'build.log'), `${build.stdout ?? ''}${build.stderr ?? ''}${build.error ?? ''}`)
@@ -160,7 +174,7 @@ if (!process.argv.includes('--runner')) {
     }
     await writeFile(join(run, 'staging.json'), JSON.stringify(stage, null, 2))
     console.log(
-      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--work-modes') ? (process.argv.includes('--live') ? 'WML-Codex and WML-Claude' : 'WM-Codex and WM-Claude') : process.argv.includes('--claude') ? (process.argv.includes('--live') ? 'CL1–CL6' : 'CS1–CS5') : process.argv.includes('--paged-history') ? 'PH1–PH9 native cases' : process.argv.includes('--projects') ? 'PJ1–PJ6 and migration' : process.argv.includes('--continuation') ? (process.argv.includes('--live') ? 'LT1–LT2' : 'T1–T8') : process.argv.includes('--mock') ? 'Mock journey walkthroughs' : process.argv.includes('--ui-parity') ? 'UI parity captures' : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--foundation') ? 'N1–N5' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'A1–A6, C1–C6, H1–H5, N1–N5, PH1–PH9, T1–T8, PJ1–PJ6, controls, CS1–CS5 and WM'} in native WebKit`
+      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--work-modes') ? (process.argv.includes('--live') ? 'WML-Codex and WML-Claude' : 'WM-Codex and WM-Claude') : process.argv.includes('--claude') ? (process.argv.includes('--live') ? 'CL1–CL6' : 'CS1–CS6') : process.argv.includes('--paged-history') ? 'PH1–PH9 native cases' : process.argv.includes('--projects') ? 'PJ1–PJ6 and migration' : process.argv.includes('--continuation') ? (process.argv.includes('--live') ? 'LT1–LT2' : 'T1–T8') : process.argv.includes('--mock') ? 'Mock journey walkthroughs' : process.argv.includes('--ui-parity') ? 'UI parity captures' : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--foundation') ? 'N1–N5' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'A1–A6, C1–C6, H1–H5, N1–N5, PH1–PH9, T1–T8, PJ1–PJ6, controls, M1 closeout, CS1–CS6 and WM'} in native WebKit`
     )
     result = spawnSync(
       process.execPath,
@@ -418,6 +432,10 @@ try {
       suite('controls', async (directory) => {
         const { runControlsAcceptance } = await import('../tests/native/ui-parity.mjs')
         await runControlsAcceptance({ service, binary, run: directory })
+      })
+      suite('closeout', async (directory) => {
+        const { runCloseoutAcceptance } = await import('../tests/native/ui-parity.mjs')
+        await runCloseoutAcceptance({ service, binary, run: directory })
       })
       suite('claude', async (directory) => {
         const { runClaudeAcceptance } = await import('../tests/native/claude-sessions.mjs')

@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { NATIVE_STEP, overallStatus, stepStatus, summaryLine } from './check-outcome.mjs'
+import { sourceChanged, sourceIdentity } from './source-identity.mjs'
 
 // Every step runs even after an earlier one fails, so one broken check never
 // hides the state of the others. The command still exits nonzero on any failure.
@@ -36,43 +36,20 @@ const quick = process.argv.includes('--quick')
 const selected = quick ? steps.filter(([name]) => name !== NATIVE_STEP) : steps
 
 const env = { ...process.env, PATH: `${homedir()}/.cargo/bin:${process.env.PATH}` }
-const git = (...args) => spawnSync('git', args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }).stdout ?? ''
-// Identifies the exact tree a result describes: the commit, tracked changes and
-// the content of untracked files. Read again after the run, because another
-// session may edit this shared checkout while the checks are running.
-const identity = () => {
-  const changes = git('status', '--porcelain')
-  const hash = createHash('sha256')
-    .update(changes)
-    .update(git('diff', '--binary', '--no-ext-diff', '--no-textconv', 'HEAD'))
-  for (const path of git('ls-files', '--others', '--exclude-standard', '-z').split('\0').filter(Boolean)) {
-    hash.update(path)
-    try {
-      hash.update(readFileSync(path))
-    } catch {
-      // Removed between the listing and the read; the listing already differs.
-    }
-  }
-  return {
-    commit: git('rev-parse', 'HEAD').trim(),
-    uncommittedFiles: changes.split('\n').filter(Boolean).length,
-    uncommittedSha256: hash.digest('hex')
-  }
-}
-const source = identity()
+const source = sourceIdentity()
 const startedAt = new Date().toISOString()
 const output = resolve('artifacts/check', startedAt.replaceAll(':', '-'))
 mkdirSync(output, { recursive: true })
 const results = []
 const record = (finished) => {
-  const after = finished ? identity() : source
+  const after = finished ? sourceIdentity() : source
   const summary = {
     scope: quick ? 'quick' : 'full',
     status: finished ? overallStatus(results) : 'running',
     startedAt,
     source,
     // True when the tree changed under the run: the result then describes neither tree exactly.
-    sourceChangedDuringRun: after.uncommittedSha256 !== source.uncommittedSha256 || after.commit !== source.commit,
+    sourceChangedDuringRun: sourceChanged(source, after),
     steps: results,
     notRun: selected.slice(results.length).map(([name]) => name),
     evidence: output

@@ -110,10 +110,10 @@ async function observeScratchPaste(app, text) {
     })
 }
 
-export async function nativeAttachmentInput(app, { pasteOnly = false, dropOnly = false } = {}) {
-  const pick = !pasteOnly && !dropOnly
-  const drop = !pasteOnly
-  const paste = !dropOnly
+export async function nativeAttachmentInput(app, kind) {
+  const pick = kind === 'all' || kind === 'pick'
+  const drop = kind === 'all' || kind === 'drop'
+  const paste = kind === 'all' || kind === 'paste'
   // A covered WebKit window can stop producing animation frames during operator input.
   // Best-effort screenshots leave the independent renderer, peer, and history checks in charge.
   const capture = (name) =>
@@ -231,16 +231,19 @@ export async function nativeAttachmentInput(app, { pasteOnly = false, dropOnly =
     await closePreview(app)
   }
   assert.equal((await codexInputs(app)).length, 1, 'reading history does not send a provider message')
-  app.result.attachmentInput = pasteOnly
-    ? 'Trusted macOS system clipboard paste'
-    : dropOnly
-      ? 'Native Finder file drop'
-      : 'macOS file chooser, Finder drop, and trusted system clipboard paste'
+  app.result.attachmentInput = {
+    pick: 'macOS file chooser',
+    paste: 'Trusted macOS system clipboard paste',
+    drop: 'Native Finder file drop',
+    all: 'macOS file chooser, Finder drop, and trusted system clipboard paste'
+  }[kind]
   app.result.assertions.push(
-    pasteOnly
-      ? 'Trusted native paste sent the exact scratch text once. Its saved preview reopened after the scratch source was removed.'
-      : dropOnly
-        ? 'Finder drop used the host event with the real filename, sent the exact named payload once and reopened the preview from history after the scratch source was removed.'
-        : 'Native pick, drop, and paste prepared and sent exact payloads once. All three previews reopened after the scratch sources were removed.'
+    {
+      pick: 'The macOS picker attached and sent the exact image once. Its saved preview reopened after the scratch source was removed.',
+      paste:
+        'Trusted native paste sent the exact scratch text once. Its saved preview reopened after the scratch source was removed.',
+      drop: 'Finder drop used the host event with the real filename, sent the exact named payload once and reopened the preview from history after the scratch source was removed.',
+      all: 'Native pick, drop, and paste prepared and sent exact payloads once. All three previews reopened after the scratch sources were removed.'
+    }[kind]
   )
 }

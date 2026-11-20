@@ -3,7 +3,7 @@
 // alone in the same native webview at the same viewport; both are saved in light and dark and
 // joined into side-by-side pairs for the owner. Captures are evidence, not acceptance.
 import assert from 'node:assert/strict'
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
@@ -67,6 +67,7 @@ import {
   questionStop
 } from './question-requests.mjs'
 import { externalToolActivity } from './tool-activity.mjs'
+import { readFixturePair, renderFixturePair } from './fixture-pair.mjs'
 
 const VIEWPORT = { width: 1280, height: 850 }
 const settingsNarrow = { width: 800, height: 700 }
@@ -113,6 +114,27 @@ export async function runControlsAcceptance({ service, binary, run }) {
   await runCases(controlCases, { service, binary, run })
 }
 
+const closeoutCases = [
+  'application-settings',
+  'titles',
+  'editor-links',
+  'restart-continuation',
+  'local-error-log',
+  'provider-profiles',
+  'provider-checks',
+  'attachments',
+  'attachments-native-pick',
+  'question-lifecycle',
+  'mcp-approval',
+  'mcp-decline',
+  'provider-updates',
+  'version-broken'
+]
+
+export async function runCloseoutAcceptance({ service, binary, run }) {
+  await runCases(closeoutCases, { service, binary, run })
+}
+
 async function runCases(selection, { service, binary, run }) {
   const cases = []
   await mkdir(run, { recursive: true })
@@ -123,15 +145,26 @@ async function runCases(selection, { service, binary, run }) {
         cases.push({ id, status: 'passed', results: `${id}/results.json` })
       } catch (error) {
         // Keep going: one failing case must not hide the state of the others.
-        cases.push({ id, status: 'failed', results: `${id}/results.json`, error: error.message })
+        const status = error.code === 'NATIVE_INPUT_UNVERIFIED' ? 'unverified' : 'failed'
+        cases.push({ id, status, results: `${id}/results.json`, error: error.message })
       }
     }
   } finally {
-    const status = cases.length === selection.length && cases.every((c) => c.status === 'passed') ? 'passed' : 'failed'
+    const status =
+      cases.length !== selection.length || cases.some((c) => c.status === 'failed')
+        ? 'failed'
+        : cases.some((c) => c.status === 'unverified')
+          ? 'unverified'
+          : 'passed'
     await writeFile(join(run, 'results.json'), JSON.stringify({ status, selection, cases }, null, 2))
   }
   const failed = cases.filter((c) => c.status === 'failed')
   if (failed.length) throw new Error(`Failed cases: ${failed.map((c) => `${c.id}: ${c.error}`).join('; ')}`)
+  const unverified = cases.filter((c) => c.status === 'unverified')
+  if (unverified.length)
+    throw Object.assign(new Error(unverified.map((c) => `${c.id}: ${c.error}`).join('; ')), {
+      code: 'NATIVE_INPUT_UNVERIFIED'
+    })
 }
 
 /** Regions the pairs crop from an app capture, measured at capture time in CSS pixels. */
@@ -172,12 +205,24 @@ const regions = {
 async function settle(browser) {
   await browser.executeAsync((done) => {
     document.body.getBoundingClientRect()
-    Promise.all(
-      document
-        .getAnimations()
-        .filter((animation) => animation.effect?.getTiming().iterations !== Infinity)
-        .map((animation) => animation.finished.catch(() => {}))
-    ).then(() => requestAnimationFrame(() => requestAnimationFrame(done)))
+    const animations = document
+      .getAnimations()
+      .filter((animation) => animation.effect?.getTiming().iterations !== Infinity)
+    if (document.hidden) {
+      // A covered WebKit window can pause animation frames during a static capture.
+      for (const animation of animations) {
+        try {
+          animation.finish()
+        } catch {
+          /* Detached animation. */
+        }
+      }
+      done()
+    } else {
+      Promise.all(animations.map((animation) => animation.finished.catch(() => {}))).then(() =>
+        requestAnimationFrame(() => requestAnimationFrame(done))
+      )
+    }
   })
 }
 
@@ -293,12 +338,29 @@ async function folders(names) {
 }
 
 // The cases whose captures the fixture/app pairs join: one run, without the behavior cases.
-const pairCases = ['main', 'approval', 'interrupt', 'failure', 'version', 'setup', 'fixtures']
+const pairCases = [
+  'main',
+  'approval',
+  'interrupt',
+  'failure',
+  'version',
+  'setup',
+  'mcp-approval',
+  'external-tools',
+  'fixtures'
+]
+const attachmentInputCases = new Map([
+  ['attachments-native-input', 'all'],
+  ['attachments-native-pick', 'pick'],
+  ['attachments-native-paste', 'paste'],
+  ['attachments-native-drop', 'drop']
+])
 
 export async function runUiParityCapture({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
+  const attachmentInput = attachmentInputCases.get(only)
   if (
-    ['attachments-native-input', 'attachments-native-paste', 'attachments-native-drop'].includes(only) &&
+    attachmentInput &&
     (process.env.SPHYRNA_MANUAL_PICKER !== '1' || process.env.SPHYRNA_ACCEPTANCE_BACKGROUND === '1')
   ) {
     const error = 'Physical attachment intake requires the foreground manual picker handoff.'
@@ -638,7 +700,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         await browser.url(
           new URL(`/fixtures.html?file=components/${file}&state=${state}&bare=1&motion=reduced`, origin).href
         )
-        await browser.$('[data-fixture-root]').waitForExist({ timeout: 15000 })
+        await browser.$('[data-fixture-state="ready"] [data-fixture-root]').waitForExist({ timeout: 15000 })
         if (selection === 'local-error-log') {
           const expected = {
             connectedLogEmpty: 'No errors recorded.',
@@ -819,10 +881,11 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       )
         return
 
-      const captures = {}
+      const captures = new Map()
       for (const result of results)
-        for (const capture of result.captures ?? []) captures[capture.name] = { ...capture, dir: join(run, result.id) }
-      for (const capture of app.result.captures) captures[capture.name] = { ...capture, dir: app.output }
+        for (const capture of result.captures ?? [])
+          captures.set(capture.name, { ...capture, dir: join(run, result.id) })
+      for (const capture of app.result.captures) captures.set(capture.name, { ...capture, dir: app.output })
       await mkdir(join(run, 'pairs'), { recursive: true })
       const selectedPairs =
         comparison?.pairs ??
@@ -841,86 +904,37 @@ export async function runUiParityCapture({ service, binary, run, only }) {
                     : selection === 'external-tools'
                       ? externalToolPairs
                       : pairs)
+      const pairErrors = []
       for (const pair of selectedPairs) {
-        const sides = [pair.design, pair.app].map(([name, region]) => ({ name, region, capture: captures[name] }))
-        if (sides.some((side) => !side.capture?.rects[side.region])) {
+        let byTheme
+        try {
+          byTheme = await readFixturePair(captures, pair, themes)
+        } catch (error) {
           app.result.missingPairs ??= []
           app.result.missingPairs.push(pair.id)
+          pairErrors.push(error.message)
           continue
         }
-        for (const theme of themes) {
-          const images = []
-          for (const side of sides)
-            images.push({
-              data: (await readFile(join(side.capture.dir, `${side.name}-${theme}.png`))).toString('base64'),
-              rect: side.capture.rects[side.region],
-              page: side.capture.rects.window.width
-            })
-          const size = await browser.execute(
-            (images, labels, theme) => {
-              document.documentElement.classList.toggle('dark', theme === 'dark')
-              const gap = 16
-              const label = 28
-              const natural = images.reduce((sum, image) => sum + image.rect.width, gap * 3)
-              const scale = Math.min(
-                1,
-                (1280 - gap * 3) / (natural - gap * 3),
-                790 / Math.max(...images.map((i) => i.rect.height))
-              )
-              document.body.innerHTML = ''
-              document.body.style.cssText = `margin:0;padding:${gap}px;display:flex;gap:${gap}px;align-items:flex-start;background:${theme === 'dark' ? '#2a2a2a' : '#e8e8e8'};font:600 13px -apple-system,system-ui;color:${theme === 'dark' ? '#eee' : '#222'}`
-              images.forEach((image, index) => {
-                const column = document.createElement('div')
-                const caption = document.createElement('div')
-                caption.textContent = labels[index]
-                caption.style.cssText = `height:${label}px`
-                const frame = document.createElement('div')
-                const { x, y, width, height } = image.rect
-                frame.style.cssText = `width:${width * scale}px;height:${height * scale}px;overflow:hidden;position:relative;outline:1px solid ${theme === 'dark' ? '#555' : '#bbb'}`
-                const img = document.createElement('img')
-                img.src = `data:image/png;base64,${image.data}`
-                img.style.cssText = `position:absolute;left:${-x * scale}px;top:${-y * scale}px;width:${image.page * scale}px;max-width:none`
-                frame.append(img)
-                column.append(caption, frame)
-                document.body.append(column)
-              })
-              return {
-                width: Math.ceil(images.reduce((sum, image) => sum + image.rect.width * scale, gap * 3)),
-                height: Math.ceil(Math.max(...images.map((image) => image.rect.height)) * scale + label + gap * 2)
-              }
-            },
-            images,
-            [
-              (comparison && !providerUpdateComparisons[selection]) ||
-              pair.id === 'provider-updates-checks' ||
-              pair.id === 'composer-idle' ||
-              selection === 'settings' ||
-              selection === 'titles' ||
-              selection === 'editor-links' ||
-              pair === mcpApprovalPair ||
-              providerVersionPairs.includes(pair) ||
-              externalToolPairs.includes(pair)
-                ? 'Pending fixture'
-                : 'Approved design',
-              'App'
-            ],
-            theme
-          )
-          await browser.setWindowSize(Math.max(size.width, 400), Math.max(size.height, 200))
-          // The window size includes its title bar; grow it until the page itself fits.
-          const inner = await browser.execute(() => innerHeight)
-          if (inner < size.height) await browser.setWindowSize(Math.max(size.width, 400), size.height * 2 - inner)
-          await until(
-            () =>
-              browser.execute(() => [...document.images].every((image) => image.complete && image.naturalWidth > 0)),
-            'pair images decoded'
-          )
-          await settle(browser)
-          await browser.saveScreenshot(join(run, 'pairs', `${pair.id}-${theme}.png`))
+        for (const [theme, images] of byTheme) {
+          const labels = [
+            (comparison && !providerUpdateComparisons[selection]) ||
+            pair.id === 'provider-updates-checks' ||
+            pair.id === 'composer-idle' ||
+            selection === 'settings' ||
+            selection === 'titles' ||
+            selection === 'editor-links' ||
+            pair === mcpApprovalPair ||
+            providerVersionPairs.includes(pair) ||
+            externalToolPairs.includes(pair)
+              ? 'Pending fixture'
+              : 'Approved design',
+            'App'
+          ]
+          const png = await renderFixturePair(browser, images, labels, theme)
+          await writeFile(join(run, 'pairs', `${pair.id}-${theme}.png`), png)
         }
       }
-      if ((comparison || selection === 'settings' || selection === 'broken-version') && app.result.missingPairs?.length)
-        throw new Error(`Missing ${selection} pairs: ${app.result.missingPairs.join(', ')}`)
+      if (pairErrors.length) throw new Error(`Missing ${selection} pairs: ${pairErrors.join('; ')}`)
     } finally {
       await browser.setWindowSize(VIEWPORT.width, VIEWPORT.height)
       await browser.url(origin)
@@ -934,10 +948,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await captureFixtures(app, 'attachments')
     })
     await scenario('attachments-claude', 'resume', claudeAttachments, undefined, ClaudeApp)
-    await scenario('attachments-native-input', 'ordinary', nativeAttachmentInput)
-    await scenario('attachments-native-paste', 'ordinary', (app) => nativeAttachmentInput(app, { pasteOnly: true }))
-    await scenario('attachments-native-drop', 'ordinary', (app) => nativeAttachmentInput(app, { dropOnly: true }))
   }
+  if (attachmentInput) await scenario(only, 'ordinary', (app) => nativeAttachmentInput(app, attachmentInput))
   if (only?.startsWith('provider-update')) {
     const updateCapture = (app) => (name) => shot(app, name, { keepFocus: true })
     await scenario(
@@ -1075,6 +1087,27 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     )
     if (only === 'mcp-approval') await captureFixtures(app, 'mcp')
   })
+  if (only === 'mcp-decline')
+    await scenario('mcp-decline', 'mcp-approval-input', async (app) => {
+      await app.setup()
+      await app.send('Read the calendar.')
+      await app.terminal('completed', { expand: true })
+      await until(
+        async () =>
+          (await app.browser.$('[data-slot="session-view"]').getText()).includes('Codex declined an MCP request'),
+        'automatic MCP decline notice in the conversation'
+      )
+      assert.equal(await app.browser.$('[aria-label="Approval request"]').isExisting(), false)
+      const answers = (await jsonLines(join(app.control, 'peer.jsonl'))).filter((row) => row.stage === 'answer')
+      assert.deepEqual(
+        answers.map((row) => row.value),
+        [{ action: 'decline' }]
+      )
+      await shot(app, 'mcp-request-declined')
+      app.result.assertions.push(
+        'An unsupported MCP request is declined on the wire and explained in the completed Turn.'
+      )
+    })
   await scenario('external-tools', 'external-tools', async (app) => {
     await externalToolActivity(app, shot)
     if (only === 'external-tools') await captureFixtures(app, 'external-tools')
@@ -1174,7 +1207,9 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await captureFixtures(app, 'settings')
     })
   }
-  await scenario('fixtures', 'fixture-only', captureFixtures)
+  await scenario('fixtures', 'fixture-only', (app) =>
+    captureFixtures(app, only === 'fixtures' ? 'baseline-fixtures' : 'all')
+  )
   if (only === 'history-fixtures')
     await scenario('history-fixtures', 'fixture-only', (app) => captureFixtures(app, 'history'))
   if (only === 'diff-fixtures') await scenario('diff-fixtures', 'fixture-only', (app) => captureFixtures(app, 'diff'))
@@ -1187,6 +1222,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   if (only === 'output-fixtures')
     await scenario('output-fixtures', 'fixture-only', (app) => captureFixtures(app, 'output'))
   if (only && !results.length) throw new Error(`Unknown UI parity case: ${only}`)
+  const missing = selected?.filter((id) => !results.some((result) => result.id === id))
+  if (missing?.length) throw new Error(`Unselected UI parity cases: ${missing.join(', ')}`)
   if (failures.length) throw new Error(`Unreached parity states: ${failures.join('; ')}`)
 }
 
