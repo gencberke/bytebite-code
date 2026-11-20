@@ -73,6 +73,7 @@ fn populated(store: &mut HistoryStore) -> (String, Item, String) {
         ));
     }
     let session = Session {
+        next_model_selection: None,
         next_work_modes: None,
         id: session_id.clone(),
         title: "Test".into(),

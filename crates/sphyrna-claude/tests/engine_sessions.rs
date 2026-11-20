@@ -1,7 +1,7 @@
 #![cfg(target_os = "macos")]
 
 use sphyrna_claude::ClaudeProvider;
-use sphyrna_contracts::{Command, TurnStatus};
+use sphyrna_contracts::{Command, ModelSelection, TurnStatus};
 use sphyrna_engine::{Engine, ProviderRegistry};
 use std::{
     fs,
@@ -49,9 +49,10 @@ impl Fixture {
             fs::write(control.join("scenario"), "resume").unwrap();
             let executable = control.join("claude");
             let script = format!(
-                "#!/bin/sh\nexport SPHYRNA_CLAUDE_CONTROL_DIR={}\nexport SPHYRNA_CLAUDE_SCENARIO=\"$(cat {})\"\nexec {} \"$@\"\n",
+                "#!/bin/sh\nexport SPHYRNA_CLAUDE_CONTROL_DIR={}\nexport SPHYRNA_CLAUDE_SCENARIO=\"$(cat {})\"\nprintf '%s\\n' \"$*\" >> {}\nexec {} \"$@\"\n",
                 quote(control),
                 quote(&control.join("scenario")),
+                quote(&control.join("invocations")),
                 quote(&peer)
             );
             fs::write(&executable, script).unwrap();
@@ -269,5 +270,134 @@ async fn failed_mode_verification_never_sends_the_user_message() {
     assert_eq!(detail.turns[0].status, TurnStatus::Failed);
     assert!(detail.provider_conversation_reference.is_none());
     assert!(!fixture.control.join("user-received").exists());
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_resumes_captured_queue_and_then_sends_persisted_next_selection() {
+    let fixture = Fixture::new();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    let reference = engine
+        .detail(&session)
+        .unwrap()
+        .session
+        .provider_conversation_reference
+        .unwrap();
+    let catalog = |engine: &Engine, instance: &str| {
+        engine
+            .subscribe()
+            .snapshot
+            .provider_checks
+            .into_iter()
+            .find(|check| check.provider_instance == instance)
+            .unwrap()
+    };
+    wait(|| catalog(&engine, "other").catalog_revision.is_some()).await;
+    let original_catalog = catalog(&engine, "claude");
+    let revision = original_catalog.catalog_revision.unwrap();
+    let selection = |model: &str, effort: &str| ModelSelection {
+        provider: original_catalog.provider.clone(),
+        model: model.into(),
+        effort: Some(effort.into()),
+    };
+    let configure = |command_id: &str, instance: &str, revision: String, model_selection| {
+        engine.dispatch(Command::ConfigureSessionModel {
+            command_id: command_id.into(),
+            session_id: session.clone(),
+            expected_provider_instance: instance.into(),
+            expected_catalog_revision: revision,
+            model_selection,
+        })
+    };
+    let captured = selection("scripted-model", "high");
+    let next = selection("haiku", "low");
+    let other_revision = catalog(&engine, "other").catalog_revision.unwrap();
+    let mismatch = configure(
+        "wrong-instance",
+        "other",
+        other_revision.clone(),
+        captured.clone(),
+    );
+    assert!(!mismatch.accepted && mismatch.error.unwrap().contains("provider instance"));
+    let mismatch = configure("wrong-catalog", "claude", other_revision, captured.clone());
+    assert!(!mismatch.accepted && mismatch.error.unwrap().contains("catalog changed"));
+    let configured = configure(
+        "configure-captured",
+        "claude",
+        revision.clone(),
+        captured.clone(),
+    );
+    assert!(configured.accepted, "{configured:?}");
+    let paused = engine.dispatch(Command::PauseQueue {
+        command_id: "pause".into(),
+        session_id: session.clone(),
+    });
+    assert!(paused.accepted, "{paused:?}");
+    let queued = engine.dispatch(Command::QueueMessage {
+        command_id: "queue".into(),
+        session_id: session.clone(),
+        text: "captured queued message".into(),
+        model_selection: captured.clone(),
+    });
+    assert!(queued.accepted, "{queued:?}");
+    let configured = configure("configure-next", "claude", revision, next.clone());
+    assert!(configured.accepted, "{configured:?}");
+    engine.shutdown().await;
+    drop(engine);
+
+    let engine = fixture.open("other");
+    wait(|| engine.subscribe().snapshot.runtime_recovery_error.is_none()).await;
+    let restored = engine.detail(&session).unwrap().session;
+    assert_eq!(restored.next_model_selection, Some(next.clone()));
+    assert!(restored.queue.paused);
+    assert_eq!(restored.queue.entries[0].model_selection, captured);
+    let resume = engine.dispatch(Command::ResumeQueue {
+        command_id: "resume".into(),
+        session_id: session.clone(),
+    });
+    assert!(resume.accepted, "{resume:?}");
+    wait_turn(&engine, &session, 2).await;
+    engine.shutdown().await;
+    drop(engine);
+
+    let engine = fixture.open("other");
+    wait(|| engine.subscribe().snapshot.runtime_recovery_error.is_none()).await;
+    follow(&engine, &session, "direct");
+    wait_turn(&engine, &session, 3).await;
+    let restored = engine.detail(&session).unwrap().session;
+    assert_eq!(
+        restored.turns[0].model_selection,
+        selection("haiku", "medium")
+    );
+    assert_eq!(restored.turns[1].model_selection, captured);
+    assert_eq!(restored.turns[2].model_selection, next);
+    assert_eq!(
+        restored.provider_conversation_reference.as_deref(),
+        Some(reference.as_str())
+    );
+    for turn in restored.turns {
+        assert_eq!(turn.status, TurnStatus::Completed, "{:?}", turn.error);
+    }
+    let invocations = fs::read_to_string(fixture.control.join("invocations")).unwrap();
+    let resumed: Vec<_> = invocations
+        .lines()
+        .filter(|args| args.contains("--resume"))
+        .map(|args| {
+            let args: Vec<_> = args.split_whitespace().collect();
+            let value = |flag| args[args.iter().position(|arg| *arg == flag).unwrap() + 1];
+            (value("--model"), value("--effort"), value("--resume"))
+        })
+        .collect();
+    assert_eq!(
+        resumed,
+        [
+            ("scripted-model", "high", reference.as_str()),
+            ("haiku", "low", reference.as_str()),
+        ]
+    );
+    assert!(!fixture.other_control.join("user-received").exists());
     engine.shutdown().await;
 }

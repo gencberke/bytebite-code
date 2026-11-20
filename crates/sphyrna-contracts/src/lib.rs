@@ -157,6 +157,9 @@ pub struct Item {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Session {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub next_model_selection: Option<ModelSelection>,
     #[serde(default)]
     pub next_work_modes: Option<WorkModes>,
     #[serde(default)]
@@ -187,6 +190,9 @@ pub struct Session {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub next_model_selection: Option<ModelSelection>,
     #[serde(default)]
     pub next_work_modes: Option<WorkModes>,
     #[serde(default)]
@@ -214,10 +220,23 @@ pub struct SessionSummary {
     pub pending_questions: u32,
 }
 
+impl ModelSelection {
+    pub fn matches_catalog(&self, models: &[ModelInfo]) -> bool {
+        models.iter().any(|model| {
+            model.id == self.model
+                && self
+                    .effort
+                    .as_ref()
+                    .is_none_or(|effort| model.efforts.contains(effort))
+        })
+    }
+}
+
 impl Session {
     pub fn summary(&self) -> SessionSummary {
         let turn = self.turns.last().expect("Session has a Turn");
         SessionSummary {
+            next_model_selection: self.next_model_selection.clone(),
             next_work_modes: self.next_work_modes.clone(),
             queue: self.queue.clone(),
             project_id: self.project_id.clone(),
@@ -461,6 +480,13 @@ pub enum ConnectionEvent {
     rename_all_fields = "camelCase"
 )]
 pub enum Command {
+    ConfigureSessionModel {
+        command_id: String,
+        session_id: String,
+        expected_provider_instance: String,
+        expected_catalog_revision: String,
+        model_selection: ModelSelection,
+    },
     ConfigureWorkModes {
         command_id: String,
         expected_provider_instance: String,
@@ -597,7 +623,8 @@ pub enum Command {
 impl Command {
     pub fn id(&self) -> &str {
         match self {
-            Self::ConfigureWorkModes { command_id, .. }
+            Self::ConfigureSessionModel { command_id, .. }
+            | Self::ConfigureWorkModes { command_id, .. }
             | Self::RecheckProvider { command_id, .. }
             | Self::SaveSetting { command_id, .. }
             | Self::ClearSetting { command_id, .. }
@@ -684,6 +711,9 @@ pub struct ProviderCatalog {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderCheck {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub catalog_revision: Option<String>,
     #[serde(default)]
     pub work_mode_catalog: Option<WorkModeCatalog>,
     pub provider_instance: String,

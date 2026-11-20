@@ -238,7 +238,12 @@ async fn main() {
                     Some("config/read")=>send(json!({"id":id,"result":{"config":{"approval_policy":approval,"approvals_reviewer":"user","sandbox_mode":sandbox},"origins":{},"fixturePadding":if scenario=="setup"{"x".repeat(128*1024)}else{String::new()}}})).await,
                     Some("model/list")=>{
                         while dir.join("hold-models").exists() { tokio::time::sleep(Duration::from_millis(10)).await; }
-                        send(json!({"id":id,"result":{"data":[{"id":"scripted-model","model":"scripted-model","displayName":"Scripted Codex model","description":if scenario=="setup"{"Fixture model catalog. ".repeat(8192)}else{"Deterministic native protocol model".into()},"hidden":false,"isDefault":true,"defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Fixture effort"}]}],"nextCursor":null}})).await; },
+                        let mut models = vec![json!({"id":"scripted-model","model":"scripted-model","displayName":"Scripted Codex model","description":if scenario=="setup"{"Fixture model catalog. ".repeat(8192)}else{"Deterministic native protocol model".into()},"hidden":false,"isDefault":true,"defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Fixture effort"}]})];
+                        if dir.join("extended-model-catalog").exists() {
+                            models.push(json!({"id":"alternate","model":"alternate","displayName":"Alternate","description":"Fixture model","hidden":false,"isDefault":false,"defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Fixture effort"},{"reasoningEffort":"high","description":"Fixture effort"}]}));
+                        }
+                        send(json!({"id":id,"result":{"data":models,"nextCursor":null}})).await;
+                    },
                     Some("thread/start")=>{
                         if dir.join("start-failure").exists() { send(json!({"id":id,"error":{"code":-32603,"message":"scripted conversation start failed"}})).await; continue; }
                         assert_eq!(p["approvalPolicy"],approval);assert_eq!(p["approvalsReviewer"],"user");assert_eq!(p["sandbox"],sandbox);
@@ -260,10 +265,15 @@ async fn main() {
                         // Resume can report conversation telemetry for an earlier Turn.
                         notify("thread/tokenUsage/updated",json!({"threadId":thread,"turnId":"completed-prior-turn","tokenUsage":{"total":{},"last":{}}})).await;
                         let network=dir.join("resume-mismatch").exists();
+                        let resumed_model = if dir.join("resume-model-mismatch").exists() {
+                            json!("scripted-model")
+                        } else {
+                            p["model"].clone()
+                        };
                         if scenario=="modes-resume-stale" {
                             notify("thread/settings/updated",json!({"threadId":thread,"threadSettings":{"collaborationMode":{"mode":"default","settings":{"model":p["model"],"reasoning_effort":p["config"]["model_reasoning_effort"]}},"model":p["model"],"effort":p["config"]["model_reasoning_effort"],"cwd":workspace,"approvalPolicy":approval,"approvalsReviewer":"user","sandboxPolicy":sandbox_wire}})).await;
                         }
-                        let mut response=json!({"id":id,"result":{"thread":{"id":thread,"sessionId":thread,"cliVersion":"0.167.0","createdAt":0,"updatedAt":0,"cwd":workspace,"ephemeral":false,"modelProvider":"openai","preview":"","projectId":null,"source":"appServer","status":{"type":"idle"},"turns":[]},"modelProvider":"openai","model":p["model"],"cwd":workspace,"approvalPolicy":approval,"approvalsReviewer":"user","sandbox":if network {json!({"type":"workspaceWrite","networkAccess":true,"writableRoots":[]})} else {sandbox_wire.clone()}}});
+                        let mut response=json!({"id":id,"result":{"thread":{"id":thread,"sessionId":thread,"cliVersion":"0.167.0","createdAt":0,"updatedAt":0,"cwd":workspace,"ephemeral":false,"modelProvider":"openai","preview":"","projectId":null,"source":"appServer","status":{"type":"idle"},"turns":[]},"modelProvider":"openai","model":resumed_model,"cwd":workspace,"approvalPolicy":approval,"approvalsReviewer":"user","sandbox":if network {json!({"type":"workspaceWrite","networkAccess":true,"writableRoots":[]})} else {sandbox_wire.clone()}}});
                         if scenario.starts_with("modes-resume-") && scenario != "modes-resume-absent" && scenario != "modes-resume-stale" {
                             let mode = if scenario == "modes-resume-match" || scenario == "modes-resume-effort-conflict" {"default"} else {"plan"};
                             response["result"]["collaborationMode"]=json!({"mode":mode,"settings":{"model":p["model"],"reasoning_effort":p["config"]["model_reasoning_effort"]}});

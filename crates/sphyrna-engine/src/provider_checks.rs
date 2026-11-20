@@ -28,6 +28,20 @@ fn target(setup: &SetupState) -> Option<PathBuf> {
         .filter(|path| path.is_dir())
 }
 
+pub(super) fn session_catalog<'a>(
+    state: &'a State,
+    session: &SessionSummary,
+) -> Option<(&'a ProviderAvailability, &'a str)> {
+    let check = state.provider_checks.get(&session.provider_instance)?;
+    if check.provider != session.provider || check.checking || check.error.is_some() {
+        return None;
+    }
+    Some((
+        check.availability.as_ref()?,
+        check.catalog_revision.as_deref()?,
+    ))
+}
+
 pub(super) fn note_version(
     state: &mut State,
     instance: &str,
@@ -57,6 +71,7 @@ pub(super) fn note_version(
         return None;
     }
     check.availability = None;
+    check.catalog_revision = None;
     check.error = Some("Provider version changed; recheck is required".into());
     Some(EntityUpdate::ProviderCheckChanged { check })
 }
@@ -143,6 +158,7 @@ impl Engine {
         for mut check in checks {
             check.checking = false;
             check.availability = None;
+            check.catalog_revision = None;
             check.error = Some(error.into());
             self.publish(state, EntityUpdate::ProviderCheckChanged { check });
         }
@@ -298,6 +314,7 @@ impl Engine {
         let mut check = state.provider_checks[&instance].clone();
         check.checking = true;
         check.availability = None;
+        check.catalog_revision = None;
         check.error = None;
         self.publish(state, EntityUpdate::ProviderCheckChanged { check });
         let weak = Arc::downgrade(&self.0);
@@ -352,6 +369,7 @@ impl Engine {
                         models: availability.models.clone(),
                     });
                     check.availability = Some(availability.clone());
+                    check.catalog_revision = Some(id());
                 }
                 Err(error) => check.error = Some(error.clone()),
             }

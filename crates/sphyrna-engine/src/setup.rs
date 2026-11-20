@@ -172,6 +172,7 @@ impl Engine {
         if let Some(mut check) = state.provider_checks.get(&instance).cloned() {
             check.checking = false;
             check.availability = None;
+            check.catalog_revision = None;
             check.error = Some(error.clone());
             changes.push(EntityUpdate::ProviderCheckChanged { check });
         }

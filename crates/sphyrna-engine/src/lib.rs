@@ -176,6 +176,7 @@ impl State {
                     state.detail.pinned = session.pinned;
                     state.detail.unread = session.unread;
                     state.detail.queue = session.queue.clone();
+                    state.detail.next_model_selection = session.next_model_selection.clone();
                     state.detail.next_work_modes = session.next_work_modes.clone();
                     state.detail.last_activity_at_ms = session.last_activity_at_ms;
                     state.detail.provider_conversation_reference =
@@ -283,6 +284,7 @@ enum AdmissionResult {
 }
 type AdmissionWorker = std::thread::JoinHandle<AdmissionResult>;
 struct PreparedVersion {
+    model_selection: Option<ModelSelection>,
     work_modes: Option<WorkModes>,
     provider: Arc<dyn Provider>,
     provider_instance: String,
@@ -439,6 +441,7 @@ impl Engine {
                 (
                     id.to_string(),
                     ProviderCheck {
+                        catalog_revision: None,
                         work_mode_catalog: provider.work_mode_catalog(),
                         provider_instance: id.to_string(),
                         provider: descriptor.name,
@@ -740,6 +743,7 @@ impl Engine {
         for mut check in checking {
             check.checking = false;
             check.availability = None;
+            check.catalog_revision = None;
             check.error = Some("History is unavailable; provider check stopped".into());
             self.publish(state, EntityUpdate::ProviderCheckChanged { check });
         }
@@ -1242,7 +1246,8 @@ impl Engine {
             error: None,
         };
         receipt.session_id = match &command {
-            Command::AnswerRequest { session_id, .. }
+            Command::ConfigureSessionModel { session_id, .. }
+            | Command::AnswerRequest { session_id, .. }
             | Command::AnswerQuestion { session_id, .. }
             | Command::QueueMessage { session_id, .. }
             | Command::RemoveQueuedMessage { session_id, .. }
@@ -1341,6 +1346,26 @@ impl Engine {
                         &mut changes,
                         provider_instance,
                     );
+                }
+                Command::ConfigureSessionModel {
+                    session_id,
+                    expected_provider_instance,
+                    expected_catalog_revision,
+                    model_selection,
+                    ..
+                } => {
+                    if let Err(error) = self.configure_session_model(
+                        &state,
+                        &mut changes,
+                        &session_id,
+                        &expected_provider_instance,
+                        &expected_catalog_revision,
+                        model_selection,
+                    ) {
+                        receipt.error = Some(error);
+                    } else {
+                        receipt.accepted = true;
+                    }
                 }
                 Command::ConfigureWorkModes {
                     session_id,
@@ -1729,6 +1754,7 @@ impl Engine {
                             let turn_id = id();
                             let timestamp = now();
                             let summary = SessionSummary {
+                                next_model_selection: None,
                                 next_work_modes: modes.clone(),
                                 queue: MessageQueue::default(),
                                 project_id: state.setup.as_ref().and_then(|s| s.project_id.clone()),
@@ -1900,10 +1926,11 @@ impl Engine {
                 request.workspace.clone(),
                 request.runtime_registry.clone(),
                 request.work_modes.clone(),
+                request.model_selection.clone(),
             )),
             _ => None,
         };
-        if let Some((provider_instance, workspace, registry, work_modes)) = start {
+        if let Some((provider_instance, workspace, registry, work_modes, model_selection)) = start {
             let Some(preflight) = prepared.as_ref() else {
                 let provider = self
                     .0
@@ -1938,7 +1965,8 @@ impl Engine {
                 let receipt = self.dispatch_prepared(
                     command,
                     Some(PreparedVersion {
-                        work_modes: work_modes.clone(),
+                        model_selection: Some(model_selection),
+                        work_modes,
                         provider,
                         provider_instance,
                         generation,
@@ -1953,6 +1981,11 @@ impl Engine {
             if preflight.work_modes != work_modes {
                 refusal = Some(
                     "Work mode changed while checking the provider. Send the message again.".into(),
+                );
+            } else if preflight.model_selection.as_ref() != Some(&model_selection) {
+                refusal = Some(
+                    "Model selection changed while checking the provider. Send the message again."
+                        .into(),
                 );
             } else if preflight.provider_instance != provider_instance
                 || ((matches!(command, Command::StartSession { .. })
@@ -2127,6 +2160,7 @@ impl Engine {
                 if let Some(mut check) = state.provider_checks.get(&id).cloned() {
                     check.checking = false;
                     check.availability = None;
+                    check.catalog_revision = None;
                     check.error = Some("Provider target changed; retry the check".into());
                     self.publish(state, EntityUpdate::ProviderCheckChanged { check });
                 }

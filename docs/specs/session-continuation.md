@@ -17,10 +17,9 @@ with `--resume` under the same rules. It also covers the two
 Codex daily-use decisions that touch the same adapter loop: untested versions
 (D-28) and unsupported activity (D-29).
 
-It does not steer a message while a Turn is active, change the model inside a
-Session, continue automatically after a restart, or rebuild a provider
-conversation from saved Items. Queueing a message is covered by
-[queued messages](queued-messages-draft.md).
+Continuing after a restart is explicit and uses the provider's saved
+conversation. [Queued messages](queued-messages-draft.md) covers the lifecycle
+of waiting work.
 
 ## Entities
 
@@ -38,7 +37,7 @@ conversation from saved Items. Queueing a message is covered by
 | State | Trigger | Result |
 | --- | --- | --- |
 | New Session, first message | Provider confirms the conversation | Store the reference with the Session before the Turn can be reported complete. The conversation is created as durable on the provider side, not ephemeral. |
-| Continuable Session, no active Turn | Send a message | Refused while older queued entries remain ([queued messages](queued-messages-draft.md)). Otherwise accept once, add a Turn with the user's message, start a runtime, resume the stored conversation with the same workspace, model selection and fixed runtime mode, verify what the provider says it enforces exactly as on a first Turn, then start the provider turn. |
+| Continuable Session, no active Turn | Send a message | Refused while older queued entries remain ([queued messages](queued-messages-draft.md)). Otherwise accept once, add a Turn with the user's message, start a runtime, resume the stored conversation in the same workspace with the next-message choices captured for the Turn, then verify the provider’s effective settings. |
 | Any Session, Turn active | Send a message | Refused with a visible reason. Stop remains available. |
 | Session without a reference | Send a message | Refused. The composer is read-only and says this Session cannot be continued; "New session" is offered. No provider is contacted. |
 | Follow-up starting | Provider or its sign-in is unavailable, or the workspace no longer exists | The workspace case, and a Session's provider instance that is no longer registered ([provider registry](provider-registry.md)), are refused before a Turn is created. The others fail the new Turn with an actionable message; the user's message stays in history. |
@@ -54,6 +53,28 @@ conversation from saved Items. Queueing a message is covered by
 
 After Quit or loss and relaunch, a continuable Session is read without the
 provider, as today. Continuing is always an explicit send.
+
+## Next-message model selection
+
+A saved Session can set its next model and reasoning effort on its original
+provider instance. The command carries the revision of that instance's current
+successful catalog. A different provider instance, missing or stale catalog,
+or unsupported model or effort rejects the change. Omitting effort selects the
+model's catalog default. The accepted setting is durable and ships in Session
+updates. A saved Session without the setting uses the latest Turn's selection
+for direct sends.
+
+A direct send captures the selection during admission. If it changes while the
+provider version is being checked, the send is refused and the draft can be
+resubmitted. The active Turn and [accepted queue entries](queued-messages-draft.md#captured-model-and-reasoning-effort)
+keep their own selections.
+
+T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41` separates the next-model
+command from a run's captured selection. Sphyrna's Codex adapter sends the
+requested choices on the resumed thread and new Turn. Its Claude adapter passes
+the requested model and effort to the new CLI process while resuming the same
+conversation. A provider refusal or mismatch fails the Turn and holds any
+remaining queue. The saved choice remains available to change.
 
 ## Commands and events
 

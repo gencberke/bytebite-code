@@ -61,7 +61,7 @@ keeps each unsent draft separate, and a refused or transport-uncertain enqueue
 keeps its draft. The source closes with the Session connection and cannot issue
 later work or detail reads.
 
-This first real UI slice captures the latest actual Turn's model/effort. It shows
+The historical first real UI slice captured the latest actual Turn's model and effort. It shows
 the exact runtime-mode string stored on each queued message. The summary carries
 the next-message work modes (`nextWorkModes`); permission and Plan changes are
 connected as described under captured work modes below. Future model changes,
@@ -92,3 +92,11 @@ mode is refused rather than replaced. Draft commands are fenced by provider and
 draft revision. Model/effort changing, steering and queue editing/reordering are
 not added by this extension. Assembled evidence is in the
 [mode extension plan](../plans/claude-engine.md#provider-mode-extension-2026-11-16).
+
+## Captured model and reasoning effort
+
+When a saved Session has an explicit [next-message selection](session-continuation.md#next-message-model-selection),
+enqueue checks the request against that setting. A mismatch refuses the enqueue
+so the draft can be submitted again with the current selection. Each accepted
+queue entry retains its captured model and effort through later changes and
+restart. Dispatch uses those choices on the original provider conversation.

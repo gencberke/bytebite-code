@@ -26,6 +26,7 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
         json!({"kind":"selectSession","commandId":"11","sessionId":null}),
         json!({"kind":"saveSetting","commandId":"12","setting":{"key":"key","value":null}}),
         json!({"kind":"clearSetting","commandId":"13","key":"key"}),
+        json!({"kind":"configureSessionModel","commandId":"18","sessionId":"s","expectedProviderInstance":"codex-a","expectedCatalogRevision":"rev","modelSelection":{"provider":"Codex","model":"fixture","effort":"medium"}}),
         json!({"kind":"queueMessage","commandId":"12","sessionId":"s","text":"next","modelSelection":{"provider":"fake","model":"m","effort":null}}),
         json!({"kind":"removeQueuedMessage","commandId":"13","sessionId":"s","messageId":"q"}),
         json!({"kind":"pauseQueue","commandId":"14","sessionId":"s"}),

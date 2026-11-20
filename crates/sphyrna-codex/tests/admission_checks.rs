@@ -722,3 +722,171 @@ fn crashed_host_recovers_inflight_admission() {
         engine.shutdown().await;
     });
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_sends_selected_options_and_dispatches_captured_options() {
+    let root = TempDir::new().unwrap();
+    let (engine, control, _) = fixture(root.path());
+    std::fs::write(control.join("extended-model-catalog"), "").unwrap();
+    ready(&engine).await;
+    let first = engine.dispatch(Command::StartSession {
+        command_id: "start".into(),
+        text: "first".into(),
+    });
+    assert!(first.accepted, "{first:?}");
+    let session = first.session_id.unwrap();
+    let selection = |model: &str, effort: &str| ModelSelection {
+        provider: "Codex".into(),
+        model: model.into(),
+        effort: Some(effort.into()),
+    };
+    let catalog_revision = || {
+        engine.subscribe().snapshot.provider_checks[0]
+            .catalog_revision
+            .clone()
+            .unwrap()
+    };
+    let configure = |command_id: &str, revision: String, model_selection: ModelSelection| {
+        engine.dispatch(Command::ConfigureSessionModel {
+            command_id: command_id.into(),
+            session_id: session.clone(),
+            expected_provider_instance: "default".into(),
+            expected_catalog_revision: revision,
+            model_selection,
+        })
+    };
+    let queue = |command_id: &str, model_selection| {
+        engine.dispatch(Command::QueueMessage {
+            command_id: command_id.into(),
+            session_id: session.clone(),
+            text: "queued message".into(),
+            model_selection,
+        })
+    };
+    let settled = |count: usize| {
+        let control = engine.read_session_control(&session).unwrap();
+        !control.runtime_present
+            && control
+                .latest_turn
+                .is_some_and(|turn| turn.position as usize + 1 == count && !turn.status.is_active())
+    };
+    wait(|| {
+        engine
+            .detail(&session)
+            .unwrap()
+            .session
+            .provider_conversation_reference
+            .is_some()
+    })
+    .await;
+    let initial_revision = catalog_revision();
+    let check = engine.dispatch(Command::RecheckProvider {
+        command_id: "refresh".into(),
+        provider_instance: "default".into(),
+    });
+    assert!(check.accepted, "{check:?}");
+    ready(&engine).await;
+    let revision = catalog_revision();
+    assert_ne!(initial_revision, revision);
+    let stale = configure("stale", initial_revision, selection("alternate", "high"));
+    assert!(!stale.accepted && stale.error.unwrap().contains("catalog changed"));
+    let unsupported = configure(
+        "unsupported",
+        revision.clone(),
+        selection("alternate", "max"),
+    );
+    assert!(!unsupported.accepted && unsupported.error.unwrap().contains("reasoning effort"));
+    assert!(configure("next", revision.clone(), selection("alternate", "high")).accepted);
+    let saved = engine.detail(&session).unwrap().session;
+    assert_eq!(
+        saved.turns[0].model_selection,
+        selection("scripted-model", "low")
+    );
+    assert!(saved.turns[0].status.is_active());
+    assert_eq!(
+        saved.next_model_selection,
+        Some(selection("alternate", "high"))
+    );
+    let stale_enqueue = queue("stale-queue", selection("scripted-model", "low"));
+    assert!(
+        !stale_enqueue.accepted
+            && stale_enqueue
+                .error
+                .unwrap()
+                .contains("next model selection changed")
+    );
+    assert!(queue("queue", selection("alternate", "high")).accepted);
+    assert!(configure("later", revision, selection("alternate", "low")).accepted);
+    std::fs::write(control.join("continue"), "").unwrap();
+    wait(|| settled(2)).await;
+    let direct = engine.dispatch(Command::SendMessage {
+        command_id: "direct".into(),
+        session_id: session.clone(),
+        text: "direct message".into(),
+    });
+    assert!(direct.accepted, "{direct:?}");
+    wait(|| settled(3)).await;
+    let saved = engine.detail(&session).unwrap().session;
+    let reference = saved.provider_conversation_reference.unwrap();
+    for turn in saved.turns {
+        assert_eq!(turn.status, TurnStatus::Completed, "{:?}", turn.error);
+    }
+    std::fs::write(control.join("resume-model-mismatch"), "").unwrap();
+    let refused_model = engine.dispatch(Command::SendMessage {
+        command_id: "provider-refused".into(),
+        session_id: session.clone(),
+        text: "model not applied".into(),
+    });
+    assert!(refused_model.accepted, "{refused_model:?}");
+    wait(|| settled(4)).await;
+    let saved = engine.detail(&session).unwrap().session;
+    assert_eq!(saved.turns[3].status, TurnStatus::Failed);
+    assert!(
+        saved.turns[3]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("selected model")
+    );
+    assert_eq!(
+        saved.next_model_selection,
+        Some(selection("alternate", "low"))
+    );
+    assert!(saved.queue.paused);
+    let journal: Vec<serde_json::Value> = std::fs::read_to_string(control.join("peer.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let starts: Vec<_> = journal
+        .iter()
+        .filter(|frame| frame["stage"] == "received" && frame["value"]["method"] == "turn/start")
+        .map(|frame| {
+            let params = &frame["value"]["params"];
+            (
+                params["model"].as_str().unwrap(),
+                params["effort"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        starts,
+        [
+            ("scripted-model", "low"),
+            ("alternate", "high"),
+            ("alternate", "low")
+        ]
+    );
+    let resumes: Vec<_> = journal
+        .iter()
+        .filter(|frame| frame["stage"] == "conversation-resume")
+        .map(|frame| &frame["value"])
+        .collect();
+    assert_eq!(resumes.len(), 3);
+    for (resume, effort) in resumes.iter().zip(["high", "low", "low"]) {
+        assert_eq!(resume["id"], reference);
+        assert_eq!(resume["params"]["model"], "alternate");
+        assert_eq!(resume["params"]["config"]["model_reasoning_effort"], effort);
+    }
+    engine.shutdown().await;
+}

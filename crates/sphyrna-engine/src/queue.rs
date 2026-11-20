@@ -22,15 +22,27 @@ impl Engine {
             return None;
         };
         let latest = session.detail.turns.last();
-        let models = state
-            .setup
-            .as_ref()
-            .filter(|setup| {
-                setup.provider_instance == session.detail.provider_instance
-                    && setup.provider == session.detail.provider
-            })
-            .and_then(|setup| setup.availability.as_ref())
-            .map(|availability| availability.models.as_slice());
+        let models = if let Some(next) = &session.summary.next_model_selection {
+            if let sphyrna_queue::Command::Enqueue { selection, .. } = &command
+                && selection != next
+            {
+                receipt.error =
+                    Some("The next model selection changed; queue the message again".into());
+                return None;
+            }
+            provider_checks::session_catalog(state, &session.summary)
+                .map(|(availability, _)| availability.models.as_slice())
+        } else {
+            state
+                .setup
+                .as_ref()
+                .filter(|setup| {
+                    setup.provider_instance == session.detail.provider_instance
+                        && setup.provider == session.detail.provider
+                })
+                .and_then(|setup| setup.availability.as_ref())
+                .map(|availability| availability.models.as_slice())
+        };
         let enqueue = matches!(&command, sphyrna_queue::Command::Enqueue { .. });
         let catalog = enqueue
             .then(|| {
@@ -221,6 +233,7 @@ impl Engine {
                 session_id,
                 entry_id,
                 PreparedVersion {
+                    model_selection: None,
                     work_modes: None,
                     generation,
                     check_generation,
@@ -240,12 +253,12 @@ impl Engine {
         prepared: PreparedVersion,
     ) {
         let PreparedVersion {
-            work_modes: _,
             generation,
             check_generation,
             provider_instance,
             provider,
             result,
+            ..
         } = prepared;
         let result = match result {
             AdmissionResult::Completed(result) => result,
@@ -487,6 +500,7 @@ impl Engine {
                     request,
                 },
                 Some(PreparedVersion {
+                    model_selection: None,
                     work_modes: None,
                     provider,
                     provider_instance,

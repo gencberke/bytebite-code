@@ -60,13 +60,7 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
                 return Err("Choose a model for the Session's provider");
             }
             if let Some(models) = input.models
-                && !models.iter().any(|model| {
-                    model.id == selection.model
-                        && selection
-                            .effort
-                            .as_ref()
-                            .is_none_or(|effort| model.efforts.contains(effort))
-                })
+                && !selection.matches_catalog(models)
             {
                 return Err("Choose a supported model and reasoning effort");
             }
