@@ -125,11 +125,11 @@ test('unsupported steering and configuration cannot fall through to a fresh Turn
     f.controller.setDraft('Keep this instruction')
     const before = f.commands.length
     await f.controller.send('steer')
-    assert.match(f.controller.read().error, /steering is unavailable/i)
+    assert.match(f.controller.composer.read().error, /steering is unavailable/i)
     f.controller.configureWork({ runtimeMode: 'read-only' })
     await setImmediate()
     assert.equal(f.commands.length, before)
-    assert.equal(f.controller.read().drafts.s1, 'Keep this instruction')
+    assert.equal(f.controller.composer.readDraft({ kind: 'session', id: 's1' }), 'Keep this instruction')
     assert.equal(
       f.commands.some((command) => command.kind === 'sendMessage' || command.kind === 'configure'),
       false
@@ -140,7 +140,7 @@ test('unsupported steering and configuration cannot fall through to a fresh Turn
     const afterSelection = f.commands.length
     await f.controller.send('queue')
     assert.equal(f.commands.length, afterSelection)
-    assert.equal(f.controller.read().drafts[''], 'Keep launch draft')
+    assert.equal(f.controller.composer.readDraft({ kind: 'draft', id: 'new' }), 'Keep launch draft')
   } finally {
     f.close()
   }
@@ -152,15 +152,15 @@ test('queue preserves per-Session drafts through refusal, lost receipt and navig
     f.controller.setDraft('For the first Session')
     f.setQueue(async (command) => receipt(command, false, 'Queue refused'))
     await f.controller.send('queue')
-    assert.match(f.controller.read().error, /queue refused/i)
-    assert.equal(f.controller.read().drafts.s1, 'For the first Session')
+    assert.match(f.controller.composer.read().error, /queue refused/i)
+    assert.equal(f.controller.composer.readDraft({ kind: 'session', id: 's1' }), 'For the first Session')
 
     f.setQueue(async () => {
       throw new Error('Receipt lost')
     })
     await f.controller.send('queue')
-    assert.match(f.controller.read().error, /receipt lost/i)
-    assert.equal(f.controller.read().drafts.s1, 'For the first Session')
+    assert.match(f.controller.composer.read().error, /receipt lost/i)
+    assert.equal(f.controller.composer.readDraft({ kind: 'session', id: 's1' }), 'For the first Session')
 
     let settle
     f.setQueue((command) => new Promise((resolve) => (settle = () => resolve(receipt(command)))))
@@ -170,8 +170,8 @@ test('queue preserves per-Session drafts through refusal, lost receipt and navig
     settle()
     await pending
     assert.equal(f.controller.read().selected, 's2')
-    assert.equal(f.controller.read().drafts.s1, '')
-    assert.equal(f.controller.read().drafts.s2, 'For the second Session')
+    assert.equal(f.controller.composer.readDraft({ kind: 'session', id: 's1' }), '')
+    assert.equal(f.controller.composer.readDraft({ kind: 'session', id: 's2' }), 'For the second Session')
     assert.deepEqual(
       f.commands
         .filter((command) => command.kind === 'queueMessage')
@@ -213,7 +213,7 @@ test('queue does not bypass storage, continuation or provider version blocks', a
       f.emit(blocked)
       await f.controller.send('queue')
       assert.equal(f.commands.length, before)
-      assert.equal(f.controller.read().drafts.s1, 'Preserve blocked work')
+      assert.equal(f.controller.composer.readDraft({ kind: 'session', id: 's1' }), 'Preserve blocked work')
     }
     f.emit(initial)
     await f.controller.send('queue')

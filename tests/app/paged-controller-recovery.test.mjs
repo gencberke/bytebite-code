@@ -183,7 +183,7 @@ test('fresh resync snapshot reconciles a missed selected Session removal', async
     assert.equal(controller.read().selected, undefined)
     assert.equal(controller.read().control, undefined)
     assert.equal(controller.read().timeline, undefined)
-    assert.equal(id in controller.read().drafts, false)
+    assert.equal(controller.composer.readDraft({ kind: 'session', id }) !== undefined, false)
     assert.equal(controller.historyBudget.usage().bytes, 0)
     pending.release()
     assert.equal(await late, false)

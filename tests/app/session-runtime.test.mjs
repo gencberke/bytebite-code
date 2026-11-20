@@ -188,7 +188,7 @@ test('answer and background settlement update the same Request, sidebar and hist
     assert.equal(history.hasSelectedOption, true)
     assert.equal(history.selectedOptionLabel.preview, request.options[0].label)
     assert.match((await readItems(controller, request.turnId)).at(-1).text.preview, /README/)
-    assert.equal(controller.read().drafts[saved], 'Keep this independent draft')
+    assert.equal(controller.composer.readDraft({ kind: 'session', id: saved }), 'Keep this independent draft')
   } finally {
     controller.close()
     world.close()
@@ -225,8 +225,8 @@ test('late first-message admission preserves newer navigation and its draft', as
     await send
     await setImmediate()
     assert.equal(controller.read().selected, other)
-    assert.equal(controller.read().drafts[other], 'Draft in the session I selected')
-    assert.equal(controller.read().drafts[''], '')
+    assert.equal(controller.composer.readDraft({ kind: 'session', id: other }), 'Draft in the session I selected')
+    assert.equal(controller.composer.readDraft({ kind: 'draft', id: 'new' }), '')
     assert.equal(world.snapshot().sessions.length, 2)
   } finally {
     controller.close()

@@ -166,10 +166,10 @@ test('mock restore removes the selected and later work across the same world and
     )
     assert.deepEqual(controller.read().changes.sessions[id].data, { kind: 'ready', files: [] })
     assert.deepEqual(
-      controller.read().attachments.saved.map((item) => item.turnId),
+      controller.composer.read().attachments.saved.map((item) => item.turnId),
       [retained]
     )
-    assert.equal(controller.read().drafts[id], 'Keep this unsent draft')
+    assert.equal(controller.composer.readDraft({ kind: 'session', id: id }), 'Keep this unsent draft')
     assert.equal(controller.draftAttachments[0].name, 'unsent.txt')
     assert.deepEqual(await workspacePaths(world, id), beforePaths)
     world.clock.advance(20000)

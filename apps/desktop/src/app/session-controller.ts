@@ -1,4 +1,5 @@
 import { attachmentTargetKey } from '../app-source/attachment-source.ts'
+import { ComposerFlow, type ComposerSendMode } from './composer-flow.ts'
 import type {
   Command,
   Project,
@@ -25,7 +26,6 @@ import type {
   AttachmentDestination,
   AttachmentInput,
   AttachmentOrigin,
-  AttachmentState,
   AttachmentTarget
 } from '../app-source/attachment-source'
 
@@ -39,10 +39,8 @@ export type SessionControllerState = {
   selected?: string
   draftProjectId: string | null
   workspaceDraft: { value: string; checked: boolean }
-  drafts: Record<string, string>
   selectionPending: boolean
   configurePending: boolean
-  sending: boolean
   error?: string
   conversation?: ConversationState
   mockWorkspaces?: MockWorkspaceState
@@ -50,20 +48,18 @@ export type SessionControllerState = {
   changes?: ChangesSourceState
   workspaceChanges?: WorkspaceChangesState
   history?: HistoryState
-  attachments?: AttachmentState
   revert?: RevertState
   questionDrafts: Record<string, QuestionDraft>
 }
 
 /** Application-lifetime ordering and drafts, shared by real and mock sources. */
 export class SessionController {
+  readonly composer: ComposerFlow
   private state: SessionControllerState = {
     draftProjectId: null,
     workspaceDraft: { value: '', checked: true },
-    drafts: {},
     selectionPending: true,
     configurePending: false,
-    sending: false,
     questionDrafts: {}
   }
   private closed = false
@@ -84,7 +80,6 @@ export class SessionController {
   private stopChanges?: () => void
   private stopWorkspaceChanges?: () => void
   private stopHistory?: () => void
-  private stopAttachments?: () => void
   private stopRevert?: () => void
   private currentHistory?: SessionHistoryState
   private historyAnchor?: string
@@ -101,6 +96,7 @@ export class SessionController {
   constructor(source: SessionSource, platform: PlatformSource) {
     this.source = source
     this.platform = platform
+    this.composer = new ComposerFlow(source, this.composerContext)
     this.connection = source.connect({
       snapshot: (snapshot) => {
         const replaceHistory =
@@ -119,7 +115,6 @@ export class SessionController {
           mockWorkspaces: this.source.mockWorkspaces?.read(),
           workControl: this.source.workControl?.read(),
           history: this.source.history?.read(),
-          attachments: this.source.attachments?.read(),
           revert: this.source.revert?.read(),
           changes: this.source.changes?.read(),
           workspaceChanges: this.source.workspaceChanges?.read(),
@@ -159,7 +154,6 @@ export class SessionController {
       this.update({ workspaceChanges: source.workspaceChanges?.read() })
     )
     this.stopHistory = source.history?.subscribe(() => this.update({ history: source.history?.read() }))
-    this.stopAttachments = source.attachments?.subscribe(() => this.update({ attachments: source.attachments?.read() }))
     this.stopRevert = source.revert?.subscribe(() => this.update({ revert: source.revert?.read() }))
     // A renderer start selects the draft; navigating/remounting a screen never reconnects.
     void this.select()
@@ -453,44 +447,24 @@ export class SessionController {
     }
   }
   commandId = () => this.source.commandId()
-  setDraft = (value: string) => {
-    this.update({ drafts: { ...this.state.drafts, [this.state.selected ?? '']: value } })
-  }
-  get attachmentTarget(): AttachmentTarget {
-    return this.state.selected
-      ? { kind: 'session', id: this.state.selected }
-      : { kind: 'draft', id: this.state.draftProjectId ? `project:${this.state.draftProjectId}` : 'new' }
+  setDraft = (value: string) => this.composer.setDraft(value)
+  get attachmentTarget() {
+    return this.composer.target
   }
   get draftAttachments() {
-    return this.source.attachments?.draft(this.attachmentTarget) ?? []
+    return this.composer.draftAttachments
   }
-  get attachmentBlockReason(): string | undefined {
-    const blocked = this.draftAttachments.filter((item) => item.status !== 'ready')
-    if (!blocked.length) return undefined
-    return blocked.some((item) => item.status === 'error')
-      ? 'Retry or remove attachments that could not be prepared.'
-      : 'Wait for attachments to finish preparing.'
+  get attachmentBlockReason() {
+    return this.composer.attachmentBlockReason
   }
-  get attachmentQueueReason(): string | undefined {
-    return this.draftAttachments.length
-      ? 'Attachments cannot be queued or sent as steering in the mock. Send them after the current work finishes, or remove them.'
-      : undefined
+  get attachmentQueueReason() {
+    return this.composer.attachmentQueueReason
   }
-  intakeAttachments = (origin: AttachmentOrigin, inputs: AttachmentInput[], target = this.attachmentTarget) => {
-    if (this.closed) return []
-    if (attachmentTargetKey(target) !== attachmentTargetKey(this.attachmentTarget)) {
-      this.setError('Attachment target changed. Choose files again.')
-      return []
-    }
-    return this.source.attachments?.intake(target, origin, inputs) ?? []
-  }
-  removeAttachment = (id: string) => {
-    if (!this.closed) this.source.attachments?.remove(this.attachmentTarget, id)
-  }
-  retryAttachment = (id: string) => {
-    if (!this.closed) this.source.attachments?.retry(this.attachmentTarget, id)
-  }
-  savedAttachments = (destination: AttachmentDestination) => this.source.attachments?.savedForMessage(destination) ?? []
+  intakeAttachments = (origin: AttachmentOrigin, inputs: AttachmentInput[], target?: AttachmentTarget) =>
+    this.composer.intake(origin, inputs, target)
+  removeAttachment = (id: string) => this.composer.removeAttachment(id)
+  retryAttachment = (id: string) => this.composer.retryAttachment(id)
+  savedAttachments = (destination: AttachmentDestination) => this.composer.savedAttachments(destination)
   openEditor = (target: EditorTarget) => {
     const { selected, selectionPending } = this.state
     if (!this.closed && !selectionPending && selected) this.source.editor?.open(selected, target)
@@ -506,11 +480,7 @@ export class SessionController {
 
   private removed(id: string) {
     this.source.editor?.remove(id)
-    if (id in this.state.drafts) {
-      const drafts = { ...this.state.drafts }
-      delete drafts[id]
-      this.update({ drafts })
-    }
+    this.composer.removeSession(id)
     if (this.inFlightSelection?.id === id) this.inFlightSelection.removed = true
     if (this.desiredSelection === id) {
       const invalidated = ++this.selectionGeneration
@@ -581,14 +551,14 @@ export class SessionController {
     }
   }
   previewRevert = (turnId: string) => {
-    if (!this.closed && !this.state.selectionPending && !this.state.sending && this.state.selected)
+    if (!this.closed && !this.state.selectionPending && !this.composer.read().sending && this.state.selected)
       this.source.revert?.preview(this.state.selected, turnId)
   }
   cancelRevert = () => {
     if (!this.closed) this.source.revert?.cancel()
   }
   confirmRevert = () => {
-    if (!this.closed && !this.state.selectionPending && !this.state.sending) this.source.revert?.confirm()
+    if (!this.closed && !this.state.selectionPending && !this.composer.read().sending) this.source.revert?.confirm()
   }
   dismissRevert = () => {
     if (!this.closed) this.source.revert?.dismiss()
@@ -633,7 +603,7 @@ export class SessionController {
   }
 
   get block(): ComposerBlock | undefined {
-    const { snapshot, control, selected, selectionPending, configurePending, sending, workspaceDraft } = this.state
+    const { snapshot, control, selected, selectionPending, configurePending, workspaceDraft } = this.state
     const setup = snapshot?.setup
     const providers = this.source.providers?.read()
     const instanceId = selected ? control?.summary.providerInstance : providers?.selectedId
@@ -649,7 +619,7 @@ export class SessionController {
       return { kind: 'engine', reason: snapshot.runtimeRecoveryError, continuable: true }
     if (selectionPending) return { kind: 'switching' }
     if (configurePending) return { kind: 'updating-target' }
-    if (sending) return { kind: 'sending' }
+    if (this.composer.read().sending) return { kind: 'sending' }
     if (selected && !control) return { kind: 'loading-session' }
     const workspaceReason = !selected
       ? this.source.mockWorkspaces?.workspaceUnavailableReason(workspaceDraft.value)
@@ -679,84 +649,46 @@ export class SessionController {
     return undefined
   }
 
-  send = async (mode: 'send' | 'queue' | 'steer' = 'send', expectedTurnId = this.state.control?.latestTurn?.id) => {
-    if (this.closed) return
-    if (mode !== 'send' && (!this.state.selected || !this.source.workControl)) {
-      this.setError('Work control is unavailable for this Session.')
-      return
-    }
-    if (mode === 'steer' && (!this.source.workControl?.steer || !expectedTurnId)) {
-      this.setError('Steering is unavailable for this Session.')
-      return
-    }
-    if (this.block && !(this.block.kind === 'turn-working' && mode !== 'send' && this.source.workControl)) return
-    const { selected, drafts } = this.state
-    const key = selected ?? ''
-    const text = drafts[key] ?? ''
-    const target = this.attachmentTarget
-    const draft = selected
-      ? undefined
-      : { workspace: this.state.workspaceDraft.value, projectId: this.state.draftProjectId }
-    const attachments = this.source.attachments?.draft(target) ?? []
-    if (mode !== 'send' && attachments.length) {
-      this.setError(this.attachmentQueueReason)
-      return
-    }
-    if (!text.trim() && !attachments.length) return
-    // A pending send must not race a preview of the old history.
-    if (this.state.revert?.operation?.phase === 'inspect') this.source.revert?.cancel()
-    if (this.state.revert?.operation?.phase === 'backing-up' || this.state.revert?.operation?.phase === 'restoring') {
-      this.setError('Simulated Revert is in progress.')
-      return
-    }
-    let snapshotId: string | undefined
-    if (attachments.length) {
-      if (!this.source.submitWithAttachments || !this.source.attachments) {
-        this.setError('Attachments are unavailable for this Session.')
-        return
-      }
-      const admission = this.source.attachments.admit(target)
-      if (!admission.ready) {
-        this.setError(admission.reason)
-        return
-      }
-      snapshotId = admission.snapshot.id
-    }
-    const selectionGeneration = this.selectionGeneration
-    this.update({ sending: true, error: undefined })
-    try {
-      let receipt: CommandReceipt
-      if (selected && mode !== 'send' && this.source.workControl) {
-        receipt = await (mode === 'steer'
-          ? this.source.workControl.steer!(selected, text, this.commandId(), expectedTurnId!)
-          : this.source.workControl.enqueue(selected, text, this.commandId()))
-      } else {
-        const message = selected
-          ? ({ kind: 'sendMessage', commandId: this.commandId(), sessionId: selected, text } as const)
-          : ({ kind: 'startSession', commandId: this.commandId(), text } as const)
-        receipt = snapshotId
-          ? await this.source.submitWithAttachments!(message, snapshotId, draft)
-          : await this.source.submit(message)
-      }
-      if (!receipt.accepted) {
-        if (snapshotId) this.source.attachments?.settleSend(snapshotId, { accepted: false })
-        this.setError(receipt.error ?? 'Message was rejected')
-      } else {
-        const current = this.state.drafts
-        if (key in current)
-          this.update({ drafts: { ...current, [key]: current[key] === text ? '' : (current[key] ?? '') } })
-        if (!selected && receipt.sessionId) {
-          // A late first-message receipt must not take navigation back from the user.
-          void this.select(selectionGeneration === this.selectionGeneration ? receipt.sessionId : this.desiredSelection)
-        }
-      }
-    } catch (error) {
-      if (snapshotId) this.source.attachments?.settleSend(snapshotId, { accepted: false })
-      this.setError(String(error))
-    } finally {
-      this.update({ sending: false })
+  private composerTarget(): AttachmentTarget {
+    const { selected, draftProjectId, workspaceDraft } = this.state
+    if (selected) return { kind: 'session', id: selected }
+    return {
+      kind: 'draft',
+      id: draftProjectId
+        ? `project:${draftProjectId}`
+        : !this.source.workspaces || this.source.mockWorkspaces || !workspaceDraft.value
+          ? 'new'
+          : `workspace:${workspaceDraft.value}`
     }
   }
+
+  private composerContext = () => {
+    const { selected, draftProjectId, workspaceDraft, control } = this.state
+    const selectionGeneration = this.selectionGeneration
+    const target = this.composerTarget()
+    const currentTarget = () =>
+      !this.closed &&
+      selectionGeneration === this.selectionGeneration &&
+      attachmentTargetKey(this.composerTarget()) === attachmentTargetKey(target)
+    return {
+      target,
+      draft: selected ? undefined : { workspace: workspaceDraft.value, projectId: draftProjectId },
+      turnId: control?.latestTurn?.id,
+      block: this.block,
+      beforeSend: () => {
+        if (this.state.revert?.operation?.phase === 'inspect') this.source.revert?.cancel()
+        if (this.state.revert?.operation?.phase === 'backing-up' || this.state.revert?.operation?.phase === 'restoring')
+          return 'Simulated Revert is in progress.'
+        if (this.state.error) this.setError()
+      },
+      firstMessageAccepted: (sessionId: string) => {
+        // Reject navigation from a first-message receipt after the launch identity changed.
+        void this.select(currentTarget() ? sessionId : this.desiredSelection)
+      }
+    }
+  }
+
+  send = (mode?: ComposerSendMode, expectedTurnId?: string) => this.composer.send(mode, expectedTurnId)
 
   workAction = async (action: () => Promise<CommandReceipt>) => {
     if (this.closed) return
@@ -888,7 +820,7 @@ export class SessionController {
     this.clearHistory()
     this.source.revert?.cancel()
     this.stopRevert?.()
-    this.stopAttachments?.()
+    this.composer.close()
     this.stopChanges?.()
     this.stopWorkspaceChanges?.()
     this.stopHistory?.()

@@ -90,7 +90,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const state = useSyncExternalStore(controller.subscribe, controller.read)
   const providers = useProviders(controller.source.providers)
   const appearance = useAppearance(controller.source.appearance)?.draft
-  const { snapshot, selected, draftProjectId, workspaceDraft, error } = state
+  const { snapshot, selected, draftProjectId, workspaceDraft } = state
+  const composerState = useSyncExternalStore(controller.composer.subscribe, controller.composer.read)
+  const error = composerState.error ?? state.error
   const { select, action, configure, openDraft, chooseTarget, addProject, answer, send, stop, setDraft } = controller
   const [renaming, setRenaming] = useState<string>()
   const [deleting, setDeleting] = useState<SessionSummary>()
@@ -124,7 +126,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const storageError = snapshot?.storage?.error
   const setup = snapshot?.setup
   const recoveryError = snapshot?.runtimeRecoveryError
-  const draft = state.drafts[selected ?? ''] ?? ''
+  const draft = controller.composer.readDraft() ?? ''
   const session = state.control?.summary
   const instanceId = selected ? session?.providerInstance : providers?.selectedId
   const instance = providers?.instances.find((entry) => entry.id === instanceId)
@@ -315,7 +317,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const attached = controller.draftAttachments
   const attachmentReason =
     controller.attachmentBlockReason ?? (queueMode ? controller.attachmentQueueReason : undefined)
-  const inspectedAttachment = [...attached, ...(state.attachments?.saved ?? [])].find(
+  const inspectedAttachment = [...attached, ...(composerState.attachments?.saved ?? [])].find(
     (item) => item.id === inspectingAttachment
   )
   const composerContent = (
@@ -793,7 +795,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                           modelLabel={modelLabel}
                           tokensLabel={simulated ? undefined : turnTokensLabel(row.progress?.usage)}
                           attachments={
-                            state.attachments?.saved.some(
+                            composerState.attachments?.saved.some(
                               (attachment) => attachment.messageId === row.userMessage.id
                             ) ? (
                               <SavedAttachments

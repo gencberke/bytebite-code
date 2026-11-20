@@ -69,7 +69,7 @@ test('an updating provider refuses new text without replacing a running Turn or 
     assert.deepEqual(controller.block, { kind: 'provider-updating', provider: 'Codex' })
     controller.setDraft('Keep this message')
     await controller.send('queue')
-    assert.equal(controller.read().drafts[selected], 'Keep this message')
+    assert.equal(controller.composer.readDraft({ kind: 'session', id: selected }), 'Keep this message')
     assert.equal(controller.read().control.summary.queue.entries.length, 0)
     assert.equal(controller.read().control.latestTurn.id, control.latestTurn.id)
     assert.equal(controller.read().control.latestTurn.status, 'working')
@@ -78,7 +78,7 @@ test('an updating provider refuses new text without replacing a running Turn or 
     world.clock.advance(500)
     updates = { ...updates, entries: [] }
     await controller.send()
-    assert.equal(controller.read().drafts[selected], '')
+    assert.equal(controller.composer.readDraft({ kind: 'session', id: selected }), '')
     assert.notEqual(controller.read().control.latestTurn.id, control.latestTurn.id)
   } finally {
     controller.close()

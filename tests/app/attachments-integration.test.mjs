@@ -104,29 +104,29 @@ test('preparation failure and rejected send retain text and all attachments unti
     controller.setDraft('Keep this text')
     world.clock.advance(500)
     await controller.send()
-    assert.match(controller.read().error, /retry or remove/i)
+    assert.match(controller.composer.read().error, /retry or remove/i)
     assert.deepEqual(
       controller.draftAttachments.map((item) => item.id),
       [ready, bad]
     )
-    assert.equal(controller.read().drafts[''], 'Keep this text')
+    assert.equal(controller.composer.readDraft({ kind: 'draft', id: 'new' }), 'Keep this text')
     world.attachments.setAttachmentProfile(controller.attachmentTarget, bad, 'ready')
     controller.retryAttachment(bad)
     world.clock.advance(500)
     world.profile = 'unavailable'
     await controller.send()
-    assert.match(controller.read().error, /unavailable/i)
-    assert.equal(controller.read().drafts[''], 'Keep this text')
+    assert.match(controller.composer.read().error, /unavailable/i)
+    assert.equal(controller.composer.readDraft({ kind: 'draft', id: 'new' }), 'Keep this text')
     assert.deepEqual(
       controller.draftAttachments.map((item) => item.id),
       [ready, bad]
     )
-    assert.deepEqual(controller.read().attachments.saved, [])
+    assert.deepEqual(controller.composer.read().attachments.saved, [])
     world.profile = 'ready'
     await controller.send()
     await setImmediate()
-    assert.equal(controller.read().drafts[''], '')
-    assert.equal(controller.read().attachments.saved.length, 2)
+    assert.equal(controller.composer.readDraft({ kind: 'draft', id: 'new' }), '')
+    assert.equal(controller.composer.read().attachments.saved.length, 2)
   } finally {
     close()
   }
@@ -165,7 +165,7 @@ test('a delayed send captures only its original attachments and preserves newer 
         .map((entry) => entry.draftAttachmentId),
       [first, retried]
     )
-    assert.equal(controller.read().drafts[''], 'Newer text')
+    assert.equal(controller.composer.readDraft({ kind: 'draft', id: 'new' }), 'Newer text')
     assert.deepEqual(
       world.attachments.draft({ kind: 'draft', id: 'new' }).map((entry) => entry.id),
       [retried, later]
@@ -187,10 +187,10 @@ test('queue and steering with attachments explain the limitation and preserve th
     controller.setDraft('Keep for later')
     assert.match(controller.attachmentQueueReason, /cannot be queued or sent as steering/i)
     await controller.send('queue')
-    assert.equal(controller.read().error, controller.attachmentQueueReason)
+    assert.equal(controller.composer.read().error, controller.attachmentQueueReason)
     await controller.send('steer')
-    assert.equal(controller.read().error, controller.attachmentQueueReason)
-    assert.equal(controller.read().drafts[id], 'Keep for later')
+    assert.equal(controller.composer.read().error, controller.attachmentQueueReason)
+    assert.equal(controller.composer.readDraft({ kind: 'session', id: id }), 'Keep for later')
     assert.equal(controller.draftAttachments[0].id, attachment)
     assert.equal(controller.read().workControl.sessions[id].queue.length, 0)
     controller.removeAttachment(attachment)
@@ -232,9 +232,9 @@ test('drafts follow project and Session identity; deletion removes only that Ses
     world.clock.advance(500)
     assert.deepEqual(controller.savedAttachments(destination), [])
     assert.deepEqual(world.attachments.draft({ kind: 'session', id }), [])
-    assert.equal(controller.read().drafts[id], undefined)
+    assert.equal(controller.composer.readDraft({ kind: 'session', id: id }), undefined)
     assert.equal(
-      controller.read().attachments.saved.some((entry) => entry.draftAttachmentId === pending),
+      controller.composer.read().attachments.saved.some((entry) => entry.draftAttachmentId === pending),
       false
     )
     await controller.openDraft()
@@ -364,9 +364,9 @@ test('deleting a Session fences a delayed attachment send and cannot restore its
     await sending
     assert.equal(world.sessions.has(id), false)
     assert.deepEqual(world.attachments.draft({ kind: 'session', id }), [])
-    assert.equal(controller.read().drafts[id], undefined)
+    assert.equal(controller.composer.readDraft({ kind: 'session', id: id }), undefined)
     assert.equal(
-      controller.read().attachments.saved.some((item) => item.sessionId === id),
+      controller.composer.read().attachments.saved.some((item) => item.sessionId === id),
       false
     )
   } finally {
@@ -399,11 +399,11 @@ test('a delayed first send cannot move captured attachments into a newly selecte
     release()
     await sending
     assert.equal(world.snapshot().sessions.length, 1)
-    assert.match(controller.read().error, /capture is unavailable/i)
+    assert.match(controller.composer.read().error, /capture is unavailable/i)
     await controller.openDraft(project)
     assert.equal(controller.draftAttachments[0].id, attachment)
-    assert.equal(controller.read().drafts[''], 'Send to the ledger project')
-    assert.deepEqual(controller.read().attachments.saved, [])
+    assert.equal(controller.composer.readDraft({ kind: 'draft', id: 'project:ledger' }), 'Send to the ledger project')
+    assert.deepEqual(controller.composer.read().attachments.saved, [])
   } finally {
     close()
   }
@@ -453,7 +453,7 @@ test('a picker bound to an earlier composer cannot attach to a new selection', a
     await controller.select(controller.read().snapshot.sessions[0].id)
     assert.deepEqual(controller.intakeAttachments('select', [file('wrong-target.txt')], target), [])
     assert.deepEqual(controller.draftAttachments, [])
-    assert.match(controller.read().error, /attachment target changed/i)
+    assert.match(controller.composer.read().error, /attachment target changed/i)
   } finally {
     close()
   }
