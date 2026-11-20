@@ -28,6 +28,9 @@ process output, authentication data, raw provider errors and frames stay
 outside the log. The reader displays recognized entries as fixed messages.
 Unrecognized or malformed bytes never appear in the view. This facility is
 local to the application and has no export or telemetry integration.
+A provider process exit can add a bounded excerpt to the failed Turn's Details
+in Session history. The matching log record contains the fixed provider and
+Turn failure category under the same storage and privacy rules.
 
 ## Storage and failure behavior
 

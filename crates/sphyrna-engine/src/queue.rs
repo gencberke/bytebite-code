@@ -480,6 +480,7 @@ impl Engine {
             runtime_mode: entry.runtime_mode,
             status: TurnStatus::Working,
             error: None,
+            failure_detail: None,
             started_at_ms: timestamp,
             settled_at_ms: None,
         };

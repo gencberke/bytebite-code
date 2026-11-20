@@ -32,6 +32,10 @@ The shared approval card displays the app or connector name and the provider's
 message for a supported Codex MCP approval. The connector state is pending
 owner acceptance.
 
+A failed Turn with a provider process excerpt shows its summary in the usual
+notice and reveals the excerpt through Details. The excerpt stays associated
+with the Turn in saved history.
+
 Expanded command output has a quiet Copy output icon for the full retained value,
 including any existing byte-loss notice. It keeps the bounded inner scroll and
 reserves space for the icon. The command-output success/failure/drop fixtures

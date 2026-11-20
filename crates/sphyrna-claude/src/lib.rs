@@ -569,6 +569,19 @@ impl Provider for ClaudeProvider {
             &events,
         )
         .await;
+        let outcome = match outcome {
+            Err(message) => match rt.failure_detail().await {
+                Some(detail) => Ok(Some(
+                    Outcome::Failed {
+                        message,
+                        detail: Some(detail),
+                    }
+                    .into(),
+                )),
+                None => Err(message),
+            },
+            ok => ok,
+        };
         rt.close();
         let _ = time::timeout(Duration::from_millis(700), async {
             while rt.read().await.is_ok() {}
@@ -815,7 +828,10 @@ async fn run_turn(
                             .filter(|s| !s.is_empty())
                             .or_else(|| frame["result"].as_str().map(String::from))
                             .unwrap_or_else(|| "Claude Turn failed".into());
-                        Outcome::Failed { message }
+                        Outcome::Failed {
+                            message,
+                            detail: None,
+                        }
                     };
                     let mut final_usage = None;
                     if verified && frame["session_id"].as_str() == Some(reference) {

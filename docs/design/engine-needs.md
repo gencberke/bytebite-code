@@ -43,6 +43,9 @@ Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.
 | Interrupted turn | Whether the turn can continue, and with the auto-continue setting on, the time it will continue. | Answer 19, O10. The engine continues; the notice only counts down. |
 | File references | Nothing extra: references are parsed from the reply's markdown. Opening one is a command, open file at line in the preferred editor. | CL11, X21; needs the shell. |
 
+A failed Turn can include one bounded provider process excerpt. The outcome
+notice keeps it under Details and saved history retains it with its Turn.
+
 ## Requests
 
 `components/session-requests/`. [O7, O8, D-7] M1.

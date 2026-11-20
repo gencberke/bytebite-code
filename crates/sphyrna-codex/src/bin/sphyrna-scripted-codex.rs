@@ -233,6 +233,26 @@ second line"}}"#
     }
 }
 
+fn emit_failure_stderr(dir: &std::path::Path) {
+    // The child keeps stderr open after the crashing provider has closed stdout.
+    let mut child = std::process::Command::new("/bin/sleep")
+        .arg("60")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    std::fs::write(dir.join("stderr-child-pid"), child.id().to_string()).unwrap();
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    eprintln!(
+        "Error: evicted diagnostic sentinel\n{}",
+        "é".repeat(132_000)
+    );
+    eprintln!("\x1b[31mError: permission denied while loading fixture 私\x1b[0m\n    at startup");
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let scenario = std::env::var("SPHYRNA_CODEX_SCENARIO").unwrap_or_else(|_| "ordinary".into());
@@ -403,6 +423,9 @@ async fn main() {
                         }
                         send(json!({"id":id,"result":{"turn":{"id":turn,"status":if scenario=="question-not-live"{"completed"}else{"inProgress"},"items":[]}}})).await;
                         active=true;journal(&dir,"turn-started",json!({"cwd":workspace,"model":p["model"]}));
+                        if scenario=="ordinary" && dir.join("emit-stderr").exists() {
+                            eprintln!("Error: successful diagnostic sentinel");
+                        }
                         if scenario == "turn-progress" {
                             let steps = |done: bool| json!([
                                 {"step":"Inspect files","status":if done {"completed"} else {"inProgress"}},
@@ -710,7 +733,10 @@ async fn main() {
                     }
                     continue;
                 }
-                if scenario=="failure" && dir.join("continue").exists(){std::process::exit(23);}
+                if scenario=="failure" && dir.join("continue").exists(){
+                    emit_failure_stderr(&dir);
+                    std::process::exit(23);
+                }
                 // A blocking request no adapter path supports. Questions are supported
                 // now, so a question here would test question validation instead.
                 if scenario=="unsupported" && dir.join("continue").exists(){send(json!({"id":"unsupported","method":"fixture/unsupportedBlockingRequest","params":{"threadId":thread,"turnId":turn,"itemId":"unsupported-work"}})).await;active=false;continue;}

@@ -315,6 +315,12 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       await app.gate('continue')
       await app.terminal('failed')
       assert.match(app.result.error, pattern)
+      if (id === 'C5-exit') {
+        const notice = app.browser.$('[data-slot="toned-notice"][role="alert"]')
+        assert.equal(await notice.$('pre').isExisting(), false)
+        await notice.$('button=Details').click()
+        assert.equal(await notice.$('pre').getText(), 'Error: permission denied while loading fixture 私')
+      }
       assert.equal(await app.browser.$('[aria-label="Approval request"]').isExisting(), false)
       assert.match(await app.browser.$('[data-slot="request-receipt"]').getText(), /No longer answerable/)
       assert.ok((await app.text()).includes('Codex peer is working.'))

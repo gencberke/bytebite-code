@@ -16,6 +16,23 @@ Entity updates identify their Session and carry one changed entity. Text and com
 
 A provider terminal event settles a Turn exactly once. Stop requests interruption and shows Stopping until terminal evidence; a completion racing Stop remains completion. Late output and repeated Stop cannot reopen or overwrite a terminal Turn. Launch, protocol or process failure settles failed with a useful error and retains accepted live output; no transport failure may leave a Turn indefinitely active. Requests become unanswerable when their live response path closes. [Codex](codex.md) describes approval and protocol behavior.
 
+For Codex and Claude protocol processes, the owned launcher gives the provider
+a separate stderr socket in the private job directory. The host verifies its
+peer alongside stdin and stdout and drains it independently into an 8 KiB
+in-memory tail. Unexpected transport loss gets up to 250 ms for that stream to
+finish. A descendant can keep the stream open, so cleanup still follows the
+existing owned-job deadline. A failure can save one excerpt in the Turn's
+Details. Prefer the last recent error or fatal line, then the last nonempty
+line. Strip terminal controls, normalize whitespace and truncate to 512 UTF-8
+bytes at a character boundary. Successful, interrupted and cancelled work
+discards the tail. Version, one-shot probe and title processes discard stderr.
+The [local error log](local-error-log.md) stores the provider Turn failure
+category for this event.
+
+Source: T3 Code `bbdc7dc`,
+`packages/effect-codex-app-server/src/_internal/stdio.ts` and
+`packages/effect-codex-app-server/src/client.ts`.
+
 Renderer reload restores the same state and continues streaming without relaunching the provider. Explicit Quit rejects new work and awaits cleanup of owned runtimes, saving truthful interrupted state. On application loss, startup recovery interrupts active Turns and expires live Requests across Sessions, idempotently; completed history remains readable. Owned-runtime recovery precedes new provider work, but does not block reading history. See [durable history](durable-history.md) for persistence and failure guarantees. Prior workspace effects are not undone.
 
 ## Invariants and boundaries

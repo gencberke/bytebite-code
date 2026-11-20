@@ -196,6 +196,7 @@ pub(super) fn verify_turn_header(
     if turn.id != row.id
         || turn.session_id != row.session_id
         || turn.position != row.position
+        || !turn.valid_failure_detail()
         || turn
             .resolved_model
             .as_ref()
@@ -930,6 +931,7 @@ impl HistoryStore {
             progress: turn.progress,
             runtime_mode: turn.runtime_mode,
             error: turn.error,
+            failure_detail: turn.failure_detail,
             user_message,
             final_assistant_message,
             item_count: items,

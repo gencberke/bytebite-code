@@ -1,5 +1,11 @@
 use super::*;
 
+pub(super) fn valid_failure_detail(detail: &str) -> bool {
+    !detail.is_empty()
+        && detail.len() <= sphyrna_provider::protocol::MAX_FAILURE_DETAIL_BYTES
+        && !detail.chars().any(char::is_control)
+}
+
 pub(super) fn valid_resolved_model(model: &str) -> bool {
     !model.trim().is_empty() && model.len() <= 256
 }
@@ -217,6 +223,7 @@ impl Engine {
                             ProviderEvent::Terminal {
                                 outcome: Outcome::Failed {
                                     message: "Provider confirmed a different conversation".into(),
+                                    detail: None,
                                 },
                             },
                         );
@@ -425,6 +432,7 @@ impl Engine {
                         ProviderEvent::Terminal {
                             outcome: Outcome::Failed {
                                 message: "Provider sent an invalid question Request".into(),
+                                detail: None,
                             },
                         },
                     );
@@ -507,10 +515,11 @@ impl Engine {
                 turn.status = match outcome {
                     Outcome::Completed => TurnStatus::Completed,
                     Outcome::Interrupted => TurnStatus::Interrupted,
-                    Outcome::Failed { message } => {
+                    Outcome::Failed { message, detail } => {
                         self.record_local_error(LocalError::ProviderTurn(
                             ErrorProvider::from_name(&summary.provider),
                         ));
+                        turn.failure_detail = detail.filter(|detail| valid_failure_detail(detail));
                         turn.error = Some(if turn.position > 0 {
                             format!("{message} This Turn may exist only in Sphyrna history.")
                         } else {

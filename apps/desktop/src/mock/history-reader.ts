@@ -150,6 +150,7 @@ export function createMockHistoryReader(world: MockWorld): HistoryReader & {
       modelEffort: row.modelSelection.effort === null ? null : value(s, [...base, 'effort'], row.modelSelection.effort),
       runtimeMode: value(s, [...base, 'runtime'], row.runtimeMode),
       error: row.error === null ? null : value(s, [...base, 'error'], row.error),
+      failureDetail: row.failureDetail,
       userMessage: historyItem(s, user!),
       finalAssistantMessage: final ? historyItem(s, final) : null,
       itemCount: items.length,

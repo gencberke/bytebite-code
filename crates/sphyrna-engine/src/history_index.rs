@@ -95,6 +95,17 @@ pub(super) struct TurnHeader {
     pub work_modes: Option<sphyrna_contracts::WorkModes>,
     pub runtime_mode: HistoryTextValue,
     pub error: Option<HistoryTextValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_detail: Option<String>,
+}
+
+impl TurnHeader {
+    pub(super) fn valid_failure_detail(&self) -> bool {
+        self.failure_detail.as_deref().is_none_or(|detail| {
+            self.status == TurnStatus::Failed
+                && super::provider_ingest::valid_failure_detail(detail)
+        })
+    }
 }
 
 fn json<T: Serialize>(value: &T) -> Result<String, String> {
@@ -438,6 +449,7 @@ fn index_turn(tx: &Transaction<'_>, turn: &Turn) -> Result<(), String> {
             .transpose()?,
         resolved_model: turn.resolved_model.clone(),
         progress: turn.progress.clone(),
+        failure_detail: turn.failure_detail.clone(),
         work_modes: turn.work_modes.clone(),
         runtime_mode: put_text(tx, session, owner, "runtimeMode", &turn.runtime_mode)?,
         error: turn

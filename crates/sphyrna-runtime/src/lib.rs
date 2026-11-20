@@ -2,6 +2,8 @@
 //! inherited kernel coalition, independent of current parents and process groups.
 pub const FRAME_LIMIT: usize = 8 * 1024 * 1024;
 mod shell_path;
+#[cfg(target_os = "macos")]
+mod stderr_tail;
 pub use shell_path::{prepare_provider_path, provider_path};
 
 use serde::{Deserialize, Serialize};
@@ -64,6 +66,7 @@ pub struct VersionStatus {
 #[cfg(target_os = "macos")]
 mod mac {
     use super::*;
+    use crate::stderr_tail::StderrCapture;
     use std::{
         collections::BTreeMap,
         ffi::{CStr, OsString},
@@ -310,6 +313,7 @@ mod mac {
         cleaned: bool,
         boot: String,
         registry: Option<Arc<dyn RuntimeRegistry>>,
+        stderr: Option<StderrCapture>,
     }
     impl Job {
         fn record(&self) -> Result<(), String> {
@@ -367,6 +371,7 @@ mod mac {
                 cleaned: false,
                 boot: current_boot,
                 registry: None,
+                stderr: None,
             };
             job.cleanup_with_observer(observer)
         }
@@ -501,6 +506,7 @@ mod mac {
                 cleaned: false,
                 boot: boot()?,
                 registry,
+                stderr: None,
             };
             // Persist the unique job before registration, then its kernel identity
             // before the launcher is allowed to execute the provider.
@@ -509,8 +515,17 @@ mod mac {
                 .map_err(|e| format!("Could not bind private Provider transport: {e}"))?;
             let output_listener = UnixListener::bind(job.directory.join("stdout.sock"))
                 .map_err(|e| format!("Could not bind private Provider transport: {e}"))?;
+            let stderr_listener = (!version_probe)
+                .then(|| UnixListener::bind(job.directory.join("stderr.sock")))
+                .transpose()
+                .map_err(|e| format!("Could not bind private Provider stderr: {e}"))?;
+            let stderr_arg = if stderr_listener.is_some() {
+                "<string>capture-stderr</string>"
+            } else {
+                ""
+            };
             let plist = format!(
-                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>Label</key><string>{}</string><key>ProgramArguments</key><array><string>{}</string><string>{}</string></array><key>WorkingDirectory</key><string>{}</string><key>RunAtLoad</key><true/><key>StandardErrorPath</key><string>/dev/null</string></dict></plist>",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\"><plist version=\"1.0\"><dict><key>Label</key><string>{}</string><key>ProgramArguments</key><array><string>{}</string><string>{}</string>{stderr_arg}</array><key>WorkingDirectory</key><string>{}</string><key>RunAtLoad</key><true/><key>StandardErrorPath</key><string>/dev/null</string></dict></plist>",
                 xml(&label),
                 xml(&launcher.to_string_lossy()),
                 xml(&job.directory.to_string_lossy()),
@@ -532,17 +547,38 @@ mod mac {
                 &format!("gui/{}", unsafe { libc::geteuid() }),
                 path.to_str().ok_or("Invalid runtime path")?,
             ])?;
-            let ((mut input, _), (output, _)) = time::timeout(Duration::from_secs(5), async {
-                tokio::try_join!(input_listener.accept(), output_listener.accept())
-            })
-            .await
-            .map_err(|_| "Provider runtime launcher did not connect".to_string())?
-            .map_err(|e| e.to_string())?;
+            let ((mut input, _), (output, _), stderr) =
+                time::timeout(Duration::from_secs(5), async {
+                    let accept_stderr = async {
+                        match &stderr_listener {
+                            Some(listener) => {
+                                listener.accept().await.map(|(socket, _)| Some(socket))
+                            }
+                            None => Ok(None),
+                        }
+                    };
+                    tokio::try_join!(
+                        input_listener.accept(),
+                        output_listener.accept(),
+                        accept_stderr
+                    )
+                })
+                .await
+                .map_err(|_| "Provider runtime launcher did not connect".to_string())?
+                .map_err(|e| e.to_string())?;
             let peer = input.peer_cred().map_err(|e| e.to_string())?;
             let output_peer = output.peer_cred().map_err(|e| e.to_string())?;
+            let stderr_peer = stderr
+                .as_ref()
+                .map(UnixStream::peer_cred)
+                .transpose()
+                .map_err(|e| e.to_string())?;
             if peer.uid() != unsafe { libc::geteuid() }
                 || output_peer.uid() != peer.uid()
                 || output_peer.pid() != peer.pid()
+                || stderr_peer.is_some_and(|stderr_peer| {
+                    stderr_peer.uid() != peer.uid() || stderr_peer.pid() != peer.pid()
+                })
             {
                 return Err("Provider runtime transport has a different owner".into());
             }
@@ -555,6 +591,7 @@ mod mac {
             }
             job.root = root;
             job.record()?;
+            job.stderr = stderr.map(StderrCapture::start);
             // Send the child environment through the existing private socket, not the job plist.
             let mut environment: BTreeMap<_, _> = std::env::vars_os().collect();
             if let Some(path) = path_environment {
@@ -606,6 +643,9 @@ mod mac {
         pub fn root_exited(&self) -> bool {
             info::<UniqueInfo>(self.root.pid, 17)
                 .is_none_or(|id| id.unique_id != self.root.unique_id)
+        }
+        pub async fn failure_detail(&mut self) -> Option<String> {
+            self.stderr.take()?.finish().await
         }
         pub fn cleanup(&mut self) -> Result<(), String> {
             self.cleanup_with_observer(&mut |_, _, _| {})
@@ -677,6 +717,7 @@ mod mac {
             if let Some(registry) = &self.registry {
                 registry.remove(&self.target)?;
             }
+            self.stderr.take();
             self.cleaned = true;
             let _ = std::fs::remove_dir_all(&self.directory);
             Ok(())
@@ -688,15 +729,26 @@ mod mac {
         }
     }
     pub fn launcher() -> Result<(), String> {
+        let mut arguments = std::env::args_os().skip(1);
         let directory = PathBuf::from(
-            std::env::args_os()
-                .nth(1)
+            arguments
+                .next()
                 .ok_or("Missing private runtime directory")?,
         );
         let mut input =
             BlockingStream::connect(directory.join("stdin.sock")).map_err(|e| e.to_string())?;
         let output =
             BlockingStream::connect(directory.join("stdout.sock")).map_err(|e| e.to_string())?;
+        let stderr = arguments
+            .next()
+            .filter(|value| value == "capture-stderr")
+            .map(|_| {
+                let stream = BlockingStream::connect(directory.join("stderr.sock"))?;
+                stream.shutdown(Shutdown::Read)?;
+                Ok::<std::os::fd::OwnedFd, io::Error>(stream.into())
+            })
+            .transpose()
+            .map_err(|e| e.to_string())?;
         let bootstrap = read_bootstrap(&mut input)?;
         output.shutdown(Shutdown::Read).map_err(|e| e.to_string())?;
         // Read exactly the launch frame so no following JSONL bytes are consumed.
@@ -711,7 +763,7 @@ mod mac {
                     .into_iter()
                     .map(|(k, v)| (OsString::from_vec(k), OsString::from_vec(v))),
             )
-            .stderr(Stdio::null());
+            .stderr(stderr.map_or_else(Stdio::null, Stdio::from));
         if bootstrap.version_probe {
             let stdin = if bootstrap.request_input {
                 let input: std::os::fd::OwnedFd = input.into();
@@ -898,6 +950,9 @@ mod unsupported {
         }
         pub fn root_exited(&self) -> bool {
             true
+        }
+        pub async fn failure_detail(&mut self) -> Option<String> {
+            None
         }
         pub fn cleanup(&mut self) -> Result<(), String> {
             Ok(())

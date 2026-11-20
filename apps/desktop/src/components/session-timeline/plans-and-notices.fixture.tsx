@@ -166,3 +166,15 @@ export const turnOutcomes = defineFixture({
     </ChatFrame>
   )
 })
+
+export const providerProcessFailure = defineFixture({
+  width: 736,
+  render: () => (
+    <TurnOutcomeNotice
+      status="failed"
+      error="Codex exited or closed stdout without terminal evidence"
+      failureDetail="Error: permission denied while loading fixture 私"
+      unsavedContent={false}
+    />
+  )
+})

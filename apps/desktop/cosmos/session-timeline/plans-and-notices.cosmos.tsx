@@ -6,6 +6,7 @@ export default galleryFixtures(fixtures, [
   'dockedTaskList',
   'planCard',
   'notices',
+  'providerProcessFailure',
   'keptWhenFolded',
   'autoContinueCountdown'
 ])

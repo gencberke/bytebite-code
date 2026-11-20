@@ -556,6 +556,34 @@ impl Peer {
             .map_err(|error| format!("record attachment blocks: {error}"))?;
         }
         self.init()?;
+        if self.directory.join("emit-stderr").exists() {
+            if self.scenario == Scenario::MissingTerminal {
+                let mut child = Command::new("/bin/sleep")
+                    .arg("60")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::inherit())
+                    .spawn()
+                    .unwrap();
+                fs::write(
+                    self.directory.join("stderr-child-pid"),
+                    child.id().to_string(),
+                )
+                .unwrap();
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                eprintln!(
+                    "Error: evicted diagnostic sentinel\n{}",
+                    "é".repeat(132_000)
+                );
+                eprintln!(
+                    "\x1b[31mError: permission denied while loading fixture 私\x1b[0m\n    at startup"
+                );
+                std::process::exit(23);
+            }
+            eprintln!("Error: successful diagnostic sentinel");
+        }
         match self.scenario {
             Scenario::Text | Scenario::Resume | Scenario::BadAuth | Scenario::CatalogFailure => {
                 text_start(&self.session)?;

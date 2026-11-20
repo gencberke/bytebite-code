@@ -28,6 +28,10 @@ composites, pending owner acceptance in [GEN-18](https://linear.app/gencberke/is
 provisional state of the shared approval card, pending owner acceptance in
 [GEN-131](https://linear.app/gencberke/issue/GEN-131).
 
+**Provider process failure:** `session-timeline/plans-and-notices:providerProcessFailure`
+is a provisional state of the Turn outcome notice, pending owner acceptance in
+[GEN-133](https://linear.app/gencberke/issue/GEN-133).
+
 **Steering receipts:** `composer/work-control:applied` and `rejected` are
 provisional states of the existing work dock for
 [GEN-19](https://linear.app/gencberke/issue/GEN-19).

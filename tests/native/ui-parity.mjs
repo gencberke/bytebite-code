@@ -109,7 +109,8 @@ const regions = {
   request: '[aria-label="Approval request"]',
   dock: '[data-slot="session-view"] > div:last-child',
   status: '[data-slot="status-bar"]',
-  titlebar: '[data-slot="app-shell"] > header'
+  titlebar: '[data-slot="app-shell"] > header',
+  outcomeNotice: '[data-slot="toned-notice"][role="alert"]'
 }
 
 async function settle(browser) {
@@ -494,6 +495,35 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await shot(app, 'failed-folded')
     await openTurns(app)
     await shot(app, 'failed-expanded')
+    if (only === 'failure') {
+      const excerpt = 'Error: permission denied while loading fixture 私'
+      const { browser } = app
+      const openFailureDetails = async () => {
+        const notice = browser.$('[data-slot="toned-notice"][role="alert"]')
+        await notice.$('button=Details').waitForDisplayed()
+        assert.equal(await notice.$('pre').isExisting(), false)
+        await notice.$('button=Details').click()
+        assert.equal(await notice.$('pre').getText(), excerpt)
+      }
+      await openFailureDetails()
+      await shot(app, 'provider-failure-details')
+      app.result.assertions.push('Failed Turn shows the private provider excerpt behind Details.')
+      const origin = await browser.getUrl()
+      await browser.url(
+        new URL(
+          '/fixtures.html?file=components/session-timeline/plans-and-notices&state=providerProcessFailure&bare=1&motion=reduced',
+          origin
+        ).href
+      )
+      try {
+        await browser.$('[data-fixture-state="ready"]').waitForExist()
+        await openFailureDetails()
+        await shot(app, 'provider-failure-details-fixture')
+      } finally {
+        await browser.url(origin)
+        await browser.$('[data-engine-ready="true"]').waitForExist()
+      }
+    }
   })
 
   // The approved fixtures in the same webview and viewport, then the pairs.

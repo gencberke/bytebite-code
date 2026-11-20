@@ -662,6 +662,22 @@ impl Provider for CodexProvider {
                 }
             }
         }.await;
+        let result = match result {
+            Err(message) => match runtime.failure_detail().await {
+                Some(detail) => {
+                    terminal = Some((
+                        Outcome::Failed {
+                            message,
+                            detail: Some(detail),
+                        },
+                        None,
+                    ));
+                    Ok(())
+                }
+                None => Err(message),
+            },
+            ok => ok,
+        };
         runtime.shutdown().await?;
         result?;
         if let Some((outcome, usage)) = terminal {
@@ -1053,6 +1069,7 @@ impl RunState {
                         "completed" => Outcome::Completed,
                         "interrupted" => Outcome::Interrupted,
                         "failed" => Outcome::Failed {
+                            detail: None,
                             message: turn["error"]["message"]
                                 .as_str()
                                 .unwrap_or("Codex Turn failed")

@@ -2006,6 +2006,7 @@ impl Engine {
                                     .unwrap_or(descriptor.runtime_mode),
                                 status: TurnStatus::Working,
                                 error: None,
+                                failure_detail: None,
                                 started_at_ms: timestamp,
                                 settled_at_ms: None,
                             };
@@ -2536,7 +2537,10 @@ impl Engine {
         };
         if let Err(error) = result {
             ingest(ProviderEvent::Terminal {
-                outcome: Outcome::Failed { message: error },
+                outcome: Outcome::Failed {
+                    message: error,
+                    detail: None,
+                },
             });
         } else {
             let closing = engine
@@ -2546,6 +2550,7 @@ impl Engine {
                 ingest(ProviderEvent::Terminal {
                     outcome: Outcome::Failed {
                         message: "Provider ended without a terminal event".into(),
+                        detail: None,
                     },
                 });
             }

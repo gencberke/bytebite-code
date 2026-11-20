@@ -137,6 +137,9 @@ pub struct TurnOverview {
     pub resolved_model: Option<String>,
     pub runtime_mode: HistoryTextValue,
     pub error: Option<HistoryTextValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub failure_detail: Option<String>,
     pub user_message: HistoryItem,
     pub final_assistant_message: Option<HistoryItem>,
     pub item_count: u32,

@@ -100,10 +100,12 @@ export function ProviderUpdatingNotice({ provider, version }: { provider: string
 export function TurnOutcomeNotice({
   status,
   error,
+  failureDetail,
   unsavedContent
 }: {
   status: 'completed' | 'interrupted' | 'failed'
   error?: string
+  failureDetail?: string
   /** A message was still streaming when the Turn ended; its unfinished text is not kept. */
   unsavedContent: boolean
 }) {
@@ -115,7 +117,12 @@ export function TurnOutcomeNotice({
       ) : null}
       {error ? (
         <TonedNotice
-          notice={{ tone: 'error', title: status === 'interrupted' ? 'Turn interrupted' : 'Turn failed', body: error }}
+          notice={{
+            tone: 'error',
+            title: status === 'interrupted' ? 'Turn interrupted' : 'Turn failed',
+            body: error,
+            details: failureDetail
+          }}
         />
       ) : status === 'interrupted' ? (
         <PlainNotice>Interrupted. Completed messages are saved; unfinished content is not saved.</PlainNotice>

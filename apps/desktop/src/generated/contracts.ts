@@ -128,7 +128,7 @@ export type TurnProgress = { tasks: TurnTasks | null, usage: TurnUsage | null, c
 
 export type TurnStatus = "working" | "stopping" | "completed" | "interrupted" | "failed";
 
-export type Turn = { automaticRestartChain?: Array<number>, progress?: TurnProgress, workModes: WorkModes | null, position: number, id: string, sessionId: string, modelSelection: ModelSelection, resolvedModel?: string | null, runtimeMode: string, status: TurnStatus, error: string | null, startedAtMs: number, settledAtMs: number | null, };
+export type Turn = { automaticRestartChain?: Array<number>, progress?: TurnProgress, workModes: WorkModes | null, position: number, id: string, sessionId: string, modelSelection: ModelSelection, resolvedModel?: string | null, runtimeMode: string, status: TurnStatus, error: string | null, failureDetail?: string, startedAtMs: number, settledAtMs: number | null, };
 
 export type ItemKind = "userMessage" | "assistantMessage" | "reasoning" | "commandExecution" | "fileChange" | "tool" | "notice" | "plan";
 
@@ -178,7 +178,7 @@ export type HistoryWorkItem = { title: HistoryTextValue, status: WorkStatus, out
 
 export type HistoryItem = { attachments?: Array<MessageAttachment>, id: string, sessionId: string, turnId: string, position: number, kind: ItemKind, completed: boolean, createdAtMs: number, text: HistoryTextValue, work: HistoryWorkItem | null, };
 
-export type TurnOverview = { progress?: TurnProgress, id: string, sessionId: string, position: number, status: TurnStatus, startedAtMs: number, settledAtMs: number | null, modelProvider: HistoryTextValue, modelId: HistoryTextValue, modelEffort: HistoryTextValue | null, resolvedModel?: string | null, runtimeMode: HistoryTextValue, error: HistoryTextValue | null, userMessage: HistoryItem, finalAssistantMessage: HistoryItem | null, itemCount: number, requestCount: number, noticeCount: number, planCount: number, hasUnfinishedContent: boolean, hasUnfinishedMessageContent: boolean, };
+export type TurnOverview = { progress?: TurnProgress, id: string, sessionId: string, position: number, status: TurnStatus, startedAtMs: number, settledAtMs: number | null, modelProvider: HistoryTextValue, modelId: HistoryTextValue, modelEffort: HistoryTextValue | null, resolvedModel?: string | null, runtimeMode: HistoryTextValue, error: HistoryTextValue | null, failureDetail?: string, userMessage: HistoryItem, finalAssistantMessage: HistoryItem | null, itemCount: number, requestCount: number, noticeCount: number, planCount: number, hasUnfinishedContent: boolean, hasUnfinishedMessageContent: boolean, };
 
 export type SessionControl = { restartContinuation?: RestartContinuation, epoch: string, sequence: number, sessionId: string, summary: SessionSummary, latestTurn: TurnOverview | null, runtimePresent: boolean, pendingRequests: Array<ApprovalRequest>, };
 

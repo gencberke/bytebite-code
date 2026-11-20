@@ -98,10 +98,17 @@ pub enum SteerResult {
     Uncertain { reason: String },
 }
 
+/// Maximum UTF-8 bytes for a Turn's private process failure excerpt.
+pub const MAX_FAILURE_DETAIL_BYTES: usize = 512;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Outcome {
     Completed,
     Interrupted,
-    Failed { message: String },
+    Failed {
+        message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+    },
 }

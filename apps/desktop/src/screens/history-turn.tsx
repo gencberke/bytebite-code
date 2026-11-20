@@ -69,6 +69,7 @@ export function HistoryTurn({
                 <TurnOutcomeNotice
                   status={turn.status === 'working' || turn.status === 'stopping' ? 'completed' : turn.status}
                   error={turn.error ? error.text : undefined}
+                  failureDetail={turn.failureDetail}
                   unsavedContent={turn.hasUnfinishedMessageContent}
                 />
               </HistoryContent>

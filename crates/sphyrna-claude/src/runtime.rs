@@ -13,6 +13,7 @@ pub struct Runtime {
     input: Option<Input>,
     output: BufReader<Output>,
     bytes: Vec<u8>,
+    transport_failed: bool,
 }
 impl Runtime {
     pub async fn spawn(
@@ -29,6 +30,7 @@ impl Runtime {
             input: Some(input),
             output: BufReader::new(output),
             bytes: vec![],
+            transport_failed: false,
         })
     }
     pub async fn write(&mut self, value: &Value) -> Result<(), String> {
@@ -46,16 +48,19 @@ impl Runtime {
         )
         .await
         .map_err(|_| "Claude pipe write timed out".to_string())?
-        .map_err(|e| format!("Claude pipe write: {e}"))
+        .map_err(|e| {
+            self.transport_failed = true;
+            format!("Claude pipe write: {e}")
+        })
     }
     pub async fn read(&mut self) -> Result<Value, String> {
         loop {
-            let chunk = self
-                .output
-                .fill_buf()
-                .await
-                .map_err(|e| format!("Claude output: {e}"))?;
+            let chunk = self.output.fill_buf().await.map_err(|e| {
+                self.transport_failed = true;
+                format!("Claude output: {e}")
+            })?;
             if chunk.is_empty() {
+                self.transport_failed = true;
                 return Err("Claude ended without a result".into());
             }
             let n = chunk
@@ -107,6 +112,13 @@ impl Runtime {
         })
         .await
         .map_err(|_| "Claude initialization timed out".to_string())?
+    }
+    pub async fn failure_detail(&mut self) -> Option<String> {
+        if self.transport_failed || self.job.root_exited() {
+            self.job.failure_detail().await
+        } else {
+            None
+        }
     }
     pub fn close(&mut self) {
         self.input.take();

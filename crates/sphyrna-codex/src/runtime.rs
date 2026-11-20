@@ -20,6 +20,7 @@ pub(crate) struct Runtime {
     input: Input,
     output: BufReader<Output>,
     bytes: Vec<u8>,
+    transport_failed: bool,
     pub early: std::collections::VecDeque<Value>,
     descendants: HashMap<u32, String>,
 }
@@ -61,6 +62,7 @@ impl Runtime {
             output: BufReader::new(output),
             job,
             bytes: vec![],
+            transport_failed: false,
             early: Default::default(),
             descendants: HashMap::new(),
         };
@@ -76,18 +78,21 @@ impl Runtime {
         timeout(Duration::from_secs(1), self.input.write_all(&bytes))
             .await
             .map_err(|_| "Codex pipe write timed out".to_string())?
-            .map_err(|e| format!("Codex pipe write: {e}"))?;
+            .map_err(|e| {
+                self.transport_failed = true;
+                format!("Codex pipe write: {e}")
+            })?;
         self.trace("out", message);
         Ok(())
     }
     pub async fn read(&mut self) -> Result<Value, String> {
         loop {
-            let chunk = self
-                .output
-                .fill_buf()
-                .await
-                .map_err(|e| format!("Codex output: {e}"))?;
+            let chunk = self.output.fill_buf().await.map_err(|e| {
+                self.transport_failed = true;
+                format!("Codex output: {e}")
+            })?;
             if chunk.is_empty() {
+                self.transport_failed = true;
                 return Err("Codex exited or closed stdout without terminal evidence".into());
             }
             let length = chunk
@@ -156,6 +161,13 @@ impl Runtime {
             }
         }
         self.job.root_exited()
+    }
+    pub async fn failure_detail(&mut self) -> Option<String> {
+        if self.transport_failed || self.job.root_exited() {
+            self.job.failure_detail().await
+        } else {
+            None
+        }
     }
     pub async fn shutdown(&mut self) -> Result<(), String> {
         self.observe_children();

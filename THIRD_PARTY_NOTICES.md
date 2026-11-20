@@ -47,6 +47,8 @@ SOFTWARE.
 - MCP approval behavior in `crates/sphyrna-codex/src/mcp_approval.rs` follows `apps/server/src/provider/CodexMcpElicitation.ts`. The Rust implementation is independently written and omits permanent grants for M1.
 - Checkpoint storage/rollback, scratch promotion and separate title generation informed the independently written M1 planning follow-up in `docs/reference/engine-reuse-findings.md` and `docs/archive/mock-first-m1-run.md`; no source or document text was copied.
 
+- Bounded provider stderr and the end-of-stream drain budget in `crates/sphyrna-runtime/src/stderr_tail.rs` follow the policy in `packages/effect-codex-app-server/src/_internal/stdio.ts`. The Rust implementation and launcher transport are independently written.
+
 ## OpenAI Codex protocol
 
 - Source: [openai/codex](https://github.com/openai/codex), installed `codex-cli 0.167.0` stable app-server schema generated on 2026-11-12. Upstream [license](https://github.com/openai/codex/blob/main/LICENSE): Apache-2.0, checked on the same date.

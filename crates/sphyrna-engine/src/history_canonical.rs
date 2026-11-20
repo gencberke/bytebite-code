@@ -85,6 +85,7 @@ pub(super) fn turn(db: &Connection, id: &str) -> Result<Turn, String> {
     if header.id != id
         || header.session_id != session
         || header.position != position
+        || !header.valid_failure_detail()
         || header
             .resolved_model
             .as_ref()
@@ -115,6 +116,7 @@ pub(super) fn turn(db: &Connection, id: &str) -> Result<Turn, String> {
         work_modes: header.work_modes,
         runtime_mode: text(db, &session, id, "runtimeMode", &header.runtime_mode)?,
         error: optional_text(db, &session, id, "error", &header.error)?,
+        failure_detail: header.failure_detail,
     })
 }
 
@@ -292,6 +294,7 @@ pub(super) fn action_turn(db: &Connection, summary: &SessionSummary) -> Result<T
             &header.runtime_mode,
         )?,
         error: None,
+        failure_detail: None,
     })
 }
 

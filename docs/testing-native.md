@@ -59,6 +59,12 @@ scripted substitute or unlimited retry may turn them green. Use focused headless
 tests for native RPC correlation and response/terminal races that UI cannot force;
 do not duplicate ordinary flows across new unit suites.
 
+The scripted `C5-exit` case checks that Details reveals the provider's bounded
+failure excerpt. Use `pnpm test:native --ui-parity --case failure` to compare
+that state with its pending fixture in light and dark. The headless
+`crash_diagnostics` suite exercises Codex and Claude exits, successful Turns
+with stderr, child cleanup, saved details and the typed local error log.
+
 ## Default provider state
 
 `pnpm test:native --ui-parity --case providers` exercises the real default Codex

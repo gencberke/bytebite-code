@@ -18,6 +18,7 @@ fn turn(session: &str, position: u32) -> Turn {
         runtime_mode: "mode".into(),
         status: TurnStatus::Completed,
         error: None,
+        failure_detail: None,
         started_at_ms: f64::from(position),
         settled_at_ms: Some(f64::from(position) + 1.0),
     }
@@ -1554,6 +1555,7 @@ fn normalized_turn(store: &HistoryStore, session: &str, id: &str) -> Turn {
         resolved_model: value.resolved_model,
         progress: value.progress,
         runtime_mode: complete_text(store, session, &value.runtime_mode),
+        failure_detail: value.failure_detail,
         error: value
             .error
             .as_ref()
@@ -3141,6 +3143,7 @@ fn b2_measure_retained_partials_across_failed_turns_and_restart() {
         let outcome = if attempt % 2 == 0 {
             sphyrna_provider::protocol::Outcome::Failed {
                 message: "measured failure".into(),
+                detail: None,
             }
         } else {
             sphyrna_provider::protocol::Outcome::Interrupted
