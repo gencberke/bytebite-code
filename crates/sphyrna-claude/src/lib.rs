@@ -30,25 +30,33 @@ use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct ExecutableSearch {
-    path: Vec<PathBuf>,
+    path: Option<Vec<PathBuf>>,
     home: Option<PathBuf>,
     system: Vec<PathBuf>,
 }
 impl ExecutableSearch {
     pub fn environment() -> Self {
-        Self::new(
-            std::env::var_os("PATH")
-                .map(|v| std::env::split_paths(&v).collect())
-                .unwrap_or_default(),
-            std::env::var_os("HOME").map(PathBuf::from),
-            vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()],
-        )
+        Self {
+            path: None,
+            home: std::env::var_os("HOME").map(PathBuf::from),
+            system: vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()],
+        }
     }
     pub fn new(path: Vec<PathBuf>, home: Option<PathBuf>, system: Vec<PathBuf>) -> Self {
-        Self { path, home, system }
+        Self {
+            path: Some(path),
+            home,
+            system,
+        }
     }
-    fn resolve(&self) -> Result<PathBuf, String> {
-        let mut paths = self.path.clone();
+    async fn resolve(&self) -> Result<PathBuf, String> {
+        let mut paths = match &self.path {
+            Some(paths) => paths.clone(),
+            None => sphyrna_runtime::provider_path()
+                .await
+                .map(|path| std::env::split_paths(&path).collect())
+                .unwrap_or_default(),
+        };
         if let Some(home) = &self.home {
             paths.extend([home.join(".local/bin"), home.join("bin")]);
         }
@@ -399,16 +407,14 @@ impl Provider for ClaudeProvider {
                 .generation
                 .checked_add(1)
                 .ok_or("Claude setup generation exhausted")?;
-            let path = if let Some(search) = &self.search {
+            if self.search.is_some() {
                 selected.path = None;
-                search.resolve()?
-            } else {
-                selected
-                    .path
-                    .clone()
-                    .ok_or("Claude executable unavailable")?
-            };
-            (selected.generation, path)
+            }
+            (selected.generation, selected.path.clone())
+        };
+        let path = match &self.search {
+            Some(search) => search.resolve().await?,
+            None => path.ok_or("Claude executable unavailable")?,
         };
         let v = version(&path, &workspace, registry.clone(), self.home_environment()).await?;
         let auth = probe(

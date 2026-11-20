@@ -3,7 +3,7 @@ use sphyrna_provider::title::{OUTPUT_LIMIT, SCHEMA, TitleRequest, prompt};
 
 impl CodexProvider {
     pub(crate) async fn title(&self, request: TitleRequest) -> Result<String, String> {
-        let executable = self.resolve_executable()?;
+        let executable = self.resolve_executable().await?;
         if executable != Path::new(&request.expected_executable)
             || !self.executable.lock().unwrap().title_uses_builtin_endpoint
             || !tested_version(&request.expected_version)

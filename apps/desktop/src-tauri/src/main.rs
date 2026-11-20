@@ -360,6 +360,8 @@ fn quit_app(app: tauri::AppHandle) {
 }
 
 fn main() {
+    #[cfg(not(feature = "acceptance"))]
+    sphyrna_runtime::prepare_provider_path();
     #[cfg(feature = "acceptance")]
     if let Some(dir) = std::env::var_os("SPHYRNA_CONTROL_DIR") {
         let default_hook = std::panic::take_hook();

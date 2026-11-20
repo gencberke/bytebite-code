@@ -1,6 +1,8 @@
 //! macOS runtime ownership: a private launchd job gives fork/exec descendants an
 //! inherited kernel coalition, independent of current parents and process groups.
 pub const FRAME_LIMIT: usize = 8 * 1024 * 1024;
+mod shell_path;
+pub use shell_path::{prepare_provider_path, provider_path};
 
 use serde::{Deserialize, Serialize};
 use sphyrna_provider::RuntimeRegistry;
@@ -452,6 +454,7 @@ mod mac {
             version_probe: bool,
             request_input: bool,
         ) -> Result<(Self, Input, Output), String> {
+            let path_environment = provider_path().await;
             let own = identity(std::process::id())
                 .ok_or("Provider runtime ownership is unavailable on this macOS version")?;
             let current = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -554,6 +557,9 @@ mod mac {
             job.record()?;
             // Send the child environment through the existing private socket, not the job plist.
             let mut environment: BTreeMap<_, _> = std::env::vars_os().collect();
+            if let Some(path) = path_environment {
+                environment.insert("PATH".into(), path);
+            }
             if let Some((key, home)) = home_environment {
                 // Recheck the configured path immediately before authorizing the launcher.
                 if !home

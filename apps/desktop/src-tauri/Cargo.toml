@@ -18,6 +18,7 @@ tauri-plugin-wdio-webdriver = { version = "1", optional = true }
 sphyrna-contracts = { path = "../../../crates/sphyrna-contracts" }
 sphyrna-engine = { path = "../../../crates/sphyrna-engine" }
 sphyrna-provider = { path = "../../../crates/sphyrna-provider" }
+sphyrna-runtime = { path = "../../../crates/sphyrna-runtime" }
 sphyrna-provider-test-support = { path = "../../../crates/sphyrna-provider-test-support", optional = true }
 tokio.workspace = true
 

@@ -70,6 +70,25 @@ preflight rules remain unchanged. Keeping the catalog rather than clearing it
 remains an owner choice (PC-08); it is not persisted and makes no claim about
 identity across runs.
 
+## Provider PATH on macOS
+
+The ordinary desktop host starts one background login-shell PATH lookup per app
+process. This runs independently of the provider checks. Codex and Claude use
+the result for both executable discovery and the PATH of provider processes
+and their child tools. This also applies when a provider instance sets an
+explicit executable. Provider profiles retain their own configuration home.
+
+The login shell's absolute PATH entries lead, then inherited entries, then
+standard user and system locations. Duplicates keep their first position. The
+host reads only PATH and leaves its own environment unchanged. The probe tries
+the preferred shell, the account shell and the system zsh in that order, and
+may try the launchd PATH within the same five-second budget. An unsuccessful,
+incompatible, overlong or timed-out probe leaves the inherited and standard
+locations available. It does not report a provider error by itself.
+
+The acceptance host uses the controlled test environment without starting the
+login shell.
+
 ## Safety boundary and limitations
 
 The Codex adapter's existing passive path checks the executable version, initializes

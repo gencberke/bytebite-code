@@ -81,15 +81,17 @@ impl CodexProvider {
         self.home.as_deref().map(|home| ("CODEX_HOME", home))
     }
 
-    fn resolve_executable(&self) -> Result<PathBuf, String> {
+    async fn resolve_executable(&self) -> Result<PathBuf, String> {
         let selected = self.executable.lock().unwrap().path.clone();
         match selected {
             Some(path) if path.is_file() => Ok(path),
-            _ => self
-                .search
-                .as_ref()
-                .ok_or("Codex is not available. Install Codex and retry.")?
-                .resolve(),
+            _ => {
+                self.search
+                    .as_ref()
+                    .ok_or("Codex is not available. Install Codex and retry.")?
+                    .resolve()
+                    .await
+            }
         }
     }
 }
@@ -245,7 +247,7 @@ impl Provider for CodexProvider {
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<Option<ProviderVersion>, String> {
-        let result = match self.resolve_executable() {
+        let result = match self.resolve_executable().await {
             Ok(executable) => {
                 self.executable.lock().unwrap().path = Some(executable.clone());
                 version(&executable, &workspace, registry, self.home_environment()).await
@@ -349,17 +351,15 @@ impl Provider for CodexProvider {
                 .generation
                 .checked_add(1)
                 .ok_or("Codex setup generation exhausted")?;
-            let executable = if let Some(search) = &self.search {
-                // Invalidate before discovery: even a missing CLI supersedes older work.
+            // Invalidate before discovery: even a missing CLI supersedes older work.
+            if self.search.is_some() {
                 selected.path = None;
-                search.resolve()?
-            } else {
-                selected
-                    .path
-                    .clone()
-                    .ok_or("Codex executable is unavailable")?
-            };
-            (selected.generation, executable)
+            }
+            (selected.generation, selected.path.clone())
+        };
+        let executable = match &self.search {
+            Some(search) => search.resolve().await?,
+            None => executable.ok_or("Codex executable is unavailable")?,
         };
         let version = version(
             &executable,
@@ -488,7 +488,7 @@ impl Provider for CodexProvider {
                 (executable, detected)
             }
             None => {
-                let executable = self.resolve_executable()?;
+                let executable = self.resolve_executable().await?;
                 let detected = version(
                     &executable,
                     &request.workspace,

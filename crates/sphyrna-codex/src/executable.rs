@@ -2,25 +2,33 @@ use std::path::PathBuf;
 
 #[derive(Clone)]
 pub struct ExecutableSearch {
-    path: Vec<PathBuf>,
+    path: Option<Vec<PathBuf>>,
     home: Option<PathBuf>,
     system: Vec<PathBuf>,
 }
 impl ExecutableSearch {
     pub fn environment() -> Self {
-        Self::new(
-            std::env::var_os("PATH")
-                .map(|p| std::env::split_paths(&p).collect())
-                .unwrap_or_default(),
-            std::env::var_os("HOME").map(PathBuf::from),
-            vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()],
-        )
+        Self {
+            path: None,
+            home: std::env::var_os("HOME").map(PathBuf::from),
+            system: vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()],
+        }
     }
     pub fn new(path: Vec<PathBuf>, home: Option<PathBuf>, system: Vec<PathBuf>) -> Self {
-        Self { path, home, system }
+        Self {
+            path: Some(path),
+            home,
+            system,
+        }
     }
-    pub(crate) fn resolve(&self) -> Result<PathBuf, String> {
-        let mut paths = self.path.clone();
+    pub(crate) async fn resolve(&self) -> Result<PathBuf, String> {
+        let mut paths = match &self.path {
+            Some(paths) => paths.clone(),
+            None => sphyrna_runtime::provider_path()
+                .await
+                .map(|path| std::env::split_paths(&path).collect())
+                .unwrap_or_default(),
+        };
         if let Some(home) = &self.home {
             paths.extend([".local/bin", ".cargo/bin", "bin"].map(|p| home.join(p)));
         }
