@@ -2,7 +2,8 @@
 
 Status: draft. The settings mechanism and the `sessionView` data contract are
 implemented. `appearance` and `sidePanels` are connected end to end. The desktop settings
-source connects `sessionView` and `general.autoContinue` to the same store. The [mock-first plan](../archive/mock-first-m1-run.md)
+source connects `sessionView`, `general.autoContinue`, `titleModel` and `editor` to the same
+store. The [mock-first plan](../archive/mock-first-m1-run.md)
 authorizes the storage foundation; individual settings and their meaning remain
 to be specified by the relevant journeys. This is not owner acceptance of the
 UI-facing contract.
@@ -47,7 +48,7 @@ or enforce that restriction on arbitrary values.
   `AppearancePreferences` value in `sphyrna-contracts` (mode, color theme, sidebar,
   conversation and composer transparency, amount, window material, motion). A missing key
   or a field that does not decode uses its default (System, Neutral, all three off, Medium,
-  Frosted, System motion), so a value from another version never blocks startup. The UI saves it
+  Frosted, Full motion), so a value from another version never blocks startup. The UI saves it
   with `saveSetting` and applies mode, theme and motion to the page; the host reads it at
   startup and on every change to set the window's light/dark and the native material.
   A late result from an older save cannot replace a newer pending draft or its feedback.
@@ -70,12 +71,13 @@ or enforce that restriction on arbitrary values.
   - The desktop reads the saved value through `readSettings` and reconciles
     `settingChanged` and `settingRemoved` against the snapshot sequence.
     Changes autosave when chosen. Keep the last committed preferences in use
-    while saving, preserve a failed edit for Retry, and show the save failure.
-    Serialize saves. After an uncertain response, Retry replays the same
-    command id to resolve its receipt before sending newer edits. Accepted
-    writes reconcile through a sequence-fenced settings read, including
-    accepted no-ops. A startup read failure remains visible and retryable,
-    separate from a missing key.
+    while saving. A refused edit keeps its draft and error while other settings
+    save. Editing or reverting that value clears its error. Retry resubmits
+    refused edits with new command ids. Serialize saves. After an uncertain
+    response, Retry replays the same command id to resolve its receipt before
+    sending newer edits. Accepted writes, including no-ops, reconcile through a
+    sequence-fenced settings read. A startup read failure remains visible and
+    retryable, separate from a missing key.
     When SQLite rejects a write and the engine enters its storage-error state,
     writing can succeed again after storage recovers and the engine reopens.
   - Source: the existing

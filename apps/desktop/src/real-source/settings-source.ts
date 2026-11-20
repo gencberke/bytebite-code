@@ -112,12 +112,14 @@ export class RealSettings implements SettingsSource {
     editor: -1
   }
   private readonly edits = new Map<Key, number>()
+  // Keep refused drafts out of the write queue until the user edits or retries them.
+  private readonly refusals = new Map<Key, { revision: number; error: string }>()
   private revision = 0
   private loadGeneration = 0
   private writing = false
   private closed = false
   // A failed transport can hide an accepted write. Replay the exact command before sending new edits.
-  private uncertain?: Write
+  private uncertain?: { write: Write; error: string }
   private readonly submit: (command: Command) => Promise<CommandReceipt>
   private readonly readSettings: () => Promise<SettingsSnapshot>
   private readonly commandId: () => string
@@ -153,7 +155,7 @@ export class RealSettings implements SettingsSource {
       if (this.closed || generation !== this.loadGeneration) return
       this.applySnapshot(snapshot)
       this.publish({ load: undefined })
-      if (this.state.status !== 'error') void this.flush()
+      if (!this.uncertain) void this.flush()
     } catch (error) {
       if (!this.closed && generation === this.loadGeneration)
         this.publish({ load: { status: 'error', error: errorText(error, 'Settings could not be read.') } })
@@ -187,17 +189,21 @@ export class RealSettings implements SettingsSource {
     let edited = false
     for (const key of keys) {
       if (sameSetting(key, draft, previous)) continue
+      this.refusals.delete(key)
       this.edits.set(key, ++this.revision)
       edited = true
     }
     if (!edited) return
-    this.publish({ draft })
+    this.publish({ draft, ...this.saveFeedback(this.writing) })
     if (!this.uncertain) void this.flush()
   }
 
   retry() {
     if (this.state.load?.status === 'error') void this.load()
-    else if (this.state.status === 'error') void this.flush()
+    else if (this.state.status === 'error') {
+      for (const [key, { revision }] of this.refusals) this.edits.set(key, revision)
+      void this.flush()
+    }
   }
 
   private applySnapshot(snapshot: SettingsSnapshot) {
@@ -215,7 +221,11 @@ export class RealSettings implements SettingsSource {
     const { committed, draft } = state
     const next = withSetting(committed, key, value)
     if (sameSetting(key, committed, next)) return state
-    return { ...state, committed: next, draft: this.edits.has(key) ? draft : withSetting(draft, key, value) }
+    return {
+      ...state,
+      committed: next,
+      draft: this.edits.has(key) || this.refusals.has(key) ? draft : withSetting(draft, key, value)
+    }
   }
 
   private publish(patch: Partial<SettingsState>) {
@@ -223,11 +233,18 @@ export class RealSettings implements SettingsSource {
     for (const listener of this.listeners) listener()
   }
 
+  private saveFeedback(saving: boolean): Pick<SettingsState, 'status' | 'error'> {
+    const errors = new Set(Array.from(this.refusals.values(), ({ error }) => error))
+    if (this.uncertain) errors.add(this.uncertain.error)
+    return { status: errors.size ? 'error' : saving ? 'saving' : 'saved', error: [...errors].join(' ') || null }
+  }
+
   private nextWrite(): Write | undefined {
-    if (this.uncertain) return this.uncertain
+    if (this.uncertain) return this.uncertain.write
     for (const [key, revision] of this.edits) {
       if (sameSetting(key, this.state.draft, this.state.committed)) {
         this.edits.delete(key)
+        this.refusals.delete(key)
         continue
       }
       const value = settingValue(key, this.state.draft)
@@ -247,10 +264,11 @@ export class RealSettings implements SettingsSource {
     if (this.closed || this.state.load || this.writing) return
     this.writing = true
     try {
-      let write = this.nextWrite()
-      if (write) this.publish({ status: 'saving', error: null })
-      while (write && !this.closed) {
+      for (let write = this.nextWrite(); write && !this.closed; write = this.nextWrite()) {
         const { key, revision, command } = write
+        this.uncertain = undefined
+        this.refusals.delete(key)
+        this.publish(this.saveFeedback(true))
         let receipt: CommandReceipt
         try {
           receipt = await this.submit(command)
@@ -263,26 +281,22 @@ export class RealSettings implements SettingsSource {
           }
         } catch (error) {
           if (this.closed) return
-          this.uncertain = write
-          this.publish({ status: 'error', error: errorText(error, 'Settings could not be saved.') })
+          this.uncertain = { write, error: errorText(error, 'Settings could not be saved.') }
           return
         }
-        this.uncertain = undefined
         if (this.edits.get(key) === revision) {
-          if (!receipt.accepted) {
-            this.publish({ status: 'error', error: receipt.error ?? 'Settings could not be saved.' })
-            return
-          }
           this.edits.delete(key)
-          this.publish({ draft: withSetting(this.state.draft, key, settingValue(key, this.state.committed)) })
+          if (receipt.accepted) {
+            this.publish({ draft: withSetting(this.state.draft, key, settingValue(key, this.state.committed)) })
+          } else {
+            this.refusals.set(key, { revision, error: receipt.error || 'Settings could not be saved.' })
+          }
         }
         if (this.state.load) break
-        write = this.nextWrite()
       }
-      if (!this.closed) this.publish({ status: 'saved', error: null })
     } finally {
       this.writing = false
-      if (this.edits.size && this.state.status === 'saved') void this.flush()
+      if (!this.closed) this.publish(this.saveFeedback(false))
     }
   }
 }

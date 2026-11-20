@@ -107,6 +107,7 @@ test('a rejected save retains the draft and Retry creates a new command to save 
   assert.equal(settings.read().draft.autoContinue, true)
   assert.equal(settings.read().committed.autoContinue, false)
   settings.retry()
+  assert.equal(settings.read().status, 'saving')
   await setImmediate()
   assert.equal(settings.read().status, 'saved')
   assert.equal(settings.read().committed.autoContinue, true)
@@ -114,6 +115,55 @@ test('a rejected save retains the draft and Retry creates a new command to save 
     writes.map((command) => command.commandId),
     ['1', '2']
   )
+})
+
+test('a refused title model stays visible while an unrelated edit saves and survives reloading', async () => {
+  const title = { providerInstance: 'codex', model: 'old-model', effort: null }
+  const writes = []
+  const reason = 'The title model is no longer available'
+  let saved = snapshot(1)
+  let acceptAutoContinue
+  const settings = source({
+    read: async () => saved,
+    submit: (command) => {
+      writes.push(command)
+      if (command.setting.key === 'titleModel') return Promise.resolve(receipt(false, reason))
+      return new Promise((resolve) => {
+        acceptAutoContinue = () => {
+          saved = snapshot(2, { [auto]: command.setting.value })
+          resolve(receipt(true))
+        }
+      })
+    }
+  })
+  await settings.load()
+  settings.update({ titleModel: title })
+  await setImmediate()
+  assert.equal(settings.read().error, reason)
+
+  settings.update({ autoContinue: true })
+  assert.deepEqual(
+    writes.map((command) => command.setting.key),
+    ['titleModel', auto]
+  )
+  assert.equal(settings.read().error, reason)
+  acceptAutoContinue()
+  await setImmediate()
+  assert.equal(settings.read().committed.autoContinue, true)
+  assert.equal(settings.read().status, 'error')
+  assert.equal(settings.read().error, reason)
+  assert.deepEqual(settings.read().draft.titleModel, title)
+  assert.equal(settings.read().committed.titleModel, null)
+
+  settings.update({ titleModel: null })
+  assert.equal(settings.read().status, 'saved')
+  assert.equal(settings.read().error, null)
+  assert.equal(writes.length, 2)
+
+  const reloaded = source({ read: async () => saved })
+  await reloaded.load()
+  assert.equal(reloaded.read().committed.autoContinue, true)
+  assert.equal(reloaded.read().committed.titleModel, null)
 })
 
 test('Retry resolves an uncertain receipt using the same command id before it sends a newer edit', async () => {
