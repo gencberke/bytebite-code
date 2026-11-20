@@ -1,11 +1,18 @@
 import { defineFixture } from '@/fixtures/define-fixture'
 import { SettingsPage } from './settings-page'
 import { SessionViewSettings } from './settings-sections'
-import { ApplicationSettings, ErrorLogDialog, SettingsSaveStatus } from './application-settings'
+import { ApplicationSettings, SettingsSaveStatus } from './application-settings'
+import { LocalErrorLog } from './local-error-log'
 import { applicationSettings, errorLog } from './application-settings-samples'
-import type { ApplicationSettingsView } from './application-settings-view'
+import type { ApplicationSettingsView, ErrorLogView } from './application-settings-view'
 
-function Sample({ view = applicationSettings }: { view?: ApplicationSettingsView }) {
+function Sample({
+  view = applicationSettings,
+  logView = { status: 'closed', path: '', content: '' }
+}: {
+  view?: ApplicationSettingsView
+  logView?: ErrorLogView
+}) {
   return (
     <div className="h-190 w-275">
       <SettingsPage
@@ -22,8 +29,8 @@ function Sample({ view = applicationSettings }: { view?: ApplicationSettingsView
           onTitleModel={() => {}}
           onTitleEffort={() => {}}
           onEditor={() => {}}
-          onOpenLog={() => {}}
         />
+        <LocalErrorLog view={logView} onOpen={() => {}} onClose={() => {}} onRetry={() => {}} />
       </SettingsPage>
     </div>
   )
@@ -138,23 +145,38 @@ export const titleEndpointUnavailable = defineFixture({
     />
   )
 })
-export const log = defineFixture({
+export const log = defineFixture({ render: () => <Sample logView={errorLog} /> })
+export const logFailed = defineFixture({
+  render: () => <Sample logView={{ ...errorLog, status: 'error', error: 'The local error log could not be read.' }} />
+})
+
+// Pending GEN-27 comparisons with the real host's empty, warning and retry states.
+const localLogPath = '~/Library/Application Support/Sphyrna/diagnostics/errors.jsonl'
+export const connectedLogEmpty = defineFixture({
+  render: () => <Sample logView={{ status: 'ready', path: localLogPath, content: '' }} />
+})
+export const connectedLogWarning = defineFixture({
   render: () => (
-    <>
-      <Sample />
-      <ErrorLogDialog view={errorLog} onClose={() => {}} onRetry={() => {}} />
-    </>
+    <Sample
+      logView={{
+        status: 'ready',
+        path: localLogPath,
+        content:
+          '2026-11-20T12:00:00Z [provider.check] Codex check failed. Check its installation and sign-in, then retry in Settings.',
+        warning: 'Some stored entries could not be read.'
+      }}
+    />
   )
 })
-export const logFailed = defineFixture({
+export const connectedLogFailed = defineFixture({
   render: () => (
-    <>
-      <Sample />
-      <ErrorLogDialog
-        view={{ ...errorLog, status: 'error', error: 'The local error log could not be read.' }}
-        onClose={() => {}}
-        onRetry={() => {}}
-      />
-    </>
+    <Sample
+      logView={{
+        status: 'error',
+        path: '',
+        content: '',
+        error: 'The local error log file could not be read. Check application data permissions and retry.'
+      }}
+    />
   )
 })

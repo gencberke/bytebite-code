@@ -2,7 +2,9 @@ import { useCallback, useSyncExternalStore } from 'react'
 import type { SessionController, SessionControllerState } from '@/app/session-controller'
 import { SettingsPage } from '@/components/settings/settings-page'
 import { ProviderManagement } from '@/components/settings/provider-management'
-import { ApplicationSettings, ErrorLogDialog, SettingsSaveStatus } from '@/components/settings/application-settings'
+import { ApplicationSettings, SettingsSaveStatus } from '@/components/settings/application-settings'
+import { LocalErrorLog } from '@/components/settings/local-error-log'
+import type { DiagnosticsSource } from '@/app-source/diagnostics-source'
 import { AppearanceSettings, SessionViewSettings } from '@/components/settings/settings-sections'
 import type { SettingsPageId } from '@/components/settings/settings-view'
 import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
@@ -17,6 +19,19 @@ function useSettingsPart<State>(
   const subscribe = useCallback((listener: () => void) => source?.subscribe(listener) ?? (() => {}), [source])
   const read = useCallback(() => source?.read(), [source])
   return useSyncExternalStore(subscribe, read)
+}
+
+function SettingsDiagnostics({ source }: { source: DiagnosticsSource }) {
+  const view = useSettingsPart(source)
+  if (!view) return null
+  return (
+    <LocalErrorLog
+      view={view}
+      onOpen={() => source.openLog()}
+      onClose={() => source.closeLog()}
+      onRetry={() => source.retryLog()}
+    />
+  )
 }
 
 export function SettingsScreen({
@@ -38,7 +53,6 @@ export function SettingsScreen({
   const settingsState = useSettingsPart(settings)
   const selectedTitle = settingsState?.draft.titleModel
   const diagnostics = controller.source.diagnostics
-  const diagnosticsState = useSettingsPart(diagnostics)
   const view = settingsState ? applicationSettingsView(settingsState, state.providers) : undefined
   const appearanceSource = controller.source.appearance
   const appearance = useAppearance(appearanceSource)
@@ -99,9 +113,9 @@ export function SettingsScreen({
           onTitleEffort={
             selectedTitle ? (effort) => settings.update({ titleModel: { ...selectedTitle, effort } }) : undefined
           }
-          onOpenLog={diagnostics ? () => diagnostics.openLog() : undefined}
         />
       ) : null}
+      {shown === 'general' && diagnostics ? <SettingsDiagnostics source={diagnostics} /> : null}
       {settings && settingsState && !settingsState.load && shown === 'session-view' ? (
         <SessionViewSettings
           detail={settingsState.draft.detail}
@@ -159,13 +173,6 @@ export function SettingsScreen({
         />
       ) : null}
       {state.error ? <ActionErrorNotice error={state.error} /> : null}
-      {diagnostics && diagnosticsState ? (
-        <ErrorLogDialog
-          view={diagnosticsState}
-          onClose={() => diagnostics.closeLog()}
-          onRetry={() => diagnostics.retryLog()}
-        />
-      ) : null}
     </SettingsPage>
   )
 }

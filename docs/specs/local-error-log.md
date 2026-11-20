@@ -1,7 +1,7 @@
 # Local error log
 
-Status: draft. The engine recorder and read-only desktop command are implemented.
-The Settings viewer and its native verification are pending.
+Status: implemented in the host and General settings. Native verification
+and owner acceptance of the viewer are pending.
 
 Source: [GEN-27](https://linear.app/gencberke/issue/GEN-27),
 [GEN-127](https://linear.app/gencberke/issue/GEN-127),
@@ -59,11 +59,16 @@ has the active file path, up to 64 KiB of rendered text from the most recent
 retained entries, and an optional warning. A readable empty log returns
 empty content. An unavailable or busy log returns an error for the viewer
 to display with Retry. The action reads the host's own files and leaves them
-unchanged.
+unchanged. General → Diagnostics → Open log requests a fresh snapshot. Its
+viewer distinguishes loading, an empty log, usable entries with any host
+warning, and a read error with Retry. It can be opened independently of the
+preferences read. Closing it discards its snapshot and returns focus to
+Open log.
 
 Headless integration checks force real storage open and persistence errors,
 provider check and Turn failures, and a failed recovery of a saved runtime.
 They reopen the log and check both files and rendered output for excluded
 input. Focused file checks cover rotation, the view bound, a redirected
-destination and retry after repair. This proves the backend. The owner still
-needs the assembled Settings interaction.
+destination and retry after repair. The desktop case uses a real provider check
+and disposable log files to exercise the assembled interaction. Pending fixtures
+capture empty, warning and failed reads.

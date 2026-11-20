@@ -107,6 +107,14 @@ restart. It captures the offer and countdown against the fixtures in both
 themes. `--ui-parity --case queue-recovery` covers durable paused work and its
 separate Resume action.
 
+## Local error log
+
+`pnpm test:native --built --ui-parity --case local-error-log` opens the empty
+real log from General, records a typed provider check failure, and checks
+warning and Retry through the actual host and disposable log files. The test
+verifies privacy and focuses Open log after Escape. Light and dark comparisons
+cover empty, warning and failed reads against the pending viewer fixtures.
+
 ## Editor links
 
 `pnpm test:native --built --ui-parity --case editor-links` saves the real

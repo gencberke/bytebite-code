@@ -1,8 +1,9 @@
-// Provisional mock log source; this is not access to an application log on disk.
+/** Local-only, filtered snapshots. The host chooses the log files. */
 export type DiagnosticsState = {
   status: 'closed' | 'loading' | 'ready' | 'error'
   path: string
   content: string
+  warning?: string
   error?: string
 }
 

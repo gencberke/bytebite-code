@@ -10,6 +10,7 @@ import { RealWorkspaceChanges } from './workspace-changes-source'
 import { RealAppearance } from './appearance-source'
 import { RealSidePanels } from './side-panel-source'
 import { RealSettings } from './settings-source'
+import { RealDiagnostics } from './diagnostics-source'
 import { EditorAttempts } from '@/app/editor-attempts'
 
 export function createRealSessionSource(): SessionSource & { appearance: RealAppearance } {
@@ -45,9 +46,11 @@ export function createRealSessionSource(): SessionSource & { appearance: RealApp
     () => invoke('read_settings'),
     () => crypto.randomUUID()
   )
+  const diagnostics = new RealDiagnostics(() => invoke('read_local_error_log'))
   const editor = new EditorAttempts((request) => invoke('open_editor', { request }))
   return {
     appearance,
+    diagnostics,
     editor,
     settings,
     sidePanels,
@@ -114,6 +117,7 @@ export function createRealSessionSource(): SessionSource & { appearance: RealApp
           closed = true
           connection.close()
           settings.close()
+          diagnostics.close()
           editor.close()
           providers.close()
           workControl.close()

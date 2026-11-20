@@ -10,5 +10,6 @@ export type ErrorLogView = {
   status: 'closed' | 'loading' | 'ready' | 'error'
   path: string
   content: string
+  warning?: string
   error?: string
 }

@@ -25,6 +25,7 @@ import { appearanceSettings } from './appearance-settings.mjs'
 import { applicationSettings } from './application-settings.mjs'
 import { scriptedTitles } from './session-titles.mjs'
 import { editorLinks } from './editor-links.mjs'
+import { localErrorLog } from './local-error-log.mjs'
 import { restartContinuation } from './restart-continuation.mjs'
 import { largeFileDiff, unavailableFileDiff } from './file-diff.mjs'
 import { chatScroll } from './chat-scroll.mjs'
@@ -128,6 +129,7 @@ const regions = {
   providerNotice: '[data-slot="provider-version-notice"][data-compatibility="unsupported"]',
   providerRow: '[data-provider-instance="default"]',
   titleSettings: 'section[aria-label="Session titles"]',
+  logDialog: '[data-slot="dialog-content"]',
   editorNotice: '[data-slot="editor-attempt"]',
   claudeUpdateRow: '[data-provider-instance="claude"], [data-provider-instance="claude-default"]',
   providerUpdatePopup: '[role="dialog"][aria-label="Provider updates"]',
@@ -580,6 +582,17 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           new URL(`/fixtures.html?file=components/${file}&state=${state}&bare=1&motion=reduced`, origin).href
         )
         await browser.$('[data-fixture-root]').waitForExist({ timeout: 15000 })
+        if (selection === 'local-error-log') {
+          const expected = {
+            connectedLogEmpty: 'No errors recorded.',
+            connectedLogWarning: 'Some stored entries could not be read.',
+            connectedLogFailed: 'The local error log file could not be read.'
+          }[state]
+          await until(
+            async () => (await browser.$(regions.logDialog).getText()).includes(expected),
+            'requested local log fixture rendered'
+          )
+        }
         if (selection === 'output') {
           const expected = {
             commandOutputSuccess: 'Build step 20 completed',
@@ -708,6 +721,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       const comparison =
         progressComparisons[selection] ??
         providerUpdateComparisons[selection] ??
+        (selection === 'local-error-log' ? logComparison : undefined) ??
         (selection === 'restart-continuation' ? restartPairs : undefined)
       if (selection === 'settings') {
         for (const state of ['connectedGeneral', 'connectedSessionView', 'connectedSaveFailed'])
@@ -1017,6 +1031,13 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await captureFixtures(app, 'restart-continuation')
     })
   }
+  if (only === 'local-error-log') {
+    await scenario('local-error-log', 'ordinary', async (app) => {
+      await localErrorLog(app, (name) => shot(app, name))
+      await captureFixtures(app, 'local-error-log')
+      assert.deepEqual(app.result.missingPairs ?? [], [])
+    })
+  }
   if (only === 'editor-links') {
     await scenario('editor-links', 'editor-links', async (app) => {
       await editorLinks(app, (name) => shot(app, name))
@@ -1204,6 +1225,19 @@ const externalToolPairs = externalToolFixtures.map(([file, state], index) => {
 })
 
 const settingsFixture = 'settings/application-settings'
+const logStates = [
+  ['local-log-empty', 'connectedLogEmpty'],
+  ['local-log-warning', 'connectedLogWarning'],
+  ['local-log-failed', 'connectedLogFailed']
+]
+const logComparison = {
+  fixtures: logStates.map(([, state]) => [settingsFixture, state]),
+  pairs: logStates.map(([id, state]) => ({
+    id,
+    design: [shotName(settingsFixture, state), 'logDialog'],
+    app: [id, 'logDialog']
+  }))
+}
 const editorFixtures = [
   ['editor-missing-file', 'editorMissingFile'],
   ['editor-system-position', 'editorSystemPosition']

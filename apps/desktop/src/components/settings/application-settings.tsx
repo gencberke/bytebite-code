@@ -1,11 +1,10 @@
-import { CircleAlert, FileText } from 'lucide-react'
+import { CircleAlert } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { SettingsChoice, SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
-import type { ApplicationSettingsView, ErrorLogView } from './application-settings-view'
+import type { ApplicationSettingsView } from './application-settings-view'
 
 type Props = {
   view: ApplicationSettingsView
@@ -14,7 +13,6 @@ type Props = {
   onTitleModel?(id: string): void
   onTitleEffort?(effort: string): void
   onEditor?(value: NonNullable<ApplicationSettingsView['editor']>): void
-  onOpenLog?: () => void
 }
 
 /** Pending M1 contents in the existing Settings anatomy. */
@@ -24,8 +22,7 @@ export function ApplicationSettings({
   onAutoContinue,
   onTitleModel,
   onTitleEffort,
-  onEditor,
-  onOpenLog
+  onEditor
 }: Props) {
   const { title, editor } = view
   return (
@@ -122,16 +119,6 @@ export function ApplicationSettings({
           </SettingsRow>
         </SettingsGroup>
       ) : null}
-      {onOpenLog ? (
-        <SettingsGroup title="Diagnostics">
-          <SettingsRow label="Local error log" description="Inspect application errors stored on this computer.">
-            <Button variant="outline" size="sm" onClick={onOpenLog}>
-              <FileText />
-              Open log
-            </Button>
-          </SettingsRow>
-        </SettingsGroup>
-      ) : null}
     </>
   )
 }
@@ -170,43 +157,5 @@ export function SettingsSaveStatus({ view, onRetry }: { view: ApplicationSetting
         'All changes saved'
       )}
     </div>
-  )
-}
-
-export function ErrorLogDialog({ view, onClose, onRetry }: { view: ErrorLogView; onClose(): void; onRetry(): void }) {
-  return (
-    <Dialog
-      open={view.status !== 'closed'}
-      onOpenChange={(open) => {
-        if (!open) onClose()
-      }}
-    >
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>Local error log</DialogTitle>
-          <DialogDescription className="break-all font-mono text-xs">{view.path}</DialogDescription>
-        </DialogHeader>
-        {view.status === 'loading' ? (
-          <p role="status" className="flex items-center gap-2 text-row text-muted-foreground">
-            <Spinner />
-            Reading log…
-          </p>
-        ) : view.status === 'error' ? (
-          <div role="alert" className="space-y-3">
-            <p className="text-row text-destructive">{view.error}</p>
-            <Button variant="outline" onClick={onRetry}>
-              Retry reading log
-            </Button>
-          </div>
-        ) : (
-          <pre
-            aria-label="Error log contents"
-            className="max-h-80 overflow-auto surface-inset p-3 font-mono text-xs whitespace-pre-wrap"
-          >
-            {view.content || 'No errors recorded.'}
-          </pre>
-        )}
-      </DialogContent>
-    </Dialog>
   )
 }
