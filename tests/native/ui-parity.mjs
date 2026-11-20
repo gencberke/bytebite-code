@@ -3,7 +3,7 @@
 // alone in the same native webview at the same viewport; both are saved in light and dark and
 // joined into side-by-side pairs for the owner. Captures are evidence, not acceptance.
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
@@ -311,7 +311,7 @@ async function folders(names) {
 }
 
 // The cases whose captures the fixture/app pairs join: one run, without the behavior cases.
-const pairCases = ['main', 'approval', 'interrupt', 'failure', 'version', 'fixtures']
+const pairCases = ['main', 'approval', 'interrupt', 'failure', 'version', 'setup', 'fixtures']
 
 export async function runUiParityCapture({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
@@ -526,7 +526,9 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await shot(app, 'approval-pending', { keepFocus: true })
     const details = app.browser.$('[data-slot="request-card"]').$('button=Details')
     await details.click()
-    await shot(app, 'approval-details-open')
+    // The card keeps its focus ring in the fixture; the click left focus on Details.
+    await app.browser.execute(() => document.querySelector('[data-slot="request-card"]')?.focus())
+    await shot(app, 'approval-details-open', { keepFocus: true })
     await details.click()
     await app.choose('Allow once')
     await until(async () => app.browser.$('[data-response-submitted="true"]').isExisting(), 'response submitted')
@@ -570,6 +572,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await shot(app, 'failed-folded')
     await openTurns(app)
     await shot(app, 'failed-expanded')
+    await app.expandWork()
+    await shot(app, 'failed-runs-open')
     if (only === 'failure') {
       const excerpt = 'Error: permission denied while loading fixture 私'
       const { browser } = app
@@ -600,6 +604,29 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       }
     }
   })
+
+  // Provider setup that cannot finish: no Codex on the machine, then Codex signed out.
+  await scenario(
+    'setup',
+    'setup',
+    async (app) => {
+      const failedCheck = async (pattern, name) => {
+        await app.connectionDetails()
+        await app.browser.$('input[aria-label="Workspace path"]').setValue(app.workspace)
+        await app.checkCodex()
+        await until(async () => pattern.test(await app.browser.$('[role="alert"]').getText()), 'setup error', 45000)
+        await closeConnectionDetails(app)
+        await shot(app, name)
+      }
+      await failedCheck(/not available/, 'launch-missing')
+      await copyFile(app.scriptedExecutable, app.executable)
+      await failedCheck(/not signed in/, 'launch-signed-out')
+    },
+    async (app) => {
+      app.discoveryRoot = join(app.control, 'discovery')
+      app.executable = join(app.discoveryRoot, 'home', '.local', 'bin', 'codex')
+    }
+  )
 
   // The approved fixtures in the same webview and viewport, then the pairs.
   const captureFixtures = async (app, selection = 'all') => {
@@ -867,6 +894,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
             [
               (comparison && !providerUpdateComparisons[selection]) ||
               pair.id === 'provider-updates-checks' ||
+              pair.id === 'composer-idle' ||
               selection === 'settings' ||
               selection === 'titles' ||
               selection === 'editor-links' ||
@@ -1243,6 +1271,9 @@ const fixtureStates = [
   ['new-session/new-session', 'gitProjectReady'],
   ['new-session/launch-connection', 'ready'],
   ['new-session/launch-connection', 'readyDetailsOpen'],
+  ['new-session/launch-connection', 'missingCli'],
+  ['new-session/launch-connection', 'signedOut'],
+  ['composer/work-modes', 'codexIdle'],
   ['session-requests/approval-card', 'optionDescriptionsInDetails'],
   ['status-bar/status-bar', 'working']
 ]
@@ -1481,7 +1512,7 @@ const pairs = [
   },
   {
     id: 'composer-idle',
-    design: [shotName('composer/composer', 'codexSessionIdle'), 'root'],
+    design: [shotName('composer/work-modes', 'codexIdle'), 'root'],
     app: ['settled-folded', 'dock']
   },
   { id: 'composer-working', design: [shotName('composer/composer', 'workingStop'), 'root'], app: ['working', 'dock'] },
@@ -1524,7 +1555,7 @@ const pairs = [
   {
     id: 'turn-failed',
     design: [shotName('session-timeline/tool-run', 'unconfirmedOutcome'), 'root'],
-    app: ['failed-expanded', 'timeline']
+    app: ['failed-runs-open', 'timeline']
   },
   {
     id: 'turn-failed-notice',
@@ -1571,10 +1602,20 @@ const pairs = [
     design: [shotName('new-session/launch-connection', 'readyDetailsOpen'), 'root'],
     app: ['launch-connection-open', 'center']
   },
+  {
+    id: 'launch-missing',
+    design: [shotName('new-session/launch-connection', 'missingCli'), 'root'],
+    app: ['launch-missing', 'center']
+  },
+  {
+    id: 'launch-signed-out',
+    design: [shotName('new-session/launch-connection', 'signedOut'), 'root'],
+    app: ['launch-signed-out', 'center']
+  },
   ...providerVersionPairs,
   {
     id: 'status-bar',
-    design: [shotName('status-bar/status-bar', 'working'), 'root'],
+    design: [shotName('status-bar/status-bar', 'working'), 'status'],
     app: ['sidebar-with-working', 'status']
   },
   {

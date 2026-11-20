@@ -26,11 +26,9 @@ export async function chatScroll(app) {
     await app.browser.$('[data-slot="session-view"]').getText(),
     /Current work:|Next turn:|Steering is unavailable for this work/
   )
-  assert.equal(
-    await app.browser.$('[data-slot="turn-activity-line"]').isExisting(),
-    false,
-    'ordinary work has no duplicate activity paragraph'
-  )
+  // Ordinary work ends with one working line, the sidebar's ring and "Working" (owner, 2026-11-20).
+  assert.equal(await app.browser.$('[data-slot="turn-activity-line"]').getText(), 'Working')
+  assert.ok(await app.browser.$('[data-slot="turn-activity-line"] [data-slot="working-ring"]').isExisting())
   const session = (await app.identity()).session
   await app.browser.$('button=Show full message').click()
   await app.browser.execute((selector) => {

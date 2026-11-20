@@ -3,7 +3,6 @@
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import { ComposerDemo, type ComposerDemoProps } from '@/components/composer/composer-demo'
 import { contextUsage } from '@/components/composer/composer-samples'
-import { SessionDropdownMenuItems } from '@/components/session-list/session-menu'
 import { ActivityByAttentionSample, ProjectViewSample } from '@/components/session-list/sidebar-samples'
 import { ApprovalCard } from '@/components/session-requests/approval-card'
 import { AwaitingRequestRow } from '@/components/session-requests/awaiting-request-row'
@@ -30,7 +29,8 @@ import { DockedTaskList } from '@/components/session-timeline/docked-task-list'
 import { ToolRun } from '@/components/session-timeline/tool-run'
 import { TurnChangesCard } from '@/components/session-timeline/turn-changes-card'
 import { UserMessage } from '@/components/session-timeline/user-message'
-import { ChangesDemo } from '@/components/changes-panel/changes-demo'
+import { ChangesPanel } from '@/components/changes-panel/changes-panel'
+import { workspaceFiles } from '@/components/changes-panel/changes-samples'
 import { PanelTools } from '@/components/side-panel/panel-tools'
 import { changesTool } from '@/components/side-panel/side-panel-samples'
 import { useSidePanel } from '@/components/side-panel/use-side-panel'
@@ -41,7 +41,6 @@ import desktopBackdrop from '@/fixtures/assets/desktop-backdrop.svg'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { useShortcuts } from '@/lib/use-shortcuts'
 import { AppShell, type TransparencyLevel } from './app-shell'
-import { Landing } from './landing'
 import { SidebarContent } from './sidebar-content'
 import { SidebarNavButton } from './sidebar-nav-button'
 import { SessionTabsDemo } from '@/components/session-tabs/session-tabs-demo'
@@ -83,12 +82,8 @@ function SessionScreen({
   const panel = useSidePanel('fixture', {
     initial: initialPanel ? { fixture: { open: true, tool: initialPanel === 'changes' ? 'changes' : undefined } } : {}
   })
-  // Which scope the panel opens on: the turn whose card asked for it, or all changes.
-  const [changesScope, setChangesScope] = useState('all')
-  const openTurnChanges = (scopeId: string) => {
-    setChangesScope(scopeId)
-    panel.showTool('changes')
-  }
+  // A turn's changes card opens Changes, which shows the workspace's current changes (D-43).
+  const openTurnChanges = () => panel.showTool('changes')
   useShortcuts(
     {
       'toggle-sidebar': () => setSidebarCollapsed((value) => !value),
@@ -135,29 +130,21 @@ function SessionScreen({
         tabs={center && !newSessionOpen ? undefined : <SessionTabsDemo draft={newSessionOpen} />}
         titlebarActions={
           center ? undefined : (
-            <SessionActions
-              sidePanelOpen={panel.open}
-              onSidePanelOpenChange={panel.toggle}
-              onFork={() => undefined}
-              moreMenu={
-                <SessionDropdownMenuItems
-                  view={{ pinned: false, unread: false }}
-                  actions={{
-                    onRename: () => undefined,
-                    onTogglePin: () => undefined,
-                    onToggleUnread: () => undefined,
-                    onFork: () => undefined,
-                    onArchive: () => undefined,
-                    onDelete: () => undefined
-                  }}
-                />
-              }
-            />
+            // The Session's actions live on its tab's "···" (owner, 2026-11-20): the window bar
+            // keeps fork and the side panel only.
+            <SessionActions sidePanelOpen={panel.open} onSidePanelOpenChange={panel.toggle} onFork={() => undefined} />
           )
         }
         rightPanel={
           !panel.open || center ? undefined : panel.tool === 'changes' ? (
-            <ChangesDemo key={changesScope} scopeId={changesScope} onBack={panel.showTools} onClose={panel.close} />
+            <ChangesPanel
+              workspace
+              state={{ kind: 'ready', files: workspaceFiles }}
+              onBack={panel.showTools}
+              onClose={panel.close}
+              onRefresh={() => undefined}
+              onRetry={() => undefined}
+            />
           ) : (
             <PanelTools tools={[changesTool]} onOpen={panel.showTool} onClose={panel.close} />
           )
@@ -178,12 +165,12 @@ function SessionScreen({
   )
 }
 
-/** Fixture wiring: a turn's changes card opens the changes panel on that turn. */
-const OpenTurnChanges = createContext<(scopeId: string) => void>(() => undefined)
+/** Fixture wiring: a turn's changes card opens the Changes panel. */
+const OpenTurnChanges = createContext<() => void>(() => undefined)
 
-function ScreenTurnChangesCard({ scopeId }: { scopeId: string }) {
+function ScreenTurnChangesCard() {
   const open = useContext(OpenTurnChanges)
-  return <TurnChangesCard files={manyFiles} onOpenDiff={() => open(scopeId)} />
+  return <TurnChangesCard files={manyFiles} onOpenDiff={open} />
 }
 
 const settledTurns = (
@@ -207,7 +194,7 @@ const settledTurns = (
       answer={
         <>
           <AssistantMessage message={richAnswer} showControls />
-          <ScreenTurnChangesCard scopeId="turn-2" />
+          <ScreenTurnChangesCard />
         </>
       }
     />
@@ -254,16 +241,6 @@ export const workingWithPendingApproval = defineFixture({
 export const sidebarCollapsed = defineFixture({
   width: 1280,
   render: () => <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} collapsed />
-})
-
-export const landing = defineFixture({
-  width: 1280,
-  render: () => (
-    <SessionScreen
-      sidebar={<ProjectViewSample withCurrent={false} />}
-      center={<Landing onNewSession={() => undefined} onAddProject={() => undefined} />}
-    />
-  )
 })
 
 export const newSession = defineFixture({

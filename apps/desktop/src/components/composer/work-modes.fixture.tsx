@@ -59,16 +59,21 @@ function WorkModeComposer({
   provider,
   planning: initialPlanning = false,
   fullAccess = false,
-  menuOpen = false
+  menuOpen = false,
+  mode: initialMode
 }: {
   provider: 'codex' | 'claude'
   planning?: boolean
   fullAccess?: boolean
   menuOpen?: boolean
+  /** The runtime mode it opens in, when not the provider's first. */
+  mode?: string
 }) {
   const [draft, setDraft] = useState('')
   const [planning, setPlanning] = useState(initialPlanning)
-  const [mode, setMode] = useState(fullAccess ? 'full-access' : provider === 'codex' ? 'read-only' : 'manual')
+  const [mode, setMode] = useState(
+    initialMode ?? (fullAccess ? 'full-access' : provider === 'codex' ? 'read-only' : 'manual')
+  )
   const model = provider === 'codex' ? { id: 'gpt-6-luna', label: 'GPT-6 Luna' } : { id: 'haiku', label: 'Haiku 5.5' }
 
   return (
@@ -119,3 +124,6 @@ export const claudePlan = defineFixture({ render: () => <WorkModeComposer provid
 export const claudeModeMenu = defineFixture({ render: () => <WorkModeComposer provider="claude" planning menuOpen /> })
 export const codexFullAccess = defineFixture({ render: () => <WorkModeComposer provider="codex" fullAccess /> })
 export const claudeFullAccess = defineFixture({ render: () => <WorkModeComposer provider="claude" fullAccess /> })
+
+/** An idle Codex Session in the mode a new one starts in, beside the real app's idle composer. */
+export const codexIdle = defineFixture({ render: () => <WorkModeComposer provider="codex" mode="workspace-write" /> })

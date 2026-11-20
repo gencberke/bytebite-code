@@ -1,6 +1,12 @@
-import { MessageSquare, Plus, SquarePen, X } from 'lucide-react'
+import { Ellipsis, MessageSquare, Plus, SquarePen, X } from 'lucide-react'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import type { ProviderView } from '@/components/session-list/session-list-view'
+import {
+  SessionDropdownMenuItems,
+  type SessionMenuActions,
+  type SessionMenuView
+} from '@/components/session-list/session-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
 import { cn } from '@/lib/class-names'
@@ -21,15 +27,28 @@ type SessionTabStripProps = {
   onClose: (id: string) => void
   /** Opens the draft in a new tab. */
   onNewTab: () => void
+  /** A Session tab's actions, the sidebar row's menu; the draft has none. */
+  menu?: (id: string) => { view: SessionMenuView; actions: SessionMenuActions } | undefined
+  /** Fixtures only: the tab whose menu renders open. */
+  openMenuId?: string
 }
 
 /**
  * The open Sessions along the window bar, after Capy's window tabs: one strip, on the chrome
  * above the panel. A tab names its Session after its provider's mark; state stays in the sidebar.
- * Its close button appears on hover, on focus and on the current tab. The last tab, when it is the
- * draft, has nothing to close.
+ * Its close button appears on hover, on focus and on the current tab; a Session's "···" beside it
+ * appears on hover and focus only (owner, 2026-11-20). The last tab, when it is the draft, has
+ * nothing to close.
  */
-export function SessionTabStrip({ tabs, currentId, onSelect, onClose, onNewTab }: SessionTabStripProps) {
+export function SessionTabStrip({
+  tabs,
+  currentId,
+  onSelect,
+  onClose,
+  onNewTab,
+  menu,
+  openMenuId
+}: SessionTabStripProps) {
   const lone = tabs.length === 1 && tabs[0]?.draft
   return (
     <nav
@@ -40,12 +59,19 @@ export function SessionTabStrip({ tabs, currentId, onSelect, onClose, onNewTab }
       {tabs.map((tab) => {
         const current = tab.id === currentId
         const Icon = tab.draft ? SquarePen : MessageSquare
+        const actions = tab.draft ? undefined : menu?.(tab.id)
         return (
           <div
             key={tab.id}
             data-slot="session-tab"
             data-current={current ? 'true' : undefined}
-            className="group/tab relative flex h-control-sm max-w-56 min-w-24 grow basis-56 items-center rounded-md text-sidebar-secondary-foreground transition-control can-hover:hover:bg-sidebar-row-hover data-[current=true]:bg-sidebar-row-current data-[current=true]:text-sidebar-foreground"
+            className={cn(
+              'group/tab relative flex h-control-sm max-w-56 min-w-24 grow basis-56 items-center rounded-md text-sidebar-secondary-foreground transition-control',
+              // The current tab keeps its fill under the pointer; another tab keeps its wash while its menu is open.
+              current
+                ? 'bg-sidebar-row-current text-sidebar-foreground'
+                : 'can-hover:hover:bg-sidebar-row-hover has-data-[state=open]:bg-sidebar-row-hover'
+            )}
           >
             <RowButton
               variant="quiet"
@@ -54,10 +80,17 @@ export function SessionTabStrip({ tabs, currentId, onSelect, onClose, onNewTab }
               onClick={() => onSelect(tab.id)}
               className={cn(
                 'h-full gap-2 pr-2 pl-2 text-row',
-                // Room for the close button only where it shows: always without a pointer, otherwise
-                // on the current, hovered or focused tab.
+                // Room for the buttons only where they show: always without a pointer, otherwise
+                // the close button's on the current tab and both on a hovered, focused or open one.
                 !lone &&
-                  'pr-8 can-hover:pr-2 can-hover:group-hover/tab:pr-8 can-hover:group-focus-within/tab:pr-8 can-hover:group-data-[current=true]/tab:pr-8'
+                  !actions &&
+                  'pr-8 can-hover:pr-2 can-hover:group-hover/tab:pr-8 can-hover:group-focus-within/tab:pr-8 can-hover:group-data-[current=true]/tab:pr-8',
+                actions &&
+                  current &&
+                  'pr-12 can-hover:pr-8 can-hover:group-hover/tab:pr-12 can-hover:group-focus-within/tab:pr-12 can-hover:group-has-data-[state=open]/tab:pr-12',
+                actions &&
+                  !current &&
+                  'pr-12 can-hover:pr-2 can-hover:group-hover/tab:pr-12 can-hover:group-focus-within/tab:pr-12 can-hover:group-has-data-[state=open]/tab:pr-12'
               )}
             >
               {tab.provider?.mark ? (
@@ -67,13 +100,34 @@ export function SessionTabStrip({ tabs, currentId, onSelect, onClose, onNewTab }
               )}
               <span className="min-w-0 flex-1 truncate">{tab.title}</span>
             </RowButton>
+            {actions ? (
+              <DropdownMenu modal={false} defaultOpen={openMenuId === tab.id}>
+                <DropdownMenuTrigger asChild>
+                  <IconButton
+                    size="2xs"
+                    label={`Session actions: ${tab.title}`}
+                    tooltip="Session actions"
+                    className="absolute right-7 can-hover:opacity-0 can-hover:group-hover/tab:opacity-100 can-hover:group-focus-within/tab:opacity-100 data-[state=open]:opacity-100"
+                  >
+                    <Ellipsis />
+                  </IconButton>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  className="min-w-52"
+                  onFocusOutside={openMenuId === tab.id ? (event) => event.preventDefault() : undefined}
+                >
+                  <SessionDropdownMenuItems view={actions.view} actions={actions.actions} />
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
             {lone ? null : (
               <IconButton
                 size="2xs"
                 label={`Close ${tab.title}`}
                 tooltip="Close tab"
                 onClick={() => onClose(tab.id)}
-                className="absolute right-1 can-hover:opacity-0 can-hover:group-hover/tab:opacity-100 can-hover:group-focus-within/tab:opacity-100 can-hover:group-data-[current=true]/tab:opacity-100"
+                className="absolute right-1 can-hover:opacity-0 can-hover:group-hover/tab:opacity-100 can-hover:group-focus-within/tab:opacity-100 can-hover:group-data-[current=true]/tab:opacity-100 can-hover:group-has-data-[state=open]/tab:opacity-100"
               >
                 <X />
               </IconButton>

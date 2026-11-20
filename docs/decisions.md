@@ -510,7 +510,9 @@ Owner decided on 2026-11-13 while reviewing the first parity pairs:
 4. Approval options are labels only, as in the design. A provider's explanation
    of each option appears under Details.
 5. The launch view keeps the collapsed Connection details row. Its open state
-   gets its own fixture, which the owner still has to approve.
+   gets its own fixture, which the owner still has to approve. *Superseded by
+   [D-55](#d-55-design-parity-choices-from-the-first-native-comparison):
+   the row goes.*
 6. A reply streams in as it arrives. When the Turn fails or is interrupted, the
    opened Turn keeps showing the cut-off text the owner already saw, even though
    it is not saved and a relaunch will not show it.
@@ -733,6 +735,8 @@ uncommitted changes; detailed Git and branch management can follow later.
   staging, commits, branch actions or checkpoint writes are implied.
 - Remove the Current work, Next turn and unavailable-steering explanation
   paragraphs above the composer and its duplicate ordinary Working activity line.
+  *The working line came back in another form under
+  [D-55](#d-55-design-parity-choices-from-the-first-native-comparison).*
   Keep the Turn status and actionable Stop, queue, Resume and actual
   guidance receipts. Model/options remain in the existing controls.
 
@@ -1072,3 +1076,35 @@ the floor versions, the indicator's form in an icon-only status bar, whether
 new work for a provider is refused while its update runs, confirmation, Quit
 during an update, and how the latest version is looked up without network code
 in the engine.
+
+## D-55: Design parity choices from the first native comparison
+
+Status: accepted
+
+Owner, 2026-11-20, looking at the first fixture/app pairs of the redesign
+([GEN-130](https://linear.app/gencberke/issue/GEN-130)):
+
+1. **Connection details goes.** New session shows no Connection details row,
+   departing from D-37 item 5. Version and command live in Settings ›
+   Providers; the folder comes from the Project picker. The row today also
+   holds the manual workspace field that native cases use, so the app keeps
+   it until a folder can be chosen another way (GEN-140).
+2. **Session actions on the tab.** A Session's actions sit behind a "···" on
+   its tab, shown on hover and focus beside the close button; the sidebar
+   row's menus repeat them. The window bar keeps fork and the side panel but
+   no "More" menu, so Quit is ⌘Q and the app menu, which wait for provider
+   work as the menu item did.
+3. **Stop stays in the composer.** While a Turn works, Stop holds the send
+   button's place even when a draft is written, as the fixture shows; Enter
+   still queues or steers the draft. There is no separate Stop above the
+   composer.
+4. **A working line, with the ring.** A working Turn ends with a line again,
+   which D-43 had removed as a duplicate: the ring that marks an agent at work
+   in the sidebar, then "Working". No hourglass; with reduced motion the ring
+   stands still.
+5. **Fixtures.** The landing, which the app never shows, retires with its
+   composite. `app-shell:changesOpen` shows the workspace Changes panel of D-43.
+
+Why: each choice follows what the owner saw in the real app beside its
+design; where the real app and the fixture disagreed, the owner chose per
+case rather than by rule.

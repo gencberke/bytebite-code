@@ -47,7 +47,7 @@ export type SessionMenuActions = {
 
 type Entry = { label: string; icon: LucideIcon; onSelect: () => void; destructive?: boolean; groupStart?: boolean }
 
-/** One list for both menus, so the sidebar's context menu and the titlebar's "More" never drift apart. */
+/** One list for every menu, so the sidebar row's menus and the tab's "···" never drift apart. */
 function entries(view: SessionMenuView, actions: SessionMenuActions): Entry[] {
   return [
     { label: 'Rename', icon: Pencil, onSelect: actions.onRename },
@@ -67,7 +67,7 @@ function entries(view: SessionMenuView, actions: SessionMenuActions): Entry[] {
   ]
 }
 
-/** The session's actions as the titlebar's "More" menu items. */
+/** The session's actions as dropdown menu items: the row's and the tab's "···". */
 export function SessionDropdownMenuItems({ view, actions }: { view: SessionMenuView; actions: SessionMenuActions }) {
   return entries(view, actions).map((entry) => (
     <MenuEntry key={entry.label} entry={entry} separator={<DropdownMenuSeparator />}>
@@ -119,7 +119,7 @@ type SessionContextMenuProps = {
   children: ReactNode
 }
 
-/** Right-click on a session row or card. The same actions as the titlebar's "More" menu. */
+/** Right-click on a session row or card. The same actions as its "···" menu. */
 export function SessionContextMenu({ title, view, actions, children }: SessionContextMenuProps) {
   return (
     <ContextMenu>
