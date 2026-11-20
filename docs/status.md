@@ -29,23 +29,16 @@ baseline and owner acceptance remain distinct. The working foundation includes:
 - Task tracking moved to Linear; old codes are translated in the
   [old identifier map](backlog.md#old-identifiers).
 
-The M1 engine includes named provider profiles, managed workspaces, next-message
-model selection, Codex steering, guarded restart continuation and saved progress
-and usage. It also provides [message attachments](specs/message-attachments.md),
-[editor links](specs/editor-links.md), [title generation](specs/projects-and-sessions.md)
-and a [local error log](specs/local-error-log.md). The assembled engine has
-headless coverage with SQLite and scripted provider processes.
+The M1 integration connects managed workspaces, next-message model and effort,
+Codex steering, reported task and usage data, and restart continuation.
+General and Session view settings save through the real app, including the
+title model and preferred editor. Provider profiles, file and image attachments,
+editor links and the local error log have real app routes. Provider version
+warnings and updates follow [D-54](decisions.md#d-54-provider-versions-follow-t3-code).
 
-The real app can start a Session in a managed workspace without choosing a
-Project. Saved Sessions accept a new model and effort for the next message.
-Codex Default can steer a working Turn with a new or queued message. The
-conversation shows the task list and usage that a provider reports. The
-initial comparison with the redesigned fixtures covers the connected screens;
-the [design checkpoint](design/ui-implementation-checkpoint.md) names their
-reference. The [M1 closeout plan](plans/m1-closeout.md) records the initial
-assessment and the agreed order for the remaining connections, packaging,
-review and acceptance. Provider versions and updates follow
-[D-54](decisions.md#d-54-provider-versions-follow-t3-code).
+The [M1 closeout plan](plans/m1-closeout.md) keeps the starting assessment
+and agreed order. See the issue results for checks of the assembled build.
+Packaging and owner acceptance are separate steps.
 
 ## Now and next
 
@@ -65,12 +58,14 @@ Two things shape every remaining feature:
   is compared with ([checkpoint](design/ui-implementation-checkpoint.md)). The
   approval covers their look; states the design walk-through
   ([GEN-30](https://linear.app/gencberke/issue/GEN-30)) still lists as pending
-  keep that status. The baseline is pinned when the owner accepts native
-  fixture/app pairs for every connected surface
-  ([GEN-130](https://linear.app/gencberke/issue/GEN-130)); no surface has been
-  compared yet ([UI parity](workflows/ui-parity.md)). Design and engine may advance separately;
-  a feature closes only when the real app matches the approved design
-  ([separate tracks](workflows/journey.md#design-and-engine-on-separate-tracks)).
+  keep that status.
+  The first native comparisons are recorded in
+  [GEN-130](https://linear.app/gencberke/issue/GEN-130). The owner's follow-up
+  choices are in [D-55](decisions.md#d-55-design-parity-choices-from-the-first-native-comparison).
+  The [design checkpoint](design/ui-implementation-checkpoint.md) records
+  the resulting references. The owner accepts the baseline using native
+  fixture/app pairs for connected surfaces
+  ([UI parity](workflows/ui-parity.md)).
 - **Code structure:** the structure changes from the architecture plan are open
   under [GEN-55](https://linear.app/gencberke/issue/GEN-55). Each one is the first step of the feature it blocks
   ([architecture](architecture.md#planned-structure-changes)). The larger

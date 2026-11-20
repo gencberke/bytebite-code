@@ -9,30 +9,21 @@ accept it. The owner agreed this order on 2026-11-20; each track starts when
 the owner assigns a session to it. State and ownership are in the linked
 issues, not here.
 
-## Where M1 stands
+## Starting assessment and assembled source
 
-Read from source at `5ae29b7` on 2026-11-20; `pnpm check --quick` passed 15 of
-15 on that tree (`artifacts/check/2026-11-20T10-04-31.408Z`). The app was not
-launched and no native case was run for this assessment.
+The starting assessment was a source read at `5ae29b7` on 2026-11-20.
+`pnpm check --quick` passed 15 of 15 on that tree
+(`artifacts/check/2026-11-20T10-04-31.408Z`). It included no app launch or
+native cases. The core Codex and Claude workflows were connected. Most of the
+remaining gaps were at the real Session source: the mock supplied the relevant
+ports, while the real source did not yet supply settings, diagnostics,
+attachments, workspaces or restart continuation.
 
-- **Engine:** every M1 capability has an implementation with headless tests.
-  The gaps that matter are listed under [engine and adapter fixes](#2-engine-and-adapter-fixes).
-- **Design:** the redesigned fixtures cover most M1 states. The missing and
-  pending states are listed under [design parity](#3-design-parity).
-- **Real app:** the core loop is connected for Codex and Claude (first message,
-  follow-up, approvals, answering questions, Stop, queue with Resume, restart
-  and resume, Projects, current Changes, paged history, work modes and Plan,
-  provider checks, Appearance). Most features finished in the engine on
-  2026-11-20 are not connected.
-
-One cause explains most of the gap. `createRealSessionSource()` in
-`apps/desktop/src/real-source/session-source.ts` supplies appearance, side
-panels, the history reader, providers, conversation, work control and workspace
-Changes. It supplies no `settings`, `diagnostics`, `attachments`, `workspaces`
-or `history` (recovery) part. The screens already hide what a missing part
-would feed, so each feature appears once its real part exists. The mock source
-implements all of these parts: the UI seam exists and the real implementation
-is what is missing. Settings therefore shows only Appearance and Providers.
+The assembled source connects those flows along with next-message model
+selection, Codex steering, reported progress, provider profiles and update
+actions. The tables below retain the baseline gaps and agreed sequence. See
+the issue results for evidence on the assembled build. The design checkpoint,
+packaging and owner review have their own criteria.
 
 ## Tracks, order and ownership
 
@@ -53,7 +44,7 @@ Tracks 1 and 2 touch different files (`apps/desktop/src` against `crates/` and
 
 In this order. Sizes: small is up to half a day, medium about a day, large more.
 
-| # | Result | Issue | Missing in the real app | Size |
+| # | Result | Issue | Gap at the starting assessment | Size |
 | --- | --- | --- | --- | --- |
 | 1 | Start a Session without a Project | [GEN-18](https://linear.app/gencberke/issue/GEN-18) | No `workspaces` part, so the launch never offers the managed target. The engine now refuses a chosen folder without a Project (`crates/sphyrna-engine/src/setup.rs:125-127`), so a projectless start is closed in the ordinary build. Native cases set `SPHYRNA_WORKSPACE` and do not cover it | Small to medium |
 | 2 | Change model and effort for the next message in a saved Session | [GEN-19](https://linear.app/gencberke/issue/GEN-19) | `real-source/work-control-source.ts` reports `canConfigureSelection: false` and refuses a selection; nothing sends `configureSessionModel` | Small |
@@ -80,13 +71,12 @@ Two structure changes are prerequisites, in narrow form:
   owned by the composer and keyed by the engine's draft identity. Rows 1 to 4
   need neither change.
 
-Each row closes with a native case for its flow. Today no automatic check on
-the real app covers any of rows 1 to 11
-([GEN-104](https://linear.app/gencberke/issue/GEN-104)).
+Each row closes with a native case for its flow. The baseline coverage gap for
+rows 1 to 11 was recorded in [GEN-104](https://linear.app/gencberke/issue/GEN-104).
 
 ### 2. Engine and adapter fixes
 
-| Result | Issue | Today |
+| Result | Issue | Gap at the starting assessment |
 | --- | --- | --- |
 | A Codex request to approve an MCP tool is answered instead of ending the Turn | [GEN-131](https://linear.app/gencberke/issue/GEN-131) | Any server request other than command, file or permission approval and questions gets an error and fails the Turn (`crates/sphyrna-codex/src/approval.rs:159`). T3 Code maps the elicitation request to an approval |
 | A Codex question with a field the adapter does not know still shows | [GEN-132](https://linear.app/gencberke/issue/GEN-132) | An unknown field fails the Turn (`crates/sphyrna-codex/src/question.rs:24-33`) |
@@ -105,34 +95,27 @@ check (`crates/sphyrna-claude/src/lib.rs:266-278`). The owner judged on
 
 ### 3. Design parity
 
-[GEN-130](https://linear.app/gencberke/issue/GEN-130), with
-[GEN-30](https://linear.app/gencberke/issue/GEN-30)'s pending states. The real
-screens add almost no markup of their own (`screens/` has two class names), so
-a surface follows the redesign once its feature is connected. What a static
-read found:
+The first native comparisons and the owner's
+[D-55](../decisions.md#d-55-design-parity-choices-from-the-first-native-comparison)
+choices are recorded in [GEN-130](https://linear.app/gencberke/issue/GEN-130).
+Commit `d42b6f5` restores the Working line with the sidebar ring, updates
+`app-shell:changesOpen` to show workspace Changes, retires the landing fixture
+and refines the capture pairs. The tab-actions menu has a pending fixture.
+The [design checkpoint](../design/ui-implementation-checkpoint.md) records the
+remaining design references and their approval status.
 
-- **States with no fixture:** the launch picker in its managed ("Without a
-  project") state; an image preview; attachments on a queued message; the
-  provider add dialog, remove confirmation, empty list and save error (the
-  composite has them); a visible "renamed" title; the provider update states
-  in the status bar and on the provider card
-  ([GEN-137](https://linear.app/gencberke/issue/GEN-137)).
-- **Settings references:** the owner chose `settings/application-settings`
-  for General and the compact `settings:providers` list for Providers, as recorded
-  in [surfaces](../design/surfaces.md). The `settings:general` sidebar rows stay
-  in M2. The real Providers page uses the compact layout in `ProviderManagement`.
-- **Other fixture differences:** `app-shell:changesOpen` shows the legacy per-Turn
-  panel where the real app shows the workspace panel. The real app never renders
-  `app-shell:landing`.
-- **Placement differences to settle:** the launch adds notices and the
-  connection row between the controls and the composer; the queue renders in
-  the work dock, while `composer:workingQueue*` shows it above the composer.
-- **Absent by engine data:** the latest-turn line in Session rows
-  ([GEN-123](https://linear.app/gencberke/issue/GEN-123)), "Thought for…"
-  on reasoning, and sending or failed delivery on a user message.
-- **Only a native comparison settles:** window material and translucency,
-  traffic-light placement on the window bar, tone steps under WebKit, the
-  Glass composer, focus and hover.
+General uses `settings/application-settings` and Providers uses the compact
+layout from `settings:providers`, as recorded in [surfaces](../design/surfaces.md).
+The `settings:general` sidebar rows stay in M2. The managed launch, attachment
+preview and queued attachment states have comparison fixtures. GEN-130
+also tracks placement differences around launch notices and the work dock.
+The starting assessment recorded missing data for the latest-turn preview
+([GEN-123](https://linear.app/gencberke/issue/GEN-123)), reasoning duration and
+message delivery states.
+
+App material and translucency, traffic-light placement, WebKit tone steps,
+the Glass composer, focus and hover need native comparison. Keep individual
+native behavior, fixture parity and owner acceptance distinct.
 
 ### 4. Packaging
 
@@ -190,8 +173,8 @@ The owner approved the five provider-update choices recorded in
 [GEN-80](https://linear.app/gencberke/issue/GEN-80) and [D-54](../decisions.md#d-54-provider-versions-follow-t3-code).
 
 The M1 Settings references are settled in [surfaces](../design/surfaces.md).
-Whether the landing fixture stays (GEN-130) and the packaging choices above
-remain open.
+D-55 retires the landing fixture. The first-install packaging choices above
+remain with the owner.
 
 ## Acceptance and checks
 
@@ -205,11 +188,13 @@ remain open.
   the new protocol path.
 - Native cases open windows. Run only the cases of the changed flow and say so
   first; a full native run needs the owner's word (D-48).
-- No live-model run is authorized by this plan.
+- For the installed-provider acceptance cases in this closeout, the owner
+  authorized Codex `gpt-6-luna` at medium effort and Claude
+  `claude-haiku-5-5` at medium effort. Other live-model runs need separate
+  permission.
 
 ## Implementation review
 
-- **State:** not reviewed.
-- **Last review:** none. The assessment above is a read of the source before
-  the work, not a review of it.
-- **Open findings:** not assessed.
+The starting assessment above predates the integration.
+[GEN-29](https://linear.app/gencberke/issue/GEN-29) records the assembled
+review, its observed checks and any remaining owner acceptance.
