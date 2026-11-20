@@ -61,7 +61,14 @@ owner for runtime records, backfilling earlier records as `default`. Migration
 steps share one transaction, preserve existing data and follow the same
 non-destructive rules on failure or unknown newer versions.
 
-Startup recovery interrupts every active Turn, expires live Requests and is idempotent. It does not replay effects. History is readable without provider availability and while owned-runtime recovery runs. Before any new provider work, application-owned runtime records are reaped; failure retains the record and refuses work. Cleanup identifies only owned work, not unrelated processes. This does not undo workspace changes or prove their cessation at the instant of host loss. Explicit Quit awaits owned runtime cleanup and saves truthful interrupted state.
+Startup recovery interrupts every active Turn, expires live Requests and is idempotent. It does not replay effects. History is readable without provider availability and while owned-runtime recovery runs. Before any new provider work, application-owned runtime records are reaped; failure retains the record and refuses work. Cleanup identifies only owned work, not unrelated processes. This does not undo workspace changes or prove their cessation at the instant of host loss.
+
+Recovery saves the interruption and settles lost Requests before exposing any
+[restart continuation](session-continuation.md#restart-continuation).
+Explicit Quit durably marks active Turns interrupted before waiting for runtime
+cleanup. A subsequent process loss during that cleanup therefore keeps work
+held. The saved Turn includes recent automatic continuation provenance so the
+retry limit survives process loss.
 
 D-39 adds a separate passive provider check at application startup, described in
 the provisional [provider-check spec](provider-checks.md). It may inspect version,

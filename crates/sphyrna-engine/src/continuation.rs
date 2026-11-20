@@ -147,6 +147,7 @@ impl Engine {
                 .map(|c| c.default_modes)
         });
         let turn = Turn {
+            automatic_restart_chain: None,
             work_modes: modes.clone(),
             position: turn_position,
             id: turn_id.clone(),

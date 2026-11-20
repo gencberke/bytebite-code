@@ -3,6 +3,7 @@ use rusqlite::{Connection, params};
 
 fn turn(session: &str, position: u32) -> Turn {
     Turn {
+        automatic_restart_chain: None,
         work_modes: None,
         id: format!("turn-{position}"),
         session_id: session.into(),
@@ -1532,6 +1533,7 @@ fn normalized_turn(store: &HistoryStore, session: &str, id: &str) -> Turn {
         .unwrap();
     let value = page.entries.into_iter().find(|turn| turn.id == id).unwrap();
     Turn {
+        automatic_restart_chain: None,
         work_modes: None,
         id: value.id,
         session_id: value.session_id,
@@ -2352,7 +2354,7 @@ fn indexed_startup_recovery_expires_submitted_questions_without_reading_cold_bod
             );
             assert_eq!(store.summaries().unwrap()[0], summary);
         } else {
-            assert_eq!(outcome.unwrap(), sequence + 4);
+            assert_eq!(outcome.unwrap().0, sequence + 4);
             let raw: String = store
                 .connection
                 .query_row("SELECT payload FROM requests LIMIT 1", [], |row| row.get(0))

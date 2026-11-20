@@ -107,6 +107,7 @@ impl Engine {
                 ));
             }
             Ok(SessionControl {
+                restart_continuation: state.restart_view(session_id),
                 epoch: state.epoch.clone(),
                 sequence: state.sequence,
                 session_id: session_id.into(),

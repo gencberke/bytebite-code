@@ -110,6 +110,10 @@ impl TurnStatus {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Turn {
+    // Recent contiguous automatic recovery attempts, in chronological order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub automatic_restart_chain: Option<Vec<f64>>,
     #[serde(default)]
     pub work_modes: Option<WorkModes>,
     #[serde(default)]
@@ -350,10 +354,25 @@ pub struct ProviderProfile {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+pub struct RestartContinuation {
+    pub session_id: String,
+    pub turn_id: String,
+    pub reason: String,
+    pub can_continue: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub auto_continue_at: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub provider_profiles: Option<Vec<ProviderProfile>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub restart_continuations: Option<Vec<RestartContinuation>>,
     pub epoch: String,
     #[serde(default)]
     pub provider_checks: Vec<ProviderCheck>,
@@ -496,6 +515,10 @@ pub enum EngineUpdate {
         fragment: String,
         trim_start_bytes: u32,
         output_dropped_bytes: Option<u32>,
+    },
+    RestartContinuationChanged {
+        session_id: String,
+        continuation: Option<RestartContinuation>,
     },
     SessionControlChanged {
         session_id: String,
@@ -667,6 +690,16 @@ pub enum Command {
         command_id: String,
         session_id: String,
     },
+    ContinueInterruptedTurn {
+        command_id: String,
+        session_id: String,
+        turn_id: String,
+    },
+    CancelRestartContinuation {
+        command_id: String,
+        session_id: String,
+        turn_id: String,
+    },
     SendMessage {
         command_id: String,
         session_id: String,
@@ -718,6 +751,8 @@ impl Command {
             | Self::RemoveQueuedMessage { command_id, .. }
             | Self::PauseQueue { command_id, .. }
             | Self::ResumeQueue { command_id, .. }
+            | Self::ContinueInterruptedTurn { command_id, .. }
+            | Self::CancelRestartContinuation { command_id, .. }
             | Self::SendMessage { command_id, .. }
             | Self::AcknowledgeVersion { command_id, .. }
             | Self::StartSession { command_id, .. }
@@ -978,6 +1013,7 @@ pub fn typescript() -> String {
         Item::decl(&config),
         Session::decl(&config),
         Project::decl(&config),
+        RestartContinuation::decl(&config),
         Snapshot::decl(&config),
         EngineEvent::decl(&config),
         ConnectionEvent::decl(&config),

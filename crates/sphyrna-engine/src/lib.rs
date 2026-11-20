@@ -15,6 +15,7 @@ mod provider_profiles;
 mod provider_registry;
 mod question;
 mod queue;
+mod restart_continuation;
 mod session_state;
 mod setup;
 mod workspace_changes;
@@ -101,6 +102,8 @@ struct State {
     response_permits: HashMap<String, HashMap<String, ResponsePermit>>,
     acknowledged_versions: HashSet<(String, String)>,
     runtime_recovery_error: Option<String>,
+    restart_offers: HashMap<String, restart_continuation::Offer>,
+    restart_ready: bool,
 }
 impl State {
     fn cancel_provider_check(&mut self, instance: &str) {
@@ -133,7 +136,14 @@ impl State {
             .contains(&(instance.to_string(), version.to_string()))
     }
     fn snapshot(&self) -> Snapshot {
+        let restart_continuations: Vec<_> = self
+            .order
+            .iter()
+            .filter_map(|id| self.restart_view(id))
+            .collect();
         Snapshot {
+            restart_continuations: (!restart_continuations.is_empty())
+                .then_some(restart_continuations),
             epoch: self.epoch.clone(),
             provider_checks: self.provider_checks.values().cloned().collect(),
             provider_profiles: (!self.providers.active_profiles.is_empty())
@@ -544,6 +554,8 @@ impl Engine {
             response_permits: HashMap::new(),
             acknowledged_versions: HashSet::new(),
             runtime_recovery_error: None,
+            restart_offers: HashMap::new(),
+            restart_ready: false,
         };
         let mut owned = vec![];
         let loaded = store.and_then(|mut store| {
@@ -557,10 +569,11 @@ impl Engine {
             }
             let runtimes = store.owned_runtimes()?;
             let positions = summaries.iter().map(|summary|store.positions(&summary.id)).collect::<Result<Vec<_>,_>>()?;
-            let sequence = history_recovery::startup_with_registry(&mut store, &mut summaries, Some(&state.providers), "Application lost its live connection. This Turn was interrupted; unfinished content was not saved.", now())?;
+            let (sequence, restart_offers) = history_recovery::startup_with_registry(&mut store, &mut summaries, Some(&state.providers), "Application lost its live connection. This Turn was interrupted; unfinished content was not saved.", now())?;
             state.projects=projects;
             state.settings=settings;
             state.sequence=sequence;
+            state.restart_offers=restart_offers;
             owned=runtimes;
             for (summary,(next_turn,next_item)) in summaries.into_iter().zip(positions) {
                 state.order.push(summary.id.clone());
@@ -764,6 +777,7 @@ impl Engine {
         if let Some(job) = state.startup_check_waiter.take() {
             job.abort();
         }
+        state.restart_offers.clear();
         self.publish(state, EntityUpdate::StorageChanged { storage });
         let checking: Vec<_> = state
             .provider_checks
@@ -780,6 +794,7 @@ impl Engine {
         }
     }
     fn sequence_exhausted(state: &mut State) {
+        state.restart_offers.clear();
         state.storage = Some(StorageState {
             path: state
                 .storage
@@ -1255,13 +1270,14 @@ impl Engine {
         }
     }
     pub fn dispatch(&self, command: Command) -> CommandReceipt {
-        self.dispatch_prepared(command, None, None)
+        self.dispatch_prepared(command, None, None, None)
     }
     fn dispatch_prepared(
         &self,
         command: Command,
         prepared: Option<PreparedVersion>,
         mut managed_workspace: Option<ManagedWorkspace>,
+        restart_ticket: Option<String>,
     ) -> CommandReceipt {
         let mut state = self.0.state.lock().unwrap();
         match state
@@ -1293,6 +1309,8 @@ impl Engine {
             | Command::PauseQueue { session_id, .. }
             | Command::ResumeQueue { session_id, .. }
             | Command::SendMessage { session_id, .. }
+            | Command::ContinueInterruptedTurn { session_id, .. }
+            | Command::CancelRestartContinuation { session_id, .. }
             | Command::Interrupt { session_id, .. }
             | Command::RenameSession { session_id, .. }
             | Command::PinSession { session_id, .. }
@@ -1305,8 +1323,17 @@ impl Engine {
             receipt.error = Some("History is unavailable; no command was accepted".into());
             return receipt;
         }
+        if prepared.is_none()
+            && let Command::ContinueInterruptedTurn { session_id, .. } = &command
+            && state.preparing_restart(session_id, command.id())
+        {
+            // A competing delivery must not save a refusal over this command's receipt.
+            receipt.error = Some("Continuation is already being prepared.".into());
+            return receipt;
+        }
         let needs_latest = match &command {
             Command::SendMessage { session_id, .. }
+            | Command::ContinueInterruptedTurn { session_id, .. }
             | Command::QueueMessage { session_id, .. }
             | Command::ResumeQueue { session_id, .. }
             | Command::Interrupt { session_id, .. } => Some(session_id.as_str()),
@@ -1342,6 +1369,7 @@ impl Engine {
         let mut changes = vec![];
         let mut effect = None;
         let mut next_selection = None;
+        let was_auto_continue = state.auto_continue();
         if state.closing {
             receipt.error = Some("Application is shutting down".into());
         } else {
@@ -1399,6 +1427,11 @@ impl Engine {
                 Command::SaveSetting { setting, .. } => {
                     if setting.key == provider_profiles::SETTING_KEY {
                         receipt.error = Some("Provider profiles require a provider command".into());
+                    } else if setting.key == restart_continuation::SETTING
+                        && !setting.value.is_boolean()
+                    {
+                        receipt.error =
+                            Some("Automatic continuation requires a boolean setting".into());
                     } else if setting.key.trim().is_empty() {
                         receipt.error = Some("Setting key must not be empty".into());
                     } else {
@@ -1661,11 +1694,48 @@ impl Engine {
                         });
                     }
                 }
+                Command::ContinueInterruptedTurn {
+                    session_id,
+                    turn_id,
+                    ..
+                } => {
+                    effect = self.prepare_restart(
+                        &mut state,
+                        &mut receipt,
+                        &mut changes,
+                        restart_continuation::Attempt {
+                            session_id: &session_id,
+                            turn_id: &turn_id,
+                            ticket: restart_ticket.as_deref(),
+                            prepared: prepared.is_some(),
+                        },
+                    );
+                }
+                Command::CancelRestartContinuation {
+                    session_id,
+                    turn_id,
+                    ..
+                } => {
+                    if self.can_cancel_restart(&state, &session_id, &turn_id) {
+                        receipt.accepted = true;
+                        receipt.turn_id = Some(turn_id);
+                    } else {
+                        receipt.error = Some("No continuation is scheduled for this Turn.".into());
+                    }
+                }
                 Command::SendMessage {
                     session_id, text, ..
                 } => {
-                    effect =
-                        self.send_message(&state, &mut receipt, &mut changes, session_id, text);
+                    effect = self.send_message(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        session_id.clone(),
+                        text,
+                    );
+                    if effect.is_some() && prepared.is_none() {
+                        self.disarm_restart(&mut state, &session_id);
+                    }
                 }
                 Command::AnswerRequest {
                     session_id,
@@ -1840,6 +1910,7 @@ impl Engine {
                                 pending_questions: 0,
                             };
                             let turn = Turn {
+                                automatic_restart_chain: None,
                                 work_modes: modes.clone(),
                                 id: turn_id.clone(),
                                 session_id: session_id.clone(),
@@ -2043,6 +2114,7 @@ impl Engine {
                         result,
                     }),
                     managed_workspace,
+                    restart_ticket,
                 );
                 drop(guard);
                 return receipt;
@@ -2143,7 +2215,10 @@ impl Engine {
                 receipt.accepted = false;
                 receipt.turn_id = None;
                 receipt.session_id = match &command {
-                    Command::SendMessage { session_id, .. } => Some(session_id.clone()),
+                    Command::SendMessage { session_id, .. }
+                    | Command::ContinueInterruptedTurn { session_id, .. } => {
+                        Some(session_id.clone())
+                    }
                     _ => None,
                 };
                 receipt.error = Some(error);
@@ -2200,7 +2275,25 @@ impl Engine {
         if let Some(selected) = next_selection {
             state.selected_session = selected;
         }
+        if state.auto_continue() != was_auto_continue {
+            self.restart_setting_changed(&mut state);
+        }
+        if let Command::ContinueInterruptedTurn { session_id, .. } = &command {
+            self.finish_restart(&mut state, session_id, &receipt, restart_ticket.as_deref());
+        }
         if receipt.accepted {
+            match &command {
+                Command::SendMessage { session_id, .. }
+                | Command::DeleteSession { session_id, .. }
+                | Command::QueueMessage { session_id, .. } => {
+                    self.remove_restart(&mut state, session_id)
+                }
+                Command::CancelRestartContinuation { session_id, .. }
+                | Command::Interrupt { session_id, .. } => {
+                    self.disarm_restart(&mut state, session_id)
+                }
+                _ => {}
+            }
             match &command {
                 Command::PauseQueue { session_id, .. } => {
                     Self::cancel_queued_admissions(&state, session_id, None);
@@ -2417,6 +2510,16 @@ impl Engine {
         ) = {
             let mut state = self.0.state.lock().unwrap();
             state.closing = true;
+            state.restart_offers.clear();
+            if !Self::storage_failed(&state) {
+                let changes = recovery(
+                    &state,
+                    "Application closed during this Turn. Unfinished content was not saved; work outcome is unconfirmed.",
+                );
+                if !changes.is_empty() {
+                    self.transition(&mut state, changes, None, true);
+                }
+            }
             for permits in state.response_permits.values() {
                 for permit in permits.values() {
                     permit.revoke();
@@ -2481,16 +2584,6 @@ impl Engine {
         let recovery_worker = self.0.recovery_worker.lock().unwrap().take();
         if let Some(worker) = recovery_worker {
             let _ = tokio::task::spawn_blocking(move || worker.join()).await;
-        }
-        let mut state = self.0.state.lock().unwrap();
-        if !Self::storage_failed(&state) {
-            let changes = recovery(
-                &state,
-                "Application closed during this Turn. Unfinished content was not saved; work outcome is unconfirmed.",
-            );
-            if !changes.is_empty() {
-                self.transition(&mut state, changes, None, true);
-            }
         }
     }
 }

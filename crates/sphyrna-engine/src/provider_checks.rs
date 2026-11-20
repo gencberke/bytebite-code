@@ -172,6 +172,7 @@ impl Engine {
     }
 
     fn start_unchecked(&self, state: &mut State) {
+        self.start_restart_continuations(state);
         let pending: Vec<_> = state
             .provider_checks
             .values()

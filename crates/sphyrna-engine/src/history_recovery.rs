@@ -44,7 +44,7 @@ pub(super) fn startup(
     summaries: &mut [SessionSummary],
     notice: &str,
     timestamp: f64,
-) -> Result<u32, String> {
+) -> Result<(u32, HashMap<String, super::restart_continuation::Offer>), String> {
     startup_with_registry(store, summaries, None, notice, timestamp)
 }
 
@@ -54,7 +54,7 @@ pub(super) fn startup_with_registry(
     registry: Option<&super::ProviderRegistry>,
     notice: &str,
     timestamp: f64,
-) -> Result<u32, String> {
+) -> Result<(u32, HashMap<String, super::restart_continuation::Offer>), String> {
     let tx = store.connection.transaction().map_err(|e| e.to_string())?;
     let mut sequence: u32 = tx
         .query_row("SELECT sequence FROM metadata WHERE id=1", [], |row| {
@@ -265,8 +265,39 @@ pub(super) fn startup_with_registry(
     }
 
     let mut interrupted = HashSet::new();
+    let mut offers = HashMap::new();
     let mut changes = 0_u32;
     for mut turn in active {
+        let summary = summaries
+            .iter()
+            .find(|summary| summary.id == turn.session)
+            .expect("validated active Session");
+        if turn.header.status == TurnStatus::Working
+            && turn.pending.is_empty()
+            && summary.queue.entries.is_empty()
+            && summary
+                .provider_conversation_reference
+                .as_ref()
+                .is_some_and(|id| !id.trim().is_empty())
+        {
+            // Accepted input alone is not evidence that a provider Turn started.
+            let observed: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind<>'\"userMessage\"')",
+                params![turn.session, turn.header.id], |row| row.get(0),
+            ).map_err(|error| error.to_string())?;
+            if observed {
+                offers.insert(
+                    turn.session.clone(),
+                    super::restart_continuation::Offer::new(
+                        turn.header.id.clone(),
+                        turn.header
+                            .automatic_restart_chain
+                            .clone()
+                            .unwrap_or_default(),
+                    ),
+                );
+            }
+        }
         for mut pending in turn.pending {
             pending.request.status = RequestStatus::Expired;
             pending.request.uncertain = pending.request.selected_option.is_some()
@@ -393,5 +424,5 @@ pub(super) fn startup_with_registry(
     for (index, summary) in summary_updates {
         summaries[index] = summary;
     }
-    Ok(sequence)
+    Ok((sequence, offers))
 }

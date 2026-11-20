@@ -2,7 +2,10 @@
 
 Status: implemented (2026-11-13; strict-reviewed under the owner's overnight authorization; deterministic T1–T8, headless invariants and live LT1/LT2/L2 passed; evidence in [continuation delivery record](../archive/session-continuation-brief.md)).
 Source: D-24, D-26, D-28, D-29; inventory O1, O3, O6, O9, O10 (recovery only),
-O18, P1, P7 and S4; [session lifecycle](session-lifecycle.md), which this builds on. The installed
+O18, P1, P7 and S4; restart behavior follows D-39, D-50, D-51 and T3 Code
+`bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`,
+`apps/server/src/orchestration-v2/RestartContinuation.ts`.
+[Session lifecycle](session-lifecycle.md), which this builds on. The installed
 `codex-cli 0.167.0` stable schema (generated 2026-11-12) has `thread/resume`,
 `thread/read`, `thread/fork`, `turn/steer` and `thread/revert`. Observed runtime behavior and limits are recorded in
 [codex-continuation-findings.md](../reference/codex-continuation-findings.md). The adapter passes explicit resume parameters and
@@ -17,7 +20,7 @@ with `--resume` under the same rules. It also covers the two
 Codex daily-use decisions that touch the same adapter loop: untested versions
 (D-28) and unsupported activity (D-29).
 
-Continuing after a restart is explicit and uses the provider's saved
+Continuing after a restart uses the provider's saved
 conversation. [Queued messages](queued-messages-draft.md) covers the lifecycle
 of waiting work.
 
@@ -51,8 +54,41 @@ of waiting work.
 | Active Turn | A request that blocks on an answer Sphyrna cannot give | Unchanged: explicit capability error and bounded cleanup. |
 | Active Turn | Command output grows past the bound | Keep the most recent 8 MiB (the existing frame bound, D-29), show a marker with how much was dropped, continue. The individual JSON frame guard remains separate. |
 
-After Quit or loss and relaunch, a continuable Session is read without the
-provider, as today. Continuing is always an explicit send.
+After Quit or loss and relaunch, saved history is readable before provider
+checks finish. A follow-up can use the ordinary composer or, when eligible, the
+restart continuation controls.
+
+## Restart continuation
+
+An unexpected restart can offer continuation for the last Turn when it was
+working, has a saved provider Item showing that work began, and has a confirmed
+conversation reference. The original provider instance and its home must still
+be available. A Turn already stopping, a Quit, a lost callback, or any held
+queue entry prevents an offer. Startup finishes reaping the previous app's
+owned runtimes before exposing the offer.
+
+**Continue now** starts a new follow-up in the original Session. It asks the
+provider to check whether an interrupted state-changing action already took
+effect or is still running before repeating it, and to report uncertainty when
+it cannot verify the outcome. The follow-up resumes the original conversation
+with the usual admission checks. No old message, command or callback is
+replayed. A refused admission keeps the offer available for a manual retry and
+ends any countdown.
+
+Automatic continuation is off by default. With it enabled, eligible offers
+start an engine-owned ten-second countdown. The saved setting is
+`general.autoContinue`. **Cancel** clears the countdown for that offer and
+leaves **Continue now** available. Disabling the setting disarms automatic
+continuation, including while admission is checking the provider. A fresh
+message supersedes a scheduled continuation. The engine rechecks the offer,
+the original Turn, the provider binding and the queue after admission checks,
+before committing the new Turn. Offers and deadlines belong to the recovery run
+that created them.
+
+The engine limits a contiguous chain to three automatic continuation Turns in
+five minutes. It saves that provenance with the new Turn, so restarting does
+not reset the limit. A manual follow-up ends the chain.
+
 
 ## Next-message model selection
 
@@ -79,6 +115,10 @@ remaining queue. The saved choice remains available to change.
 ## Commands and events
 
 - Send a message to a Session: command id, Session id, text.
+- Continue interrupted Turn or cancel restart continuation: command id, Session
+  id, interrupted Turn id.
+- The connection snapshot, Session control and sequenced restart-continuation
+  updates carry the current offer and optional deadline.
 - Acknowledge an untested provider version: command id, provider instance, version.
 - Session summaries say whether the Session is continuable and, if not, why.
 - Provider availability carries the detected version and whether it is in the tested list.
