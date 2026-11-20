@@ -805,6 +805,23 @@ unconfirmed even when its Turn completes, because the wire closure has no
 answer-specific outcome. Installed-provider question/Plan fidelity remains a
 separate live gate; these cases establish neither full J05 nor owner acceptance.
 
+For the connection path, `pnpm test:native --built --ui-parity --case
+question-lifecycle` exercises Answer, Stop with an unanswered question, and
+host loss with another unanswered question in one scripted run. The pending
+comparison preserves the fixture's Cancel control. The app offers Answer or
+Stop while its provider blocks for a response.
+
+Installed runs are explicit and use disposable workspaces. Run `pnpm
+test:native --built --installed-questions --live --case codex` or the same
+command with `--case claude`. Each sends one synthetic read-only Plan Turn,
+using the authorized GPT-6 Luna or Claude Haiku 5.5 at medium effort. Before
+Send the case checks the selected model ID and displayed effort against the
+provider catalog. Unexpected blockers fail the case and trigger app cleanup.
+The visible card and correlated transport establish the actual answer. Claude also
+checks that a native ExitPlanMode proposal produces a saved Plan and the
+provider receives a denial for the mode change. A provider that never issues
+the native request does not satisfy the case.
+
 The `--ui-parity --case questions` flow also saves consistent SQLite backups at
 submitted and settled boundaries, with schema/sequence/hash provenance. The
 [paged-history v6 fixtures](../tests/fixtures/paged-history/README.md) were exported

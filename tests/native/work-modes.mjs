@@ -31,7 +31,7 @@ async function modeAppearance(app, name) {
   await app.appearance(`${name}-narrow`)
   await app.browser.setWindowSize(size.width, size.height)
 }
-async function chooseMode(app, label) {
+export async function chooseMode(app, label) {
   const trigger = app.browser.$('button[aria-label^="Permissions:"]')
   await trigger.waitForDisplayed({ timeout: 15000 })
   await trigger.click()
@@ -41,7 +41,7 @@ async function chooseMode(app, label) {
   await option.click()
   await until(async () => (await trigger.getAttribute('aria-label')).includes(label), `selected ${label}`)
 }
-async function planning(app, on) {
+export async function planning(app, on) {
   const toggle = app.browser.$('button[aria-pressed]=Plan')
   await toggle.waitForDisplayed()
   if ((await toggle.getAttribute('aria-pressed')) !== String(on)) await toggle.click()

@@ -1,10 +1,11 @@
-# Question Requests — draft
+# Question Requests
 
-Status: draft, implemented provisionally in the engine and shared UI. A bounded
-Codex blocking subset is connected and scripted-native verified; the full
-question contract, installed-provider app fidelity and owner acceptance remain
-open. The [Claude Code](claude-code.md) adapter maps `AskUserQuestion` to a
-Question; its native case (CL3) runs only in the live Claude acceptance.
+Status: agreed for the supported blocking Codex questions and [Claude Code](claude-code.md)
+`AskUserQuestion`. The real app offers Answer and Stop. The owner approved
+keeping the separate Cancel action in the design preview. Scripted native
+coverage includes host loss, and installed-provider checks exercise answer
+delivery on both adapters. The connected card awaits owner review in
+[GEN-20](https://linear.app/gencberke/issue/GEN-20).
 
 Sources: [J05 Request research](../reference/journey-j05-requests-findings.md),
 the [Codex spec](codex.md), and T3 Code at

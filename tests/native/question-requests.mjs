@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { writeFile } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { until } from './codex-app.mjs'
 import { captureStore, crash, inspect, passiveStartup } from './durable-history.mjs'
@@ -181,5 +181,56 @@ export async function questionExpiry(app) {
   assert.equal((await replies(app)).length, 0)
   app.result.assertions.push(
     'A native closure before submission expires the Request without sending a partial draft or failing the Turn; no uncertain-delivery claim without an accepted answer'
+  )
+}
+
+/** One native lifecycle case with an accepted answer and two questions left unanswered. */
+export async function questionOpenLifecycle(app, capture) {
+  const answered = await start(app)
+  await answerDraft(app)
+  await capture('question-answer-or-stop')
+  await submit(app, answered)
+  await app.gate('resolution')
+  await receipt(app).waitForDisplayed()
+  assert.equal(stored(app, answered).requests[0].status, 'expired')
+  assert.equal(stored(app, answered).requests[0].uncertain, true)
+  assert.match(await receipt(app).getText(), /The answer may not have reached the provider/)
+  await app.gate('continue')
+  await app.terminal('completed', { expand: false })
+  await app.gone()
+  for (const gate of ['resolution', 'continue']) await rm(join(app.control, gate))
+
+  await app.newSession()
+  const stopped = await start(app)
+  await answerDraft(app)
+  await app.browser.$('button[aria-label="Stop the agent"]').click()
+  await receipt(app).waitForDisplayed()
+  assert.equal(await card(app).isExisting(), false)
+  assert.match(await receipt(app).getText(), /Cancelled/)
+  assert.doesNotMatch(await receipt(app).getText(), /violet-lantern|may not have reached/)
+  assert.equal(stored(app, stopped).requests[0].status, 'cancelled')
+  assert.equal((await replies(app)).length, 1, 'Stop sends no answer for the open question')
+  await app.gate('interrupt-terminal')
+  await app.terminal('interrupted', { expand: false })
+  await app.gone()
+  await rm(join(app.control, 'interrupt-terminal'))
+
+  await app.newSession()
+  const lost = await start(app)
+  await answerDraft(app)
+  await crash(app)
+  const before = await app.records()
+  await app.open()
+  const startup = await passiveStartup(app, before)
+  await app.selectSession(lost)
+  await receipt(app).waitForDisplayed()
+  assert.equal(await card(app).isExisting(), false)
+  assert.equal(stored(app, lost).requests[0].status, 'expired')
+  assert.match(await receipt(app).getText(), /No longer answerable/)
+  assert.doesNotMatch(await receipt(app).getText(), /violet-lantern|may not have reached/)
+  assert.equal((await replies(app)).length, 1, 'restart sends no answer for the open question')
+  assert.deepEqual(await app.records(), startup, 'opening the expired question sends no provider work')
+  app.result.assertions.push(
+    'The offered answer was sent once and remained uncertain after native closure. Stop cancelled an unanswered question. Host loss expired an unanswered callback. Neither action sent the unsubmitted draft or invented delivery uncertainty.'
   )
 }

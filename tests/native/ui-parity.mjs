@@ -59,7 +59,13 @@ import {
 import { withHistoryResources } from './history-resource-sampling.mjs'
 import { historyPressure, historyPressureFixtures } from './history-pressure.mjs'
 import { captureSteeringReceiptFixtures, nextModel, queuedRecovery, queuedWork } from './queued-work.mjs'
-import { questionAnswers, questionExpiry, questionRestart, questionStop } from './question-requests.mjs'
+import {
+  questionAnswers,
+  questionExpiry,
+  questionOpenLifecycle,
+  questionRestart,
+  questionStop
+} from './question-requests.mjs'
 import { externalToolActivity } from './tool-activity.mjs'
 
 const VIEWPORT = { width: 1280, height: 850 }
@@ -149,6 +155,7 @@ const regions = {
   attachmentPreview: '[role="dialog"]',
   attachmentQueue: '[data-slot="queued-messages"]',
   request: '[aria-label="Approval request"]',
+  question: '[aria-label="Question from the agent"]',
   toolRun: '[data-slot="tool-run"]',
   taskDock: '[data-slot="docked-task-list"]',
   contextPopup: '[data-slot="popover-content"]',
@@ -749,6 +756,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         (selection === 'local-error-log' ? logComparison : undefined) ??
         (selection === 'provider-profiles' ? providerProfilesComparison : undefined) ??
         (selection === 'provider-checks' ? providerChecksComparison : undefined) ??
+        (selection === 'question-lifecycle' ? questionComparison : undefined) ??
         (selection === 'restart-continuation' ? restartPairs : undefined)
       if (selection === 'settings') {
         for (const state of ['connectedGeneral', 'connectedSessionView', 'connectedSaveFailed'])
@@ -1094,6 +1102,14 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await captureFixtures(app, 'restart-continuation')
     })
   }
+  if (only === 'question-lifecycle') {
+    await scenario('question-lifecycle', 'question-number', async (app) => {
+      await questionOpenLifecycle(app, (name) => shot(app, name))
+      await captureFixtures(app, 'question-lifecycle')
+      assert.deepEqual(app.result.missingPairs ?? [], [])
+      app.result.parityDifference = 'The fixture shows Cancel. Live blocking questions offer Answer or Stop.'
+    })
+  }
   if (only === 'local-error-log') {
     await scenario('local-error-log', 'ordinary', async (app) => {
       await localErrorLog(app, (name) => shot(app, name))
@@ -1301,6 +1317,17 @@ const externalToolPairs = externalToolFixtures.map(([file, state], index) => {
   return { id, design: [shotName(file, state), 'toolRun'], app: [id, 'toolRun'] }
 })
 
+const questionFixture = ['session-requests/question-card', 'twoQuestionsOnSecond']
+const questionComparison = {
+  fixtures: [questionFixture],
+  pairs: [
+    {
+      id: 'question-answer-or-stop',
+      design: [shotName(...questionFixture), 'question'],
+      app: ['question-answer-or-stop', 'question']
+    }
+  ]
+}
 const settingsFixture = 'settings/application-settings'
 const logStates = [
   ['local-log-empty', 'connectedLogEmpty'],

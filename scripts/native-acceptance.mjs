@@ -14,6 +14,9 @@ if (!/utf-?8/i.test(process.env.LC_ALL || process.env.LC_CTYPE || process.env.LA
 // Exit codes: 0 passed, 1 failed, 3 nothing failed but physical input was not exercised.
 const UNVERIFIED_EXIT = 3
 const selectedCase = process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : undefined
+const installedQuestions = process.argv.includes('--installed-questions')
+if (installedQuestions && (!process.argv.includes('--live') || !['codex', 'claude'].includes(selectedCase)))
+  throw new Error('Installed questions require --live --case codex or --live --case claude')
 if (process.argv.includes('--installed-titles')) {
   if (!process.argv.includes('--live') || !['codex', 'claude'].includes(selectedCase))
     throw new Error('Installed titles require --live --case codex or --live --case claude')
@@ -46,8 +49,9 @@ if (!process.argv.includes('--runner')) {
       {
         // Replaced by the runner. "unverified" is reserved for physical input that was not exercised.
         status: 'running',
-        suite:
-          installedTitles || process.argv.includes('--work-modes')
+        suite: installedQuestions
+          ? 'installed-questions'
+          : installedTitles || process.argv.includes('--work-modes')
             ? installedTitles
               ? 'installed-titles'
               : 'work-modes'
@@ -168,6 +172,7 @@ if (!process.argv.includes('--runner')) {
         host,
         ...(process.argv.includes('--live') ? ['--live'] : process.argv.includes('--codex') ? ['--codex'] : []),
         ...(installedTitles ? ['--installed-titles'] : []),
+        ...(installedQuestions ? ['--installed-questions'] : []),
         ...(process.argv.includes('--work-modes') ? ['--work-modes'] : []),
         ...(process.argv.includes('--claude') ? ['--claude'] : []),
         ...(process.argv.includes('--history') ? ['--history'] : []),
@@ -250,7 +255,12 @@ await copyFile('apps/desktop/src-tauri/tauri.acceptance.conf.json', join(run, 't
 const service = await import('@wdio/tauri-service')
 const results = []
 try {
-  if (process.argv.includes('--installed-titles')) {
+  if (installedQuestions) {
+    const { runInstalledQuestions } = await import('../tests/native/installed-questions.mjs')
+    const directory = join(run, 'installed-questions')
+    await runInstalledQuestions({ service, binary, run: directory, only: selectedCase })
+    results.push({ suite: 'installed-questions', status: 'passed', results: 'installed-questions/results.json' })
+  } else if (process.argv.includes('--installed-titles')) {
     const { runInstalledTitles } = await import('../tests/native/session-titles.mjs')
     const directory = join(run, 'installed-titles')
     await mkdir(directory, { recursive: true })

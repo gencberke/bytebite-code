@@ -23,7 +23,7 @@ Implemented identifies a domain with an accepted implementation baseline, not a 
 | [Passive provider checks](provider-checks.md) | draft, provisional engine foundation | Startup, workspace, retry, instance fencing and check failures, connected for Codex and Claude; profile edits recheck the affected binding. |
 | [Session continuation](session-continuation.md) | implemented | Fresh-runtime resume, ownership recovery and T/LT obligations. |
 | [Queued messages](queued-messages-draft.md) | draft; add, remove, resume and dispatch are built and connected | FIFO, automatic holds, restart and dispatch failure. The desktop offers Resume for held work (D-51). Editing and reordering are outside M1 (D-39). |
-| [Question Requests](question-requests-draft.md) | draft; answering is built for Codex and Claude | Question shapes, answer correlation, cancellation and uncertainty. Cancelling one question is not built. |
+| [Question Requests](question-requests-draft.md) | agreed for blocking Codex and Claude questions | Question shapes, Answer and Stop, answer correlation, and uncertain delivery. |
 | [Git capture](git-capture.md) | draft, provisional standalone foundation | Repository detection, capture and diff; not connected to Turn settlement or Revert. |
 | [Current workspace Changes](workspace-changes.md) | draft; connected source and selected native flow verified | Read-only staged/unstaged/untracked Git query, Pierre panel and refresh/retry/copy. The owner accepted the panel in scope on 2026-11-15; no Turn/checkpoint scope or Git write. |
 | [Projects and Sessions](projects-and-sessions.md) | agreed for managed launch | Project and Session organization, managed workspaces, separate title model and PJ obligations. |
