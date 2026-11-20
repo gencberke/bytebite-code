@@ -659,13 +659,27 @@ and release performance still need their own evidence.
   [GEN-162](https://linear.app/gencberke/issue/GEN-162): the merged rules
   (`28d7dd0`) and the module map, explicit imports and grouped `State`
   (`00fc02f`) landed; a Session's live resources with one owner is under
-  way. Decisions as functions are
-  [GEN-163](https://linear.app/gencberke/issue/GEN-163) (the first Turn),
-  [GEN-158](https://linear.app/gencberke/issue/GEN-158) (one admission
-  check, its three uneven rules settled against T3 Code and the specs) and
+  way. Decisions as functions landed: [GEN-163](https://linear.app/gencberke/issue/GEN-163)
+  (the first Turn, `69e0186`), [GEN-158](https://linear.app/gencberke/issue/GEN-158)
+  (one admission check, `5b8acca`, In Review for its texts) and
   [GEN-164](https://linear.app/gencberke/issue/GEN-164) (Stop, answer and
-  steer). The UI lane started with
-  [GEN-98](https://linear.app/gencberke/issue/GEN-98), history recovery.
+  steer, `59c5810`). The UI lane started with
+  [GEN-98](https://linear.app/gencberke/issue/GEN-98), history recovery;
+  [GEN-165](https://linear.app/gencberke/issue/GEN-165) (`2f72ede`),
+  [GEN-166](https://linear.app/gencberke/issue/GEN-166) (`87a8eaa`) and
+  [GEN-156](https://linear.app/gencberke/issue/GEN-156) (`26636ec`) fixed
+  defects found on the way, and a streamed fragment now re-renders only its
+  row ([GEN-170](https://linear.app/gencberke/issue/GEN-170), `4b83945`).
+  Adapters and host: [GEN-167](https://linear.app/gencberke/issue/GEN-167)
+  moved the encoders to their adapters (`07fd68d`), shares the executable
+  search and setup probe (`9b77ea7`) and states the per-protocol rule once
+  (`aee2df2`); the JSONL transport and async cleanup are next, then
+  [GEN-168](https://linear.app/gencberke/issue/GEN-168) and
+  [GEN-169](https://linear.app/gencberke/issue/GEN-169). Old stage codes
+  left the live documents ([GEN-53](https://linear.app/gencberke/issue/GEN-53)).
+  Still to come: the rest of UI state (narrow stores, the Session screen
+  extractions, the mock world's retirement), the contracts items, the
+  recorded baseline and the measured speed items, then round close.
 - **Last review:** the four defects closed on the assembled tree at
   `3c4465c`, each with a regression test that failed before its fix:
   [GEN-150](https://linear.app/gencberke/issue/GEN-150) (`e92f766`; a first
