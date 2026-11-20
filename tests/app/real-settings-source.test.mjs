@@ -150,3 +150,45 @@ test('Retry resolves an uncertain receipt using the same command id before it se
   assert.equal(settings.read().status, 'saved')
   assert.equal(settings.read().committed.autoContinue, false)
 })
+
+test('title choice is opt-in, remains committed on failed clear, and reconciles the removal on Retry', async () => {
+  const key = 'titleModel'
+  const selection = { providerInstance: 'claude', model: 'haiku', effort: null }
+  const writes = []
+  let current = snapshot(1)
+  const settings = source({
+    read: async () => current,
+    submit: async (command) => {
+      writes.push(command)
+      if (command.kind === 'saveSetting') {
+        current = snapshot(2, { [key]: command.setting.value })
+        return receipt(true)
+      }
+      if (writes.length === 2) return receipt(false, 'Could not clear')
+      current = snapshot(3)
+      return receipt(true)
+    }
+  })
+  await settings.load()
+  assert.equal(settings.read().draft.titleModel, null)
+  assert.deepEqual(writes, [])
+  settings.update({ titleModel: selection })
+  await setImmediate()
+  assert.deepEqual(settings.read().committed.titleModel, selection)
+  settings.update({ titleModel: null })
+  await setImmediate()
+  assert.equal(settings.read().status, 'error')
+  assert.equal(settings.read().draft.titleModel, null)
+  assert.deepEqual(settings.read().committed.titleModel, selection)
+  settings.retry()
+  await setImmediate()
+  assert.equal(settings.read().status, 'saved')
+  assert.equal(settings.read().committed.titleModel, null)
+  settings.event(changed(2, key, selection))
+  assert.equal(settings.read().draft.titleModel, null)
+  assert.deepEqual(writes, [
+    { kind: 'saveSetting', commandId: '1', setting: { key, value: selection } },
+    { kind: 'clearSetting', commandId: '2', key },
+    { kind: 'clearSetting', commandId: '3', key }
+  ])
+})

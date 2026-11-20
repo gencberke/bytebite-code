@@ -81,6 +81,10 @@ export function SettingsScreen({
           onAutoContinue={(autoContinue) => settings.update({ autoContinue })}
           onEditor={(editor) => settings.update({ editor })}
           onTitleModel={(id) => {
+            if (!id) {
+              settings.update({ titleModel: null })
+              return
+            }
             for (const instance of state.providers?.instances ?? []) {
               const model = instance.models.find(
                 (entry) => titleChoiceId({ providerInstance: instance.id, model: entry.id }) === id

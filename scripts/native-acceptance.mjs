@@ -14,6 +14,10 @@ if (!/utf-?8/i.test(process.env.LC_ALL || process.env.LC_CTYPE || process.env.LA
 // Exit codes: 0 passed, 1 failed, 3 nothing failed but physical input was not exercised.
 const UNVERIFIED_EXIT = 3
 const selectedCase = process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : undefined
+if (process.argv.includes('--installed-titles')) {
+  if (!process.argv.includes('--live') || !['codex', 'claude'].includes(selectedCase))
+    throw new Error('Installed titles require --live --case codex or --live --case claude')
+}
 if (
   /^(WML?-(Codex|Claude)|WML-Claude-restrictions)$/.test(selectedCase ?? '') &&
   !process.argv.includes('--work-modes')
@@ -33,6 +37,7 @@ if (/^H\d/.test(selectedCase ?? '') && !process.argv.includes('--history')) proc
 
 if (!process.argv.includes('--runner')) {
   const run = resolve('artifacts/native', new Date().toISOString().replaceAll(':', '-'))
+  const installedTitles = process.argv.includes('--installed-titles')
   await mkdir(run, { recursive: true })
   await writeFile(resolve('artifacts/native/latest-run.txt'), `${run}\n`)
   await writeFile(
@@ -41,31 +46,34 @@ if (!process.argv.includes('--runner')) {
       {
         // Replaced by the runner. "unverified" is reserved for physical input that was not exercised.
         status: 'running',
-        suite: process.argv.includes('--work-modes')
-          ? 'work-modes'
-          : process.argv.includes('--claude')
-            ? process.argv.includes('--live')
-              ? 'live-claude'
-              : 'claude'
-            : process.argv.includes('--mock')
-              ? 'mock'
-              : process.argv.includes('--paged-history')
-                ? 'paged-history'
-                : process.argv.includes('--ui-parity')
-                  ? 'ui-parity'
-                  : process.argv.includes('--ui-focus')
-                    ? 'ui-focus'
-                    : process.argv.includes('--projects')
-                      ? 'projects'
-                      : process.argv.includes('--continuation')
-                        ? 'continuation'
-                        : process.argv.includes('--foundation')
-                          ? 'foundation'
-                          : process.argv.includes('--live')
-                            ? 'live-codex'
-                            : process.argv.includes('--codex')
-                              ? 'codex'
-                              : 'deterministic'
+        suite:
+          installedTitles || process.argv.includes('--work-modes')
+            ? installedTitles
+              ? 'installed-titles'
+              : 'work-modes'
+            : process.argv.includes('--claude')
+              ? process.argv.includes('--live')
+                ? 'live-claude'
+                : 'claude'
+              : process.argv.includes('--mock')
+                ? 'mock'
+                : process.argv.includes('--paged-history')
+                  ? 'paged-history'
+                  : process.argv.includes('--ui-parity')
+                    ? 'ui-parity'
+                    : process.argv.includes('--ui-focus')
+                      ? 'ui-focus'
+                      : process.argv.includes('--projects')
+                        ? 'projects'
+                        : process.argv.includes('--continuation')
+                          ? 'continuation'
+                          : process.argv.includes('--foundation')
+                            ? 'foundation'
+                            : process.argv.includes('--live')
+                              ? 'live-codex'
+                              : process.argv.includes('--codex')
+                                ? 'codex'
+                                : 'deterministic'
       },
       null,
       2
@@ -159,6 +167,7 @@ if (!process.argv.includes('--runner')) {
         '--binary',
         host,
         ...(process.argv.includes('--live') ? ['--live'] : process.argv.includes('--codex') ? ['--codex'] : []),
+        ...(installedTitles ? ['--installed-titles'] : []),
         ...(process.argv.includes('--work-modes') ? ['--work-modes'] : []),
         ...(process.argv.includes('--claude') ? ['--claude'] : []),
         ...(process.argv.includes('--history') ? ['--history'] : []),
@@ -241,7 +250,13 @@ await copyFile('apps/desktop/src-tauri/tauri.acceptance.conf.json', join(run, 't
 const service = await import('@wdio/tauri-service')
 const results = []
 try {
-  if (process.argv.includes('--work-modes')) {
+  if (process.argv.includes('--installed-titles')) {
+    const { runInstalledTitles } = await import('../tests/native/session-titles.mjs')
+    const directory = join(run, 'installed-titles')
+    await mkdir(directory, { recursive: true })
+    await runInstalledTitles({ service, binary, run: directory, only: selectedCase })
+    results.push({ suite: 'installed-titles', status: 'passed', results: 'installed-titles/results.json' })
+  } else if (process.argv.includes('--work-modes')) {
     const { runWorkModesAcceptance } = await import('../tests/native/work-modes.mjs')
     const directory = join(run, 'work-modes')
     await mkdir(directory, { recursive: true })

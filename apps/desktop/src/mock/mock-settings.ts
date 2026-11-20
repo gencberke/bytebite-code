@@ -1,13 +1,14 @@
-import type {
-  SettingsPatch,
-  SettingsSource,
-  SettingsState,
-  SettingsValues,
-  TitleModelSelection
-} from '../app-source/settings-source'
+import {
+  sameTitleModel,
+  type SettingsPatch,
+  type SettingsSource,
+  type SettingsState,
+  type SettingsValues,
+  type TitleModelSelection
+} from '../app-source/settings-source.ts'
 import type { MockClock } from './mock-clock'
 
-type MockValues = Required<SettingsValues> & { titleModel: TitleModelSelection }
+type MockValues = Required<SettingsValues>
 type MockState = SettingsState & { draft: MockValues; committed: MockValues }
 
 export type SettingsProfile = 'ready' | 'save-failure'
@@ -25,9 +26,6 @@ const defaults: MockValues = {
   editor: 'system'
 }
 
-function sameTitle(a: TitleModelSelection, b: TitleModelSelection) {
-  return a.providerInstance === b.providerInstance && a.model === b.model && a.effort === b.effort
-}
 function sameValues(a: MockValues, b: MockValues) {
   return (
     a.autoContinue === b.autoContinue &&
@@ -35,7 +33,7 @@ function sameValues(a: MockValues, b: MockValues) {
     a.detail.reasoning === b.detail.reasoning &&
     a.detail.toolCalls === b.detail.toolCalls &&
     a.detail.commandOutput === b.detail.commandOutput &&
-    sameTitle(a.titleModel, b.titleModel) &&
+    sameTitleModel(a.titleModel, b.titleModel) &&
     a.editor === b.editor
   )
 }
@@ -68,9 +66,9 @@ export class MockSettings implements SettingsSource {
     for (const listener of this.listeners) listener()
   }
   private titleError(draft: MockValues) {
-    return sameTitle(draft.titleModel, this.state.committed.titleModel)
-      ? undefined
-      : this.context.validateTitle?.({ ...draft.titleModel })
+    return draft.titleModel && !sameTitleModel(draft.titleModel, this.state.committed.titleModel)
+      ? this.context.validateTitle?.({ ...draft.titleModel })
+      : undefined
   }
   private save() {
     const error = this.titleError(this.state.draft)
@@ -104,7 +102,7 @@ export class MockSettings implements SettingsSource {
       keepRunning: patch.keepRunning ?? this.state.draft.keepRunning,
       editor: patch.editor ?? this.state.draft.editor,
       detail: { ...this.state.draft.detail, ...patch.detail },
-      titleModel: { ...(patch.titleModel ?? this.state.draft.titleModel) }
+      titleModel: patch.titleModel === undefined ? this.state.draft.titleModel : patch.titleModel
     }
     if (sameValues(draft, this.state.draft)) return
     this.state = { ...this.state, draft }

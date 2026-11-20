@@ -1,13 +1,21 @@
-import type { SettingsDetail, SettingsPatch, SettingsSource, SettingsState } from '../app-source/settings-source.ts'
+import {
+  sameTitleModel,
+  type SettingsDetail,
+  type SettingsPatch,
+  type SettingsSource,
+  type SettingsState,
+  type TitleModelSelection
+} from '../app-source/settings-source.ts'
 import type { Command, CommandReceipt, EngineEvent, SettingsSnapshot } from '../generated/contracts'
 
-type Values = Pick<SettingsState['draft'], 'autoContinue' | 'detail'>
-const keys = ['general.autoContinue', 'sessionView'] as const
+type Values = Required<Pick<SettingsState['draft'], 'autoContinue' | 'detail' | 'titleModel'>>
+const keys = ['general.autoContinue', 'sessionView', 'titleModel'] as const
 type Key = (typeof keys)[number]
-type Write = { key: Key; revision: number; command: Extract<Command, { kind: 'saveSetting' }> }
+type Write = { key: Key; revision: number; command: Extract<Command, { kind: 'saveSetting' | 'clearSetting' }> }
 
 const defaults: Values = {
   autoContinue: false,
+  titleModel: null,
   detail: { reasoning: 'folded', toolCalls: 'folded', commandOutput: 'folded' }
 }
 
@@ -21,22 +29,55 @@ function detailFromSetting(value: unknown): SettingsDetail {
   }
 }
 
-function withSetting(values: Values, key: Key, value: unknown): Values {
-  return key === 'sessionView'
-    ? { ...values, detail: detailFromSetting(value) }
-    : { ...values, autoContinue: value === true }
+function titleFromSetting(value: unknown): TitleModelSelection | null {
+  if (typeof value !== 'object' || value === null) return null
+  const selection = value as Partial<TitleModelSelection>
+  if (
+    typeof selection.providerInstance !== 'string' ||
+    !selection.providerInstance.trim() ||
+    typeof selection.model !== 'string' ||
+    !selection.model.trim() ||
+    (selection.effort != null && typeof selection.effort !== 'string')
+  )
+    return null
+  return { providerInstance: selection.providerInstance, model: selection.model, effort: selection.effort ?? null }
 }
 
-function sameSetting(key: Key, a: Values, b: Values) {
-  return key === 'general.autoContinue'
-    ? a.autoContinue === b.autoContinue
-    : a.detail.reasoning === b.detail.reasoning &&
+function withSetting(values: SettingsState['draft'], key: Key, value: unknown): SettingsState['draft'] {
+  switch (key) {
+    case 'titleModel':
+      return { ...values, titleModel: titleFromSetting(value) }
+    case 'sessionView':
+      return { ...values, detail: detailFromSetting(value) }
+    case 'general.autoContinue':
+      return { ...values, autoContinue: value === true }
+  }
+}
+
+function sameSetting(key: Key, a: SettingsState['draft'], b: SettingsState['draft']) {
+  switch (key) {
+    case 'titleModel':
+      return sameTitleModel(a.titleModel ?? null, b.titleModel ?? null)
+    case 'general.autoContinue':
+      return a.autoContinue === b.autoContinue
+    case 'sessionView':
+      return (
+        a.detail.reasoning === b.detail.reasoning &&
         a.detail.toolCalls === b.detail.toolCalls &&
         a.detail.commandOutput === b.detail.commandOutput
+      )
+  }
 }
 
-function settingValue(key: Key, values: Values) {
-  return key === 'sessionView' ? values.detail : values.autoContinue
+function settingValue(key: Key, values: SettingsState['draft']) {
+  switch (key) {
+    case 'titleModel':
+      return values.titleModel ?? null
+    case 'sessionView':
+      return values.detail
+    case 'general.autoContinue':
+      return values.autoContinue
+  }
 }
 
 function errorText(error: unknown, fallback: string) {
@@ -53,7 +94,7 @@ export class RealSettings implements SettingsSource {
     load: { status: 'loading' }
   }
   private readonly listeners = new Set<() => void>()
-  private readonly sequence: Record<Key, number> = { 'general.autoContinue': -1, sessionView: -1 }
+  private readonly sequence: Record<Key, number> = { 'general.autoContinue': -1, sessionView: -1, titleModel: -1 }
   private readonly edits = new Map<Key, number>()
   private revision = 0
   private loadGeneration = 0
@@ -108,7 +149,7 @@ export class RealSettings implements SettingsSource {
     const update = event.update
     if (update.kind !== 'settingChanged' && update.kind !== 'settingRemoved') return
     const key = update.kind === 'settingChanged' ? update.setting.key : update.key
-    if (key !== 'general.autoContinue' && key !== 'sessionView') return
+    if (key !== 'general.autoContinue' && key !== 'sessionView' && key !== 'titleModel') return
     const next = this.adopt(
       this.state,
       key,
@@ -123,6 +164,7 @@ export class RealSettings implements SettingsSource {
     const previous = this.state.draft
     const draft: Values = {
       autoContinue: patch.autoContinue ?? previous.autoContinue,
+      titleModel: patch.titleModel === undefined ? (previous.titleModel ?? null) : patch.titleModel,
       detail: { ...previous.detail, ...patch.detail }
     }
     let edited = false
@@ -171,14 +213,15 @@ export class RealSettings implements SettingsSource {
         this.edits.delete(key)
         continue
       }
+      const value = settingValue(key, this.state.draft)
+      const commandId = this.commandId()
       return {
         key,
         revision,
-        command: {
-          kind: 'saveSetting',
-          commandId: this.commandId(),
-          setting: { key, value: settingValue(key, this.state.draft) }
-        }
+        command:
+          value === null
+            ? { kind: 'clearSetting', commandId, key }
+            : { kind: 'saveSetting', commandId, setting: { key, value } }
       }
     }
   }

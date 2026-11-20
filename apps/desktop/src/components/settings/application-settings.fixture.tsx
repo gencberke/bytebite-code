@@ -96,6 +96,48 @@ export const titleProviderUnavailable = defineFixture({
     />
   )
 })
+// Pending native Settings comparisons for GEN-26.
+const connectedTitle = {
+  selected: 'alternate',
+  choices: [{ id: 'alternate', label: 'Codex · Default · Alternate' }],
+  effort: 'high',
+  efforts: ['low', 'high']
+}
+export const titleNotSelected = defineFixture({
+  render: () => (
+    <Sample
+      view={{
+        autoContinue: false,
+        save: { status: 'saved' },
+        title: {
+          ...connectedTitle,
+          selected: '',
+          effort: null,
+          efforts: [],
+          notice: 'New Sessions use their first message as a title.'
+        }
+      }}
+    />
+  )
+})
+export const titleSelected = defineFixture({
+  render: () => <Sample view={{ autoContinue: false, save: { status: 'saved' }, title: connectedTitle }} />
+})
+export const titleEndpointUnavailable = defineFixture({
+  render: () => (
+    <Sample
+      view={{
+        autoContinue: false,
+        save: { status: 'saved' },
+        title: {
+          ...connectedTitle,
+          notice:
+            'Codex uses a custom endpoint. Choose a title model that uses the built-in endpoint. New Sessions use their first message as a title.'
+        }
+      }}
+    />
+  )
+})
 export const log = defineFixture({
   render: () => (
     <>

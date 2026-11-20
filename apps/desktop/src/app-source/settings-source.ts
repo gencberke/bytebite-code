@@ -2,6 +2,12 @@ import type { SessionViewPreferences } from '../generated/contracts'
 
 export type SettingsDetail = SessionViewPreferences
 export type TitleModelSelection = { providerInstance: string; model: string; effort: string | null }
+export function sameTitleModel(a: TitleModelSelection | null, b: TitleModelSelection | null) {
+  return (
+    a === b || (!!a && !!b && a.providerInstance === b.providerInstance && a.model === b.model && a.effort === b.effort)
+  )
+}
+
 export type EditorPreference = 'vscode' | 'cursor' | 'system'
 export type SettingsValues = {
   autoContinue: boolean

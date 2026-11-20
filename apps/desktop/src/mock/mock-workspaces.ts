@@ -16,7 +16,7 @@ type Context = {
   id(): string
   sessions: Map<string, Session>
   projects: Map<string, Project>
-  titleSelection?(): TitleModelSelection
+  titleSelection?(): TitleModelSelection | undefined
   titleUnavailableReason?(selection: TitleModelSelection): string | undefined
   changed(sessionIds: string[], projectIds?: string[]): void
 }
@@ -169,10 +169,11 @@ export class MockWorkspaces implements MockWorkspaceSource {
     if (!session) return
     this.ensureFiles(session.workspace)
     if (!generateTitle) return
+    const selection = titleSelection ?? this.context.titleSelection?.()
+    if (!selection && this.context.titleSelection) return
     const version = (this.titleVersions.get(sessionId) ?? 0) + 1
     this.titleVersions.set(sessionId, version)
     const titleInput = session.title
-    const selection = titleSelection ?? this.context.titleSelection?.()
     const unavailableAtStart = selection && this.context.titleUnavailableReason?.(selection)
     this.state = { ...this.state, titles: { ...this.state.titles, [sessionId]: 'pending' } }
     this.notify()

@@ -103,6 +103,7 @@ export class CodexApp {
       SPHYRNA_CONTROL_DIR: this.control,
       SPHYRNA_ACCEPTANCE_MODE: this.mode
     }
+    if (this.traceCodex === false) delete env.SPHYRNA_CODEX_TRACE_DIR
     if (!this.live)
       Object.assign(env, {
         SPHYRNA_CODEX_EXECUTABLE: this.executable ?? this.scriptedExecutable,

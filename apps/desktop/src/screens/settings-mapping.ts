@@ -7,29 +7,41 @@ export function titleChoiceId(value: Pick<TitleModelSelection, 'providerInstance
 }
 
 function titleModelView(
-  value: TitleModelSelection,
+  value: TitleModelSelection | null,
   providers?: ProviderState
 ): NonNullable<ApplicationSettingsView['title']> {
-  const instance = providers?.instances.find((entry) => entry.id === value.providerInstance)
-  const model = instance?.models.find((entry) => entry.id === value.model)
-  const selected = titleChoiceId(value)
+  const instance = providers?.instances.find((entry) => entry.id === value?.providerInstance)
+  const model = instance?.models.find((entry) => entry.id === value?.model)
   const choices = (providers?.instances ?? []).flatMap((entry) =>
     entry.models.map((model) => ({
       id: titleChoiceId({ providerInstance: entry.id, model: model.id }),
       label: `${entry.provider} · ${entry.name} · ${model.label}`
     }))
   )
+  if (!value)
+    return {
+      selected: '',
+      choices,
+      effort: null,
+      efforts: [],
+      notice: 'New Sessions use their first message as a title.'
+    }
+  const selected = titleChoiceId(value)
   if (!choices.some((choice) => choice.id === selected))
     choices.unshift({
       id: selected,
       label: `${instance?.name ?? value.providerInstance} · ${value.model} (unavailable)`
     })
   const unavailable =
-    !model || !instance || instance.catalogStale || (instance.status !== 'ready' && instance.status !== 'unsupported')
+    !model ||
+    !instance ||
+    instance.catalogStale ||
+    (instance.status !== 'ready' && instance.status !== 'unsupported') ||
+    (value.effort !== null && !model.efforts.includes(value.effort))
   return {
     selected,
     choices,
-    effort: value.effort,
+    effort: value.effort ?? model?.defaultEffort ?? null,
     efforts: model?.efforts ?? [],
     notice: instance?.titleUnavailableReason
       ? `${instance.titleUnavailableReason} New Sessions use their first message as a title.`
@@ -45,7 +57,7 @@ export function applicationSettingsView(settings: SettingsState, providers?: Pro
     keepRunning: draft.keepRunning,
     autoContinue: draft.autoContinue,
     editor: draft.editor,
-    title: draft.titleModel ? titleModelView(draft.titleModel, providers) : undefined,
+    title: draft.titleModel === undefined ? undefined : titleModelView(draft.titleModel, providers),
     save:
       load?.status === 'loading'
         ? { status: 'loading' }

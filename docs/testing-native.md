@@ -99,6 +99,23 @@ in the composer and compact Providers with focus return. The synthetic release
 shipped policy's broken-version list is empty. The case captures both states
 against the design in light and dark.
 
+## Session titles
+
+`pnpm test:native --built --ui-parity --case titles` drives General settings and
+the real host with scripted Codex. It covers no initial selection, save refusal
+and Retry, clearing, an unavailable saved choice, a separate title model and
+workspace, fallback, manual rename, and Quit/relaunch. Light and dark pairs
+compare the Session titles group with its pending fixtures.
+
+Installed title verification is explicit. Use `pnpm test:native --built
+--installed-titles --live --case codex` and the same command with `--case claude`.
+The matching installed models are GPT-6 Luna and Claude Haiku 5.5 at medium
+effort. Each case sends one isolated installed title request while a scripted
+provider handles its coding Turn. The evidence records the CLI version,
+allowlisted title model and effort, the synthetic title response, and the
+visible saved result. The cases use a disposable workspace and store and never
+run as part of the deterministic suite.
+
 ## Appearance settings
 
 `pnpm test:native --ui-parity --case application-settings` saves General and

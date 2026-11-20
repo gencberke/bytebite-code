@@ -11,7 +11,7 @@ mod title_configuration;
 mod tool_activity;
 mod turn_progress;
 use async_trait::async_trait;
-use runtime::Runtime;
+use runtime::{Runtime, TraceOutput};
 use serde_json::{Value, json};
 use sphyrna_contracts::{
     FileChange, InteractionMode, ItemKind, ModelInfo, ProviderAvailability, WorkItem,
@@ -41,6 +41,7 @@ pub struct CodexProvider {
     home: Option<PathBuf>,
     prepared_version: Arc<Mutex<Option<Result<String, String>>>>,
     pub trace_dir: Option<PathBuf>,
+    trace_append: Arc<Mutex<()>>,
 }
 #[derive(Clone, Default)]
 struct ExecutableSelection {
@@ -55,6 +56,7 @@ impl CodexProvider {
             home: None,
             prepared_version: Arc::new(Mutex::new(None)),
             trace_dir: None,
+            trace_append: Arc::new(Mutex::new(())),
         }
     }
     pub fn new(executable: PathBuf) -> Self {
@@ -67,6 +69,7 @@ impl CodexProvider {
             home: None,
             prepared_version: Arc::new(Mutex::new(None)),
             trace_dir: None,
+            trace_append: Arc::new(Mutex::new(())),
         }
     }
     /// Select a native Codex config directory for this instance. Pass an absolute, canonical path.
@@ -76,6 +79,12 @@ impl CodexProvider {
         self.executable = Arc::new(Mutex::new(selection));
         self.prepared_version = Arc::new(Mutex::new(None));
         self
+    }
+
+    fn trace_output(&self) -> Option<TraceOutput> {
+        self.trace_dir
+            .clone()
+            .map(|directory| TraceOutput::new(directory, self.trace_append.clone()))
     }
 
     fn home_environment(&self) -> Option<(&'static str, &Path)> {
@@ -312,30 +321,19 @@ impl Provider for CodexProvider {
         self.title(request).await
     }
     fn reap_runtime(&self, token: &str) -> Result<(), String> {
-        let Some(directory) = &self.trace_dir else {
+        let Some(trace) = self.trace_output() else {
             return runtime_job::Job::reap(token);
         };
         runtime_job::Job::reap_with_observer(token, &mut |identity, signal, outcome| {
-            use std::io::Write;
-            if let Ok(mut file) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(directory.join("codex.jsonl"))
-            {
-                let outcome = match outcome {
-                    runtime_job::SignalOutcome::Sent => "sent",
-                    runtime_job::SignalOutcome::AlreadyGone => "alreadyGone",
-                };
-                let _ = writeln!(
-                    file,
-                    "{}",
-                    json!({"direction":"recovery-signal","message":{
-                        "observerPid":std::process::id(), "pid":identity.pid,
-                        "uniqueId":identity.unique_id, "pidVersion":identity.pid_version,
-                        "coalition":identity.coalition, "signal":signal, "outcome":outcome
-                    }})
-                );
-            }
+            let outcome = match outcome {
+                runtime_job::SignalOutcome::Sent => "sent",
+                runtime_job::SignalOutcome::AlreadyGone => "alreadyGone",
+            };
+            trace.record(json!({"direction":"recovery-signal","message":{
+                "observerPid":std::process::id(), "pid":identity.pid,
+                "uniqueId":identity.unique_id, "pidVersion":identity.pid_version,
+                "coalition":identity.coalition, "signal":signal, "outcome":outcome
+            }}));
         })
     }
     async fn inspect(
@@ -379,7 +377,7 @@ impl Provider for CodexProvider {
         let mut runtime = Runtime::spawn(
             &executable,
             &workspace,
-            self.trace_dir.clone(),
+            self.trace_output(),
             registry,
             "workspace-write",
             "on-request",
@@ -512,7 +510,7 @@ impl Provider for CodexProvider {
         let mut runtime = Runtime::spawn(
             &executable,
             &request.workspace,
-            self.trace_dir.clone(),
+            self.trace_output(),
             request.runtime_registry.clone(),
             selected_policy.sandbox,
             selected_policy.approval,

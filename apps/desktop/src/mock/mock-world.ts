@@ -154,7 +154,7 @@ export class MockWorld {
         id: this.id,
         sessions: this.sessions,
         projects: this.projects,
-        titleSelection: () => ({ ...this.settings!.read().committed.titleModel }),
+        titleSelection: () => this.settings?.read().committed.titleModel ?? undefined,
         titleUnavailableReason: (selection) => this.titleUnavailableReason(selection),
         changed: (sessionIds, projectIds = []) =>
           this.publish([
@@ -1038,8 +1038,7 @@ export class MockWorld {
             reject('Another Session is already working in this workspace')
             break
           }
-          const titleSelection =
-            !session && this.settings ? { ...this.settings.read().committed.titleModel } : undefined
+          const titleSelection = !session ? (this.settings?.read().committed.titleModel ?? undefined) : undefined
           const target = session ?? this.createSession(command.text, workspace)
           receipt.sessionId = target.id
           receipt.turnId = this.addTurn(target.id, command.text, false, undefined, attachmentSnapshotId).id

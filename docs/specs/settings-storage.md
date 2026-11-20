@@ -96,7 +96,10 @@ or enforce that restriction on arbitrary values.
   reports an unrecognized saved editor when a file link is opened.
 - `titleModel` ([GEN-26](https://linear.app/gencberke/issue/GEN-26)): the
   `TitleModelSelection` value records a global provider instance, model, and
-  reasoning effort. Null effort resolves to the model's catalog default. A
+  reasoning effort. Null effort resolves to the model's catalog default.
+  When no preference is saved, General shows No title model and new Sessions
+  keep the fallback from the first message. Choosing that option clears the
+  key. Both selecting and clearing use the same autosave and Retry path. A
   changed selection must match a current catalog with an available title
   model. Saving, clearing, and receipt recovery use the ordinary
   settings transaction. An older saved selection remains visible if its

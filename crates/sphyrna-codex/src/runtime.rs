@@ -4,7 +4,9 @@ use sphyrna_provider::RuntimeRegistry;
 use std::sync::Arc;
 use std::{
     collections::HashMap,
+    io::Write,
     path::{Path, PathBuf},
+    sync::Mutex,
     time::Duration,
 };
 use tokio::{
@@ -16,7 +18,7 @@ pub(crate) const FRAME_LIMIT: usize = 8 * 1024 * 1024;
 pub(crate) struct Runtime {
     job: Job,
     root_pid: u32,
-    trace_dir: Option<PathBuf>,
+    trace_output: Option<TraceOutput>,
     input: Input,
     output: BufReader<Output>,
     bytes: Vec<u8>,
@@ -29,7 +31,7 @@ impl Runtime {
     pub async fn spawn(
         executable: &Path,
         workspace: &Path,
-        trace_dir: Option<PathBuf>,
+        trace_output: Option<TraceOutput>,
         registry: Option<Arc<dyn RuntimeRegistry>>,
         sandbox: &str,
         approval: &str,
@@ -57,7 +59,7 @@ impl Runtime {
         let root_pid = job.root.pid;
         let runtime = Self {
             root_pid,
-            trace_dir,
+            trace_output,
             input,
             output: BufReader::new(output),
             job,
@@ -179,8 +181,7 @@ impl Runtime {
         Ok(())
     }
     fn trace(&self, direction: &str, message: &Value) {
-        use std::io::Write;
-        let Some(dir) = &self.trace_dir else {
+        let Some(trace) = &self.trace_output else {
             return;
         };
         let mut message = message.clone();
@@ -276,17 +277,73 @@ impl Runtime {
                 message["result"] = result;
             }
         }
-        let _ = std::fs::create_dir_all(dir);
-        if let Ok(mut f) = std::fs::OpenOptions::new()
+        trace.record(json!({"pid":self.root_pid,"direction":direction,"message":message}));
+    }
+}
+
+/// Runtime and recovery writers share one optional JSONL sink per adapter.
+#[derive(Clone)]
+pub(crate) struct TraceOutput {
+    directory: PathBuf,
+    append: Arc<Mutex<()>>,
+}
+
+impl TraceOutput {
+    pub(crate) fn new(directory: PathBuf, append: Arc<Mutex<()>>) -> Self {
+        Self { directory, append }
+    }
+
+    pub(crate) fn record(&self, record: Value) {
+        let line = format!("{record}\n");
+        let _guard = self
+            .append
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let _ = std::fs::create_dir_all(&self.directory);
+        if let Ok(mut file) = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(dir.join("codex.jsonl"))
+            .open(self.directory.join("codex.jsonl"))
         {
-            let _ = writeln!(
-                f,
-                "{}",
-                json!({"pid":self.root_pid,"direction":direction,"message":message})
-            );
+            // Keep the complete JSON record and newline together across writers.
+            let _ = file.write_all(line.as_bytes());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn concurrent_trace_writers_keep_every_record_intact() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = TraceOutput::new(directory.path().into(), Arc::new(Mutex::new(())));
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for writer in 0..4 {
+                let start = &start;
+                let output = output.clone();
+                scope.spawn(move || {
+                    start.wait();
+                    for index in 0..32 {
+                        output.record(json!({"writer": writer, "index": index, "message": "trace".repeat(2000)}));
+                    }
+                });
+            }
+        });
+        let trace = std::fs::read_to_string(directory.path().join("codex.jsonl")).unwrap();
+        assert!(trace.ends_with('\n'));
+        let mut records = HashSet::new();
+        for line in trace.lines() {
+            let record: Value = serde_json::from_str(line).unwrap();
+            assert_eq!(record["message"].as_str().unwrap().len(), 10_000);
+            assert!(records.insert((
+                record["writer"].as_u64().unwrap(),
+                record["index"].as_u64().unwrap(),
+            )));
+        }
+        assert_eq!(records.len(), 4 * 32);
     }
 }

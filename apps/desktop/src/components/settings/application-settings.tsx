@@ -54,7 +54,7 @@ export function ApplicationSettings({
           />
         </SettingsRow>
       </SettingsGroup>
-      {title && onTitleModel && onTitleEffort ? (
+      {title && onTitleModel ? (
         <SettingsGroup
           title="Session titles"
           description="One model generates titles across all Sessions. It does not change the model used for your conversation."
@@ -66,6 +66,7 @@ export function ApplicationSettings({
               value={title.selected}
               onChange={(event) => onTitleModel(event.target.value)}
             >
+              <option value="">No title model</option>
               {title.choices.map((choice) => (
                 <option key={choice.id} value={choice.id}>
                   {choice.label}
@@ -73,7 +74,7 @@ export function ApplicationSettings({
               ))}
             </NativeSelect>
           </SettingsRow>
-          {title.efforts.length ? (
+          {onTitleEffort && title.efforts.length ? (
             <SettingsRow label="Reasoning effort">
               <NativeSelect
                 aria-label="Title reasoning effort"
@@ -81,6 +82,9 @@ export function ApplicationSettings({
                 value={title.effort ?? ''}
                 onChange={(event) => onTitleEffort(event.target.value)}
               >
+                {title.effort && !title.efforts.includes(title.effort) ? (
+                  <option value={title.effort}>{title.effort} (unavailable)</option>
+                ) : null}
                 {title.efforts.map((effort) => (
                   <option key={effort} value={effort}>
                     {effort.charAt(0).toUpperCase() + effort.slice(1)}

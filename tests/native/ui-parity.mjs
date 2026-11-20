@@ -13,6 +13,7 @@ import { claudeTurnProgress, codexTurnProgress } from './turn-progress.mjs'
 import { providerState } from './provider-state.mjs'
 import { appearanceSettings } from './appearance-settings.mjs'
 import { applicationSettings } from './application-settings.mjs'
+import { scriptedTitles } from './session-titles.mjs'
 import { largeFileDiff, unavailableFileDiff } from './file-diff.mjs'
 import { chatScroll } from './chat-scroll.mjs'
 import { pagingSmoke } from './paging-smoke.mjs'
@@ -114,6 +115,7 @@ const regions = {
   composer: '[data-slot="composer"]',
   providerNotice: '[data-slot="provider-version-notice"][data-compatibility="unsupported"]',
   providerRow: '[data-provider-instance="default"]',
+  titleSettings: 'section[aria-label="Session titles"]',
   request: '[aria-label="Approval request"]',
   toolRun: '[data-slot="tool-run"]',
   taskDock: '[data-slot="docked-task-list"]',
@@ -681,6 +683,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         for (const state of ['connectedGeneral', 'connectedSessionView', 'connectedSaveFailed'])
           await fixture(settingsFixture, state)
         await fixture(settingsFixture, 'connectedGeneral', settingsNarrow, '-narrow')
+      } else if (selection === 'titles') {
+        for (const [, state] of titleSettingsFixtures) await fixture(settingsFixture, state)
       } else {
         const selectedFixtures =
           progress?.fixtures ??
@@ -695,7 +699,9 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       }
       if (
         !progress &&
-        !['all', 'mcp', 'settings', 'provider-version-pairs', 'broken-version', 'external-tools'].includes(selection)
+        !['all', 'mcp', 'settings', 'titles', 'provider-version-pairs', 'broken-version', 'external-tools'].includes(
+          selection
+        )
       )
         return
 
@@ -706,17 +712,19 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await mkdir(join(run, 'pairs'), { recursive: true })
       const selectedPairs =
         progress?.pairs ??
-        (selection === 'settings'
-          ? settingsPairs
-          : selection === 'mcp'
-            ? [mcpApprovalPair]
-            : selection === 'provider-version-pairs'
-              ? providerVersionPairs
-              : selection === 'broken-version'
-                ? brokenVersionPairs
-                : selection === 'external-tools'
-                  ? externalToolPairs
-                  : pairs)
+        (selection === 'titles'
+          ? titleSettingsPairs
+          : selection === 'settings'
+            ? settingsPairs
+            : selection === 'mcp'
+              ? [mcpApprovalPair]
+              : selection === 'provider-version-pairs'
+                ? providerVersionPairs
+                : selection === 'broken-version'
+                  ? brokenVersionPairs
+                  : selection === 'external-tools'
+                    ? externalToolPairs
+                    : pairs)
       for (const pair of selectedPairs) {
         const sides = [pair.design, pair.app].map(([name, region]) => ({ name, region, capture: captures[name] }))
         if (sides.some((side) => !side.capture?.rects[side.region])) {
@@ -769,6 +777,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
             [
               progress ||
               selection === 'settings' ||
+              selection === 'titles' ||
               pair === mcpApprovalPair ||
               providerVersionPairs.includes(pair) ||
               externalToolPairs.includes(pair)
@@ -931,6 +940,13 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     undefined,
     ClaudeApp
   )
+  if (only === 'titles') {
+    await scenario('titles', 'ordinary', async (app) => {
+      await scriptedTitles(app, (name) => shot(app, name))
+      await captureFixtures(app, 'titles')
+      assert.deepEqual(app.result.missingPairs ?? [], [])
+    })
+  }
   if (only === 'application-settings') {
     await scenario('application-settings', 'ordinary', async (app) => {
       await applicationSettings(app, {
@@ -1076,6 +1092,16 @@ const externalToolPairs = externalToolFixtures.map(([file, state], index) => {
 })
 
 const settingsFixture = 'settings/application-settings'
+const titleSettingsFixtures = [
+  ['title-not-selected', 'titleNotSelected'],
+  ['title-selected', 'titleSelected'],
+  ['title-endpoint-unavailable', 'titleEndpointUnavailable']
+]
+const titleSettingsPairs = titleSettingsFixtures.map(([id, state]) => ({
+  id,
+  design: [shotName(settingsFixture, state), 'titleSettings'],
+  app: [id, 'titleSettings']
+}))
 const settingsPairs = [
   ['settings-general', 'connectedGeneral'],
   ['settings-general-narrow', 'connectedGeneral', '-narrow'],
