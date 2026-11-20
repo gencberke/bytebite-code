@@ -9,7 +9,7 @@ import type {
 import type { CommandReceipt, ModelInfo, ModelSelection, Session } from '../generated/contracts'
 import type { MockClock } from './mock-clock'
 
-export type ProviderProfile = 'ready' | 'missing' | 'signed-out' | 'incompatible' | 'untested' | 'failed-refresh'
+export type ProviderProfile = 'ready' | 'missing' | 'signed-out' | 'incompatible' | 'unsupported' | 'failed-refresh'
 type Context = { clock: MockClock; id(): string; sessions: Map<string, Session>; changed(): void }
 type Catalog = { version: string; models: ModelInfo[] }
 
@@ -17,9 +17,15 @@ function capabilities(provider: ProviderDriver): ProviderCapabilities {
   return { steer: provider === 'Codex', questions: true, plan: true }
 }
 
-function catalog(provider: ProviderDriver, untested = false): Catalog {
+function catalog(provider: ProviderDriver, unsupported = false): Catalog {
   return {
-    version: untested ? (provider === 'Codex' ? '0.999.0' : '99.0.0') : provider === 'Codex' ? '0.167.0' : '2.1.311',
+    version: unsupported
+      ? provider === 'Codex'
+        ? '0.166.0'
+        : '2.1.310'
+      : provider === 'Codex'
+        ? '0.167.0'
+        : '2.1.311',
     models: [
       {
         id: provider === 'Codex' ? 'gpt-6-luna' : 'claude-haiku-5-5',
@@ -43,7 +49,6 @@ function seeded(id: string, provider: ProviderDriver): ProviderInstance {
     ...catalog(provider),
     catalogStale: false,
     reason: null,
-    acknowledgedVersion: null,
     capabilities: capabilities(provider)
   }
 }
@@ -125,15 +130,18 @@ export class MockProviders implements ProviderSource {
       const current = this.find(id)
       if (!current) return
       let result: ProviderInstance
-      if (profile === 'ready' || profile === 'untested') {
-        const found = catalog(current.provider, profile === 'untested')
+      if (profile === 'ready' || profile === 'unsupported') {
+        const found = catalog(current.provider, profile === 'unsupported')
         this.catalogs.set(id, found)
         result = {
           ...current,
           ...found,
           status: profile,
           catalogStale: false,
-          reason: profile === 'untested' ? 'This provider version has not been tested.' : null
+          reason:
+            profile === 'unsupported'
+              ? `${current.provider} ${found.version} is outside the supported range. Install ${current.provider} ${catalog(current.provider).version} or newer.`
+              : null
         }
       } else {
         const cached = profile === 'failed-refresh' ? this.catalogs.get(id) : undefined
@@ -161,10 +169,6 @@ export class MockProviders implements ProviderSource {
   }
   restartChecks() {
     if (!this.live) return
-    this.state = {
-      ...this.state,
-      instances: this.state.instances.map((instance) => ({ ...instance, acknowledgedVersion: null }))
-    }
     this.checkAll()
   }
   setProfile(instanceId: string, profile: ProviderProfile) {
@@ -179,9 +183,7 @@ export class MockProviders implements ProviderSource {
     const instance = this.find(instanceId)
     if (!instance) return 'Provider instance was removed; saved history remains available.'
     if (instance.status === 'checking') return 'Checking provider availability.'
-    if (instance.status === 'untested' && instance.acknowledgedVersion !== instance.version)
-      return 'Acknowledge the untested provider version before starting work.'
-    if (instance.status !== 'ready' && instance.status !== 'untested')
+    if (instance.status !== 'ready' && instance.status !== 'unsupported')
       return instance.reason ?? 'Provider is unavailable.'
     return undefined
   }
@@ -231,7 +233,6 @@ export class MockProviders implements ProviderSource {
       models: [],
       catalogStale: false,
       reason: null,
-      acknowledgedVersion: null,
       capabilities: capabilities(input.provider)
     }
     this.state = { ...this.state, instances: [...this.state.instances, instance] }
@@ -267,7 +268,7 @@ export class MockProviders implements ProviderSource {
     this.replace({
       ...current,
       ...input,
-      ...(identityChanged ? { version: null, models: [], catalogStale: false, acknowledgedVersion: null } : {}),
+      ...(identityChanged ? { version: null, models: [], catalogStale: false } : {}),
       capabilities: capabilities(input.provider)
     })
     if (identityChanged || current.status === 'checking') this.check(instanceId)
@@ -302,24 +303,6 @@ export class MockProviders implements ProviderSource {
         : undefined
     const receipt = this.receipt(commandId, error)
     if (!error) this.check(instanceId)
-    return receipt
-  }
-  async acknowledge(instanceId: string, version: string, commandId: string) {
-    const prior = this.receipts.get(commandId)
-    if (prior) return prior
-    const instance = this.find(instanceId)
-    const error = !this.live
-      ? 'Provider source is closed.'
-      : !instance
-        ? 'Provider instance not found.'
-        : instance.status !== 'untested' || instance.version !== version
-          ? 'The untested provider version changed; check it again.'
-          : undefined
-    const receipt = this.receipt(commandId, error)
-    if (!error && instance) {
-      this.replace({ ...instance, acknowledgedVersion: version })
-      this.notify()
-    }
     return receipt
   }
   close() {

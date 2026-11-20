@@ -7,7 +7,6 @@ export type ComposerBlock =
   | { kind: 'switching' }
   | { kind: 'updating-target' }
   | { kind: 'sending' }
-  | { kind: 'version-unacknowledged'; provider: string }
   | { kind: 'loading-session' }
   | { kind: 'turn-working' }
   | { kind: 'no-target' }
@@ -28,8 +27,6 @@ export function composerBlockText(block: ComposerBlock): string {
       return 'Updating workspace…'
     case 'sending':
       return 'Sending…'
-    case 'version-unacknowledged':
-      return `Choose to use this ${block.provider} version before sending`
     case 'loading-session':
       return 'Loading session…'
     case 'turn-working':

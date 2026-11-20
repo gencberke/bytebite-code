@@ -103,6 +103,8 @@ const regions = {
   center: '[data-slot="app-panel"]',
   timeline: '[data-slot="session-view"] > div:first-child',
   composer: '[data-slot="composer"]',
+  providerNotice: '[data-slot="provider-version-notice"][data-compatibility="unsupported"]',
+  providerRow: '[data-provider-instance="default"]',
   request: '[aria-label="Approval request"]',
   dock: '[data-slot="session-view"] > div:last-child',
   status: '[data-slot="status-bar"]',
@@ -489,16 +491,6 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await shot(app, 'failed-expanded')
   })
 
-  // An untested provider version must be acknowledged before the first message.
-  await scenario('version', 'untested-version', async (app) => {
-    await app.connectionDetails()
-    await app.browser.$('input[aria-label="Workspace path"]').setValue(app.workspace)
-    await app.checkCodex()
-    await until(async () => app.browser.$('[data-slot="version-warning"]').isExisting(), 'version warning', 45000)
-    await closeConnectionDetails(app)
-    await shot(app, 'version-warning')
-  })
-
   // The approved fixtures in the same webview and viewport, then the pairs.
   const captureFixtures = async (app, selection = 'all') => {
     const { browser } = app
@@ -619,26 +611,41 @@ export async function runUiParityCapture({ service, binary, run, only }) {
                 'currentUnavailable',
                 'currentError'
               ].map((state) => ['changes-panel/workspace-changes', state])
-            : selection === 'history'
-              ? historyFixtureStates
-              : selection === 'diff'
-                ? [
-                    ['session-timeline/file-change', 'fileChangesFolded'],
-                    ['session-timeline/file-change', 'fileChangeOpenWithGap'],
-                    ['session-timeline/file-change', 'fileChangeUnavailable'],
-                    ['composer/work-control', 'paused'],
-                    ['composer/work-control', 'uncertain']
-                  ]
-                : fixtureStates
-      for (const [file, state] of selection === 'mcp' ? [mcpApprovalFixture] : states) await fixture(file, state)
-      if (selection !== 'all' && selection !== 'mcp') return
+            : selection === 'provider-version' || selection === 'provider-version-pairs'
+              ? [
+                  ['settings/provider-management', 'unsupported'],
+                  ['session-timeline/plans-and-notices', 'providerVersionWarning']
+                ]
+              : selection === 'history'
+                ? historyFixtureStates
+                : selection === 'diff'
+                  ? [
+                      ['session-timeline/file-change', 'fileChangesFolded'],
+                      ['session-timeline/file-change', 'fileChangeOpenWithGap'],
+                      ['session-timeline/file-change', 'fileChangeUnavailable'],
+                      ['composer/work-control', 'paused'],
+                      ['composer/work-control', 'uncertain']
+                    ]
+                  : fixtureStates
+      const selectedFixtures =
+        selection === 'mcp' ? [mcpApprovalFixture] : selection === 'broken-version' ? brokenVersionFixtures : states
+      for (const [file, state] of selectedFixtures) await fixture(file, state)
+      if (!['all', 'mcp', 'provider-version-pairs', 'broken-version'].includes(selection)) return
 
       const captures = {}
       for (const result of results)
         for (const capture of result.captures ?? []) captures[capture.name] = { ...capture, dir: join(run, result.id) }
       for (const capture of app.result.captures) captures[capture.name] = { ...capture, dir: app.output }
       await mkdir(join(run, 'pairs'), { recursive: true })
-      for (const pair of selection === 'mcp' ? [mcpApprovalPair] : pairs) {
+      const selectedPairs =
+        selection === 'mcp'
+          ? [mcpApprovalPair]
+          : selection === 'provider-version-pairs'
+            ? providerVersionPairs
+            : selection === 'broken-version'
+              ? brokenVersionPairs
+              : pairs
+      for (const pair of selectedPairs) {
         const sides = [pair.design, pair.app].map(([name, region]) => ({ name, region, capture: captures[name] }))
         if (sides.some((side) => !side.capture?.rects[side.region])) {
           app.result.missingPairs ??= []
@@ -687,7 +694,10 @@ export async function runUiParityCapture({ service, binary, run, only }) {
               }
             },
             images,
-            [pair === mcpApprovalPair ? 'Pending fixture' : 'Approved design', 'App'],
+            [
+              pair === mcpApprovalPair || providerVersionPairs.includes(pair) ? 'Pending fixture' : 'Approved design',
+              'App'
+            ],
             theme
           )
           await browser.setWindowSize(Math.max(size.width, 400), Math.max(size.height, 200))
@@ -703,12 +713,100 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           await browser.saveScreenshot(join(run, 'pairs', `${pair.id}-${theme}.png`))
         }
       }
+      if (selection === 'broken-version' && app.result.missingPairs?.length)
+        throw new Error(`Missing broken version pairs: ${app.result.missingPairs.join(', ')}`)
     } finally {
       await browser.setWindowSize(VIEWPORT.width, VIEWPORT.height)
       await browser.url(origin)
       await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
     }
   }
+  await scenario('version', 'older-version', async (app) => {
+    await app.setup()
+    const connection = await app.browser.$('[data-slot="provider-setup"]').getText()
+    assert.match(connection, /0\.166\.0/)
+    assert.doesNotMatch(connection, /codex-cli /)
+    await closeConnectionDetails(app)
+    const warning = () => app.browser.$(regions.providerNotice)
+    await warning().waitForDisplayed()
+    assert.match(await warning().getText(), /Codex 0\.166\.0.*Install Codex 0\.167\.0 or newer/)
+    assert.equal(await message(app).getProperty('readOnly'), false)
+    assert.equal((await app.browser.$$(regions.providerNotice)).length, 1)
+    await shot(app, 'version-warning')
+    await warning().$('button=Provider settings').click()
+    const row = app.browser.$(regions.providerRow)
+    await row.waitForDisplayed()
+    assert.equal(await row.getAttribute('data-provider-status'), 'unsupported')
+    assert.match(await row.getText(), /Unsupported version/)
+    assert.equal(await row.$('span=0.166.0').isDisplayed(), true)
+    assert.doesNotMatch(await row.getText(), /codex-cli /)
+    await shot(app, 'version-settings')
+    await app.browser.$('button[aria-label="Close settings"]').click()
+    await warning().$('button=Dismiss').click()
+    await warning().waitForExist({ reverse: true })
+    assert.equal(await message(app).getProperty('readOnly'), false)
+    app.result.assertions.push(
+      'One dismissible older-version notice above the composer opens compact Providers without blocking the draft.'
+    )
+    if (only === 'version') await captureFixtures(app, 'provider-version-pairs')
+  })
+  if (only === 'version-broken')
+    await scenario(
+      'version-broken',
+      'ordinary',
+      async (app) => {
+        await app.setup()
+        await closeConnectionDetails(app)
+        const id = await start(app, 'Open a Session on the supported fixture release')
+        await app.gate('continue')
+        await app.terminal('completed', { expand: false })
+        const { browser } = app
+        const text = 'Add idempotency keys to the payments handler.'
+        const field = message(app)
+        const send = () => browser.$('button[aria-label="Send"]')
+        const turnStarts = async () =>
+          (await app.records()).filter((row) => row.direction === 'out' && row.message?.method === 'turn/start').length
+        const before = await turnStarts()
+        assert.equal(before, 1)
+        await field.setValue(text)
+        assert.equal(await send().isEnabled(), true)
+        await app.gate('broken-version')
+        // Admission discovers the replacement after the draft was composed on a supported release.
+        await send().click()
+        const selector = '[data-slot="provider-version-notice"][data-compatibility="broken"]'
+        const warning = () => browser.$(selector)
+        await warning().waitForDisplayed()
+        assert.match(await warning().getText(), /Codex 0\.0\.9999 is incompatible.*Install Codex 0\.167\.0 or newer/)
+        assert.equal(await field.getValue(), text)
+        assert.equal(await send().isEnabled(), false)
+        assert.equal(await turnStarts(), before)
+        assert.equal((await browser.$$('[data-turn-status]')).length, 1)
+        assert.equal((await app.identity()).session, id)
+        await shot(app, 'broken-version-composer')
+
+        await warning().$('button=Provider settings').click()
+        const row = browser.$(regions.providerRow)
+        await row.waitForDisplayed()
+        assert.equal(await row.getAttribute('data-provider-status'), 'incompatible')
+        assert.match(await row.getText(), /Known broken version/)
+        assert.equal(await row.$('span=0.0.9999').isDisplayed(), true)
+        assert.doesNotMatch(await row.getText(), /codex-cli /)
+        await shot(app, 'broken-version-settings')
+        await browser.$('button[aria-label="Close settings"]').click()
+        await until(
+          () => browser.execute((selector) => document.activeElement?.matches(`${selector} button`), selector),
+          'focus returns to the broken-version action'
+        )
+        assert.equal(await field.getValue(), text)
+        app.result.assertions.push(
+          'A synthetic release classified only in the acceptance build is refused by real admission, leaves the saved Session and its draft in place, opens the compact Providers row, and restores focus when Settings closes.'
+        )
+        await captureFixtures(app, 'broken-version')
+      },
+      (app) => {
+        app.environment = { ...app.environment, SPHYRNA_CODEX_COMPATIBILITY_FIXTURE: 'broken-version' }
+      }
+    )
   await scenario('mcp-approval', 'mcp-approval-string', async (app) => {
     await app.setup()
     for (const [index, choice] of ['Allow once', 'Decline'].entries()) {
@@ -743,6 +841,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   if (only === 'diff-fixtures') await scenario('diff-fixtures', 'fixture-only', (app) => captureFixtures(app, 'diff'))
   if (only === 'workspace-fixtures')
     await scenario('workspace-fixtures', 'fixture-only', (app) => captureFixtures(app, 'workspace'))
+  if (only === 'provider-version-fixtures')
+    await scenario('provider-version-fixtures', 'fixture-only', (app) => captureFixtures(app, 'provider-version'))
   if (only === 'output-fixtures')
     await scenario('output-fixtures', 'fixture-only', (app) => captureFixtures(app, 'output'))
   if (only && !results.length) throw new Error(`Unknown UI parity case: ${only}`)
@@ -782,6 +882,8 @@ const fixtureStates = [
   ['composer/composer', 'codexSessionWorkingDraft'],
   ['composer/composer', 'codexSessionCannotContinue'],
   ['session-timeline/plans-and-notices', 'stateNotices'],
+  ['session-timeline/plans-and-notices', 'providerVersionWarning'],
+  ['settings/provider-management', 'unsupported'],
   ['session-timeline/plans-and-notices', 'turnOutcomes'],
   ['session-requests/request-timeline', 'receiptDeliveryUncertain'],
   ['composer/composer', 'idleEmpty'],
@@ -821,6 +923,36 @@ const mcpApprovalPair = {
 }
 
 /** Pair id → [design capture, region] and [app capture, region]. */
+const providerVersionPairs = [
+  {
+    id: 'launch-version',
+    design: [shotName('session-timeline/plans-and-notices', 'providerVersionWarning'), 'providerNotice'],
+    app: ['version-warning', 'providerNotice']
+  },
+  {
+    id: 'settings-provider-version',
+    design: [shotName('settings/provider-management', 'unsupported'), 'providerRow'],
+    app: ['version-settings', 'providerRow']
+  }
+]
+
+const brokenVersionFixtures = [
+  ['composer/composer', 'versionRefused'],
+  ['settings/provider-management', 'brokenVersion']
+]
+const brokenVersionPairs = [
+  {
+    id: 'broken-version-composer',
+    design: [shotName(...brokenVersionFixtures[0]), 'root'],
+    app: ['broken-version-composer', 'dock']
+  },
+  {
+    id: 'broken-version-settings',
+    design: [shotName(...brokenVersionFixtures[1]), 'providerRow'],
+    app: ['broken-version-settings', 'providerRow']
+  }
+]
+
 const pairs = [
   mcpApprovalPair,
   {
@@ -950,11 +1082,7 @@ const pairs = [
     design: [shotName('new-session/launch-connection', 'readyDetailsOpen'), 'root'],
     app: ['launch-connection-open', 'center']
   },
-  {
-    id: 'launch-version',
-    design: [shotName('session-timeline/plans-and-notices', 'stateNotices'), 'root'],
-    app: ['version-warning', 'center']
-  },
+  ...providerVersionPairs,
   {
     id: 'status-bar',
     design: [shotName('status-bar/status-bar', 'working'), 'root'],

@@ -241,7 +241,7 @@ impl Provider for SetupPeer {
         Ok(ProviderAvailability {
             executable: "scripted peer".into(),
             version: "1".into(),
-            tested: true,
+            compatibility: Default::default(),
             models: ["default", "chosen"]
                 .into_iter()
                 .map(|model| ModelInfo {

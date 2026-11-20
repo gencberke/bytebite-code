@@ -23,11 +23,7 @@ export function applicationSettingsView(settings: SettingsState, providers?: Pro
       label: `${instance?.name ?? value.titleModel.providerInstance} · ${value.titleModel.model} (unavailable)`
     })
   const unavailable =
-    !model ||
-    !instance ||
-    instance.catalogStale ||
-    (instance.status !== 'ready' &&
-      !(instance.status === 'untested' && instance.acknowledgedVersion === instance.version))
+    !model || !instance || instance.catalogStale || (instance.status !== 'ready' && instance.status !== 'unsupported')
   return {
     keepRunning: value.keepRunning,
     autoContinue: value.autoContinue,

@@ -7,6 +7,12 @@ import type { ProviderView } from '@/components/session-list/session-list-view'
 export function providerMark(name: string): ProviderView {
   return { name, mark: name === 'Codex' ? 'codex' : name === 'Claude' ? 'claude' : undefined }
 }
+/** Keep the reported version in provider state; strip Codex's CLI label for display only. */
+export function providerVersionLabel(provider: string, version: string | null | undefined) {
+  if (provider !== 'Codex' || !version) return version ?? undefined
+  return /^codex-cli (v?\d+\.\d+\.\d+)$/.exec(version)?.[1] ?? version
+}
+
 export function providerChoice(instance: ProviderInstance, source: ProviderSource): ProviderInstanceView {
   return {
     id: instance.id,
@@ -19,10 +25,9 @@ export function providerEntry(instance: ProviderInstance, sessions: SessionSumma
   return {
     ...instance,
     mark: providerMark(instance.provider),
-    version: instance.version ?? undefined,
+    version: providerVersionLabel(instance.provider, instance.version),
     reason: instance.reason ?? undefined,
     catalog: instance.models.map((model) => model.label),
-    acknowledged: !!instance.version && instance.acknowledgedVersion === instance.version,
     identityLocked: sessions.some((session) => session.providerInstance === instance.id),
     capabilities: [
       instance.capabilities.questions ? 'Questions' : 'Questions unavailable',

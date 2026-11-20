@@ -1,10 +1,11 @@
 pub mod attached_input;
+pub mod compatibility;
 pub mod protocol;
 pub mod title;
 use async_trait::async_trait;
 use sphyrna_contracts::{
-    ModelSelection, ProviderAvailability, ProviderCapabilities, QuestionAnswer, WorkModeCatalog,
-    WorkModes,
+    ModelSelection, ProviderAvailability, ProviderCapabilities, ProviderCompatibility,
+    QuestionAnswer, WorkModeCatalog, WorkModes,
 };
 use std::{
     path::PathBuf,
@@ -23,7 +24,6 @@ pub struct StartRequest {
     pub text: String,
     pub model_selection: ModelSelection,
     pub conversation_reference: Option<String>,
-    pub acknowledged_versions: Vec<String>,
     pub runtime_registry: Option<Arc<dyn RuntimeRegistry>>,
 }
 
@@ -111,7 +111,7 @@ pub struct ProviderDescriptor {
 #[derive(Clone, Debug)]
 pub struct ProviderVersion {
     pub version: String,
-    pub tested: bool,
+    pub compatibility: ProviderCompatibility,
 }
 
 #[async_trait]

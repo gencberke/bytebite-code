@@ -634,18 +634,20 @@ export class SessionController {
     if (selectionPending) return { kind: 'switching' }
     if (configurePending) return { kind: 'updating-target' }
     if (sending) return { kind: 'sending' }
-    if (
-      this.source.providers
-        ? instance?.status === 'untested' && instance.acknowledgedVersion !== instance.version
-        : setup?.untestedVersion && setup.acknowledgedVersion !== setup.untestedVersion
-    )
-      return { kind: 'version-unacknowledged', provider }
     if (selected && !control) return { kind: 'loading-session' }
     const workspaceReason = !selected
       ? this.source.mockWorkspaces?.workspaceUnavailableReason(workspaceDraft.value)
       : undefined
     if (workspaceReason) return { kind: 'engine', reason: workspaceReason, continuable: true }
     if (selected && reason) return { kind: 'engine', reason, continuable: false }
+    const compatibility = setup?.availability?.compatibility
+    const incompatible = instance?.status === 'incompatible' ? instance.reason : undefined
+    const versionRefusal = this.source.providers
+      ? incompatible
+      : compatibility?.status === 'broken'
+        ? compatibility.message
+        : undefined
+    if (versionRefusal) return { kind: 'engine', reason: versionRefusal, continuable: true }
     if (turn?.status === 'working' || turn?.status === 'stopping' || control?.runtimePresent)
       return { kind: 'turn-working' }
     const managedTarget =
@@ -851,25 +853,6 @@ export class SessionController {
         sessionId: session.id,
         requestId,
         optionId
-      })
-  }
-  acknowledgeVersion = async () => {
-    const id = this.state.selected ? this.state.control?.summary.providerInstance : this.state.providers?.selectedId
-    const instance = this.state.providers?.instances.find((entry) => entry.id === id)
-    if (this.source.providers) {
-      if (instance?.version)
-        await this.workAction(() =>
-          this.source.providers!.acknowledge(instance.id, instance.version!, this.commandId())
-        )
-      return
-    }
-    const version = this.state.snapshot?.setup?.untestedVersion
-    if (version)
-      await this.action({
-        kind: 'acknowledgeVersion',
-        commandId: this.commandId(),
-        providerInstance: this.state.snapshot?.setup?.providerInstance ?? 'default',
-        version
       })
   }
   quit = async () => {

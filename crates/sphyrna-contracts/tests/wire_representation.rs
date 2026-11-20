@@ -11,7 +11,6 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
     for wire in [
         wire,
         json!({"kind":"sendMessage","commandId":"c2","sessionId":"s1","text":"next"}),
-        json!({"kind":"acknowledgeVersion","commandId":"c3","providerInstance":"default","version":"0.168.0"}),
         json!({"kind":"configure","commandId":"c4","workspace":"/w","projectId":null,"model":null,"effort":null}),
         json!({"kind":"addProject","commandId":"1","folder":"/w"}),
         json!({"kind":"renameProject","commandId":"2","projectId":"p","name":"P"}),
@@ -81,8 +80,8 @@ fn entity_updates_keep_their_discriminators_and_fragment_boundary() {
     use sphyrna_contracts::EntityUpdate;
     let model = json!({"provider":"Codex","model":"fixture","effort":"medium"});
     let cases = [
-        json!({"kind":"providerCheckChanged","check":{"workModeCatalog":null,"providerInstance":"codex-a","provider":"Codex","capabilities":{"continuation":true,"interrupt":true,"approvals":true,"steering":false,"questions":false,"rollback":false,"fork":false,"attachments":false},"checkRequired":true,"acknowledgedVersions":[],"checking":false,"availability":null,"lastSuccessfulCatalog":{"version":"1.0","models":[{"id":"m","label":"Model","efforts":["medium"],"defaultEffort":"medium","isDefault":true}]},"error":"not signed in"}}),
-        json!({"kind":"providerCheckChanged","check":{"workModeCatalog":null,"providerInstance":"codex-b","provider":"Codex","capabilities":{"continuation":false,"interrupt":false,"approvals":false,"steering":false,"questions":false,"rollback":false,"fork":false,"attachments":false},"checkRequired":true,"acknowledgedVersions":[],"checking":true,"availability":null,"lastSuccessfulCatalog":null,"error":null}}),
+        json!({"kind":"providerCheckChanged","check":{"workModeCatalog":null,"providerInstance":"codex-a","provider":"Codex","capabilities":{"continuation":true,"interrupt":true,"approvals":true,"steering":false,"questions":false,"rollback":false,"fork":false,"attachments":false},"checkRequired":true,"checking":false,"availability":null,"lastSuccessfulCatalog":{"version":"1.0","models":[{"id":"m","label":"Model","efforts":["medium"],"defaultEffort":"medium","isDefault":true}]},"error":"not signed in"}}),
+        json!({"kind":"providerCheckChanged","check":{"workModeCatalog":null,"providerInstance":"codex-b","provider":"Codex","capabilities":{"continuation":false,"interrupt":false,"approvals":false,"steering":false,"questions":false,"rollback":false,"fork":false,"attachments":false},"checkRequired":true,"checking":true,"availability":null,"lastSuccessfulCatalog":null,"error":null}}),
         json!({"kind":"settingChanged","setting":{"key":"key","value":null}}),
         json!({"kind":"settingRemoved","key":"key"}),
         json!({"kind":"sessionChanged","session":{"nextWorkModes":null,"id":"s","title":"title","workspace":"/folder","provider":"Codex","providerInstance":"default","providerConversationReference":null,"continuationUnavailableReason":null,"createdAtMs":1.0,"lastActivityAtMs":2.0,"latestTurnStatus":"working","latestModelSelection":model,"pendingRequests":1,"pendingQuestions":0,"projectId":null,"pinned":false,"unread":false,"queue":{"entries":[],"paused":false,"pauseReason":null}}}),

@@ -67,7 +67,7 @@ async function fixture() {
     sessions: summaries,
     storage: null,
     runtimeRecoveryError: null,
-    setup: { workspace: '/workspace', acknowledgedVersion: null },
+    setup: { workspace: '/workspace' },
     providerChecks: [
       {
         providerInstance: 'default',
@@ -75,7 +75,7 @@ async function fixture() {
         checking: false,
         error: null,
         capabilities: { questions: false, steering: true },
-        availability: { executable: 'codex', version: '1', tested: true, models: [model] },
+        availability: { executable: 'codex', version: '1', compatibility: { status: 'supported' }, models: [model] },
         lastSuccessfulCatalog: null
       }
     ]
@@ -202,7 +202,10 @@ test('queue does not bypass storage, continuation or provider version blocks', a
         ...initial,
         providerChecks: initial.providerChecks.map((check) => ({
           ...check,
-          availability: { ...check.availability, tested: false }
+          availability: {
+            ...check.availability,
+            compatibility: { status: 'broken', message: 'Install a supported version.' }
+          }
         }))
       }
     ]

@@ -78,7 +78,7 @@ Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
 | Project or managed workspace | For the picker; adding a Project uses the system folder dialog. The managed target uses an empty draft path and no Project. | The managed workspace is allocated on first send. The saved workspace path is shown in the projectless Session. |
-| Provider instances | Id, provider, name when there are several, and why one cannot start a session now ("Not signed in"). | Installed Codex and Claude availability/auth/model catalogs and draft selection are wired; checks and acknowledgements follow the instance, and saved Sessions retain it. Account/instance management remains later work. |
+| Provider instances | Id, provider, name when there are several, and why one cannot start a session now ("Not signed in"). | Installed Codex and Claude availability/auth/model catalogs and draft selection are wired; checks and compatibility notices follow the instance, and saved Sessions retain it. Account/instance management remains later work. |
 | Git checkout | For the chosen folder: whether it is Git, the checked-out branch, local branches, existing worktrees with name and branch. | Answer 19: a new worktree starts from a chosen branch. |
 | Start | A reusable draft carrying the Project or managed target and provider instance, with a command for the first message. | StartSession takes the current target and provider from the draft and saves the workspace path with the first Turn. Worktree choices remain later. |
 

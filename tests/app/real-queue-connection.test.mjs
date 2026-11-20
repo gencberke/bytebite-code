@@ -44,7 +44,7 @@ test('connection publishes each queue with its corresponding Session snapshot an
     sessions: [summary],
     storage: null,
     runtimeRecoveryError: null,
-    setup: { workspace: '/workspace', acknowledgedVersion: null },
+    setup: { workspace: '/workspace' },
     providerChecks: [
       {
         providerInstance: 'default',
@@ -55,7 +55,7 @@ test('connection publishes each queue with its corresponding Session snapshot an
         availability: {
           executable: 'codex',
           version: '1',
-          tested: true,
+          compatibility: { status: 'supported' },
           models: [{ id: 'model-a', label: 'A', efforts: ['high'], defaultEffort: 'high', isDefault: true }]
         },
         lastSuccessfulCatalog: null

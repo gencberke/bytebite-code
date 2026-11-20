@@ -160,7 +160,6 @@ impl ProviderRegistry {
             provider: descriptor.name,
             capabilities: descriptor.capabilities,
             check_required: descriptor.requires_setup,
-            acknowledged_versions: vec![],
             checking: false,
             availability: None,
             last_successful_catalog: None,

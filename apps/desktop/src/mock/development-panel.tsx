@@ -109,7 +109,7 @@ export function MockDevelopmentPanel({
                   <option value="missing">Missing installation</option>
                   <option value="signed-out">Signed out</option>
                   <option value="incompatible">Incompatible version</option>
-                  <option value="untested">Untested version</option>
+                  <option value="unsupported">Older version</option>
                   <option value="failed-refresh">Failed refresh; stale catalog</option>
                 </select>
               </label>

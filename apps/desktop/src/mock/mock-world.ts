@@ -110,12 +110,10 @@ export class MockWorld {
       checking: false,
       selection,
       runtimeMode: 'Workspace write · Ask on request',
-      untestedVersion: null,
-      acknowledgedVersion: null,
       availability: {
         executable: 'Mock Codex',
         version: '0.167.0',
-        tested: true,
+        compatibility: { status: 'supported' },
         models: [
           {
             id: 'gpt-6-luna',
@@ -316,16 +314,19 @@ export class MockWorld {
       instance?.version &&
       instance.models.length &&
       !instance.catalogStale &&
-      (instance.status === 'ready' || instance.status === 'untested' || instance.status === 'checking')
+      (instance.status === 'ready' || instance.status === 'unsupported' || instance.status === 'checking')
         ? {
             executable: instance.command,
             version: instance.version,
-            tested: instance.status !== 'untested',
+            compatibility:
+              instance.status === 'unsupported'
+                ? { status: 'unsupported' as const, message: instance.reason! }
+                : { status: 'supported' as const },
             models: instance.models
           }
         : null
     const reason =
-      instance?.status === 'checking' || instance?.status === 'untested'
+      instance?.status === 'checking' || instance?.status === 'unsupported'
         ? null
         : (this.providers.unavailableReason(selectedId) ?? null)
     return {
@@ -334,8 +335,6 @@ export class MockWorld {
       checking: this.setupPending || instance?.status === 'checking',
       selection: resetSelection ? defaultSelection : (setup.selection ?? defaultSelection),
       availability,
-      untestedVersion: instance?.status === 'untested' ? instance.version : null,
-      acknowledgedVersion: instance?.acknowledgedVersion ?? null,
       error:
         this.profile === 'unavailable'
           ? `${instance?.provider ?? setup.provider} is unavailable in this scenario. Retry the check.`
@@ -1175,17 +1174,6 @@ export class MockWorld {
             ])
           break
         }
-        case 'acknowledgeVersion':
-          if (this.providers) {
-            const result = await this.providers.acknowledge(
-              command.providerInstance,
-              command.version,
-              command.commandId
-            )
-            if (!result.accepted) reject(result.error ?? 'Provider version could not be acknowledged.')
-          } else
-            this.publish([{ kind: 'draftChanged', setup: { ...this.setup, acknowledgedVersion: command.version } }])
-          break
       }
     if (!receipt.accepted && attachmentSnapshotId && matchesAttachmentTarget)
       this.attachments?.settleSend(attachmentSnapshotId, { accepted: false })

@@ -49,7 +49,7 @@ impl Provider for Probe {
         Ok(ProviderAvailability {
             executable: "test-provider".into(),
             version: "1".into(),
-            tested: true,
+            compatibility: Default::default(),
             models: vec![ModelInfo {
                 id: "model".into(),
                 label: "Model".into(),

@@ -111,9 +111,6 @@ export function SettingsScreen({
               : undefined
           }
           onCheck={(id) => void controller.workAction(() => source.recheck(id, controller.commandId()))}
-          onAcknowledge={(id, version) =>
-            void controller.workAction(() => source.acknowledge(id, version, controller.commandId()))
-          }
         />
       ) : null}
       {state.error ? <ActionErrorNotice error={state.error} /> : null}

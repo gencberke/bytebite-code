@@ -601,43 +601,11 @@ async fn paused_queue_cancels_its_owned_admission_and_can_resume() {
     assert_eq!(paused.queue.entries[0].text, "second");
     assert_eq!(paused.turns.len(), 1);
     std::fs::remove_file(control.join("hang")).unwrap();
-    std::fs::write(control.join("untested-version"), "yes").unwrap();
+    std::fs::write(control.join("older-version"), "yes").unwrap();
     assert!(
         engine
             .dispatch(Command::ResumeQueue {
-                command_id: "resume-untested".into(),
-                session_id: session.clone(),
-            })
-            .accepted
-    );
-    wait(|| {
-        engine.detail(&session).unwrap().session.queue.paused
-            && engine
-                .snapshot()
-                .setup
-                .is_some_and(|setup| setup.untested_version.as_deref() == Some("codex-cli 0.166.0"))
-            && !alive(child)
-            && owned_count(root.path()) == 0
-    })
-    .await;
-    assert_eq!(engine.detail(&session).unwrap().session.turns.len(), 1);
-    assert_eq!(
-        engine.snapshot().setup.unwrap().untested_version.as_deref(),
-        Some("codex-cli 0.166.0")
-    );
-    assert!(
-        engine
-            .dispatch(Command::AcknowledgeVersion {
-                command_id: "ack".into(),
-                provider_instance: "default".into(),
-                version: "codex-cli 0.166.0".into(),
-            })
-            .accepted
-    );
-    assert!(
-        engine
-            .dispatch(Command::ResumeQueue {
-                command_id: "resume-acknowledged".into(),
+                command_id: "resume-older-release".into(),
                 session_id: session.clone(),
             })
             .accepted
@@ -968,6 +936,7 @@ async fn codex_steers_once_and_promotes_only_the_acknowledged_queue_entry() {
     use sphyrna_contracts::SteerStatus;
     let root = TempDir::new().unwrap();
     let (engine, control, _) = fixture(root.path());
+    std::fs::write(control.join("newer-version"), "").unwrap();
     let (session, turn) = start_steerable(&engine).await;
     let first = queue_for_steer(&engine, &session, "First queued text");
     let guidance = queue_for_steer(&engine, &session, "Promoted guidance");
@@ -1347,6 +1316,7 @@ async fn codex_titles_use_a_dedicated_read_only_request_and_keep_fallback_on_inv
         },
     });
     assert!(setting.accepted, "{setting:?}");
+    std::fs::write(control.join("newer-version"), "").unwrap();
     let command = Command::StartSession {
         command_id: "first-title".into(),
         text: "Explain the transaction boundaries".into(),

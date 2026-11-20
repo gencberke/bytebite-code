@@ -25,15 +25,15 @@ export async function providerState(app) {
   await settings()
   await state('checking')
   assert.equal(await browser.$('button=Add instance').isExisting(), false)
-  assert.equal(await browser.$('button=Edit').isExisting(), false)
-  assert.equal(await browser.$('button=Remove').isExisting(), false)
+  assert.equal(await row().$('button[aria-label^="Actions for "]').isExisting(), false)
   assert.equal(await checkAgain().isEnabled(), false)
   await app.appearance('settings-checking')
   await rm(join(app.control, 'hold-models'))
   await state('ready')
   await passiveStartup(app, [])
-  // The engine reports Codex's own version line today; the fixture shows the bare number.
-  assert.match(await row().getText(), /Ready\s*(?:codex-cli )?0\.167\.0/)
+  assert.match(await row().getText(), /Ready/)
+  assert.equal(await row().$('span=0.167.0').isDisplayed(), true)
+  assert.doesNotMatch(await row().getText(), /codex-cli /)
   await app.appearance('settings-ready')
   await close()
   await app.setup()
@@ -65,16 +65,11 @@ export async function providerState(app) {
     'invalid workspace refused'
   )
   await settings()
-  await app.gate('untested-version')
+  await app.gate('older-version')
   await checkAgain().click()
-  await state('untested')
-  await app.appearance('settings-untested')
-  await row().$('button=Use this version').click()
-  await until(
-    async () => (await row().getText()).includes('Version acknowledged for this app run'),
-    'engine acknowledgement'
-  )
-  await app.appearance('settings-acknowledged')
+  await state('unsupported')
+  assert.match(await row().getText(), /Install Codex 0\.167\.0 or newer/)
+  await app.appearance('settings-older-version')
   const resize = async (width, height) => {
     await browser.setWindowSize(width, height)
     const inner = await browser.execute(() => ({ width: innerWidth, height: innerHeight }))
@@ -87,11 +82,14 @@ export async function providerState(app) {
   assert.equal(await browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
   assert.match(await browser.$('[data-slot="provider-setup"]').getText(), /Choose an existing workspace directory/)
   await settings()
-  await rm(join(app.control, 'untested-version'))
+  await rm(join(app.control, 'older-version'))
+  await app.gate('newer-version')
   await checkAgain().click()
   await state('ready')
-  assert.match(await row().getText(), /0\.167\.0/)
-  assert.doesNotMatch(await row().getText(), /0\.166\.0|Untested version|Version acknowledged/)
+  assert.match(await row().getText(), /Ready/)
+  assert.equal(await row().$('span=0.168.0').isDisplayed(), true)
+  assert.doesNotMatch(await row().getText(), /codex-cli /)
+  assert.doesNotMatch(await row().getText(), /0\.166\.0|Unsupported version/)
   const beforeWork = await app.records()
   assert.equal(
     beforeWork.some((entry) => entry.direction === 'out' && /^(thread|turn)\//.test(entry.message?.method ?? '')),
@@ -99,19 +97,13 @@ export async function providerState(app) {
   )
   await close()
   await app.setup()
+  assert.equal(await browser.$('[data-slot="provider-version-notice"]').isExisting(), false)
+  assert.match(await browser.$('button[aria-label="Model and options, Codex"]').getText(), /Scripted Codex model/)
   await app.send('Use the automatically checked default provider')
   await app.partial()
   await app.gate('continue')
   await app.terminal('completed')
-  await browser.$('button[aria-label="Model and options, Codex"]').click()
-  await until(
-    async () => (await browser.$('[data-slot="popover-content"]').getText()).includes('Set when the session starts.'),
-    'fixed Session option explanation'
-  )
-  assert.equal(await browser.$('input[placeholder="Search models"]').isExisting(), false)
-  assert.equal(await browser.$('[role="slider"][aria-label="Effort"]').isExisting(), false)
-  await browser.keys('Escape')
   app.result.assertions.push(
-    'Automatic check, actual catalog/capabilities, failed refresh with stale display, retry and engine version acknowledgement through shared Settings; invalid workspace stays refused after acknowledgement and current version supersedes its old warning; no work before Send; fixed Session model options remain unavailable'
+    'Automatic check, stale catalog on failed refresh, retry, and supported/older-version states in compact Providers settings. Invalid workspace stays refused. The newer release clears the warning and can start with its reported model. No work begins before Send.'
   )
 }

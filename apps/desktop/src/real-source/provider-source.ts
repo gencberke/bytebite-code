@@ -26,14 +26,9 @@ export class RealProviders implements ProviderSource {
     const selectedId = setup?.providerInstance ?? 'default'
     const instances = snapshot.providerChecks.flatMap((check): ProviderInstance[] => {
       if (check.provider !== 'Codex' && check.provider !== 'Claude') return []
-      const selectedSetup = check.providerInstance === selectedId ? setup : undefined
       const availability = check.availability
-      const untestedVersion = availability
-        ? availability.tested
-          ? null
-          : availability.version
-        : (selectedSetup?.untestedVersion ?? null)
-      const version = availability?.version ?? untestedVersion ?? check.lastSuccessfulCatalog?.version ?? null
+      const compatibility = availability?.compatibility
+      const version = availability?.version ?? check.lastSuccessfulCatalog?.version ?? null
       return [
         {
           id: check.providerInstance,
@@ -43,21 +38,19 @@ export class RealProviders implements ProviderSource {
           configDirectory: '',
           status: check.checking
             ? 'checking'
-            : untestedVersion
-              ? 'untested'
+            : compatibility?.status === 'broken'
+              ? 'incompatible'
               : check.error
                 ? 'failed'
-                : availability
-                  ? 'ready'
-                  : 'unchecked',
+                : compatibility?.status === 'unsupported'
+                  ? 'unsupported'
+                  : availability
+                    ? 'ready'
+                    : 'unchecked',
           version,
           models: availability?.models ?? check.lastSuccessfulCatalog?.models ?? [],
           catalogStale: !availability && !!check.lastSuccessfulCatalog,
-          reason: check.error ?? (untestedVersion ? 'This provider version has not been tested.' : null),
-          acknowledgedVersion:
-            version && (check.acknowledgedVersions?.includes(version) || selectedSetup?.acknowledgedVersion === version)
-              ? version
-              : null,
+          reason: check.error ?? (compatibility && 'message' in compatibility ? compatibility.message : null),
           capabilities: {
             questions: check.capabilities.questions,
             steer: check.capabilities.steering,
@@ -75,9 +68,7 @@ export class RealProviders implements ProviderSource {
     if (!instance) return 'Provider instance is unavailable.'
     if (instance.status === 'checking') return 'Checking provider availability.'
     if (instance.status === 'unchecked') return 'Provider availability has not been checked.'
-    if (instance.status === 'untested' && instance.version !== instance.acknowledgedVersion)
-      return 'Acknowledge the untested provider version before starting work.'
-    if (instance.status === 'failed' || instance.catalogStale)
+    if (instance.status === 'failed' || instance.status === 'incompatible' || instance.catalogStale)
       return instance.reason ?? 'Check provider availability before starting work.'
     return undefined
   }
@@ -108,11 +99,6 @@ export class RealProviders implements ProviderSource {
     if (this.closed || !this.state.instances.some((entry) => entry.id === instanceId))
       return this.refused(commandId, 'Provider instance is unavailable.')
     return this.submit({ kind: 'recheckProvider', commandId, providerInstance: instanceId })
-  }
-  async acknowledge(instanceId: string, version: string, commandId: string) {
-    if (this.closed || !this.state.instances.some((entry) => entry.id === instanceId))
-      return this.refused(commandId, 'Provider instance is unavailable.')
-    return this.submit({ kind: 'acknowledgeVersion', commandId, providerInstance: instanceId, version })
   }
   close() {
     this.closed = true

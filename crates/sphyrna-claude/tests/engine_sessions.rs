@@ -1,6 +1,6 @@
 #![cfg(target_os = "macos")]
 
-use sphyrna_claude::ClaudeProvider;
+use sphyrna_claude::{ClaudeProvider, ExecutableSearch};
 use sphyrna_contracts::{Command, ModelSelection, TurnStatus};
 use sphyrna_engine::{Engine, ProviderRegistry};
 use std::{
@@ -141,6 +141,68 @@ fn follow(engine: &Engine, session: &str, id: &str) {
         text: "follow-up message".into(),
     });
     assert!(receipt.accepted, "{receipt:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_moved_newer_install_runs_the_next_turn_and_refreshes_the_catalog() {
+    let fixture = Fixture::new();
+    let bin = fixture.root.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let link = bin.join("claude");
+    std::os::unix::fs::symlink(&fixture.executable, &link).unwrap();
+    let engine = Engine::open(
+        fixture.workspace.clone(),
+        Arc::new(ClaudeProvider::installed(ExecutableSearch::new(
+            vec![bin],
+            None,
+            vec![],
+        ))),
+        fixture.root.path().join("store"),
+    );
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    wait(|| {
+        !engine
+            .read_session_control(&session)
+            .unwrap()
+            .runtime_present
+    })
+    .await;
+    let reference = engine
+        .detail(&session)
+        .unwrap()
+        .session
+        .provider_conversation_reference;
+
+    let moved = fixture.root.path().join("updated-claude");
+    fs::rename(&fixture.executable, &moved).unwrap();
+    let script = fs::read_to_string(&moved).unwrap().replacen(
+        "#!/bin/sh\n",
+        "#!/bin/sh\nif [ \"$1\" = '--version' ]; then echo '2.1.312 (Claude Code)'; exit 0; fi\n",
+        1,
+    );
+    fs::write(&moved, script).unwrap();
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&moved, &link).unwrap();
+
+    follow(&engine, &session, "after-update");
+    wait_turn(&engine, &session, 2).await;
+    let detail = engine.detail(&session).unwrap().session;
+    assert_eq!(detail.turns[1].status, TurnStatus::Completed);
+    assert_eq!(detail.provider_conversation_reference, reference);
+    let moved = moved.canonicalize().unwrap().to_str().unwrap().to_owned();
+    wait(|| {
+        engine
+            .snapshot()
+            .setup
+            .and_then(|setup| setup.availability)
+            .is_some_and(|availability| {
+                availability.executable == moved && availability.version == "2.1.312 (Claude Code)"
+            })
+    })
+    .await;
+    engine.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -904,6 +904,13 @@ async function runProviders({ service, binary, run }) {
         'provider selected'
       )
     }
+    const instanceAction = async (id, action) => {
+      const trigger = browser.$(`[data-provider-instance="${id}"] button[aria-label^="Actions for "]`)
+      await trigger.click()
+      const menu = browser.$('[role="menu"][data-state="open"]')
+      if (!(await menu.isExisting())) await browser.keys('ArrowDown')
+      await menu.$(`[role="menuitem"]=${action}`).click()
+    }
     const profile = async (id, value) => {
       await tools(browser, true)
       await chooseSelect(browser, 'Scenario provider instance', id)
@@ -940,7 +947,7 @@ async function runProviders({ service, binary, run }) {
       const work = ids.find((id) => id !== 'default' && id !== 'claude-default')
       assert.ok(work)
       await advance(browser, '500ms')
-      await browser.$(`[data-provider-instance="${work}"]`).$('button=Edit').click()
+      await instanceAction(work, 'Edit…')
       await browser.$('input[aria-label="Instance name"]').setValue('Work updated')
       await browser.$('button=Save instance').click()
       await closeSettings()
@@ -958,15 +965,15 @@ async function runProviders({ service, binary, run }) {
         assert.equal(await row.getAttribute('data-provider-status'), value === 'failed-refresh' ? 'failed' : value)
         if (value === 'failed-refresh') assert.match(await row.getText(), /Last known models \(refresh required\)/)
         await capture(app, `settings-${value}`)
-        await row.$('button=Check again').click()
+        await browser.$('section[aria-label="Providers"] header').$('button=Check again').click()
         assert.equal(await row.getAttribute('data-provider-status'), 'checking')
         await advance(browser, '500ms')
         await closeSettings()
       }
-      await profile(work, 'untested')
-      await browser.$('[data-slot="version-warning"]').waitForDisplayed()
-      await capture(app, 'untested-claude')
-      await browser.$('button=Use this version for this app run').click()
+      await profile(work, 'unsupported')
+      await browser.$('[data-slot="provider-version-notice"][data-compatibility="unsupported"]').waitForDisplayed()
+      await capture(app, 'older-claude')
+      await browser.$('button=Dismiss').click()
       assert.equal(await browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), false)
       await app.send('Check the mock Claude workspace')
       const claudeSession = (await app.identity()).session
@@ -983,13 +990,13 @@ async function runProviders({ service, binary, run }) {
       await browser.$('button[aria-label="Stop the agent"]').click()
       await advance(browser, '500ms')
       await settings()
-      await browser.$(`[data-provider-instance="${work}"]`).$('button=Edit').click()
+      await instanceAction(work, 'Edit…')
       assert.equal(await browser.$('input[aria-label="Provider command"]').isEnabled(), false)
       await capture(app, 'bound-instance-edit')
       await browser.keys('Escape')
       await browser.$('[data-slot="settings-page"]').waitForDisplayed()
       assert.equal(await browser.$('[role="dialog"]').isExisting(), false)
-      await browser.$(`[data-provider-instance="${work}"]`).$('button=Remove').click()
+      await instanceAction(work, 'Remove…')
       await capture(app, 'remove-instance-confirmation')
       await browser.$('button=Remove instance').click()
       await closeSettings()
@@ -1024,19 +1031,19 @@ async function runProviders({ service, binary, run }) {
       await app.newSession()
       await advance(browser, '500ms')
       await pick('Codex')
-      await profile('default', 'untested')
-      await browser.$('button=Use this version for this app run').click()
+      await profile('default', 'unsupported')
+      await browser.$('button=Dismiss').click()
       await tools(browser, true)
       await browser.$('button=Restart app').click()
       await advance(browser, '500ms')
-      await browser.$('button=Use this version for this app run').waitForDisplayed()
-      await capture(app, 'restart-clears-acknowledgement')
+      await browser.$('button=Dismiss').waitForDisplayed()
+      await capture(app, 'restart-restores-version-warning')
       assert.deepEqual(savedState(app), before)
       assert.deepEqual(await app.records(), [])
       app.result.assertions.push(
-        'Automatic checks, both providers and named instance CRUD, checking/ready/missing/signed-out/incompatible/untested/stale-refresh/retry; selected unavailable instance retained, session binding retained across draft switch/removal, app-run acknowledgement reset; native store unchanged and zero provider traffic'
+        'Automatic checks, both providers and named instance CRUD, checking/ready/missing/signed-out/incompatible/unsupported/stale-refresh/retry; selected unavailable instance retained, session binding retained across draft switch/removal, older release advisory returns after restart; native store unchanged and zero provider traffic'
       )
-      for (const state of ['ready', 'checking', 'stale', 'untested', 'signedOut', 'editBound']) {
+      for (const state of ['ready', 'checking', 'stale', 'unsupported', 'signedOut', 'editBound']) {
         await browser.url(
           new URL(
             `/fixtures.html?file=components/settings/provider-management&state=${state}&bare=1&motion=reduced`,

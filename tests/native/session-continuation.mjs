@@ -118,22 +118,14 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
   if (!live) {
     await scenario('T1', 'ordinary', async (app) => {
       const original = await first(app)
-      // The executable can change after setup: preflight must inspect it again before a Turn.
-      await app.gate('untested-version')
-      const beforeChange = await journal(app)
-      const beforeHistory = inspect(app).history.sessions[0]
+      // A newly installed executable version takes effect on the next Turn.
+      await app.gate('newer-version')
       const message = app.browser.$('textarea[aria-label="Message"]')
       await message.setValue('A follow-up message')
       await app.browser.$('button[aria-label="Send"]').click()
-      await app.browser.$('[data-slot="version-warning"]').waitForDisplayed()
-      assert.deepEqual(inspect(app).history.sessions[0], beforeHistory)
-      assert.equal(await message.getValue(), 'A follow-up message')
-      assert.deepEqual(await journal(app), beforeChange)
-      await app.browser.$('button=Use this version for this app run').click()
-      await until(async () => await app.browser.$('button[aria-label="Send"]').isEnabled(), 'version acknowledged')
-      await app.browser.$('button[aria-label="Send"]').click()
       await until(async () => (await app.browser.$$('[data-turn-status]')).length === 2, 'two visible Turns')
       await lastState(app, 'completed')
+      assert.equal(await app.browser.$('[data-slot="provider-version-notice"]').isExisting(), false)
       const updated = (await saved(app, 'two-turns')).history.sessions[0]
       assert.equal(updated.id, original.id)
       assert.equal(updated.turns[0].id, original.turns[0].id)
@@ -411,40 +403,17 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
         'Settled and cancelled approvals remain unchanged across Turns that reuse the same native request ID; current answer is sent once'
       )
     })
-    await scenario('T7', 'untested-version', async (app) => {
-      await app.connectionDetails()
-      await app.browser.$('input[aria-label="Workspace path"]').setValue(app.workspace)
-      await app.checkCodex()
-      await until(
-        async () =>
-          (await app.browser.$('[data-slot="version-warning"]').isDisplayed()) &&
-          (await app.browser.$('[data-slot="provider-setup"] label + button').isEnabled()),
-        'current workspace check shows the untested version',
-        45000
-      )
-      const warning = app.browser.$('[data-slot="version-warning"]')
-      assert.match(await warning.getText(), /0\.166\.0/)
-      let message = app.browser.$('textarea[aria-label="Message"]')
-      const initialDraft = 'Untested version acknowledged'
-      assert.equal(await message.getProperty('readOnly'), true)
-      assert.equal(await app.browser.$('button[aria-label="Send"]').isEnabled(), false)
-      assert.equal(inspect(app).history.sessions.length, 0)
-      const initialRefusal = await dispatch(app, {
-        kind: 'startSession',
-        commandId: 'T7-refused-start',
-        text: initialDraft
-      })
-      assert.equal(initialRefusal.accepted, false)
-      assert.equal(initialRefusal.turnId, null)
-      assert.equal(initialRefusal.error, 'Acknowledge the untested provider version before starting work')
-      assert.equal(inspect(app).history.sessions.length, 0)
-      await app.browser.$('button=Use this version for this app run').click()
-      await until(
-        async () => !(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly')),
-        'acknowledged version permits work'
-      )
-      assert.ok(await warning.isDisplayed())
-      await app.send('Untested version acknowledged')
+    await scenario('T7', 'ordinary', async (app) => {
+      await app.gate('older-version')
+      await app.setup()
+      const warning = () => app.browser.$('[data-slot="provider-version-notice"][data-compatibility="unsupported"]')
+      await warning().waitForDisplayed()
+      assert.match(await warning().getText(), /0\.166\.0/)
+      assert.equal(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), false)
+      await app.appearance('launch-older-version')
+      await warning().$('button=Dismiss').click()
+      await warning().waitForExist({ reverse: true })
+      await app.send('Work on an older release')
       await app.gate('continue')
       await app.terminal('completed')
       await app.gate('handshake-failure')
@@ -454,46 +423,22 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       await rm(join(app.control, 'handshake-failure'))
       const beforeHistory = inspect(app).history.sessions[0]
       await app.close()
+      await rm(join(app.control, 'older-version'))
+      await app.gate('newer-version')
       const beforeRestart = await app.records()
       await app.open()
       await passiveStartup(app, beforeRestart)
       await app.selectSession()
-      assert.ok(await app.browser.$('[data-slot="version-warning"]').isDisplayed())
-      message = app.browser.$('textarea[aria-label="Message"]')
-      assert.equal(await message.getProperty('readOnly'), true)
-      assert.equal(await app.browser.$('button[aria-label="Send"]').isEnabled(), false)
-      const draft = 'Detect the version again'
-      const beforeTurns = beforeHistory.turns.length
-      const beforeJournal = await journal(app)
-      const beforeWork = (await app.records()).filter(
-        (r) => r.direction === 'out' && ['thread/start', 'thread/resume', 'turn/start'].includes(r.message.method)
-      )
       assert.deepEqual(inspect(app).history.sessions[0], beforeHistory)
-      assert.equal(await message.getValue(), '')
-      const refusal = await dispatch(app, {
-        kind: 'sendMessage',
-        commandId: 'T7-refused-send',
-        sessionId: inspect(app).history.sessions[0].id,
-        text: draft
-      })
-      assert.equal(refusal.accepted, false)
-      assert.equal(refusal.turnId, null)
-      assert.equal(refusal.error, 'Acknowledge the untested provider version before starting work')
-      assert.deepEqual(inspect(app).history.sessions[0], beforeHistory)
-      assert.deepEqual(await journal(app), beforeJournal)
-      assert.deepEqual(
-        (await app.records()).filter(
-          (r) => r.direction === 'out' && ['thread/start', 'thread/resume', 'turn/start'].includes(r.message.method)
-        ),
-        beforeWork
-      )
-      await app.browser.$('button=Use this version for this app run').click()
-      await until(async () => !(await message.getProperty('readOnly')), 'acknowledged composer permits drafting')
-      await sendAfterReopen(app, draft, beforeTurns + 1)
+      assert.equal(await warning().isExisting(), false)
+      await sendAfterReopen(app, 'Resume on the newer release', 3)
       await lastState(app, 'completed')
-      assert.equal(inspect(app).history.sessions[0].turns.length, beforeTurns + 1)
+      assert.equal(
+        inspect(app).history.sessions[0].providerConversationReference,
+        beforeHistory.providerConversationReference
+      )
       app.result.assertions.push(
-        'Untested version warning blocks work until acknowledged and acknowledgement expires on relaunch'
+        'An older release warns and permits work, a provider handshake can still fail, and a newer release resumes the saved Session after relaunch'
       )
     })
     await scenario('T8', 'continuation-output', async (app) => {

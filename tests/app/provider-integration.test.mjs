@@ -239,31 +239,25 @@ test('unrelated checks preserve draft and Session choices; stale catalogs cannot
   }
 })
 
-test('app restart clears version acknowledgements, rechecks, and leaves history readable', async () => {
+test('app restart rechecks an older version and leaves saved work available', async () => {
   const world = new MockWorld(56, 'ready', 'm1')
   try {
-    world.providers.setProfile('default', 'untested')
+    world.providers.setProfile('default', 'unsupported')
     world.clock.advance(500)
     const version = provider(world, 'default').version
     assert.equal(world.setup.error, null)
-    assert.equal(world.setup.untestedVersion, version)
-    assert.equal((await submit(world, 'acknowledgeVersion', { providerInstance: 'default', version })).accepted, true)
+    assert.equal(world.setup.availability.version, version)
     const id = await start(world)
     const source = createMockSessionSource(world)
     const connection = source.connect({ snapshot: () => {}, event: () => {}, resync: () => {}, error: () => {} })
     connection.close()
-    assert.equal(provider(world, 'default').acknowledgedVersion, version)
     world.simulateRestart()
     assert.equal(provider(world, 'default').status, 'checking')
-    assert.equal(provider(world, 'default').acknowledgedVersion, null)
     assert.equal(world.detail(id).session.turns[0].status, 'interrupted')
     assert.match(world.summary(world.sessions.get(id)).continuationUnavailableReason, /checking/i)
     world.clock.advance(500)
     assert.equal(world.setup.error, null)
-    assert.equal(world.setup.untestedVersion, version)
-    assert.match(world.summary(world.sessions.get(id)).continuationUnavailableReason, /acknowledge/i)
-    assert.equal((await world.history.continue(id, world.id())).accepted, false)
-    assert.equal((await submit(world, 'acknowledgeVersion', { providerInstance: 'default', version })).accepted, true)
+    assert.equal(world.setup.availability.version, version)
     assert.equal((await world.history.continue(id, world.id())).accepted, true)
     assert.equal(world.detail(id).session.turns.at(-1).modelSelection.provider, 'Codex')
   } finally {

@@ -20,7 +20,6 @@ use tokio::{
 #[derive(Clone)]
 struct ObservedRun {
     conversation_reference: Option<String>,
-    acknowledged_versions: Vec<String>,
     model_selection: ModelSelection,
 }
 
@@ -29,7 +28,7 @@ struct Peer {
     config_home: Option<PathBuf>,
     name: &'static str,
     requires_setup: bool,
-    untested: bool,
+    broken: bool,
     retain_runtime: bool,
     runs: Arc<Mutex<Vec<ObservedRun>>>,
     reaped: Arc<Mutex<Vec<String>>>,
@@ -44,7 +43,7 @@ impl Peer {
             name,
             config_home: None,
             requires_setup: false,
-            untested: false,
+            broken: false,
             retain_runtime: false,
             runs: Arc::new(Mutex::new(vec![])),
             reaped: Arc::new(Mutex::new(vec![])),
@@ -77,9 +76,15 @@ impl Provider for Peer {
         }
     }
     fn prepare_version(&self) -> Result<Option<ProviderVersion>, String> {
-        Ok(self.untested.then(|| ProviderVersion {
-            version: "same-version".into(),
-            tested: false,
+        Ok(self.broken.then(|| ProviderVersion {
+            version: "1.1.0".into(),
+            compatibility: sphyrna_provider::compatibility::CompatibilityPolicy {
+                provider: "Test provider",
+                supported_from: [1, 2, 0],
+                recommended_version: "1.2.0",
+                broken: &[[1, 1, 0]..[1, 2, 0]],
+            }
+            .classify("1.1.0"),
         }))
     }
     async fn prepare_version_owned(
@@ -104,7 +109,7 @@ impl Provider for Peer {
         Ok(ProviderAvailability {
             executable: self.name.into(),
             version: self.version.into(),
-            tested: !self.untested,
+            compatibility: Default::default(),
             models: vec![ModelInfo {
                 id: "model".into(),
                 label: "model".into(),
@@ -126,7 +131,7 @@ impl Provider for Peer {
     ) -> Result<(), String> {
         self.runs.lock().unwrap().push(ObservedRun {
             conversation_reference: request.conversation_reference,
-            acknowledged_versions: request.acknowledged_versions,
+
             model_selection: request.model_selection,
         });
         events
@@ -225,49 +230,45 @@ async fn queued_followup_uses_recorded_instance_and_missing_owner_never_falls_ba
 }
 
 #[tokio::test]
-async fn queued_followup_does_not_reuse_another_instances_version_acknowledgement() {
+async fn queued_followup_with_a_broken_provider_keeps_its_message() {
     let directory = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let mut alpha = Peer::new("alpha");
     alpha.requires_setup = true;
-    alpha.untested = true;
     let mut beta = Peer::new("beta");
     beta.requires_setup = true;
-    beta.untested = true;
     let engine = Engine::open_with_registry(
         workspace.path().into(),
         registry("alpha-id", &alpha, Some(("beta-id", &beta))),
         directory.path().into(),
     );
-    configure_and_acknowledge(&engine, workspace.path(), "alpha-id").await;
+    configure_ready(&engine, workspace.path(), "alpha-id").await;
     let session = start(&engine, "first").session_id.unwrap();
     settled(&engine, &session, 1).await;
     engine.shutdown().await;
     drop(engine);
+    alpha.broken = true;
 
     let engine = Engine::open_with_registry(
         workspace.path().into(),
         registry("beta-id", &beta, Some(("alpha-id", &alpha))),
         directory.path().into(),
     );
-    configure_and_acknowledge(&engine, workspace.path(), "beta-id").await;
+    configure_ready(&engine, workspace.path(), "beta-id").await;
     assert!(enqueue(&engine, "queue-alpha", &session, "alpha").accepted);
     wait(|| engine.detail(&session).unwrap().session.queue.paused).await;
     let detail = engine.detail(&session).unwrap().session;
-    assert!(detail.queue.pause_reason.unwrap().contains("Acknowledge"));
+    assert!(
+        detail
+            .queue
+            .pause_reason
+            .unwrap()
+            .contains("Install Test provider 1.2.0")
+    );
     assert_eq!(detail.queue.entries.len(), 1);
     assert_eq!(detail.turns.len(), 1);
     assert_eq!(alpha.runs.lock().unwrap().len(), 1);
     assert!(beta.runs.lock().unwrap().is_empty());
-    assert!(
-        !engine
-            .dispatch(Command::AcknowledgeVersion {
-                command_id: "ack-other".into(),
-                provider_instance: "alpha-id".into(),
-                version: "same-version".into()
-            })
-            .accepted
-    );
     engine.shutdown().await;
 }
 
@@ -489,58 +490,72 @@ async fn unavailable_runtime_owner_is_retained_and_blocks_new_work() {
 }
 
 #[tokio::test]
-async fn version_acknowledgement_does_not_transfer_between_instances() {
+async fn broken_provider_rejects_first_send_and_saved_followup_without_a_turn() {
     let directory = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let mut alpha = Peer::new("alpha");
     alpha.requires_setup = true;
-    alpha.untested = true;
     let mut beta = Peer::new("beta");
     beta.requires_setup = true;
-    beta.untested = true;
     let engine = Engine::open_with_registry(
         workspace.path().into(),
         registry("alpha-id", &alpha, Some(("beta-id", &beta))),
         directory.path().into(),
     );
-    configure_and_acknowledge(&engine, workspace.path(), "alpha-id").await;
+    configure_ready(&engine, workspace.path(), "alpha-id").await;
     let receipt = start(&engine, "first");
     assert!(receipt.accepted, "{receipt:?}");
     let session = receipt.session_id.unwrap();
     settled(&engine, &session, 1).await;
     engine.shutdown().await;
     drop(engine);
+    alpha.broken = true;
 
     let engine = Engine::open_with_registry(
         workspace.path().into(),
         registry("beta-id", &beta, Some(("alpha-id", &alpha))),
         directory.path().into(),
     );
-    configure_and_acknowledge(&engine, workspace.path(), "beta-id").await;
+    configure_ready(&engine, workspace.path(), "beta-id").await;
+    assert!(
+        engine
+            .dispatch(Command::SelectProvider {
+                command_id: "select-broken".into(),
+                provider_instance: "alpha-id".into()
+            })
+            .accepted
+    );
+    wait(|| {
+        engine
+            .snapshot()
+            .setup
+            .is_some_and(|setup| setup.selection.is_some())
+    })
+    .await;
+    let first_refused = start(&engine, "refuse-new");
+    assert!(!first_refused.accepted);
+    assert!(
+        first_refused
+            .error
+            .unwrap()
+            .contains("Install Test provider 1.2.0")
+    );
+    assert_eq!(engine.snapshot().sessions.len(), 1);
     let refused = send(&engine, "follow", &session);
     assert!(!refused.accepted);
-    assert!(refused.error.unwrap().contains("Acknowledge"));
+    assert!(
+        refused
+            .error
+            .unwrap()
+            .contains("Install Test provider 1.2.0")
+    );
     assert_eq!(engine.detail(&session).unwrap().session.turns.len(), 1);
     assert_eq!(alpha.runs.lock().unwrap().len(), 1);
-    assert_eq!(
-        alpha.runs.lock().unwrap()[0].acknowledged_versions,
-        vec!["same-version"]
-    );
     assert!(beta.runs.lock().unwrap().is_empty());
-    assert_eq!(
-        engine
-            .subscribe()
-            .snapshot
-            .setup
-            .unwrap()
-            .acknowledged_version
-            .as_deref(),
-        Some("same-version")
-    );
     engine.shutdown().await;
 }
 
-async fn configure_and_acknowledge(engine: &Engine, workspace: &std::path::Path, instance: &str) {
+async fn configure_ready(engine: &Engine, workspace: &std::path::Path, instance: &str) {
     let receipt = engine.dispatch(Command::Configure {
         command_id: format!("configure-{instance}"),
         workspace: workspace.to_string_lossy().into(),
@@ -550,17 +565,13 @@ async fn configure_and_acknowledge(engine: &Engine, workspace: &std::path::Path,
     });
     assert!(receipt.accepted, "{receipt:?}");
     wait(|| {
-        engine.subscribe().snapshot.setup.is_some_and(|setup| {
-            !setup.checking && setup.untested_version.as_deref() == Some("same-version")
-        })
+        engine
+            .subscribe()
+            .snapshot
+            .setup
+            .is_some_and(|setup| !setup.checking && setup.selection.is_some())
     })
     .await;
-    let receipt = engine.dispatch(Command::AcknowledgeVersion {
-        command_id: format!("ack-{instance}"),
-        provider_instance: instance.into(),
-        version: "same-version".into(),
-    });
-    assert!(receipt.accepted, "{receipt:?}");
 }
 
 #[test]
@@ -598,16 +609,14 @@ async fn selected_provider_owns_draft_and_sessions_without_changing_saved_contin
     let workspace = tempfile::tempdir().unwrap();
     let mut alpha = Peer::new("alpha");
     alpha.requires_setup = true;
-    alpha.untested = true;
     let mut beta = Peer::new("beta");
     beta.requires_setup = true;
-    beta.untested = true;
     let engine = Engine::open_with_registry(
         workspace.path().into(),
         registry("alpha-id", &alpha, Some(("beta-id", &beta))),
         directory.path().into(),
     );
-    configure_and_acknowledge(&engine, workspace.path(), "alpha-id").await;
+    configure_ready(&engine, workspace.path(), "alpha-id").await;
     let alpha_session = start(&engine, "start-alpha").session_id.unwrap();
     settled(&engine, &alpha_session, 1).await;
     let before = engine.subscribe().snapshot.setup.unwrap();
@@ -639,26 +648,6 @@ async fn selected_provider_owns_draft_and_sessions_without_changing_saved_contin
     assert_eq!(setup.workspace, before.workspace);
     assert_eq!(setup.project_id, before.project_id);
     assert_eq!(setup.selection.unwrap().provider, "beta");
-    assert_eq!(setup.acknowledged_version, None);
-    assert!(
-        snapshot
-            .provider_checks
-            .iter()
-            .find(|c| c.provider_instance == "beta-id")
-            .unwrap()
-            .acknowledged_versions
-            .is_empty()
-    );
-    assert!(!start(&engine, "beta-unacknowledged").accepted);
-    assert!(
-        engine
-            .dispatch(Command::AcknowledgeVersion {
-                command_id: "ack-beta".into(),
-                provider_instance: "beta-id".into(),
-                version: "same-version".into()
-            })
-            .accepted
-    );
     let beta_session = start(&engine, "start-beta").session_id.unwrap();
     settled(&engine, &beta_session, 1).await;
     assert_eq!(

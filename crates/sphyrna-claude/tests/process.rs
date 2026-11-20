@@ -101,7 +101,7 @@ exec {} "$@"
                 effort: Some("medium".into()),
             },
             conversation_reference,
-            acknowledged_versions: vec![],
+
             runtime_registry: None,
         };
         (
@@ -259,7 +259,10 @@ async fn setup_is_passive_and_reports_catalog() {
         .inspect(f.root.join("workspace"), None)
         .await
         .unwrap();
-    assert!(available.tested);
+    assert_eq!(
+        available.compatibility,
+        sphyrna_contracts::ProviderCompatibility::Supported
+    );
     assert_eq!(available.models[0].id, "scripted-model");
     assert_eq!(available.models[0].default_effort, "medium");
     assert!(!f.root.join("user-received").exists());
@@ -472,7 +475,7 @@ async fn unsupported_effort_is_rejected_before_user_message() {
             effort: Some("unavailable".into()),
         },
         conversation_reference: None,
-        acknowledged_versions: vec![],
+
         runtime_registry: None,
     };
     let error = f.provider.run(request, cr, et).await.unwrap_err();
@@ -552,12 +555,12 @@ async fn stop_revokes_pending_approval() {
     assert!(!f.root.join("workspace/approved.txt").exists());
 }
 #[tokio::test]
-async fn untested_version_requires_exact_acknowledgement() {
+async fn newer_version_starts_without_confirmation() {
     let f = Fixture::new("text");
     let executable = f.root.join("claude");
     let script=std::fs::read_to_string(&executable).unwrap().replacen("#!/bin/sh\n", "#!/bin/sh\nif [ \"${1:-}\" = '--version' ]; then echo '2.1.999 (Claude Code)'; exit 0; fi\n",1);
     std::fs::write(&executable, script).unwrap();
-    let request = |acknowledged_versions| StartRequest {
+    let request = StartRequest {
         attachments: vec![],
         work_modes: None,
         workspace: f.root.join("workspace"),
@@ -568,29 +571,17 @@ async fn untested_version_requires_exact_acknowledgement() {
             effort: Some("medium".into()),
         },
         conversation_reference: None,
-        acknowledged_versions,
         runtime_registry: None,
     };
-    for (ack, accepted) in [
-        (vec!["2.1.998 (Claude Code)".into()], false),
-        (vec!["2.1.999 (Claude Code)".into()], true),
-    ] {
-        let (_ct, cr) = mpsc::unbounded_channel();
-        let (et, mut er) = mpsc::unbounded_channel();
-        let result = f.provider.run(request(ack), cr, et).await;
-        if accepted {
-            result.unwrap();
-            assert!(std::iter::from_fn(|| er.try_recv().ok()).any(|e| matches!(
-                e,
-                ProviderEvent::Terminal {
-                    outcome: Outcome::Completed
-                }
-            )));
-        } else {
-            assert!(result.unwrap_err().contains("untested"));
-            assert!(!f.root.join("user-received").exists());
+    let (_ct, cr) = mpsc::unbounded_channel();
+    let (et, mut er) = mpsc::unbounded_channel();
+    f.provider.run(request, cr, et).await.unwrap();
+    assert!(std::iter::from_fn(|| er.try_recv().ok()).any(|e| matches!(
+        e,
+        ProviderEvent::Terminal {
+            outcome: Outcome::Completed
         }
-    }
+    )));
 }
 #[tokio::test]
 async fn interleaved_subagent_streams_keep_message_identity() {

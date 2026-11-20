@@ -112,7 +112,7 @@ async fn inspect_and_run(root: &Path, name: &str, provider: &dyn Provider) -> Re
             effort: Some(model.default_effort.clone()),
         },
         conversation_reference: None,
-        acknowledged_versions: vec![],
+
         runtime_registry: None,
     };
     let (_hold_controls, controls) = mpsc::unbounded_channel();

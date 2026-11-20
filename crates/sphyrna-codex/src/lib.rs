@@ -3,6 +3,7 @@ mod executable;
 mod mcp_approval;
 mod question;
 pub use executable::ExecutableSearch;
+mod compatibility;
 mod runtime;
 mod steering;
 mod title;
@@ -142,9 +143,6 @@ async fn version(
         .map_err(|error| format!("Could not clean up Codex version check: {error}"))?;
     result
 }
-fn tested_version(version: &str) -> bool {
-    matches!(version, "codex-cli 0.167.0")
-}
 #[derive(Clone, Copy)]
 struct ModePolicy {
     sandbox: &'static str,
@@ -258,7 +256,7 @@ impl Provider for CodexProvider {
         *self.prepared_version.lock().unwrap() = Some(result.clone());
         result.map(|version| {
             Some(ProviderVersion {
-                tested: tested_version(&version),
+                compatibility: compatibility::classify(&version),
                 version,
             })
         })
@@ -369,6 +367,15 @@ impl Provider for CodexProvider {
             self.home_environment(),
         )
         .await?;
+        let compatibility = compatibility::classify(&version);
+        if compatibility.refusal().is_some() {
+            return Ok(ProviderAvailability {
+                executable: executable.to_string_lossy().into(),
+                version,
+                compatibility,
+                models: Vec::new(),
+            });
+        }
         let mut runtime = Runtime::spawn(
             &executable,
             &workspace,
@@ -449,7 +456,7 @@ impl Provider for CodexProvider {
             Ok((
                 ProviderAvailability {
                     executable: executable.to_string_lossy().into(),
-                    tested: tested_version(&version),
+                    compatibility,
                     version,
                     models,
                 },
@@ -500,17 +507,13 @@ impl Provider for CodexProvider {
                 (executable, detected)
             }
         };
-        let tested = tested_version(&detected);
         events
             .send(ProviderEvent::VersionDetected {
                 version: detected.clone(),
-                tested,
             })
             .map_err(|_| "Engine is unavailable".to_string())?;
-        if !tested && !request.acknowledged_versions.contains(&detected) {
-            return Err(format!(
-                "Codex version {detected} is untested. Acknowledge the warning before starting work."
-            ));
+        if let Some(message) = compatibility::classify(&detected).refusal() {
+            return Err(message.into());
         }
         let modes = request.work_modes.clone().unwrap_or_else(default_modes);
         let selected_policy = ModePolicy::for_id(&modes.runtime_mode)?;
@@ -591,7 +594,7 @@ impl Provider for CodexProvider {
             let mut pending_steer: Option<steering::PendingSteer> = None;
             let mut steering_ready = false;
             loop {
-                if !steering_ready && !stopping && tested && question_turn_live
+                if !steering_ready && !stopping && question_turn_live
                     && state.modes.interaction_mode == InteractionMode::Default
                     && state.settings_confirmed && runtime.early.is_empty()
                 {

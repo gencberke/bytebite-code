@@ -233,7 +233,7 @@ impl Provider for DelayedVersion {
         Ok(ProviderAvailability {
             executable: version.into(),
             version: version.into(),
-            tested: true,
+            compatibility: Default::default(),
             models: vec![ModelInfo {
                 id: "model".into(),
                 label: "model".into(),
@@ -254,7 +254,6 @@ impl Provider for DelayedVersion {
         events
             .send(ProviderEvent::VersionDetected {
                 version: "old-unverified".into(),
-                tested: false,
             })
             .unwrap();
         Err("old-unverified requires acknowledgement".into())
@@ -302,7 +301,7 @@ async fn stale_turn_version_does_not_replace_newer_setup() {
     let setup = engine.snapshot().setup.unwrap();
     assert_eq!(setup.availability.as_ref().unwrap().version, "B");
     assert!(setup.selection.is_some());
-    assert_eq!(setup.untested_version, None);
+
     let check = engine
         .subscribe()
         .snapshot
@@ -381,7 +380,7 @@ impl Provider for GatedPreflight {
         Ok(ProviderAvailability {
             executable: version.into(),
             version: version.into(),
-            tested: true,
+            compatibility: Default::default(),
             models: vec![ModelInfo {
                 id: "model".into(),
                 label: "model".into(),
@@ -402,7 +401,7 @@ impl Provider for GatedPreflight {
         }
         Ok(Some(ProviderVersion {
             version: "A".into(),
-            tested: true,
+            compatibility: Default::default(),
         }))
     }
     async fn run(
@@ -545,7 +544,7 @@ impl Provider for ModesProvider {
         Ok(ProviderAvailability {
             executable: "test".into(),
             version: "test".into(),
-            tested: true,
+            compatibility: Default::default(),
             models: vec![ModelInfo {
                 id: "model".into(),
                 label: "model".into(),

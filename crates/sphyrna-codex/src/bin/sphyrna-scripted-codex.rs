@@ -249,8 +249,12 @@ async fn main() {
         writeln!(probes, "{}", json!({"pid":std::process::id()})).unwrap();
         println!(
             "codex-cli {}",
-            if scenario == "untested-version" || dir.join("untested-version").exists() {
+            if dir.join("broken-version").exists() {
+                "0.0.9999"
+            } else if scenario == "older-version" || dir.join("older-version").exists() {
                 "0.166.0"
+            } else if scenario == "newer-version" || dir.join("newer-version").exists() {
+                "0.168.0"
             } else if scenario == "setup" && !dir.join("protocol-ready").exists() {
                 "0.1.0"
             } else {
@@ -674,7 +678,7 @@ async fn main() {
                     }
                     if pressure_source_emitted { continue; }
                 }
-                let requires_approval=(scenario=="paged-history" && dir.join("paging-approval").exists()) || (!scenario.starts_with("detached-") && !matches!(scenario.as_str(),"ordinary"|"setup"|"running"|"closed-input"|"continuation-detached"|"untested-version"|"continuation-output"|"diff-large"|"diff-unavailable"|"large-content"|"large-output"|"paged-history"));
+                let requires_approval=(scenario=="paged-history" && dir.join("paging-approval").exists()) || (!scenario.starts_with("detached-") && !matches!(scenario.as_str(),"ordinary"|"setup"|"running"|"closed-input"|"continuation-detached"|"older-version"|"newer-version"|"continuation-output"|"diff-large"|"diff-unavailable"|"large-content"|"large-output"|"paged-history"));
                 if requires_approval && !approval_sent {
                     if approval_kind=="fileChange" {notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("approval-work","fileChange",&workspace,"inProgress")})).await;}
                     let mut params=json!({"threadId":thread,"turnId":turn,"itemId":if approval_kind=="fileChange"{"approval-work"}else{"work"},"startedAtMs":0,"reason":"Access requires a provider-native decision"});

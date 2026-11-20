@@ -68,7 +68,7 @@ impl Provider for Peer {
         Ok(ProviderAvailability {
             executable: self.name.into(),
             version: model.into(),
-            tested: true,
+            compatibility: Default::default(),
             models: vec![ModelInfo {
                 id: model.into(),
                 label: model.into(),
@@ -119,8 +119,14 @@ fn check(engine: &Engine, id: &str) -> ProviderCheck {
         .unwrap()
 }
 
+fn older_version() -> sphyrna_contracts::ProviderCompatibility {
+    sphyrna_contracts::ProviderCompatibility::Unsupported {
+        message: "Install the supported release".into(),
+    }
+}
+
 #[derive(Default)]
-struct AcknowledgementGate {
+struct CompatibilityGate {
     calls: AtomicUsize,
     entered: AtomicBool,
     returned: AtomicBool,
@@ -131,17 +137,17 @@ struct AcknowledgementGate {
     preflight_release: Notify,
 }
 
-struct AcknowledgementPeer(Arc<AcknowledgementGate>);
+struct CompatibilityPeer(Arc<CompatibilityGate>);
 
 #[async_trait]
-impl Provider for AcknowledgementPeer {
+impl Provider for CompatibilityPeer {
     fn for_turn(&self) -> Arc<dyn Provider> {
         Arc::new(Self(self.0.clone()))
     }
 
     fn descriptor(&self) -> ProviderDescriptor {
         ProviderDescriptor {
-            name: "acknowledgement".into(),
+            name: "compatibility".into(),
             requires_setup: true,
             runtime_mode: "test".into(),
             capabilities: ProviderCapabilities::default(),
@@ -158,7 +164,7 @@ impl Provider for AcknowledgementPeer {
             self.0.preflight_release.notified().await;
             return Ok(Some(sphyrna_provider::ProviderVersion {
                 version: "A".into(),
-                tested: false,
+                compatibility: older_version(),
             }));
         }
         Ok(None)
@@ -185,9 +191,13 @@ impl Provider for AcknowledgementPeer {
             _ => ("E", false),
         };
         Ok(ProviderAvailability {
-            executable: "acknowledgement".into(),
+            executable: "compatibility".into(),
             version: version.into(),
-            tested,
+            compatibility: if tested {
+                Default::default()
+            } else {
+                older_version()
+            },
             models: vec![ModelInfo {
                 id: "model".into(),
                 label: "model".into(),
@@ -219,20 +229,13 @@ impl Provider for AcknowledgementPeer {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
-async fn invalid_workspace_acknowledges_only_the_latest_current_check() {
+async fn invalid_workspace_remains_invalid_during_successful_provider_checks() {
     let workspace = tempfile::tempdir().unwrap();
-    let gate = Arc::new(AcknowledgementGate::default());
+    let gate = Arc::new(CompatibilityGate::default());
     let engine = Engine::new(
         workspace.path().into(),
-        Arc::new(AcknowledgementPeer(gate.clone())),
+        Arc::new(CompatibilityPeer(gate.clone())),
     );
-    let acknowledge = |command: &str, version: &str| {
-        engine.dispatch(Command::AcknowledgeVersion {
-            command_id: command.into(),
-            provider_instance: "default".into(),
-            version: version.into(),
-        })
-    };
     let recheck = |command: &str| {
         engine.dispatch(Command::RecheckProvider {
             command_id: command.into(),
@@ -246,7 +249,6 @@ async fn invalid_workspace_acknowledges_only_the_latest_current_check() {
             .is_some_and(|availability| availability.version == "A")
     })
     .await;
-    assert!(acknowledge("ack-a", "A").accepted);
     let invalid_workspace = workspace
         .path()
         .join("missing")
@@ -269,7 +271,7 @@ async fn invalid_workspace_acknowledges_only_the_latest_current_check() {
         assert!(setup.selection.is_none());
         setup
     };
-    assert_eq!(invalid_setup().acknowledged_version.as_deref(), Some("A"));
+    invalid_setup();
 
     assert!(recheck("check-b").accepted);
     wait(|| {
@@ -278,11 +280,7 @@ async fn invalid_workspace_acknowledges_only_the_latest_current_check() {
             .is_some_and(|availability| availability.version == "B")
     })
     .await;
-    let setup = invalid_setup();
-    assert!(setup.untested_version.is_none());
-    assert!(setup.acknowledged_version.is_none());
-    assert!(!acknowledge("stale-a-for-b", "A").accepted);
-    assert!(!acknowledge("tested-b", "B").accepted);
+    invalid_setup();
 
     assert!(recheck("check-c").accepted);
     wait(|| {
@@ -291,12 +289,7 @@ async fn invalid_workspace_acknowledges_only_the_latest_current_check() {
             .is_some_and(|availability| availability.version == "C")
     })
     .await;
-    let setup = invalid_setup();
-    assert_eq!(setup.untested_version.as_deref(), Some("C"));
-    assert!(setup.acknowledged_version.is_none());
-    assert!(!acknowledge("stale-a-for-c", "A").accepted);
-    assert!(acknowledge("ack-c", "C").accepted);
-    assert_eq!(invalid_setup().acknowledged_version.as_deref(), Some("C"));
+    invalid_setup();
     assert!(
         !engine
             .dispatch(Command::StartSession {
@@ -319,28 +312,23 @@ async fn invalid_workspace_acknowledges_only_the_latest_current_check() {
         }
     })
     .await;
-    let ack_e = newer.is_ok().then(|| acknowledge("ack-e", "E"));
     *gate.released.lock().unwrap() = true;
     gate.resume.notify_one();
     newer.expect("newer check did not finish");
-    assert!(ack_e.unwrap().accepted);
     wait(|| gate.returned.load(Ordering::SeqCst)).await;
     sleep(Duration::from_millis(100)).await;
     assert_eq!(check(&engine, "default").availability.unwrap().version, "E");
-    let setup = invalid_setup();
-    assert_eq!(setup.untested_version.as_deref(), Some("E"));
-    assert_eq!(setup.acknowledged_version.as_deref(), Some("E"));
-    assert!(!acknowledge("stale-d", "D").accepted);
+    invalid_setup();
     engine.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
-async fn delayed_preflight_cannot_make_a_stale_acknowledgement_current() {
+async fn delayed_preflight_cannot_replace_a_newer_check() {
     let workspace = tempfile::tempdir().unwrap();
-    let gate = Arc::new(AcknowledgementGate::default());
+    let gate = Arc::new(CompatibilityGate::default());
     let engine = Engine::new(
         workspace.path().into(),
-        Arc::new(AcknowledgementPeer(gate.clone())),
+        Arc::new(CompatibilityPeer(gate.clone())),
     );
     engine.start_provider_checks();
     wait(|| {
@@ -349,15 +337,6 @@ async fn delayed_preflight_cannot_make_a_stale_acknowledgement_current() {
             .is_some_and(|availability| availability.version == "A")
     })
     .await;
-    assert!(
-        engine
-            .dispatch(Command::AcknowledgeVersion {
-                command_id: "ack-a".into(),
-                provider_instance: "default".into(),
-                version: "A".into(),
-            })
-            .accepted
-    );
     let first = engine.dispatch(Command::StartSession {
         command_id: "first".into(),
         text: "first".into(),
@@ -429,18 +408,8 @@ async fn delayed_preflight_cannot_make_a_stale_acknowledgement_current() {
     newer.expect("newer check did not finish");
     assert!(followup.accepted, "{followup:?}");
     let setup = engine.snapshot().setup.unwrap();
-    assert_eq!(setup.untested_version.as_deref(), Some("A"));
     assert!(setup.availability.is_none());
     assert!(setup.selection.is_none());
-    assert!(
-        !engine
-            .dispatch(Command::AcknowledgeVersion {
-                command_id: "stale-a".into(),
-                provider_instance: "default".into(),
-                version: "A".into(),
-            })
-            .accepted
-    );
     assert_eq!(check(&engine, "default").availability.unwrap().version, "B");
     engine.shutdown().await;
 }
@@ -489,7 +458,7 @@ impl Provider for RefreshPeer {
         Ok(ProviderAvailability {
             executable: "refresh".into(),
             version: version.into(),
-            tested: true,
+            compatibility: Default::default(),
             models: model
                 .into_iter()
                 .map(|model| ModelInfo {
@@ -802,7 +771,7 @@ impl Provider for RecoveringPeer {
         Ok(ProviderAvailability {
             executable: "recovery".into(),
             version: "v1".into(),
-            tested: true,
+            compatibility: Default::default(),
             models: vec![ModelInfo {
                 id: "model".into(),
                 label: "model".into(),
@@ -884,7 +853,7 @@ impl Provider for VersionRacePeer {
                 "old"
             }
             .into(),
-            tested: true,
+            compatibility: Default::default(),
         }))
     }
     async fn inspect(
@@ -903,7 +872,7 @@ impl Provider for VersionRacePeer {
         Ok(ProviderAvailability {
             executable: "race".into(),
             version: "old".into(),
-            tested: true,
+            compatibility: Default::default(),
             models: vec![ModelInfo {
                 id: if refreshing { "late-model" } else { "model" }.into(),
                 label: "model".into(),
@@ -932,7 +901,6 @@ impl Provider for VersionRacePeer {
                     "old"
                 }
                 .into(),
-                tested: true,
             })
             .unwrap();
         events
@@ -1084,7 +1052,7 @@ impl Provider for BoundVersionFactory {
                 "old"
             }
             .into(),
-            tested: true,
+            compatibility: Default::default(),
             models: vec![ModelInfo {
                 id: "model".into(),
                 label: "model".into(),
@@ -1118,7 +1086,7 @@ impl Provider for BoundVersionPeer {
         }
         Ok(Some(sphyrna_provider::ProviderVersion {
             version: self.version.clone(),
-            tested: true,
+            compatibility: Default::default(),
         }))
     }
     async fn run(
@@ -1135,7 +1103,6 @@ impl Provider for BoundVersionPeer {
         events
             .send(ProviderEvent::VersionDetected {
                 version: self.version.clone(),
-                tested: true,
             })
             .unwrap();
         events
@@ -1148,7 +1115,7 @@ impl Provider for BoundVersionPeer {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
-async fn version_change_invalidates_availability_but_keeps_last_successful_catalog() {
+async fn version_change_automatically_refreshes_the_catalog() {
     let workspace = tempfile::tempdir().unwrap();
     let gate = Arc::new(BoundVersionGate::default());
     let engine = Engine::new(
@@ -1157,8 +1124,13 @@ async fn version_change_invalidates_availability_but_keeps_last_successful_catal
     );
     engine.start_provider_checks();
     wait(|| model(&engine, "default").as_deref() == Some("model")).await;
-    let original_catalog = check(&engine, "default").last_successful_catalog.unwrap();
-    assert_eq!(original_catalog.version, "old");
+    assert_eq!(
+        check(&engine, "default")
+            .last_successful_catalog
+            .unwrap()
+            .version,
+        "old"
+    );
 
     let first = engine.dispatch(Command::StartSession {
         command_id: "first".into(),
@@ -1198,22 +1170,19 @@ async fn version_change_invalidates_availability_but_keeps_last_successful_catal
         turns.len() == 2 && turns[1].status == sphyrna_contracts::TurnStatus::Completed
     })
     .await;
+    wait(|| {
+        check(&engine, "default")
+            .availability
+            .is_some_and(|available| available.version == "new")
+            && engine
+                .snapshot()
+                .setup
+                .is_some_and(|setup| setup.selection.is_some())
+    })
+    .await;
     let changed = check(&engine, "default");
-    assert!(changed.availability.is_none());
-    assert_eq!(
-        changed.last_successful_catalog.as_ref(),
-        Some(&original_catalog)
-    );
-    assert!(changed.error.unwrap().contains("version changed"));
-    assert!(engine.snapshot().setup.unwrap().selection.is_none());
-    assert!(
-        !engine
-            .dispatch(Command::StartSession {
-                command_id: "after-version-change".into(),
-                text: "start".into(),
-            })
-            .accepted
-    );
+    assert_eq!(changed.last_successful_catalog.unwrap().version, "new");
+    assert!(changed.error.is_none());
     engine.shutdown().await;
 }
 

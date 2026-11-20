@@ -19,7 +19,6 @@ pub enum ProviderEvent {
     },
     VersionDetected {
         version: String,
-        tested: bool,
     },
     Text {
         text: String,

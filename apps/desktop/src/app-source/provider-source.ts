@@ -3,7 +3,7 @@ import type { CommandReceipt, ModelInfo, ModelSelection } from '../generated/con
 // Shared presentation seam. Instance management is present only when supported.
 export type ProviderDriver = 'Codex' | 'Claude'
 export type ProviderStatus =
-  'unchecked' | 'checking' | 'ready' | 'missing' | 'signed-out' | 'incompatible' | 'untested' | 'failed'
+  'unchecked' | 'checking' | 'ready' | 'missing' | 'signed-out' | 'incompatible' | 'unsupported' | 'failed'
 export type ProviderCapabilities = { steer: boolean; questions: boolean; plan: boolean }
 export type ProviderInput = {
   provider: ProviderDriver
@@ -19,7 +19,6 @@ export type ProviderInstance = ProviderInput & {
   models: ModelInfo[]
   catalogStale: boolean
   reason: string | null
-  acknowledgedVersion: string | null
   capabilities: ProviderCapabilities
 }
 export type ProviderState = { selectedId: string; instances: ProviderInstance[] }
@@ -35,5 +34,4 @@ export interface ProviderSource {
   edit?(instanceId: string, patch: Partial<ProviderInput>, commandId: string): Promise<CommandReceipt>
   remove?(instanceId: string, commandId: string): Promise<CommandReceipt>
   recheck(instanceId: string, commandId: string): Promise<CommandReceipt>
-  acknowledge(instanceId: string, version: string, commandId: string): Promise<CommandReceipt>
 }

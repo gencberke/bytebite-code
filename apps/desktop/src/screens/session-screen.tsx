@@ -51,7 +51,7 @@ import {
   ActionErrorNotice,
   RuntimeRecoveryNotice,
   StorageErrorNotice,
-  UntestedVersionNotice
+  ProviderVersionNotice
 } from '@/components/session-timeline/state-notices'
 import { TurnActivityLine } from '@/components/session-timeline/turn-activity-line'
 import { HistoryContent } from '@/components/session-timeline/history-content'
@@ -91,23 +91,12 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const state = useSyncExternalStore(controller.subscribe, controller.read)
   const appearance = useAppearance(controller.source.appearance)?.draft
   const { snapshot, selected, draftProjectId, workspaceDraft, error } = state
-  const {
-    select,
-    action,
-    configure,
-    openDraft,
-    chooseTarget,
-    addProject,
-    answer,
-    acknowledgeVersion,
-    send,
-    stop,
-    setDraft
-  } = controller
+  const { select, action, configure, openDraft, chooseTarget, addProject, answer, send, stop, setDraft } = controller
   const [renaming, setRenaming] = useState<string>()
   const [deleting, setDeleting] = useState<SessionSummary>()
   const [adopting, setAdopting] = useState<SessionSummary>()
   const [collapsed, setCollapsed] = useState(false)
+  const [dismissedVersionWarnings, setDismissedVersionWarnings] = useState<ReadonlySet<string>>(() => new Set())
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [attachmentPickerTarget, setAttachmentPickerTarget] = useState<AttachmentTarget>()
   const [inspectingAttachment, setInspectingAttachment] = useState<string>()
@@ -134,14 +123,23 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const session = state.control?.summary
   const instanceId = selected ? session?.providerInstance : state.providers?.selectedId
   const instance = state.providers?.instances.find((entry) => entry.id === instanceId)
-  const versionWarning = controller.source.providers
-    ? instance?.status === 'untested'
-      ? instance.version
+  const setupCompatibility = setup?.availability?.compatibility
+  const compatibility = controller.source.providers
+    ? instance?.status === 'incompatible'
+      ? 'broken'
+      : instance?.status === 'unsupported'
+        ? 'unsupported'
+        : undefined
+    : setupCompatibility?.status
+  const compatibilityMessage = controller.source.providers
+    ? instance?.reason
+    : setupCompatibility && 'message' in setupCompatibility
+      ? setupCompatibility.message
       : undefined
-    : setup?.untestedVersion
-  const versionBlocked =
-    !!versionWarning &&
-    (controller.source.providers ? instance?.acknowledgedVersion : setup?.acknowledgedVersion) !== versionWarning
+  const warningKey = JSON.stringify([
+    instanceId ?? setup?.providerInstance,
+    instance?.version ?? setup?.availability?.version
+  ])
   const turn = state.control?.latestTurn ?? undefined
   const changes = selected ? state.changes?.sessions[selected] : undefined
   const boundary = changes ? changesBoundary(changes) : undefined
@@ -272,16 +270,27 @@ export function SessionScreen({ controller }: { controller: SessionController })
     <>
       {storageError ? <StorageErrorNotice error={storageError} path={snapshot?.storage?.path} /> : null}
       {recoveryError ? <RuntimeRecoveryNotice error={recoveryError} /> : null}
-      {versionWarning ? (
-        <UntestedVersionNotice
-          provider={provider}
-          version={versionWarning.replace(/^[^\d]*/, '')}
-          acknowledged={!versionBlocked}
-          onAcknowledge={() => void acknowledgeVersion()}
-        />
-      ) : null}
     </>
   )
+  const versionNotice =
+    compatibilityMessage &&
+    (compatibility === 'broken' || (compatibility === 'unsupported' && !dismissedVersionWarnings.has(warningKey))) ? (
+      <ProviderVersionNotice
+        provider={provider}
+        compatibility={compatibility}
+        message={compatibilityMessage}
+        onOpenSettings={
+          controller.source.providers
+            ? () => {
+                setSettingsPage('providers')
+                openSettings()
+                focusReturn.current = '[data-slot="provider-version-notice"] button:first-child'
+              }
+            : undefined
+        }
+        onDismiss={() => setDismissedVersionWarnings((warnings) => new Set(warnings).add(warningKey))}
+      />
+    ) : null
   const attachmentSource = controller.source.attachments
   const attached = controller.draftAttachments
   const attachmentReason =
@@ -675,7 +684,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                   <>
                     {notices}
                     <LaunchConnection
-                      view={providerSetup(setup)}
+                      view={providerSetup(setup, versionNotice ? (compatibilityMessage ?? undefined) : undefined)}
                       managed={managedDraft}
                       workspaceReadOnly={managed && !mockWorkspaces}
                       workspace={workspace}
@@ -689,6 +698,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                       }
                     />
                     {error ? <ActionErrorNotice error={error} /> : null}
+                    {versionNotice}
                   </>
                 }
               />
@@ -886,6 +896,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                     !questions.some((q) => q.status === 'pending') ? (
                       <DockedTaskList list={{ tasks: activeProgress.tasks }} />
                     ) : null}
+                    {versionNotice}
                   </>
                 }
                 composer={composer}

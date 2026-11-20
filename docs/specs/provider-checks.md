@@ -28,12 +28,6 @@ Selecting a workspace rechecks against that workspace, where provider policy may
 differ. A provider check cannot make an invalid workspace valid. Startup waits for
 owned-runtime recovery before launching checks. A failed store or failed recovery
 is explained instead of silently starting unowned work.
-When a successful neutral check runs while the typed workspace is invalid, the
-primary provider's version warning and acknowledgement reflect that check, while
-the workspace error, availability and model selection stay invalid. A current
-check accepts acknowledgement only for its own untested version; when there is no
-current availability, an untested version from a preflight can still be acknowledged.
-
 For the Codex passive path, the version probe and app-server use the same chosen
 or disposable directory. The probe runs in an owned runtime with a durable recovery
 record; cancellation, supersession, timeout and application shutdown reap its
@@ -56,12 +50,13 @@ confirmed cleanup, a completed probe failure for an otherwise valid explicit
 follow-up is recorded as a failed Turn with its message preserved; it does not
 start or resume provider work. This includes a timed-out probe after cleanup.
 Cancellation, failed cleanup or recovery, storage failure and stale setup refuse
-the follow-up without a Turn. An untested version still needs the existing per-run,
-per-instance acknowledgement before accepting any Turn. An obsolete queued
+the follow-up without a Turn. A blocked release is refused before storing a
+message. An obsolete queued
 admission stays owned until cleanup completes, and shutdown waits for it. Timeout
 and crash use the same cleanup and recovery boundary as a passive check. When a
-fresh preflight or current Turn reports a changed version, the older catalog is no
-longer treated as ready and a retry is offered.
+fresh preflight or current Turn reports a changed version, a passive check
+refreshes that instance and replaces the old catalog. A stale result cannot
+overwrite a newer generation. If the check fails, the reason and a retry appear.
 Provisionally, a failed refresh, checking state or version invalidation retains
 the last-successful catalog for display as stale. A successful, current check
 replaces it. The retained catalog never establishes current availability, account
@@ -69,6 +64,26 @@ access or model selection, and is never used to admit work. Existing follow-up
 preflight rules remain unchanged. Keeping the catalog rather than clearing it
 remains an owner choice (PC-08); it is not persisted and makes no claim about
 identity across runs.
+
+## Version compatibility
+
+Sphyrna uses the range behavior of T3 Code, compared at `bbdc7dc`
+([D-54](../decisions.md#d-54-provider-versions-follow-t3-code)).
+The app ships the ranges with the adapters. The owner chose Sphyrna's tested
+releases as the floors: Codex 0.167.0 and Claude Code 2.1.311.
+
+| Version | Result |
+| --- | --- |
+| Stable release at or above the floor | Supported. Work proceeds with the provider's available capabilities. |
+| Stable release below the floor | Work proceeds. Settings describes the older release and the minimum to install. A composer warning can be dismissed for this instance and version until the app restarts. |
+| Development build or version outside the release format | Unknown. Work proceeds silently under the normal protocol checks. |
+| Release in a known-broken range | Refuse before accepting a message and keep the composer draft or queued message. Explain which version to install. No production range is marked broken yet. |
+
+There is no confirmation to send or resume. The adapters still verify the
+provider protocol, account, selected settings and capabilities as applicable.
+A fresh probe runs before each Turn. When the last selected executable has
+moved, an installed provider searches again using the same discovery policy.
+A configured explicit executable continues to use its configured path.
 
 ## Provider PATH on macOS
 
@@ -107,7 +122,7 @@ configuration edit triggers a check for that instance. Removal retires its
 binding, fences outstanding checks and clears the old check row. A running
 Turn keeps its adapter. An admission already checking an edited binding
 revalidates its revision before it can start. Other instances keep their
-checks and acknowledgements. A profile edit that selects a different driver
+checks. A profile edit that selects a different driver
 or configuration directory starts with an empty catalog. See the
 [registry](provider-registry.md) for the Session and restart rules.
 
@@ -116,18 +131,17 @@ or configuration directory starts with an empty catalog. See the
 R5 connects the default Codex check to the shared provider source and Settings
 composite. The real connection applies provider-check updates under its existing
 snapshot/event sequence and reconnect fences. Settings exposes actual checking,
-ready, untested and failed results, retry and acknowledgement; errors retain their
-actual explanation rather than guessing missing/sign-in/incompatibility categories.
+ready, older, incompatible and failed results with retry. Errors show their
+actual explanation.
 A result not yet checked is labelled Not checked. This is not complete J01 coverage.
 
-Current availability determines displayed version and testedness. Only when it is
-absent may the primary setup's admission warning supply an untested version. The
-last-successful catalog is labelled stale and cannot supply a usable selection.
+The result for the provider instance determines the version and its warning.
+The last-successful catalog is labelled stale and cannot supply a usable selection.
 Capabilities come from the adapter; plan support comes from its work-mode catalog.
 Instance creation/edit/removal and other unimplemented settings pages are absent
 in real mode. Mock still exposes their simulated M1 experience. The existing
 launch Check action validates the typed workspace. A saved Session can configure
-its next model and options through the engine. Provider success/acknowledgement does not validate an invalid workspace.
+its next model and options through the engine. Provider success does not validate an invalid workspace.
 
 [Journey evidence](../journeys.md#r5-j01-automatic-provider-state) records the native
 flow and independent code/design review. Visual coverage remains partial and

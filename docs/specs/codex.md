@@ -1,10 +1,10 @@
 # Codex
 
-Status: implemented for the normal macOS provider. Historical acceptance and its limits are recorded in [testing](../testing.md); this documentation change is not a fresh acceptance run. Codex 0.167.0 is the tested version; other versions require the per-run acknowledgement described in [continuation](session-continuation.md). Other platforms and versions are not thereby verified.
+Status: implemented for the normal macOS provider. Historical acceptance and its limits are recorded in [testing](../testing.md); this documentation change is not a fresh acceptance run. Codex 0.167.0 is the floor in the [provider version policy](provider-checks.md#version-compatibility).
 
 Codex uses the installed CLI and existing sign-in. Setup detects missing CLI, sign-in or incompatible protocol and reports actionable errors; it neither installs the CLI nor copies credentials or launches a login flow. Passive checks do not create a conversation or launch hooks/MCP work. Setup can be retried. Workspace selection accepts ordinary non-Git folders; the live model catalog and supported effort options determine the effective selection recorded on each Turn, without sending a fixture name or a wire value of `default`. Provider file changes are not checkpoint-derived diffs.
 
-A first send requests a durable provider conversation and stores its reference when the provider confirms it; without confirmation the Session remains readable but cannot continue. A later send starts a fresh runtime and resumes that reference, with workspace, model and policy verified; it never substitutes a new conversation. See [continuation](session-continuation.md) for recovery and sends. Before accepting a first or follow-up message, an unacknowledged untested executable version is refused without creating a Session, Turn or message Item, preserving the draft (D-33). The version probe happens outside the engine lock and receipt/setup state is revalidated before acceptance.
+A first send requests a durable provider conversation and stores its reference when the provider confirms it; without confirmation the Session remains readable but cannot continue. A later send starts a fresh runtime and resumes that reference, with workspace, model and policy verified; it never substitutes a new conversation. See [continuation](session-continuation.md) for recovery and sends. Before accepting a first or follow-up message, a release marked broken is refused without creating a Session, Turn or message Item, preserving the draft (D-54). The version probe happens outside the engine lock and receipt/setup state is revalidated before acceptance.
 
 ## Runtime mode
 
@@ -93,9 +93,8 @@ Source: T3 Code `bbdc7dc`,
 
 ## Active steering
 
-Tested Codex builds advertise live steering after confirming an in-progress
-Turn in Default interaction. The recorded installed-provider evidence covers
-that interaction, so Plan and untested builds do not expose the operation.
+Codex can advertise live steering after confirming an in-progress Turn in
+Default interaction. Plan does not expose the operation.
 The adapter sends `turn/steer` with its native thread ID and expected active
 Turn ID. A response must return the same Turn ID. The intake and outcome
 rules are in [Session continuation](session-continuation.md#steer-an-active-turn).

@@ -240,17 +240,15 @@ keeps it and blocks new work. Launch reaping runs outside the engine lock, so
 history is readable immediately. Setup and sends wait until reaping succeeds.
 The boot UUID prevents selecting a reused coalition after reboot. Cleanup retains its process scans; scanning on every message or at a fixed 200 ms interval is no longer used. The current ownership mechanism uses macOS private APIs; packaging remains open.
 
-Untested CLI versions require an in-memory acknowledgement for the default
-provider instance and exact version. Before accepting a message, a Turn-bound
-provider checks its executable version outside the engine lock; no provider
-runtime starts. The engine then rechecks the command receipt, current state and
-setup generation under the lock before committing. An unacknowledged version
-refuses the command without a Turn or message Item, preserving the composer draft
-(D-33). Preparation is retained by that bound provider for execution; a later
-draft inspection cannot replace its executable. Missing-provider failures still
-settle an accepted Turn as specified. A Turn's late version report cannot
-overwrite a newer setup generation. Acknowledgements are not restored from
-receipts or saved history. Opening history alone performs no version probe.
+Before accepting a message, a Turn-bound provider checks its executable version
+outside the engine lock, before starting its runtime. The engine then rechecks the
+command receipt, current state and setup generation under the lock before
+committing. A version marked broken refuses the command before a Turn or message
+Item is created, preserving the composer draft. Older releases warn and can still
+start work (D-54). Preparation is retained by that bound provider for execution.
+A later draft inspection cannot replace its executable. Missing-provider failures
+still settle an accepted Turn as specified. A Turn's late version report cannot
+overwrite a newer setup generation. Opening history alone performs no version probe.
 
 ## Project organization and selection
 

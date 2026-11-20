@@ -39,11 +39,10 @@ before the user message is written. One runtime serves one Turn and is ended
 when the Turn settles, as with Codex. Wire parsing, native ids and response
 payloads stay inside the adapter.
 
-The tested version is **2.1.311**. Any other detected version requires the
-per-run acknowledgement of D-33 before a message is accepted. Within a tested
-or acknowledged version, optional behavior is enabled only when the provider
-advertises the matching capability string in `system/init` (for example
-`interrupt_receipt_v1`); an unrecognised capability is ignored.
+Claude Code 2.1.311 is the floor in the
+[provider version policy](provider-checks.md#version-compatibility). Optional
+behavior follows provider capabilities in `system/init` such as
+`interrupt_receipt_v1`. Unrecognised capability names are ignored.
 
 ## Capabilities
 
@@ -179,7 +178,7 @@ stored headers without this optional field remain readable.
 
 | Native input | Provider event |
 | --- | --- |
-| `claude --version`, read before launch | `VersionDetected` (version, tested) |
+| `claude --version`, read before launch | `VersionDetected` (version) |
 | Fully verified `system/init` | `ModelResolved`; first Turn also emits `ConversationConfirmed` |
 | `stream_event` text delta | `ItemDelta`; the complete `assistant` text block gives a completed `ItemUpdated` without duplicating streamed text |
 | Thinking, tool use, tool result, subagent messages (`parent_tool_use_id`) | `ItemDelta`, `ItemUpdated`. Thinking may arrive with empty text and only a signature (observed); an empty thinking block creates no visible Item. |
@@ -249,7 +248,7 @@ labels.
 | --- | --- |
 | Executable missing or not runnable | Check reports it with the path searched; send refused. |
 | Not signed in | `auth status` reports `loggedIn: false`, or a run's result reports an authentication error: show the cause; never start a login. |
-| Untested version | D-33 acknowledgement before the message is accepted. |
+| Older release | Dismissible warning. Work proceeds under the normal protocol checks. |
 | `initialize` error or unknown reply shape | Turn fails before any user message; message names the version. |
 | Workspace or model mismatch in `system/init` | Interrupt, fail the Turn with both values, keep the text. |
 | Malformed or oversized frame | Protocol error; Turn fails; process cleaned up. Frame limit as for Codex. |
@@ -310,7 +309,7 @@ Given on 2026-11-15 in the coordinating session; recorded as D-44.
    distributing Sphyrna to others waits until the owner has checked them.
 5. **Model list:** exactly as `initialize` reports it, resolved id recorded per
    Turn, no bundled manifest.
-6. **Version policy:** D-33's exact-version acknowledgement stays for M1.
+6. **Version policy:** D-54 defines [provider compatibility ranges](provider-checks.md#version-compatibility).
 
 Open evidence, no owner choice needed: the undocumented
 `pending_user_dialog_requests` field, whether `auth status` contacts the network,

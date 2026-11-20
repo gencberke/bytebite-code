@@ -160,7 +160,7 @@ async fn older_inspection_cannot_replace_a_newer_success_or_resurrect_a_newer_fa
                     workspace: root.join("workspace"),
                     text: "discovery fixture".into(),
                     conversation_reference: None,
-                    acknowledged_versions: vec![],
+
                     runtime_registry: None,
                     model_selection: ModelSelection {
                         provider: "Codex".into(),
@@ -262,7 +262,7 @@ async fn accepted_turn_keeps_its_executable_when_the_next_draft_inspection_fails
                 workspace: root.join("workspace"),
                 text: "accepted before next draft".into(),
                 conversation_reference: None,
-                acknowledged_versions: vec![],
+
                 runtime_registry: None,
                 model_selection: ModelSelection {
                     provider: "Codex".into(),

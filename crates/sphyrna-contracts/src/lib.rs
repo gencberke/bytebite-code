@@ -779,11 +779,6 @@ pub enum Command {
         session_id: String,
         text: String,
     },
-    AcknowledgeVersion {
-        command_id: String,
-        provider_instance: String,
-        version: String,
-    },
     StartSession {
         command_id: String,
         text: String,
@@ -831,7 +826,6 @@ impl Command {
             | Self::CancelRestartContinuation { command_id, .. }
             | Self::SubmitAttachedMessage { command_id, .. }
             | Self::SendMessage { command_id, .. }
-            | Self::AcknowledgeVersion { command_id, .. }
             | Self::StartSession { command_id, .. }
             | Self::Interrupt { command_id, .. } => command_id,
         }
@@ -880,12 +874,36 @@ pub struct ProviderCapabilities {
     pub attachments: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum ProviderCompatibility {
+    Supported,
+    #[default]
+    Unknown,
+    Unsupported {
+        message: String,
+    },
+    Broken {
+        message: String,
+    },
+}
+
+impl ProviderCompatibility {
+    pub fn refusal(&self) -> Option<&str> {
+        match self {
+            Self::Broken { message } => Some(message),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderAvailability {
     pub executable: String,
     pub version: String,
-    pub tested: bool,
+    #[serde(default)]
+    pub compatibility: ProviderCompatibility,
     pub models: Vec<ModelInfo>,
 }
 
@@ -909,7 +927,6 @@ pub struct ProviderCheck {
     pub provider: String,
     pub capabilities: ProviderCapabilities,
     pub check_required: bool,
-    pub acknowledged_versions: Vec<String>,
     pub checking: bool,
     pub availability: Option<ProviderAvailability>,
     pub last_successful_catalog: Option<ProviderCatalog>,
@@ -924,8 +941,6 @@ pub struct SetupState {
     pub work_modes: Option<WorkModes>,
     pub provider_instance: String,
     pub project_id: Option<String>,
-    pub untested_version: Option<String>,
-    pub acknowledged_version: Option<String>,
     pub workspace: String,
     pub provider: String,
     pub checking: bool,
@@ -1073,6 +1088,7 @@ pub fn typescript() -> String {
         ProviderProfile::decl(&config),
         ProviderCapabilities::decl(&config),
         ModelInfo::decl(&config),
+        ProviderCompatibility::decl(&config),
         ProviderAvailability::decl(&config),
         ProviderCatalog::decl(&config),
         ProviderCheck::decl(&config),

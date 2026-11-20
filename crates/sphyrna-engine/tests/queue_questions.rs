@@ -683,7 +683,7 @@ async fn malformed_question_fails_the_turn_without_exposing_a_request() {
 
 #[derive(Default)]
 struct VersionGate {
-    untested: AtomicBool,
+    unsupported: AtomicBool,
     block: AtomicBool,
     entered: AtomicBool,
     checks: AtomicUsize,
@@ -721,7 +721,7 @@ impl Provider for VersionPeer {
         Ok(ProviderAvailability {
             executable: "fake".into(),
             version: "v1".into(),
-            tested: true,
+            compatibility: Default::default(),
             models: vec![ModelInfo {
                 id: "model-a".into(),
                 label: "Model A".into(),
@@ -740,10 +740,16 @@ impl Provider for VersionPeer {
                 released = ready.wait(released).unwrap();
             }
         }
-        let untested = self.gate.untested.load(Ordering::SeqCst);
+        let unsupported = self.gate.unsupported.load(Ordering::SeqCst);
         Ok(Some(ProviderVersion {
-            version: if untested { "v2" } else { "v1" }.into(),
-            tested: !untested,
+            version: if unsupported { "v2" } else { "v1" }.into(),
+            compatibility: if unsupported {
+                sphyrna_contracts::ProviderCompatibility::Unsupported {
+                    message: "Older provider version".into(),
+                }
+            } else {
+                Default::default()
+            },
         }))
     }
     async fn prepare_version_owned(
@@ -933,50 +939,11 @@ async fn failed_recovery_pauses_queue_before_provider_preparation() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn untested_queue_dispatch_can_be_acknowledged_and_resumed() {
+async fn older_version_preserves_queue_dispatch() {
     let (root, gate, _provider, engine, session) = version_fixture().await;
     enqueue_versioned(&engine, &session);
-    gate.untested.store(true, Ordering::SeqCst);
+    gate.unsupported.store(true, Ordering::SeqCst);
     std::fs::write(root.path().join("continue-first"), "release").unwrap();
-    timeout(Duration::from_secs(5), async {
-        while !engine.detail(&session).unwrap().session.queue.paused {
-            sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
-    assert_eq!(
-        engine.snapshot().setup.unwrap().untested_version.as_deref(),
-        Some("v2")
-    );
-    let check = engine
-        .subscribe()
-        .snapshot
-        .provider_checks
-        .into_iter()
-        .find(|check| check.provider_instance == "default")
-        .unwrap();
-    assert!(check.availability.is_none());
-    assert!(check.error.unwrap().contains("version changed"));
-    assert!(engine.snapshot().setup.unwrap().selection.is_none());
-    assert_eq!(engine.detail(&session).unwrap().session.turns.len(), 1);
-    assert!(
-        engine
-            .dispatch(Command::AcknowledgeVersion {
-                command_id: "ack".into(),
-                provider_instance: "default".into(),
-                version: "v2".into()
-            })
-            .accepted
-    );
-    assert!(
-        engine
-            .dispatch(Command::ResumeQueue {
-                command_id: "resume".into(),
-                session_id: session.clone()
-            })
-            .accepted
-    );
     timeout(Duration::from_secs(5), async {
         while engine.detail(&session).unwrap().session.turns.len() != 2 {
             sleep(Duration::from_millis(10)).await;

@@ -17,8 +17,8 @@ Let a Session take further messages, and let it continue after Sphyrna restarts,
 by using the provider's own conversation. Written for Codex; the
 [Claude Code](claude-code.md) adapter resumes its stored conversation reference
 with `--resume` under the same rules. It also covers the two
-Codex daily-use decisions that touch the same adapter loop: untested versions
-(D-28) and unsupported activity (D-29).
+Codex daily-use decisions that touch the same adapter loop: provider compatibility
+(D-54) and unsupported activity (D-29).
 
 Continuing after a restart uses the provider's saved
 conversation. [Queued messages](queued-messages-draft.md) covers the lifecycle
@@ -33,7 +33,6 @@ of waiting work.
 | Turn | A Session has Turns in order. Each records its own model selection and runtime mode. At most one is active. |
 | Provider runtime | Started for a Turn and released when that Turn settles. A follow-up starts a new runtime and resumes the conversation (D-31). |
 | Owned-runtime record | A durable note of a runtime this store's application run has started, enough for a later run to find and end it. Written before provider work can begin and removed when cleanup is confirmed. |
-| Version acknowledgement | The user's confirmation, for this application run, that an untested provider version may be used. |
 
 ## States and transitions
 
@@ -49,7 +48,7 @@ of waiting work.
 | Follow-up active | Updates, approvals, Stop, terminal | As in [Codex](codex.md), for this Turn. Requests of earlier Turns stay settled. |
 | Turn settles | Any outcome | Release the runtime and remove its owned-runtime record once cleanup is confirmed. An interrupted or failed Turn does not stop the Session from being continued. |
 | Owned-runtime records exist | Launch | Before any work can start, end every recorded runtime and what it launched, then remove the records. Recovery of Turns and Requests is unchanged. Reading history does not wait on this. |
-| Provider version not in the tested list | Setup or a send | A visible warning names the version. Before accepting a new or continued message, check the executable version without starting a provider runtime. Until that exact version is acknowledged, refuse the command without creating a Session, Turn or message Item; the text stays in the composer draft (D-33). Afterwards work proceeds for this application run and the warning stays visible. A failed handshake, missing sign-in or policy conflict still blocks. |
+| Provider version changes | Setup or a send | Probe the new version and refresh the current catalog. An older release shows a dismissible warning and permits work. A known-broken release refuses before accepting a message with the draft preserved. |
 | Active Turn | The provider reports activity the adapter does not model and that waits on nothing | Shown as a notice Item; the Turn continues. |
 | Active Turn | A request that blocks on an answer Sphyrna cannot give | Unchanged: explicit capability error and bounded cleanup. |
 | Active Turn | Command output grows past the bound | Keep the most recent 8 MiB (the existing frame bound, D-29), show a marker with how much was dropped, continue. The individual JSON frame guard remains separate. |
@@ -142,9 +141,8 @@ without replaying possibly applied guidance.
   id, interrupted Turn id.
 - The connection snapshot, Session control and sequenced restart-continuation
   updates carry the current offer and optional deadline.
-- Acknowledge an untested provider version: command id, provider instance, version.
 - Session summaries say whether the Session is continuable and, if not, why.
-- Provider availability carries the detected version and whether it is in the tested list.
+- Provider availability carries the detected version and its compatibility status.
 
 The provider boundary gains: start with or without an existing conversation
 reference, a report of the confirmed reference, a report of the runtime's
@@ -158,7 +156,7 @@ ownership token, and a way to end a runtime from its token alone.
 4. Nothing is replayed. Resuming does not re-run earlier work, re-open or re-answer earlier Requests, or duplicate earlier Items in Sphyrna's history.
 5. At most one runtime works on a conversation. A runtime left by a lost application run is ended by the application before another can start for any Session of this store; runtimes that belong to another store or another application are never touched.
 6. A session-scoped approval is labelled "Allow for this Turn". The observed file grant did not survive a new runtime/resume; the label never promises persistence across Turns. Other approval kinds remain provider-native, with the same conservative lifetime label.
-7. An untested version is never used silently and never shown as verified. The acknowledgement does not outlive the application run.
+7. Version compatibility follows D-54. Only a known-broken version blocks on version alone. See [provider checks](provider-checks.md#version-compatibility).
 8. Non-blocking unsupported activity and oversized output never fail a Turn; a blocking unsupported request always does.
 9. All durability, ordering, isolation and ownership invariants of [session lifecycle](session-lifecycle.md) and [durable-history.md](durable-history.md) hold for every Turn.
 
@@ -182,7 +180,7 @@ scripted Codex peer, extended to keep conversations across runtimes.
 | T4 | Resume failures | Conversation missing, enforcement mismatch on resume, provider missing: a failed Turn with the specific message, the user's message kept, no replacement conversation in the peer's journal, and a later attempt possible. Missing workspace is refused before a Turn exists. |
 | T5 | Loss and reaping | Kill the host during a follow-up whose runtime has detached work. On relaunch the application itself ends that work before any send: its processes are gone, an unrelated sentinel and a runtime recorded by a different store are alive. Then a follow-up succeeds on one runtime. Fixture teardown is not counted as the evidence. |
 | T6 | Approvals across Turns | An approval in the second Turn resolves there only; the first Turn's settled and expired Requests are unchanged; a stale answer to them is refused. The session-scoped choice shows its verified lifetime. |
-| T7 | Untested version | Peer reports a version outside the list: warning shown, exact version refusal, unchanged Turn/message history and provider-work journal, draft retained. Acknowledge and resend: one new Turn with the warning still visible. After relaunch repeat the refusal and acknowledgement; also change the version after setup. A failed handshake still blocks with its own error. |
+| T7 | Older version and update | Dismiss the warning, send and finish on an older release, observe that a failed handshake still blocks, relaunch with a newer release and continue the saved Session. |
 | T8 | Unsupported activity and large output | Peer emits an unmodelled non-blocking Item and output past the bound: notice, truncation marker, completed Turn. The existing blocking-capability case still fails. |
 
 Headless tests add only what the UI cannot force: a duplicate send across
@@ -210,7 +208,7 @@ None for the owner. Answers of 2026-11-13, already applied above:
 1. One runtime per Turn, released when the Turn settles; every follow-up resumes (D-31). Keeping an idle runtime is deferred to conversation controls (roadmap group 4).
 2. If a session-scoped approval then lasts one Turn, the provider's option stays and is labelled with its real lifetime.
 3. A follow-up that cannot start is recorded as a failed Turn, so the user's text is kept. Owner clarified on 2026-11-13 (D-33): missing version acknowledgement is a pre-acceptance refusal instead; no Turn is created and the text remains a draft. Missing workspace remains the existing pre-acceptance refusal.
-4. An untested-version acknowledgement lasts for the application run.
+4. D-33 originally scoped acknowledgement to the application run. D-54 supersedes that rule.
 5. Sessions created between the foundation and this package have no reference and stay read-only.
 
-The Step 1 investigation settled the required points without a conflicting owner decision. Missing workspace is checked locally: the observed provider accepted a nonexistent cwd on resume. The available 0.166.0 initialization succeeded, but full continuation on that version remains unverified and requires the untested-version warning. Application acceptance passed; the delivery record is in [continuation delivery record](../archive/session-continuation-brief.md).
+The Step 1 investigation settled the required points without a conflicting owner decision. Missing workspace is checked locally: the observed provider accepted a nonexistent cwd on resume. The available 0.166.0 initialization succeeded, but full continuation on that version was unverified in that investigation. Application acceptance passed; the delivery record is in [continuation delivery record](../archive/session-continuation-brief.md).

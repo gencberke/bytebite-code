@@ -48,8 +48,7 @@ fn title_choice(
     let availability = check
         .availability
         .as_ref()
-        .filter(|availability| availability.tested)
-        .ok_or("Title generation requires a checked, tested provider version")?;
+        .ok_or("Title generation requires a checked provider model catalog")?;
     let selection = setup::select(
         availability,
         &check.provider,

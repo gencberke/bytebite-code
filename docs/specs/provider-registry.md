@@ -28,14 +28,12 @@ claims alone do not make an application operation available.
 The Claude adapter declares continuation, interrupt, approvals and questions;
 steering, attachments, rollback and fork remain unavailable. The scripted fake
 question scenario declares question capability only for its simulated flow. Queued continuation resolves the recorded instance and its own
-version acknowledgements; an absent instance pauses the retained queue instead
+version checks; an absent instance pauses the retained queue instead
 of using the primary provider.
 
-Version acknowledgements belong to the application run and the exact combination
-of instance and version. Acknowledging the same version for one instance does not
-authorize another. A late version report from work owned by another instance does
-not overwrite the selected instance's setup state. Per-instance check projections
-include this run's acknowledged versions, including when a different draft is selected.
+A late version report from work owned by another instance cannot overwrite the
+selected draft. The adapter classifies the actual executable version under the
+[provider version policy](provider-checks.md#version-compatibility).
 
 ## Owned-runtime recovery
 

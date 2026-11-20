@@ -648,56 +648,40 @@ async fn recheck_does_not_interrupt_a_bound_active_turn() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn changed_version_invalidates_old_readiness_and_requires_its_own_acknowledgement() {
+async fn older_version_accepts_work_and_refreshes_the_catalog() {
     let root = TempDir::new().unwrap();
     let control = root.path().join("primary");
     let provider = provider(root.path(), "primary", "ordinary");
     let engine = Engine::open(root.path().into(), provider, root.path().join("store"));
     engine.start_provider_checks();
-    wait(|| check(&engine, "default").availability.is_some()).await;
-    std::fs::write(control.join("untested-version"), "yes").unwrap();
-    let refused = engine.dispatch(Command::StartSession {
-        command_id: "send-before-ack".into(),
-        text: "do not send".into(),
+    wait(|| {
+        engine
+            .snapshot()
+            .setup
+            .is_some_and(|setup| setup.selection.is_some())
+    })
+    .await;
+    std::fs::write(control.join("older-version"), "yes").unwrap();
+    let receipt = engine.dispatch(Command::StartSession {
+        command_id: "send-on-older-release".into(),
+        text: "first message".into(),
     });
-    assert!(!refused.accepted);
-    assert!(refused.error.unwrap().contains("Acknowledge"));
-    let stale = check(&engine, "default");
-    assert!(stale.availability.is_none());
-    assert!(stale.error.unwrap().contains("version changed"));
-    let setup = engine.snapshot().setup.unwrap();
-    assert_eq!(setup.untested_version.as_deref(), Some("codex-cli 0.166.0"));
-    assert!(setup.selection.is_none());
-    assert!(
-        engine
-            .dispatch(Command::AcknowledgeVersion {
-                command_id: "ack".into(),
-                provider_instance: "default".into(),
-                version: "codex-cli 0.166.0".into()
-            })
-            .accepted
-    );
-    assert!(
-        engine
-            .dispatch(Command::RecheckProvider {
-                command_id: "recheck-version".into(),
-                provider_instance: "default".into()
-            })
-            .accepted
-    );
+    assert!(receipt.accepted, "{receipt:?}");
     wait(|| {
         check(&engine, "default")
             .availability
-            .as_ref()
-            .is_some_and(|available| available.version == "codex-cli 0.166.0")
+            .is_some_and(|available| {
+                available.version == "codex-cli 0.166.0"
+                    && matches!(
+                        available.compatibility,
+                        sphyrna_contracts::ProviderCompatibility::Unsupported { .. }
+                    )
+            })
+            && engine
+                .snapshot()
+                .setup
+                .is_some_and(|setup| setup.selection.is_some())
     })
     .await;
-    let setup = engine.snapshot().setup.unwrap();
-    assert_eq!(
-        setup.acknowledged_version.as_deref(),
-        Some("codex-cli 0.166.0")
-    );
-    assert_eq!(setup.selection.unwrap().model, "scripted-model");
     engine.shutdown().await;
-    assert_passive(&control);
 }

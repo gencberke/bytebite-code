@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [features]
-acceptance = ["dep:tauri-plugin-wdio-webdriver", "dep:sphyrna-provider-test-support"]
+acceptance = ["dep:tauri-plugin-wdio-webdriver", "dep:sphyrna-provider-test-support", "sphyrna-codex/acceptance"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

@@ -1,3 +1,4 @@
+mod compatibility;
 mod request;
 mod runtime;
 mod stream;
@@ -169,16 +170,19 @@ impl ClaudeProvider {
         self.home.as_deref().map(|home| ("CLAUDE_CONFIG_DIR", home))
     }
 
-    fn executable(&self) -> Result<PathBuf, String> {
+    async fn resolve_executable(&self) -> Result<PathBuf, String> {
         let path = self.selected.lock().unwrap().path.clone();
         match path {
-            Some(p) if p.is_file() => Ok(p),
-            _ => Err("Claude Code executable unavailable; run setup again".into()),
+            Some(path) if path.is_file() => Ok(path),
+            _ => {
+                self.search
+                    .as_ref()
+                    .ok_or("Claude Code executable is unavailable")?
+                    .resolve()
+                    .await
+            }
         }
     }
-}
-fn tested(v: &str) -> bool {
-    v == "2.1.311 (Claude Code)"
 }
 async fn probe(
     executable: &Path,
@@ -316,7 +320,7 @@ impl Provider for ClaudeProvider {
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<Option<ProviderVersion>, String> {
-        let result = match self.executable() {
+        let result = match self.resolve_executable().await {
             Ok(path) => {
                 self.selected.lock().unwrap().path = Some(path.clone());
                 version(&path, &workspace, registry, self.home_environment()).await
@@ -326,7 +330,7 @@ impl Provider for ClaudeProvider {
         *self.prepared.lock().unwrap() = Some(result.clone());
         result.map(|version| {
             Some(ProviderVersion {
-                tested: tested(&version),
+                compatibility: compatibility::classify(&version),
                 version,
             })
         })
@@ -417,6 +421,15 @@ impl Provider for ClaudeProvider {
             None => path.ok_or("Claude executable unavailable")?,
         };
         let v = version(&path, &workspace, registry.clone(), self.home_environment()).await?;
+        let compatibility = compatibility::classify(&v);
+        if compatibility.refusal().is_some() {
+            return Ok(ProviderAvailability {
+                executable: path.to_string_lossy().into(),
+                version: v,
+                compatibility,
+                models: Vec::new(),
+            });
+        }
         let auth = probe(
             &path,
             &workspace,
@@ -457,7 +470,7 @@ impl Provider for ClaudeProvider {
             verify_mode(&init, Mode::Manual)?;
             Ok(ProviderAvailability {
                 executable: path.to_string_lossy().into(),
-                tested: tested(&v),
+                compatibility,
                 version: v,
                 models: models(&init)?,
             })
@@ -480,7 +493,7 @@ impl Provider for ClaudeProvider {
     ) -> Result<(), String> {
         let mode = Mode::selected(request.work_modes.as_ref(), self.mode)?;
         let prepared = self.prepared.lock().unwrap().clone();
-        let path = self.executable()?;
+        let path = self.resolve_executable().await?;
         let v = match prepared {
             Some(v) => v?,
             None => {
@@ -493,17 +506,11 @@ impl Provider for ClaudeProvider {
                 .await?
             }
         };
-        let is_tested = tested(&v);
         events
-            .send(ProviderEvent::VersionDetected {
-                version: v.clone(),
-                tested: is_tested,
-            })
+            .send(ProviderEvent::VersionDetected { version: v.clone() })
             .map_err(|_| "Engine unavailable")?;
-        if !is_tested && !request.acknowledged_versions.contains(&v) {
-            return Err(format!(
-                "Claude version {v} is untested. Acknowledge the warning before starting work."
-            ));
+        if let Some(message) = compatibility::classify(&v).refusal() {
+            return Err(message.into());
         }
         let effort = request
             .model_selection

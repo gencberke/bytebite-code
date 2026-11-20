@@ -1,5 +1,14 @@
 import { useState } from 'react'
-import { CircleAlert, CircleArrowUp, CircleCheck, CircleDashed, Ellipsis, Plus, RefreshCw, TriangleAlert } from 'lucide-react'
+import {
+  CircleAlert,
+  CircleArrowUp,
+  CircleCheck,
+  CircleDashed,
+  Ellipsis,
+  Plus,
+  RefreshCw,
+  TriangleAlert
+} from 'lucide-react'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { CopyButton } from '@/components/session-timeline/copy-button'
 import { Button } from '@/components/ui/button'
@@ -18,12 +27,7 @@ import {
 } from '@/components/ui/dialog'
 import { SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
 import { IconButton } from '@/components/ui/icon-button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger
-} from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import type { ProviderEntryInput, ProviderEntryUpdateView, ProviderEntryView } from './provider-management-view'
 
 /** Each status as the row names it, after the compact list the owner chose as the M1 reference. */
@@ -35,7 +39,6 @@ const statuses: Record<ProviderEntryView['status'], { icon: typeof CircleCheck; 
   'signed-out': { icon: CircleAlert, className: 'text-status-warning', label: 'Not signed in' },
   unsupported: { icon: TriangleAlert, className: 'text-status-warning-text', label: 'Unsupported version' },
   incompatible: { icon: CircleAlert, className: 'text-destructive', label: 'Known broken version' },
-  untested: { icon: CircleAlert, className: 'text-status-warning', label: 'Untested version' },
   failed: { icon: CircleAlert, className: 'text-status-warning', label: 'Check failed' }
 }
 
@@ -73,12 +76,11 @@ type Props = {
   onSave?(id: string | undefined, value: ProviderEntryInput): Promise<string | undefined>
   onRemove?(id: string): Promise<string | undefined>
   onCheck(id: string): void
-  onAcknowledge(id: string, version: string): void
   /** Runs this instance's update, or tries a failed one again (GEN-80). */
   onUpdate?(id: string): void
 }
 /** Pending J01 instance management; the existing read-only provider fixtures remain intact. */
-export function ProviderManagement({ instances, onSave, onRemove, onCheck, onAcknowledge, onUpdate }: Props) {
+export function ProviderManagement({ instances, onSave, onRemove, onCheck, onUpdate }: Props) {
   const [editing, setEditing] = useState<ProviderEntryView | 'new'>()
   const [removing, setRemoving] = useState<ProviderEntryView>()
   const [removeError, setRemoveError] = useState<string>()
@@ -119,7 +121,6 @@ export function ProviderManagement({ instances, onSave, onRemove, onCheck, onAck
               instance.update &&
               (instance.update.state === 'failed' ||
                 (instance.update.state === 'available' && !instance.update.manualCommand))
-            const acknowledge = instance.status === 'untested' && !!instance.version && !instance.acknowledged
             return (
               <div key={instance.id} data-provider-instance={instance.id} data-provider-status={instance.status}>
                 <SettingsRow
@@ -143,29 +144,17 @@ export function ProviderManagement({ instances, onSave, onRemove, onCheck, onAck
                               Last known models (refresh required): {instance.catalog.join(', ')}
                             </span>
                           ) : null}
-                          {instance.status === 'untested' && instance.acknowledged ? (
-                            <span className="mt-0.5 text-xs text-muted-foreground">Version acknowledged for this app run</span>
-                          ) : null}
                         </span>
-                        {instance.update ? <UpdateStatus update={instance.update} provider={instance.mark.name} /> : null}
-                        {updatable || acknowledge ? (
+                        {instance.update ? (
+                          <UpdateStatus update={instance.update} provider={instance.mark.name} />
+                        ) : null}
+                        {updatable ? (
                           <span className="flex flex-wrap gap-2">
-                            {updatable ? (
-                              <Button variant="outline" size="xs" onClick={() => onUpdate(instance.id)}>
-                                {instance.update!.state === 'failed'
-                                  ? 'Try again'
-                                  : `Update to ${instance.update!.latestVersion}`}
-                              </Button>
-                            ) : null}
-                            {acknowledge ? (
-                              <Button
-                                variant="outline"
-                                size="xs"
-                                onClick={() => onAcknowledge(instance.id, instance.version!)}
-                              >
-                                Use this version
-                              </Button>
-                            ) : null}
+                            <Button variant="outline" size="xs" onClick={() => onUpdate(instance.id)}>
+                              {instance.update!.state === 'failed'
+                                ? 'Try again'
+                                : `Update to ${instance.update!.latestVersion}`}
+                            </Button>
                           </span>
                         ) : null}
                       </span>

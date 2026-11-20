@@ -133,21 +133,18 @@ test('newer checks and edits fence old results and invalidate the prior identity
   assert.equal(instance('instance-1').catalogStale, false)
 })
 
-test('untested acknowledgement is specific to instance and observed version', async () => {
+test('older versions show an advisory and remain available', () => {
   const { clock, providers, instance, changes } = fixture()
   let notifications = 0
   const unsubscribe = providers.subscribe(() => notifications++)
-  providers.setProfile('default', 'untested')
-  providers.setProfile('claude-default', 'untested')
+  providers.setProfile('default', 'unsupported')
+  providers.setProfile('claude-default', 'unsupported')
   clock.advance(500)
-  assert.match(providers.unavailableReason('default'), /acknowledge/i)
-  assert.equal((await providers.acknowledge('default', 'wrong-version', 'bad-ack')).accepted, false)
-  const version = instance('default').version
-  assert.equal((await providers.acknowledge('default', version, 'ack')).accepted, true)
+  assert.equal(instance('default').status, 'unsupported')
+  assert.equal(instance('claude-default').status, 'unsupported')
   assert.equal(providers.unavailableReason('default'), undefined)
-  assert.match(providers.unavailableReason('claude-default'), /acknowledge/i)
-  assert.equal((await providers.acknowledge('default', 'wrong-version', 'ack')).accepted, true)
-  assert.equal(instance('default').acknowledgedVersion, version)
+  assert.equal(providers.unavailableReason('claude-default'), undefined)
+  assert.match(instance('default').reason, /outside the supported range/i)
   assert.equal(changes(), notifications)
   unsubscribe()
   providers.setProfile('default', 'missing')

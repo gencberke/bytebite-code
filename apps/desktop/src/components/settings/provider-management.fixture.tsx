@@ -7,7 +7,6 @@ const actions = {
   onSave: async () => undefined,
   onRemove: async () => undefined,
   onCheck() {},
-  onAcknowledge() {},
   onUpdate() {}
 }
 function page(instances: ProviderEntryView[]) {
@@ -36,15 +35,15 @@ export const stale = defineFixture({
       }))
     )
 })
-export const untested = defineFixture({
+export const unsupported = defineFixture({
   width: 1100,
   render: () =>
     page([
       {
         ...providerEntries[0]!,
-        status: 'untested',
-        version: '0.999.0',
-        reason: 'This provider version has not been tested.'
+        status: 'unsupported',
+        version: '0.166.0',
+        reason: 'Codex 0.166.0 is outside the supported range. Install Codex 0.167.0 or newer.'
       },
       providerEntries[1]!
     ])

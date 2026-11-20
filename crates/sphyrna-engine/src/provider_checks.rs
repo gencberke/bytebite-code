@@ -42,41 +42,39 @@ pub(super) fn session_catalog<'a>(
     ))
 }
 
-pub(super) fn note_version(
-    state: &mut State,
-    instance: &str,
-    generation: u64,
-    version: &str,
-) -> Option<EntityUpdate> {
-    if state
-        .provider_check_generations
-        .get(instance)
-        .copied()
-        .unwrap_or(0)
-        != generation
-    {
-        return None;
-    }
-    let mut check = state.provider_checks.get(instance)?.clone();
-    if check.checking {
-        state
-            .provider_observed_versions
-            .insert(instance.into(), (generation, version.into()));
-    }
-    if check
-        .availability
-        .as_ref()
-        .is_none_or(|availability| availability.version == version)
-    {
-        return None;
-    }
-    check.availability = None;
-    check.catalog_revision = None;
-    check.error = Some("Provider version changed; recheck is required".into());
-    Some(EntityUpdate::ProviderCheckChanged { check })
-}
-
 impl Engine {
+    pub(super) fn observe_provider_version(
+        &self,
+        state: &mut State,
+        instance: &str,
+        generation: u64,
+        version: &str,
+    ) {
+        if state
+            .provider_check_generations
+            .get(instance)
+            .copied()
+            .unwrap_or(0)
+            != generation
+        {
+            return;
+        }
+        let Some(check) = state.provider_checks.get(instance) else {
+            return;
+        };
+        if check.checking {
+            state
+                .provider_observed_versions
+                .insert(instance.into(), (generation, version.into()));
+        } else if check
+            .availability
+            .as_ref()
+            .is_some_and(|availability| availability.version != version)
+        {
+            self.start_unchecked_instance(state, instance.into());
+        }
+    }
+
     /// Called once by the host on its async runtime after opening the store.
     /// A prior Configure/Retry already counts as the primary's startup check.
     pub fn start_provider_checks(&self) {
@@ -201,8 +199,6 @@ impl Engine {
             let workspace = target(&setup);
             if workspace.is_none() && !setup.workspace.is_empty() {
                 setup.checking = false;
-                setup.untested_version = None;
-                setup.acknowledged_version = None;
                 setup.availability = None;
                 setup.selection = None;
                 setup.error = Some("Choose an existing workspace directory".into());
@@ -211,8 +207,6 @@ impl Engine {
                 return;
             }
             setup.checking = true;
-            setup.untested_version = None;
-            setup.acknowledged_version = None;
             setup.availability = None;
             setup.selection = None;
             setup.error = None;
@@ -268,8 +262,6 @@ impl Engine {
         }
         state.setup_generation += 1;
         setup.checking = true;
-        setup.untested_version = None;
-        setup.acknowledged_version = None;
         setup.availability = None;
         setup.selection = None;
         setup.error = None;
@@ -391,12 +383,14 @@ impl Engine {
             check.checking = false;
             match &result {
                 Ok(availability) => {
-                    check.last_successful_catalog = Some(ProviderCatalog {
-                        version: availability.version.clone(),
-                        models: availability.models.clone(),
-                    });
+                    if availability.compatibility.refusal().is_none() {
+                        check.last_successful_catalog = Some(ProviderCatalog {
+                            version: availability.version.clone(),
+                            models: availability.models.clone(),
+                        });
+                        check.catalog_revision = Some(id());
+                    }
                     check.availability = Some(availability.clone());
-                    check.catalog_revision = Some(id());
                 }
                 Err(error) => {
                     engine.record_local_error(LocalError::ProviderCheck(ErrorProvider::from_name(
@@ -412,16 +406,10 @@ impl Engine {
                     .as_ref()
                     .is_some_and(|setup| setup.provider_instance == job_instance)
             {
-                let acknowledged_versions = state.acknowledged(&job_instance);
                 let mut setup = state.setup.clone().expect("primary requires setup");
                 setup.checking = false;
                 match result {
                     Ok(availability) => {
-                        setup.untested_version =
-                            (!availability.tested).then(|| availability.version.clone());
-                        setup.acknowledged_version = acknowledged_versions
-                            .contains(&availability.version)
-                            .then(|| availability.version.clone());
                         match setup::select(&availability, &setup.provider, model, effort) {
                             Ok(selection) => {
                                 state.setup_model = Some(selection.model.clone());
@@ -433,30 +421,9 @@ impl Engine {
                         setup.availability = Some(availability);
                     }
                     Err(error) => {
-                        setup.untested_version = None;
-                        setup.acknowledged_version = None;
                         setup.error = Some(error);
                     }
                 }
-                engine.publish(
-                    &mut state,
-                    EntityUpdate::DraftChanged { setup: Some(setup) },
-                );
-            } else if setup_generation.is_none()
-                && state
-                    .setup
-                    .as_ref()
-                    .is_some_and(|setup| setup.provider_instance == job_instance)
-                && let Ok(availability) = &result
-                && let Some(mut setup) = state.setup.clone()
-            {
-                // The neutral check can update the version warning, but it does
-                // not validate the typed workspace or select a model for it.
-                setup.untested_version =
-                    (!availability.tested).then(|| availability.version.clone());
-                setup.acknowledged_version = state
-                    .version_acknowledged(&job_instance, &availability.version)
-                    .then(|| availability.version.clone());
                 engine.publish(
                     &mut state,
                     EntityUpdate::DraftChanged { setup: Some(setup) },

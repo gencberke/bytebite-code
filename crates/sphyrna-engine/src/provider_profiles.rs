@@ -233,9 +233,6 @@ impl Engine {
                 .or_default() += 1;
             state.provider_observed_versions.remove(previous);
             state.provider_check_attempted.remove(previous);
-            state
-                .acknowledged_versions
-                .retain(|(instance, _)| instance != previous);
             if Some(previous) != current.as_ref() {
                 self.publish(
                     state,
@@ -258,8 +255,6 @@ impl Engine {
                     state.setup_generation += 1;
                     setup.work_mode_revision = id();
                     setup.checking = false;
-                    setup.untested_version = None;
-                    setup.acknowledged_version = None;
                     setup.availability = None;
                     setup.selection = None;
                     setup.error = Some("Choose a provider for the draft".into());

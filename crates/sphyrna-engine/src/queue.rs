@@ -379,10 +379,9 @@ impl Engine {
             )));
             Some(format!("Provider version check failed: {error}"))
         } else if let Ok(Some(version)) = &result
-            && !version.tested
-            && !state.version_acknowledged(&provider_instance, &version.version)
+            && let Some(message) = version.compatibility.refusal()
         {
-            Some("Acknowledge the untested provider version before resuming".into())
+            Some(message.into())
         } else if state
             .providers
             .for_saved_session(&session.summary)
@@ -414,41 +413,20 @@ impl Engine {
         if let Some(reason) = refusal.or_else(|| attached.as_ref().err().cloned()) {
             let mut summary = session.summary.clone();
             summary.queue = sphyrna_queue::paused(&summary.queue, reason);
-            let mut changes = vec![EntityUpdate::SessionChanged { session: summary }];
-            if let Ok(Some(version)) = &result
-                && let Some(update) = provider_checks::note_version(
+            if self.transition(
+                &mut state,
+                vec![EntityUpdate::SessionChanged { session: summary }],
+                None,
+                true,
+            ) && let Ok(Some(version)) = &result
+            {
+                self.observe_provider_version(
                     &mut state,
                     &provider_instance,
                     check_generation,
                     &version.version,
-                )
-            {
-                changes.push(update);
+                );
             }
-            if state
-                .setup
-                .as_ref()
-                .is_some_and(|setup| setup.provider_instance == provider_instance)
-                && generation == state.setup_generation
-                && let Ok(Some(version)) = &result
-                && let Some(mut setup) = state.setup.clone()
-            {
-                if setup
-                    .availability
-                    .as_ref()
-                    .is_some_and(|availability| availability.version != version.version)
-                {
-                    setup.availability = None;
-                    setup.selection = None;
-                    setup.error = Some("Provider version changed; recheck is required".into());
-                }
-                setup.untested_version = (!version.tested).then(|| version.version.clone());
-                setup.acknowledged_version = state
-                    .version_acknowledged(&provider_instance, &version.version)
-                    .then(|| version.version.clone());
-                changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
-            }
-            self.transition(&mut state, changes, None, true);
             return;
         }
         let (queue, entry, turn_position, item_position) = match sphyrna_queue::prepare_dispatch(
@@ -528,13 +506,12 @@ impl Engine {
             text: entry.text,
             model_selection: entry.model_selection,
             conversation_reference: Some(reference),
-            acknowledged_versions: state.acknowledged(&provider_instance),
             runtime_registry: Some(Arc::new(StoreRuntimeRegistry::new(
                 Arc::downgrade(&self.0),
                 provider_instance.clone(),
             ))),
         };
-        let mut changes = vec![
+        let changes = vec![
             EntityUpdate::TurnChanged {
                 session_id: session_id.clone(),
                 turn,
@@ -545,38 +522,12 @@ impl Engine {
             },
             EntityUpdate::SessionChanged { session: summary },
         ];
-        if let Ok(Some(version)) = &result
-            && let Some(update) = provider_checks::note_version(
-                &mut state,
-                &provider_instance,
-                check_generation,
-                &version.version,
-            )
-        {
-            changes.push(update);
-        }
-        if state
-            .setup
-            .as_ref()
-            .is_some_and(|setup| setup.provider_instance == provider_instance)
-            && generation == state.setup_generation
-            && let Ok(Some(version)) = &result
-            && let Some(mut setup) = state.setup.clone()
-            && setup
-                .availability
-                .as_ref()
-                .is_some_and(|availability| availability.version != version.version)
-        {
-            setup.availability = None;
-            setup.selection = None;
-            setup.error = Some("Provider version changed; recheck is required".into());
-            setup.untested_version = (!version.tested).then(|| version.version.clone());
-            setup.acknowledged_version = state
-                .version_acknowledged(&provider_instance, &version.version)
-                .then(|| version.version.clone());
-            changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
-        }
         if self.transition(&mut state, changes, None, true) {
+            let observed_version = result
+                .as_ref()
+                .ok()
+                .and_then(Option::as_ref)
+                .map(|version| version.version.clone());
             self.execute(
                 &mut state,
                 Effect::Start {
@@ -590,12 +541,20 @@ impl Engine {
                     binding_revision,
                     work_modes: None,
                     provider,
-                    provider_instance,
+                    provider_instance: provider_instance.clone(),
                     generation,
                     check_generation,
                     result: AdmissionResult::Completed(result),
                 }),
             );
+            if let Some(version) = observed_version {
+                self.observe_provider_version(
+                    &mut state,
+                    &provider_instance,
+                    check_generation,
+                    &version,
+                );
+            }
         }
     }
 }

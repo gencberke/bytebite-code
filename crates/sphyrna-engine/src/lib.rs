@@ -68,7 +68,6 @@ struct Runtime {
     task: Option<JoinHandle<()>>,
     final_usage: Option<TurnUsage>,
     turn_id: String,
-    setup_generation: u64,
     check_generation: u64,
     provider_instance: String,
 }
@@ -111,7 +110,6 @@ struct State {
     setup_generation: u64,
     response_permits: HashMap<String, HashMap<String, ResponsePermit>>,
     steer_permits: HashMap<String, SteerPermit>,
-    acknowledged_versions: HashSet<(String, String)>,
     runtime_recovery_error: Option<String>,
     restart_offers: HashMap<String, restart_continuation::Offer>,
     restart_ready: bool,
@@ -135,16 +133,6 @@ impl State {
                         .get(id)
                         .is_some_and(|session| session.detail.workspace == workspace)
                 })
-    }
-    fn acknowledged(&self, instance: &str) -> Vec<String> {
-        self.acknowledged_versions
-            .iter()
-            .filter_map(|(id, version)| (id == instance).then_some(version.clone()))
-            .collect()
-    }
-    fn version_acknowledged(&self, instance: &str, version: &str) -> bool {
-        self.acknowledged_versions
-            .contains(&(instance.to_string(), version.to_string()))
     }
     fn snapshot(&self) -> Snapshot {
         let restart_continuations: Vec<_> = self
@@ -533,8 +521,6 @@ impl Engine {
                 .map(|c| c.default_modes),
             provider_instance: providers.primary_id().to_string(),
             project_id: None,
-            untested_version: None,
-            acknowledged_version: None,
             workspace: workspace.to_string_lossy().into(),
             provider: descriptor.name,
             checking: false,
@@ -589,7 +575,6 @@ impl Engine {
             setup_generation: 0,
             response_permits: HashMap::new(),
             steer_permits: HashMap::new(),
-            acknowledged_versions: HashSet::new(),
             runtime_recovery_error: None,
             restart_offers: HashMap::new(),
             restart_ready: false,
@@ -1733,45 +1718,6 @@ impl Engine {
                         next_selection = Some(session_id);
                     }
                 }
-                Command::AcknowledgeVersion {
-                    provider_instance,
-                    version,
-                    ..
-                } => {
-                    let awaiting = state
-                        .provider_checks
-                        .get(&provider_instance)
-                        .and_then(|check| check.availability.as_ref())
-                        .map(|availability| !availability.tested && availability.version == version)
-                        .unwrap_or_else(|| {
-                            state.setup.as_ref().is_some_and(|setup| {
-                                setup.provider_instance == provider_instance
-                                    && setup.untested_version.as_ref() == Some(&version)
-                            })
-                        });
-                    if !awaiting {
-                        receipt.error =
-                            Some("This provider version is not awaiting acknowledgement".into());
-                    } else {
-                        if let Some(mut setup) = state.setup.clone().filter(|setup| {
-                            setup.provider_instance == provider_instance
-                                && setup.untested_version.as_ref() == Some(&version)
-                        }) {
-                            setup.acknowledged_version = Some(version.clone());
-                            changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
-                        }
-                        let mut check = state.provider_checks[&provider_instance].clone();
-                        if !check.acknowledged_versions.contains(&version) {
-                            check.acknowledged_versions.push(version.clone());
-                        }
-                        changes.push(EntityUpdate::ProviderCheckChanged { check });
-                        receipt.accepted = true;
-                        effect = Some(Effect::AcknowledgeVersion {
-                            provider_instance,
-                            version,
-                        });
-                    }
-                }
                 Command::ContinueInterruptedTurn {
                     session_id,
                     turn_id,
@@ -2106,7 +2052,6 @@ impl Engine {
                                     text,
                                     model_selection: selection,
                                     conversation_reference: None,
-                                    acknowledged_versions: state.acknowledged(&provider_instance),
                                     runtime_registry: Some(Arc::new(StoreRuntimeRegistry::new(
                                         Arc::downgrade(&self.0),
                                         provider_instance,
@@ -2208,6 +2153,7 @@ impl Engine {
             )),
             _ => None,
         };
+        let mut observed_version = None;
         if let Some((
             provider_instance,
             workspace,
@@ -2359,12 +2305,9 @@ impl Engine {
                     refusal = Some(format!("Provider version check failed: {error}"));
                 }
             } else if let AdmissionResult::Completed(Ok(Some(version))) = &preflight.result
-                && !version.tested
-                && !state.version_acknowledged(&provider_instance, &version.version)
+                && let Some(message) = version.compatibility.refusal()
             {
-                refusal = Some(
-                    "Acknowledge the untested provider version before starting work".to_string(),
-                );
+                refusal = Some(message.into());
             }
             if let Some(error) = refusal {
                 changes.clear();
@@ -2383,38 +2326,12 @@ impl Engine {
             }
             if preflight.provider_instance == provider_instance
                 && let AdmissionResult::Completed(Ok(Some(version))) = &preflight.result
-                && let Some(update) = provider_checks::note_version(
-                    &mut state,
-                    &provider_instance,
+            {
+                observed_version = Some((
+                    provider_instance,
                     preflight.check_generation,
-                    &version.version,
-                )
-            {
-                changes.push(update);
-            }
-            if state
-                .setup
-                .as_ref()
-                .is_some_and(|setup| setup.provider_instance == provider_instance)
-                && preflight.provider_instance == provider_instance
-                && preflight.generation == state.setup_generation
-                && let AdmissionResult::Completed(Ok(Some(version))) = &preflight.result
-                && let Some(mut setup) = state.setup.clone()
-            {
-                if setup
-                    .availability
-                    .as_ref()
-                    .is_some_and(|availability| availability.version != version.version)
-                {
-                    setup.availability = None;
-                    setup.selection = None;
-                    setup.error = Some("Provider version changed; recheck is required".into());
-                }
-                setup.untested_version = (!version.tested).then(|| version.version.clone());
-                setup.acknowledged_version = state
-                    .version_acknowledged(&provider_instance, &version.version)
-                    .then(|| version.version.clone());
-                changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
+                    version.version.clone(),
+                ));
             }
         }
         if !self.transition(&mut state, changes, Some(&receipt), true) {
@@ -2479,6 +2396,9 @@ impl Engine {
         if let Some(effect) = effect {
             self.execute(&mut state, effect, prepared);
         }
+        if let Some((instance, generation, version)) = observed_version {
+            self.observe_provider_version(&mut state, &instance, generation, &version);
+        }
         receipt
     }
     fn execute(&self, state: &mut State, effect: Effect, prepared: Option<PreparedVersion>) {
@@ -2528,7 +2448,6 @@ impl Engine {
                 let engine = Arc::downgrade(&self.0);
                 let prepared = prepared.expect("Start was prepared before commit");
                 let provider = prepared.provider;
-                let setup_generation = prepared.generation;
                 let check_generation = prepared.check_generation;
                 let target = session_id.clone();
                 let runtime_turn = turn_id.clone();
@@ -2543,7 +2462,6 @@ impl Engine {
                         task: Some(task),
                         final_usage: None,
                         turn_id: runtime_turn,
-                        setup_generation,
                         check_generation,
                         provider_instance,
                     },
@@ -2552,14 +2470,6 @@ impl Engine {
                 if let Some(seed) = title_seed {
                     self.schedule_title(state, session_id, seed);
                 }
-            }
-            Effect::AcknowledgeVersion {
-                provider_instance,
-                version,
-            } => {
-                state
-                    .acknowledged_versions
-                    .insert((provider_instance, version));
             }
             Effect::KickQueue { session_id } => self.schedule_queue(state, session_id),
             Effect::Steer {
@@ -2795,10 +2705,6 @@ enum Effect {
         control: ProviderControl,
     },
     InvalidateTarget,
-    AcknowledgeVersion {
-        provider_instance: String,
-        version: String,
-    },
     Inspect {
         generation: u64,
         workspace: Option<PathBuf>,

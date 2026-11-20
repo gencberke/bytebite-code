@@ -92,9 +92,9 @@ the real app covers any of rows 1 to 11
 | A Codex question with a field the adapter does not know still shows | [GEN-132](https://linear.app/gencberke/issue/GEN-132) | An unknown field fails the Turn (`crates/sphyrna-codex/src/question.rs:24-33`) |
 | Titles generate with the owner's Codex configuration, or the app says why not | [GEN-135](https://linear.app/gencberke/issue/GEN-135) | The title job refuses to run when any MCP server is enabled (`crates/sphyrna-codex/src/lib.rs:404-409`) while the capability is still advertised; every title silently falls back |
 | A newer provider version keeps working | [GEN-136](https://linear.app/gencberke/issue/GEN-136) | One exact version per provider counts as tested; any other asks for confirmation on every app run and switches off steering and titles |
-| An update is shown in the status bar and one action updates every provider | [GEN-80](https://linear.app/gencberke/issue/GEN-80), design in [GEN-137](https://linear.app/gencberke/issue/GEN-137) | Nothing checks for a newer version or updates a provider. GEN-80 lists five choices still open with the owner |
+| An update is shown in the status bar and one action updates every provider | [GEN-80](https://linear.app/gencberke/issue/GEN-80), design in [GEN-137](https://linear.app/gencberke/issue/GEN-137) | Nothing checks for a newer version or updates a provider. The owner approved the implementation choices on 2026-11-20 |
 | A provider that crashes says why | [GEN-133](https://linear.app/gencberke/issue/GEN-133) | Standard error is discarded twice (`crates/sphyrna-runtime/src/lib.rs:513`, `714`) |
-| Codex MCP tool calls and web searches show what they did | [GEN-134](https://linear.app/gencberke/issue/GEN-134) | They appear as "Codex activity: <type>" with no input or output (`crates/sphyrna-codex/src/lib.rs:1210`). Proposed by the assessment; the owner has not ruled on it |
+| Codex MCP tool calls and web searches show what they did | [GEN-134](https://linear.app/gencberke/issue/GEN-134) | They appear as "Codex activity: <type>" with no input or output (`crates/sphyrna-codex/src/lib.rs:1210`). The owner approved including it on 2026-11-20 |
 
 Order: GEN-131 and GEN-136 first, because they interrupt daily work the most;
 GEN-80 after GEN-136 and after GEN-137's states are approved.
@@ -178,12 +178,18 @@ lead session shape the [structure revision](structure-revision.md).
 - The structure revision is shaped in a separate brainstorm after the review,
   not from the research alone.
 
-Open with the owner: whether the question card's Cancel control stays absent
-as an approved difference (GEN-20), which Settings fixtures are the M1
-reference and whether the landing fixture stays (GEN-130), the five choices
-about provider updates (GEN-80), the floor versions (GEN-136), whether showing
-Codex MCP tool calls belongs in this round (GEN-134), and the packaging choices
-above.
+The owner confirmed on 2026-11-20 that the question fixture keeps Cancel and
+the native app offers Answer and Stop ([GEN-20](https://linear.app/gencberke/issue/GEN-20)).
+Codex MCP tool and web search rows are in this round
+([GEN-134](https://linear.app/gencberke/issue/GEN-134)).
+The version floors are Codex 0.167.0 and Claude Code 2.1.311, with a warning
+for older releases and no currently blocked release
+([GEN-136](https://linear.app/gencberke/issue/GEN-136)).
+The owner approved the five provider-update choices recorded in
+[GEN-80](https://linear.app/gencberke/issue/GEN-80) and [D-54](../decisions.md#d-54-provider-versions-follow-t3-code).
+
+Open with the owner: the M1 Settings reference, whether the landing fixture
+stays (GEN-130), and the packaging choices above.
 
 ## Acceptance and checks
 

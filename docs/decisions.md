@@ -1039,7 +1039,10 @@ exception had become the normal case.
   unsupported version works with a warning that can be dismissed. Only a
   version marked broken is refused: before a message is accepted, with the
   draft kept and the version to install named. The acknowledgement is removed
-  ([GEN-136](https://linear.app/gencberke/issue/GEN-136)).
+  ([GEN-136](https://linear.app/gencberke/issue/GEN-136)). On 2026-11-20 the
+  owner chose Codex 0.167.0 and Claude Code 2.1.311 as the supported floors.
+  Older releases receive the warning. The shipped policy marks no release
+  broken.
 - **Updates.** The app shows when a newer version of an installed provider is
   available, and one action updates every provider that can be updated. Work
   continues on the old version until then, and running work is not interrupted.
@@ -1050,6 +1053,11 @@ exception had become the normal case.
   provider's card in Settings. T3 Code supplies the behavior; the look is
   designed and approved for Sphyrna
   ([GEN-137](https://linear.app/gencberke/issue/GEN-137)), as D-50 requires.
+  On 2026-11-20 the owner chose an icon after Settings with a tooltip and
+  popover. The named update action proceeds immediately. New Turns for the
+  updating provider wait, and Quit waits for running updates. The installer
+  checks for releases, with network access outside the engine
+  ([GEN-80](https://linear.app/gencberke/issue/GEN-80)).
 - **Scope.** Inventory row P6, provider update, moves from M3 into M1.
   Installing a missing provider from the app stays later work (P5).
 

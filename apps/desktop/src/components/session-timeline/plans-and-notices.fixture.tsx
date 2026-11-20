@@ -13,7 +13,7 @@ import {
   RuntimeRecoveryNotice,
   StorageErrorNotice,
   TurnOutcomeNotice,
-  UntestedVersionNotice
+  ProviderVersionNotice
 } from './state-notices'
 import { SessionTurn } from './session-turn'
 import { TaskList } from './task-list'
@@ -121,11 +121,23 @@ export const autoContinueCountdown = defineFixture({
   )
 })
 
+export const providerVersionWarning = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <ProviderVersionNotice
+        provider="Codex"
+        compatibility="unsupported"
+        message="Codex 0.166.0 is outside the supported range. Install Codex 0.167.0 or newer."
+        onOpenSettings={() => {}}
+        onDismiss={() => {}}
+      />
+    </ChatFrame>
+  )
+})
+
 export const stateNotices = defineFixture({
   render: () => (
     <ChatFrame>
-      <UntestedVersionNotice provider="Codex" version="0.168.0" acknowledged={false} onAcknowledge={() => undefined} />
-      <UntestedVersionNotice provider="Codex" version="0.168.0" acknowledged onAcknowledge={() => undefined} />
       <StorageErrorNotice
         error="The history store is already open in another Sphyrna window."
         path="~/Library/Application Support/Sphyrna/history.sqlite3"

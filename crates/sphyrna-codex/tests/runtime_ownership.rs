@@ -89,7 +89,7 @@ async fn detached_work_is_owned_across_reparenting_for_terminal_stop_and_quit() 
             workspace: dir.path().into(),
             text: "ownership fixture".into(),
             conversation_reference: None,
-            acknowledged_versions: vec![],
+
             runtime_registry: None,
             model_selection: ModelSelection {
                 provider: "Codex".into(),
@@ -220,7 +220,7 @@ async fn failed_runtime_identity_commit_blocks_provider_execution() {
                     effort: Some("low".into()),
                 },
                 conversation_reference: None,
-                acknowledged_versions: vec![],
+
                 runtime_registry: Some(registry.clone()),
             },
             rx,

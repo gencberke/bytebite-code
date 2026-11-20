@@ -3,6 +3,9 @@ name = "sphyrna-codex"
 version.workspace = true
 edition.workspace = true
 
+[features]
+acceptance = []
+
 [dependencies]
 sphyrna-runtime = { path = "../sphyrna-runtime" }
 sphyrna-contracts = { path = "../sphyrna-contracts" }

@@ -28,43 +28,6 @@ export function ActionErrorNotice({ error }: { error: string }) {
 }
 
 /**
- * A provider version outside the tested list (D-28). Work waits for the acknowledgement; the
- * warning stays for the rest of the app run.
- */
-export function UntestedVersionNotice({
-  provider,
-  version,
-  acknowledged,
-  onAcknowledge
-}: {
-  provider: string
-  version: string
-  acknowledged: boolean
-  onAcknowledge: () => void
-}) {
-  return (
-    <div data-slot="version-warning">
-      <TonedNotice
-        notice={{
-          tone: 'warning',
-          title: `${provider} ${version} has not been tested with Sphyrna`,
-          body: acknowledged
-            ? 'Compatibility is unverified. You chose to use it for this app run.'
-            : 'Compatibility is unverified. Sessions can start once you choose to use it.'
-        }}
-        actions={
-          acknowledged ? undefined : (
-            <Button variant="outline" size="sm" onClick={onAcknowledge}>
-              Use this version for this app run
-            </Button>
-          )
-        }
-      />
-    </div>
-  )
-}
-
-/**
  * The selected provider's version (D-54, GEN-136). An old version warns and can be put away while
  * work continues; a broken one refuses work, and the draft stays in the composer. The message is
  * the engine's and names the version to install. Owner approved (GEN-137).

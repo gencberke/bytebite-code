@@ -215,7 +215,6 @@ impl Engine {
                 text,
                 model_selection: selection.clone(),
                 conversation_reference: Some(reference.clone()),
-                acknowledged_versions: state.acknowledged(&session.detail.provider_instance),
                 runtime_registry: Some(Arc::new(StoreRuntimeRegistry::new(
                     Arc::downgrade(&self.0),
                     session.detail.provider_instance.clone(),

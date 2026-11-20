@@ -47,8 +47,6 @@ impl Engine {
                 .map(|c| c.default_modes),
             provider_instance: instance.clone(),
             project_id,
-            untested_version: None,
-            acknowledged_version: None,
             workspace,
             provider: descriptor.name,
             checking: descriptor.requires_setup,
@@ -159,8 +157,6 @@ impl Engine {
         let generation = state.setup_generation;
         setup.workspace = workspace;
         setup.checking = true;
-        setup.untested_version = None;
-        setup.acknowledged_version = None;
         setup.selection = None;
         setup.availability = None;
         setup.error = None;
@@ -274,6 +270,9 @@ pub(super) fn select(
     model: Option<String>,
     effort: Option<String>,
 ) -> Result<ModelSelection, String> {
+    if let Some(message) = availability.compatibility.refusal() {
+        return Err(message.into());
+    }
     let choice = match model {
         Some(ref id) => availability.models.iter().find(|m| &m.id == id),
         None => availability

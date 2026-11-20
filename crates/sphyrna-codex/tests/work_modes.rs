@@ -57,7 +57,7 @@ async fn run(
             effort: Some("low".into()),
         },
         conversation_reference: reference,
-        acknowledged_versions: vec![],
+
         runtime_registry: None,
     };
     run_request(provider, request).await
@@ -400,7 +400,7 @@ async fn sends_native_image_and_document_text_blocks() {
                 effort: Some("low".into()),
             },
             conversation_reference: None,
-            acknowledged_versions: vec![],
+
             runtime_registry: None,
         },
     )

@@ -14,7 +14,7 @@ const platform = {
   }
 }
 
-test('a draft provider warning cannot block a saved Session on another ready instance', async () => {
+test('a draft provider refusal cannot block a saved Session on another ready instance', async () => {
   const world = new MockWorld(71, 'ready', 'm1')
   const controller = new SessionController(createMockSessionSource(world), platform)
   try {
@@ -28,9 +28,9 @@ test('a draft provider warning cannot block a saved Session on another ready ins
     await controller.stop()
     world.clock.advance(500)
     await world.providers.select('claude-default', world.id())
-    world.providers.setProfile('claude-default', 'untested')
+    world.providers.setProfile('claude-default', 'incompatible')
     world.clock.advance(500)
-    assert.ok(controller.read().snapshot.setup.untestedVersion)
+    assert.match(controller.read().snapshot.setup.error, /incompatible/i)
     assert.equal(controller.block, undefined)
     controller.setDraft('Continue the original Codex Session')
     await controller.send()

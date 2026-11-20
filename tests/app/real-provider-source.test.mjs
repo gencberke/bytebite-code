@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { providerEntry, providerVersionLabel } from '../../apps/desktop/src/screens/provider-mapping.ts'
+import { providerSetup } from '../../apps/desktop/src/screens/setup-mapping.ts'
 import { RealProviders } from '../../apps/desktop/src/real-source/provider-source.ts'
 
 const model = { id: 'luna', label: 'Luna', efforts: ['medium'], defaultEffort: 'medium', isDefault: true }
-const availability = { executable: '/fixture/codex', version: '0.167.0', tested: true, models: [model] }
+const availability = {
+  executable: '/fixture/codex',
+  version: '0.167.0',
+  compatibility: { status: 'supported' },
+  models: [model]
+}
 const check = {
   providerInstance: 'default',
   provider: 'Codex',
@@ -38,43 +45,31 @@ test('registered providers select through the engine and only snapshots change t
   assert.equal(sent.length, 1)
 })
 
-test('version acknowledgements follow each provider even when another draft is selected', () => {
+test('older releases can work and a broken version is scoped to its provider', () => {
   const source = new RealProviders(() => {
     throw new Error('Unexpected dispatch')
   })
+  const older = { status: 'unsupported', message: 'Install Codex 0.167.0 or newer.' }
+  const broken = { status: 'broken', message: 'Install Claude Code 2.1.311 or newer.' }
   source.update({
     providerChecks: [
-      { ...check, availability: { ...availability, tested: false }, acknowledgedVersions: [] },
+      { ...check, availability: { ...availability, version: '0.166.0', compatibility: older } },
       {
         ...check,
         providerInstance: 'claude',
         provider: 'Claude',
-        availability: { ...availability, tested: false },
-        acknowledgedVersions: [availability.version]
+        availability: { ...availability, models: [], compatibility: broken }
       }
     ],
-    setup: { providerInstance: 'default', untestedVersion: availability.version }
+    setup: { providerInstance: 'default', error: 'Invalid workspace' }
   })
-  assert.match(source.unavailableReason('default'), /Acknowledge/)
-  assert.equal(source.unavailableReason('claude'), undefined)
-})
-
-test('current checked version overrides an invalid workspace draft’s older warning and acknowledgement', () => {
-  const source = new RealProviders(() => {
-    throw new Error('Unexpected dispatch')
-  })
-  source.update(snapshot({}, { untestedVersion: 'old', acknowledgedVersion: 'old', error: 'Invalid workspace' }))
-  assert.equal(source.read().instances[0].status, 'ready')
-  assert.equal(source.read().instances[0].version, availability.version)
-  source.update(
-    snapshot(
-      { availability: { ...availability, tested: false, version: 'new' } },
-      { untestedVersion: 'old', acknowledgedVersion: 'old' }
-    )
-  )
-  assert.equal(source.read().instances[0].status, 'untested')
-  assert.equal(source.read().instances[0].version, 'new')
-  assert.match(source.unavailableReason('default'), /Acknowledge/)
+  assert.equal(source.read().instances[0].status, 'unsupported')
+  assert.equal(source.read().instances[0].reason, older.message)
+  assert.equal(source.unavailableReason('default'), undefined)
+  assert.equal(source.defaultSelection('default').model, model.id)
+  assert.equal(source.read().instances[1].status, 'incompatible')
+  assert.equal(source.unavailableReason('claude'), broken.message)
+  assert.equal(source.defaultSelection('claude'), undefined)
 })
 
 test('real provider cache stays visible but never supplies a usable stale selection', () => {
@@ -104,42 +99,39 @@ test('real provider cache stays visible but never supplies a usable stale select
   assert.equal(source.defaultSelection('default'), undefined)
 })
 
-test('engine version admission survives catalog invalidation; acknowledgement comes only from snapshots', async () => {
+test('the real source retries through the engine and rejects operations after close', async () => {
   const sent = []
   const source = new RealProviders(async (command) => {
     sent.push(command)
     return { accepted: true }
   })
-  source.update(
-    snapshot(
-      { availability: null, error: 'Recheck required' },
-      { untestedVersion: '0.166.0', acknowledgedVersion: null }
-    )
-  )
-  const instance = source.read().instances[0]
-  assert.equal(instance.status, 'untested')
-  assert.equal(instance.version, '0.166.0')
-  await source.acknowledge('default', '0.166.0', 'ack')
-  assert.equal(source.read().instances[0].acknowledgedVersion, null)
-  assert.deepEqual(sent[0], {
-    kind: 'acknowledgeVersion',
-    providerInstance: 'default',
-    version: '0.166.0',
-    commandId: 'ack'
-  })
-  source.update(
-    snapshot(
-      { availability: null, error: 'Recheck required' },
-      { untestedVersion: '0.166.0', acknowledgedVersion: '0.166.0' }
-    )
-  )
-  assert.equal(source.unavailableReason('default'), 'Recheck required')
-  assert.deepEqual(instance.capabilities, { questions: false, steer: false, plan: false })
+  source.update(snapshot())
+  assert.deepEqual(source.read().instances[0].capabilities, { questions: false, steer: false, plan: false })
   assert.equal(source.create, undefined)
   assert.equal(source.edit, undefined)
   assert.equal(source.remove, undefined)
   assert.equal((await source.recheck('unknown', 'bad')).accepted, false)
+  assert.equal((await source.recheck('default', 'retry')).accepted, true)
   source.close()
   assert.equal((await source.recheck('default', 'closed')).accepted, false)
-  assert.equal(sent.length, 1)
+  assert.deepEqual(sent, [{ kind: 'recheckProvider', providerInstance: 'default', commandId: 'retry' }])
+})
+
+test('only a recognized Codex release display drops its CLI prefix', () => {
+  const source = new RealProviders(() => {
+    throw new Error('Unexpected dispatch')
+  })
+  const reported = 'codex-cli 0.167.0'
+  source.update(snapshot({ availability: { ...availability, version: reported } }))
+  const instance = source.read().instances[0]
+  assert.equal(instance.version, reported)
+  assert.equal(providerEntry(instance, []).version, '0.167.0')
+  assert.equal(
+    providerSetup({ provider: 'Codex', availability: { ...availability, version: reported } }).version,
+    '0.167.0'
+  )
+  assert.equal(providerVersionLabel('Codex', '0.167.0'), '0.167.0')
+  assert.equal(providerVersionLabel('Codex', 'codex-cli dev build'), 'codex-cli dev build')
+  assert.equal(providerVersionLabel('Codex', 'codex-cli 0.168.0-beta.1'), 'codex-cli 0.168.0-beta.1')
+  assert.equal(providerVersionLabel('Claude', '2.1.311 (Claude Code)'), '2.1.311 (Claude Code)')
 })

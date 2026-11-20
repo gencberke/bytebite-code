@@ -60,7 +60,7 @@ impl Engine {
             }
             return;
         }
-        if let ProviderEvent::VersionDetected { version, tested } = &event {
+        if let ProviderEvent::VersionDetected { version } = &event {
             // A Turn's provider was bound at acceptance. A later draft inspection
             // belongs to a newer generation and must not be overwritten by it.
             let observed = state
@@ -68,38 +68,8 @@ impl Engine {
                 .get(session_id)
                 .filter(|runtime| runtime.turn_id == turn_id)
                 .map(|runtime| (runtime.provider_instance.clone(), runtime.check_generation));
-            if let Some((instance, generation)) = observed
-                && let Some(update) =
-                    provider_checks::note_version(&mut state, &instance, generation, version)
-            {
-                self.publish(&mut state, update);
-            }
-            let current = state.runtimes.get(session_id).is_some_and(|runtime| {
-                runtime.turn_id == turn_id
-                    && runtime.setup_generation == state.setup_generation
-                    && state
-                        .setup
-                        .as_ref()
-                        .is_some_and(|setup| runtime.provider_instance == setup.provider_instance)
-            });
-            if current && let Some(mut setup) = state.setup.clone() {
-                if setup
-                    .availability
-                    .as_ref()
-                    .is_some_and(|a| a.version != *version)
-                {
-                    setup.availability = None;
-                    setup.selection = None;
-                    setup.error = Some("Provider version changed; recheck is required".into());
-                }
-                setup.untested_version = (!tested).then(|| version.clone());
-                setup.acknowledged_version = state
-                    .version_acknowledged(&setup.provider_instance, version)
-                    .then(|| version.clone());
-                self.publish(
-                    &mut state,
-                    EntityUpdate::DraftChanged { setup: Some(setup) },
-                );
+            if let Some((instance, generation)) = observed {
+                self.observe_provider_version(&mut state, &instance, generation, version);
             }
             return;
         }

@@ -13,21 +13,11 @@ export type ProviderEntryView = ProviderEntryInput & {
    * `unsupported`: older than the supported range, so it warns and work continues; `incompatible`:
    * a version known to be broken, so work is refused (D-54, GEN-136).
    */
-  status:
-    | 'unchecked'
-    | 'checking'
-    | 'ready'
-    | 'missing'
-    | 'signed-out'
-    | 'unsupported'
-    | 'incompatible'
-    | 'untested'
-    | 'failed'
+  status: 'unchecked' | 'checking' | 'ready' | 'missing' | 'signed-out' | 'unsupported' | 'incompatible' | 'failed'
   version?: string
   reason?: string
   catalog: string[]
   catalogStale: boolean
-  acknowledged: boolean
   identityLocked: boolean
   capabilities: string
   /** A newer version and where its update stands (GEN-80). Owner approved (GEN-137). */

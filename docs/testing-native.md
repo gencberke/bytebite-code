@@ -62,14 +62,25 @@ do not duplicate ordinary flows across new unit suites.
 ## Default provider state
 
 `pnpm test:native --ui-parity --case providers` exercises the real default Codex
-source through shared Settings: held automatic check, actual catalog/capabilities,
-failed refresh and stale display, retry, untested-version acknowledgement with an
-invalid typed workspace, current-version replacement, and successful first work
-after correcting that workspace. Only the external peer is scripted. The case
-captures light/dark, full/reduced motion and a 760-pixel narrow view; preserves
-no-work-before-Send and fixed Session option behavior. Compare the matching
+source through compact Providers settings: held automatic check, stale catalog
+after a failed refresh, retry, an older release with an invalid typed workspace,
+and a newer release with successful first work after correcting the workspace.
+Only the external peer is scripted. The case captures light/dark, full/reduced
+motion and a 760-pixel narrow view. It verifies that the newer release clears
+the warning and no provider work begins before Send. Use `--ui-parity --case
+version` to capture the composer advisory and compact Providers row against
+the pending fixtures, or `--ui-parity --case provider-version-fixtures` to
+capture those fixtures without the scripted peer. Compare the matching
 `pnpm test:native --mock --case providers` captures separately; neither establishes
 installed-provider account isolation or complete J01 management.
+
+`pnpm test:native --ui-parity --case version-broken` changes the scripted Codex
+release after a draft has been composed in a saved Session. The real engine
+refuses admission, preserves the draft and prior Turns, and shows the refusal
+in the composer and compact Providers with focus return. The synthetic release
+`0.0.9999` is classified as broken only in the opt-in acceptance build. The
+shipped policy's broken-version list is empty. The case captures both states
+against the design in light and dark.
 
 ## Appearance settings
 
@@ -417,16 +428,16 @@ The authoritative results, exact build hash and live count are recorded in
 [session-continuation-brief.md](archive/session-continuation-brief.md).
 
 T1–T8 cover native follow-up, provider-free relaunch, legacy read-only history,
-resume failures/retry, owned crash cleanup, cross-Turn approvals, untested-version
-acknowledgement and cumulative output truncation/unknown activity. Adverse stale
+resume failures/retry, owned crash cleanup, cross-Turn approvals, older-version
+warning, upgrade and cumulative output truncation/unknown activity. Adverse stale
 commands use the real Tauri dispatch seam; ordinary flows use UI controls.
 The scripted peer retains conversation files across its processes. T2 checks
 launch and selection with the executable both missing and present, including a
 separate version-probe journal. T5 observes an unrelated sentinel and another
 store's live runtime surviving cleanup, then counts one fresh runtime, one resume
-of the original conversation and one provider Turn. T7 checks the exact version
-refusal, no new Turn or work traffic, draft retention and one acknowledged retry;
-T1 also changes the version after setup. Direct negative commands supplement the
+of the original conversation and one provider Turn. T7 checks work after dismissing the older-version warning, handshake failure and
+continuation on a newer version after relaunch. T1 changes the version after
+setup and checks that the saved conversation can continue. Direct negative commands supplement the
 ordinary UI send path; the tests do not alter the UI's read-only state.
 
 Headless checks add duplicate follow-up across restart, terminal/cleanup ordering,
