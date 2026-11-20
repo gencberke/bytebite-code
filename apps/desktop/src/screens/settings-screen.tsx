@@ -12,6 +12,7 @@ import { providerEntry } from './provider-mapping'
 import { applicationSettingsView, titleChoiceId } from './settings-mapping'
 import { appearanceSettingsValue, appearanceFromSettings } from './appearance-mapping'
 import { useAppearance } from './use-appearance'
+import { useProviders } from './use-providers'
 
 function useSettingsPart<State>(
   source: { read(): State; subscribe(listener: () => void): () => void } | undefined
@@ -48,12 +49,13 @@ export function SettingsScreen({
   onClose(): void
 }) {
   const source = controller.source.providers!
-  const updates = state.providers?.updates
+  const providers = useProviders(source)
+  const updates = providers?.updates
   const settings = controller.source.settings
   const settingsState = useSettingsPart(settings)
   const selectedTitle = settingsState?.draft.titleModel
   const diagnostics = controller.source.diagnostics
-  const view = settingsState ? applicationSettingsView(settingsState, state.providers) : undefined
+  const view = settingsState ? applicationSettingsView(settingsState, providers) : undefined
   const appearanceSource = controller.source.appearance
   const appearance = useAppearance(appearanceSource)
   const pages: SettingsPageId[] = [
@@ -100,7 +102,7 @@ export function SettingsScreen({
               settings.update({ titleModel: null })
               return
             }
-            for (const instance of state.providers?.instances ?? []) {
+            for (const instance of providers?.instances ?? []) {
               const model = instance.models.find(
                 (entry) => titleChoiceId({ providerInstance: instance.id, model: entry.id }) === id
               )
@@ -124,7 +126,7 @@ export function SettingsScreen({
       ) : null}
       {shown === 'providers' ? (
         <ProviderManagement
-          instances={(state.providers?.instances ?? []).map((instance) =>
+          instances={(providers?.instances ?? []).map((instance) =>
             providerEntry(instance, state.snapshot?.sessions ?? [], updates)
           )}
           onSave={

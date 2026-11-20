@@ -1,11 +1,12 @@
 import type { ProviderInstance, ProviderSource, ProviderState } from '../app-source/provider-source'
-import type { Command, CommandReceipt, ModelSelection, Snapshot } from '../generated/contracts'
+import type { Command, CommandReceipt, ModelSelection, ProviderUpdates, Snapshot } from '../generated/contracts'
 
 type Submit = (command: Command) => Promise<CommandReceipt>
 
 /** Registered instances and the selected draft come only from engine snapshots. */
 export class RealProviders implements ProviderSource {
   private state: ProviderState = { selectedId: 'default', instances: [] }
+  private checks?: Snapshot['providerChecks']
   private listeners = new Set<() => void>()
   private closed = false
   private submit: Submit
@@ -24,6 +25,13 @@ export class RealProviders implements ProviderSource {
     if (this.closed) return
     const setup = snapshot.setup
     const selectedId = setup?.providerInstance ?? 'default'
+    if (
+      selectedId === this.state.selectedId &&
+      snapshot.providerChecks === this.checks &&
+      snapshot.providerUpdates === this.state.updates
+    )
+      return
+    this.checks = snapshot.providerChecks
     const instances = snapshot.providerChecks.flatMap((check): ProviderInstance[] => {
       if (check.provider !== 'Codex' && check.provider !== 'Claude') return []
       const availability = check.availability
@@ -63,6 +71,14 @@ export class RealProviders implements ProviderSource {
     this.state = snapshot.providerUpdates
       ? { selectedId, instances, updates: snapshot.providerUpdates }
       : { selectedId, instances }
+    this.publish()
+  }
+  updateMaintenance(updates: ProviderUpdates) {
+    if (this.closed || updates === this.state.updates) return
+    this.state = { ...this.state, updates }
+    this.publish()
+  }
+  private publish() {
     for (const listener of this.listeners) listener()
   }
   unavailableReason(instanceId: string) {

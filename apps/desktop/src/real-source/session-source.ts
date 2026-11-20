@@ -89,6 +89,7 @@ export function createRealSessionSource(): SessionSource & { appearance: RealApp
           conversation.publish()
         },
         (event) => {
+          if (event.update.kind === 'providerUpdatesChanged') providers.updateMaintenance(event.update.updates)
           settings.event(event)
           appearance.event(event)
           sidePanels.event(event)

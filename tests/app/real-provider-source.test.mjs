@@ -169,3 +169,23 @@ test('update notices follow the latest engine snapshot without changing the prov
   source.update({ ...data, providerUpdates: { checksEnabled: false, entries: [] } })
   assert.deepEqual(source.read().updates, { checksEnabled: false, entries: [] })
 })
+
+test('provider projection keeps its own subscription stable through unrelated summaries', () => {
+  const source = new RealProviders(() => {
+    throw new Error('Unexpected dispatch')
+  })
+  const initial = snapshot({}, { providerInstance: 'default' })
+  source.update(initial)
+  const ready = source.read()
+  let changes = 0
+  source.subscribe(() => changes++)
+  source.update({ ...initial, sequence: 2, sessions: [] })
+  assert.equal(source.read(), ready)
+  assert.equal(changes, 0)
+  const updates = { checksEnabled: true, entries: [] }
+  source.updateMaintenance(updates)
+  assert.equal(source.read().instances, ready.instances)
+  assert.equal(source.read().updates, updates)
+  source.update({ ...initial, providerUpdates: updates, sequence: 3 })
+  assert.equal(changes, 1)
+})

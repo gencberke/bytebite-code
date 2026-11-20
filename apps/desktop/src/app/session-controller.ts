@@ -16,7 +16,6 @@ import type { ConversationState, QuestionAnswer, QuestionRequest } from '../app-
 import type { MockWorkspaceState } from '../app-source/workspace-source'
 import type { WorkControlState, WorkOptions } from '../app-source/work-control-source'
 import type { CommandReceipt } from '../generated/contracts'
-import type { ProviderState } from '../app-source/provider-source'
 import type { ChangesSourceState } from '../app-source/changes-source'
 import type { WorkspaceChangesState } from '../app-source/workspace-changes-source'
 import type { HistoryState } from '../app-source/history-source'
@@ -53,7 +52,6 @@ export type SessionControllerState = {
   history?: HistoryState
   attachments?: AttachmentState
   revert?: RevertState
-  providers?: ProviderState
   questionDrafts: Record<string, QuestionDraft>
 }
 
@@ -86,7 +84,6 @@ export class SessionController {
   private stopChanges?: () => void
   private stopWorkspaceChanges?: () => void
   private stopHistory?: () => void
-  private stopProviders?: () => void
   private stopAttachments?: () => void
   private stopRevert?: () => void
   private currentHistory?: SessionHistoryState
@@ -126,7 +123,6 @@ export class SessionController {
           revert: this.source.revert?.read(),
           changes: this.source.changes?.read(),
           workspaceChanges: this.source.workspaceChanges?.read(),
-          providers: this.source.providers?.read(),
           ...(removed ? { draftProjectId: null } : {}),
           ...(snapshot.setup && this.state.workspaceDraft.checked
             ? { workspaceDraft: { value: snapshot.setup.workspace, checked: true } }
@@ -163,7 +159,6 @@ export class SessionController {
       this.update({ workspaceChanges: source.workspaceChanges?.read() })
     )
     this.stopHistory = source.history?.subscribe(() => this.update({ history: source.history?.read() }))
-    this.stopProviders = source.providers?.subscribe(() => this.update({ providers: source.providers?.read() }))
     this.stopAttachments = source.attachments?.subscribe(() => this.update({ attachments: source.attachments?.read() }))
     this.stopRevert = source.revert?.subscribe(() => this.update({ revert: source.revert?.read() }))
     // A renderer start selects the draft; navigating/remounting a screen never reconnects.
@@ -894,7 +889,6 @@ export class SessionController {
     this.source.revert?.cancel()
     this.stopRevert?.()
     this.stopAttachments?.()
-    this.stopProviders?.()
     this.stopChanges?.()
     this.stopWorkspaceChanges?.()
     this.stopHistory?.()

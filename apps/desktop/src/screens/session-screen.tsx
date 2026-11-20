@@ -77,6 +77,7 @@ import { providerSetup } from './setup-mapping'
 import { contextUsageView, conversationArtifacts, turnTaskList, turnTokensLabel } from './conversation-mapping'
 import { SettingsScreen } from './settings-screen'
 import { useAppearance } from './use-appearance'
+import { useProviders } from './use-providers'
 import type { SettingsPageId } from '@/components/settings/settings-view'
 import { TimelineDetailSettings } from './timeline-detail-settings'
 import { providerChoice, providerMark, providerUpdatesView } from './provider-mapping'
@@ -87,6 +88,7 @@ const codexInstance = { id: 'default', provider: { name: 'Codex', mark: 'codex' 
 
 export function SessionScreen({ controller }: { controller: SessionController }) {
   const state = useSyncExternalStore(controller.subscribe, controller.read)
+  const providers = useProviders(controller.source.providers)
   const appearance = useAppearance(controller.source.appearance)?.draft
   const { snapshot, selected, draftProjectId, workspaceDraft, error } = state
   const { select, action, configure, openDraft, chooseTarget, addProject, answer, send, stop, setDraft } = controller
@@ -124,9 +126,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const recoveryError = snapshot?.runtimeRecoveryError
   const draft = state.drafts[selected ?? ''] ?? ''
   const session = state.control?.summary
-  const instanceId = selected ? session?.providerInstance : state.providers?.selectedId
-  const instance = state.providers?.instances.find((entry) => entry.id === instanceId)
-  const providerUpdates = state.providers?.updates
+  const instanceId = selected ? session?.providerInstance : providers?.selectedId
+  const instance = providers?.instances.find((entry) => entry.id === instanceId)
+  const providerUpdates = providers?.updates
   const providerUpdate = providerUpdates?.entries.find((entry) => entry.providerInstance === instanceId)
   const setupCompatibility = setup?.availability?.compatibility
   const compatibility = controller.source.providers
@@ -268,11 +270,10 @@ export function SessionScreen({ controller }: { controller: SessionController })
     label: model.label,
     effortLevels: model.efforts.map((id) => ({ id, label: id.charAt(0).toUpperCase() + id.slice(1) }))
   }))
-  const modelLabel = state.providers
+  const modelLabel = providers
     ? (model: string, providerInstance = instanceId) =>
-        state
-          .providers!.instances.find((entry) => entry.id === providerInstance)
-          ?.models.find((entry) => entry.id === model)?.label ?? model
+        providers.instances.find((entry) => entry.id === providerInstance)?.models.find((entry) => entry.id === model)
+          ?.label ?? model
     : modelLabeller(setup)
   const notices = (
     <>
@@ -282,7 +283,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   )
   const updateProviders = (providerInstance: string | null) =>
     action({ kind: 'updateProviders', commandId: controller.commandId(), providerInstance })
-  const latestUpdates = providerUpdatesView(state.providers)
+  const latestUpdates = providerUpdatesView(providers)
   const retryUpdates =
     providerUpdates?.entries.filter((entry) => entry.state === 'failed' && !entry.manualCommand) ?? []
   const dismissibleUpdates =
@@ -716,13 +717,11 @@ export function SessionScreen({ controller }: { controller: SessionController })
                     />
                     <ProviderInstancePicker
                       instances={
-                        state.providers && controller.source.providers
-                          ? state.providers.instances.map((entry) =>
-                              providerChoice(entry, controller.source.providers!)
-                            )
+                        providers && controller.source.providers
+                          ? providers.instances.map((entry) => providerChoice(entry, controller.source.providers!))
                           : [codexInstance]
                       }
-                      instanceId={state.providers?.selectedId ?? codexInstance.id}
+                      instanceId={providers?.selectedId ?? codexInstance.id}
                       onInstanceChange={(id) => {
                         if (controller.source.providers)
                           void controller.workAction(() =>
@@ -743,9 +742,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
                       workspace={workspace}
                       onWorkspaceChange={controller.editWorkspace}
                       onRefresh={() =>
-                        mockWorkspaces && controller.source.providers && state.providers
+                        mockWorkspaces && controller.source.providers && providers
                           ? void controller.workAction(() =>
-                              controller.source.providers!.recheck(state.providers!.selectedId, controller.commandId())
+                              controller.source.providers!.recheck(providers!.selectedId, controller.commandId())
                             )
                           : void configure()
                       }
