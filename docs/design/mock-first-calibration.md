@@ -1,8 +1,9 @@
 # Mock-first pilot calibration
 
-Status: R1 comparison, 2026-11-14; pending owner acceptance. Existing fixtures
-are unchanged. The [journey record](../journeys.md#r1-structure-and-pilot-evidence)
-owns behavior evidence and build identities. PC-01 remains provisional.
+Status: comparison from the first mock-first round (R1), 2026-11-14; pending
+owner acceptance. Existing fixtures are unchanged. The [journey record](../journeys.md#r1-structure-and-pilot-evidence)
+owns behavior evidence and build identities. The working visual baseline
+remains a provisional choice ([GEN-30](https://linear.app/gencberke/issue/GEN-30)).
 
 **History.** This calibration predates the GEN-63 UI system pass and the
 2026-11-20 redesign ([D-53](../decisions.md#d-53-capys-frame-and-a-tone-based-design-system)).
@@ -42,7 +43,8 @@ animations before capture. Pending approval focus differs because the mock
 harness opens tool work after returning to the Session, while the real capture
 retains Request focus. Matched keyboard-focus behavior, narrow/full-motion and
 hover acceptance remain unverified. No new product composite design was needed
-for R1; R2 gaps will be separately listed as pending designs.
+for the first round; gaps from the second round (R2) will be separately listed
+as pending designs.
 
 ## J03/J05 breadth comparison
 
@@ -77,7 +79,7 @@ Pending designs, 2026-11-14. Final combined native run `2026-11-14T00-25-42.275Z
 binary `adf236b383fe5bc6070260944ee3c9df1df341e5ef7a236e64cc9e59b6a578da`.
 The coordinator inspected managed launch, conflict preview, move failure, adopted
 Project and title fallback. Independent Sol xhigh review inspected all eleven
-J02 states in both themes on the preceding `00:23:54.111Z` captures with no
+Projects and Sessions states in both themes on the preceding `00:23:54.111Z` captures with no
 open visual finding. The final source keeps dialog titles current during delayed
 title generation and adds workspace/title fixture exports; existing fixtures are
 unchanged.
@@ -96,7 +98,8 @@ anatomy defect was observed at 1280 × 850. Different sample paths and fixture
 focus rings are expected. Capture now drains descendant finite theme transitions
 as well as initial animations; the earlier dark button artifact is resolved.
 Narrow windows, long file lists, motion sequences and physical pointer/select
-behavior remain unverified. PC-03/PC-04 await owner review. Nothing here establishes
+behavior remain unverified. The provisional move-conflict choices and the
+shared-root refusal ([GEN-43](https://linear.app/gencberke/issue/GEN-43)) await owner review. Nothing here establishes
 real files, actual generated titles, cross-root provider continuation or approval.
 
 ## J04 breadth comparison
@@ -124,7 +127,7 @@ The dock reuses QueueMessages, buttons, notices and chat tokens. Plan and permis
 controls use existing composites; existing fixture versions are untouched. The
 standalone uncertainty fixture isolates the receipt while the connected capture
 also shows its paused queue; width/content differences are expected. Comparison
-is structural, not pixel parity. PC-05 is provisional. Narrow windows, long queues,
+is structural, not pixel parity. The permission choice set is provisional ([GEN-19](https://linear.app/gencberke/issue/GEN-19)). Narrow windows, long queues,
 physical input and motion sequences remain unverified; no owner approval or real
 provider enforcement is established.
 
@@ -178,7 +181,9 @@ connected failure sample has three. Line wraps and vertical density therefore
 differ; this is structural comparison, not exact matched-state pixel parity.
 The model id remains visible when a removed instance no longer supplies its
 catalog. Physical native selects, narrow layout, motion sequences and exhaustive
-focus-order acceptance remain unverified. PC-06–PC-08 and owner approval stay open.
+focus-order acceptance remain unverified. The provisional provider instance,
+untested Claude version and cached model catalog choices ([GEN-16](https://linear.app/gencberke/issue/GEN-16)) and owner
+approval stay open.
 
 ## J08 breadth comparison
 
@@ -240,7 +245,8 @@ Pending design, 2026-11-14. Captures: `2026-11-14T02-21-37.964Z`, binary
 Root inspected preparation/failure, saved cards, image/document previews, editor
 failure and narrow saved preview against pending fixtures. Independent Sol xhigh
 opened all fifteen app light/dark pairs and seven fixture pairs; no remaining
-concrete P1/P2 finding. J07-R1 target parsing and J07-R2 modal target binding are
+concrete P1/P2 finding. Review findings J07-R1 (target parsing) and J07-R2
+(modal target binding) are
 closed with behavior regressions and final native evidence.
 
 | State | Connected mock | Pending reference |
@@ -259,7 +265,8 @@ the saved-document pair shows the complete six-card arrangement. The attachment-
 frame is scrolled above its new card; native row assertions and the narrow saved
 preview supply separate behavior/appearance evidence. Existing fixtures are untouched.
 Physical chooser/drop/paste, exhaustive narrow/focus/motion, actual extraction and
-editor launch remain unverified. New fixtures and PC-13 await owner review.
+editor launch remain unverified. New fixtures and the provisional rule that
+unready attachments block sending ([GEN-23](https://linear.app/gencberke/issue/GEN-23)) await owner review.
 
 ## J09 breadth comparison
 
@@ -268,7 +275,8 @@ Pending design, 2026-11-14. Final captures: `2026-11-14T07-22-06.051Z`, binary
 Root opened inspect, success, restored workspace/history, unavailable dialogs and
 the narrow composer/fixture. Independent Sol xhigh inspected seven original app
 and five fixture pairs, then the storage/reference and responsive follow-ups.
-J09-R1–R3 are source/behavior findings; R4's real button overlap failed a native
+Review findings J09-R1–R3 are source/behavior findings; finding R4's real button
+overlap failed a native
 rectangle check before the toolbar wrap and passes afterwards.
 
 | State | Connected mock | Pending reference |
@@ -323,7 +331,8 @@ does not verify an animation sequence.
 Visual coverage remains partial: Not checked, refresh-in-flight with retained
 models and successful empty catalog lack native pictures; acknowledged and narrow
 Settings lack exact references. Full focus/hover/pointer/motion sequences remain
-unverified. PC-01/PC-08 and owner acceptance remain open.
+unverified. The provisional visual baseline ([GEN-30](https://linear.app/gencberke/issue/GEN-30)), the cached model catalog
+choice ([GEN-16](https://linear.app/gencberke/issue/GEN-16)) and owner acceptance remain open.
 
 ## J04 real queue comparison
 
@@ -355,15 +364,17 @@ and real captured, stopped/failed pause, restart, stopping with disabled Resume,
 completion/recovery and narrow states, including both themes and full/reduced
 samples. No unlisted visual difference was found. Full motion sequences,
 exhaustive hover/focus, the generic missing-pause-reason fallback and exact same-data
-references remain unverified. PC-01, the pending queue design and owner acceptance
+references remain unverified. The provisional visual baseline ([GEN-30](https://linear.app/gencberke/issue/GEN-30)), the
+pending queue design and owner acceptance
 remain open.
 
 ## J05 real question comparison
 
-R5 conditional Codex question integration, `b91292e` plus reviewed source diff
+Conditional Codex question integration from the last mock-first round (R5),
+`b91292e` plus reviewed source diff
 `fad6a4f48ffeb3993cb58251baafe2c8e618f68e7debd6828406214716051e6b`.
 Real captures use binary `9b11e84f510669def560ffc4e3beff9b025713cf6330462b7ef951c07ec675c1`.
-PC-01 still pins `0b2c1e7` provisionally; fixtures are unchanged and no owner
+The provisional visual baseline ([GEN-30](https://linear.app/gencberke/issue/GEN-30)) still pins `0b2c1e7`; fixtures are unchanged and no owner
 acceptance is transferred from these comparisons.
 
 | State | Mock reference | Real app |
@@ -385,7 +396,8 @@ Data and capability differences are explicit: the mock has three colors and a
 multi-select scope step, real has two required choices with explicit Other. Real
 native cancellation, multi-select/optional/secret/async questions, Plan controls,
 tasks and usage are unavailable in this subset. The mock recovery notice is a
-later recovery design; real retains its existing persisted-loss notice. PC-14's
+later recovery design; real retains its existing persisted-loss notice. Under the
+provisional choice not to treat question closure as confirmation ([GEN-20](https://linear.app/gencberke/issue/GEN-20)), the
 real answer remains uncertain after normal completion because the provider has
 no answer-specific acknowledgement. A mock resolved receipt is not proof that
 Codex confirmed delivery. Exact-pixel parity is unavailable across these data,

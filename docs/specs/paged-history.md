@@ -1,7 +1,7 @@
 # Paged history
 
-Status: draft technical specification; A4 technical completion verified on the
-assembled application, 2026-11-15. The [completion record](../journeys.md#a4-foundation-completion)
+Status: draft technical specification; the history foundation (A4) was
+technically verified on the assembled application, 2026-11-15. The [completion record](../journeys.md#a4-foundation-completion)
 pins all 15 native PH1–PH9 cases, engine/controller checks and actual resource
 measurements. Pending fixture identity, physical-input/motion timing and owner
 acceptance remain separate; this status does not invent design approval. The owner
@@ -198,7 +198,7 @@ fixture setup only. Exact checks/ownership are in [paged-history brief](../plans
 
 | Id | Required evidence |
 | --- | --- |
-| PH1 | Native launch with many completed Sessions: summaries and recovery are correct, unopened body and receipt rows are not decoded. J01 automatic startup checks retain their own traffic; selecting or reading history causes no additional provider/version traffic. Selecting a long Session reads only the latest bounded window. |
+| PH1 | Native launch with many completed Sessions: summaries and recovery are correct, unopened body and receipt rows are not decoded. Automatic provider checks at startup retain their own traffic; selecting or reading history causes no additional provider/version traffic. Selecting a long Session reads only the latest bounded window. |
 | PH2 | Native older/newer paging: all IDs/order/content reachable exactly once; overlap deduplicates by ID; prepending and eviction preserve the visible anchor during live output. Repeated traversals do not accumulate history. |
 | PH3 | Native huge Turn and huge Item: internal reads remain bounded and retained content remains reachable within the ordinary presentation. Include multi-byte UTF-8 and the existing output-drop marker. The detailed large-body mechanism is draft; no manual body-part UI is approved. |
 | PH4 | Native live update plus forced delayed page/body reads: newer data wins, unknown unloaded fragments do not throw, no gap/duplicate after reads. Headless scheduling forces exact snapshot/delta/trim/settlement races. |
@@ -208,10 +208,10 @@ fixture setup only. Exact checks/ownership are in [paged-history brief](../plans
 | PH8 | Genuine current-schema migration and forced rollback: exact identities/content/receipts/references preserved, legacy unsupported Sessions stay read-only. A corrupt cold body is not treated as empty; first access follows the agreed storage-error policy. |
 | PH9 | Real-store/read-path measurement: fixed-size pages against small and large stores, bounded rows/decoded bytes, indexed seeks, cache release, and zero SQL writes for reads. Record startup, RSS, cold/warm page latency, lock wait and live-stream delay separately; no guessed latency claim. |
 
-A4's first [ordinary-message anchor check](../journeys.md#a4-older-message-reading-position)
+The history foundation's first [ordinary-message anchor check](../journeys.md#a4-older-message-reading-position)
 verifies prepend and delayed body hydration, including reader movement while
 loading, on the assembled native app. This historical slice was partial PH2
-evidence; the [A4 completion record](../journeys.md#a4-foundation-completion)
+evidence; the [history foundation completion record](../journeys.md#a4-foundation-completion)
 adds nested resync, repeated eviction/traversal, live revisions and resource
 measurement on one assembled build. No acceptance requirement above is weakened.
 
@@ -221,7 +221,7 @@ output, exact full source copy and restart. Command output gains a quiet Copy
 output control for its complete retained value, including the existing dropped-
 byte notice. The Codex adapter's retained-tail policy remains 8 MiB; this does not
 promise recovery of bytes already dropped under that policy or arbitrary-size
-Markdown rendering. The A4 completion record adds multi-body pressure, Retry,
+Markdown rendering. The history foundation completion record adds multi-body pressure, Retry,
 full retained clipboard content and PH3/PH4/resource evidence. Fixture/owner
 acceptance remains open; serialized cache accounting is not process RSS.
 
@@ -239,8 +239,8 @@ The top-edge loading interaction is clarified; the replacement visual is still
 for review. D-38's clarification withdraws the prior draft's body-navigation,
 clipboard and semantic-render-index expansion from the active proposal. The
 technical contract remains draft pending the recorded design/owner acceptance.
-Current A4 source keeps ordinary presentation, materialized content leases and
+The current history foundation source keeps ordinary presentation, materialized content leases and
 bounded replacement construction; it adds no manual body navigator. Implementation
 review is still required for the combined cutover. Multi-MiB WebKit rendering
-cost is measured separately in U-27, without an agreed performance target or
+cost is measured separately under [GEN-35](https://linear.app/gencberke/issue/GEN-35), without an agreed performance target or
 arbitrary giant-message renderer.

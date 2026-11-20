@@ -51,58 +51,58 @@ and research stay in the [journey record](journeys.md#journey-stages).
 
 ### Former backlog entries
 
-| Old ID | Issue |
-| --- | --- |
-| UI-1, TEST-6, ENG-2 | [GEN-11](https://linear.app/gencberke/issue/GEN-11) |
-| UI-2, UI-4, UI-5, PAR-3 | [GEN-33](https://linear.app/gencberke/issue/GEN-33) |
-| UI-3, UI-6, PAR-4, UI-PARITY | [GEN-30](https://linear.app/gencberke/issue/GEN-30) |
-| PAR-1 | [GEN-32](https://linear.app/gencberke/issue/GEN-32) |
-| PAR-2 | [GEN-18](https://linear.app/gencberke/issue/GEN-18) |
-| PAR-2-MOVE | [GEN-43](https://linear.app/gencberke/issue/GEN-43) |
-| SETUP-AUTO | [GEN-17](https://linear.app/gencberke/issue/GEN-17) |
-| ENG-PLATFORM | [GEN-37](https://linear.app/gencberke/issue/GEN-37) |
-| TEST-COLD, TEST-LATE | [GEN-36](https://linear.app/gencberke/issue/GEN-36) |
-| TEST-PRODUCTION | [GEN-28](https://linear.app/gencberke/issue/GEN-28) |
-| INVESTIGATIONS | [GEN-14](https://linear.app/gencberke/issue/GEN-14) (Claude), [GEN-28](https://linear.app/gencberke/issue/GEN-28) (packaging) |
-| U-01 | [GEN-38](https://linear.app/gencberke/issue/GEN-38) |
-| U-02 | [GEN-24](https://linear.app/gencberke/issue/GEN-24) |
-| U-03, U-04 | [GEN-31](https://linear.app/gencberke/issue/GEN-31) |
-| U-05, REF-CAPTURES | [GEN-51](https://linear.app/gencberke/issue/GEN-51) |
-| U-06, U-25, U-26 | [GEN-47](https://linear.app/gencberke/issue/GEN-47) |
-| U-07 | [GEN-48](https://linear.app/gencberke/issue/GEN-48) |
-| U-08 | [GEN-23](https://linear.app/gencberke/issue/GEN-23) |
-| U-09, U-11 | [GEN-19](https://linear.app/gencberke/issue/GEN-19) |
-| U-10, U-18 | [GEN-39](https://linear.app/gencberke/issue/GEN-39) |
-| U-12 | [GEN-49](https://linear.app/gencberke/issue/GEN-49) |
-| U-13 | [GEN-44](https://linear.app/gencberke/issue/GEN-44) |
-| U-14 | [GEN-32](https://linear.app/gencberke/issue/GEN-32) (window drag), [GEN-39](https://linear.app/gencberke/issue/GEN-39) (width) |
-| U-15 | [GEN-50](https://linear.app/gencberke/issue/GEN-50) |
-| U-16 | [GEN-42](https://linear.app/gencberke/issue/GEN-42) |
-| U-17, U-27 | [GEN-35](https://linear.app/gencberke/issue/GEN-35) |
-| U-19 | [GEN-20](https://linear.app/gencberke/issue/GEN-20) |
-| U-20 | [GEN-16](https://linear.app/gencberke/issue/GEN-16) |
-| U-21 | [GEN-45](https://linear.app/gencberke/issue/GEN-45) |
-| U-22 | [GEN-41](https://linear.app/gencberke/issue/GEN-41) |
-| U-23 | [GEN-40](https://linear.app/gencberke/issue/GEN-40) |
-| U-24 | [GEN-46](https://linear.app/gencberke/issue/GEN-46) |
+| Old ID | What it was | Issue |
+| --- | --- | --- |
+| UI-1, TEST-6, ENG-2 | Paged history foundation: resync while streaming, reading positions and the PH1–PH9 native cases | [GEN-11](https://linear.app/gencberke/issue/GEN-11) |
+| UI-2, UI-4, UI-5, PAR-3 | A follow-up keeps the reading position; approval receipts keep their subject; drafts stay per Session; readable model labels | [GEN-33](https://linear.app/gencberke/issue/GEN-33) |
+| UI-3, UI-6, PAR-4, UI-PARITY | Drafting while the agent works; the removed Project count; notices and actions as composites; the first UI parity pass | [GEN-30](https://linear.app/gencberke/issue/GEN-30) |
+| PAR-1 | Native window chrome against the design | [GEN-32](https://linear.app/gencberke/issue/GEN-32) |
+| PAR-2 | Starting a projectless Session in an app-managed workspace, without a folder picker | [GEN-18](https://linear.app/gencberke/issue/GEN-18) |
+| PAR-2-MOVE | Moving a Session into a new or existing Project (deferred, D-41) | [GEN-43](https://linear.app/gencberke/issue/GEN-43) |
+| SETUP-AUTO | Automatic provider checks at startup and on relevant settings changes (D-39) | [GEN-17](https://linear.app/gencberke/issue/GEN-17) |
+| ENG-PLATFORM | Codex runtime ownership is macOS-only and uses private process interfaces | [GEN-37](https://linear.app/gencberke/issue/GEN-37) |
+| TEST-COLD, TEST-LATE | A durable-uncertainty engine test that failed once after a clean build; a late-output check without a settle window | [GEN-36](https://linear.app/gencberke/issue/GEN-36) |
+| TEST-PRODUCTION | Runtime coverage of the ordinary binary: default store, GUI-launch executable discovery, Cmd-Q and window close | [GEN-28](https://linear.app/gencberke/issue/GEN-28) |
+| INVESTIGATIONS | The queued Claude protocol and installable app investigations | [GEN-14](https://linear.app/gencberke/issue/GEN-14) (Claude), [GEN-28](https://linear.app/gencberke/issue/GEN-28) (packaging) |
+| U-01 | Syntax highlighting in code blocks and tool output | [GEN-38](https://linear.app/gencberke/issue/GEN-38) |
+| U-02 | File links open the chosen editor | [GEN-24](https://linear.app/gencberke/issue/GEN-24) |
+| U-03, U-04 | Physical hover and keyboard focus; broader native WebKit rendering | [GEN-31](https://linear.app/gencberke/issue/GEN-31) |
+| U-05, REF-CAPTURES | Broader formatting of untouched composites; the partial Orca reference captures | [GEN-51](https://linear.app/gencberke/issue/GEN-51) |
+| U-06, U-25, U-26 | App motion setting; native transparency and material; color-theme setting and accent choice | [GEN-47](https://linear.app/gencberke/issue/GEN-47) |
+| U-07 | Composer file mentions | [GEN-48](https://linear.app/gencberke/issue/GEN-48) |
+| U-08 | Composer drop overlay, pasted-text pill and intake notices | [GEN-23](https://linear.app/gencberke/issue/GEN-23) |
+| U-09, U-11 | Queue editing, reordering and pause, steering and message recall; the shared runtime mode set | [GEN-19](https://linear.app/gencberke/issue/GEN-19) |
+| U-10, U-18 | Narrow composer toolbar behavior; right panel width persistence | [GEN-39](https://linear.app/gencberke/issue/GEN-39) |
+| U-12 | Session search and find within a Session | [GEN-49](https://linear.app/gencberke/issue/GEN-49) |
+| U-13 | Status resource usage and Keep awake | [GEN-44](https://linear.app/gencberke/issue/GEN-44) |
+| U-14 | Sidebar width persistence and native window drag | [GEN-32](https://linear.app/gencberke/issue/GEN-32) (window drag), [GEN-39](https://linear.app/gencberke/issue/GEN-39) (width) |
+| U-15 | Diff line comments | [GEN-50](https://linear.app/gencberke/issue/GEN-50) |
+| U-16 | Exact Revert (deferred, D-41) | [GEN-42](https://linear.app/gencberke/issue/GEN-42) |
+| U-17, U-27 | Very large diff presentation; multi-MiB output rendering cost | [GEN-35](https://linear.app/gencberke/issue/GEN-35) |
+| U-19 | Request to leave plan mode | [GEN-20](https://linear.app/gencberke/issue/GEN-20) |
+| U-20 | Provider instance settings | [GEN-16](https://linear.app/gencberke/issue/GEN-16) |
+| U-21 | Automatic archiving settings | [GEN-45](https://linear.app/gencberke/issue/GEN-45) |
+| U-22 | Native notification permission | [GEN-41](https://linear.app/gencberke/issue/GEN-41) |
+| U-23 | Remaining keyboard shortcuts | [GEN-40](https://linear.app/gencberke/issue/GEN-40) |
+| U-24 | Sphyrna commands in the slash menu | [GEN-46](https://linear.app/gencberke/issue/GEN-46) |
 
 ### Provisional choices
 
 The original alternatives are in the
 [archived register](archive/mock-first-m1-run.md#provisional-choices-awaiting-the-owner).
 
-| Old ID | Issue |
-| --- | --- |
-| PC-01 | [GEN-30](https://linear.app/gencberke/issue/GEN-30) |
-| PC-02, PC-14 | [GEN-20](https://linear.app/gencberke/issue/GEN-20) |
-| PC-03, PC-04 | [GEN-43](https://linear.app/gencberke/issue/GEN-43) |
-| PC-05 | [GEN-19](https://linear.app/gencberke/issue/GEN-19) |
-| PC-06 to PC-08 | [GEN-16](https://linear.app/gencberke/issue/GEN-16) |
-| PC-09 | [GEN-76](https://linear.app/gencberke/issue/GEN-76) |
-| PC-10 | [GEN-25](https://linear.app/gencberke/issue/GEN-25) |
-| PC-11 | [GEN-24](https://linear.app/gencberke/issue/GEN-24) |
-| PC-12 | [GEN-25](https://linear.app/gencberke/issue/GEN-25), [GEN-27](https://linear.app/gencberke/issue/GEN-27) |
-| PC-13 | [GEN-23](https://linear.app/gencberke/issue/GEN-23) |
+| Old ID | What it was | Issue |
+| --- | --- | --- |
+| PC-01 | Product checkpoint `0b2c1e7` as the provisional visual baseline | [GEN-30](https://linear.app/gencberke/issue/GEN-30) |
+| PC-02, PC-14 | Cancelling a question closes its Request while Stop interrupts the Turn; a Codex question closure does not confirm the answer | [GEN-20](https://linear.app/gencberke/issue/GEN-20) |
+| PC-03, PC-04 | Move-conflict choices (keep the Project file or use the Session file); refusing to move a Session whose root another Session uses | [GEN-43](https://linear.app/gencberke/issue/GEN-43) |
+| PC-05 | Permission choices Read only, Workspace write and Full access, applied to future Turns | [GEN-19](https://linear.app/gencberke/issue/GEN-19) |
+| PC-06 to PC-08 | Provider instance identity and edit rules; acknowledging untested Claude versions per app run; keeping a labelled last-known model catalog after a failed refresh | [GEN-16](https://linear.app/gencberke/issue/GEN-16) |
+| PC-09 | Keep running when the window closes defaults to off | [GEN-76](https://linear.app/gencberke/issue/GEN-76) |
+| PC-10 | General and Session view settings autosave | [GEN-25](https://linear.app/gencberke/issue/GEN-25) |
+| PC-11 | Editor choices System, VS Code and Cursor, System by default | [GEN-24](https://linear.app/gencberke/issue/GEN-24) |
+| PC-12 | Open local error log shows a read-only in-app viewer | [GEN-25](https://linear.app/gencberke/issue/GEN-25), [GEN-27](https://linear.app/gencberke/issue/GEN-27) |
+| PC-13 | A preparing or failed attachment blocks sending | [GEN-23](https://linear.app/gencberke/issue/GEN-23) |
 
 Decision numbers (`D-nn`, [decisions](decisions.md)) and capability rows
 (`O1`, `P7`, `CL11`…, [inventory](reference/t3code-inventory.md)) are still current

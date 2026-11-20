@@ -50,7 +50,7 @@ D-16. Ids refer to [t3code-inventory.md](reference/t3code-inventory.md); for a P
 
 The owner-approved [mock coverage](archive/mock-first-m1-run.md#m1-journey-coverage)
 preserves the completed ten-journey mock and its design gaps. D-41 defers
-Session-to-Project adoption and J09 exact Revert beyond M1; managed projectless
+Session-to-Project adoption and the exact Revert journey beyond M1; managed projectless
 launch remains required. D-39 retains the separate global title model, attachment
 targets and queue policy. X16 moves from M3 to M2; Keep awake (R7) and Sphyrna
 slash commands (R8) are also M2. C1/C2 remain M1 independently of the deferred C3. These
@@ -148,7 +148,7 @@ dependencies. It is a scope reference, not a task list.
 
 | Order | Package scope and inventory coverage | Observable completion boundary |
 | --- | --- | --- |
-| 1a | **Storage and contract foundation (D-27).** Reshape O1, O18 and S1–S4 for many Sessions and Turns: schema v2 with Session/Turn/Item/Request rows, migration that keeps v1 history readable and non-resumable (D-26), Item-level live updates, provider runtimes keyed by Session, a stored provider-instance reference (default instance), and the minimal sidebar path to start and select a Session. | Existing A/C/H regressions pass on the new store; a real v1 store migrates without loss; a second Session is created, selected and restored after restart. No follow-up message yet. |
+| 1a | **Storage and contract foundation (D-27).** Reshape O1, O18 and S1–S4 for many Sessions and Turns: schema v2 with Session/Turn/Item/Request rows, migration that keeps v1 history readable and non-resumable (D-26), Item-level live updates, provider runtimes keyed by Session, a stored provider-instance reference (default instance), and the minimal sidebar path to start and select a Session. | Existing walking-skeleton, Codex and history native regressions (A/C/H cases) pass on the new store; a real v1 store migrates without loss; a second Session is created, selected and restored after restart. No follow-up message yet. |
 | 1b | **Subsequent messages and native Codex resume.** Extend O1, O3, O6, O9, O10, O18 and P1/P7 to multiple Turns in one Session; retain a durable provider conversation reference and define runtime reuse/release. Reap owned runtimes left by a lost application run before continuing. Carries the Codex daily-use hardening in D-28 and D-29. | Send a follow-up using the same provider conversation, quit/relaunch, read history without provider availability, then explicitly continue. Stop/crash and missing native history produce truthful states without duplicate work, replayed approvals or a second runtime on the same conversation. |
 | 2 | **Projects and saved Sessions.** O2, O24 and R3 Project view: create/list/rename/delete, session/project pinning, project order, folder-only Sessions and historical same-root promotion. Extend storage, snapshots and the real sidebar beyond the singleton. D-41 preserves delivered promotion but excludes new move/adoption work from M1. | Create independent Sessions, navigate between them, restart and reopen the correct history/workspace. Delete semantics are agreed before implementation. Concurrent orchestration and Activity view remain M2. |
 | 3 | **Provider instances and Claude Code.** P1–P4, P7/P8 and X19: investigate Claude's supported protocol, implement its adapter, instance/account isolation, installation/sign-in checks, user environment and model/option discovery. Extend existing Codex setup to the same agreed instance boundary. | Both providers pass their relevant running-app first/follow-up/restart/approval/Stop flows with real installed providers. Capability and instance limitations remain visible; unsupported operations are not simulated. |
@@ -178,23 +178,27 @@ followed them (D-47).
 - **Claude and packaging:** Claude remains required for M1; its real
   integration is built and waits for the owner's acceptance ([GEN-15](https://linear.app/gencberke/issue/GEN-15)). Old
   mock-first/live allowances do not renew. [Findings](reference/claude-protocol-findings.md) distinguish read, observed and synthetic evidence. Packaging needs an owner choice of code identity;
-  its earlier proposed slot after 1b was not executed and is not a current dispatch.
-Groups below use the original package numbers.
+  its earlier proposed slot after package 1b (subsequent messages and native Codex
+  resume) was not executed and is not a current dispatch.
 
-- **Group 3:** Claude is built on the default instance, with continuation.
+The groups below follow the original packages; the number in parentheses is the
+package's order in the table above.
+
+- **Provider instances and Claude Code (3):** Claude is built on the default instance, with continuation.
   Multiple instances require the P2/settings boundary.
-- **Group 4:** both adapters and shared mode/question/plan/steer evidence first.
+- **Complete conversation controls (4):** both adapters and shared mode/question/plan/steer evidence first.
   Provider questions precede queue/steer; automatic continuation needs an agreed
   setting. Window-close policy stays M2 with CL7/X20.
-- **Group 5:** Project organization available; agree Git detection, first baseline,
+- **Current uncommitted Changes (5):** Project organization available; agree Git detection, first baseline,
   pre-existing-change treatment and capture failures. D-30 supplies one author per workspace.
-- **Group 6:** deferred beyond M1 by D-41. A later assignment must revisit
+- **Exact Revert (6):** deferred beyond M1 by D-41. A later assignment must revisit
   checkpoint behavior, provider rollback, backup-first policy and partial-failure
   recovery; this is not an open M1 gate.
-- **Group 7:** small independent specs; settings storage precedes title model,
+- **Remaining daily-use flows (7):** small independent specs; settings storage precedes title model,
   detail level and logs where required.
-- **Group 8:** both providers, installable app and combined native workflow;
+- **M1 acceptance and review (8):** both providers, installable app and combined native workflow;
   physical-input and owner visual evidence remain separate requirements.
 
-The [spec index](specs/README.md) lists the implemented engine behaviors for groups 3–7. For a remaining behavior without a spec, derive it from T3 Code (D-50, [spec workflow](workflows/spec.md)). Fixtures
+The [spec index](specs/README.md) lists the implemented engine behaviors for packages 3 to 7, from provider instances
+through the remaining daily-use flows. For a remaining behavior without a spec, derive it from T3 Code (D-50, [spec workflow](workflows/spec.md)). Fixtures
 and old overnight permissions are a source of neither behavior nor authority.

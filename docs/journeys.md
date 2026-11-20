@@ -76,12 +76,12 @@ pause/advance time, reset or choose unavailable/failed behavior. URL parameters
 Providers are checked automatically; the bottom-left Settings button opens General, Session view and provider
 management. Mock tools can simulate each provider failure. `checks=ready` is an
 explicit harness preset that skips startup checking for unrelated journeys.
-Use `scenario=pilot` for the original R1 approval-only walk. Browser reload starts
+Use `scenario=pilot` for the original approval-only walk from the first mock-first round (R1). Browser reload starts
 a fresh seeded world. Mock tools also provide **Reload renderer** (recreate the
 controller over the same world) and **Restart app** (simulate interruption and
 recovery). These development actions do not establish real process persistence.
 
-All ten breadth journeys passed the assembled R2 walk. The entry uses only in-memory
+All ten breadth journeys passed the assembled walk of the second mock-first round (R2). The entry uses only in-memory
 state and simulated platform actions; it never opens the real store/workspace
 or starts a provider.
 

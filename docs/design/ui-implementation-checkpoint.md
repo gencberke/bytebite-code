@@ -112,11 +112,11 @@ First parity pass, 2026-11-13, dirty tree on HEAD `eb28811`. Evidence: [`artifac
 
 | Surface / state | Source change | Runtime behavior verification | Visual comparison (pair id) | Owner acceptance |
 | --- | --- | --- | --- | --- |
-| Sidebar: pinned section, Project groups, Recents, Session rows | Composites only. Owner's [D-37](../decisions.md#d-37-project-groups-recents-approval-options-and-launch-connection): no Project count or chevron, the tile starts at the section label, and projectless Sessions sit under Recents. Row actions overlay the time on hover. Project tile colours are distinct. Model labels come from the catalog. | Verified (main case; PJ2 asserts the Recents placement). | `sidebar-full`, `sidebar-working` against the D-37-updated `projectView`. The connected second line shows the latest Turn preview beside the model and provider mark. Search, branch and child count are absent (unsupported). | Not accepted. UI-6 settled by D-37. |
+| Sidebar: pinned section, Project groups, Recents, Session rows | Composites only. Owner's [D-37](../decisions.md#d-37-project-groups-recents-approval-options-and-launch-connection): no Project count or chevron, the tile starts at the section label, and projectless Sessions sit under Recents. Row actions overlay the time on hover. Project tile colours are distinct. Model labels come from the catalog. | Verified (main case; PJ2 asserts the Recents placement). | `sidebar-full`, `sidebar-working` against the D-37-updated `projectView`. The connected second line shows the latest Turn preview beside the model and provider mark. Search, branch and child count are absent (unsupported). | Not accepted. The Project count question was settled by D-37. |
 | Collapsed Project group, Project bar | Clicking the Project bar folds the group (D-37). It has `aria-expanded`/`aria-controls`, hover and open-menu backgrounds, and gets focus back after a rename. | Folding verified. Focus after rename was not exercised natively. | `sidebar-collapsed-group` against pending `projectGroupFolded`. With no chevron, only the missing rows show that a group is folded (owner's choice). The rename field shifts the name about 7 px. | Not accepted. |
 | Session row menu, Remove Project dialog | `SessionMenuButton` and `RemoveProjectDialog` composites. Project menu has icons and a separator before Remove. | Verified (open, rename, pin, remove). | `sidebar-row-menu` matches pending `rowActionsMenuOpen`. The keyboard-opened menu highlights "Rename" (capture method). Project menu (`main/project-menu-*`) has no fixture. | Not accepted. |
 | Status bar | Working-Session count only. | Verified. | `status-bar`: CPU/memory and keep-awake are absent (unsupported). The bar is empty when nothing is working. | Not accepted. |
-| Composer in a Session: idle, working, stopping, working draft | `ComposerBlock` reasons in the composite. Typing is allowed while working (UI-3). Drafts are kept per Session (UI-5). | UI-3 and UI-5 asserted in the main case. The UI-5 send/switch race was not exercised. | `composer-idle` matches pending `work-modes:codexIdle`; `composer-working`, `composer-working-draft`, `composer-stopping` match pending `codexSession*`. | Not accepted. |
+| Composer in a Session: idle, working, stopping, working draft | `ComposerBlock` reasons in the composite. Typing is allowed while working. Drafts are kept per Session. | Typing while working and per-Session drafts asserted in the main case. A Session switch during a send was not exercised ([GEN-33](https://linear.app/gencberke/issue/GEN-33)). | `composer-idle` matches pending `work-modes:codexIdle`; `composer-working`, `composer-working-draft`, `composer-stopping` match pending `codexSession*`. | Not accepted. |
 | Composer that cannot continue | Read-only with an engine reason and a "New session" action. | Not reached in a native case. | Fixture only (pending `codexSessionCannotContinue`). | Not accepted. |
 | Model picker | Unchanged. | Verified. | `composer-model-open` matches `modelPickerOpen` in anatomy. Rows have no descriptions because the contract carries none ([engine needs](engine-needs.md)). | Not accepted. |
 | Launch: Project, folder, no folder | The picker's empty-folder copy and the no-target reason are in composites. | Verified. | `launch-project` and `launch-folder` match. D-55 removes the collapsed "Connection details" row ([GEN-140](https://linear.app/gencberke/issue/GEN-140)); D-37's choice to keep it is superseded. The no-folder state (`main/launch-first-*`) has no fixture. | Not accepted. |
@@ -124,23 +124,23 @@ First parity pass, 2026-11-13, dirty tree on HEAD `eb28811`. Evidence: [`artifac
 | Turn: working, settled folded and expanded, runs open, file changes | Tool-call wording composite. The answer is the last completed reply. Hour times without a leading zero. | Verified. | `turn-working`, `turn-settled-folded`, `turn-settled-expanded`, `turn-runs-open`, `turn-file-changes` match. Token count is absent (no data). | Not accepted. |
 | Turn: failed, interrupted | `TurnOutcomeNotice`. Interrupted without an error shows one notice. | Verified (failure and interrupt cases). | Folded `turn-failed-notice` and `turn-interrupted` match pending `turnOutcomes`. The reply streams in as it arrives. After a failure or interruption, the opened Turn keeps the cut-off text, while a relaunch does not show it; the owner chose to keep it ([D-37](../decisions.md#d-37-project-groups-recents-approval-options-and-launch-connection) item 6). | Not accepted. |
 | Approval: pending, Details open, sending | Option buttons are labels only; the provider's option explanations are under Details (D-37). | Verified. | `approval-dock` and `window-approval` match the layout and focus ring. `approval-details-open` against pending `optionDescriptionsInDetails`. `approval-submitted` matches `sendingAnswer`, including the ring: the card takes focus back when the chosen option is disabled. With Details open, the raw provider JSON below the option list is cut at the 288 px scrolling body; the owner kept it for now (2026-11-13), to revisit if it causes trouble. | Not accepted. |
-| Approval receipt | Receipt keeps the subject and answer (UI-4). It can say delivery is uncertain. | UI-4 asserted in the live flow. Not checked after a relaunch. | `approval-receipt` matches. The settle time is absent ([engine needs](engine-needs.md)). | Not accepted. |
+| Approval receipt | Receipt keeps the subject and answer. It can say delivery is uncertain. | Subject and answer asserted in the live flow. Not checked after a relaunch ([GEN-33](https://linear.app/gencberke/issue/GEN-33)). | `approval-receipt` matches. The settle time is absent ([engine needs](engine-needs.md)). | Not accepted. |
 | Storage, runtime-recovery and action errors | `state-notices.tsx` composites. | Not reached natively. | Fixture only (pending `stateNotices`). | Not accepted. |
-| Resync while streaming (UI-1) | Buffered events survive the detail reread. | Not verified. It needs a host hook to force `resyncRequired` ([engine needs](engine-needs.md)). | Not applicable. | Not accepted. |
+| Resync while streaming ([GEN-11](https://linear.app/gencberke/issue/GEN-11)) | Buffered events survive the detail reread. | Not verified. It needs a host hook to force `resyncRequired` ([engine needs](engine-needs.md)). | Not applicable. | Not accepted. |
 | Window chrome | Traffic lights, tabs, Session actions on the tab menu, and Quit on ⌘Q and the app menu (D-55). | Verified with the tab menu and app-menu Quit (GEN-19). | `window-settled`, `window-new-session` and `tab-menu`. The overlay title bar reserves the traffic-light inset. | The redesigned baseline is accepted in GEN-130. |
 | Narrow window (760 px) | Unchanged. | Captured. | `narrow` is paired with `settledSession` only; there is no approved narrow fixture. | Not accepted. |
-| Center header / folder identity | No change. The title-less header stays. | Not applicable. | PAR-2 open design question. | No new placement approved. |
+| Center header / folder identity | No change. The title-less header stays. | Not applicable. | Open design question for Sessions started without a folder ([GEN-18](https://linear.app/gencberke/issue/GEN-18)). | No new placement approved. |
 
 The Claude file approval uses the provisional `approval-card/fileEdit` baseline
 from `c1ababc`. Claude supplies its own target and one-time choices. The
 `tool-run/declined` fixture shows the expanded run after a denial. Both states
 await owner acceptance in [GEN-112](https://linear.app/gencberke/issue/GEN-112).
 
-The owner's review queue is in Linear ([GEN-30](https://linear.app/gencberke/issue/GEN-30) and the issues assigned to the owner); this checkpoint retains visual evidence. Historical owner decisions pending at this parity pass (UI-6, approval options, the Connection details row and the cut-off reply were settled by D-37):
+The owner's review queue is in Linear ([GEN-30](https://linear.app/gencberke/issue/GEN-30) and the issues assigned to the owner); this checkpoint retains visual evidence. Historical owner decisions pending at this parity pass (the Project count, approval options, the Connection details row and the cut-off reply were settled by D-37):
 
 - the pinned baseline revision: the owner wants a design walk-through first, surface by surface, and then a revision they approve (2026-11-13);
 - approving or rejecting each pending fixture;
-- PAR-2;
+- Sessions started without a folder ([GEN-18](https://linear.app/gencberke/issue/GEN-18));
 - approved-difference candidates: search, branch/child count, Fork/Changes, settings, CPU/memory, keep-awake, approval X/Esc, receipt time, token count.
 
 The earlier 2026-11-13T09-20 run is superseded. No fixture edit can silently redefine the baseline.
@@ -161,38 +161,38 @@ steering and attachments. Search, Activity view, archive, fork and exact Revert
 remain beyond the connected M1 surfaces. The [roadmap](../roadmap.md#remaining-m1-work)
 links the issues and [engine needs](engine-needs.md) records the design dependencies.
 
-## R1 shared-source calibration
+## Shared-source calibration, first mock-first round (R1)
 
 [Mock/real calibration](mock-first-calibration.md) records the 2026-11-14 pilot captures and their limits. Current progress is tracked in Linear; this is not owner acceptance of the older fixtures.
 
 
-## J06 mock history and recovery
+## History and recovery in the mock
 
-The pending D-38 top-edge cue is now walkable in mock mode; [J06 comparison](mock-first-calibration.md#j06-breadth-comparison)
+The pending D-38 top-edge cue is now walkable in mock mode; [history and recovery comparison](mock-first-calibration.md#j06-breadth-comparison)
 records captures and independent review. This supersedes the earlier “no paging
 source/native behavior” statement only for the simulated entry. Real bounded
 paging remains unconnected and the replacement design remains pending owner review.
 
-## R5 default Codex provider Settings
+## Default Codex provider Settings, last mock-first round (R5)
 
 The [real/mock comparison](mock-first-calibration.md#j01-real-default-provider-comparison)
 records the first connected default-Codex Settings slice on binary
 `23750a87970b639c68da05786c7bc9728a5de7b791fb35e41e9edb9fb69cafee`.
 Selected native behavior passes and independent review found no unlisted visual
-difference. Capture/reference gaps remain explicit; full J01, fixture approval
+difference. Capture/reference gaps remain explicit; the full launch and providers journey, fixture approval
 and owner acceptance are incomplete. This supersedes the earlier fixture-only
 settings statement only for the connected default provider page.
 
-## R5 durable queue controls
+## Durable queue controls, last mock-first round (R5)
 
 The [queue comparison](mock-first-calibration.md#j04-real-queue-comparison) records
 connected FIFO/delete/Resume, Stop/restart/failure and the corresponding mock
 reference on binary `254473743d5a8d20d1f70d282b3ac23fb0373d21d88d82081ffb929002261922`.
 The real dock now shows captured queue settings and next model. Real future model,
 mode and steering controls remain unavailable. Behavior, visual coverage and owner
-acceptance are separate; full J04 remains incomplete.
+acceptance are separate; the full journey for controlling ongoing work remains incomplete.
 
-## R5 J05 conditional question integration — 2026-11-14
+## Conditional question integration, last mock-first round (R5) — 2026-11-14
 
 The blocking Codex choice/Other subset now uses the shared QuestionCard and
 RequestReceipt with real engine identities and saved answers. Source and selected
@@ -201,9 +201,10 @@ identity are on the [journey record](../journeys.md#r5-j05-blocking-question-sub
 The [mock/real comparison](mock-first-calibration.md#j05-real-question-comparison)
 records inspected required/submitting/draft/narrow and cancelled/expired/uncertain
 states, capability differences and missing exact/physical-motion evidence.
-Fixtures remain unchanged; PC-01/PC-14 and owner acceptance are pending.
+Fixtures remain unchanged; the provisional visual baseline ([GEN-30](https://linear.app/gencberke/issue/GEN-30)), the provisional
+question-closure choice ([GEN-20](https://linear.app/gencberke/issue/GEN-20)) and owner acceptance are pending.
 
-## J06 mock selection depth — 2026-11-14
+## History selection depth in the mock — 2026-11-14
 
 The mock now opens the latest three Turns after reselecting a Session and ignores
 older reads from a prior selection. Existing composites and fixtures are unchanged.
@@ -219,7 +220,7 @@ captures: no unlisted visible difference. These full-width reduced-motion captur
 do not establish new narrow/full-motion or physical-input evidence. Real paging,
 fixture approval and owner acceptance remain open.
 
-## A2 assembled history and work — 2026-11-14
+## First assembled history and work (A2) — 2026-11-14
 
 Engine/UI preparation is now assembled in the authoritative checkout. The
 [journey record](../journeys.md#a2-first-assembled-native-history-and-message-flow) records
@@ -237,10 +238,11 @@ fixture samples. They are not exact pixel/content parity or approved exceptions.
 The new history-content loading/retry fixtures were inspected in both themes;
 matching native retry and two-theme loading transitions remain unavailable.
 Native top-edge loading/retry, full-motion/physical wheel/hover/focus, the full
-paging matrix, PC-01/reference approval and owner acceptance remain open. A2
-closes only its selected first native flow and scoped comparison, not full J06.
+paging matrix, approval of the provisional visual baseline ([GEN-30](https://linear.app/gencberke/issue/GEN-30)) and references,
+and owner acceptance remain open. This step closes only its selected first native
+flow and scoped comparison, not the full history and recovery journey.
 
-## A3 viewport candidate — 2026-11-14
+## Scroll library viewport candidate (A3) — 2026-11-14
 
 The [assembled before/candidate/restored comparison](../journeys.md#a3-assistant-ui-comparison-and-diff-candidate)
 records matched light/dark states and exact source/build identities. Independent
@@ -251,7 +253,7 @@ restored. This is experiment comparison, not fixture/owner approval. Full-motion
 captures prove appearance only; existing paging, physical-input, motion timing,
 loading/retry and acceptance gaps stay open.
 
-## A3 Pierre file cards and quieter composer — 2026-11-14
+## Pierre file cards and quieter composer (A3) — 2026-11-14
 
 The [journey record](../journeys.md#a3-pierre-provider-card-trial-and-composer-cleanup)
 records the current source/build, matched before/final light/dark/narrow card
@@ -264,7 +266,7 @@ Native unavailable anatomy matches the pending fileChangeUnavailable fixture;
 large/Unicode states have no approved before pair. This is scoped experiment
 comparison, not owner/fixture acceptance or full performance/physical-input proof.
 
-## A3 current uncommitted Changes — 2026-11-14
+## Current uncommitted Changes (A3) — 2026-11-14
 
 The [journey record](../journeys.md#a3-current-uncommitted-workspace-changes) records the
 connected real query/panel on binary `c1da6ad5`, same-binary workspace and adjacent
@@ -287,9 +289,9 @@ Changes row for a tracked file replaced by a symlink. Both patch sections are
 visible in the expanded row. Owner acceptance is tracked in
 [GEN-96](https://linear.app/gencberke/issue/GEN-96).
 
-## A4 ordinary-message prepend anchor — 2026-11-14
+## Ordinary-message prepend anchor, history foundation (A4) — 2026-11-14
 
-The [A4 record](../journeys.md#a4-older-message-reading-position) pins source,
+The [history foundation record](../journeys.md#a4-older-message-reading-position) pins source,
 the 88→61.75 px baseline failure, 88→88.75 px correction, actual delayed body/
 reader-movement assertions and matching native captures. SessionView's only
 product change ignores its already-accounted programmatic scroll event; markup,
@@ -302,9 +304,9 @@ viewport cropping changes with the corrected reading position. The long older
 body is outside those reading slices; these pictures do not establish its full
 appearance, timing or intermediate frames. Runtime assertions supply offsets.
 Owner/reference approval, physical wheel/trackpad, motion timing and remaining
-nested/eviction/resync/PH coverage are still open.
+nested/eviction/resync paged-history case coverage are still open.
 
-## A4 large messages and command output — 2026-11-14
+## Large messages and command output, history foundation (A4) — 2026-11-14
 
 The [large-content record](../journeys.md#a4-large-messages-and-command-output)
 pins current source/build, actual full-text/clipboard/restart checks, 8 MiB cache
@@ -321,7 +323,7 @@ focus/crop differences remain explicit. Static images do not prove complete
 content, clipboard or memory/CPU. Owner/reference, physical-input/motion and
 the remaining resource/resync/failure/diff gates stay open.
 
-## A4 cold history read failure and Retry — 2026-11-14
+## Cold history read failure and Retry, history foundation (A4) — 2026-11-14
 
 The [read/Retry record](../journeys.md#a4-cold-history-read-failure-and-retry)
 pins the failed-before source, native real-lock assertions, fresh wide/narrow
@@ -339,13 +341,13 @@ outside that reading slice. Static pictures do not prove offsets, clipboard or
 recovery behavior. Pending-reference/owner acceptance, narrower wrapping and
 physical input/motion timing remain open.
 
-## A4 foundation completion — 2026-11-15
+## History foundation completion (A4) — 2026-11-15
 
 The [completion record](../journeys.md#a4-foundation-completion) pins source,
 all 15 assembled native PH1–PH9 cases, measurements and retained failed attempts
 on binary `4e6fa20bd405b8132c9529901551c0ebb8d97750716a85652d8ac4e93c59362b`.
 Source-fixed, runtime-verified, independently compared and owner-accepted remain
-different states. This entry supersedes earlier A4 remaining-runtime lists for
+different states. This entry supersedes earlier history foundation remaining-runtime lists for
 the recorded technical foundation; it does not rewrite their historical evidence.
 
 New pending exports in command-output.fixture.tsx are commandOutputRefreshing,

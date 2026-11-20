@@ -1,7 +1,7 @@
 # Paged history: engine–UI contract
 
-Status: draft; A4 technical completion verified on the assembled generated
-Rust wire, host and shared consumer, 2026-11-15. The
+Status: draft; the history foundation (A4) was technically verified on the
+assembled generated Rust wire, host and shared consumer, 2026-11-15. The
 [completion record](../journeys.md#a4-foundation-completion) pins the PH1–PH9
 native/read-path evidence and measured limits. Pending fixture identity,
 physical-input/motion timing and owner acceptance remain open. The owner clarified ordinary upward
@@ -144,7 +144,8 @@ original option array or create a new historical inspection surface. Historical
 options are never actionable. The engine preserves the complete original Request;
 the bounded historical projection is not a rewritten durable record.
 
-Reconciliation for the R5 question implementation (2026-11-14, still draft):
+Reconciliation for the question implementation of the last mock-first round
+(R5, 2026-11-14, still draft):
 `HistoryRequest` also carries `isQuestion`, `questionCount` and `hasAnswers`.
 The latter means the original answer array contains at least one entry; an
 expired or cancelled question without answers must not acquire invented skipped
@@ -210,7 +211,7 @@ separately. Record retained encoded bytes, entry/node counts and actual RSS;
 serialized-byte budgets are not exact heap-size guarantees. Tuning these constants
 requires updated contract tests/evidence, not a new user-facing setting.
 
-A4's ordinary-content path hands complete messages and command output from
+The history foundation's ordinary-content path hands complete messages and command output from
 read chunks to one materialized lease owner, including while work is active.
 Redundant chunks retire without removing the descriptor/revision fence; complete
 previews already charged to a descriptor page do not allocate another lease.
