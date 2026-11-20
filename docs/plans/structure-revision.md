@@ -141,10 +141,9 @@ The owner lifted the earlier limits on 2026-11-20. Each reopened item still
 needs numbers from the measurement workstream before it is built.
 
 - **Allowed where the numbers call for it (D-56):** write-ahead logging with a
-  read connection; grouped commits.
-- **Reopened, not decided:** keeping an idle provider runtime for the next
-  message (D-31 accepted a start-up delay on every message and said reuse
-  would be reconsidered).
+  read connection; grouped commits; keeping an idle provider runtime for the
+  next message. The last needs its own spec, which returns to the owner with
+  the numbers; D-31 stands until then.
 - **Still excluded:** a stored event log or outbox, an event bus, a new UI
   state library, a repository-trait framework, per-Session actors (see
   direction 1), and any M2 feature.
@@ -410,11 +409,11 @@ Decided on 2026-11-20, before the critique (D-56):
   that case anyway, and control events are unaffected.
 - The mock world retires as a second implementation.
 - The history fixes (GEN-97, GEN-98, GEN-100, GEN-107) are in the round.
+- An idle provider runtime may be kept between messages if the start-up share
+  of a send proves noticeable, from its own spec (D-31 stands until then).
 
 Still open:
 
-- Whether an idle provider runtime may be kept between messages (D-31). The
-  owner asked for a plainer explanation first.
 - The scope as a whole, after the critique.
 
 ## Questions for the critique

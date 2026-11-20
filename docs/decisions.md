@@ -1138,9 +1138,13 @@ whole is not agreed yet; it waits for a critique by another agent.
    with the lock and memory targets in the plan. They are working targets
    without a measured basis.
 4. **History fixes join the round:** GEN-97, GEN-98, GEN-100 and GEN-107.
-
-Not decided: keeping an idle provider runtime between messages, which would
-change D-31.
+5. **An idle provider runtime may be kept, where measured.** After the plain
+   comparison the owner found keeping a Session's provider process for a
+   bounded time after a Turn sensible. It is built only if GEN-62 shows the
+   start-up share of a send is noticeable, and then from its own spec, which
+   returns to the owner with the numbers. D-31 stands until that spec is
+   accepted. Costs to settle there: one idle process per open Session, no
+   orphan after quit or crash, and two continuation paths to test.
 
 Why: the owner wants M1 hardened and its code settled before M2, with no
 technical option excluded in advance, and the mock world no longer serves the
