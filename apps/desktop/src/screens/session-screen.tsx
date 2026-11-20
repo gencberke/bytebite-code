@@ -80,7 +80,7 @@ import { contextUsageView, conversationArtifacts, turnTaskList, turnTokensLabel 
 import { SettingsScreen } from './settings-screen'
 import { useAppearance } from './use-appearance'
 import type { SettingsPageId } from '@/components/settings/settings-view'
-import { TimelineDetailContext, defaultTimelineDetail } from '@/components/session-timeline/timeline-detail'
+import { TimelineDetailSettings } from './timeline-detail-settings'
 import { providerChoice, providerMark } from './provider-mapping'
 import { canSteerTurn, workControlView, providerWorkModes } from './work-control-mapping'
 
@@ -452,7 +452,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
     )
 
   return (
-    <TimelineDetailContext.Provider value={state.settings?.committed.detail ?? defaultTimelineDetail}>
+    <TimelineDetailSettings source={controller.source.settings}>
       <OpenFileContext.Provider value={attachmentSource ? controller.openEditor : undefined}>
         <AppShell
           className="h-dvh"
@@ -908,6 +908,6 @@ export function SessionScreen({ controller }: { controller: SessionController })
           </>
         </AppShell>
       </OpenFileContext.Provider>
-    </TimelineDetailContext.Provider>
+    </TimelineDetailSettings>
   )
 }

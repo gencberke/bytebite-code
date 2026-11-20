@@ -12,8 +12,6 @@ import type { CommandReceipt } from '../generated/contracts'
 import type { ProviderState } from '../app-source/provider-source'
 import type { ChangesSourceState } from '../app-source/changes-source'
 import type { WorkspaceChangesState } from '../app-source/workspace-changes-source'
-import type { SettingsState } from '../app-source/settings-source'
-import type { DiagnosticsState } from '../app-source/diagnostics-source'
 import type { HistoryState } from '../app-source/history-source'
 import type { RevertState } from '../app-source/revert-source'
 import type {
@@ -45,8 +43,6 @@ export type SessionControllerState = {
   workControl?: WorkControlState
   changes?: ChangesSourceState
   workspaceChanges?: WorkspaceChangesState
-  settings?: SettingsState
-  diagnostics?: DiagnosticsState
   history?: HistoryState
   attachments?: AttachmentState
   revert?: RevertState
@@ -82,8 +78,6 @@ export class SessionController {
   private stopWorkControl?: () => void
   private stopChanges?: () => void
   private stopWorkspaceChanges?: () => void
-  private stopSettings?: () => void
-  private stopDiagnostics?: () => void
   private stopHistory?: () => void
   private stopProviders?: () => void
   private stopAttachments?: () => void
@@ -123,8 +117,6 @@ export class SessionController {
           history: this.source.history?.read(),
           attachments: this.source.attachments?.read(),
           revert: this.source.revert?.read(),
-          settings: this.source.settings?.read(),
-          diagnostics: this.source.diagnostics?.read(),
           changes: this.source.changes?.read(),
           workspaceChanges: this.source.workspaceChanges?.read(),
           providers: this.source.providers?.read(),
@@ -163,8 +155,6 @@ export class SessionController {
     this.stopWorkspaceChanges = source.workspaceChanges?.subscribe(() =>
       this.update({ workspaceChanges: source.workspaceChanges?.read() })
     )
-    this.stopSettings = source.settings?.subscribe(() => this.update({ settings: source.settings?.read() }))
-    this.stopDiagnostics = source.diagnostics?.subscribe(() => this.update({ diagnostics: source.diagnostics?.read() }))
     this.stopHistory = source.history?.subscribe(() => this.update({ history: source.history?.read() }))
     this.stopProviders = source.providers?.subscribe(() => this.update({ providers: source.providers?.read() }))
     this.stopAttachments = source.attachments?.subscribe(() => this.update({ attachments: source.attachments?.read() }))
@@ -620,8 +610,9 @@ export class SessionController {
   get block(): ComposerBlock | undefined {
     const { snapshot, control, selected, selectionPending, configurePending, sending, workspaceDraft } = this.state
     const setup = snapshot?.setup
-    const instanceId = selected ? control?.summary.providerInstance : this.state.providers?.selectedId
-    const instance = this.state.providers?.instances.find((entry) => entry.id === instanceId)
+    const providers = this.source.providers?.read()
+    const instanceId = selected ? control?.summary.providerInstance : providers?.selectedId
+    const instance = providers?.instances.find((entry) => entry.id === instanceId)
     const provider = instance?.provider ?? control?.summary.provider ?? setup?.provider ?? 'Codex'
     const turn = control?.latestTurn
     const reason = selected
@@ -872,8 +863,6 @@ export class SessionController {
     this.stopProviders?.()
     this.stopChanges?.()
     this.stopWorkspaceChanges?.()
-    this.stopSettings?.()
-    this.stopDiagnostics?.()
     this.stopHistory?.()
     this.stopWorkControl?.()
     this.stopWorkspaces?.()

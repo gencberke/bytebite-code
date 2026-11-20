@@ -1,3 +1,4 @@
+import { useCallback, useSyncExternalStore } from 'react'
 import type { SessionController, SessionControllerState } from '@/app/session-controller'
 import { SettingsPage } from '@/components/settings/settings-page'
 import { ProviderManagement } from '@/components/settings/provider-management'
@@ -9,6 +10,14 @@ import { providerEntry } from './provider-mapping'
 import { applicationSettingsView, titleChoiceId } from './settings-mapping'
 import { appearanceSettingsValue, appearanceFromSettings } from './appearance-mapping'
 import { useAppearance } from './use-appearance'
+
+function useSettingsPart<State>(
+  source: { read(): State; subscribe(listener: () => void): () => void } | undefined
+): State | undefined {
+  const subscribe = useCallback((listener: () => void) => source?.subscribe(listener) ?? (() => {}), [source])
+  const read = useCallback(() => source?.read(), [source])
+  return useSyncExternalStore(subscribe, read)
+}
 
 export function SettingsScreen({
   controller,
@@ -25,7 +34,10 @@ export function SettingsScreen({
 }) {
   const source = controller.source.providers!
   const settings = controller.source.settings
-  const view = state.settings ? applicationSettingsView(state.settings, state.providers) : undefined
+  const settingsState = useSettingsPart(settings)
+  const diagnostics = controller.source.diagnostics
+  const diagnosticsState = useSettingsPart(diagnostics)
+  const view = settingsState ? applicationSettingsView(settingsState, state.providers) : undefined
   const appearanceSource = controller.source.appearance
   const appearance = useAppearance(appearanceSource)
   const pages: SettingsPageId[] = [
@@ -60,7 +72,7 @@ export function SettingsScreen({
           />
         </>
       ) : null}
-      {settings && view && shown === 'general' ? (
+      {settings && settingsState && view && shown === 'general' ? (
         <ApplicationSettings
           view={view}
           onKeepRunning={(keepRunning) => settings.update({ keepRunning })}
@@ -77,13 +89,13 @@ export function SettingsScreen({
                 })
             }
           }}
-          onTitleEffort={(effort) => settings.update({ titleModel: { ...state.settings!.draft.titleModel, effort } })}
-          onOpenLog={controller.source.diagnostics ? () => controller.source.diagnostics!.openLog() : undefined}
+          onTitleEffort={(effort) => settings.update({ titleModel: { ...settingsState.draft.titleModel, effort } })}
+          onOpenLog={diagnostics ? () => diagnostics.openLog() : undefined}
         />
       ) : null}
-      {settings && state.settings && shown === 'session-view' ? (
+      {settings && settingsState && shown === 'session-view' ? (
         <SessionViewSettings
-          detail={state.settings.draft.detail}
+          detail={settingsState.draft.detail}
           onDetailChange={(detail) => settings.update({ detail })}
         />
       ) : null}
@@ -114,11 +126,11 @@ export function SettingsScreen({
         />
       ) : null}
       {state.error ? <ActionErrorNotice error={state.error} /> : null}
-      {state.diagnostics && controller.source.diagnostics ? (
+      {diagnostics && diagnosticsState ? (
         <ErrorLogDialog
-          view={state.diagnostics}
-          onClose={() => controller.source.diagnostics!.closeLog()}
-          onRetry={() => controller.source.diagnostics!.retryLog()}
+          view={diagnosticsState}
+          onClose={() => diagnostics.closeLog()}
+          onRetry={() => diagnostics.retryLog()}
         />
       ) : null}
     </SettingsPage>

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import { SessionController } from '../../apps/desktop/src/app/session-controller.ts'
 import { MockWorld } from '../../apps/desktop/src/mock/mock-world.ts'
+import { createMockSessionSource } from '../../apps/desktop/src/mock/session-source.ts'
 
 const submit = (world, kind, fields = {}) => world.submit({ kind, commandId: world.id(), ...fields })
 
@@ -9,6 +12,55 @@ async function start(world, text) {
   assert.equal(receipt.accepted, true, receipt.error)
   return receipt.sessionId
 }
+
+test('setting saves and log reads notify their own subscribers without publishing the session controller', async () => {
+  const world = new MockWorld(70, 'ready', 'm1')
+  const controller = new SessionController(createMockSessionSource(world), {
+    chooseWorkspace: async () => null,
+    quit: async () => {}
+  })
+  const { settings, diagnostics } = world
+  const settingsStatuses = []
+  const logStatuses = []
+  let sessionUpdates = 0
+  const stopSettings = settings.subscribe(() => settingsStatuses.push(settings.read().status))
+  const stopLog = diagnostics.subscribe(() => logStatuses.push(diagnostics.read().status))
+  try {
+    await setImmediate()
+    const stopSession = controller.subscribe(() => sessionUpdates++)
+    try {
+      settings.setProfile('save-failure')
+      settings.update({ detail: { reasoning: 'hidden' } })
+      world.clock.advance(300)
+      assert.equal(settings.read().draft.detail.reasoning, 'hidden')
+      assert.equal(settings.read().committed.detail.reasoning, 'folded')
+      settings.setProfile('ready')
+      settings.retry()
+      world.clock.advance(300)
+      assert.equal(settings.read().committed.detail.reasoning, 'hidden')
+
+      diagnostics.setProfile('unavailable')
+      diagnostics.openLog()
+      world.clock.advance(500)
+      diagnostics.setProfile('ready')
+      diagnostics.retryLog()
+      diagnostics.closeLog()
+      world.clock.advance(500)
+      assert.equal(diagnostics.read().status, 'closed')
+
+      assert.deepEqual(settingsStatuses, ['saving', 'error', 'saving', 'saved'])
+      assert.deepEqual(logStatuses, ['loading', 'error', 'loading', 'closed'])
+      assert.equal(sessionUpdates, 0)
+    } finally {
+      stopSession()
+    }
+  } finally {
+    stopSettings()
+    stopLog()
+    controller.close()
+    world.close()
+  }
+})
 
 test('recovery uses only committed settings; failures and restart retain the last confirmed choice', () => {
   const world = new MockWorld(71, 'ready', 'm1')

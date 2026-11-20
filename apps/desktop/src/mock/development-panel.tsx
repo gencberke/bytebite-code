@@ -36,8 +36,11 @@ export function MockDevelopmentPanel({
     world.changes?.subscribe ?? (() => () => {}),
     world.changes?.read ?? (() => undefined)
   )
-  const controllerState = useSyncExternalStore(controller.subscribe, controller.read)
-  const snapshot = controllerState.selected
+  const autoContinue = useSyncExternalStore(
+    world.settings?.subscribe ?? (() => () => {}),
+    () => world.settings?.read().draft.autoContinue ?? false
+  )
+  const snapshot = useSyncExternalStore(controller.subscribe, controller.read).selected
   const [providerId, setProviderId] = useState('default')
   // This is the development target, independent of the product's retained provider selection.
   const scenarioProviderId = providers?.instances.some((instance) => instance.id === providerId)
@@ -190,7 +193,7 @@ export function MockDevelopmentPanel({
                 <input
                   type="checkbox"
                   aria-label="Simulate auto-continue setting"
-                  checked={controllerState.settings?.draft.autoContinue ?? false}
+                  checked={autoContinue}
                   onChange={(event) => world.settings?.update({ autoContinue: event.target.checked })}
                 />
                 Auto-continue setting (mock scenario)

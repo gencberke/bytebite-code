@@ -1,5 +1,5 @@
 import { Bell, ChevronRight, MessagesSquare, Palette, Plug, SlidersHorizontal, X, type LucideIcon } from 'lucide-react'
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
 import { WindowControlsInset } from '@/components/app-shell/window-controls-inset'
 import { IconButton } from '@/components/ui/icon-button'
@@ -43,6 +43,12 @@ export function SettingsPage({
   children
 }: SettingsPageProps) {
   const page = settingsPages.find((candidate) => candidate.id === pageId)
+  const heading = useRef<HTMLHeadingElement>(null)
+  useLayoutEffect(() => {
+    // Focus the page title on entry. A keyboard-focused close icon opens its
+    // tooltip, which consumes the first Escape before the page can close.
+    if (focusOnMount) heading.current?.focus()
+  }, [focusOnMount])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -67,14 +73,11 @@ export function SettingsPage({
         <div data-tauri-drag-region className="flex h-full min-w-0 flex-1 items-center gap-1.5 pr-2 pl-3 text-row">
           <span className="text-sidebar-secondary-foreground">Settings</span>
           <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-sidebar-secondary-foreground" />
-          <h1 className="font-medium">{page?.label}</h1>
+          <h1 ref={heading} tabIndex={focusOnMount ? -1 : undefined} className="font-medium">
+            {page?.label}
+          </h1>
           <div data-tauri-drag-region className="flex-1 self-stretch" />
-          <IconButton
-            label="Close settings"
-            autoFocus={focusOnMount}
-            onClick={onClose}
-            className="text-sidebar-secondary-foreground"
-          >
+          <IconButton label="Close settings" onClick={onClose} className="text-sidebar-secondary-foreground">
             <X />
           </IconButton>
         </div>

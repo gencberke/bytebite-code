@@ -7,10 +7,14 @@ import { CodexApp, showChanges, until } from './codex-app.mjs'
 function savedState(app) {
   const db = new DatabaseSync(join(app.dataDir, 'history.sqlite3'), { readOnly: true })
   try {
+    const tables = db
+      .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name")
+      .all()
     return Object.fromEntries(
-      ['metadata', 'sessions', 'turns', 'items', 'requests', 'projects', 'settings', 'receipts', 'owned_runtimes'].map(
-        (table) => [table, db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]
-      )
+      tables.map(({ name }) => {
+        const identifier = '"' + name.replaceAll('"', '""') + '"'
+        return [name, db.prepare(`SELECT * FROM ${identifier}`).all()]
+      })
     )
   } finally {
     db.close()
@@ -1382,14 +1386,16 @@ async function runSettings({ service, binary, run }) {
       )
       await capture(app, 'settings-after-restart')
       await close()
+      const composerFocused = () =>
+        browser.execute(() => document.activeElement?.matches('textarea[aria-label="Message"]'))
       await browser.$('textarea[aria-label="Message"]').click()
+      await until(composerFocused, 'composer focused before Settings shortcut')
       await browser.keys(['Meta', ','])
-      await browser.$('[data-slot="settings-page"]').waitForDisplayed()
+      const openedSettings = browser.$('[data-slot="settings-page"]')
+      await openedSettings.waitForDisplayed()
       await browser.keys('Escape')
-      await until(
-        async () => (await browser.execute(() => document.activeElement?.getAttribute('aria-label'))) === 'Message',
-        'composer focus restored after Settings shortcut'
-      )
+      await openedSettings.waitForExist({ reverse: true })
+      await until(composerFocused, 'composer focus restored after Settings shortcut')
       await tools(browser, true)
       await chooseSelect(browser, 'Scenario provider instance', 'claude-default')
       await chooseSelect(browser, 'Provider scenario', 'signed-out')
