@@ -68,7 +68,7 @@ observations of the UI for those turns.
 | Tabs | `components/session-tabs/`: provider mark and title; the strip follows the app's selection ([Projects and Sessions](../specs/projects-and-sessions.md#ui)). |
 | Side panel | `components/side-panel/`: the tool list (`PanelTools`), Changes' back button and each Session's own panel (`useSidePanel`). |
 | Conversation | Borderless user bubble, Turn bar centered between hairlines, rounded-square send button and a filled Stop. The composer and the docked task list are `surface-glass`, glass under the Glass composer setting; the transcript runs on beneath them and fades out along the panel's foot. |
-| New Session | No visible title; the app's hammerhead (`HammerheadArt`, `hero`) rises faint behind the empty canvas. The landing carries the same frame as a `mark`. |
+| New Session | No visible title; the app's hammerhead (`HammerheadArt`, `hero`) rises faint above the launch controls. The landing carries the same frame as a `mark`. |
 | Rhythm | After Capy's cohesion: surfaces separate by a step of tone instead of a box (chrome, panel, raised, inset); four type sizes and two weights; radii 8, 12 and 16 px; spacing on 4 px steps. `pnpm check:ui` enforces the mechanical part (STYLEGUIDE). |
 | Settings | `SettingsPage` uses the same frame: the page list on the chrome, the page in the panel, the breadcrumb on the window bar. |
 | Tokens | Dark chrome `#0f0f0f`, panel about `#1b1b1b`, cards and menus a step above it; the light chrome is `#f3f3f3` under a white panel. Warm and Cool keep the same steps. |

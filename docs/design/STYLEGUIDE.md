@@ -19,7 +19,7 @@ Two identity exceptions to "color is for state":
 
 The app's own mark is a hammerhead: Rising, from the art engine of Sphyrna's first app (`gencberke/Sphyrna-v1-archived`, `design/reference-src/shared/iconart.js`), facing right. It is monochrome like everything else:
 
-- In the app it is one still frame of ASCII text (`HammerheadArt` in `components/brand`, the `ascii-art` recipe): a faint `hero` behind the empty New session canvas and a `mark` above the landing's title. It never animates; the first app's live art was removed for its per-frame cost, and a still frame has none.
+- In the app it is one still frame of ASCII text (`HammerheadArt` in `components/brand`, the `ascii-art` recipe): a faint `hero` above the launch controls of the empty New session canvas (it gives way on a short window and never passes behind a control) and a `mark` above the landing's title. It never animates; the first app's live art was removed for its per-frame cost, and a still frame has none.
 - The app icon (`apps/desktop/src-tauri/icons/icon.png`) is the same frame drawn by that engine in near-white on a near-black squircle on Apple's icon grid. A simplified silhouette for 16 and 32px waits until the app is bundled.
 - A project tile's initials are the one text below 12px: a mark drawn to the tile's size, marked `ui-check-ignore`.
 
@@ -187,7 +187,8 @@ Surfaces separate by tone, as in Capy, and the eye reads the layers without coun
 | Inset | `inset` (`surface-inset`) | Wells inside a surface: code, output, a diff, a plan, a settings group, a list or a box inside a dialog |
 
 - A surface differs from the one beneath it by one step, never by a box. `pnpm check:ui` rejects a bare `border` or `divide-*` in a composite (`box`).
-- A line is drawn in three places only: a one-sided rule where two areas of the same tone meet (the side panel beside the conversation, a sticky header over content scrolling under it), an edge on a floating surface or a control, and attention (a pending request, an error, a drop target).
+- A line is drawn in four places only: a one-sided rule where two areas of the same tone meet (the side panel beside the conversation, a sticky header over content scrolling under it); a quiet rail on the left that marks nesting (the calls of a tool run, a request's receipt, a Markdown blockquote); an edge on a floating surface or a control; and attention (a pending request, an error, a drop target).
+- A filled control never sits on a surface of its own tone. An action inside a well or a card is an `outline` button; a track (a segmented choice, an off switch) is a translucent tint, so it stays a step above whatever holds it.
 - Rows inside a well are separated by space, not rules.
 
 | Recipe | Use for |
@@ -200,7 +201,7 @@ Surfaces separate by tone, as in Capy, and the eye reads the layers without coun
 | `menu-item`, `menu-label` | Every row and group heading of a menu, picker or command list |
 | `sidebar-row` | A selectable row on the sidebar surface |
 | `surface-panel` | The inset panel of the shell and of the settings page (`AppShell`, `SettingsPage`); nothing else. With `data-translucent` it lets the window material through. |
-| `HammerheadArt` | The app's mark: the still ASCII hammerhead (`components/brand`), on the empty New session canvas and the landing |
+| `HammerheadArt` | The app's mark: the still ASCII hammerhead (`components/brand`), above the New session launch controls and the landing's title |
 | `text-label` | Category labels |
 
 A menu row with a second line (a description under its label) takes `py-1.5`; its leading icon is quiet and sits on the first line. The chosen row of a menu or picker carries a trailing check (`text-current`), as strong as its label. A box inside a dialog or a card (a path, a file list, a log) is `surface-inset`. Floating surfaces sit 6px from their trigger, the primitives' default; do not pass another offset.
@@ -211,7 +212,7 @@ A menu row with a second line (a description under its label) takes `py-1.5`; it
 - Use a primitive from `components/ui/` before anything custom. Never reimplement headless behavior; extend the wrapper. Keep `data-slot` on roots, merge with `cn()` passing the caller's `className` last, use CVA for variants.
 - Buttons: `default` is the single affirmative action; `secondary` sits next to it; `outline` for toolbar and standalone; `ghost` for row triggers (an icon-only control is an `IconButton`); `link` inline in prose; `destructive` never for Cancel.
 - Picking a primitive: `Tooltip` (icon label), `HoverCard` (rich preview), `DropdownMenu` (click menu), `ContextMenu` (right-click), `Popover` (click-revealed form or picker), `Dialog` (blocking decision only), `Sheet` (edge panel), `Select` (known list; the form controls are under [Controls](#controls)), `Command` in `Popover` (search), `sonner` (transient confirmation), inline text plus `Badge` (persistent status). Do not style one to act like another.
-- Icons: `lucide-react` only, `size-4`, default stroke, color inherited. Loading is `Spinner` from `components/ui/spinner`, never a hand-spun icon.
+- Icons: `lucide-react` only, default stroke, color inherited. `size-4` in rows, menus and controls from the `sm` step up; the button scale sets 3 and 3.5 px less for its `2xs` and `xs` steps, and a transcript line's icon is `size-3.5`. Do not size an icon inside a button. Loading is `Spinner` from `components/ui/spinner`, never a hand-spun icon.
 - Tooltips only name unlabeled controls; never carry critical messages. A tooltip opens on hover and on keyboard focus, not when the app itself moves focus to the control.
 - Keys are drawn with `Kbd`; a shortcut next to a tooltip's label goes in `TooltipHint`.
 - Approval requests from an agent (run a command, edit a file) are trust decisions: one shared approval component, never restyled per provider.
