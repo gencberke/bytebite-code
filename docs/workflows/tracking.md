@@ -231,10 +231,13 @@ capture folder in the result instead and say that the pictures are only there.
 
 A project hook (`scripts/tracking-reminder.mjs`, registered in
 `.claude/settings.json` and `.codex/hooks.json`) runs when a session starts
-and when the agent is about to stop. If files or commits changed since its
-last check, it asks the agent once to bring the issue and the owning documents
-up to date, or to say in one line why nothing applies. It is a reminder, not a
-gate: it cannot see Linear, and it stays quiet when nothing changed. Codex runs
+and when the agent is about to stop. After a new commit, or once uncommitted
+changes have stayed for three turns since its last check, it asks the agent
+once to bring the issue and the owning documents up to date, or to say in one
+line why nothing applies. `SPHYRNA_TRACKING_EVERY` sets the turn count (`1`
+checks every turn). It is a reminder, not a gate: it cannot see Linear, it
+counts any session's changes in the checkout, and it stays quiet when nothing
+changed. Codex runs
 it only after the owner reviews and trusts the hook.
 Fresh local sessions of both were verified for issue read and update on
 2026-11-15. The [setup record](../archive/linear-transition-2026-11-15.md)
