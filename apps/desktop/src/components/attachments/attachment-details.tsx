@@ -62,16 +62,17 @@ export function SavedAttachments({ items, onInspect }: { items: AttachmentDetail
             type="button"
             aria-label={`Inspect ${item.name}`}
             onClick={() => onInspect(item.id)}
-            className="flex max-w-full items-center gap-2 rounded-lg border border-chat-user-border bg-chat-user-surface px-3 py-2 text-left text-chat-foreground-strong transition-control focus-ring hover:border-ring"
+            // The user's tint sets it off, no edge; a wash laid over it answers the pointer.
+            className="relative flex max-w-full items-center gap-2 overflow-hidden rounded-lg bg-chat-user-surface px-3 py-2 text-left text-chat-foreground-strong focus-ring after:pointer-events-none after:absolute after:inset-0 after:bg-accent after:opacity-0 after:transition-opacity hover:after:opacity-100"
           >
             {item.previewUrl ? (
-              <img src={item.previewUrl} alt="" className="size-10 rounded-sm border object-cover" />
+              <img src={item.previewUrl} alt="" className="size-10 rounded-md object-cover" />
             ) : (
               <Icon className="size-4 shrink-0" />
             )}
             <span className="flex min-w-0 flex-col">
               <span className="truncate text-xs">{item.name}</span>
-              <span className="text-2xs text-chat-foreground-faint">{item.sizeLabel}</span>
+              <span className="text-xs text-chat-foreground-faint">{item.sizeLabel}</span>
             </span>
           </button>
         )
@@ -98,7 +99,7 @@ export function AttachmentPreview({
     >
       <DialogContent className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle className="break-words pr-5">{view.name}</DialogTitle>
+          <DialogTitle className="break-words pr-6">{view.name}</DialogTitle>
           <DialogDescription>
             {view.typeLabel} · {view.sizeLabel} · {view.saved ? 'Saved with message' : view.originLabel}
           </DialogDescription>
@@ -123,7 +124,7 @@ export function AttachmentPreview({
               <img
                 src={view.previewUrl}
                 alt={`Preview of ${view.name}`}
-                className="max-h-96 w-full rounded-lg border object-contain"
+                className="surface-inset max-h-96 w-full object-contain"
               />
             ) : view.text ? (
               <pre
@@ -149,7 +150,7 @@ export function EditorAttemptNotice({ view, onRetry }: { view: EditorAttemptView
       data-slot="editor-attempt"
       data-editor-status={view.status}
       role="status"
-      className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2 text-xs text-muted-foreground"
+      className="surface-card flex flex-wrap items-center gap-2 px-3 py-2 text-xs text-muted-foreground"
     >
       {view.status === 'pending' ? (
         <Spinner className="size-3.5" />
@@ -164,7 +165,7 @@ export function EditorAttemptNotice({ view, onRetry }: { view: EditorAttemptView
           : view.status === 'success'
             ? `Opened in ${view.editor}`
             : view.error}
-        <span className="block font-mono text-2xs">{view.target}</span>
+        <span className="block font-mono text-xs">{view.target}</span>
       </span>
       <CopyButton text={view.target} label="Copy file target" />
       {view.status === 'error' ? (

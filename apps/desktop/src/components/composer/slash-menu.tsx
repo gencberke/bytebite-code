@@ -103,7 +103,7 @@ function SlashOption({
           <span className="block truncate text-xs text-muted-foreground">{item.description}</span>
         ) : null}
       </span>
-      {item.scope ? <span className="shrink-0 pt-0.5 text-2xs text-muted-foreground">{item.scope}</span> : null}
+      {item.scope ? <span className="shrink-0 pt-0.5 text-xs text-muted-foreground">{item.scope}</span> : null}
     </div>
   )
 }

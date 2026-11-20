@@ -52,7 +52,7 @@ export function SessionTabStrip({ tabs, currentId, onSelect, onClose, onNewTab }
               aria-current={current ? 'page' : undefined}
               title={tab.title}
               onClick={() => onSelect(tab.id)}
-              className={cn('h-full gap-2 pl-2.5 text-row', lone ? 'pr-2.5' : 'pr-7')}
+              className={cn('h-full gap-2 pl-2 text-row', lone ? 'pr-2' : 'pr-8')}
             >
               {tab.provider?.mark ? (
                 <ProviderMark provider={tab.provider} className="size-4 items-center justify-center" />

@@ -37,7 +37,7 @@ export function ApprovalCard({
       onCancel={onCancel}
       busy={busy}
     >
-      <div className="flex max-h-72 flex-col gap-2 overflow-y-auto px-4 pt-2.5 text-sm text-muted-foreground">
+      <div className="flex max-h-72 flex-col gap-2 overflow-y-auto px-4 pt-2 text-sm text-muted-foreground">
         {request.subject &&
           (request.subjectIsCommand ? (
             <pre className="surface-inset px-3 py-2 font-mono text-chat-code whitespace-pre-wrap text-chat-code-foreground">
@@ -90,7 +90,7 @@ export function ApprovalCard({
           </div>
         )}
       </div>
-      <div className="flex flex-wrap gap-2 px-4 pt-3 pb-3.5">
+      <div className="flex flex-wrap gap-2 px-4 pt-3 pb-4">
         {request.options.map((option, index) => {
           const sending = option.id === submittingOptionId
           return (

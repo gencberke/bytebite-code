@@ -198,6 +198,7 @@ function FixtureFileView({
           <section key={name} className="flex flex-col gap-2">
             <h2 className="text-label text-muted-foreground">{name}</h2>
             <div
+              // ui-check-ignore box: the gallery's own frame around a fixture, not product UI
               className="inline-block self-start rounded-xl border bg-background p-4 text-foreground"
               style={fixture.width ? { width: fixture.width } : undefined}
             >

@@ -56,6 +56,7 @@ export function AttachmentIntake({
       {dragging || preview ? (
         <div
           data-slot="attachment-drop-overlay"
+          // ui-check-ignore box: a drop target is attention, so it keeps its dashed edge
           className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 rounded-xl border border-dashed border-ring bg-background/95 text-sm font-medium text-foreground"
         >
           <FilePlus className="size-4" />

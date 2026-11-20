@@ -66,7 +66,7 @@ function DialogContent({
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          "dialog-motion fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border bg-popover p-5 text-popover-foreground shadow-floating outline-none sm:max-w-lg",
+          "dialog-motion fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl border bg-popover p-6 text-popover-foreground shadow-floating outline-none sm:max-w-lg",
           className
         )}
         onOpenAutoFocus={(event) => {
@@ -143,7 +143,7 @@ function DialogTitle({
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn("text-base leading-snug font-semibold text-balance", className)}
+      className={cn("text-row leading-snug font-medium text-balance", className)}
       {...props}
     />
   )
@@ -156,7 +156,7 @@ function DialogDescription({
   return (
     <DialogPrimitive.Description
       data-slot="dialog-description"
-      className={cn("text-sm text-pretty text-muted-foreground", className)}
+      className={cn("text-row text-pretty text-muted-foreground", className)}
       {...props}
     />
   )

@@ -14,7 +14,7 @@ export function ChatCodeBlock({ code, language }: { code: string; language?: str
           className="absolute top-1 right-1 opacity-0 group-focus-within/code:opacity-100 group-hover/code:opacity-100"
         />
       )}
-      <pre className="overflow-x-auto px-3 py-2.5 font-mono text-chat-code text-chat-code-foreground">
+      <pre className="overflow-x-auto px-3 py-2 font-mono text-chat-code text-chat-code-foreground">
         <code>{code}</code>
       </pre>
     </div>

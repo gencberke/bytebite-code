@@ -25,8 +25,11 @@ export function DisclosureRow({ expanded, onToggle, icon, children, trailing, cl
         className
       )}
     >
-      {icon && <span className="flex size-4 shrink-0 items-center justify-center">{icon}</span>}
-      <span className="flex min-w-0 flex-1 items-center gap-2">{children}</span>
+      {/* The icon sits 4px from its label, so the label starts at 24px, where content opened under it aligns. */}
+      <span className="flex min-w-0 flex-1 items-center gap-1">
+        {icon && <span className="flex size-4 shrink-0 items-center justify-center">{icon}</span>}
+        <span className="flex min-w-0 flex-1 items-center gap-2">{children}</span>
+      </span>
       {trailing}
       <ChevronRight
         aria-hidden="true"

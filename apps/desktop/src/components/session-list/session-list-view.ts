@@ -50,9 +50,11 @@ export type SessionRowView = {
   childCount: number
   model: string
   provider: ProviderView
+  /**
+   * Why the session needs the user, or its latest reply: the start of the last line of a row or
+   * card. The engine's session summary does not carry it yet, so the app's rows show none.
+   */
+  preview?: string
 }
 
-export type SessionCardView = SessionRowView & {
-  /** Why the session needs the user, or its latest reply. Clamped to two lines. */
-  preview: string
-}
+export type SessionCardView = SessionRowView & { preview: string }

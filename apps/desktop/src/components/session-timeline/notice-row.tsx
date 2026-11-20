@@ -7,7 +7,7 @@ import type { NoticeTone, TonedNoticeView } from './timeline-view'
 /** A one-line, faint notice between Items, such as a model switch (answer 4). */
 export function PlainNotice({ icon, children }: { icon?: ReactNode; children: ReactNode }) {
   return (
-    <p data-slot="plain-notice" className="flex min-h-control-sm items-center gap-2 px-1 text-sm text-chat-foreground-faint">
+    <p data-slot="plain-notice" className="flex min-h-control-sm items-center gap-1 px-1 text-sm text-chat-foreground-faint">
       {icon ? <span className="flex size-4 shrink-0 items-center justify-center [&_svg]:size-3.5">{icon}</span> : null}
       <span className="min-w-0 flex-1">{children}</span>
     </p>
@@ -15,8 +15,10 @@ export function PlainNotice({ icon, children }: { icon?: ReactNode; children: Re
 }
 
 const tone: Record<NoticeTone, { icon: typeof CircleAlert; box: string; iconClass: string; role: 'status' | 'alert' }> = {
-  warning: { icon: TriangleAlert, box: 'border-border bg-muted/20', iconClass: 'text-chat-warning', role: 'status' },
-  error: { icon: CircleAlert, box: 'border-destructive/30 bg-destructive/5', iconClass: 'text-destructive', role: 'alert' }
+  // A warning sits in a well; an error keeps an attention edge.
+  warning: { icon: TriangleAlert, box: 'surface-inset', iconClass: 'text-chat-warning', role: 'status' },
+  // ui-check-ignore box: an error is attention, so it keeps its edge
+  error: { icon: CircleAlert, box: 'rounded-lg border border-destructive/30 bg-destructive/5', iconClass: 'text-destructive', role: 'alert' }
 }
 
 /**
@@ -29,7 +31,7 @@ export function TonedNotice({ notice, actions }: { notice: TonedNoticeView; acti
   const Icon = style.icon
 
   return (
-    <section data-slot="toned-notice" role={style.role} className={cn('flex gap-3 rounded-lg border p-3 text-sm text-chat-foreground', style.box)}>
+    <section data-slot="toned-notice" role={style.role} className={cn('flex gap-3 p-3 text-sm text-chat-foreground', style.box)}>
       <Icon aria-hidden="true" className={cn('mt-0.5 size-4 shrink-0', style.iconClass)} />
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <div className="flex flex-col gap-0.5">

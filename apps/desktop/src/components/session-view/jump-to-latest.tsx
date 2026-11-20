@@ -9,6 +9,7 @@ export function JumpToLatest({ onJump }: { onJump: () => void }) {
       size="sm"
       onClick={onJump}
       // It floats over the conversation, so its fills are opaque and it takes the floating elevation.
+      // ui-check-ignore box: a floating surface keeps its edge over the content scrolling under it
       className="rounded-full border bg-popover text-xs text-popover-foreground shadow-floating hover:bg-secondary has-[>svg]:pr-3"
     >
       <ArrowDown />

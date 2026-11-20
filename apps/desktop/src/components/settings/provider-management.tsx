@@ -63,14 +63,14 @@ export function ProviderManagement({ instances, onSave, onRemove, onCheck, onAck
               data-provider-instance={instance.id}
               data-provider-status={instance.status}
               // The mark has its own column, so everything about the instance starts at one edge.
-              className="flex gap-2.5 px-4 py-3"
+              className="flex gap-3 px-4 py-3"
             >
               <span className="flex size-control-sm shrink-0 items-center justify-center rounded-md bg-muted">
                 <ProviderMark provider={instance.mark} />
               </span>
               <div className="flex min-w-0 flex-1 flex-col gap-2">
-              <div className="flex min-h-control-sm flex-wrap items-center gap-2.5">
-                <span className="min-w-0 flex-1 text-sm font-medium">
+              <div className="flex min-h-control-sm flex-wrap items-center gap-3">
+                <span className="min-w-0 flex-1 text-row font-medium">
                   {instance.provider} · {instance.name}
                 </span>
                 <span className="flex items-center gap-1.5 text-xs">
@@ -150,7 +150,7 @@ export function ProviderManagement({ instances, onSave, onRemove, onCheck, onAck
             </div>
           ))
         ) : (
-          <p className="px-4 py-4 text-sm text-muted-foreground">
+          <p className="px-4 py-4 text-row text-muted-foreground">
             Add a provider instance to start new work. Saved sessions remain available.
           </p>
         )}
@@ -180,7 +180,7 @@ export function ProviderManagement({ instances, onSave, onRemove, onCheck, onAck
             </DialogDescription>
           </DialogHeader>
           {removeError ? (
-            <p role="alert" className="text-sm text-destructive">
+            <p role="alert" className="text-row text-destructive">
               {removeError}
             </p>
           ) : null}
@@ -298,7 +298,7 @@ export function ProviderInstanceEditor({
             </p>
           ) : null}
           {error ? (
-            <p role="alert" className="text-sm text-destructive">
+            <p role="alert" className="text-row text-destructive">
               {error}
             </p>
           ) : null}

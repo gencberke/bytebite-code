@@ -54,7 +54,7 @@ export function ChangedFileSection({ file, expanded, onExpandedChange, wrap, onL
               expanded && 'rotate-90'
             )}
           />
-          <span title={mark.label} className={cn('w-3 shrink-0 font-mono font-semibold', mark.tone)}>
+          <span title={mark.label} className={cn('w-3 shrink-0 font-mono font-medium', mark.tone)}>
             {mark.letter}
           </span>
           <span className="min-w-0 truncate text-foreground">{name}</span>

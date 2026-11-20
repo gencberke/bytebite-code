@@ -37,13 +37,13 @@ export function AttachmentPicker({
           <DialogTitle>Attach files</DialogTitle>
           <DialogDescription>{notice ?? 'Choose files to include with your next message.'}</DialogDescription>
         </DialogHeader>
-        <div className="max-h-96 overflow-y-auto rounded-lg border" aria-label="Available attachments">
+        <div className="surface-inset flex max-h-96 flex-col gap-1 overflow-y-auto p-1" aria-label="Available attachments">
           {choices.map((choice) => {
             const Icon = choice.kind === 'image' ? ImageIcon : FileText
             return (
               <label
                 key={choice.id}
-                className="flex cursor-pointer items-center gap-3 border-b px-3 py-2.5 transition-colors last:border-b-0 hover:bg-accent"
+                className="flex cursor-pointer items-center gap-3 rounded-md px-2 py-2 transition-colors hover:bg-accent"
               >
                 <Checkbox
                   aria-label={`Select ${choice.name}`}
@@ -56,7 +56,7 @@ export function AttachmentPicker({
                 />
                 <Icon className="size-4 shrink-0 text-muted-foreground" />
                 <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="truncate text-sm">{choice.name}</span>
+                  <span className="truncate text-row">{choice.name}</span>
                   <span className="text-xs text-muted-foreground">{choice.detail}</span>
                 </span>
               </label>

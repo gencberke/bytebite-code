@@ -132,13 +132,13 @@ export function ChangesPanel({
 
       {notice}
       {state.kind === 'ready' && state.truncated ? (
-        <p role="status" className="border-y border-sidebar-border px-3 py-2 text-xs text-muted-foreground">
+        <p role="status" className="px-3 py-2 text-xs text-muted-foreground">
           Showing the first 200 change entries. More changes are outside this preview.
         </p>
       ) : null}
 
       {state.kind === 'ready' && (files.length > 0 || (scope?.revertible && onInspectRevert)) ? (
-        <div className="flex h-control-md shrink-0 items-center gap-2 border-y border-sidebar-border pr-1.5 pl-3 text-xs text-sidebar-secondary-foreground">
+        <div className="flex h-control-md shrink-0 items-center gap-2 border-b border-sidebar-border pr-1.5 pl-3 text-xs text-sidebar-secondary-foreground">
           <span className="tabular-nums">{fileCount === 1 ? '1 file' : `${fileCount} files`}</span>
           {completeCounts ? <ChangeCounts additions={additions} deletions={deletions} /> : null}
           <div className="flex-1" />
@@ -243,7 +243,7 @@ export function ChangesPanel({
 
 function PanelMessage({ children }: { children: ReactNode }) {
   return (
-    <div className="flex h-full min-h-40 items-center justify-center gap-2 px-6 text-center text-sm text-muted-foreground">
+    <div className="flex h-full min-h-40 items-center justify-center gap-2 px-6 text-center text-row text-muted-foreground">
       {children}
     </div>
   )

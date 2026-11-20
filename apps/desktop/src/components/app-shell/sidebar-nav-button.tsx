@@ -31,7 +31,7 @@ export function SidebarNavButton({ icon: Icon, label, current, shortcut, onSelec
       {shortcut ? (
         <ShortcutHint
           id={shortcut}
-          className="text-2xs text-sidebar-secondary-foreground transition-opacity can-hover:opacity-0 can-hover:group-hover/nav:opacity-100 group-focus-visible/nav:opacity-100"
+          className="text-xs text-sidebar-secondary-foreground transition-opacity can-hover:opacity-0 can-hover:group-hover/nav:opacity-100 group-focus-visible/nav:opacity-100"
         />
       ) : null}
     </RowButton>

@@ -8,16 +8,18 @@ import { rehypeWordSpans } from './rehype-word-spans'
 
 // Headings stay inside the chat type scale (STYLEGUIDE, Chat surface): weight and
 // spacing set them apart, not size.
+// ui-check-ignore font-weight: an author's Markdown emphasis
 const heading = 'mt-4 mb-2 text-sm font-semibold text-chat-foreground-strong first:mt-0'
 
 const components: Components = {
   p: ({ node: _node, ...props }) => <p className="my-2 first:mt-0 last:mb-0" {...props} />,
-  ul: ({ node: _node, ...props }) => <ul className="my-2 ml-5 list-disc space-y-1 [li_&]:my-1" {...props} />,
-  ol: ({ node: _node, ...props }) => <ol className="my-2 ml-5 list-decimal space-y-1 [li_&]:my-1" {...props} />,
+  ul: ({ node: _node, ...props }) => <ul className="my-2 ml-6 list-disc space-y-1 [li_&]:my-1" {...props} />,
+  ol: ({ node: _node, ...props }) => <ol className="my-2 ml-6 list-decimal space-y-1 [li_&]:my-1" {...props} />,
   h1: ({ node: _node, ...props }) => <h3 className={heading} {...props} />,
   h2: ({ node: _node, ...props }) => <h3 className={heading} {...props} />,
   h3: ({ node: _node, ...props }) => <h4 className={heading} {...props} />,
   strong: ({ node: _node, ...props }) => (
+    // ui-check-ignore font-weight: an author's Markdown emphasis
     <strong className="font-semibold text-chat-foreground-strong" {...props} />
   ),
   a: ({ node: _node, href, children, ...props }) => {
@@ -33,14 +35,16 @@ const components: Components = {
     <blockquote className="my-2 border-l-2 pl-3 text-chat-foreground-faint" {...props} />
   ),
   table: ({ node: _node, ...props }) => (
-    <div className="my-3 overflow-x-auto rounded-lg border">
+    // A well, not a box: tone sets the table off; only the header keeps a rule over its rows.
+    <div className="surface-inset my-3 overflow-x-auto">
       <table className="w-full border-collapse text-sm" {...props} />
     </div>
   ),
   th: ({ node: _node, ...props }) => (
-    <th className="border-b px-3 py-1.5 text-left font-semibold text-chat-foreground-strong" {...props} />
+    // ui-check-ignore font-weight: an author's Markdown emphasis
+    <th className="border-b border-chat-code-border px-3 py-1.5 text-left font-semibold text-chat-foreground-strong" {...props} />
   ),
-  td: ({ node: _node, ...props }) => <td className="border-b px-3 py-1.5" {...props} />,
+  td: ({ node: _node, ...props }) => <td className="px-3 py-1.5" {...props} />,
   pre: ({ children }) => <>{children}</>,
   code: ({ node: _node, className, children, ...props }: ComponentProps<'code'> & { node?: unknown }) => {
     const language = /language-(\S+)/.exec(className ?? '')?.[1]
@@ -53,7 +57,7 @@ const components: Components = {
     const reference = useContext(InsideFileLink) ? undefined : parsePathWithLine(text)
     const code = (
       <code
-        className="rounded-sm border border-chat-inline-code-border bg-chat-inline-code-surface px-1 py-px font-mono text-chat-code text-chat-code-foreground"
+        className="rounded-xs bg-chat-inline-code-surface px-1 py-px font-mono text-chat-code text-chat-code-foreground"
         {...props}
       >
         {children}

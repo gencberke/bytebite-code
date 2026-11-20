@@ -150,12 +150,13 @@ export function QuestionCard({
           </span>
         </div>
       )}
-      <div className="mt-3 flex flex-col divide-y border-t">
+      {/* Options are rows of the card, apart by space; the card's tone holds them, no rules. */}
+      <div className="mt-3 flex flex-col gap-1 px-2 pb-2">
         {question.options.length > 0 && (
           <div
             role={question.multiSelect ? 'group' : 'radiogroup'}
             aria-label={question.prompt}
-            className="flex flex-col divide-y"
+            className="flex flex-col gap-1"
           >
             {question.options.map((option, index) => {
               const selected = answer.optionIds.includes(option.id)
@@ -167,13 +168,14 @@ export function QuestionCard({
                     current={selected}
                     disabled={submitting}
                     onClick={() => pick(option.id)}
-                    className="items-start gap-3 rounded-none px-4 py-2.5"
+                    className="items-start gap-3 px-2 py-2"
                   >
                     <span
                       aria-hidden="true"
                       className={cn(
-                        // The digit that picks the option, drawn as its key.
-                        'flex size-control-xs shrink-0 items-center justify-center rounded-sm border bg-muted text-xs font-medium text-muted-foreground tabular-nums transition-control',
+                        // The digit that picks the option, drawn as its key; a key keeps its edge like Kbd.
+                        // ui-check-ignore box: a key mark, drawn like Kbd, which keeps its edge
+                        'flex size-control-xs shrink-0 items-center justify-center rounded-md border bg-muted text-xs font-medium text-muted-foreground tabular-nums transition-control',
                         selected && 'border-transparent bg-primary text-primary-foreground'
                       )}
                     >
@@ -191,15 +193,15 @@ export function QuestionCard({
             })}
           </div>
         )}
-        <div className="group/answer flex items-center gap-3 px-4 py-1.5">
+        <div className="group/answer flex items-center gap-3 px-2 py-1.5">
           {question.allowFreeText ? (
             <>
               <span
                 aria-hidden="true"
                 className={cn(
                   // The typed answer is one more option: its mark fills once it is the answer.
-                  // ui-check-ignore focus-recipe: the mark shows the focus of the plain field beside it
-                  'flex size-control-xs shrink-0 items-center justify-center rounded-sm border bg-muted text-muted-foreground transition-control group-focus-within/answer:border-ring group-focus-within/answer:text-foreground',
+                  // ui-check-ignore focus-recipe, box: the mark's edge shows the focus of the plain field beside it
+                  'flex size-control-xs shrink-0 items-center justify-center rounded-md border bg-muted text-muted-foreground transition-control group-focus-within/answer:border-ring group-focus-within/answer:text-foreground',
                   answer.text.trim() && 'border-transparent bg-primary text-primary-foreground group-focus-within/answer:text-primary-foreground'
                 )}
               >

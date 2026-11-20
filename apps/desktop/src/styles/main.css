@@ -42,8 +42,7 @@
 }
 
 @theme {
-  --text-2xs: 0.6875rem;
-  --text-2xs--line-height: calc(1 / 0.6875);
+  /* A project tile's initials only: a mark drawn to the tile's size (STYLEGUIDE, Identity). */
   --text-3xs: 0.625rem;
   --text-3xs--line-height: calc(0.875 / 0.625);
   --text-chat-code: 0.75rem;
@@ -72,18 +71,17 @@
   --color-chat-canvas: var(--chat-canvas);
   --color-chat-pane: var(--chat-pane);
   --color-panel: var(--panel);
+  --color-inset: var(--inset);
   --color-chat-foreground: var(--chat-foreground);
   --color-chat-foreground-strong: var(--chat-foreground-strong);
   --color-chat-foreground-faint: var(--chat-foreground-faint);
   --color-chat-unread: var(--chat-unread);
   --color-chat-user-surface: var(--chat-user-surface);
-  --color-chat-user-border: var(--chat-user-border);
   --color-chat-code-foreground: var(--chat-code-foreground);
   --color-chat-link: var(--chat-link);
   --color-chat-code-surface: var(--chat-code-surface);
   --color-chat-code-border: var(--chat-code-border);
   --color-chat-inline-code-surface: var(--chat-inline-code-surface);
-  --color-chat-inline-code-border: var(--chat-inline-code-border);
   --color-chat-composer-surface: var(--chat-composer-surface);
   --color-chat-composer-border: var(--chat-composer-border);
   --color-chat-warning: var(--chat-warning);
@@ -165,12 +163,17 @@
   /* The three elevation levels: a hairline, `shadow-xs` with a border, `shadow-floating`. */
   --shadow-xs: var(--elevation-raised);
   --shadow-floating: var(--elevation-floating);
-  /* Small marks such as project tiles, where rounded-sm reads as a circle. */
-  --radius-xs: calc(var(--radius) * 0.4);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
+  /*
+   * Three radii, 4 px apart like the spacing, so a surface padded by 4 px holds its rows
+   * concentrically (STYLEGUIDE, Radius and elevation): controls and rows 8, surfaces 12, the
+   * panel and the composer 16. Small marks such as project tiles take 4, where 8 reads as a
+   * circle. `rounded-sm` is not a step; it stays equal to `md` for third-party markup.
+   */
+  --radius-xs: 0.25rem;
+  --radius-sm: 0.5rem;
+  --radius-md: 0.5rem;
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-xl: 1rem;
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
@@ -182,7 +185,7 @@
   --font-mono:
     'SF Mono', SFMono-Regular, ui-monospace, 'Cascadia Code', Menlo, Consolas, 'Liberation Mono',
     monospace;
-  --radius: 0.625rem;
+  --radius: 0.75rem;
   /* Motion steps: state feedback, floating surfaces arriving, panels and dialogs. */
   --motion-fast: 120ms;
   --motion-base: 160ms;
@@ -200,12 +203,9 @@
   --chat-strong-mix: 92%;
   --chat-faint-mix: 100%;
   --chat-user-mix: 4%;
-  --chat-user-border-mix: 7%;
-  --chat-code-mix: 2%;
-  --chat-code-base: var(--chat-canvas);
-  --chat-inline-code-mix: 4%;
-  --chat-inline-code-base: var(--chat-canvas);
-  --chat-inline-code-border-mix: 9%;
+  /* Inline code has no edge, so its tint is translucent and reads on a bubble or a well too. */
+  --chat-inline-code-mix: 6%;
+  --chat-inline-code-base: transparent;
   --chat-composer-mix: 0%;
   --chat-composer-base: var(--chat-canvas);
   --chat-composer-border-mix: 11%;
@@ -216,8 +216,17 @@
   --glass-shade: rgb(0 0 0 / 0.03);
   --elevation-glass: 0 1px 2px 0 rgb(0 0 0 / 0.04), 0 12px 32px -12px rgb(0 0 0 / 0.2);
   --chat-content-max-width: 46rem;
-  /* The New session texture's ink (backdrop-dither): dark dots read stronger on white. */
-  --dither-mix: 10%;
+  /* The ink of the ASCII hammerhead (ascii-art): dark glyphs read stronger on white. */
+  --ascii-hero-mix: 10%;
+  --ascii-mark-mix: 72%;
+  /*
+   * The tone ladder (STYLEGUIDE, Surfaces): chrome, panel, raised, inset. A surface differs from
+   * the one it sits on by one step of tone, not by a line. An inset well is a translucent tint of
+   * the text color, so it is one step below whatever holds it: the panel, a card, the composer.
+   */
+  --inset-mix: 4%;
+  /* A raised card on the white panel is the same tone, so it keeps a hairline in light. */
+  --card-edge: var(--border);
   --card: #fff;
   --card-foreground: #0a0a0a;
   --popover: #fff;
@@ -293,12 +302,8 @@
   --chat-strong-mix: 90%;
   --chat-faint-mix: 83%;
   --chat-user-mix: 7%;
-  --chat-user-border-mix: 6%;
-  --chat-code-mix: 3.5%;
-  --chat-code-base: transparent;
-  --chat-inline-code-mix: 6%;
+  --chat-inline-code-mix: 8%;
   --chat-inline-code-base: transparent;
-  --chat-inline-code-border-mix: 8%;
   --chat-composer-mix: 4%;
   --chat-composer-base: transparent;
   --chat-composer-border-mix: 9%;
@@ -309,8 +314,11 @@
   --glass-shade: rgb(0 0 0 / 0.3);
   --elevation-glass: 0 1px 2px 0 rgb(0 0 0 / 0.4), 0 18px 40px -14px rgb(0 0 0 / 0.8);
   --chat-content-max-width: 46rem;
-  --dither-mix: 15%;
-  /* Raised a step above the panel (#1b1b1b), which is itself above the chrome. */
+  --ascii-hero-mix: 14%;
+  --ascii-mark-mix: 78%;
+  --inset-mix: 5%;
+  /* Raised a step above the panel (#1b1b1b), which is itself above the chrome: tone is enough. */
+  --card-edge: transparent;
   --card: #212121;
   --card-foreground: #f0f0f0;
   --popover: #232323;
@@ -543,6 +551,7 @@
   );
   /* The inset panel that holds the conversation, the changes panel and the settings pages. */
   --panel: var(--chat-canvas);
+  --inset: color-mix(in srgb, var(--chat-source-foreground) var(--inset-mix), transparent);
   --chat-pane: var(--panel);
   --chat-foreground: color-mix(
     in srgb,
@@ -566,16 +575,8 @@
     --chat-user-message,
     color-mix(in srgb, var(--chat-source-foreground) var(--chat-user-mix), var(--chat-canvas))
   );
-  --chat-user-border: color-mix(
-    in srgb,
-    var(--chat-source-foreground) var(--chat-user-border-mix),
-    transparent
-  );
   --chat-code-foreground: color-mix(in srgb, var(--chat-source-foreground) 85%, var(--chat-canvas));
-  --chat-code-surface: var(
-    --chat-code-block,
-    color-mix(in srgb, var(--chat-source-foreground) var(--chat-code-mix), var(--chat-code-base))
-  );
+  --chat-code-surface: var(--chat-code-block, var(--inset));
   --chat-code-border: color-mix(in srgb, var(--chat-source-foreground) 7%, transparent);
   --chat-inline-code-surface: var(
     --chat-inline-code,
@@ -584,11 +585,6 @@
       var(--chat-source-foreground) var(--chat-inline-code-mix),
       var(--chat-inline-code-base)
     )
-  );
-  --chat-inline-code-border: color-mix(
-    in srgb,
-    var(--chat-source-foreground) var(--chat-inline-code-border-mix),
-    transparent
   );
   --chat-composer-surface: color-mix(
     in srgb,
@@ -699,7 +695,7 @@
 @utility text-title {
   font-size: 1.25rem;
   line-height: 1.75rem;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 /* Category labels: sidebar sections, panel titles, table heads. Sentence case, like a heading. */
@@ -709,7 +705,19 @@
   font-weight: 500;
 }
 
-/* Menus, popovers and pickers: one shape and one elevation. */
+/*
+ * The inset panel on the chrome: the conversation and the settings pages. It is a step of tone
+ * off the chrome and draws no edge; translucent, it lets the window material through.
+ */
+@utility surface-panel {
+  border-radius: var(--radius-xl);
+  background-color: var(--panel);
+  &[data-translucent] {
+    background-color: color-mix(in srgb, var(--panel) var(--translucent-conversation, 100%), transparent);
+  }
+}
+
+/* Menus, popovers and pickers: one shape and one elevation. They float over anything, so they keep a hairline. */
 @utility surface-floating {
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -823,7 +831,7 @@
   gap: 0.5rem;
   min-height: 1.75rem;
   padding: 0.25rem 0.5rem;
-  border-radius: calc(var(--radius) * 0.6);
+  border-radius: var(--radius-md);
   font-size: 0.8125rem;
   line-height: 1.25rem;
   cursor: default;
@@ -888,7 +896,7 @@
  */
 @utility sidebar-row {
   border: 1px solid transparent;
-  border-radius: calc(var(--radius) * 0.8);
+  border-radius: var(--radius-md);
   color: var(--sidebar-foreground);
   outline: 2px solid transparent;
   outline-offset: -2px;
@@ -908,11 +916,13 @@
   }
 }
 
-/* A block set into the conversation: code, command output, a diff, a plan, a list of files. */
+/*
+ * A well set into a surface, one step of tone below it and with no edge: code, command output, a
+ * diff, a plan, a list of files, a settings group, a box inside a dialog.
+ */
 @utility surface-inset {
-  border: 1px solid var(--chat-code-border);
   border-radius: var(--radius);
-  background-color: var(--chat-code-surface);
+  background-color: var(--inset);
 }
 
 /* A scroll area that keeps its width whether or not its scrollbar shows. */
@@ -925,10 +935,13 @@
   overflow-anchor: none;
 }
 
-/* A card lifted off its canvas: the composer, a pending request, a settings group. */
+/*
+ * A card raised a step off the panel: a pending request, a setup prompt. Its edge shows only
+ * where card and panel share a tone (light); a border color class still draws an attention edge.
+ */
 @utility surface-card {
-  border: 1px solid var(--border);
-  border-radius: calc(var(--radius) * 1.4);
+  border: 1px solid var(--card-edge);
+  border-radius: var(--radius);
   background-color: var(--card);
   color: var(--card-foreground);
   box-shadow: var(--elevation-raised);
@@ -970,38 +983,33 @@
   }
 }
 
-/* The transcript fades out along its foot, under the composer's glass, instead of being cut. */
+/* Content fades out along its foot instead of being cut: the transcript under the composer, a folded plan. */
 @utility history-fade {
   mask-image: linear-gradient(to top, transparent, black 1.5rem);
 }
 
 /*
- * The empty New session canvas: a faint, still dot texture that fades out from the top corner,
- * denser near it (capy-appearance-study.md). It is ink of the text color, so it stays monochrome
- * in every theme, sits behind the content and never moves.
+ * The app's ASCII art (HammerheadArt): still text in the mono face, inked with the text color, so
+ * it stays monochrome in every theme and costs nothing per frame. A `mark` sits above the title of
+ * an empty surface; a `hero` lies faint behind the empty New session canvas.
  */
-@utility backdrop-dither {
-  position: relative;
-  isolation: isolate;
-  --dither-ink: color-mix(in srgb, var(--chat-source-foreground) var(--dither-mix), transparent);
-  &::before,
-  &::after {
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-    content: '';
+@utility ascii-art {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-weight: 500;
+  line-height: 1.22;
+  letter-spacing: 0;
+  white-space: pre;
+  user-select: none;
+  pointer-events: none;
+  color: color-mix(in srgb, var(--chat-source-foreground) var(--ascii-ink, 50%), transparent);
+  &[data-size='mark'] {
+    --ascii-ink: var(--ascii-mark-mix);
+    font-size: 0.25rem;
   }
-  &::before {
-    background-image: radial-gradient(circle, var(--dither-ink) 0.9px, transparent 1.2px);
-    background-size: 6px 6px;
-    mask-image: radial-gradient(ellipse 75% 85% at 0% 0%, black, transparent 70%);
-  }
-  &::after {
-    background-image: radial-gradient(circle, var(--dither-ink) 0.9px, transparent 1.2px);
-    background-position: 3px 3px;
-    background-size: 6px 6px;
-    mask-image: radial-gradient(ellipse 45% 55% at 0% 0%, black, transparent 75%);
+  &[data-size='hero'] {
+    --ascii-ink: var(--ascii-hero-mix);
+    font-size: 0.5rem;
   }
 }
 

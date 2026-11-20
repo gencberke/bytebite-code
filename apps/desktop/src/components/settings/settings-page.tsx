@@ -101,10 +101,10 @@ export function SettingsPage({
           </nav>
         </aside>
         <div className={cn('flex min-w-0 flex-1 pr-2 pb-2', responsive && 'max-md:pl-2')}>
-          <main className="min-h-0 flex-1 overflow-y-auto rounded-xl border bg-panel text-foreground">
+          <main className="surface-panel min-h-0 flex-1 overflow-y-auto text-foreground">
             <div
               className={cn(
-                'mx-auto flex w-full max-w-196 flex-col gap-8 px-8 pt-6 pb-10',
+                'mx-auto flex w-full max-w-196 flex-col gap-8 px-8 pt-6 pb-12',
                 responsive && 'max-md:px-4'
               )}
             >

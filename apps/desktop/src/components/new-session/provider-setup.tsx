@@ -22,7 +22,7 @@ export function ProviderSetup({
   onEffortChange: (value: string) => void
 }) {
   return (
-    <section data-slot="provider-setup" className="surface-card flex flex-col gap-3 p-4 text-sm">
+    <section data-slot="provider-setup" className="surface-card flex flex-col gap-3 p-4 text-row">
       <div className="flex flex-col gap-1">
         <h1 className="font-medium">New {view.provider} session</h1>
         <p className="text-xs text-muted-foreground">{view.mode}. Files changed on disk remain after Stop or Quit.</p>
@@ -88,7 +88,7 @@ export function ProviderSetup({
         </p>
       ) : null}
       {view.error ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-row text-destructive">
           {view.error}
         </p>
       ) : null}

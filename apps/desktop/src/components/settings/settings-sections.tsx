@@ -379,7 +379,7 @@ export function ProviderSettings({
           <SettingsRow
             key={instance.id}
             label={
-              <span className="flex items-center gap-2.5">
+              <span className="flex items-center gap-3">
                 <span className="flex size-control-sm shrink-0 items-center justify-center rounded-md bg-muted">
                   <ProviderMark provider={instance.provider} />
                 </span>
@@ -387,7 +387,7 @@ export function ProviderSettings({
                   <span className="truncate">
                     {instance.name ? `${instance.provider.name} · ${instance.name}` : instance.provider.name}
                   </span>
-                  <span className="truncate font-mono text-2xs text-muted-foreground">{instance.command}</span>
+                  <span className="truncate font-mono text-xs text-muted-foreground">{instance.command}</span>
                   {instance.hint ? <span className="mt-0.5 text-xs text-muted-foreground">{instance.hint}</span> : null}
                 </span>
               </span>

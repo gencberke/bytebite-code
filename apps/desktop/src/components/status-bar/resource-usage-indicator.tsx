@@ -30,14 +30,14 @@ export function ResourceUsageIndicator({ usage, onOpenSession, defaultOpen }: Re
         className="w-80 p-0 text-xs"
         onFocusOutside={defaultOpen ? stayOpen : undefined}
       >
-        <div className="flex items-baseline justify-between gap-3 border-b px-3 py-2">
-          <span className="font-medium text-foreground">Resources</span>
+        <div className="flex items-baseline justify-between gap-3 px-3 pt-3 pb-1">
+          <span className="font-medium text-muted-foreground">Resources</span>
           <span className="text-muted-foreground tabular-nums">
             CPU {usage.cpuLabel} · {usage.memoryLabel}
           </span>
         </div>
         {usage.sessions.length === 0 ? (
-          <p className="px-3 py-3 text-muted-foreground">No session is running a provider process.</p>
+          <p className="px-3 pt-1 pb-3 text-muted-foreground">No session is running a provider process.</p>
         ) : (
           <ul className="flex flex-col p-1">
             {usage.sessions.map((session) => (

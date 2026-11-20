@@ -53,7 +53,7 @@ export function TurnChangesCard({ files, partial, onOpenDiff }: TurnChangesCardP
     setOpenPaths((current) => (current.includes(path) ? current.filter((item) => item !== path) : [...current, path]))
 
   return (
-    <section data-slot="turn-changes-card" className="flex flex-col gap-1 rounded-lg border p-2 text-xs">
+    <section data-slot="turn-changes-card" className="surface-inset flex flex-col gap-1 p-2 text-xs">
       <header className="flex items-center gap-2 px-1.5">
         <span className="text-chat-foreground-faint">
           {files.length} changed {files.length === 1 ? 'file' : 'files'}
@@ -81,7 +81,7 @@ export function TurnChangesCard({ files, partial, onOpenDiff }: TurnChangesCardP
 /** In a folder without Git there are no checkpoints, so a Turn's changes cannot be shown (D-8). */
 export function TurnChangesUnavailable({ onInitializeGit }: { onInitializeGit?: () => void }) {
   return (
-    <section data-slot="turn-changes-unavailable" className="flex items-center gap-3 rounded-lg border p-2 pl-3.5 text-xs text-chat-foreground-faint">
+    <section data-slot="turn-changes-unavailable" className="surface-inset flex items-center gap-3 p-2 pl-3 text-xs text-chat-foreground-faint">
       <span className="min-w-0 flex-1">
         Changes per turn need Git. This folder is not a Git repository, so no checkpoints were taken.
       </span>

@@ -89,14 +89,14 @@ function KeyHint({ keys, children }: { keys: string[]; children: ReactNode }) {
 
 function SessionResultRow({ session, onOpen }: { session: SessionResultView; onOpen: SessionSearchPanelProps['onOpen'] }) {
   return (
-    <CommandItem value={`session:${session.sessionId}`} onSelect={() => onOpen(session.sessionId)} className="min-h-control-lg gap-2.5">
+    <CommandItem value={`session:${session.sessionId}`} onSelect={() => onOpen(session.sessionId)} className="min-h-control-lg gap-2">
       <ProjectTile project={session.project} />
       <span className="min-w-0 flex-1 truncate text-foreground">
         <HighlightedText text={session.title} matches={session.titleMatches} />
       </span>
       <SessionStateIcon state={session.state} />
-      <span className="shrink-0 text-2xs text-muted-foreground">{session.project.name}</span>
-      <span className="w-8 shrink-0 text-right text-2xs tabular-nums text-muted-foreground">{session.timeLabel}</span>
+      <span className="shrink-0 text-xs text-muted-foreground">{session.project.name}</span>
+      <span className="w-8 shrink-0 text-right text-xs tabular-nums text-muted-foreground">{session.timeLabel}</span>
     </CommandItem>
   )
 }
@@ -104,7 +104,7 @@ function SessionResultRow({ session, onOpen }: { session: SessionResultView; onO
 function MessageResultRow({ message, onOpen }: { message: MessageResultView; onOpen: SessionSearchPanelProps['onOpen'] }) {
   const Icon = message.author === 'user' ? User : MessageSquare
   return (
-    <CommandItem value={`message:${message.messageId}`} onSelect={() => onOpen(message.sessionId, message.messageId)} className="items-start gap-2.5 py-2">
+    <CommandItem value={`message:${message.messageId}`} onSelect={() => onOpen(message.sessionId, message.messageId)} className="items-start gap-2 py-2">
       <span className="flex size-5 shrink-0 items-center justify-center">
         <Icon className="size-3.5" aria-label={message.author === 'user' ? 'Your message' : 'Agent reply'} />
       </span>
@@ -112,8 +112,8 @@ function MessageResultRow({ message, onOpen }: { message: MessageResultView; onO
         <span className="line-clamp-2 text-xs text-muted-foreground">
           <HighlightedText text={message.snippet} matches={message.snippetMatches} />
         </span>
-        <span className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
-          <ProjectTile project={message.project} className="size-3.5 text-3xs" />
+        <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+          <ProjectTile project={message.project} className="size-3.5" />
           <span className="truncate">{message.sessionTitle}</span>
           <span aria-hidden="true">·</span>
           <span className="shrink-0 tabular-nums">{message.timeLabel}</span>

@@ -58,7 +58,7 @@ export function EffortPanel({
       <div className="grid grid-cols-[1.75rem_1fr_1.75rem] items-start gap-2">
         {model.fastMode && fast ? <FastToggle fast={fast} onFastChange={onFastChange} /> : <span />}
         <div className="flex min-w-0 flex-col items-center">
-          <span className="text-sm font-semibold text-foreground">{current?.label ?? model.label}</span>
+          <span className="text-row font-medium text-foreground">{current?.label ?? model.label}</span>
           <Button
             variant="ghost"
             size="2xs"
@@ -100,7 +100,7 @@ export function EffortPanel({
       ) : null}
 
       {options.length > 0 ? (
-        <div className="flex flex-col gap-3 border-t pt-3">
+        <div className="flex flex-col gap-3 pt-2">
           {options.map((option) => (
             <OptionRow key={option.id} option={option} onChange={(value) => onOptionChange(option.id, value)} />
           ))}
@@ -143,7 +143,7 @@ function OptionRow({ option, onChange }: { option: SessionOptionView; onChange: 
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between gap-3">
-        <span id={labelId} className={cn('text-sm', disabled && 'text-muted-foreground')}>
+        <span id={labelId} className={cn('text-row', disabled && 'text-muted-foreground')}>
           {option.label}
         </span>
         {option.kind === 'select' ? (

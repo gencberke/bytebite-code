@@ -14,7 +14,7 @@ function NativeSelect({ className, children, ...props }: React.ComponentProps<"s
       className={cn("relative flex w-full min-w-0 has-[:disabled]:opacity-50", className)}
     >
       <select
-        className="h-control-md w-full min-w-0 appearance-none truncate rounded-md border border-input bg-transparent pr-8 pl-2.5 text-sm shadow-xs transition-control focus-field disabled:pointer-events-none dark:bg-input/30"
+        className="h-control-md w-full min-w-0 appearance-none truncate rounded-md border border-input bg-transparent pr-8 pl-3 text-row shadow-xs transition-control focus-field disabled:pointer-events-none dark:bg-input/30"
         {...props}
       >
         {children}

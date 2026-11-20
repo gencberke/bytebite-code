@@ -25,7 +25,10 @@ type SessionRowProps = {
   actions?: ReactNode
 }
 
-/** Two-line session row of the project view: title, state and time; then branch, children, model. */
+/**
+ * Two-line session row of the project view: title, state and time; then the latest turn with
+ * child sessions, a worktree, the model and its provider's mark at its end.
+ */
 export function SessionRow({
   session,
   current,
@@ -50,7 +53,7 @@ export function SessionRow({
         {renaming && onRenameCommit && onRenameCancel ? (
           <SessionTitleEditor title={session.title} onCommit={onRenameCommit} onCancel={onRenameCancel} />
         ) : (
-          <span className={cn('min-w-0 flex-1 truncate text-row', session.unread && 'font-semibold')}>
+          <span className={cn('min-w-0 flex-1 truncate text-row', session.unread && 'font-medium')}>
             {session.title}
           </span>
         )}

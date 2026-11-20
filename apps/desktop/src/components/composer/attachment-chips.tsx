@@ -41,6 +41,7 @@ export function AttachmentChips({ attachments, onRemove, onInspect }: Attachment
               label={`Remove ${attachment.name}`}
               tooltip="Remove"
               onClick={() => onRemove(attachment.id)}
+              // ui-check-ignore box: a control keeps its edge where it overlaps the thumbnail
               className="absolute -top-2 -right-2 z-10 rounded-full border text-muted-foreground before:absolute before:top-1/2 before:right-0 before:size-control-xs before:-translate-y-1/2 hover:text-foreground"
             >
               <X className="size-3" />
@@ -60,9 +61,11 @@ function AttachmentChip({ attachment, number }: { attachment: AttachmentView; nu
     <div
       title={unavailable ? `${attachment.name} is no longer available` : attachment.name}
       className={cn(
-        // Inside the Inspect button, the edge answers the pointer.
-        'relative flex size-14 flex-col items-center justify-center gap-1 overflow-hidden rounded-md border bg-chat-canvas text-muted-foreground transition-control group-hover/attachment:border-ring',
-        unavailable && 'border-dashed'
+        // The user's tint, as on a sent attachment, sets it off from the composer; no edge.
+        // Inside the Inspect button a wash, laid over a preview too, answers the pointer.
+        'relative flex size-14 flex-col items-center justify-center gap-1 overflow-hidden rounded-md bg-inset text-muted-foreground after:pointer-events-none after:absolute after:inset-0 after:bg-accent after:opacity-0 after:transition-opacity group-hover/attachment:after:opacity-100',
+        // ui-check-ignore box: a dashed edge marks an attachment that is no longer available
+        unavailable && 'border border-dashed'
       )}
     >
       {attachment.previewUrl && !unavailable ? (
@@ -72,11 +75,11 @@ function AttachmentChip({ attachment, number }: { attachment: AttachmentView; nu
       ) : (
         <>
           <Icon className="size-4" />
-          <span className="max-w-12 truncate text-3xs">{attachment.name}</span>
+          <span className="max-w-12 truncate text-xs">{attachment.name}</span>
         </>
       )}
       {attachment.kind === 'image' ? (
-        <span className="absolute bottom-0.5 left-0.5 rounded-xs bg-background/80 px-0.5 font-mono text-3xs text-foreground">
+        <span className="absolute bottom-0.5 left-0.5 rounded-xs bg-background/80 px-0.5 font-mono text-xs text-foreground">
           #{number}
         </span>
       ) : null}

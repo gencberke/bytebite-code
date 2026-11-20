@@ -18,10 +18,10 @@ export function QueuedMessages({ messages, canSteer, onSteer, onDelete }: Queued
     <section
       data-slot="queued-messages"
       aria-label="Queued messages"
-      className="rounded-lg border bg-card text-xs text-card-foreground"
+      className="surface-card text-xs"
     >
       <header className="px-3 pt-2 pb-1 text-muted-foreground">Queued · {messages.length}</header>
-      <ul className="max-h-40 divide-y overflow-y-auto">
+      <ul className="flex max-h-40 flex-col overflow-y-auto pb-1">
         {messages.map((message) => (
           <li key={message.id} className="flex items-center gap-2 px-3 py-1.5">
             <ListEnd className="size-3.5 shrink-0 text-muted-foreground" />

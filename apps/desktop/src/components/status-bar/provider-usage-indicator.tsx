@@ -39,13 +39,13 @@ export function ProviderUsageIndicator({ usage, defaultOpen }: ProviderUsageIndi
         className="w-80 p-0 text-xs"
         onFocusOutside={defaultOpen ? stayOpen : undefined}
       >
-        <div className="flex items-baseline justify-between gap-3 border-b px-3 py-2">
-          <span className="font-medium text-foreground">Usage</span>
+        <div className="flex items-baseline justify-between gap-3 px-3 pt-3 pb-1">
+          <span className="font-medium text-muted-foreground">Usage</span>
           <span className="text-muted-foreground">{usage.updatedLabel}</span>
         </div>
-        <ul className="flex flex-col divide-y">
+        <ul className="flex flex-col gap-6 px-3 pt-3 pb-3">
           {usage.providers.map((entry) => (
-            <li key={entry.provider.name} className="flex flex-col gap-3 px-3 py-3">
+            <li key={entry.provider.name} className="flex flex-col gap-3">
               <div className="flex items-center gap-2 text-foreground">
                 <ProviderMark provider={entry.provider} />
                 <span className="font-medium">{entry.provider.name}</span>

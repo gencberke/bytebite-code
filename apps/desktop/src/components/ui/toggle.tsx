@@ -13,10 +13,10 @@ const toggleVariants = cva(
       },
       size: {
         // The same heights as Button (STYLEGUIDE, Controls).
-        xs: "h-control-xs min-w-control-xs rounded-sm px-1.5 text-xs [&_svg:not([class*='size-'])]:size-3.5",
+        xs: "h-control-xs min-w-control-xs px-1.5 text-xs [&_svg:not([class*='size-'])]:size-3.5",
         sm: "h-control-sm min-w-control-sm px-2 text-row",
-        default: "h-control-md min-w-control-md px-2.5 text-sm",
-        lg: "h-control-lg min-w-control-lg px-3 text-sm",
+        default: "h-control-md min-w-control-md px-3 text-row",
+        lg: "h-control-lg min-w-control-lg px-4 text-row",
       },
     },
     defaultVariants: {

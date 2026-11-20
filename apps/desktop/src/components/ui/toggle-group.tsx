@@ -23,7 +23,8 @@ function ToggleGroup({
       data-slot="toggle-group"
       data-size={size}
       className={cn(
-        "inline-flex w-fit items-center gap-0.5 rounded-md bg-secondary p-0.5",
+        // It holds rounded-md items, so it takes the next radius step (STYLEGUIDE, Radius and elevation).
+        "inline-flex w-fit items-center gap-0.5 rounded-lg bg-secondary p-0.5",
         className
       )}
       {...props}
@@ -47,8 +48,8 @@ function ToggleGroupItem({
       data-slot="toggle-group-item"
       data-size={size}
       className={cn(
-        "inline-flex min-w-0 shrink-0 items-center justify-center gap-1.5 rounded-sm text-xs font-medium whitespace-nowrap text-muted-foreground select-none transition-control focus-ring hover:text-foreground disabled:pointer-events-none disabled:opacity-50 border border-transparent data-[state=on]:border-border data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs dark:data-[state=on]:bg-accent-pressed [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
-        size === "sm" ? "h-control-2xs px-2" : "h-control-xs px-2.5",
+        "inline-flex min-w-0 shrink-0 items-center justify-center gap-1.5 rounded-md text-xs font-medium whitespace-nowrap text-muted-foreground select-none transition-control focus-ring hover:text-foreground disabled:pointer-events-none disabled:opacity-50 border border-transparent data-[state=on]:border-border data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs dark:data-[state=on]:bg-accent-pressed [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
+        size === "sm" ? "h-control-2xs px-2" : "h-control-xs px-3",
         className
       )}
       {...props}

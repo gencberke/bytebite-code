@@ -17,10 +17,10 @@ function Input({
       data-slot="input"
       data-variant={variant}
       className={cn(
-        "h-control-md w-full min-w-0 bg-transparent text-sm placeholder:text-muted-foreground disabled:pointer-events-none disabled:opacity-50",
+        "h-control-md w-full min-w-0 bg-transparent text-row placeholder:text-muted-foreground disabled:pointer-events-none disabled:opacity-50",
         variant === "plain"
           ? "outline-none"
-          : "rounded-md border border-input px-2.5 shadow-xs transition-control focus-field file:inline-flex file:h-control-xs file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground aria-invalid:border-destructive dark:bg-input/30",
+          : "rounded-md border border-input px-3 shadow-xs transition-control focus-field file:inline-flex file:h-control-xs file:border-0 file:bg-transparent file:text-row file:font-medium file:text-foreground aria-invalid:border-destructive dark:bg-input/30",
         className
       )}
       {...props}

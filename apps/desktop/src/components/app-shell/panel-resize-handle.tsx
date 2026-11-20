@@ -60,7 +60,7 @@ export function PanelResizeHandle({ edge, label, width, min, max, onWidthChange 
         edge === 'right' ? '-right-1' : '-left-1'
       )}
     >
-      {/* The line sits exactly on the panel's own border, so the edge appears to light up. */}
+      {/* The line sits exactly on the panel's edge, so the edge appears to light up. */}
       <span
         className={cn(
           'absolute inset-y-0 w-px bg-transparent transition-colors group-hover:bg-ring/50 group-focus-visible:bg-ring group-active:bg-ring',

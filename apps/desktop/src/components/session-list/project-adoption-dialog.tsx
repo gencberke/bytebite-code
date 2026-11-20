@@ -64,9 +64,9 @@ export function ProjectAdoptionDialog({
               : 'Merge the session’s files into the project root. Review every conflict before moving.'}
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-3 text-sm" data-slot="project-adoption" data-phase={preview?.phase ?? 'choose'}>
+        <div className="space-y-3 text-row" data-slot="project-adoption" data-phase={preview?.phase ?? 'choose'}>
           <p className="truncate font-medium">{view.title}</p>
-          <div className="space-y-1 rounded-lg border bg-muted/30 p-3 text-xs">
+          <div className="surface-inset space-y-1 p-3 text-xs">
             <p className="break-all font-mono">{view.source}</p>
             {preview ? (
               <>
@@ -109,7 +109,7 @@ export function ProjectAdoptionDialog({
           ) : (
             <>
               {preview.files.length ? (
-                <div className="divide-y rounded-lg border">
+                <div className="surface-inset flex flex-col gap-1 p-1">
                   {preview.files.map((file) => (
                     <div key={file.path} className="space-y-2 p-3">
                       <div className="flex justify-between gap-2 text-xs">

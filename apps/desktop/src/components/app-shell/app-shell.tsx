@@ -127,10 +127,7 @@ export function AppShell({
           <div
             data-slot="app-panel"
             data-translucent={translucentConversation || undefined}
-            className={cn(
-              'flex min-w-0 flex-1 overflow-hidden rounded-xl border text-foreground',
-              translucentConversation ? 'bg-panel/(--translucent-conversation)' : 'bg-panel'
-            )}
+            className="surface-panel flex min-w-0 flex-1 overflow-hidden text-foreground"
           >
             <main className="flex min-w-0 flex-1 flex-col">{children}</main>
             {rightPanel ? (

@@ -62,7 +62,7 @@ export function FileChangeCard({
         )}
       </div>
       {expanded && (
-        <div className="mt-1 mb-2 ml-7 flex flex-col gap-1">
+        <div className="mt-1 mb-2 ml-6 flex flex-col gap-1">
           {file.diffUnavailable ? (
             <p role="status" className="text-xs text-chat-foreground-faint">
               Line diff unavailable.

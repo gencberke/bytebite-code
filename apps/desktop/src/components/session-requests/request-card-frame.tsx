@@ -67,11 +67,11 @@ export function RequestCardFrame({
         className
       )}
     >
-      <header className="flex items-start gap-2 px-4 pt-3.5">
+      <header className="flex items-start gap-2 px-4 pt-4">
         {icon && (
           <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center text-agent-question">{icon}</span>
         )}
-        <h3 className="line-clamp-2 min-w-0 flex-1 text-sm font-semibold">{title}</h3>
+        <h3 className="line-clamp-2 min-w-0 flex-1 text-sm font-medium">{title}</h3>
         {onCancel && (
           <IconButton
             size="xs"

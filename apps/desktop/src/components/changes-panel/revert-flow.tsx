@@ -75,7 +75,7 @@ export function RevertFlow({
         </DialogHeader>
         {view.phase !== 'unavailable' ? (
           <>
-            <div className="space-y-2 text-sm">
+            <div className="space-y-2 text-row">
               <p>
                 {view.removedTurns} {view.removedTurns === 1 ? 'turn' : 'turns'} · {view.queuedWork} queued{' '}
                 {view.queuedWork === 1 ? 'message' : 'messages'}
@@ -83,7 +83,7 @@ export function RevertFlow({
               {view.affectedPaths.length ? (
                 <ul
                   aria-label="Affected files"
-                  className="max-h-40 overflow-y-auto rounded-lg border bg-editor-surface px-3 py-2 font-mono text-xs"
+                  className="surface-inset max-h-40 overflow-y-auto px-3 py-2 font-mono text-xs"
                 >
                   {view.affectedPaths.map((path) => (
                     <li key={path} className="break-all py-1">
@@ -95,7 +95,7 @@ export function RevertFlow({
                 <p className="text-muted-foreground">No workspace file changes.</p>
               )}
             </div>
-            <div className="space-y-1 rounded-lg border px-3 py-2 text-xs">
+            <div className="surface-inset space-y-1 px-3 py-2 text-xs">
               <p className="font-medium">Mock backup destination</p>
               <p className="break-all font-mono text-muted-foreground">{view.backupDestination}</p>
               <p className="text-muted-foreground">Preview only. No backup is written; retention is not defined.</p>

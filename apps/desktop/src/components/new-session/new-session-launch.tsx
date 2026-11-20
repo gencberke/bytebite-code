@@ -1,5 +1,6 @@
 import { CircleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { HammerheadArt } from '@/components/brand/hammerhead-art'
 import type { LaunchLocationView } from './new-session-view'
 
 type NewSessionLaunchProps = {
@@ -15,16 +16,17 @@ type NewSessionLaunchProps = {
 /**
  * The empty session view (orca-screens.md, answer 8): the launch choices sit above the
  * composer, and sending the first message starts the session with them. After Capy it has no
- * visible title: a faint dot texture marks the empty canvas and the composer floats a little
- * above its middle.
+ * visible title: the app's hammerhead, faint, rises behind the empty canvas and the composer
+ * floats a little above its middle.
  */
 export function NewSessionLaunch({ location, controls, composer, gitKnown = true, notice }: NewSessionLaunchProps) {
   return (
     <div
       data-slot="new-session"
-      className="backdrop-dither flex min-h-0 flex-1 flex-col overflow-y-auto px-3 text-chat-foreground"
+      className="relative isolate flex min-h-0 flex-1 flex-col overflow-y-auto px-3 text-chat-foreground"
     >
-      <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-1 flex-col justify-center gap-3 pt-10 pb-24">
+      <HammerheadArt size="hero" className="absolute top-8 right-8 -z-10" />
+      <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-1 flex-col justify-center gap-3 pt-12 pb-24">
         <h1 className="sr-only">New session</h1>
         <div className="flex flex-wrap items-center gap-1.5">{controls}</div>
         {notice}

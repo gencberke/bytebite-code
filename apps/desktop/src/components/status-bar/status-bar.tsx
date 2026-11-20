@@ -19,7 +19,7 @@ export function StatusBar({ onOpenSettings, children }: StatusBarProps) {
   return (
     <footer
       data-slot="status-bar"
-      className="flex h-bar shrink-0 items-center gap-0.5 border-t border-sidebar-border px-2 text-sidebar-secondary-foreground"
+      className="flex h-bar shrink-0 items-center gap-0.5 px-2 text-sidebar-secondary-foreground"
     >
       {onOpenSettings ? (
         <StatusBarIcon label="Settings" hint={<ShortcutHint id="open-settings" />} onClick={onOpenSettings}>

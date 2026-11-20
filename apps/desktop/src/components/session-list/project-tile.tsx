@@ -20,6 +20,7 @@ export function ProjectTile({ project, className }: { project: ProjectView; clas
       data-slot="project-tile"
       aria-hidden="true"
       className={cn(
+        // ui-check-ignore type-scale, font-weight: the initials are a mark drawn to the tile's size, like an icon
         'flex size-5 shrink-0 items-center justify-center rounded-xs text-3xs font-semibold uppercase',
         tileColor[project.color],
         className

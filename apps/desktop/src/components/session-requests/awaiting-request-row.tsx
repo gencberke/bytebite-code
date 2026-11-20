@@ -11,15 +11,17 @@ export function AwaitingRequestRow({ kind, title }: AwaitingRequestRowProps) {
   return (
     <div
       data-slot="awaiting-request-row"
-      className="flex min-h-control-sm min-w-0 items-center gap-2 px-1 text-sm text-chat-foreground-faint"
+      className="flex min-h-control-sm min-w-0 items-center gap-1 px-1 text-sm text-chat-foreground-faint"
     >
       <span className="flex size-4 shrink-0 items-center justify-center">
         <Icon aria-hidden="true" className="size-3.5 text-agent-question" />
       </span>
-      <span className="shrink-0 text-chat-foreground motion-safe:animate-pulse">
-        {kind === 'approval' ? 'Awaiting approval:' : 'Awaiting answer:'}
+      <span className="flex min-w-0 flex-1 items-center gap-2">
+        <span className="shrink-0 text-chat-foreground motion-safe:animate-pulse">
+          {kind === 'approval' ? 'Awaiting approval:' : 'Awaiting answer:'}
+        </span>
+        <span className="truncate">{title}</span>
       </span>
-      <span className="truncate">{title}</span>
     </div>
   )
 }

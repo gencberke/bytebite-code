@@ -16,12 +16,12 @@ export function PlanCard({ plan, defaultExpanded = false }: { plan: PlanView; de
       <BlockHeader icon={<ClipboardList className="size-3.5" />} actions={<CopyButton text={plan.text} label="Copy plan" />}>
         Plan
       </BlockHeader>
-      <div className={long && !expanded ? 'relative max-h-60 overflow-hidden' : undefined}>
-        <ChatMarkdown text={plan.text} className="px-3 py-2.5 text-sm text-chat-foreground" />
-        {long && !expanded ? <div className="absolute inset-x-0 bottom-0 h-12 bg-linear-to-t from-chat-code-surface" /> : null}
+      {/* A folded plan fades out at its foot; the well is translucent, so the text itself fades. */}
+      <div className={long && !expanded ? 'max-h-60 overflow-hidden history-fade' : undefined}>
+        <ChatMarkdown text={plan.text} className="px-3 py-2 text-sm text-chat-foreground" />
       </div>
       {long ? (
-        <div className="border-t border-chat-code-border p-1">
+        <div className="p-1">
           <Button variant="ghost" size="xs" className="text-chat-foreground-faint" onClick={() => setExpanded(!expanded)}>
             {expanded ? 'Show less' : 'Show full plan'}
           </Button>

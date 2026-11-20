@@ -55,6 +55,23 @@ const rules = [
     }
   },
   {
+    id: 'spacing-rhythm',
+    why: 'Padding, margins and gaps move on 4 px steps: 1, 2, 3, 4, 6, 8, then 12, 16 and 24 for layout. 0.5 and 1.5 (2 and 6 px) only inside a control.',
+    test: ({ base }) => {
+      const match =
+        /^-?(p|px|py|pt|pr|pb|pl|ps|pe|m|mx|my|mt|mr|mb|ml|ms|me|gap|gap-x|gap-y|space-x|space-y)-(\d+(?:\.\d+)?)$/.exec(
+          base
+        )
+      return Boolean(match) && ![0, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24].includes(Number(match[2]))
+    }
+  },
+  {
+    id: 'box',
+    why: 'Surfaces separate by tone, not by a box (STYLEGUIDE, Surfaces): a box comes from a surface recipe, a hairline is one side where two areas of the same tone meet.',
+    test: ({ base, file }) =>
+      !isPrimitive(file) && !file.endsWith('.fixture.tsx') && /^(border|border-[248]|divide-[xy](-\d)?)$/.test(base)
+  },
+  {
     id: 'control-height',
     why: 'A control or a one-line row takes a control height (`h-control-2xs` … `h-control-lg`) or a bar height (`h-bar`, `h-bar-sm`).',
     test: ({ base, file }) =>
@@ -111,18 +128,18 @@ const rules = [
   },
   {
     id: 'type-scale',
-    why: 'The type scale ends at `text-base` (STYLEGUIDE, Typography).',
-    test: ({ base }) => /^text-(lg|xl|[2-9]xl)$/.test(base)
+    why: 'Four sizes: `text-xs` 12, `text-row` 13, `text-sm` 14 for what is read, `text-title` (STYLEGUIDE, Typography).',
+    test: ({ base }) => /^text-(2xs|3xs|base|lg|xl|[2-9]xl)$/.test(base)
   },
   {
     id: 'font-weight',
-    why: 'Three weights: normal, medium, semibold.',
-    test: ({ base }) => /^font-(thin|extralight|light|bold|extrabold|black)$/.test(base)
+    why: 'Two weights: normal and medium. Emphasis an author wrote in Markdown is the one exception and says so.',
+    test: ({ base }) => /^font-(thin|extralight|light|semibold|bold|extrabold|black)$/.test(base)
   },
   {
     id: 'radius',
-    why: 'Radii are xs, sm, md, lg, xl and full (STYLEGUIDE, Radius and elevation).',
-    test: ({ base }) => /^rounded(-(t|r|b|l|s|e|tl|tr|bl|br|ss|se|es|ee))?(-(2xl|3xl|4xl))?$/.test(base)
+    why: 'Radii are md 8, lg 12, xl 16 and full; xs 4 for small marks (STYLEGUIDE, Radius and elevation).',
+    test: ({ base }) => /^rounded(-(t|r|b|l|s|e|tl|tr|bl|br|ss|se|es|ee))?(-(sm|2xl|3xl|4xl))?$/.test(base)
   },
   {
     id: 'elevation',

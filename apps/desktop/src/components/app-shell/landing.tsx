@@ -1,4 +1,5 @@
 import { FolderPlus, MessageSquarePlus } from 'lucide-react'
+import { HammerheadArt } from '@/components/brand/hammerhead-art'
 import { ShortcutList } from '@/components/shortcuts/shortcut-list'
 import { Button } from '@/components/ui/button'
 
@@ -7,14 +8,12 @@ type LandingProps = {
   onAddProject: () => void
 }
 
-/** The center pane when no session is open: the one thing to do next, then the shortcuts. */
+/** The center pane when no session is open: the app's mark, the one thing to do next, then the shortcuts. */
 export function Landing({ onNewSession, onAddProject }: LandingProps) {
   return (
     <div data-slot="landing" className="flex flex-1 items-center justify-center px-6">
-      <div className="flex w-full max-w-sm flex-col items-center gap-5 text-center">
-        <span className="flex size-11 items-center justify-center rounded-xl border bg-card text-chat-foreground shadow-xs">
-          <MessageSquarePlus className="size-5" />
-        </span>
+      <div className="flex w-full max-w-sm flex-col items-center gap-6 text-center">
+        <HammerheadArt size="mark" />
         <div className="flex flex-col gap-1">
           <h1 className="text-title text-chat-foreground-strong">No session open</h1>
           <p className="text-sm text-chat-foreground-faint">Open a session from the sidebar, or start a new one.</p>
@@ -29,7 +28,7 @@ export function Landing({ onNewSession, onAddProject }: LandingProps) {
             Add project
           </Button>
         </div>
-        <div className="mt-2 w-full max-w-64 border-t pt-5">
+        <div className="mt-2 w-full max-w-64 pt-2">
           <ShortcutList
             ids={[
               'new-session',

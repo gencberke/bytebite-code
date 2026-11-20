@@ -23,7 +23,7 @@ export function WorkControlDock({
       <QueuedMessages messages={view.messages} canSteer={view.canSteer} onDelete={onDelete} onSteer={onSteer} />
       {(view.paused ?? !!view.pausedReason) && view.messages.length ? (
         <div
-          className="flex items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2 text-card-foreground"
+          className="surface-card flex items-center justify-between gap-3 px-3 py-2"
           role="status"
         >
           <div className="min-w-0">
@@ -40,7 +40,7 @@ export function WorkControlDock({
       {view.steer ? (
         <div
           data-steer-status={view.steer.status}
-          className="flex items-start gap-1.5 rounded-lg border bg-card px-3 py-2"
+          className="surface-card flex items-start gap-1.5 px-3 py-2 text-chat-foreground-faint"
           role="status"
         >
           {view.steer.status === 'submitting' ? (

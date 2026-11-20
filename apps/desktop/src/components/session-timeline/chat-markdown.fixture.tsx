@@ -27,7 +27,7 @@ function FileLinksDemo() {
     <OpenFileContext.Provider value={setOpened}>
       <ChatFrame>
         <AssistantMessage message={fileLinksAnswer} />
-        <p className="text-2xs text-muted-foreground">Opened: {opened ? fileReferenceLabel(opened) : 'nothing yet'}</p>
+        <p className="text-xs text-muted-foreground">Opened: {opened ? fileReferenceLabel(opened) : 'nothing yet'}</p>
       </ChatFrame>
     </OpenFileContext.Provider>
   )

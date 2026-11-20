@@ -161,13 +161,13 @@ export function ErrorLogDialog({ view, onClose, onRetry }: { view: ErrorLogView;
           <DialogDescription className="break-all font-mono text-xs">{view.path}</DialogDescription>
         </DialogHeader>
         {view.status === 'loading' ? (
-          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+          <p role="status" className="flex items-center gap-2 text-row text-muted-foreground">
             <Spinner />
             Reading log…
           </p>
         ) : view.status === 'error' ? (
           <div role="alert" className="space-y-3">
-            <p className="text-sm text-destructive">{view.error}</p>
+            <p className="text-row text-destructive">{view.error}</p>
             <Button variant="outline" onClick={onRetry}>
               Retry reading log
             </Button>
@@ -175,7 +175,7 @@ export function ErrorLogDialog({ view, onClose, onRetry }: { view: ErrorLogView;
         ) : (
           <pre
             aria-label="Error log contents"
-            className="max-h-80 overflow-auto rounded-lg border bg-editor-surface p-3 font-mono text-xs whitespace-pre-wrap"
+            className="max-h-80 overflow-auto surface-inset p-3 font-mono text-xs whitespace-pre-wrap"
           >
             {view.content || 'No errors recorded.'}
           </pre>

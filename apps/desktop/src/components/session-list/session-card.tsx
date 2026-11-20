@@ -20,7 +20,10 @@ type SessionCardProps = {
   onToggleChildren?: () => void
 }
 
-/** Full session card of the activity view: project and state, title, preview, meta line. */
+/**
+ * Session card of the activity view, three lines: project, state and time; the title; the latest
+ * turn with the model and its provider's mark at its end.
+ */
 export function SessionCard({
   session,
   current,
@@ -35,7 +38,7 @@ export function SessionCard({
   const labelled = showStateLabel && session.state !== 'idle'
 
   return (
-    <SessionSurface label={session.title} current={current} onSelect={onSelect} className="gap-1 px-2.5 py-2">
+    <SessionSurface label={session.title} current={current} onSelect={onSelect} className="gap-1 px-3 py-2">
       <div className="flex min-w-0 items-center gap-2">
         <ProjectTile project={session.project} className="size-4" />
         <span className="min-w-0 flex-1 truncate text-xs text-sidebar-secondary-foreground">{session.project.name}</span>
@@ -45,19 +48,17 @@ export function SessionCard({
         </span>
       </div>
       {renaming && onRenameCommit && onRenameCancel ? (
-        <SessionTitleEditor title={session.title} onCommit={onRenameCommit} onCancel={onRenameCancel} className="text-sm" />
+        <SessionTitleEditor title={session.title} onCommit={onRenameCommit} onCancel={onRenameCancel} className="text-row" />
       ) : (
         <span
           className={cn(
-            // The title is what the card is read by: one step above the row text.
-            'truncate text-sm',
-            session.unread && 'font-semibold'
+            'truncate text-row',
+            session.unread && 'font-medium'
           )}
         >
           {session.title}
         </span>
       )}
-      <p className="truncate text-xs text-muted-foreground">{session.preview}</p>
       <SessionMetaLine
         session={session}
         childrenExpanded={childrenExpanded}

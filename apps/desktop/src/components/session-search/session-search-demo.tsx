@@ -13,10 +13,10 @@ export function SessionSearchPanelDemo({ initialQuery = '' }: { initialQuery?: s
   const [opened, setOpened] = useState<string>()
   return (
     <div className="flex flex-col gap-2">
-      <div className="overflow-hidden rounded-lg border bg-popover shadow-floating">
+      <div className="surface-floating overflow-hidden">
         <SessionSearchPanel query={query} onQueryChange={setQuery} results={searchSamples(query)} onOpen={(session, message) => setOpened(message ? `${session} at ${message}` : session)} />
       </div>
-      <p className="text-2xs text-muted-foreground">Opened: {opened ?? 'nothing yet'}</p>
+      <p className="text-xs text-muted-foreground">Opened: {opened ?? 'nothing yet'}</p>
     </div>
   )
 }

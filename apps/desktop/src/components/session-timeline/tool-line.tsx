@@ -78,14 +78,16 @@ export function ToolLine({
         </DisclosureRow>
       ) : (
         <div className="flex min-h-control-sm min-w-0 items-center gap-2 px-1 text-sm text-chat-foreground-faint">
-          <span className="flex size-4 shrink-0 items-center justify-center">{icon}</span>
-          <span className="flex min-w-0 flex-1 items-center gap-2">{label}</span>
+          <span className="flex min-w-0 flex-1 items-center gap-1">
+            <span className="flex size-4 shrink-0 items-center justify-center">{icon}</span>
+            <span className="flex min-w-0 flex-1 items-center gap-2">{label}</span>
+          </span>
           <ToolCallResult call={call} />
           <span className="size-3.5 shrink-0" />
         </div>
       )}
       {expanded && hasDetail && (
-        <div className="mt-1 mb-2 ml-7 flex flex-col gap-2">
+        <div className="mt-1 mb-2 ml-6 flex flex-col gap-2">
           {renderDetails ? (
             renderDetails()
           ) : (
@@ -126,7 +128,7 @@ export function ToolDetailContent({
           <CopyButton text={displayed} label="Copy output" disabled={copyDisabled} className="absolute top-0 right-0" />
           <pre
             className={cn(
-              'max-h-64 overflow-auto pr-9 pl-3 font-mono text-chat-code whitespace-pre-wrap',
+              'max-h-64 overflow-auto pr-8 pl-3 font-mono text-chat-code whitespace-pre-wrap',
               failed ? 'text-destructive' : 'text-chat-foreground-faint'
             )}
           >

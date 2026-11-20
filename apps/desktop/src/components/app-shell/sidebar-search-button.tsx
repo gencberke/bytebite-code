@@ -13,7 +13,7 @@ export function SidebarSearchButton({ onOpen }: { onOpen: () => void }) {
     >
       <Search className="size-4 shrink-0" />
       <span className="flex-1 truncate">Search sessions</span>
-      <ShortcutHint id="search-sessions" className="text-2xs text-muted-foreground" />
+      <ShortcutHint id="search-sessions" className="text-xs text-muted-foreground" />
     </RowButton>
   )
 }

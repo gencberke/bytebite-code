@@ -3,18 +3,19 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/class-names'
 import type { ChoiceView } from './settings-view'
 
-/** A titled group of settings rows in one card. */
+/** A titled group of settings rows in one inset well. */
 export function SettingsGroup({ title, description, action, children }: { title: string; description?: string; action?: ReactNode; children: ReactNode }) {
   return (
-    <section aria-label={title} className="flex flex-col gap-2.5">
-      <header className="flex items-end gap-3 px-1">
+    <section aria-label={title} className="flex flex-col gap-3">
+      {/* The title starts where the rows' text starts inside the well. */}
+      <header className="flex items-end gap-3 px-4">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <h2 className="text-sm font-semibold text-foreground">{title}</h2>
+          <h2 className="text-row font-medium text-foreground">{title}</h2>
           {description ? <p className="text-xs text-muted-foreground">{description}</p> : null}
         </div>
         {action}
       </header>
-      <div className="surface-card flex flex-col divide-y">{children}</div>
+      <div className="surface-inset flex flex-col py-1">{children}</div>
     </section>
   )
 }
@@ -27,7 +28,7 @@ export function SettingsRow({ label, description, disabled, children }: { label:
   return (
     <div className={cn('flex min-h-13 items-center gap-6 px-4 py-3', disabled && 'opacity-50')}>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <div className="text-sm text-foreground">{label}</div>
+        <div className="text-row text-foreground">{label}</div>
         {description ? <div className="text-xs text-muted-foreground">{description}</div> : null}
       </div>
       {children}
