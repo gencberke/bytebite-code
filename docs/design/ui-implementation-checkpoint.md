@@ -19,6 +19,11 @@ against it and no real-app pair is accepted; that pass, and pinning the baseline
 the surface table included, predates it and is history, as is the earlier
 [mock-first register](mock-first-baseline.md) of working states.
 
+**Managed workspace launch:** `new-session/new-session:managedPickerOpen`,
+`new-session/launch-connection:managedDetailsOpen` and
+`session-list/workspace-session:managed` are provisional states of existing
+composites, pending owner acceptance in [GEN-18](https://linear.app/gencberke/issue/GEN-18).
+
 **What is connected (code scan, 2026-11-20):** entries below that call these
 fixture-only or unconnected are out of date. Connected in the real app: bounded
 paging with the top-edge loader, the queue (add, remove, resume), permission and

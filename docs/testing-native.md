@@ -179,7 +179,7 @@ Run from the repository root:
 | `pnpm test:native --history --live --case H6` | One actual gpt-6-luna / medium file-writing Turn, Quit/relaunch and zero-replay trace. Explicit only; never part of `pnpm check`. |
 | `pnpm test:native --foundation` | Session foundation cases N1-completed, N1-pending, N1-failure, N2–N5 (`--case N1` selects the three N1 cases). No live cases. |
 | `pnpm test:native --continuation` | Continuation cases T1–T8; `--live` adds LT1–LT2 (`--case LT1` or `LT2` implies live). |
-| `pnpm test:native --projects` | Project and session cases PJ1–PJ6, PJMigration-success, PJMigration-rollback (`--case PJMigration` selects both). No live cases. |
+| `pnpm test:native --projects` | Project and session cases PJ1–PJ6, PJManaged, PJMigration-success and PJMigration-rollback (`--case PJMigration` selects both). No live cases. |
 | `pnpm test:native --claude` | Scripted Claude cases CS1–CS5, which run without a live model; `--claude --live` runs CL1–CL6 against installed Claude. |
 | `pnpm test:native --work-modes` | Scripted WM-Codex and WM-Claude; `--live` runs WML-Codex, WML-Claude and, by `--case`, WML-Claude-restrictions. |
 | `pnpm test:native --paged-history` | Paged-history cases PH1–PH9. No live cases. |
@@ -449,7 +449,7 @@ still fails the transport guard; this is distinct from cumulative command output
 
 ## Projects and Sessions acceptance
 
-`tests/native/projects-and-sessions.mjs` adds PJ1–PJ6 and two genuine v3 migration
+`tests/native/projects-and-sessions.mjs` adds PJ1–PJ6, PJManaged and two genuine v3 migration
 cases to the default native run. Use `pnpm test:native --projects` or
 `--case PJ1` through `PJ6`; `--case PJMigration` runs success and rollback.
 Fixtures under `tests/fixtures/projects-and-sessions/` are an unchanged logical
@@ -457,6 +457,10 @@ dump from the accepted 1b native N2 run, with provenance and hashes.
 
 Project creation needs the real macOS folder chooser, beyond the embedded
 WebDriver's DOM input. `SPHYRNA_MANUAL_PICKER=1 pnpm check` (or the focused native
+Use `pnpm test:native --built --projects --case PJManaged` for the managed
+workspace launch and relaunch without a preselected workspace. The case uses
+isolated app data outside the checkout and captures the picker, connection
+details and workspace notice alongside their fixtures in light and dark.
 command) opts into an actual-input handoff: same-byte executables are linked into
 a temporary copy of the existing acceptance app identity. No signing or OS
 permission change occurs. `artifacts/native/picker-request.json` identifies each

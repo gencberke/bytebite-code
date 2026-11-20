@@ -1,7 +1,7 @@
 import type { Command, CommandReceipt, EngineEvent, SessionControl, Snapshot } from '../generated/contracts'
 import type { HistoryReader } from './history-reader'
 import type { ConversationSource } from './conversation-source'
-import type { WorkspaceSource } from './workspace-source'
+import type { MockWorkspaceSource, WorkspaceSource } from './workspace-source'
 import type { WorkControlSource } from './work-control-source'
 import type { ProviderSource } from './provider-source'
 import type { ChangesSource } from './changes-source'
@@ -37,6 +37,7 @@ export interface SessionSource {
   readonly historyReader: HistoryReader
   readonly conversation?: ConversationSource
   readonly workspaces?: WorkspaceSource
+  readonly mockWorkspaces?: MockWorkspaceSource
   readonly workControl?: WorkControlSource
   readonly providers?: ProviderSource
   readonly changes?: ChangesSource

@@ -92,7 +92,7 @@ export class CodexApp {
   async open() {
     await mkdir(this.control, { recursive: true })
     await mkdir(this.trace, { recursive: true })
-    if (!this.workspace) {
+    if (!this.workspace && !this.managedWorkspace) {
       this.workspace = await mkdtemp(join(tmpdir(), `sphyrna-${this.id}-`))
       await mkdir(join(this.workspace, '.codex'), { recursive: true })
       await writeFile(join(this.workspace, 'fixture.txt'), 'SPHYRNA fixture 42\n')
@@ -117,6 +117,14 @@ export class CodexApp {
       await mkdir(join(this.discoveryRoot, 'home', '.local', 'bin'), { recursive: true })
     }
     Object.assign(env, this.environment)
+    if (this.managedWorkspace) {
+      assert.ok(
+        !Object.hasOwn(process.env, 'SPHYRNA_WORKSPACE') && !Object.hasOwn(env, 'SPHYRNA_WORKSPACE'),
+        'Managed launch requires the host workspace override to be absent'
+      )
+    } else {
+      env.SPHYRNA_WORKSPACE ??= this.workspace
+    }
     this.browser = await this.service.startWdioSession(
       this.service.createTauriCapabilities(this.binary, {
         driverProvider: 'embedded',

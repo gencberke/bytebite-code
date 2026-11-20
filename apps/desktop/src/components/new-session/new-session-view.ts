@@ -11,10 +11,10 @@ export type ProviderInstanceView = {
   unavailableReason?: string
 }
 
-/** Where the session works: the session's folder is a project, or a plain folder (O24). */
+/** Where the session works: the root of a project or a projectless workspace (O24). */
 export type LaunchLocationView =
   | { kind: 'project'; project: ProjectView; git?: GitCheckoutView }
-  /** An empty path: no folder is chosen yet. */
+  /** A managed workspace's path is allocated on first send. */
   | { kind: 'folder'; path: string; managed?: boolean; git?: GitCheckoutView }
 
 export type GitCheckoutView = {

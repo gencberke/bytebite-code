@@ -11,15 +11,20 @@ export type WorkspaceMove = {
   error?: string
   blockedReason?: string
 }
-export type WorkspaceState = {
+export type MockWorkspaceState = {
   move?: WorkspaceMove
   titles: Record<string, 'pending' | 'generated' | 'fallback'>
 }
 export interface WorkspaceSource {
-  readonly managedLaunch: true
   readonly managedWorkspace: string
+  /** The host explicitly seeded a plain workspace for a native fixture. */
+  readonly fixtureFolder?: boolean
+}
+
+/** Simulates relocation and title progress for the isolated mock. */
+export interface MockWorkspaceSource {
   workspaceUnavailableReason(workspace: string): string | undefined
-  read(): WorkspaceState
+  read(): MockWorkspaceState
   subscribe(listener: () => void): () => void
   preview(sessionId: string, target: { projectId: string } | { name: string }): Promise<void>
   resolve(path: string, choice: WorkspaceChoice): void

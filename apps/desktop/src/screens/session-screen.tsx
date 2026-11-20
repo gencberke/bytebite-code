@@ -243,9 +243,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
     onToggleUnread: () => {
       void action({ kind: 'markSession', commandId: controller.commandId(), sessionId: row.id, unread: !row.unread })
     },
-    onMove: !row.projectId && controller.source.workspaces ? () => setAdopting(row) : undefined,
+    onMove: !row.projectId && controller.source.mockWorkspaces ? () => setAdopting(row) : undefined,
     onPromote:
-      row.projectId || controller.source.workspaces
+      row.projectId || controller.source.mockWorkspaces
         ? undefined
         : () => {
             void action({ kind: 'promoteFolder', commandId: controller.commandId(), folder: row.workspace })
@@ -416,17 +416,19 @@ export function SessionScreen({ controller }: { controller: SessionController })
   ) : (
     composerContent
   )
+  const workspaceSource = controller.source.workspaces
+  const mockWorkspaces = controller.source.mockWorkspaces
+  const managed = workspaceSource !== undefined && !workspaceSource.fixtureFolder
+  const managedDraft = managed && !currentProject && workspace === workspaceSource.managedWorkspace
   const location = currentProject
     ? { kind: 'project' as const, project: projectView(currentProject, allProjects) }
     : {
         kind: 'folder' as const,
         path: workspace,
-        managed: workspace === controller.source.workspaces?.managedWorkspace
+        managed: managedDraft
       }
   const quit = () => void controller.quit()
-  const managed = !!controller.source.workspaces?.managedLaunch
-  const managedDraft = managed && !currentProject && workspace === controller.source.workspaces?.managedWorkspace
-  const adoption = state.workspaces?.move
+  const adoption = state.mockWorkspaces?.move
 
   if (settingsOpen && controller.source.providers)
     return (
@@ -587,7 +589,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 }
               />
             ) : null}
-            {adopting && controller.source.workspaces ? (
+            {adopting && mockWorkspaces ? (
               <ProjectAdoptionDialog
                 view={{
                   title: allSessions.find((row) => row.id === adopting.id)?.title ?? adopting.title,
@@ -596,17 +598,15 @@ export function SessionScreen({ controller }: { controller: SessionController })
                   preview: adoption
                 }}
                 onClose={() => {
-                  controller.source.workspaces!.dismiss()
+                  mockWorkspaces.dismiss()
                   setAdopting(undefined)
                 }}
                 onPreview={(target) => {
-                  void controller.source
-                    .workspaces!.preview(adopting.id, target)
-                    .catch((error) => controller.setError(String(error)))
+                  void mockWorkspaces.preview(adopting.id, target).catch((error) => controller.setError(String(error)))
                 }}
-                onResolve={(path, choice) => controller.source.workspaces!.resolve(path, choice)}
+                onResolve={(path, choice) => mockWorkspaces.resolve(path, choice)}
                 onConfirm={() => {
-                  void controller.source.workspaces!.confirm().catch((error) => controller.setError(String(error)))
+                  void mockWorkspaces.confirm().catch((error) => controller.setError(String(error)))
                 }}
               />
             ) : null}
@@ -639,13 +639,13 @@ export function SessionScreen({ controller }: { controller: SessionController })
                         const project = allProjects.find((candidate) => candidate.id === id)
                         if (project) void chooseTarget(project.root, id)
                       }}
-                      recentFolders={recentFolders(allSessions)}
+                      recentFolders={!managed || mockWorkspaces ? recentFolders(allSessions) : undefined}
                       onRecentFolder={(path) => {
                         void chooseTarget(path, null)
                       }}
                       onChooseFolder={() =>
                         managed
-                          ? void chooseTarget(controller.source.workspaces!.managedWorkspace, null)
+                          ? void chooseTarget(workspaceSource.managedWorkspace, null)
                           : void controller.chooseFolder()
                       }
                       onAddProject={() => {
@@ -677,10 +677,11 @@ export function SessionScreen({ controller }: { controller: SessionController })
                     <LaunchConnection
                       view={providerSetup(setup)}
                       managed={managedDraft}
+                      workspaceReadOnly={managed && !mockWorkspaces}
                       workspace={workspace}
                       onWorkspaceChange={controller.editWorkspace}
                       onRefresh={() =>
-                        controller.source.workspaces && controller.source.providers && state.providers
+                        mockWorkspaces && controller.source.providers && state.providers
                           ? void controller.workAction(() =>
                               controller.source.providers!.recheck(state.providers!.selectedId, controller.commandId())
                             )
@@ -698,10 +699,10 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 timeline={
                   <>
                     {notices}
-                    {session && state.workspaces ? (
+                    {session && (state.mockWorkspaces || (managed && !session.projectId)) ? (
                       <WorkspaceSessionNotice
                         workspace={session.workspace}
-                        titleState={state.workspaces.titles[session.id]}
+                        titleState={state.mockWorkspaces?.titles[session.id]}
                       />
                     ) : null}
                     {state.timeline?.turns.entries().map((row) => {

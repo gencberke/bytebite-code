@@ -12,6 +12,7 @@ import { RealSidePanels } from './side-panel-source'
 
 export function createRealSessionSource(): SessionSource & { appearance: RealAppearance } {
   let closed = false
+  let fixtureFolder: boolean | undefined
   const submit = (command: Command): Promise<CommandReceipt> =>
     closed
       ? Promise.resolve({
@@ -44,6 +45,12 @@ export function createRealSessionSource(): SessionSource & { appearance: RealApp
     providers,
     conversation,
     workControl,
+    workspaces: {
+      managedWorkspace: '',
+      get fixtureFolder() {
+        return fixtureFolder
+      }
+    },
     workspaceChanges,
     commandId: () => crypto.randomUUID(),
     submit,
@@ -51,6 +58,9 @@ export function createRealSessionSource(): SessionSource & { appearance: RealApp
       if (closed) throw new Error('Session source is closed.')
       const connection = connectEngine(
         (snapshot) => {
+          fixtureFolder ??= Boolean(
+            import.meta.env?.VITE_SPHYRNA_ACCEPTANCE === '1' && snapshot.setup?.workspace && !snapshot.setup.projectId
+          )
           providers.update(snapshot)
           // Publish only after the observer has adopted the corresponding Session snapshot.
           workControl.update(snapshot, false)

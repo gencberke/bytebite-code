@@ -13,7 +13,8 @@ export function createMockSessionSource(world: MockWorld): SessionSource {
       }
     },
     conversation: world.conversation,
-    workspaces: world.workspaces,
+    workspaces: world.workspaces && { managedWorkspace: world.workspaces.managedWorkspace },
+    mockWorkspaces: world.workspaces,
     workControl: world.workControl,
     history: world.history,
     settings: world.settings,

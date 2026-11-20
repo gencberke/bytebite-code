@@ -4,11 +4,16 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
-import { CodexApp, until } from './codex-app.mjs'
+import { CodexApp, exists, until } from './codex-app.mjs'
 import { inspect, passiveStartup } from './durable-history.mjs'
 
 const dbPath = (app) => join(app.dataDir, 'history.sqlite3')
 const sessions = (app) => inspect(app).history.sessions
+const managedCaptures = [
+  ['picker', '[data-slot="popover-content"]', 'new-session/new-session', 'managedPickerOpen'],
+  ['connection', '[data-slot="provider-setup"]', 'new-session/launch-connection', 'managedDetailsOpen'],
+  ['workspace', '[data-slot="workspace-session"]', 'session-list/workspace-session', 'managed']
+]
 function projects(app) {
   const db = new DatabaseSync(dbPath(app), { readOnly: true })
   try {
@@ -177,6 +182,128 @@ async function dispatch(app, command) {
   )[0]
 }
 
+async function managedCapture(app, name, selector, prefix = 'app') {
+  const { browser } = app
+  for (const theme of ['light', 'dark']) {
+    await browser.$(selector).waitForDisplayed()
+    const bounds = await browser.execute(
+      (dark, target) => {
+        document.documentElement.classList.toggle('dark', dark)
+        document.documentElement.dataset.motion = 'reduced'
+        const { x, y, width, height } = document.querySelector(target).getBoundingClientRect()
+        return { rect: { x, y, width, height }, viewport: { width: innerWidth, height: innerHeight } }
+      },
+      theme === 'dark',
+      selector
+    )
+    const file = `${prefix}-${name}-${theme}`
+    app.result.captures ??= {}
+    app.result.captures[`${file}.png`] = bounds
+    await app.capture(file)
+  }
+}
+
+async function managedLaunch(app) {
+  const { browser } = app
+  const project = () => browser.$('button[aria-label="Project"]')
+  const managed = () => browser.$('[role="option"]*=Without a project')
+  const scratch = join(app.dataDir, 'scratch')
+  const message = 'First managed workspace'
+  const followUp = 'Continue in the same managed workspace'
+  const readyToSend = () =>
+    until(
+      async () => !(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly')),
+      'managed target ready',
+      45000
+    )
+  await readyToSend()
+  assert.equal(await project().getText(), 'Without a project')
+  await project().click()
+  await managed().waitForDisplayed()
+  await managedCapture(app, ...managedCaptures[0].slice(0, 2))
+  await managed().click()
+  await until(async () => (await project().getAttribute('aria-expanded')) === 'false', 'Project picker closed')
+  await readyToSend()
+  await app.connectionDetails()
+  assert.equal(await browser.$('[data-slot="managed-workspace"]').getText(), 'Without a project')
+  assert.equal(await browser.$('input[aria-label="Workspace path"]').isExisting(), false)
+  await until(() => browser.$('button=Check Codex').isEnabled(), 'managed provider check settled')
+  await browser.execute(() => document.activeElement?.blur?.())
+  await managedCapture(app, ...managedCaptures[1].slice(0, 2))
+  if (await exists(scratch)) assert.deepEqual(await readdir(scratch), [], 'workspace allocation waits for first send')
+
+  await app.gate('continue')
+  await app.send(message)
+  await app.terminal('completed')
+  const firstId = (await app.identity()).session
+  const first = sessions(app).find((session) => session.id === firstId)
+  assert.equal(first.projectId, null)
+  assert.equal(await realpath(first.workspace), first.workspace)
+  assert.equal(first.workspace.startsWith(`${scratch}/`), true)
+  const notice = browser.$('[data-slot="workspace-session"]')
+  assert.equal(await notice.getText(), first.workspace)
+  await managedCapture(app, ...managedCaptures[2].slice(0, 2))
+
+  await app.newSession()
+  assert.equal(await project().getText(), 'Without a project')
+  await readyToSend()
+  await project().click()
+  await managed().waitForDisplayed()
+  const groups = await browser.$$('[cmdk-group-heading]').map((heading) => heading.getText())
+  assert.ok(!groups.includes('Recent folders'))
+  await managed().click()
+  await readyToSend()
+  await app.send('Second managed workspace')
+  await app.terminal('completed')
+  const secondId = (await app.identity()).session
+  const second = sessions(app).find((session) => session.id === secondId)
+  assert.equal(second.projectId, null)
+  assert.notEqual(second.workspace, first.workspace)
+  assert.equal(second.workspace.startsWith(`${scratch}/`), true)
+  for (const id of [firstId, secondId])
+    assert.equal(await browser.$(`section[aria-label="Recents"] [data-session-row-id="${id}"]`).isExisting(), true)
+  const before = await saved(app, 'before-relaunch')
+  await app.close()
+  await app.open()
+  const checked = await passiveStartup(app, before.traffic)
+  for (const session of before.history.sessions) await detail(app, session.id, session)
+  assert.deepEqual(await app.records(), checked)
+  await app.selectSession(firstId)
+  await follow(app, followUp, 2)
+  const resumed = sessions(app).find((session) => session.id === firstId)
+  assert.equal(resumed.workspace, first.workspace)
+  assert.equal(resumed.providerConversationReference, first.providerConversationReference)
+  const rpc = (await app.records()).slice(checked.length).filter((record) => record.direction === 'out')
+  assert.equal(
+    rpc.some((record) => record.message.method === 'thread/start'),
+    false
+  )
+  const resume = rpc.find((record) => record.message.method === 'thread/resume')?.message.params
+  assert.equal(resume?.cwd, first.workspace)
+  assert.equal(resume?.threadId, first.providerConversationReference)
+  await saved(app, 'after-relaunch')
+
+  const origin = await app.browser.getUrl()
+  try {
+    for (const [name, selector, file, state] of managedCaptures) {
+      await app.browser.url(
+        new URL(`/fixtures.html?file=components/${file}&state=${state}&bare=1&motion=reduced`, origin).href
+      )
+      await app.browser.$('[data-fixture-root]').waitForExist()
+      await managedCapture(app, name, selector, 'fixture')
+    }
+  } finally {
+    await app.browser.url(origin)
+    await app.browser.$('[data-engine-ready="true"]').waitForExist()
+  }
+  app.result.assertions.push(
+    'Managed launch is ready without the folder chooser and creates no workspace until the first message',
+    'Two projectless Sessions have separate app-managed folders and appear under Recents',
+    'Both histories survive relaunch and the follow-up resumes the original Codex conversation in its original folder',
+    'Light and dark fixture and app captures cover the picker, connection details and saved workspace notice'
+  )
+}
+
 export async function runProjectsAcceptance({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
   const results = []
@@ -191,6 +318,7 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
       // Keep going: one failing case must not hide the state of the others.
       failures.push(`${id}: ${error.message}`)
     } finally {
+      if (app.managedWorkspace) await rm(app.dataDir, { recursive: true, force: true })
       if (app.result.status === 'passed' && app.result.inputLimit) {
         app.result.status = 'unverified'
         await writeFile(join(app.output, 'result.json'), JSON.stringify(app.result, null, 2))
@@ -344,6 +472,10 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     assert.deepEqual(await app.records(), checked)
     app.result.assertions.push('Three target histories restore under their Projects or plain folder')
     if (process.env.SPHYRNA_MANUAL_PICKER !== '1') app.result.inputLimit = 'Native folder chooser was not exercised'
+  })
+  await scenario('PJManaged', managedLaunch, async (app) => {
+    app.managedWorkspace = true
+    app.dataDir = await realpath(await mkdtemp(join(tmpdir(), 'sphyrna-managed-data-')))
   })
   await scenario('PJ3', async (app) => {
     await app.setup()

@@ -4,7 +4,7 @@ import { LaunchConnection } from './launch-connection'
 import { readySetup, unconfiguredSetup } from './provider-setup-samples'
 import type { ProviderSetupView } from './provider-setup-view'
 
-function SetupFixture({ view, expanded }: { view: ProviderSetupView; expanded?: boolean }) {
+function SetupFixture({ view, expanded, managed }: { view: ProviderSetupView; expanded?: boolean; managed?: boolean }) {
   const [workspace, setWorkspace] = useState(view.workspace)
   return (
     <div className="bg-chat-canvas p-4">
@@ -14,6 +14,7 @@ function SetupFixture({ view, expanded }: { view: ProviderSetupView; expanded?: 
         onWorkspaceChange={setWorkspace}
         onRefresh={() => {}}
         defaultExpanded={expanded}
+        managed={managed}
       />
     </div>
   )
@@ -28,6 +29,10 @@ export const ready = defineFixture({ width: 680, render: () => <SetupFixture vie
 export const readyDetailsOpen = defineFixture({
   width: 680,
   render: () => <SetupFixture view={readySetup} expanded />
+})
+export const managedDetailsOpen = defineFixture({
+  width: 768,
+  render: () => <SetupFixture view={{ ...readySetup, workspace: '', mode: 'Accept edits' }} expanded managed />
 })
 export const missingCli = defineFixture({
   width: 680,

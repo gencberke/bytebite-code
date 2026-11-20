@@ -5,6 +5,7 @@ export default galleryFixtures(fixtures, [
   'gitProjectReady',
   'folderWithoutGit',
   'projectPickerOpen',
+  'managedPickerOpen',
   'providerPickerOpen',
   'workspacePickerOpen',
   'baseBranchSubmenuOpen',

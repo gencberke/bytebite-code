@@ -34,6 +34,23 @@ export const projectPickerOpen = defineFixture({
   )
 })
 
+// Pending owner review for the projectless target.
+export const managedPickerOpen = defineFixture({
+  render: () => (
+    <Frame>
+      <ProjectPicker
+        location={{ kind: 'folder', path: '', managed: true }}
+        projects={[]}
+        onProjectChange={() => {}}
+        onChooseFolder={() => {}}
+        onAddProject={() => {}}
+        defaultOpen
+        managed
+      />
+    </Frame>
+  )
+})
+
 export const providerPickerOpen = defineFixture({
   render: () => (
     <Frame>

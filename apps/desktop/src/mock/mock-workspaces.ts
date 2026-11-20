@@ -1,4 +1,9 @@
-import type { WorkspaceChoice, WorkspaceMove, WorkspaceSource, WorkspaceState } from '../app-source/workspace-source'
+import type {
+  MockWorkspaceSource,
+  MockWorkspaceState,
+  WorkspaceChoice,
+  WorkspaceMove
+} from '../app-source/workspace-source'
 import type { TitleModelSelection } from '../app-source/settings-source'
 import type { Project, Session } from '../generated/contracts'
 import type { MockClock } from './mock-clock'
@@ -17,10 +22,9 @@ type Context = {
 }
 
 /** Isolated simulation: paths and files never reach the host filesystem. */
-export class MockWorkspaces implements WorkspaceSource {
-  readonly managedLaunch = true as const
+export class MockWorkspaces implements MockWorkspaceSource {
   readonly managedWorkspace = '/mock/workspaces/new-session'
-  private state: WorkspaceState = { titles: {} }
+  private state: MockWorkspaceState = { titles: {} }
   private listeners = new Set<() => void>()
   private files = new Map<string, Map<string, string>>([
     ['/mock/ledger-api', new Map([['README.md', 'Ledger README']])]

@@ -20,7 +20,7 @@ type ProjectPickerProps = {
   projects: ProjectView[]
   location: LaunchLocationView
   onProjectChange: (projectId: string) => void
-  /** Pick a folder to work in without registering a project (O24). */
+  /** Use the projectless target. */
   onChooseFolder: () => void
   onAddProject: () => void
   recentFolders?: string[]
@@ -112,7 +112,7 @@ export function ProjectPicker({
                   <span>{managed ? 'Without a project' : 'Without a project…'}</span>
                   <span className="text-xs text-muted-foreground">
                     {managed
-                      ? 'Start in a managed workspace. Move to a project later.'
+                      ? 'Start in a separate workspace for this session.'
                       : 'Work in a folder. It can become a project later.'}
                   </span>
                 </span>

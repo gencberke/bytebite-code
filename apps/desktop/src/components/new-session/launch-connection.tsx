@@ -12,7 +12,8 @@ export function LaunchConnection({
   onWorkspaceChange,
   onRefresh,
   defaultExpanded = false,
-  managed = false
+  managed = false,
+  workspaceReadOnly = false
 }: {
   view: ProviderSetupView
   workspace: string
@@ -20,6 +21,7 @@ export function LaunchConnection({
   onRefresh: () => void
   defaultExpanded?: boolean
   managed?: boolean
+  workspaceReadOnly?: boolean
 }) {
   const [expanded, setExpanded] = useState(defaultExpanded)
   return (
@@ -40,19 +42,25 @@ export function LaunchConnection({
       </DisclosureRow>
       {expanded ? (
         <div className="surface-inset flex flex-col gap-2 p-3 text-xs">
-          <label className="flex flex-col gap-1">
-            Workspace
-            <Input
-              aria-label="Workspace path"
-              readOnly={managed}
-              value={workspace}
-              onChange={(event) => onWorkspaceChange(event.target.value)}
-              placeholder="Choose a folder"
-            />
-          </label>
           {managed ? (
-            <p className="text-muted-foreground">A separate workspace is created for each new session.</p>
-          ) : null}
+            <div className="flex flex-col gap-1">
+              <p data-slot="managed-workspace" className="text-foreground">
+                Without a project
+              </p>
+              <p className="text-muted-foreground">A separate workspace is created for each new session.</p>
+            </div>
+          ) : (
+            <label className="flex flex-col gap-1">
+              Workspace
+              <Input
+                aria-label="Workspace path"
+                readOnly={workspaceReadOnly}
+                value={workspace}
+                onChange={(event) => onWorkspaceChange(event.target.value)}
+                placeholder="Choose a folder"
+              />
+            </label>
+          )}
           <Button variant="outline" size="sm" onClick={onRefresh} disabled={view.checking}>
             Check {view.provider}
           </Button>

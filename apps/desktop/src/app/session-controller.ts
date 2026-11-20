@@ -6,7 +6,7 @@ import type { PlatformSource } from '../app-source/platform-source'
 import type { SessionConnection, SessionSource } from '../app-source/session-source'
 import type { ComposerBlock } from '../components/composer/composer-availability'
 import type { ConversationState, QuestionAnswer, QuestionRequest } from '../app-source/conversation-source'
-import type { WorkspaceState } from '../app-source/workspace-source'
+import type { MockWorkspaceState } from '../app-source/workspace-source'
 import type { WorkControlState, WorkOptions } from '../app-source/work-control-source'
 import type { CommandReceipt } from '../generated/contracts'
 import type { ProviderState } from '../app-source/provider-source'
@@ -41,7 +41,7 @@ export type SessionControllerState = {
   sending: boolean
   error?: string
   conversation?: ConversationState
-  workspaces?: WorkspaceState
+  mockWorkspaces?: MockWorkspaceState
   workControl?: WorkControlState
   changes?: ChangesSourceState
   workspaceChanges?: WorkspaceChangesState
@@ -118,7 +118,7 @@ export class SessionController {
         this.update({
           snapshot,
           ...this.conversationUpdate(snapshot),
-          workspaces: this.source.workspaces?.read(),
+          mockWorkspaces: this.source.mockWorkspaces?.read(),
           workControl: this.source.workControl?.read(),
           history: this.source.history?.read(),
           attachments: this.source.attachments?.read(),
@@ -155,7 +155,9 @@ export class SessionController {
     this.stopConversation = source.conversation?.subscribe(() => {
       this.update(this.conversationUpdate())
     })
-    this.stopWorkspaces = source.workspaces?.subscribe(() => this.update({ workspaces: source.workspaces?.read() }))
+    this.stopWorkspaces = source.mockWorkspaces?.subscribe(() =>
+      this.update({ mockWorkspaces: source.mockWorkspaces?.read() })
+    )
     this.stopWorkControl = source.workControl?.subscribe(() => this.update({ workControl: source.workControl?.read() }))
     this.stopChanges = source.changes?.subscribe(() => this.update({ changes: source.changes?.read() }))
     this.stopWorkspaceChanges = source.workspaceChanges?.subscribe(() =>
@@ -640,13 +642,15 @@ export class SessionController {
       return { kind: 'version-unacknowledged', provider }
     if (selected && !control) return { kind: 'loading-session' }
     const workspaceReason = !selected
-      ? this.source.workspaces?.workspaceUnavailableReason(workspaceDraft.value)
+      ? this.source.mockWorkspaces?.workspaceUnavailableReason(workspaceDraft.value)
       : undefined
     if (workspaceReason) return { kind: 'engine', reason: workspaceReason, continuable: true }
     if (selected && reason) return { kind: 'engine', reason, continuable: false }
     if (turn?.status === 'working' || turn?.status === 'stopping' || control?.runtimePresent)
       return { kind: 'turn-working' }
-    if (!selected && setup && !workspaceDraft.value) return { kind: 'no-target' }
+    const managedTarget =
+      !this.state.draftProjectId && workspaceDraft.value === this.source.workspaces?.managedWorkspace
+    if (!selected && setup && !workspaceDraft.value && !managedTarget) return { kind: 'no-target' }
     if (!selected && setup && (!setup.selection || setup.checking || setup.error))
       return { kind: 'setup-incomplete', provider }
     if (!selected && setup && !workspaceDraft.checked) return { kind: 'target-unchecked', provider }
@@ -798,8 +802,18 @@ export class SessionController {
     await pending
     if (generation !== this.selectionGeneration || this.state.selected !== undefined) return
     if (project) await this.chooseTarget(project.root, project.id)
-    else if (this.source.workspaces?.managedLaunch)
-      await this.chooseTarget(this.source.workspaces.managedWorkspace, null)
+    else if (this.source.workspaces && !this.source.workspaces.fixtureFolder) {
+      const { draftProjectId, workspaceDraft, snapshot, configurePending } = this.state
+      const workspace = this.source.workspaces.managedWorkspace
+      if (
+        draftProjectId ||
+        !workspaceDraft.checked ||
+        workspaceDraft.value !== workspace ||
+        configurePending ||
+        snapshot?.setup?.error
+      )
+        await this.chooseTarget(workspace, null)
+    }
   }
   chooseTarget = async (path: string, projectId: string | null) => {
     this.desiredProjectId = projectId
