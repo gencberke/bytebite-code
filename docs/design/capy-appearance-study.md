@@ -53,8 +53,8 @@ observations of the UI for those turns.
 - **Second look, same day:** search and New session went back into the sidebar
   as wide rows (Capy's sidebar icons on the window bar were dropped). The status
   bar became icons only: Settings, then Usage, Resources and Keep computer awake;
-  the working count was removed. The composer became liquid glass over the
-  transcript. Tabs show the provider's mark instead of state. The side panel
+  the working count was removed. The composer floats over the transcript, and
+  its liquid glass is a Transparency setting, off by default. Tabs show the provider's mark instead of state. The side panel
   lists its tools and each Session remembers its own, as T3 Code's right panel
   does.
 
@@ -67,7 +67,7 @@ observations of the UI for those turns.
 | Status bar | Icons only (`StatusBarIcon`): Settings; Usage (`ProviderUsageIndicator`, pending design), Resources and Keep computer awake, each with its state in the tooltip. |
 | Tabs | `components/session-tabs/`: provider mark and title; the strip follows the app's selection ([Projects and Sessions](../specs/projects-and-sessions.md#ui)). |
 | Side panel | `components/side-panel/`: the tool list (`PanelTools`), Changes' back button and each Session's own panel (`useSidePanel`). |
-| Conversation | Borderless user bubble, Turn bar centered between hairlines, rounded-square send button and a filled Stop. The composer and the docked task list are `surface-glass`; the transcript runs on beneath them and fades out along the panel's foot. |
+| Conversation | Borderless user bubble, Turn bar centered between hairlines, rounded-square send button and a filled Stop. The composer and the docked task list are `surface-glass`, glass under the Glass composer setting; the transcript runs on beneath them and fades out along the panel's foot. |
 | New Session | No visible title; `backdrop-dither` marks the empty canvas. |
 | Settings | `SettingsPage` uses the same frame: the page list on the chrome, the page in the panel, the breadcrumb on the window bar. |
 | Tokens | Dark chrome `#0f0f0f`, panel about `#1b1b1b`, cards and menus a step above it; the light chrome is `#f3f3f3` under a white panel. Warm and Cool keep the same steps. |

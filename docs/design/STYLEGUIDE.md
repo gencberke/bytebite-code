@@ -165,7 +165,7 @@ The washes are translucent, so one value reads the same on the canvas, a card, a
 | --- | --- |
 | `surface-floating` | Menus, popovers, pickers and the slash menu |
 | `surface-card` | A card lifted off its canvas: a pending request, a settings group |
-| `surface-glass` | The composer and the task list docked above it: liquid glass the transcript passes beneath. Nothing else. |
+| `surface-glass` | The composer and the task list docked above it: an opaque pane with a light top rim, liquid glass the transcript blurs through under the Glass composer setting (`data-composer-glass`). Nothing else. |
 | `history-fade` | The transcript's scroller: content fades out along the panel's foot under the composer |
 | `surface-inset` | A block set into the conversation: code, a command and its output, a diff, a plan. `BlockHeader` is its title row. |
 | `menu-item`, `menu-label` | Every row and group heading of a menu, picker or command list |

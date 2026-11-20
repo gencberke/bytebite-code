@@ -29,7 +29,7 @@ are pending owner acceptance; no body-part navigator is added.
 
 The Session title lives in its sidebar row and its tab, its status in the row. The panel has no header: the side panel, fork and more icons sit at the right end of the window bar; the row menu repeats the actions. Only supported actions appear. The user's message is a borderless bubble. A Turn bar is centered between two hairlines; settled, it shows duration and, when supplied, model and token count; a model switch is a one-line notice. The expired Request receipt says “No longer answerable”. The composer stays below a pending Request; planned queue/steer availability follows provider capabilities and the Request takes focus when it appears. See `components/session-timeline/` and `components/session-requests/` fixtures.
 
-The side panel follows T3 Code's right panel, in Capy's frame: its button opens a list of what the panel can show beside the Session, each tool with what it holds now (Changes with its file and line counts) and its letter key. Choosing a tool, or pressing its letter while focus is not in a text field, shows it; the arrow keys move between tools; the tool's back button returns to the list, and its close button closes the panel. Each Session remembers its own panel, open or closed and on which tool, while the app runs: leaving a Session with Changes open and coming back shows Changes again. ⌘⇧D shows or hides Changes directly. Changes is the only tool: unlike T3 Code, unavailable tools are left out rather than shown disabled. Browser and Files are named for later and appear only in the planned fixture state. See `components/side-panel/` fixtures and the app shell's `sidePanelTools`.
+The side panel follows T3 Code's right panel, in Capy's frame: its button opens a list of what the panel can show beside the Session, each tool with what it holds now (Changes with its file and line counts) and its letter key. Choosing a tool, or pressing its letter while focus is not in a text field, shows it; the arrow keys move between tools; the tool's back button returns to the list, and its close button closes the panel. Each Session remembers its own panel, open or closed and on which tool, across restarts as T3 Code does: leaving a Session with Changes open and coming back, or relaunching, shows Changes again. ⌘⇧D shows or hides Changes directly. Changes is the only tool: unlike T3 Code, unavailable tools are left out rather than shown disabled. Browser and Files are named for later and appear only in the planned fixture state. See `components/side-panel/` fixtures and the app shell's `sidePanelTools`.
 
 ## New Session and composer
 
@@ -38,7 +38,7 @@ paragraphs above the composer and the duplicate ordinary Working activity line.
 Keep the Turn status and actionable Stop/queue/Resume and guidance
 receipts; the model/options controls already provide the relevant choices.
 
-New Session uses the empty conversation view with launch controls above the composer, a little above the panel's middle; sending the first message starts it. After Capy it shows no visible title: a faint, still dot texture in the text color fades out from the top corner. The send button is a rounded square; Stop takes its place with the same fill. The composer is liquid glass (owner choice 2026-11-20): the transcript runs on beneath it, blurred through a tinted pane with a light rim and sheen along its top, and fades out along the panel's foot; its end stops clear of the composer. The task list docked above it is the same glass; other docked items keep their card. The model-maker mark appears in the model pill and each picker model; an instance name is a group heading only when multiple instances of that provider exist. Plan mode has a visible toolbar button and shortcut when supported. Typing `/` at the draft start opens provider Skills and Sphyrna commands; a selected skill becomes a pill. The exact Sphyrna commands remain undecided. See `components/new-session/` and `components/composer/` fixtures.
+New Session uses the empty conversation view with launch controls above the composer, a little above the panel's middle; sending the first message starts it. After Capy it shows no visible title: a faint, still dot texture in the text color fades out from the top corner. The send button is a rounded square; Stop takes its place with the same fill. The composer floats over the transcript: the transcript runs on beneath it and fades out along the panel's foot, its end stopping clear of the composer. The composer is a pane with a light rim and sheen along its top, opaque by default; the Glass composer setting (Appearance › Transparency, owner choice 2026-11-20) turns it into liquid glass at the transparency amount. The task list docked above it shares the surface; other docked items keep their card. The model-maker mark appears in the model pill and each picker model; an instance name is a group heading only when multiple instances of that provider exist. Plan mode has a visible toolbar button and shortcut when supported. Typing `/` at the draft start opens provider Skills and Sphyrna commands; a selected skill becomes a pill. The exact Sphyrna commands remain undecided. See `components/new-session/` and `components/composer/` fixtures.
 
 The connected mode controls use provider-native choices under D-44. Selection
 applies to the next accepted message; an in-flight change disables the controls
@@ -96,10 +96,12 @@ expand the implementation scope above.
   surface moves toward the foreground so it keeps 4.5:1 at High. Neutral/Warm/Cool are
   the agreed token themes, not permission to introduce arbitrary palette values:
   Warm and Cool keep Neutral's lightness steps and add one quiet tint per mode.
-  Appearance (System/Light/Dark, color theme, Motion System/Full/Reduced, both
-  switches, the amount and the material) is saved and applied by the real app; Motion
-  joined M1 in D-47. While both surfaces are opaque, a note says Amount and Material
-  apply once one of them is translucent (pending owner acceptance, GEN-47).
+  Appearance (System/Light/Dark, color theme, Motion System/Full/Reduced, the
+  sidebar, conversation and Glass composer switches, the amount and the material) is
+  saved and applied by the real app; Motion joined M1 in D-47. The amount applies to
+  every translucent surface, the material only to the sidebar and the conversation;
+  a note says which applies while the switches are off (pending owner acceptance,
+  GEN-47).
 - The UI system pass's bolder moves (GEN-63), approved in their fixtures on
   2026-11-16: an empty surface has one 20px title (the landing; New session gave
   its title up for the texture in the Capy revision); the

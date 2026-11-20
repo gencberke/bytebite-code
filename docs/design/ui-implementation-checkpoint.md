@@ -47,7 +47,7 @@ delivery is accepted; linking the issues grants no visual approval.
 - An unavailable provider's label is now as readable as its reason: 5.5:1 in light, 7.9:1 in dark.
 - The attachment remove target is 25×24 px and stops at the next tile's edge.
 - Dialog Close has its "Close" tooltip. The tooltip stays shut for the dialog's own opening focus and opens on keyboard focus, checked with real keys in headless Chrome.
-- Settings → Appearance shows Motion and a note on the disabled Amount and Material. The note is pending owner acceptance.
+- Settings → Appearance shows Motion, the Glass composer switch and a note on what Amount and Material apply to. The note and the switch are pending owner acceptance.
 
 Evidence (git-ignored): `artifacts/gen-63-review` (98 before/after fixture states, the dialog keyboard probe, the Appearance note in light and dark). The independent design review found only the target-size slip, which is now fixed. No native capture of these four changes was made during the branch review.
 

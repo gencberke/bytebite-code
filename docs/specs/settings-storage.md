@@ -1,7 +1,7 @@
 # Settings storage
 
-Status: draft; the E1 mechanism is implemented provisionally; only the
-`appearance` key below is connected end to end. The [mock-first plan](../archive/mock-first-m1-run.md)
+Status: draft; the E1 mechanism is implemented provisionally; the `appearance`
+and `sidePanels` keys below are connected end to end. The [mock-first plan](../archive/mock-first-m1-run.md)
 authorizes the storage foundation; individual settings and their meaning remain
 to be specified by the relevant journeys. This is not owner acceptance of the
 UI-facing contract.
@@ -43,14 +43,20 @@ or enforce that restriction on arbitrary values.
 ## Defined keys
 
 - `appearance` ([GEN-47](https://linear.app/gencberke/issue/GEN-47)): the typed
-  `AppearancePreferences` value in `sphyrna-contracts` (mode, color theme, sidebar and
-  conversation transparency, amount, window material, motion). A missing key or a field
-  that does not decode uses its default (System, Neutral, both off, Medium, Frosted,
-  System motion), so a value from another version never blocks startup. The UI saves it
+  `AppearancePreferences` value in `sphyrna-contracts` (mode, color theme, sidebar,
+  conversation and composer transparency, amount, window material, motion). A missing key
+  or a field that does not decode uses its default (System, Neutral, all three off, Medium,
+  Frosted, System motion), so a value from another version never blocks startup. The UI saves it
   with `saveSetting` and applies mode, theme and motion to the page; the host reads it at
   startup and on every change to set the window's light/dark and the native material.
   A late result from an older save cannot replace a newer pending draft or its feedback.
   No secrets.
+- `sidePanels`: each Session's side panel by Session id, `{ open, tool? }` (tool
+  `changes` today), so a restart reopens every Session on the panel it left, as T3 Code
+  keeps its right panel per thread. View state: an entry that does not decode is
+  dropped, a tool the app no longer offers opens the tool list, a save leaves out
+  Sessions that no longer exist, and a failed save changes nothing on screen. No
+  secrets.
 
 ## Integration and open choices
 
