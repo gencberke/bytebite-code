@@ -53,7 +53,7 @@ advertises the matching capability string in `system/init` (for example
 | Interrupt (Stop) | yes | `interrupt` control request; live success receipt, terminal result and cleanup observed on 2026-11-16 |
 | Approvals | yes | `can_use_tool` control requests over stdio (observed allow and deny) |
 | Questions | yes | `AskUserQuestion` arrives as a `can_use_tool` request (observed) |
-| Steering a running Turn | no | needs a long-lived runtime; later |
+| Steering a running Turn | no | T3 uses the SDK query’s priority input. Exact active-Turn delivery and acknowledgement are unverified on the direct stdio path. |
 | Rollback | no | resume-at-message exists in the SDK; exact Revert is gated separately ([GEN-42](https://linear.app/gencberke/issue/GEN-42)) |
 | Fork | no | native fork exists; not an M1 capability |
 | Attachments | no until specified | image input shape not yet investigated |

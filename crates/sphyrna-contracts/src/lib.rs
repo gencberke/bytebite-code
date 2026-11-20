@@ -196,6 +196,27 @@ pub struct Session {
     pub requests: Vec<ApprovalRequest>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SteerStatus {
+    Submitting,
+    Applied,
+    Rejected,
+    Uncertain,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SteerReceipt {
+    pub command_id: String,
+    pub turn_id: String,
+    pub item_id: String,
+    pub queue_message_id: Option<String>,
+    pub text: String,
+    pub status: SteerStatus,
+    pub reason: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSummary {
@@ -205,6 +226,12 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub next_model_selection: Option<ModelSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub steerable_turn_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub latest_steer: Option<Box<SteerReceipt>>,
     #[serde(default)]
     pub next_work_modes: Option<WorkModes>,
     #[serde(default)]
@@ -250,6 +277,8 @@ impl Session {
         SessionSummary {
             provider_config_home: self.provider_config_home.clone(),
             next_model_selection: self.next_model_selection.clone(),
+            steerable_turn_id: None,
+            latest_steer: None,
             next_work_modes: self.next_work_modes.clone(),
             queue: self.queue.clone(),
             project_id: self.project_id.clone(),
@@ -578,6 +607,20 @@ pub enum Command {
         profile_id: String,
         expected_revision: String,
     },
+    SteerTurn {
+        command_id: String,
+        session_id: String,
+        expected_turn_id: String,
+        expected_provider_instance: String,
+        text: String,
+    },
+    SteerQueuedMessage {
+        command_id: String,
+        session_id: String,
+        expected_turn_id: String,
+        expected_provider_instance: String,
+        message_id: String,
+    },
     ConfigureWorkModes {
         command_id: String,
         expected_provider_instance: String,
@@ -728,6 +771,8 @@ impl Command {
             | Self::AddProviderProfile { command_id, .. }
             | Self::EditProviderProfile { command_id, .. }
             | Self::RemoveProviderProfile { command_id, .. }
+            | Self::SteerTurn { command_id, .. }
+            | Self::SteerQueuedMessage { command_id, .. }
             | Self::ConfigureWorkModes { command_id, .. }
             | Self::RecheckProvider { command_id, .. }
             | Self::SaveSetting { command_id, .. }
@@ -1005,6 +1050,8 @@ pub fn typescript() -> String {
         WorkModeInfo::decl(&config),
         WorkModeCatalog::decl(&config),
         ModelSelection::decl(&config),
+        SteerStatus::decl(&config),
+        SteerReceipt::decl(&config),
         MessageQueue::decl(&config),
         QueuedMessage::decl(&config),
         TurnStatus::decl(&config),

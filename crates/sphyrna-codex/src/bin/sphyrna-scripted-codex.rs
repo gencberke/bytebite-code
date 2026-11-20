@@ -193,6 +193,7 @@ async fn main() {
     let mut approval_sent = false;
     let mut answered: Option<(Value, Value)> = None;
     let mut interrupted = false;
+    let mut held_steer = None;
     let mut correlated = std::collections::HashMap::<String, Value>::new();
     let mut first_resolved = false;
     let mut request_closed = false;
@@ -362,6 +363,15 @@ async fn main() {
                             std::thread::spawn(move || { let _ = child.wait(); });
                         }
                     },
+                    Some("turn/steer")=>{
+                        if !active || interrupted || p["threadId"] != thread || p["expectedTurnId"] != turn || dir.join("steer-refuse").exists() {
+                            send(json!({"id":id,"error":{"code":-32600,"message":"scripted steer refused"}})).await;
+                        } else if dir.join("steer-hold").exists() {
+                            held_steer=Some(id.clone());
+                        } else {
+                            send(json!({"id":id,"result":{"turnId":turn}})).await;
+                        }
+                    },
                     Some("turn/interrupt")=>{interrupted=true;send(json!({"id":id,"result":{}})).await;journal(&dir,"interrupt",json!({}));},
                     None if message.get("error").is_some()=>{
                         journal(&dir,"refusal",message.clone());refusal_received=true;
@@ -381,6 +391,9 @@ async fn main() {
                 }
             },
             _=ticker.tick(),if active=>{
+                if dir.join("steer-reply").exists() && let Some(id) = held_steer.take() {
+                    send(json!({"id":id,"error":{"code":-32600,"message":"late steer refusal"}})).await;
+                }
                 if interrupted {
                     if !dir.join("interrupt-terminal").exists(){continue;}
                     if scenario=="correlation" {notify("serverRequest/resolved",json!({"threadId":thread,"requestId":"7"})).await;}

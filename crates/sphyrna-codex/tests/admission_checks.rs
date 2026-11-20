@@ -890,3 +890,344 @@ async fn codex_sends_selected_options_and_dispatches_captured_options() {
     }
     engine.shutdown().await;
 }
+
+fn steer_summary(engine: &Engine, session: &str) -> sphyrna_contracts::SessionSummary {
+    engine.read_session_control(session).unwrap().summary
+}
+
+fn direct_steer(session: &str, turn: &str, instance: &str, command: &str) -> Command {
+    Command::SteerTurn {
+        command_id: command.into(),
+        session_id: session.into(),
+        expected_turn_id: turn.into(),
+        expected_provider_instance: instance.into(),
+        text: "Keep the scope small.".into(),
+    }
+}
+
+fn promote(session: &str, turn: &str, message: &str, command: &str) -> Command {
+    Command::SteerQueuedMessage {
+        command_id: command.into(),
+        session_id: session.into(),
+        expected_turn_id: turn.into(),
+        expected_provider_instance: "default".into(),
+        message_id: message.into(),
+    }
+}
+
+fn queue_for_steer(engine: &Engine, session: &str, label: &str) -> String {
+    let queued = engine.dispatch(Command::QueueMessage {
+        command_id: format!("queue-{label}"),
+        session_id: session.into(),
+        text: label.into(),
+        model_selection: ModelSelection {
+            provider: "Codex".into(),
+            model: "scripted-model".into(),
+            effort: Some("low".into()),
+        },
+    });
+    assert!(queued.accepted, "{queued:?}");
+    steer_summary(engine, session)
+        .queue
+        .entries
+        .last()
+        .unwrap()
+        .id
+        .clone()
+}
+
+fn peer_requests(control: &Path, method: &str) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(control.join("peer.jsonl"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|entry| entry["stage"] == "received" && entry["value"]["method"] == method)
+        .map(|entry| entry["value"].clone())
+        .collect()
+}
+
+async fn start_steerable(engine: &Engine) -> (String, String) {
+    ready(engine).await;
+    let started = engine.dispatch(Command::StartSession {
+        command_id: "start".into(),
+        text: "Start working".into(),
+    });
+    assert!(started.accepted, "{started:?}");
+    let (session, turn) = (started.session_id.unwrap(), started.turn_id.unwrap());
+    wait(|| steer_summary(engine, &session).steerable_turn_id.as_deref() == Some(turn.as_str()))
+        .await;
+    (session, turn)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_steers_once_and_promotes_only_the_acknowledged_queue_entry() {
+    use sphyrna_contracts::SteerStatus;
+    let root = TempDir::new().unwrap();
+    let (engine, control, _) = fixture(root.path());
+    let (session, turn) = start_steerable(&engine).await;
+    let first = queue_for_steer(&engine, &session, "First queued text");
+    let guidance = queue_for_steer(&engine, &session, "Promoted guidance");
+    let last = queue_for_steer(&engine, &session, "Last queued text");
+    let pending = |status| {
+        steer_summary(&engine, &session)
+            .latest_steer
+            .is_some_and(|s| s.status == status)
+    };
+
+    for command in [
+        direct_steer(&session, "stale", "default", "wrong-turn"),
+        direct_steer(&session, &turn, "different", "wrong-instance"),
+    ] {
+        assert!(!engine.dispatch(command).accepted);
+    }
+    assert!(peer_requests(&control, "turn/steer").is_empty());
+    let direct = direct_steer(&session, &turn, "default", "direct");
+    let admitted = engine.dispatch(direct.clone());
+    assert!(admitted.accepted, "{admitted:?}");
+    assert_eq!(engine.dispatch(direct), admitted);
+    wait(|| pending(SteerStatus::Applied)).await;
+
+    std::fs::write(control.join("steer-refuse"), "").unwrap();
+    assert!(
+        engine
+            .dispatch(promote(&session, &turn, &guidance, "refused"))
+            .accepted
+    );
+    wait(|| pending(SteerStatus::Rejected)).await;
+    let ids = || {
+        steer_summary(&engine, &session)
+            .queue
+            .entries
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(), [first.clone(), guidance.clone(), last.clone()]);
+    std::fs::remove_file(control.join("steer-refuse")).unwrap();
+    let promotion = promote(&session, &turn, &guidance, "promoted");
+    let admitted = engine.dispatch(promotion.clone());
+    assert!(admitted.accepted, "{admitted:?}");
+    wait(|| pending(SteerStatus::Applied)).await;
+    assert_eq!(engine.dispatch(promotion), admitted);
+    assert_eq!(ids(), [first, last]);
+
+    let turn_starts = peer_requests(&control, "turn/start");
+    let wire = peer_requests(&control, "turn/steer");
+    assert_eq!(turn_starts.len(), 1);
+    assert_eq!(wire.len(), 3);
+    for (frame, expected) in wire.iter().zip([
+        "Keep the scope small.",
+        "Promoted guidance",
+        "Promoted guidance",
+    ]) {
+        let params = &frame["params"];
+        assert_eq!(params["threadId"], turn_starts[0]["params"]["threadId"]);
+        assert_eq!(params["expectedTurnId"], "native-turn");
+        assert_eq!(params["input"][0]["text"], expected);
+    }
+    std::fs::write(control.join("continue"), "").unwrap();
+    wait(|| {
+        let detail = engine.detail(&session).unwrap().session;
+        detail.turns.len() == 3
+            && detail
+                .turns
+                .iter()
+                .all(|turn| turn.status == TurnStatus::Completed)
+    })
+    .await;
+    let turn_starts = peer_requests(&control, "turn/start");
+    let inputs = turn_starts
+        .iter()
+        .map(|frame| frame["params"]["input"][0]["text"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        inputs,
+        ["Start working", "First queued text", "Last queued text"]
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_during_a_sent_steer_keeps_uncertainty_and_does_not_replay() {
+    use sphyrna_contracts::{ItemKind, SteerStatus};
+    let root = TempDir::new().unwrap();
+    let (engine, control, _) = fixture(root.path());
+    let (session, turn) = start_steerable(&engine).await;
+    let ambiguous = queue_for_steer(&engine, &session, "Possibly delivered guidance");
+    let survivor = queue_for_steer(&engine, &session, "Still queued");
+    std::fs::write(control.join("steer-hold"), "").unwrap();
+    let promotion = promote(&session, &turn, &ambiguous, "uncertain");
+    let admitted = engine.dispatch(promotion.clone());
+    assert!(admitted.accepted, "{admitted:?}");
+    wait(|| peer_requests(&control, "turn/steer").len() == 1).await;
+    let waiting = steer_summary(&engine, &session);
+    assert_eq!(
+        waiting.latest_steer.unwrap().status,
+        SteerStatus::Submitting
+    );
+    assert_eq!(waiting.queue.entries[0].id, ambiguous);
+    assert!(
+        !engine
+            .dispatch(Command::RemoveQueuedMessage {
+                command_id: "remove-pending".into(),
+                session_id: session.clone(),
+                message_id: ambiguous,
+            })
+            .accepted
+    );
+    assert!(
+        !engine
+            .dispatch(direct_steer(&session, &turn, "default", "another"))
+            .accepted
+    );
+    assert!(
+        engine
+            .dispatch(Command::Interrupt {
+                command_id: "stop".into(),
+                session_id: session.clone(),
+                turn_id: turn.clone(),
+            })
+            .accepted
+    );
+    assert!(
+        !engine
+            .dispatch(direct_steer(&session, &turn, "default", "after-stop"))
+            .accepted
+    );
+    std::fs::write(control.join("interrupt-terminal"), "").unwrap();
+    wait(|| steer_summary(&engine, &session).latest_turn_status == TurnStatus::Interrupted).await;
+    let stopped = steer_summary(&engine, &session);
+    assert_eq!(stopped.latest_steer.unwrap().status, SteerStatus::Uncertain);
+    assert!(stopped.steerable_turn_id.is_none() && stopped.queue.paused);
+    assert_eq!(
+        stopped
+            .queue
+            .entries
+            .iter()
+            .map(|entry| &entry.id)
+            .collect::<Vec<_>>(),
+        [&survivor]
+    );
+    engine.shutdown().await;
+    drop(engine);
+
+    let (engine, control, _) = fixture(root.path());
+    assert_eq!(engine.dispatch(promotion), admitted);
+    let restored = steer_summary(&engine, &session);
+    assert_eq!(
+        restored.latest_steer.unwrap().status,
+        SteerStatus::Uncertain
+    );
+    assert!(
+        engine
+            .detail(&session)
+            .unwrap()
+            .session
+            .items
+            .iter()
+            .any(|item| {
+                item.kind == ItemKind::Notice && item.text.contains("Possibly delivered guidance")
+            })
+    );
+    std::fs::write(control.join("continue"), "").unwrap();
+    assert!(
+        engine
+            .dispatch(Command::ResumeQueue {
+                command_id: "resume".into(),
+                session_id: session.clone(),
+            })
+            .accepted
+    );
+    wait(|| {
+        engine.detail(&session).unwrap().session.turns.len() == 2
+            && steer_summary(&engine, &session).latest_turn_status == TurnStatus::Completed
+    })
+    .await;
+    assert_eq!(peer_requests(&control, "turn/steer").len(), 1);
+    let wire = peer_requests(&control, "turn/start");
+    assert_eq!(wire.len(), 2);
+    assert_eq!(wire[1]["params"]["input"][0]["text"], "Still queued");
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_ignores_late_steer_response_and_plan_has_no_steering_path() {
+    use sphyrna_contracts::{InteractionMode, SteerStatus, WorkModes};
+    let root = TempDir::new().unwrap();
+    let (engine, control, _) = fixture(root.path());
+    let (session, turn) = start_steerable(&engine).await;
+    std::fs::write(control.join("steer-hold"), "").unwrap();
+    assert!(
+        engine
+            .dispatch(direct_steer(&session, &turn, "default", "timeout"))
+            .accepted
+    );
+    wait(|| {
+        steer_summary(&engine, &session)
+            .latest_steer
+            .is_some_and(|steer| steer.status == SteerStatus::Uncertain)
+    })
+    .await;
+    std::fs::write(control.join("steer-reply"), "").unwrap();
+    std::fs::remove_file(control.join("steer-hold")).unwrap();
+    assert!(
+        engine
+            .dispatch(direct_steer(&session, &turn, "default", "next"))
+            .accepted
+    );
+    wait(|| {
+        steer_summary(&engine, &session)
+            .latest_steer
+            .is_some_and(|steer| steer.status == SteerStatus::Applied)
+    })
+    .await;
+    assert_eq!(
+        steer_summary(&engine, &session).latest_turn_status,
+        TurnStatus::Working
+    );
+
+    std::fs::write(control.join("continue"), "").unwrap();
+    wait(|| {
+        let observed = engine.read_session_control(&session).unwrap();
+        observed.summary.latest_turn_status == TurnStatus::Completed && !observed.runtime_present
+    })
+    .await;
+    std::fs::remove_file(control.join("continue")).unwrap();
+    let setup = engine.subscribe().snapshot.setup.unwrap();
+    let changed = engine.dispatch(Command::ConfigureWorkModes {
+        command_id: "plan".into(),
+        session_id: None,
+        expected_provider_instance: setup.provider_instance,
+        expected_draft_revision: Some(setup.work_mode_revision),
+        modes: WorkModes {
+            runtime_mode: "workspace-write".into(),
+            interaction_mode: InteractionMode::Plan,
+        },
+    });
+    assert!(changed.accepted, "{changed:?}");
+    let plan = engine.dispatch(Command::StartSession {
+        command_id: "start-plan".into(),
+        text: "Plan".into(),
+    });
+    assert!(plan.accepted, "{plan:?}");
+    let plan_session = plan.session_id.unwrap();
+    let plan_turn = plan.turn_id.unwrap();
+    wait(|| peer_requests(&control, "turn/start").len() == 2).await;
+    assert!(
+        !engine
+            .dispatch(direct_steer(
+                &plan_session,
+                &plan_turn,
+                "default",
+                "plan-steer"
+            ))
+            .accepted
+    );
+    assert!(
+        steer_summary(&engine, &plan_session)
+            .steerable_turn_id
+            .is_none()
+    );
+    assert_eq!(peer_requests(&control, "turn/steer").len(), 2);
+    engine.shutdown().await;
+}

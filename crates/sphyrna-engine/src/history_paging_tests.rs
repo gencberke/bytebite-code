@@ -5243,3 +5243,100 @@ fn interrupted_plan_discloses_unpersisted_delta_after_restart() {
         "the unsaved delta is not presented as persisted content"
     );
 }
+
+#[test]
+fn steering_stop_before_write_and_crash_after_write_preserve_delivery_truth() {
+    for stop_before_write in [true, false] {
+        let (dir, engine, session, turn) = live_engine_fixture();
+        let (controls, mut received) = mpsc::unbounded_channel();
+        let instance = {
+            let mut state = engine.0.state.lock().unwrap();
+            let mut summary = state.sessions[&session].summary.clone();
+            let instance = summary.provider_instance.clone();
+            summary.queue.entries.push(QueuedMessage {
+                id: "queued-guidance".into(),
+                text: "Keep original wording".into(),
+                model_selection: summary.latest_model_selection.clone(),
+                runtime_mode: "fixture".into(),
+                work_modes: None,
+            });
+            assert!(engine.transition(
+                &mut state,
+                vec![EntityUpdate::SessionChanged { session: summary }],
+                None,
+                true,
+            ));
+            state.runtimes.insert(
+                session.clone(),
+                Runtime {
+                    controls,
+                    task: None,
+                    turn_id: turn.clone(),
+                    setup_generation: 0,
+                    check_generation: 0,
+                    provider_instance: instance.clone(),
+                },
+            );
+            instance
+        };
+        engine.ingest(&session, &turn, ProviderEvent::SteeringReady);
+        let command = Command::SteerQueuedMessage {
+            command_id: "promote".into(),
+            session_id: session.clone(),
+            expected_turn_id: turn.clone(),
+            expected_provider_instance: instance,
+            message_id: "queued-guidance".into(),
+        };
+        let receipt = engine.dispatch(command.clone());
+        assert!(receipt.accepted, "{receipt:?}");
+        let ProviderControl::Steer { permit, .. } = received.try_recv().unwrap() else {
+            panic!("Expected a steer control");
+        };
+        if stop_before_write {
+            assert!(
+                engine
+                    .dispatch(Command::Interrupt {
+                        command_id: "stop".into(),
+                        session_id: session.clone(),
+                        turn_id: turn,
+                    })
+                    .accepted
+            );
+            assert!(!permit.try_submit());
+            let stopped = engine.read_session_control(&session).unwrap().summary;
+            assert_eq!(stopped.latest_steer.unwrap().status, SteerStatus::Rejected);
+            assert!(stopped.queue.paused);
+            assert_eq!(stopped.queue.entries[0].id, "queued-guidance");
+        } else {
+            assert!(permit.try_submit());
+            drop(engine);
+            let recovered = Engine::open(
+                dir.path().into(),
+                Arc::new(sphyrna_provider_test_support::ProcessProvider::new(
+                    PathBuf::from("/missing-unused"),
+                )),
+                dir.path().into(),
+            );
+            let control = recovered.read_session_control(&session).unwrap();
+            assert!(control.summary.steerable_turn_id.is_none());
+            assert_eq!(control.summary.latest_turn_status, TurnStatus::Interrupted);
+            assert!(control.summary.queue.paused);
+            assert!(control.summary.queue.entries.is_empty());
+            let steer = control.summary.latest_steer.unwrap();
+            assert_eq!(steer.status, SteerStatus::Uncertain);
+            assert_eq!(steer.text, "Keep original wording");
+            assert!(
+                recovered
+                    .detail(&session)
+                    .unwrap()
+                    .session
+                    .items
+                    .iter()
+                    .any(|item| {
+                        item.id == steer.item_id && item.text.contains("delivery is uncertain")
+                    })
+            );
+            assert_eq!(recovered.dispatch(command), receipt);
+        }
+    }
+}

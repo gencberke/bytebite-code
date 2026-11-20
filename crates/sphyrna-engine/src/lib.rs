@@ -18,6 +18,7 @@ mod queue;
 mod restart_continuation;
 mod session_state;
 mod setup;
+mod steering;
 mod workspace_changes;
 use history_store::HistoryStore;
 use managed_workspace::ManagedWorkspace;
@@ -27,7 +28,8 @@ use session_state::SessionState;
 use sphyrna_contracts::*;
 use sphyrna_provider::{
     Provider, ProviderControl, ProviderVersion, ResponsePermit, RuntimeRegistry, StartRequest,
-    protocol::{Outcome, ProviderEvent},
+    SteerPermit,
+    protocol::{Outcome, ProviderEvent, SteerResult},
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -100,6 +102,7 @@ struct State {
     closing: bool,
     setup_generation: u64,
     response_permits: HashMap<String, HashMap<String, ResponsePermit>>,
+    steer_permits: HashMap<String, SteerPermit>,
     acknowledged_versions: HashSet<(String, String)>,
     runtime_recovery_error: Option<String>,
     restart_offers: HashMap<String, restart_continuation::Offer>,
@@ -552,6 +555,7 @@ impl Engine {
             closing: false,
             setup_generation: 0,
             response_permits: HashMap::new(),
+            steer_permits: HashMap::new(),
             acknowledged_versions: HashSet::new(),
             runtime_recovery_error: None,
             restart_offers: HashMap::new(),
@@ -760,6 +764,9 @@ impl Engine {
                 permit.revoke();
             }
         }
+        for permit in state.steer_permits.values() {
+            permit.revoke_before_submit();
+        }
         for runtime in state.runtimes.values() {
             let _ = runtime.controls.send(ProviderControl::Shutdown);
         }
@@ -807,6 +814,9 @@ impl Engine {
             for permit in permits.values() {
                 permit.revoke();
             }
+        }
+        for permit in state.steer_permits.values() {
+            permit.revoke_before_submit();
         }
         for runtime in state.runtimes.values() {
             let _ = runtime.controls.send(ProviderControl::Shutdown);
@@ -1302,6 +1312,8 @@ impl Engine {
         };
         receipt.session_id = match &command {
             Command::ConfigureSessionModel { session_id, .. }
+            | Command::SteerTurn { session_id, .. }
+            | Command::SteerQueuedMessage { session_id, .. }
             | Command::AnswerRequest { session_id, .. }
             | Command::AnswerQuestion { session_id, .. }
             | Command::QueueMessage { session_id, .. }
@@ -1723,6 +1735,44 @@ impl Engine {
                         receipt.error = Some("No continuation is scheduled for this Turn.".into());
                     }
                 }
+                Command::SteerTurn {
+                    session_id,
+                    expected_turn_id,
+                    expected_provider_instance,
+                    text,
+                    ..
+                } => {
+                    effect = self.steer(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        steering::SteerTarget {
+                            session_id,
+                            turn_id: expected_turn_id,
+                            provider_instance: expected_provider_instance,
+                        },
+                        steering::SteerInput::Draft(text),
+                    );
+                }
+                Command::SteerQueuedMessage {
+                    session_id,
+                    expected_turn_id,
+                    expected_provider_instance,
+                    message_id,
+                    ..
+                } => {
+                    effect = self.steer(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        steering::SteerTarget {
+                            session_id,
+                            turn_id: expected_turn_id,
+                            provider_instance: expected_provider_instance,
+                        },
+                        steering::SteerInput::Queued(message_id),
+                    );
+                }
                 Command::SendMessage {
                     session_id, text, ..
                 } => {
@@ -1886,6 +1936,8 @@ impl Engine {
                                         p.configuration_directory(std::path::Path::new(&workspace))
                                     }),
                                 next_model_selection: None,
+                                steerable_turn_id: None,
+                                latest_steer: None,
                                 next_work_modes: modes.clone(),
                                 queue: MessageQueue::default(),
                                 project_id: state.setup.as_ref().and_then(|s| s.project_id.clone()),
@@ -1991,6 +2043,9 @@ impl Engine {
                             receipt.session_id = Some(session_id.clone());
                             receipt.turn_id = Some(turn_id.clone());
                             if turn.status == TurnStatus::Working {
+                                if let Some(permit) = state.steer_permits.get(&session_id) {
+                                    permit.revoke_before_submit();
+                                }
                                 turn.status = TurnStatus::Stopping;
                                 changes.push(EntityUpdate::TurnChanged {
                                     session_id: session_id.clone(),
@@ -2004,6 +2059,7 @@ impl Engine {
                                 );
                                 let mut summary = session.summary.clone();
                                 summary.latest_turn_status = TurnStatus::Stopping;
+                                summary.steerable_turn_id = None;
                                 summary.pending_requests = 0;
                                 summary.pending_questions = 0;
                                 summary.queue.paused = true;
@@ -2393,8 +2449,13 @@ impl Engine {
                     .insert((provider_instance, version));
             }
             Effect::KickQueue { session_id } => self.schedule_queue(state, session_id),
+            Effect::Steer {
+                session_id,
+                control,
+            } => self.execute_steer(state, session_id, control),
             Effect::Interrupt { session_id } => {
                 revoke(state, &session_id);
+                self.stop_steer(state, &session_id);
                 if let Some(runtime) = state.runtimes.get(&session_id) {
                     let _ = runtime.controls.send(ProviderControl::Interrupt);
                 }
@@ -2510,6 +2571,9 @@ impl Engine {
         ) = {
             let mut state = self.0.state.lock().unwrap();
             state.closing = true;
+            for permit in state.steer_permits.values() {
+                permit.revoke_before_submit();
+            }
             state.restart_offers.clear();
             if !Self::storage_failed(&state) {
                 let changes = recovery(
@@ -2585,12 +2649,31 @@ impl Engine {
         if let Some(worker) = recovery_worker {
             let _ = tokio::task::spawn_blocking(move || worker.join()).await;
         }
+        let mut state = self.0.state.lock().unwrap();
+        if !Self::storage_failed(&state) {
+            let pending: Vec<_> = state
+                .sessions
+                .values()
+                .filter_map(|session| {
+                    let steer = session.summary.latest_steer.as_ref()?;
+                    (steer.status == SteerStatus::Submitting)
+                        .then(|| (session.summary.id.clone(), steer.turn_id.clone()))
+                })
+                .collect();
+            for (session, turn) in pending {
+                self.settle_interrupted_steer(&mut state, &session, &turn);
+            }
+        }
     }
 }
 enum Effect {
     RefreshProviderProfile {
         previous: Option<String>,
         current: Option<String>,
+    },
+    Steer {
+        session_id: String,
+        control: ProviderControl,
     },
     InvalidateTarget,
     AcknowledgeVersion {
@@ -2719,6 +2802,7 @@ fn recovery(state: &State, notice: &str) -> Vec<EntityUpdate> {
             if changed {
                 summary.latest_turn_status = TurnStatus::Interrupted;
             }
+            summary.steerable_turn_id = None;
             summary.queue.paused = true;
             summary.queue.pause_reason = Some("Application restarted or closed".into());
             if state.selected_session.as_deref() != Some(session.summary.id.as_str()) {

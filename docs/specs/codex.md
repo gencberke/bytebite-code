@@ -65,6 +65,17 @@ Pending approval is observable engine state. It makes the UI show attention and
 the approval card while keeping Stop available; it does not settle the Turn.
 The composer follows the Session continuation state.
 
+## Active steering
+
+Tested Codex builds advertise live steering after confirming an in-progress
+Turn in Default interaction. The recorded installed-provider evidence covers
+that interaction, so Plan and untested builds do not expose the operation.
+The adapter sends `turn/steer` with its native thread ID and expected active
+Turn ID. A response must return the same Turn ID. The intake and outcome
+rules are in [Session continuation](session-continuation.md#steer-an-active-turn).
+Source: pinned T3 Code `CodexAdapterV2.ts` and the
+[Codex controls findings](../reference/codex-controls-findings.md).
+
 ## States and transitions
 
 | Current state | Trigger | Result |

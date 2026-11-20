@@ -4,6 +4,11 @@ use sphyrna_contracts::{ApprovalOption, ItemKind, Question, WorkItem};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ProviderEvent {
+    SteeringReady,
+    SteerResult {
+        command_id: String,
+        result: SteerResult,
+    },
     ModelResolved {
         model: String,
     },
@@ -72,6 +77,14 @@ pub enum ProviderEvent {
     RequestCancelled {
         reference: String,
     },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SteerResult {
+    Applied,
+    Rejected { reason: String },
+    Uncertain { reason: String },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

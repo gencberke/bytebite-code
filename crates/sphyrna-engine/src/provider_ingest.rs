@@ -10,6 +10,37 @@ impl Engine {
         if state.closing || Self::storage_failed(&state) {
             return;
         }
+        match &event {
+            ProviderEvent::SteeringReady => {
+                if let Some(session) = state.sessions.get(session_id)
+                    && session.summary.latest_turn_status == TurnStatus::Working
+                    && state
+                        .runtimes
+                        .get(session_id)
+                        .is_some_and(|runtime| runtime.turn_id == turn_id)
+                    && session.summary.steerable_turn_id.is_none()
+                {
+                    let mut summary = session.summary.clone();
+                    summary.steerable_turn_id = Some(turn_id.into());
+                    self.publish(
+                        &mut state,
+                        EntityUpdate::SessionChanged { session: summary },
+                    );
+                }
+                return;
+            }
+            ProviderEvent::SteerResult { command_id, result } => {
+                self.settle_steer(&mut state, session_id, turn_id, command_id, result.clone());
+                return;
+            }
+            ProviderEvent::Terminal { .. } => {
+                self.settle_interrupted_steer(&mut state, session_id, turn_id);
+                if Self::storage_failed(&state) {
+                    return;
+                }
+            }
+            _ => {}
+        }
         let Some(session) = state.sessions.get(session_id) else {
             return;
         };
@@ -135,7 +166,9 @@ impl Engine {
             _ => None,
         };
         match event {
-            ProviderEvent::VersionDetected { .. } => unreachable!(),
+            ProviderEvent::VersionDetected { .. }
+            | ProviderEvent::SteeringReady
+            | ProviderEvent::SteerResult { .. } => unreachable!(),
             ProviderEvent::ModelResolved { model } => {
                 if !valid_resolved_model(&model) || turn.resolved_model.is_some() {
                     return;
@@ -470,6 +503,7 @@ impl Engine {
                         Some("The previous Turn did not complete normally".into());
                 }
                 summary.latest_turn_status = turn.status;
+                summary.steerable_turn_id = None;
                 if state.selected_session.as_deref() != Some(session_id) {
                     summary.unread = true;
                 }

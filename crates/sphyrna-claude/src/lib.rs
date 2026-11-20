@@ -675,6 +675,14 @@ async fn run_turn(
                     rt.write(&json!({"type":"control_request","request_id":"sphyrna:interrupt","request":{"subtype":"interrupt"}})).await?;
                 }
                 Some(ProviderControl::Shutdown) | None => return Ok(None),
+                Some(ProviderControl::Steer { command_id, .. }) => {
+                    let _ = events.send(ProviderEvent::SteerResult {
+                        command_id,
+                        result: sphyrna_provider::protocol::SteerResult::Rejected {
+                            reason: "The Claude adapter does not support active steering".into(),
+                        },
+                    });
+                }
                 Some(ProviderControl::Answer {
                     reference,
                     option_id,

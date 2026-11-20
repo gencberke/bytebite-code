@@ -365,6 +365,11 @@ pub(super) fn startup_with_registry(
     for (index, original) in summaries.iter().enumerate() {
         let changed = interrupted.contains(&original.id);
         let mut summary = original.clone();
+        if let Some(update) = super::steering::recover_steer(&tx, &mut summary)? {
+            write_current_update(&tx, &update)?;
+            history_index::index_update(&tx, &update)?;
+            bump(&mut changes)?;
+        }
         let current_home = registry
             .and_then(|registry| registry.adapter(&original.provider_instance))
             .and_then(|provider| {
@@ -400,10 +405,7 @@ pub(super) fn startup_with_registry(
             summary.pending_questions = 0;
             summary.last_activity_at_ms = timestamp;
         }
-        if hold
-            || bound_legacy
-            || original.continuation_unavailable_reason != summary.continuation_unavailable_reason
-        {
+        if summary != *original {
             let update = EntityUpdate::SessionChanged {
                 session: summary.clone(),
             };

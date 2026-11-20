@@ -112,6 +112,29 @@ the requested model and effort to the new CLI process while resuming the same
 conversation. A provider refusal or mismatch fails the Turn and holds any
 remaining queue. The saved choice remains available to change.
 
+## Steer an active Turn
+
+Steer sends guidance to the exact active Turn on its current provider instance.
+A draft or a queued message can supply the guidance. The provider advertises
+readiness only once its live Turn and effective settings are confirmed. The
+command includes the Session, expected app Turn and provider instance. A
+changed target or a request during Stop is refused. Each accepted command ID
+has one durable admission receipt and at most one native write.
+
+Admission records the guidance as submitting. An acknowledgement for the exact
+native Turn marks it applied, which means the provider accepted the input. A
+native refusal or cancellation before writing marks it rejected. A lost,
+malformed or wrong-Turn acknowledgement marks the delivery uncertain. The
+outcome and original text remain in Session history. Stop, native terminal
+events and application recovery settle any outstanding request. The command
+never starts a new Turn or retries an uncertain delivery.
+
+For a queued message, admission reserves that entry in place while delivery is
+pending. A rejection releases it in its original position. Applied or uncertain
+delivery removes it from the runnable queue. All other entries retain their
+order and existing pause rules. This preserves ordinary queue continuation
+without replaying possibly applied guidance.
+
 ## Commands and events
 
 - Send a message to a Session: command id, Session id, text.

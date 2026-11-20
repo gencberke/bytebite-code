@@ -8,7 +8,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
 };
 use tokio::sync::mpsc;
@@ -46,8 +46,42 @@ impl ResponsePermit {
     }
 }
 
+/// A single native write can win against cancellation of an admitted steer.
+#[derive(Clone, Debug, Default)]
+pub struct SteerPermit(Arc<AtomicU8>);
+impl SteerPermit {
+    const WAITING: u8 = 0;
+    const SUBMITTING: u8 = 1;
+    const REVOKED: u8 = 2;
+
+    pub fn try_submit(&self) -> bool {
+        self.0
+            .compare_exchange(
+                Self::WAITING,
+                Self::SUBMITTING,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
+            .is_ok()
+    }
+
+    pub fn revoke_before_submit(&self) -> bool {
+        self.0.compare_exchange(
+            Self::WAITING,
+            Self::REVOKED,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ) != Err(Self::SUBMITTING)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum ProviderControl {
+    Steer {
+        command_id: String,
+        text: String,
+        permit: SteerPermit,
+    },
     Interrupt,
     Shutdown,
     Answer {

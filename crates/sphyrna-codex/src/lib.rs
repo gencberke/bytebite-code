@@ -3,6 +3,7 @@ mod executable;
 mod question;
 pub use executable::ExecutableSearch;
 mod runtime;
+mod steering;
 use async_trait::async_trait;
 use runtime::Runtime;
 use serde_json::{Value, json};
@@ -264,6 +265,7 @@ impl Provider for CodexProvider {
                 interrupt: true,
                 approvals: true,
                 questions: true,
+                steering: true,
                 ..Default::default()
             },
         }
@@ -547,6 +549,7 @@ impl Provider for CodexProvider {
                     control=controls.recv()=>match control {
                         Some(ProviderControl::Shutdown)|None=>return Ok(()),
                         Some(ProviderControl::Interrupt)=>{stopping=true;startup_stop.get_or_insert(Instant::now()+Duration::from_secs(5));},
+                        Some(ProviderControl::Steer{command_id,..})=>steering::reject(&events,command_id,"Codex has no steerable Turn yet"),
                         Some(ProviderControl::Answer{..})=>return Err("Codex approval response before a live Turn".into()),
                         Some(ProviderControl::AnswerQuestion{..})=>return Err("Codex question response before a live Turn".into()),
                     },
@@ -558,7 +561,16 @@ impl Provider for CodexProvider {
             let mut state=RunState { settings_confirmed, thread_id, turn_id, question_turn_live, selected_policy, modes, selection: request.model_selection.clone(), workspace: request.workspace.clone(), approvals:HashMap::new(), questions:HashMap::new(), seen_question_ids:HashSet::new(), seen_approval_ids:HashSet::new(), items:HashMap::new(),control_error:None,stop_deadline:None };
             let mut monitor=time::interval(Duration::from_millis(200));
             let mut stop_queued=stopping;
+            let mut pending_steer: Option<steering::PendingSteer> = None;
+            let mut steering_ready = false;
             loop {
+                if !steering_ready && !stopping && tested && question_turn_live
+                    && state.modes.interaction_mode == InteractionMode::Default
+                    && state.settings_confirmed && runtime.early.is_empty()
+                {
+                    steering_ready = true;
+                    let _ = events.send(ProviderEvent::SteeringReady);
+                }
                 if stop_queued {
                     stop_queued=false;state.stop_deadline=Some(Instant::now()+Duration::from_secs(5));state.approvals.clear();state.questions.clear();
                     if let Err(error)=runtime.write(&json!({"id":"sphyrna:interrupt","method":"turn/interrupt","params":{"threadId":state.thread_id,"turnId":state.turn_id}})).await {state.control_error=Some(error);}
@@ -567,10 +579,21 @@ impl Provider for CodexProvider {
                     tokio::select! {
                         biased;
                         _=time::sleep_until(state.stop_deadline.unwrap_or_else(||Instant::now()+Duration::from_secs(3600))),if state.stop_deadline.is_some()=>return Err(format!("Codex did not settle within the control deadline{}",state.control_error.as_ref().map(|e|format!(": {e}")).unwrap_or_default())),
+                        _=time::sleep_until(pending_steer.as_ref().map_or_else(|| Instant::now() + Duration::from_secs(3600), steering::PendingSteer::deadline)),if pending_steer.is_some()=>{
+                            pending_steer.take().expect("pending steer timer").expire(&events);
+                            continue;
+                        },
                         control=controls.recv()=>{
                             match control {
                                 Some(ProviderControl::Shutdown)|None=>return Ok(()),
                                 Some(ProviderControl::Interrupt)=>{if !stopping {stopping=true;stop_queued=true;}},
+                                Some(ProviderControl::Steer{command_id,text,permit}) => {
+                                    if !steering_ready || stopping || pending_steer.is_some() {
+                                        steering::reject(&events, command_id, "Codex cannot steer this Turn now");
+                                    } else {
+                                        pending_steer = steering::send(&mut runtime, &events, &state.thread_id, &state.turn_id, command_id, text, permit).await?;
+                                    }
+                                },
                                 Some(ProviderControl::Answer{reference,option_id,permit})=>{
                                     if !stopping && permit.is_live() && let Some(approval)=state.approvals.remove(&reference) {
                                             let response=approval.choices.iter().find(|(id,_)|id==&option_id).ok_or("Invalid Codex approval choice")?.1.clone();
@@ -599,6 +622,9 @@ impl Provider for CodexProvider {
                         _=monitor.tick()=>{if runtime.root_exited() {state.stop_deadline.get_or_insert(Instant::now()+Duration::from_secs(1));} continue;},
                     }
                 };
+                if steering::handle_response(&message, &state.turn_id, &mut pending_steer, &events) {
+                    continue;
+                }
                 if let Some(outcome)=state.handle(&mut runtime, &events, message, stopping).await? {
                     terminal=Some(outcome);
                     return Ok(());
