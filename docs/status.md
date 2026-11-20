@@ -29,13 +29,15 @@ baseline and owner acceptance remain distinct. The working foundation includes:
 - Task tracking moved to Linear; old codes are translated in the
   [old identifier map](backlog.md#old-identifiers).
 
-M1 is not done. Work-mode controls have installed-provider evidence
-([mode journey](journeys.md#gen-15-and-gen-19-provider-work-modes)); their provisional
-visual baseline and owner acceptance remain. Provider-instance
-management, the remaining controls,
-attachments, editor links, General settings, titles, logs, packaging and the combined
-acceptance remain; the [roadmap](roadmap.md#remaining-m1-work) lists them with
-their issues.
+The M1 engine includes named provider profiles, managed workspaces, next-message
+model selection, Codex steering, guarded restart continuation and saved progress
+and usage. It also provides [message attachments](specs/message-attachments.md),
+[editor links](specs/editor-links.md), [title generation](specs/projects-and-sessions.md)
+and a [local error log](specs/local-error-log.md). The assembled engine has
+headless coverage with SQLite and scripted provider processes. M1 still needs
+the remaining native controls and their acceptance, the installable app and the
+combined daily workflow. The [roadmap](roadmap.md#remaining-m1-work) links the
+feature owners.
 
 ## Now and next
 
@@ -68,8 +70,7 @@ Two things shape every remaining feature:
   on `main`, which is the shared daily checkout and may include uncommitted work.
   Branch and commit rules are in the [working agreement](working-agreement.md#git). Do not
   stash, reset or switch another session's work.
-- **Worktrees:** `git worktree list` on 2026-11-20 shows four besides this
-  checkout, all on branches already merged into `main`. Three work-mode
+- **Worktrees:** use `git worktree list` for the current inventory. Three earlier work-mode
   worktrees under `/private/tmp` (`sphyrna-gen-19-claude`, `-codex`, `-engine`)
   hold uncommitted changes; do not remove them without checking that work, and
   note that a temporary folder may not survive a restart.

@@ -107,8 +107,9 @@ stored values.
 The global title model is defined with its consumer in
 [GEN-26](https://linear.app/gencberke/issue/GEN-26). Automatic restart continuation
 is M1 under [D-39](../decisions.md#d-39-m1-mock-coverage-and-owner-refinements).
-It defaults to off and requires a provider eligibility and held-queue policy
-before its setting can control real continuation. Window-close behavior and
+The boolean `general.autoContinue` defaults to false. The engine applies it to
+[eligible interrupted Turns](session-continuation.md) after recovery and keeps
+held queues waiting for explicit Resume. Window-close behavior and
 Activity view belong to M2.
 
 Real-store checks cover v4 migration and migration rollback, saved and cleared

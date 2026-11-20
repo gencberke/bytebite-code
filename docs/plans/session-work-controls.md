@@ -54,4 +54,4 @@ ownership guarantees covered by [GEN-90](https://linear.app/gencberke/issue/GEN-
 
 ## Implementation review
 
-Not reviewed. Open findings have not been assessed for any new implementation.
+Engine self-review, 2026-11-20, GPT-6 / Codex, chat `01a1f7ce-328c-7112-be5d-ed3bf59547c0`. Reviewed the catalog and Turn fences, interrupted-work admission, recorded steering outcomes and queued input ownership in GEN-115, GEN-120, GEN-121 and GEN-125. A queued message carrying files now stays intact when a text-only steer is requested. No blocking engine findings remain in that scope. The assembled native controls still require implementation review and acceptance.

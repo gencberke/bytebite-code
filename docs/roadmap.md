@@ -116,7 +116,7 @@ describes them:
 
 - **Providers and Claude Code:** done for the interface: the test and scripted
   providers are out of the production build ([GEN-59](https://linear.app/gencberke/issue/GEN-59)).
-  Instance-owned configuration is still to come with provider management.
+  The engine supports instance-owned configuration through the [provider registry](specs/provider-registry.md).
 - **Settings, composer and attachments:** feature-owned drafts, actions and
   subscriptions ([GEN-57](https://linear.app/gencberke/issue/GEN-57)); one coordinated path from preparation through
   admission to association ([GEN-58](https://linear.app/gencberke/issue/GEN-58)).
@@ -184,6 +184,5 @@ Groups below use the original package numbers.
 - **Group 8:** both providers, installable app and combined native workflow;
   physical-input and owner visual evidence remain separate requirements.
 
-The remaining features of groups 3–7 have no detailed specs yet. The agent that takes a feature writes its
-spec from T3 Code's behavior (D-50, [spec workflow](workflows/spec.md)). Fixtures
+The [spec index](specs/README.md) lists the implemented engine behaviors for groups 3–7. For a remaining behavior without a spec, derive it from T3 Code (D-50, [spec workflow](workflows/spec.md)). Fixtures
 and old overnight permissions are a source of neither behavior nor authority.
