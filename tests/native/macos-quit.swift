@@ -1,0 +1,60 @@
+import ApplicationServices
+import Foundation
+
+func fail(_ message: String) -> Never {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+    exit(1)
+}
+
+func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+}
+
+func children(_ element: AXUIElement) -> [AXUIElement] {
+    attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+}
+
+func quitItem(in element: AXUIElement) -> AXUIElement? {
+    if attribute(element, kAXTitleAttribute) as? String == "Quit Sphyrna" {
+        return element
+    }
+    for child in children(element) {
+        if let item = quitItem(in: child) { return item }
+    }
+    return nil
+}
+
+guard CommandLine.arguments.count == 3, let pid = pid_t(CommandLine.arguments[1]), pid > 1 else {
+    fail("Expected the acceptance host PID and a Quit input mode.")
+}
+
+switch CommandLine.arguments[2] {
+case "shortcut":
+    guard CGPreflightPostEventAccess() else {
+        fail("The native runner needs macOS permission to send keyboard events for Command-Q.")
+    }
+    for down in [true, false] {
+        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 12, keyDown: down) else {
+            fail("Could not create a native Q key event.")
+        }
+        event.flags = .maskCommand
+        event.postToPid(pid)
+    }
+case "app-menu":
+    guard AXIsProcessTrusted() else {
+        fail("The native runner needs macOS Accessibility access to press Quit Sphyrna.")
+    }
+    let app = AXUIElementCreateApplication(pid)
+    guard let bar = attribute(app, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID(),
+          let item = quitItem(in: unsafeDowncast(bar, to: AXUIElement.self)) else {
+        fail("Quit Sphyrna was absent from the acceptance host's native menu.")
+    }
+    // The host may disconnect from Accessibility before returning the action response.
+    let pressed = AXUIElementPerformAction(item, kAXPressAction as CFString)
+    guard pressed == .success || pressed == .cannotComplete else {
+        fail("Could not press Quit Sphyrna in the native menu (AX error \(pressed.rawValue)).")
+    }
+default:
+    fail("Unknown native Quit input mode.")
+}

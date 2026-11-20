@@ -64,6 +64,7 @@ export function SessionTabStrip({
           <div
             key={tab.id}
             data-slot="session-tab"
+            data-tab-id={tab.id}
             data-current={current ? 'true' : undefined}
             className={cn(
               'group/tab relative flex h-control-sm max-w-56 min-w-24 grow basis-56 items-center rounded-md text-sidebar-secondary-foreground transition-control',

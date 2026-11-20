@@ -103,10 +103,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
         }
       }
       await app.browser.url(origin)
-      await until(
-        async () => await app.browser.$('button[aria-label="More actions"]').isExisting(),
-        'return from setup fixtures'
-      )
+      await app.browser.$('[data-engine-ready="true"]').waitForExist()
     },
     (app) => {
       app.discoveryRoot = join(app.control, 'discovery')
@@ -388,7 +385,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       await app.capture('relaunch-history')
       app.result.fileEffects = { priorWriteRetained: true }
       app.result.assertions.push(
-        'Explicit Quit cleaned reparented/double-forked work and separate process group; no delayed effect; unrelated sentinel survived; relaunch restores interrupted history and omits unfinished text with prior disk write retained'
+        'Acceptance shutdown cleaned reparented/double-forked work and separate process group; no delayed effect; unrelated sentinel survived; relaunch restores interrupted history and omits unfinished text with prior disk write retained'
       )
     } finally {
       let emergencyKill = false

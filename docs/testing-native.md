@@ -179,7 +179,12 @@ old and new process versions, an unchanged installed version, Quit waiting,
 and persistent opt-out with an offline installer. The run captures the status bar, Providers page and
 composer against the approved states in both themes. The unchanged version,
 Quit and offline cases can run individually as `provider-update-outdated`,
-`provider-update-quit` or `provider-update-offline`.
+`provider-update-quit` or `provider-update-offline`. The Quit case sends macOS
+Command-Q to the acceptance host PID and observes the application's menu
+callback before releasing the blocked installer. `--case A6` presses Quit
+Sphyrna through the native application menu. The focused Quit cases need a
+visible macOS test session and permission for native keyboard or Accessibility
+input respectively. Routine teardown uses an acceptance-only shutdown command.
 
 `pnpm test:native --ui-parity --case appearance` changes Motion through the real
 Settings page, checks the working indicator, and verifies the saved choice after
@@ -335,14 +340,14 @@ saved under `artifacts/native-smoke/` and is not counted as A1.
 Native terminal assertions require a displayed turn bar and the appropriate
 user-visible result prefix (Worked for / Interrupted after / Failed after), with
 elapsed time left variable. Failed alerts must be displayed. The gated Stop also
-checks visible Stopping text; A6 checks restored interrupted history after explicit Quit/relaunch, with the
+checks visible Stopping text; A6 checks restored interrupted history after application-menu Quit and relaunch, with the
 accepted user message retained and unfinished assistant text omitted (D-24). Per-scenario result JSON records the observed visible text in addition
 to engine-state diagnostics.
 
 The scenarios create temporary workspaces and gate only the external peer.
 They wait for visible state/text or a peer stage, with 12s (walking skeleton) or 15s (Codex suites) condition bounds,
 30s native startup and 5s WebDriver requests without retries. Peer cleanup is
-bounded at 7s in the walking skeleton and 10s for the Codex suites' owned-process checks. Explicit Quit is the normal teardown; a failure also attempts Quit
+bounded at 7s in the walking skeleton and 10s for the Codex suites' owned-process checks. Routine teardown waits for the host's shutdown path
 before emergency service teardown/PID cleanup, and leaked children fail the run.
 Presentation inspection waits for finite animations and paint frames, not sleeps.
 The fake protocol, frame bounds and watchdog defaults are documented in

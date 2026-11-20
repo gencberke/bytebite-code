@@ -16,8 +16,7 @@ let current: { controller: SessionController; world: MockWorld } | undefined
 let rendererId = 0
 function mount(world: MockWorld, selected?: string) {
   const controller = new SessionController(createMockSessionSource(world), {
-    chooseWorkspace: async () => `/mock/projects/project-${world.id()}`,
-    quit: async () => reset('launch', world.profile)
+    chooseWorkspace: async () => `/mock/projects/project-${world.id()}`
   })
   current = { controller, world }
   if (selected) void controller.select(selected)

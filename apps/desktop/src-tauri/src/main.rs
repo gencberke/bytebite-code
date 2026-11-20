@@ -354,9 +354,42 @@ async fn connect(
     Ok(subscription.snapshot)
 }
 
+// Native tests can close a hidden acceptance window without sending keyboard input.
+#[cfg(feature = "acceptance")]
 #[tauri::command]
 fn quit_app(app: tauri::AppHandle) {
     app.exit(0);
+}
+
+#[cfg(target_os = "macos")]
+const QUIT_MENU_ITEM: &str = "quit-sphyrna";
+
+#[cfg(target_os = "macos")]
+fn application_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem};
+
+    let menu = Menu::default(app)?;
+    // Tauri's default macOS menu starts with the application submenu, ending in Quit.
+    // AppKit's built-in terminate action bypasses the awaited ExitRequested handler.
+    let items = menu.items()?;
+    let application = items
+        .first()
+        .and_then(|item| item.as_submenu())
+        .ok_or_else(|| std::io::Error::other("missing macOS application menu"))?;
+    let application_items = application.items()?;
+    let default_quit = application_items
+        .last()
+        .and_then(|item| item.as_predefined_menuitem())
+        .ok_or_else(|| std::io::Error::other("missing macOS Quit menu item"))?;
+    application.remove(default_quit)?;
+    application.append(&MenuItem::with_id(
+        app,
+        QUIT_MENU_ITEM,
+        format!("Quit {}", app.package_info().name),
+        true,
+        Some("Cmd+Q"),
+    )?)?;
+    Ok(menu)
 }
 
 fn main() {
@@ -541,8 +574,22 @@ fn main() {
             read_local_error_log,
             open_editor,
             connect,
+            #[cfg(feature = "acceptance")]
             quit_app
         ]);
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(application_menu).on_menu_event(|app, event| {
+        if event.id().as_ref() == QUIT_MENU_ITEM {
+            #[cfg(feature = "acceptance")]
+            if let Some(dir) = std::env::var_os("SPHYRNA_CONTROL_DIR") {
+                let _ = std::fs::write(
+                    PathBuf::from(dir).join("quit-menu-pid"),
+                    std::process::id().to_string(),
+                );
+            }
+            app.exit(0);
+        }
+    });
     #[cfg(feature = "acceptance")]
     let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
     #[cfg(all(feature = "acceptance", target_os = "macos"))]

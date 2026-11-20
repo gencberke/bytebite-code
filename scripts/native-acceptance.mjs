@@ -360,12 +360,23 @@ try {
       only: process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : undefined
     })
     results.push({ suite: 'live-codex', status: 'passed', results: 'live/results.json' })
+  } else if (/^A[1-6]$/.test(selectedCase ?? '') && !process.argv.includes('--codex')) {
+    const { runAcceptance } = await import('../tests/native/walking-skeleton.mjs')
+    const directory = join(run, 'skeleton')
+    await mkdir(directory, { recursive: true })
+    await runAcceptance({
+      service,
+      binary,
+      run: directory,
+      workspaceRoot: await mkdtemp(join(tmpdir(), 'sphyrna-native-')),
+      only: selectedCase
+    })
+    results.push({ suite: 'skeleton', status: 'passed', results: 'skeleton/results.json' })
   } else {
     // The default run. Every suite runs even after an earlier one fails, so one
     // failure never hides the state of the rest.
     const all = !process.argv.includes('--codex')
-    if (all && selectedCase)
-      throw new Error(`No suite selects case ${selectedCase}; name its suite, or run A1–A6 as a whole`)
+    if (all && selectedCase) throw new Error(`No suite selects case ${selectedCase}; name its suite`)
     const suites = []
     const suite = (name, body, hidden = false) => suites.push({ name, body, hidden })
     if (all)

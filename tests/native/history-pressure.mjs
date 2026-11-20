@@ -548,6 +548,5 @@ export async function historyPressureFixtures(app) {
     await browser.setWindowSize(originalWindow.width, originalWindow.height)
     await browser.url(originalUrl)
     await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
-    await browser.$('button[aria-label="More actions"]').waitForExist({ timeout: 15000 })
   }
 }

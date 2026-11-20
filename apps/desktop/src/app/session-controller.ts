@@ -810,13 +810,6 @@ export class SessionController {
         optionId
       })
   }
-  quit = async () => {
-    try {
-      await this.platform.quit()
-    } catch (error) {
-      this.setError(String(error))
-    }
-  }
   close() {
     // Teardown releases history and sources without publishing to listeners.
     this.closed = true

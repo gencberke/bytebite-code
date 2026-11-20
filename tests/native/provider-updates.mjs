@@ -3,6 +3,7 @@ import { chmod, copyFile, mkdir, readFile, realpath, rm, symlink, writeFile } fr
 import { dirname, join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { alive, exists, jsonLines, until } from './codex-app.mjs'
+import { requestNativeQuit } from './app-quit.mjs'
 
 const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`
 const codex = { executable: 'codex', installed: '0.167.0', latest: '0.170.0' }
@@ -247,10 +248,7 @@ export async function providerUpdateQuit(app) {
     await popover(app).$('button=Update Codex').click()
     await brewCall(app, 'upgrade', 'codex')
     await app.browser.keys('Escape')
-    pid = JSON.parse(await readFile(join(app.control, 'host.json'), 'utf8')).pid
-    await app.browser.$('button[aria-label="More actions"]').click()
-    await app.browser.keys('ArrowDown')
-    await app.browser.$('[role="menuitem"]=Quit Sphyrna').click()
+    pid = await requestNativeQuit(app.control, 'shortcut', until)
     await setTimeout(350)
     assert.equal(alive(pid), true, 'Quit leaves the host running while the installer is blocked')
     assert.equal(await exists(join(modes.get(app), 'swapped')), false)
@@ -263,7 +261,9 @@ export async function providerUpdateQuit(app) {
   app.browser = undefined
   assert.equal(await readFile(join(modes.get(app), 'swapped'), 'utf8'), codex.latest)
   assert.equal(alive(pid), false)
-  app.result.assertions.push('Quit waits for the installer and terminates only after the update completes.')
+  app.result.assertions.push(
+    'macOS Command-Q reaches the app menu, waits for the installer and exits after the update completes.'
+  )
 }
 
 export async function providerUpdateOutdated(app, capture) {

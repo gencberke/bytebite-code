@@ -359,8 +359,8 @@ export async function runUiFocusAcceptance({ service, binary, run, only }) {
         })
         await capture('context-menu-unverified', contextTrigger, 'No injected contextmenu event or forced menu state')
       } else await browser.keys('Escape')
-      section = await fixture('app-shell/app-shell', 'settledSession')
-      const trigger = section.$('button[aria-label="More actions"]')
+      section = await fixture('session-tabs/session-tab-strip', 'openSessions')
+      const trigger = section.$('[data-current="true"]').$('button[aria-label^="Session actions: "]')
       await trigger.scrollIntoView({ block: 'center' })
       await trigger.click()
       await browser.keys('ArrowDown')
@@ -368,14 +368,14 @@ export async function runUiFocusAcceptance({ service, binary, run, only }) {
       await menu.waitForDisplayed({ timeout: 3000 })
       await browser.keys('ArrowDown')
       await capture(
-        'more-menu-component-navigation',
+        'session-tab-menu-component-navigation',
         menu,
         'Synthetic WebDriver ArrowDown exercises component event handling; not OS keyboard acceptance'
       )
       await browser.keys('Escape')
-      await until(async () => !(await menu.isExisting()), 'More menu dismissed')
-      assert.ok(await focused(trigger), 'Esc component handler returns focus to More trigger')
-      await capture('more-trigger-return', trigger, 'Component focus return after synthetic Escape')
+      await until(async () => !(await menu.isExisting()), 'Session tab menu dismissed')
+      assert.ok(await focused(trigger), 'Esc component handler returns focus to the Session tab menu trigger')
+      await capture('session-tab-trigger-return', trigger, 'Component focus return after synthetic Escape')
       section = await fixture('session-list/session-menu', 'renamingInPlace')
       const input = section.$('input[aria-label="Session title"]')
       await input.waitForDisplayed()

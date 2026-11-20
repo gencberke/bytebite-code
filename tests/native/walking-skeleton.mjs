@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
+import { hostPid, requestNativeQuit, requestTeardown } from './app-quit.mjs'
 
 const PARTIAL = 'The fake provider is streaming.'
 const FINAL = `${PARTIAL} Completed through the real engine.`
@@ -43,12 +44,16 @@ function alive(pid) {
   }
 }
 
-export async function runAcceptance({ service, binary, run, workspaceRoot }) {
-  const results = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6'].map((id) => ({ id, status: 'unverified' }))
+export async function runAcceptance({ service, binary, run, workspaceRoot, only }) {
+  const ids = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6'].filter((id) => !only || id === only)
+  assert.ok(ids.length, `Unknown walking-skeleton case: ${only}`)
+  const results = ids.map((id) => ({ id, status: 'unverified' }))
   const failures = []
   // Keep going: one failing case must not hide the state of the others.
-  const scenario = (id, name, body) =>
-    runCase(id, name, body).catch((error) => failures.push(`${id}: ${error.message}`))
+  const scenario = async (id, name, body) => {
+    if (only && only !== id) return
+    await runCase(id, name, body).catch((error) => failures.push(`${id}: ${error.message}`))
+  }
   async function runCase(id, name, body) {
     const output = join(run, id)
     const workspace = join(workspaceRoot, id)
@@ -139,20 +144,17 @@ export async function runAcceptance({ service, binary, run, workspaceRoot }) {
       details.assertions.push(`Visible ${expected} result text, same identities, no working/stopping control`)
       await capture(expected)
     }
-    const quit = async () => {
-      await browser.$('button[aria-label="More actions"]').click()
-      await browser.keys('ArrowDown')
-      await browser
-        .$('[role="menuitem"]=Quit Sphyrna')
-        .click()
-        .catch((error) => {
-          // Native exit can close the HTTP connection before click's response arrives.
+    const quit = async (input) => {
+      const pid = await hostPid(control)
+      if (input) await requestNativeQuit(control, input, until)
+      else
+        await requestTeardown(browser).catch((error) => {
+          // Native exit can close the HTTP connection before the response arrives.
           details.quitResponse = String(error)
         })
       const pids = [...new Set((await journal(control)).map((entry) => entry.pid))]
-      for (const pid of pids) await until(() => !alive(pid), `provider ${pid} reaped on explicit quit`, 7000)
-      const { pid: hostPid } = JSON.parse(await readFile(join(control, 'host.json'), 'utf8'))
-      await until(() => !alive(hostPid), 'host completed shutdown before driver teardown', 10000)
+      for (const peer of pids) await until(() => !alive(peer), `provider ${peer} reaped on quit`, 7000)
+      await until(() => !alive(pid), 'host completed shutdown before driver teardown', 10000)
       await service.cleanupWdioSession(browser)
       browser = undefined
     }
@@ -186,7 +188,7 @@ export async function runAcceptance({ service, binary, run, workspaceRoot }) {
       throw error
     } finally {
       if (browser) {
-        // Always try ordinary explicit Quit before the service's emergency teardown.
+        // Wait for host shutdown before the service's emergency teardown.
         await quit().catch(async (error) => {
           details.teardownError = String(error)
           await service.cleanupWdioSession(browser).catch(() => {})
@@ -318,7 +320,7 @@ export async function runAcceptance({ service, binary, run, workspaceRoot }) {
     await test.begin()
     const pid = (await journal(test.control)).find((entry) => entry.stage === 'started').pid
     assert.equal(alive(pid), true)
-    await test.quit()
+    await test.quit('app-menu')
     assert.equal(alive(pid), false)
     await test.start()
     await test.browser.$('[data-session-row-id] [role="button"]').waitForExist()
@@ -335,7 +337,7 @@ export async function runAcceptance({ service, binary, run, workspaceRoot }) {
     await test.capture('relaunch-history')
     assert.equal((await journal(test.control)).filter((entry) => entry.stage === 'started').length, 1)
     test.details.assertions.push(
-      'UI explicit quit reaped live child; relaunch restores the same interrupted Session and user message, omits unfinished assistant text and starts no provider'
+      'The macOS application menu Quit reaped a live child; relaunch restores the same interrupted Session and user message, omits unfinished assistant text and starts no provider'
     )
     // Keep fixture inspection distinct from application acceptance.
     const origin = await test.browser.getUrl()
@@ -349,12 +351,8 @@ export async function runAcceptance({ service, binary, run, workspaceRoot }) {
       await test.capture(`fixtures-${theme}`)
     }
     await test.browser.url(origin)
-    await until(
-      async () => await test.browser.$('button[aria-label="More actions"]').isExisting(),
-      'return from fixture gallery'
-    )
+    await test.browser.$('[data-engine-ready="true"]').waitForExist()
   })
   if (failures.length) throw new Error(`Failed cases: ${failures.join('; ')}`)
-  assert.equal(results.length, 6)
   assert.ok(results.every((result) => result.status === 'passed'))
 }

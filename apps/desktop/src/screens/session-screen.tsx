@@ -19,7 +19,6 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import type { SessionController } from '@/app/session-controller'
 import { usePresentationTime } from '@/lib/presentation-clock'
 import { AppShell } from '@/components/app-shell/app-shell'
-import { QuitMenuItem } from '@/components/app-shell/quit-menu-item'
 import { SessionTabStrip } from '@/components/session-tabs/session-tab-strip'
 import { useSessionTabs } from '@/components/session-tabs/use-session-tabs'
 import { Composer } from '@/components/composer/composer'
@@ -39,7 +38,7 @@ import { ProviderInstancePicker } from '@/components/new-session/provider-instan
 import { ProjectAdoptionDialog } from '@/components/session-list/project-adoption-dialog'
 import { WorkspaceSessionNotice } from '@/components/session-list/workspace-session-notice'
 import { DeleteSessionDialog } from '@/components/session-list/delete-session-dialog'
-import { SessionDropdownMenuItems, type SessionMenuActions } from '@/components/session-list/session-menu'
+import type { SessionMenuActions } from '@/components/session-list/session-menu'
 import { ApprovalCard } from '@/components/session-requests/approval-card'
 import { AwaitingRequestRow } from '@/components/session-requests/awaiting-request-row'
 import { QuestionCard } from '@/components/session-requests/question-card'
@@ -61,7 +60,6 @@ import { StatusBar } from '@/components/status-bar/status-bar'
 import { PanelTools } from '@/components/side-panel/panel-tools'
 import { useSidePanel } from '@/components/side-panel/use-side-panel'
 import { changesTool, sidePanelStore } from './side-panel-mapping'
-import { DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import type { HistoryItem, SessionSummary } from '@/generated/contracts'
 import { useShortcuts } from '@/lib/use-shortcuts'
 import { composerTurn } from './composer-mapping'
@@ -265,7 +263,6 @@ export function SessionScreen({ controller }: { controller: SessionController })
           },
     onDelete: () => setDeleting(row)
   })
-  const selectedSummary = snapshot?.sessions.find((row) => row.id === selected)
   const currentProject = allProjects.find((project) => project.id === draftProjectId)
   const selection = control?.next.selection ?? (selected ? session?.latestModelSelection : setup?.selection)
   const catalog = controller.source.providers ? (instance?.models ?? []) : (setup?.availability?.models ?? [])
@@ -537,7 +534,6 @@ export function SessionScreen({ controller }: { controller: SessionController })
         path: workspace,
         managed: managedDraft
       }
-  const quit = () => void controller.quit()
   const adoption = state.mockWorkspaces?.move
 
   if (settingsOpen && controller.source.providers)
@@ -593,6 +589,12 @@ export function SessionScreen({ controller }: { controller: SessionController })
               onSelect={tabs.select}
               onClose={tabs.close}
               onNewTab={tabs.openDraftTab}
+              menu={(sessionId) => {
+                const row = allSessions.find(({ id }) => id === sessionId)
+                return row
+                  ? { view: { pinned: row.pinned, unread: row.unread }, actions: sessionActions(row) }
+                  : undefined
+              }}
             />
           }
           titlebarActions={
@@ -600,20 +602,6 @@ export function SessionScreen({ controller }: { controller: SessionController })
               sidePanelOpen={sidePanel.open}
               onSidePanelOpenChange={
                 selected && (controller.source.changes || workspaceChanges) ? sidePanel.toggle : undefined
-              }
-              moreMenu={
-                <>
-                  {selectedSummary ? (
-                    <>
-                      <SessionDropdownMenuItems
-                        view={{ pinned: selectedSummary.pinned, unread: selectedSummary.unread }}
-                        actions={sessionActions(selectedSummary)}
-                      />
-                      <DropdownMenuSeparator />
-                    </>
-                  ) : null}
-                  <QuitMenuItem onQuit={quit} />
-                </>
               }
             />
           }

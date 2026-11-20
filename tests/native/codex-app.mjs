@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, writeFile, access } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout } from 'node:timers/promises'
+import { hostPid, requestTeardown } from './app-quit.mjs'
 
 export async function until(check, description, timeout = 15000) {
   const end = Date.now() + timeout
@@ -377,17 +378,12 @@ export class CodexApp {
   }
   async close() {
     if (!this.browser) return
-    await this.browser.$('button[aria-label="More actions"]').click()
-    await this.browser.keys('ArrowDown')
-    await this.browser
-      .$('[role="menuitem"]=Quit Sphyrna')
-      .click()
-      .catch((error) => {
-        this.result.quitResponse = String(error)
-      })
+    const pid = await hostPid(this.control)
+    await requestTeardown(this.browser).catch((error) => {
+      this.result.quitResponse = String(error)
+    })
     await this.gone()
-    const { pid: hostPid } = JSON.parse(await readFile(join(this.control, 'host.json'), 'utf8'))
-    await until(() => !alive(hostPid), 'host completed shutdown before driver teardown', 10000)
+    await until(() => !alive(pid), 'host completed shutdown before driver teardown', 10000)
     await this.service.cleanupWdioSession(this.browser)
     this.browser = undefined
   }

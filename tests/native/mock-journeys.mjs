@@ -166,7 +166,7 @@ async function runMockPilot({ service, binary, run }) {
       await writeFile(join(app.output, 'mock-failure-dom.html'), await browser.getPageSource())
       throw error
     } finally {
-      // Host teardown returns to the real entry; mock Quit is itself simulated.
+      // Return to the real entry for host teardown.
       await browser.url(origin)
       await browser.$('[data-engine-ready="true"]').waitForExist()
     }

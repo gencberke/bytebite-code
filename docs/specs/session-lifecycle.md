@@ -33,7 +33,7 @@ Source: T3 Code `bbdc7dc`,
 `packages/effect-codex-app-server/src/_internal/stdio.ts` and
 `packages/effect-codex-app-server/src/client.ts`.
 
-Renderer reload restores the same state and continues streaming without relaunching the provider. Explicit Quit rejects new work and awaits cleanup of owned runtimes, saving truthful interrupted state. On application loss, startup recovery interrupts active Turns and expires live Requests across Sessions, idempotently; completed history remains readable. Owned-runtime recovery precedes new provider work, but does not block reading history. See [durable history](durable-history.md) for persistence and failure guarantees. Prior workspace effects are not undone.
+Renderer reload restores the same state and continues streaming without relaunching the provider. Explicit Quit (⌘Q or the macOS application menu) rejects new work and awaits owned runtime cleanup and in-flight provider updates, saving truthful interrupted state. On application loss, startup recovery interrupts active Turns and expires live Requests across Sessions, idempotently; completed history remains readable. Owned-runtime recovery precedes new provider work, but does not block reading history. See [durable history](durable-history.md) for persistence and failure guarantees. Prior workspace effects are not undone.
 
 ## Invariants and boundaries
 

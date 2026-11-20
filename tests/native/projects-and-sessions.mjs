@@ -483,7 +483,9 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     const first = (await app.identity()).session
     await app.gate('continue')
     await app.terminal('completed')
-    await app.newSession()
+    await app.browser.$('button[aria-label="New session tab"]').click()
+    await app.browser.$('[data-tab-id="#new-session"][data-current="true"]').waitForExist()
+    await app.browser.$(`[data-tab-id="${first}"]`).waitForExist()
     app.workspace = await folder()
     await app.setup()
     // Gate settlement while another Session is selected.
@@ -562,9 +564,22 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     assert.deepEqual(await app.records(), beforeTraffic)
     const traffic = await app.records()
     await app.browser.$('button[aria-label="Hide sidebar"]').click()
-    await app.browser.$('button[aria-label="More actions"]').click()
-    await app.browser.keys('ArrowDown')
-    await chooseMenu(app, 'Rename')
+    const tabAction = async (id, label) => {
+      await app.browser.$(`[data-tab-id="${id}"] button[aria-label^="Session actions: "]`).click()
+      await app.browser.keys('ArrowDown')
+      if (label === 'Pin') {
+        await app.browser.$('[role="menu"][data-state="open"]').waitForDisplayed()
+        await app.appearance('session-tab-actions')
+      }
+      await chooseMenu(app, label)
+    }
+    await tabAction(first, 'Pin')
+    await until(() => sessions(app).find((session) => session.id === first)?.pinned, 'inactive tab Session pinned')
+    assert.equal(sessions(app).find((session) => session.id === second)?.pinned, false)
+    assert.equal((await app.identity()).session, second)
+    await tabAction(first, 'Unpin')
+    await until(() => !sessions(app).find((session) => session.id === first)?.pinned, 'inactive tab Session unpinned')
+    await tabAction(second, 'Rename')
     const editor = app.browser.$('input[aria-label="Session title"]')
     await editor.waitForDisplayed()
     assert.equal(
@@ -581,6 +596,9 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     await until(() => !sessions(app).find((s) => s.id === second)?.unread, 'manual read')
     assert.deepEqual(await app.records(), traffic)
     await saved(app, 'organized')
+    app.result.assertions.push(
+      'The inactive tab pins its own Session without selecting it; the current tab can rename through the same menu as the sidebar.'
+    )
     app.result.assertions.push(
       'Pending selection disables Send without a new Turn or provider traffic; titlebar rename reveals and focuses its editor; unread and pin controls work'
     )
