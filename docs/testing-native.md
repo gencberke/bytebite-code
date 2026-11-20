@@ -569,6 +569,38 @@ engine's commit path, with completed Codex Sessions on the `default` instance,
 and prints a JSON summary; launch the host with `SPHYRNA_DATA_DIR` set to that
 folder. It refuses an existing store.
 
+### Measurement runs
+
+`pnpm native:measure [--workload <id>] [--runs <n>]` runs GEN-62 workloads on
+the stage named by `artifacts/native-build/latest-stage.txt`. It is not
+evidence of behavior. It refuses a stage that is not a release build with the
+`measure` feature or whose executables differ from `identity.json`, and it
+stops when port 4445 or 4446 is held. Generated stores and the scripted Codex
+peer are the only data. Each workload opens its own windows, one at a time:
+
+| Workload | Measures |
+| --- | --- |
+| `startup` | Launch to a usable window on the base, 10x-history and 10x-Session stores, and apart a start that migrates `settled-v6.sql`. The host's start, store open and engine ready come from its events. WebDriver attaches about 1.5 s after launch, usually after the window is ready. The usable time is therefore the first paint after the renderer's first command, and the WebDriver look is recorded as an upper bound. |
+| `send` | Three sends in new Sessions. Click to durable acceptance is Sphyrna's share, split into dispatch, version probe and commit. Provider process start and first output are reported apart. |
+| `navigation` | Alternating two Sessions, then visiting all 20 of the base store: click to loaded history, reads, retained cache and RSS. |
+| `stream-shape` | 256 KiB streamed into a 2,000-item Session as 4,096 small or 16 large fragments of the same text (scripted `measure-stream`). The longest frame comes from requestAnimationFrame deltas. Items in history, resident entries and drawn rows are counted apart. |
+| `controls` | Three Sessions stream in three Projects. Two answers and a Stop are each timed from the click to durable acceptance and to acceptance on screen, with the provider's confirmation apart. |
+| `reconnect` | The host receiver pauses until the engine broadcast overflows, then resumes: time to reconnect and to the exact content, resync count, and an exact final text. |
+| `memory` | A 5 MiB output opened and closed five times: host and WebContent RSS before, and after a 10 s settle, plus retained history bytes and DOM nodes. |
+
+Every workload also records engine lock wait and hold and commit time from
+`measure_take`. Results go to `artifacts/measure/<time>/`. `run.json` holds the
+identity record, machine, load average and store tool hash. There is one JSON
+file per workload with store sizes and seeds, the condition of each run (the
+first run in a series, otherwise warm; OS caches are never flushed) and raw
+samples. `windows/` holds logs and screenshots, and `summary.json` the table.
+The summary prints median and range per budget, and a ranked list of the slowest
+parts. `pnpm native:measure --summary <run folder>` prints it again. Screen
+times come from a MutationObserver, which is the DOM change, not the
+paint. WebKit has no Long Tasks API, and a covered window delivers no frames:
+its frame figures are then missing, not zero. Fewer than five runs are smoke
+numbers, not a baseline.
+
 ## Evidence limits
 
 Current unresolved verification work is tracked in Linear ([GEN-36](https://linear.app/gencberke/issue/GEN-36), [GEN-28](https://linear.app/gencberke/issue/GEN-28); old codes in the [identifier map](backlog.md#old-identifiers)), including
