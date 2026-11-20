@@ -56,8 +56,7 @@ export function canSteerTurn(control: SessionWorkControl | undefined, turn?: Pic
 export function workControlView(
   control: SessionWorkControl,
   turn: Pick<Turn, 'id' | 'status'> | undefined,
-  modelLabel: (id: string) => string,
-  draft: string
+  modelLabel: (id: string) => string
 ): WorkControlView {
   const active = turn?.status === 'working' || turn?.status === 'stopping'
   return {
@@ -71,7 +70,6 @@ export function workControlView(
     paused: control.paused,
     pausedReason: control.pausedReason,
     active,
-    steer: control.steer?.turnId === turn?.id ? control.steer : undefined,
-    stopVisible: turn?.status === 'working' && !!draft.trim()
+    steer: control.steer?.turnId === turn?.id ? control.steer : undefined
   }
 }

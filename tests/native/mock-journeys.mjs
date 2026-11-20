@@ -528,8 +528,10 @@ async function runWorkControl({ service, binary, run }) {
     const before = savedState(app)
     const queue = () => browser.$('[data-slot="queued-messages"]')
     const queueText = async (text) => {
-      await browser.$('textarea[aria-label="Message"]').setValue(text)
-      await browser.$('button[aria-label="Queue"]').click()
+      const draft = browser.$('textarea[aria-label="Message"]')
+      await draft.setValue(text)
+      await draft.click()
+      await browser.keys('Enter')
     }
     const profile = async (value) => {
       await tools(browser, true)
@@ -606,7 +608,7 @@ async function runWorkControl({ service, binary, run }) {
       await capture(app, 'steer-confirmed')
       await queueText('Read-only plan after Stop')
       await browser.$('textarea[aria-label="Message"]').setValue('Keep this draft while stopping')
-      await browser.$('button=Stop').click()
+      await browser.$('button[aria-label="Stop the agent"]').click()
       await advance(browser, '500ms')
       assert.equal(
         await (await browser.$$('[data-turn-status]')).at(-1).getAttribute('data-turn-status'),
@@ -774,8 +776,10 @@ async function runHistory({ service, binary, run }) {
       await app.send('Continue safely after a restart')
       const active = (await app.identity()).session
       const turn = (await app.identity()).turn
-      await browser.$('textarea[aria-label="Message"]').setValue('Queued work survives restart')
-      await browser.$('button[aria-label="Queue"]').click()
+      const draft = browser.$('textarea[aria-label="Message"]')
+      await draft.setValue('Queued work survives restart')
+      await draft.click()
+      await browser.keys('Enter')
       await advance(browser, '500ms')
       await lifecycle('Reload renderer')
       assert.equal((await app.identity()).session, active)

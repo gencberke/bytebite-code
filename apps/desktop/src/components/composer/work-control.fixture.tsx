@@ -2,7 +2,7 @@ import { defineFixture } from '@/fixtures/define-fixture'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { WorkControlDock } from './work-control-dock'
 import { pausedQueue, uncertainGuidance } from './work-control-samples'
-const actions = { onResume() {}, onDelete() {}, onSteer() {}, onStop() {} }
+const actions = { onResume() {}, onDelete() {}, onSteer() {} }
 // Pending M1 designs. Existing queue fixtures are preserved.
 export const paused = defineFixture({
   render: () => (
@@ -28,7 +28,6 @@ const steeringReceipt = (status: 'applied' | 'rejected', reason?: string) =>
             messages: [],
             canSteer: true,
             active: true,
-            stopVisible: false,
             steer: { text: 'Apply this queued guidance now', status, reason }
           }}
           {...actions}
@@ -55,8 +54,7 @@ export const queuedAttachment = defineFixture({
             }
           ],
           canSteer: true,
-          active: true,
-          stopVisible: false
+          active: true
         }}
         onInspectAttachment={() => {}}
         {...actions}

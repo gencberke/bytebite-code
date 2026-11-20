@@ -72,8 +72,7 @@ async function first(app) {
   const message = app.browser.$('textarea[aria-label="Message"]')
   await message.setValue('Draft while working')
   assert.equal(await app.browser.$('button[aria-label="Send"]').isExisting(), false)
-  assert.ok(await app.browser.$('[data-slot="work-control"]').$('button=Stop').isDisplayed())
-  assert.ok(await app.browser.$('button[aria-label="Queue"]').isEnabled())
+  assert.ok(await app.browser.$('[data-slot="composer"]').$('button[aria-label="Stop the agent"]').isEnabled())
   await message.clearValue()
   if (app.id === 'T1') {
     const id = (await app.identity()).session

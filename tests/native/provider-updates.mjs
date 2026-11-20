@@ -175,9 +175,10 @@ export async function providerUpdates(app, capture) {
     assert.match(await updateNotice(app).getText(), /Updating Codex to 0\.170\.0/)
     await draft(app).setValue(pending)
     assert.equal(await draft(app).getProperty('readOnly'), false)
+    await draft(app).click()
     await browser.keys('Enter')
     assert.equal(await draft(app).getValue(), pending)
-    assert.equal(await browser.$('button[aria-label="Queue"]').isEnabled(), false)
+    assert.ok(await browser.$('[data-slot="composer"]').$('button[aria-label="Stop the agent"]').isEnabled())
     await app.gate('continue')
     await settled(app, 0)
     await until(

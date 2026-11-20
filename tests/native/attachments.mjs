@@ -146,7 +146,8 @@ async function enqueue(app, name, text) {
     `${name} prepared before queuing`
   )
   await message(app).setValue(text)
-  await app.browser.$('button[aria-label="Queue"]').click()
+  await message(app).click()
+  await app.browser.keys('Enter')
   const row = queued(app, name)
   await row.waitForDisplayed()
   assert.ok((await row.getText()).includes(text), `${name} is queued with its message text`)
@@ -223,7 +224,7 @@ export async function codexAttachments(app, capture) {
   await discard.waitForExist({ reverse: true })
   assert.deepEqual(stored(app, id).queue.entries, [firstQueue])
 
-  await app.browser.$('[data-slot="work-control"]').$('button=Stop').click()
+  await app.browser.$('button[aria-label="Stop the agent"]').click()
   await app.gate('interrupt-terminal')
   await app.terminal('interrupted', { expand: false })
   await app.close()

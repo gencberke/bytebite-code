@@ -12,7 +12,8 @@ const starts = async (app) =>
 
 async function enqueue(app, text, count) {
   await message(app).setValue(text)
-  await app.browser.$('button[aria-label="Queue"]').click()
+  await message(app).click()
+  await app.browser.keys('Enter')
   await until(async () => (await queue(app).$$('li')).length === count, `${count} queued messages`)
   assert.equal(await message(app).getValue(), '', 'accepted enqueue clears only its submitted draft')
 }
@@ -321,7 +322,7 @@ export async function queuedRecovery(app) {
   await enqueue(app, 'Resume this durable message', 1)
   const accepted = stored(app, id).queue.entries[0]
   await message(app).setValue('Preserve my draft through Stop')
-  await app.browser.$('[data-slot="work-control"]').$('button=Stop').click()
+  await app.browser.$('button[aria-label="Stop the agent"]').click()
   await lastTurn(app, 1, 'stopping')
   assert.equal(await app.browser.$('button=Resume').isEnabled(), false)
   assert.equal((await starts(app)).length, 1)

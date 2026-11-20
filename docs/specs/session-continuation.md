@@ -131,11 +131,13 @@ command includes the Session, expected app Turn and provider instance. A
 changed target or a request during Stop is refused. Each accepted command ID
 has one durable admission receipt and at most one native write.
 
-The composer offers Mod+Enter while a Codex Default Turn accepts steering. The
-queue shows Steer on an accepted message during the same window. Claude and
-Codex Plan use the ordinary queue controls. Steering targets the Turn shown
-when the action is taken. A refused admission keeps the composer draft and
-shows the refusal. The work dock describes the current Turn's steer receipt.
+While a Turn works, Stop stays in the composer's send position even with a
+draft (D-55). Enter queues the draft, and Mod+Enter steers while a Codex Default
+Turn accepts guidance. The queue shows Steer on an accepted message during the
+same window. Claude and Codex Plan use the ordinary queue controls. Steering
+targets the Turn shown when the action is taken. A refused admission keeps the
+composer draft and shows the refusal. The work dock describes the current
+Turn's steer receipt.
 
 Admission records the guidance as submitting. An acknowledgement for the exact
 native Turn marks it applied, which means the provider accepted the input. A

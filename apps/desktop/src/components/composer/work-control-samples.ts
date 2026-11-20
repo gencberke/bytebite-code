@@ -9,15 +9,13 @@ export const pausedQueue: WorkControlView = {
   ],
   canSteer: false,
   active: false,
-  pausedReason: 'Work was stopped. Accepted messages stay queued.',
-  stopVisible: false
+  pausedReason: 'Work was stopped. Accepted messages stay queued.'
 }
 export const uncertainGuidance: WorkControlView = {
   ...pausedQueue,
   pausedReason: undefined,
   active: true,
   canSteer: true,
-  stopVisible: true,
   steer: {
     text: 'Focus on the public API first.',
     status: 'uncertain',

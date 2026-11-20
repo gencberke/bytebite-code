@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { JSDOM } from 'jsdom'
+import type { ComponentProps } from 'react'
+
+test('the working composer keeps Stop in the send slot and submits drafts by keyboard', async () => {
+  const dom = new JSDOM('<!doctype html><div id="composer-root"></div>', { url: 'http://localhost/' })
+  const window = dom.window
+  const globals = new Map<string, unknown>([
+    ['window', window],
+    ['document', window.document],
+    ['navigator', window.navigator],
+    ['HTMLElement', window.HTMLElement],
+    ['IS_REACT_ACT_ENVIRONMENT', true]
+  ])
+  const previous = new Map<string, PropertyDescriptor | undefined>()
+  for (const [name, value] of globals) {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+
+  try {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { Composer } = await import('../src/components/composer/composer')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const { isMacPlatform } = await import('../src/lib/platform-keys')
+
+    const events: string[] = []
+    const container = document.getElementById('composer-root')!
+    const root = createRoot(container)
+    const render = (overrides: Partial<ComponentProps<typeof Composer>> = {}) =>
+      React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <Composer
+              draft="Keep the draft until accepted"
+              turn="working"
+              sendMode="queue"
+              alternateMode="steer"
+              onDraftChange={() => {}}
+              onSend={(mode) => events.push(mode)}
+              onStop={() => events.push('stop')}
+              {...overrides}
+            />
+          </TooltipProvider>
+        )
+      )
+    const enter = (withModifier = false) =>
+      React.act(async () => {
+        container.querySelector('textarea')!.dispatchEvent(
+          new window.KeyboardEvent('keydown', {
+            key: 'Enter',
+            bubbles: true,
+            cancelable: true,
+            metaKey: withModifier && isMacPlatform,
+            ctrlKey: withModifier && !isMacPlatform
+          })
+        )
+      })
+    const stop = () => container.querySelector<HTMLButtonElement>('button[aria-label="Stop the agent"]')
+
+    try {
+      await render()
+      assert.equal(stop()?.disabled, false, 'a working Turn keeps Stop enabled with a draft')
+      assert.equal(container.querySelector('button[aria-label="Queue"]'), null)
+
+      await enter()
+      await enter(true)
+      assert.deepEqual(events, ['queue', 'steer'])
+
+      await render({
+        draft: '',
+        alternateMode: undefined,
+        allowPendingAttachments: true,
+        attachments: [{ id: 'image', name: 'upload.png', kind: 'image', status: 'pending' }]
+      })
+      assert.equal(stop()?.disabled, false)
+      await enter()
+      assert.deepEqual(events, ['queue', 'steer', 'queue'], 'Enter submits pending attachment-only drafts')
+
+      await render({ disabledReason: 'Updating Codex…' })
+      await enter()
+      await enter(true)
+      const stopDuringUpdate = stop()
+      assert.equal(stopDuringUpdate?.disabled, false)
+      await React.act(async () => stopDuringUpdate?.click())
+      assert.deepEqual(events, ['queue', 'steer', 'queue', 'stop'])
+      assert.equal(container.querySelector('textarea')?.value, 'Keep the draft until accepted')
+
+      await render({ turn: 'stopping' })
+      assert.equal(container.querySelector<HTMLButtonElement>('button[aria-label="Stopping…"]')?.disabled, true)
+      await enter()
+      assert.deepEqual(events, ['queue', 'steer', 'queue', 'stop', 'queue'])
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  } finally {
+    window.close()
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+  }
+})

@@ -26,8 +26,8 @@ const modeLabel = {
 } as const
 
 /**
- * Send, Stop and Stopping share one slot, so the toolbar never shifts. A typed draft keeps
- * Send while a turn runs when sending is enabled; otherwise Stop remains available.
+ * Send, Stop and Stopping share one slot. Keyboard submission stays available
+ * while a Turn works, and the button keeps Stop within reach.
  * It is the composer's one prominent action, so it is a step taller than the toolbar around it.
  */
 export function SendButton({
@@ -40,12 +40,23 @@ export function SendButton({
   onSend,
   onStop
 }: SendButtonProps) {
-  if (turn !== 'idle' && (!hasDraft || disabledReason !== undefined)) {
+  if (turn !== 'idle') {
     const stopping = turn === 'stopping'
-    return (
+    const button = (
       <Button size="icon" disabled={stopping} aria-label={stopping ? 'Stopping…' : 'Stop the agent'} onClick={onStop}>
         {stopping ? <Spinner /> : <Square className="size-3.5 fill-current" />}
       </Button>
+    )
+    if (stopping || !hasDraft || disabledReason !== undefined) return button
+
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>{button}</TooltipTrigger>
+        <TooltipContent side="top">
+          Enter to {modeLabel[sendMode].label.toLowerCase()}
+          {alternateMode ? ` · ${modKeyLabel}Enter to ${modeLabel[alternateMode].label.toLowerCase()}` : ''}
+        </TooltipContent>
+      </Tooltip>
     )
   }
 

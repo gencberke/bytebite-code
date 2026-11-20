@@ -84,7 +84,7 @@ export async function chatScroll(app) {
   )
   await atEnd(app)
   await message(app).setValue('Keep my unsent draft')
-  await app.browser.$('[data-slot="work-control"]').$('button=Stop').click()
+  await app.browser.$('button[aria-label="Stop the agent"]').click()
   await until(async () => (await latestStatus(app)) === 'stopping', 'native Stop admission')
   await app.gate('interrupt-terminal')
   await until(async () => (await latestStatus(app)) === 'interrupted', 'provider confirms Stop')

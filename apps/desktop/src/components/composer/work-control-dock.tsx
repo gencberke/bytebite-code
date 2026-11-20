@@ -1,4 +1,4 @@
-import { CircleAlert, CornerDownRight, Play, Square } from 'lucide-react'
+import { CircleAlert, CornerDownRight, Play } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { QueuedMessages } from './queued-messages'
@@ -10,15 +10,13 @@ export function WorkControlDock({
   onResume,
   onDelete,
   onSteer,
-  onInspectAttachment,
-  onStop
+  onInspectAttachment
 }: {
   view: WorkControlView
   onResume(): void
   onDelete(id: string): void
   onSteer(id: string): void
   onInspectAttachment?(messageId: string, attachmentId: string): void
-  onStop(): void
 }) {
   return (
     <section data-slot="work-control" className="flex flex-col gap-2 text-xs text-chat-foreground-faint">
@@ -68,14 +66,6 @@ export function WorkControlDock({
             <p className="truncate">{view.steer.text}</p>
             {view.steer.reason ? <p className="mt-0.5 text-chat-warning">{view.steer.reason}</p> : null}
           </div>
-        </div>
-      ) : null}
-      {view.stopVisible ? (
-        <div className="flex justify-end px-1">
-          <Button size="sm" variant="outline" onClick={onStop}>
-            <Square className="size-3 fill-current" />
-            Stop
-          </Button>
         </div>
       ) : null}
     </section>

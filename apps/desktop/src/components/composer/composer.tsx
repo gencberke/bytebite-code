@@ -100,7 +100,7 @@ export function Composer({
     attachments.some(
       (attachment) => attachment.status === 'ready' || (allowPendingAttachments && attachment.status === 'pending')
     )
-  const modifierHeld = useModifierHeld(alternateMode !== undefined)
+  const modifierHeld = useModifierHeld(turn === 'idle' && alternateMode !== undefined)
   const canSend = hasDraft && disabledReason === undefined
 
   // The `/` menu is open while the whole draft is `/query`, until Esc dismisses it for this draft.

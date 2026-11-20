@@ -959,7 +959,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                     ) : null}
                     {control && selected && !storageError ? (
                       <WorkControlDock
-                        view={workControlView(control, turn, modelLabel, draft)}
+                        view={workControlView(control, turn, modelLabel)}
                         onResume={() =>
                           void controller.workAction(() =>
                             controller.source.workControl!.resume(selected, controller.commandId())
@@ -987,7 +987,6 @@ export function SessionScreen({ controller }: { controller: SessionController })
                               workSource.steerQueued!(selected, id, controller.commandId(), turn.id)
                             )
                         }}
-                        onStop={() => void stop()}
                       />
                     ) : null}
                     {!storageError &&
