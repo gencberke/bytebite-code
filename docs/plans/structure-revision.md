@@ -632,7 +632,19 @@ and release performance still need their own evidence.
 
 - **State:** the first workstream, starting state and known defects, is
   done and reviewed by the lead on 2026-11-20. Measurement and safety net
-  is next.
+  is under way: the release route and the rule-pinning tests landed under
+  [GEN-62](https://linear.app/gencberke/issue/GEN-62) (`e21b2c1`,
+  `fbc7b38`), typechecked tests under
+  [GEN-105](https://linear.app/gencberke/issue/GEN-105) (`be6b3a2`), the
+  evidence split under [GEN-103](https://linear.app/gencberke/issue/GEN-103)
+  (`c4da435`, `612e197`: scripted Codex cases replaced A1, A3, A4 and A6;
+  mock-world app tests report on their own line) and the Rust parts of
+  [GEN-101](https://linear.app/gencberke/issue/GEN-101) and
+  [GEN-106](https://linear.app/gencberke/issue/GEN-106) (`7af47fd`).
+  Instrumentation, the baseline runs and the native parts of the
+  suite-trust issues remain. The owner took GEN-146 and GEN-147 into the
+  round on 2026-11-20: GEN-147 is In Review (`ce38d42`, `b802e10`) and
+  GEN-146's engine part landed (`afb853b`).
 - **Last review:** the four defects closed on the assembled tree at
   `3c4465c`, each with a regression test that failed before its fix:
   [GEN-150](https://linear.app/gencberke/issue/GEN-150) (`e92f766`; a first
@@ -642,6 +654,7 @@ and release performance still need their own evidence.
   (`e0d41d4`). Quick check and the affected native cases passed; each issue's
   result names them.
 - **Open findings:** the write-fault banner still says history is
-  unavailable ([GEN-154](https://linear.app/gencberke/issue/GEN-154)); the
-  native runner starts the full suite on an argument it does not recognise
-  ([GEN-155](https://linear.app/gencberke/issue/GEN-155)).
+  unavailable ([GEN-154](https://linear.app/gencberke/issue/GEN-154)). The
+  native runner's refusal of unknown arguments
+  ([GEN-155](https://linear.app/gencberke/issue/GEN-155)) landed in
+  `e21b2c1`.
