@@ -1067,3 +1067,35 @@ async fn sends_native_image_and_document_text_blocks() {
         ])
     );
 }
+#[tokio::test]
+async fn missing_executable_check_names_the_searched_locations() {
+    let root =
+        std::env::temp_dir().join(format!("sphyrna-claude-missing-{}", uuid::Uuid::new_v4()));
+    let (path_dir, home, system) = (root.join("path"), root.join("home"), root.join("system"));
+    for dir in [&path_dir, &home, &system, &root.join("workspace")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let search = ExecutableSearch::new(
+        vec![path_dir.clone()],
+        Some(home.clone()),
+        vec![system.clone()],
+    );
+    let error = ClaudeProvider::installed(search)
+        .inspect(root.join("workspace"), None)
+        .await
+        .unwrap_err();
+    assert!(
+        error.starts_with("Claude Code is not available in PATH"),
+        "{error}"
+    );
+    for searched in [path_dir, home.join(".local/bin"), home.join("bin"), system] {
+        assert!(error.contains(&searched.display().to_string()), "{error}");
+    }
+
+    let configured = root.join("configured/claude");
+    let error = ClaudeProvider::new(configured.clone())
+        .inspect(root.join("workspace"), None)
+        .await
+        .unwrap_err();
+    assert!(error.contains(&configured.display().to_string()), "{error}");
+}

@@ -39,7 +39,32 @@ pub(crate) struct WorkingFile {
     pub mode: u32,
 }
 
-pub(crate) fn read(root: &File, path: &Path, limit: usize) -> Result<Option<WorkingFile>> {
+/// The no-follow metadata of one workspace entry; any write changes it.
+#[derive(PartialEq, Eq)]
+pub(crate) struct Stamp([i128; 8]);
+
+impl Stamp {
+    fn of(stat: &libc::stat) -> Self {
+        Self([
+            stat.st_dev as i128,
+            stat.st_ino as i128,
+            stat.st_size as i128,
+            stat.st_mtime as i128,
+            stat.st_mtime_nsec as i128,
+            stat.st_ctime as i128,
+            stat.st_ctime_nsec as i128,
+            stat.st_mode as i128,
+        ])
+    }
+}
+
+/// Stat an entry through pinned, no-follow directory descriptors.
+pub(crate) fn stamp(root: &File, path: &Path) -> Result<Stamp> {
+    let (parent, leaf) = parent_of(root, path)?;
+    Ok(Stamp::of(&stat_at(&parent, &leaf)?))
+}
+
+fn parent_of(root: &File, path: &Path) -> Result<(File, CString)> {
     validate(path)?;
     let mut parent = root.try_clone().map_err(fail)?;
     let parts: Vec<_> = path.components().collect();
@@ -60,18 +85,28 @@ pub(crate) fn read(root: &File, path: &Path, limit: usize) -> Result<Option<Work
     }
     let leaf = CString::new(parts.last().unwrap().as_os_str().as_bytes())
         .map_err(|_| CheckpointError::Invalid("Invalid path".into()))?;
-    let mut before: libc::stat = unsafe { std::mem::zeroed() };
+    Ok((parent, leaf))
+}
+
+fn stat_at(parent: &File, leaf: &CString) -> Result<libc::stat> {
+    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
     if unsafe {
         libc::fstatat(
             parent.as_raw_fd(),
             leaf.as_ptr(),
-            &mut before,
+            &mut stat,
             libc::AT_SYMLINK_NOFOLLOW,
         )
     } != 0
     {
         return Err(fail(Error::last_os_error()));
     }
+    Ok(stat)
+}
+
+pub(crate) fn read(root: &File, path: &Path, limit: usize) -> Result<Option<WorkingFile>> {
+    let (parent, leaf) = parent_of(root, path)?;
+    let before = stat_at(&parent, &leaf)?;
     let data = match before.st_mode & libc::S_IFMT {
         libc::S_IFLNK => {
             let mut data = vec![0; limit.min(64 * 1024) + 1];
@@ -144,31 +179,7 @@ pub(crate) fn read(root: &File, path: &Path, limit: usize) -> Result<Option<Work
             ));
         }
     };
-    let mut after: libc::stat = unsafe { std::mem::zeroed() };
-    if unsafe {
-        libc::fstatat(
-            parent.as_raw_fd(),
-            leaf.as_ptr(),
-            &mut after,
-            libc::AT_SYMLINK_NOFOLLOW,
-        )
-    } != 0
-        || (
-            before.st_dev,
-            before.st_ino,
-            before.st_size,
-            before.st_mtime,
-            before.st_ctime,
-            before.st_mode,
-        ) != (
-            after.st_dev,
-            after.st_ino,
-            after.st_size,
-            after.st_mtime,
-            after.st_ctime,
-            after.st_mode,
-        )
-    {
+    if stat_at(&parent, &leaf).map(|after| Stamp::of(&after)).ok() != Some(Stamp::of(&before)) {
         return Err(CheckpointError::WorkspaceChanged(
             "Workspace entry changed while reading".into(),
         ));

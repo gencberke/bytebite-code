@@ -66,9 +66,13 @@ while opening the resolved path.
 - This is a best-effort current read, not an atomic workspace snapshot. Detect
   changed path/repository identity and file mutations observed during reading;
   report failure rather than a false clean result.
-  A tracked-file edit during `git diff` may leave the before and after status
-  listings identical. Detection for that case is tracked in
-  [GEN-111](https://linear.app/gencberke/issue/GEN-111).
+  Git status records no working-tree identity, so a tracked-file edit during
+  `git diff` can leave the before and after listings identical. The read
+  therefore compares each unstaged file's no-follow metadata (device, inode,
+  size, modification and change times, mode) before and after its diff and
+  reports the same failure when it differs. Edits outside a file's own diff
+  window are not torn reads: the result shows that file's earlier or later
+  content.
 
 ## Application and UI
 

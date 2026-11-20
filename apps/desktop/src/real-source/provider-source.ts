@@ -34,7 +34,8 @@ function checkFailure(reason: string): ProviderStatus {
   if (
     reason.startsWith('Codex is not available in PATH') ||
     reason.startsWith('Codex is not available. Install Codex') ||
-    reason.startsWith('Claude Code is not available in PATH')
+    reason.startsWith('Claude Code is not available in PATH') ||
+    reason.startsWith('Claude Code is not available at ')
   )
     return 'missing'
   return 'failed'

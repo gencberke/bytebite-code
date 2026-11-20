@@ -80,6 +80,11 @@ mod current {
         new: Option<String>,
         type_changed: bool,
     }
+    fn changed() -> CheckpointError {
+        CheckpointError::WorkspaceChanged(
+            "Workspace changed while reading. Refresh to try again.".into(),
+        )
+    }
     fn invalid(message: &str) -> CheckpointError {
         CheckpointError::Invalid(message.into())
     }
@@ -581,9 +586,17 @@ mod current {
                     ),
                 }
             } else {
+                // Git status records no working-tree identity, so an edit during
+                // `git diff` can leave both listings equal; compare the file itself.
+                let mut working_stamp = None;
                 if entry.file.layer == Layer::Unstaged && entry.file.change != Kind::Deleted {
                     match working_file::read(&root_fd, Path::new(&entry.path), FILE_BYTES) {
-                        Ok(Some(_)) => {}
+                        Ok(Some(_)) => {
+                            working_stamp = Some(
+                                working_file::stamp(&root_fd, Path::new(&entry.path))
+                                    .map_err(|_| changed())?,
+                            );
+                        }
                         Ok(None) => {
                             mark(
                                 &mut entry.file,
@@ -623,7 +636,15 @@ mod current {
                     &pathspec,
                     &exclude,
                 ]);
-                patch(entry, git.run(&args, None, PATCH_BYTES, deadline)?)?;
+                let output = git.run(&args, None, PATCH_BYTES, deadline)?;
+                #[cfg(test)]
+                tests::after_diff(&root.join(&entry.path));
+                if let Some(before) = working_stamp
+                    && working_file::stamp(&root_fd, Path::new(&entry.path)).ok() != Some(before)
+                {
+                    return Err(changed());
+                }
+                patch(entry, output)?;
             }
             if let Some(body) = &entry.file.patch {
                 if body.len() > PATCH_BYTES || total + body.len() > TOTAL_BYTES {
@@ -648,13 +669,70 @@ mod current {
             || git_directories(&root_fd, deadline)? != git_identity
             || status(&git, scope_text, deadline)? != before
         {
-            return Err(crate::CheckpointError::WorkspaceChanged(
-                "Workspace changed while reading. Refresh to try again.".into(),
-            ));
+            return Err(changed());
         }
         Ok(WorkspaceChangesData::Ready {
             files: entries.into_iter().map(|entry| entry.file).collect(),
             truncated,
         })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::cell::Cell;
+
+        thread_local! {
+            static AFTER_DIFF: Cell<Option<fn(&Path)>> = const { Cell::new(None) };
+        }
+
+        /// Runs between `git diff` and the file comparison, standing in for an
+        /// edit that lands while Git reads the file.
+        pub(super) fn after_diff(file: &Path) {
+            if let Some(edit) = AFTER_DIFF.get() {
+                edit(file);
+            }
+        }
+
+        fn git(root: &Path, args: &[&str]) {
+            let output = std::process::Command::new("git")
+                .arg("-C")
+                .arg(root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+
+        #[test]
+        fn edit_during_diff_with_unchanged_status_is_reported() {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().canonicalize().unwrap();
+            git(&root, &["init", "-q"]);
+            git(&root, &["config", "user.name", "Sphyrna test"]);
+            git(&root, &["config", "user.email", "test@example.invalid"]);
+            std::fs::write(root.join("tracked"), "before\n").unwrap();
+            git(&root, &["add", "."]);
+            git(&root, &["commit", "-qm", "baseline"]);
+            std::fs::write(root.join("tracked"), "after\n").unwrap();
+            assert!(matches!(
+                read(&root, false),
+                Ok(WorkspaceChangesData::Ready { .. })
+            ));
+
+            // Same size and still modified: the status listing cannot see it.
+            AFTER_DIFF.set(Some(|file| std::fs::write(file, "later\n").unwrap()));
+            let result = read(&root, false);
+            AFTER_DIFF.set(None);
+            assert!(
+                matches!(result, Err(CheckpointError::WorkspaceChanged(_))),
+                "{result:?}"
+            );
+            assert_eq!(std::fs::read(root.join("tracked")).unwrap(), b"later\n");
+        }
     }
 }

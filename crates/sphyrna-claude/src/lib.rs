@@ -63,14 +63,36 @@ impl ExecutableSearch {
             paths.extend([home.join(".local/bin"), home.join("bin")]);
         }
         paths.extend(self.system.clone());
-        paths
-            .into_iter()
+        let mut searched: Vec<PathBuf> = Vec::new();
+        for path in paths {
+            if !searched.contains(&path) {
+                searched.push(path);
+            }
+        }
+        searched
+            .iter()
             .map(|p| p.join("claude"))
             .find(|p| p.is_file())
-            .ok_or("Claude Code is not available in PATH or supported install locations")?
+            .ok_or_else(|| {
+                let searched = searched
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "Claude Code is not available in PATH or supported install locations. \
+                     Install Claude Code and retry setup. Searched: {searched}."
+                )
+            })?
             .canonicalize()
             .map_err(|e| format!("Claude Code install path is unavailable: {e}"))
     }
+}
+fn missing_at(path: &Path) -> String {
+    format!(
+        "Claude Code is not available at {}. Install Claude Code or correct the executable path and retry setup.",
+        path.display()
+    )
 }
 #[derive(Clone, Copy, Default)]
 pub enum Mode {
@@ -175,6 +197,7 @@ impl ClaudeProvider {
         let path = self.selected.lock().unwrap().path.clone();
         match path {
             Some(path) if path.is_file() => Ok(path),
+            Some(path) if self.search.is_none() => Err(missing_at(&path)),
             _ => {
                 self.search
                     .as_ref()
@@ -443,7 +466,11 @@ impl Provider for ClaudeProvider {
         };
         let path = match &self.search {
             Some(search) => search.resolve().await?,
-            None => path.ok_or("Claude executable unavailable")?,
+            None => match path {
+                Some(path) if path.is_file() => path,
+                Some(path) => return Err(missing_at(&path)),
+                None => return Err("Claude executable unavailable".into()),
+            },
         };
         let v = version(&path, &workspace, registry.clone(), self.home_environment()).await?;
         let compatibility = compatibility::classify(&v);

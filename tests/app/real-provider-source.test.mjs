@@ -274,3 +274,33 @@ test('known auth and executable failures retain the stale catalog and retry only
   await source.recheck('claude', 'retry')
   assert.deepEqual(sent, [{ kind: 'recheckProvider', commandId: 'retry', providerInstance: 'claude' }])
 })
+
+test('Claude Code missing from its search or its configured path shows as missing', () => {
+  const source = new RealProviders(async () => partialWire({ accepted: true }))
+  source.update(
+    partialWire({
+      providerChecks: [
+        {
+          ...check,
+          provider: 'Claude',
+          providerInstance: 'claude',
+          availability: null,
+          error:
+            'Claude Code is not available in PATH or supported install locations. Install Claude Code and retry setup. Searched: /usr/local/bin.'
+        },
+        {
+          ...check,
+          provider: 'Claude',
+          providerInstance: 'claude-work',
+          availability: null,
+          error:
+            'Claude Code is not available at /opt/claude/bin/claude. Install Claude Code or correct the executable path and retry setup.'
+        }
+      ]
+    })
+  )
+  assert.deepEqual(
+    source.read().instances.map((instance) => instance.status),
+    ['missing', 'missing']
+  )
+})

@@ -273,7 +273,7 @@ labels.
 
 | Failure | Required behavior |
 | --- | --- |
-| Executable missing or not runnable | Check reports it with the path searched; send refused. |
+| Executable missing or not runnable | Check reports it with the path searched: an installed provider lists every searched folder, a configured executable names its path. Send refused. |
 | Not signed in | `auth status` reports `loggedIn: false`, or a run's result reports an authentication error: show the cause; never start a login. |
 | Older release | Dismissible warning. Work proceeds under the normal protocol checks. |
 | `initialize` error or unknown reply shape | Turn fails before any user message; message names the version. |
