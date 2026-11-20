@@ -321,7 +321,13 @@ its own behavior tests and gets a lead review.
    SendMessage.
 2. **One admission check** for a direct send, queue start and continuation.
    The same obstacle refuses the direct send and keeps the queue head in place
-   (`docs/specs/queued-messages-draft.md:34`).
+   (`docs/specs/queued-messages-draft.md:34`). The pinning tests show three
+   differences today (`crates/sphyrna-engine/tests/admission_races.rs`,
+   `queue_start_admission.rs`): the same obstacle is worded differently on
+   the two paths, a failed version check on a follow-up is accepted with a
+   failed Turn instead of refused, and the queue head waits unpaused while
+   the provider updates (as `docs/specs/provider-checks.md:194` says). This
+   part settles each in its spec before the checks merge.
 3. **Stop, answer and steer racing each other.** The two permits behave
    differently today and both are pinned first: the steer permit is revoked
    before Stop's commit, the answer permit after it, and an answer already
