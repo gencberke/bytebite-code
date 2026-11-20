@@ -71,6 +71,10 @@ impl Runtime {
         runtime.trace("spawn", &json!({"pid":root_pid,"executable":executable,"uniqueId":runtime.job.root.unique_id,"pidVersion":runtime.job.root.pid_version,"coalition":runtime.job.root.coalition}));
         Ok(runtime)
     }
+    #[cfg(feature = "measure")]
+    pub(crate) fn pid(&self) -> u32 {
+        self.root_pid
+    }
     pub async fn write(&mut self, message: &Value) -> Result<(), String> {
         let mut bytes = serde_json::to_vec(message).map_err(|e| e.to_string())?;
         if bytes.len() > FRAME_LIMIT {

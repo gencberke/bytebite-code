@@ -5,6 +5,8 @@ edition.workspace = true
 
 [features]
 diagnostics = []
+# Measurement builds only (GEN-62): lock, commit and event recording.
+measure = []
 
 [dependencies]
 sphyrna-queue = { path = "../sphyrna-queue" }
@@ -29,3 +31,15 @@ tokio = { workspace = true, features = ["test-util"] }
 sphyrna-provider-test-support = { path = "../sphyrna-provider-test-support" }
 tempfile = "3"
 async-trait.workspace = true
+
+[[bin]]
+name = "sphyrna-measure-store"
+required-features = ["measure"]
+
+[[test]]
+name = "measurement"
+required-features = ["measure"]
+
+[[test]]
+name = "measurement_store"
+required-features = ["measure"]

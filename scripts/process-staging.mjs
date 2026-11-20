@@ -4,14 +4,14 @@ import { basename, join, relative, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 
 // The host and the external processes it starts, as the native builder leaves them.
-export const nativeExecutables = (profile) =>
+export const nativeExecutables = (profile, targetDirectory = 'target') =>
   [
     'sphyrna-desktop',
     'sphyrna-fake-provider',
     'sphyrna-runtime-launcher',
     'sphyrna-scripted-codex',
     'sphyrna-scripted-claude'
-  ].map((name) => resolve('target', profile, name))
+  ].map((name) => resolve(targetDirectory, profile, name))
 
 // launchd does not inherit the calling app's Documents-folder permission.
 // Keep generated executables and disposable test data in a short private path;

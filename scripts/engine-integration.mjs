@@ -38,27 +38,50 @@ const engineDiagnostics =
   !suite ||
   suite.package === 'sphyrna-engine' ||
   packages.find((pkg) => pkg.name === suite.package).dependencies.some((dep) => dep.name === 'sphyrna-engine')
-const featureArgs = engineDiagnostics ? ['--features', 'sphyrna-engine/diagnostics'] : []
+// Measurement targets (GEN-62) need the engine's and their own package's `measure`
+// feature. They compile apart, so every other suite keeps the production feature set.
+const measured = (target) => target.kind.includes('test') && !!target['required-features']?.includes('measure')
+const measureFeatures = (name) =>
+  [
+    'sphyrna-engine/diagnostics',
+    'sphyrna-engine/measure',
+    ...(name === 'sphyrna-engine' ? [] : [`${name}/measure`])
+  ].join(',')
+const featureArgs =
+  suite && measured(suite.target)
+    ? ['--features', measureFeatures(suite.package)]
+    : engineDiagnostics
+      ? ['--features', 'sphyrna-engine/diagnostics']
+      : []
 const build = spawnSync(
   'cargo',
   ['build', '-p', 'sphyrna-provider-test-support', '-p', 'sphyrna-codex', '-p', 'sphyrna-runtime', '--bins'],
   { stdio: 'inherit', env }
 )
 if (build.status !== 0) process.exit(build.status ?? 1)
-const compiled = spawnSync(
-  'cargo',
-  ['test', ...packageArgs, ...targetArgs, ...featureArgs, '--no-run', '--message-format=json'],
-  { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, env }
-)
-process.stderr.write(compiled.stderr ?? '')
-if (compiled.status !== 0) process.exit(compiled.status ?? 1)
 const packageNames = new Map(packages.map((pkg) => [pkg.id, pkg.name]))
-const artifacts = compiled.stdout
-  .split('\n')
-  .filter(Boolean)
-  .map((line) => JSON.parse(line))
-  .filter((artifact) => artifact.reason === 'compiler-artifact' && artifact.profile.test && artifact.executable)
-  .map((artifact) => ({ ...artifact, id: `${packageNames.get(artifact.package_id)}::${artifact.target.name}` }))
+function compile(args) {
+  const compiled = spawnSync('cargo', ['test', ...args, '--no-run', '--message-format=json'], {
+    encoding: 'utf8',
+    maxBuffer: 32 * 1024 * 1024,
+    env
+  })
+  process.stderr.write(compiled.stderr ?? '')
+  if (compiled.status !== 0) process.exit(compiled.status ?? 1)
+  return compiled.stdout
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+    .filter((artifact) => artifact.reason === 'compiler-artifact' && artifact.profile.test && artifact.executable)
+    .map((artifact) => ({ ...artifact, id: `${packageNames.get(artifact.package_id)}::${artifact.target.name}` }))
+}
+const artifacts = compile([...packageArgs, ...targetArgs, ...featureArgs])
+if (!suite)
+  for (const pkg of packages.filter((entry) => engineTestPackages.includes(entry.name))) {
+    const targets = pkg.targets.filter(measured).flatMap((target) => ['--test', target.name])
+    if (targets.length)
+      artifacts.push(...compile(['-p', pkg.name, ...targets, '--features', measureFeatures(pkg.name)]))
+  }
 if (!artifacts.length) throw new Error('Cargo produced no executable tests')
 const stage = await stageProcesses([
   ...artifacts.map((artifact) => artifact.executable),

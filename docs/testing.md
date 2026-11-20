@@ -36,7 +36,10 @@ requirement to rerun every historical case after each change.
 
 `pnpm test:engine` keeps the full engine/contracts/provider run and doc tests.
 It also covers the input-only queue crate and the checkpoint crate, whose real-Git
-tests guard what a workspace Changes read may execute. Select a smaller executed scope with:
+tests guard what a workspace Changes read may execute. The measurement targets
+(`sphyrna-engine::measurement`, `sphyrna-engine::measurement_store`,
+`sphyrna-codex::measurement`) compile apart with the `measure` features, so every
+other suite keeps the production feature set. Select a smaller executed scope with:
 
 ```sh
 pnpm test:engine --suite sphyrna-engine::queue_questions

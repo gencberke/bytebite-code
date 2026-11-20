@@ -75,6 +75,8 @@ impl HistoryStore {
         )
     }
     pub fn open(directory: &Path) -> Result<Self, String> {
+        #[cfg(feature = "measure")]
+        let started = std::time::Instant::now();
         std::fs::create_dir_all(directory).map_err(|e| e.to_string())?;
         let path = directory.join("history.sqlite3");
         let mut options = OpenOptions::new();
@@ -88,7 +90,32 @@ impl HistoryStore {
         lock_owner(&file)?;
         let path = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
         let connection = Connection::open(&path).map_err(|e| e.to_string())?;
-        Self::initialize(connection, Some(file), path)
+        #[cfg(feature = "measure")]
+        let from_schema: Option<u32> = connection
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .ok();
+        let store = Self::initialize(connection, Some(file), path);
+        #[cfg(feature = "measure")]
+        if let Ok(store) = &store {
+            let to_schema: Option<u32> = store
+                .connection
+                .pragma_query_value(None, "user_version", |r| r.get(0))
+                .ok();
+            super::measurement::record_event(
+                "startup.storeOpened",
+                None,
+                None,
+                None,
+                Some(serde_json::json!({
+                    "migrated": from_schema.is_some_and(|from| from != 0) && from_schema != to_schema,
+                    "created": from_schema == Some(0),
+                    "fromSchema": from_schema,
+                    "toSchema": to_schema,
+                    "ms": started.elapsed().as_secs_f64() * 1000.0,
+                })),
+            );
+        }
+        store
     }
     fn initialize(
         mut connection: Connection,
@@ -398,6 +425,8 @@ impl HistoryStore {
         receipt: Option<&CommandReceipt>,
         project: impl FnOnce(&Self, Vec<EntityUpdate>) -> Result<T, String>,
     ) -> Result<T, CommitError> {
+        #[cfg(feature = "measure")]
+        let _timer = super::measurement::CommitTimer::start();
         // The engine lock serializes access to this connection. Keep the candidate
         // rows visible to the projection reads until every event is prepared.
         let tx = self

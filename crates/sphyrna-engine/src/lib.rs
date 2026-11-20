@@ -11,6 +11,9 @@ mod history_recovery;
 mod history_store;
 mod local_errors;
 mod managed_workspace;
+pub mod measurement;
+#[cfg(feature = "measure")]
+mod measurement_store;
 mod organization;
 mod provider_checks;
 mod provider_ingest;
@@ -284,7 +287,7 @@ impl State {
     }
 }
 struct Inner {
-    state: Mutex<State>,
+    state: measurement::EngineLock<State>,
     #[cfg(test)]
     queue_start_hook: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     updates: broadcast::Sender<EngineEvent>,
@@ -316,6 +319,17 @@ enum AdmissionResult {
     Cancelled,
     Unavailable(String),
     Completed(Result<Option<ProviderVersion>, String>),
+}
+#[cfg(feature = "measure")]
+impl AdmissionResult {
+    fn measured_label(&self) -> &'static str {
+        match self {
+            Self::Cancelled => "cancelled",
+            Self::Unavailable(_) => "unavailable",
+            Self::Completed(Ok(_)) => "completed",
+            Self::Completed(Err(_)) => "failed",
+        }
+    }
 }
 type AdmissionWorker = std::thread::JoinHandle<AdmissionResult>;
 struct PreparedVersion {
@@ -632,8 +646,13 @@ impl Engine {
                 Some("Cleaning up work from the previous application run".into());
         }
         state.remember_provider_updates();
+        #[cfg(feature = "measure")]
+        let ready = serde_json::json!({
+            "storeAvailable": state.store.is_some(),
+            "sessions": state.order.len(),
+        });
         let engine = Self(Arc::new(Inner {
-            state: Mutex::new(state),
+            state: measurement::EngineLock::new(state),
             #[cfg(test)]
             queue_start_hook: Mutex::new(None),
             updates,
@@ -685,6 +704,8 @@ impl Engine {
             });
             *engine.0.recovery_worker.lock().unwrap() = Some(worker);
         }
+        #[cfg(feature = "measure")]
+        measurement::record_event("startup.engineReady", None, None, None, Some(ready));
         engine
     }
     #[cfg(any(test, feature = "diagnostics"))]
@@ -2286,6 +2307,14 @@ impl Engine {
                     .copied()
                     .unwrap_or(0);
                 let update_revision = state.update_revision(&provider_instance);
+                #[cfg(feature = "measure")]
+                measurement::record_event(
+                    "send.versionProbe.start",
+                    Some(command.id()),
+                    receipt.session_id.as_deref(),
+                    None,
+                    None,
+                );
                 let admission = Self::begin_admission(
                     &mut state,
                     Arc::downgrade(&self.0),
@@ -2302,6 +2331,14 @@ impl Engine {
                     Ok((guard, worker)) => (Some(guard), Self::finish_admission(worker)),
                     Err(error) => (None, AdmissionResult::Unavailable(error)),
                 };
+                #[cfg(feature = "measure")]
+                measurement::record_event(
+                    "send.versionProbe.end",
+                    Some(command.id()),
+                    receipt.session_id.as_deref(),
+                    None,
+                    Some(serde_json::json!({ "result": result.measured_label() })),
+                );
                 // Revalidate the command and its receipt after provider I/O. Other
                 // Sessions, selection and shutdown remain responsive while it waits.
                 let receipt = self.dispatch_prepared(
@@ -2454,6 +2491,18 @@ impl Engine {
             receipt.error = Some("History write failed; command was not accepted".into());
             return receipt;
         }
+        // The receipt is committed: the engine's durable acceptance or refusal.
+        #[cfg(feature = "measure")]
+        measurement::record_event(
+            "command.durable",
+            Some(&receipt.command_id),
+            receipt.session_id.as_deref(),
+            receipt.turn_id.as_deref(),
+            Some(serde_json::json!({
+                "kind": measurement::command_kind(&command),
+                "accepted": receipt.accepted,
+            })),
+        );
         if receipt.accepted
             && let Some(workspace) = managed_workspace
         {
@@ -2629,7 +2678,11 @@ impl Engine {
         controls: mpsc::UnboundedReceiver<ProviderControl>,
     ) {
         let (sender, mut receiver) = mpsc::unbounded_channel();
+        #[cfg(feature = "measure")]
+        let observer = measurement::TurnObserver::new(&session_id, &turn_id, &request.workspace);
         let ingest = |event| {
+            #[cfg(feature = "measure")]
+            observer.observe(&event);
             if let Some(inner) = engine.upgrade() {
                 Self(inner).ingest(&session_id, &turn_id, event);
             }

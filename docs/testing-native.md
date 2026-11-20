@@ -544,6 +544,29 @@ To drive cases with release executables, add `--release` to a runner command:
 `"profile": "release"` and `staging.json` the hashes of the release executables
 run. Compare those hashes with the identity record to tie a measurement to its build.
 
+### Measurement build
+
+`pnpm native:build --release --stage --measure` adds the host's `measure`
+feature (with acceptance) and lists it in `identity.json`. It is for GEN-62
+measurements only, never for ordinary use or evidence of behavior: it builds
+into `target/measure` and is used from its staged copy, so
+`pnpm test:native --built` never reuses it, and it needs `--stage`. With
+`SPHYRNA_MEASURE_DIR` set, the host appends epoch-stamped JSON lines to
+`events.jsonl` there (command received and durably accepted, version probe,
+provider start, Codex app-server spawn, first output, provider confirmation of
+Stop and answers, store open with or without a schema migration, engine
+ready) and writes `aggregates.json` at shutdown: engine lock wait and hold per
+call site and overall, and history commit durations. The acceptance WebView
+reads and resets the same aggregates with
+`window.__TAURI_INTERNALS__.invoke('measure_take')`. Without the feature the
+engine lock is the plain mutex and nothing is recorded.
+`cargo run -p sphyrna-engine --features measure --bin sphyrna-measure-store --
+--out <new folder> --workspace <folder>` writes a disposable store of a chosen
+size (`--sessions`, `--turns`, `--items`, `--text-bytes`, `--seed`) through the
+engine's commit path, with completed Codex Sessions on the `default` instance,
+and prints a JSON summary; launch the host with `SPHYRNA_DATA_DIR` set to that
+folder. It refuses an existing store.
+
 ## Evidence limits
 
 Current unresolved verification work is tracked in Linear ([GEN-36](https://linear.app/gencberke/issue/GEN-36), [GEN-28](https://linear.app/gencberke/issue/GEN-28); old codes in the [identifier map](backlog.md#old-identifiers)), including

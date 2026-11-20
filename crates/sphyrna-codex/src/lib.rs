@@ -1,6 +1,8 @@
 mod approval;
 mod executable;
 mod mcp_approval;
+#[cfg(feature = "measure")]
+mod measurement;
 mod question;
 pub use executable::ExecutableSearch;
 mod compatibility;
@@ -541,6 +543,8 @@ impl Provider for CodexProvider {
             self.home_environment(),
         )
         .await?;
+        #[cfg(feature = "measure")]
+        measurement::provider_spawned(runtime.pid(), &request.workspace);
         let mut terminal = None;
         let result=async {
             let ((thread_id,turn_id,turn_live,settings_confirmed,predecessor),mut stopping) = {

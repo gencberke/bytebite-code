@@ -5,6 +5,8 @@ edition.workspace = true
 
 [features]
 acceptance = ["dep:tauri-plugin-wdio-webdriver", "dep:sphyrna-provider-test-support", "sphyrna-codex/acceptance"]
+# Measurement builds only (GEN-62); see docs/testing-native.md.
+measure = ["sphyrna-engine/measure", "sphyrna-codex/measure"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

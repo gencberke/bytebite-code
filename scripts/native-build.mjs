@@ -7,19 +7,28 @@ import { sourceChanged, sourceIdentity } from './source-identity.mjs'
 
 // --release builds the release profile instead of debug. --stage then copies the
 // built executables to a private staging folder, as the native runner does, and
-// writes identity.json beside them for measurements.
-const usage = 'Usage: pnpm native:build [--release] [--stage]'
-const unknown = process.argv.slice(2).filter((argument) => !['--release', '--stage'].includes(argument))
+// writes identity.json beside them for measurements. --measure adds the host's
+// measure feature: engine lock, commit and event recording (GEN-62). It builds
+// into its own target folder, so `pnpm test:native --built` never reuses it.
+const usage = 'Usage: pnpm native:build [--release] [--stage] [--measure]'
+const unknown = process.argv.slice(2).filter((argument) => !['--release', '--stage', '--measure'].includes(argument))
 if (unknown.length) {
   console.error(`Unknown argument '${unknown[0]}'\n${usage}`)
   process.exit(2)
 }
 const profile = process.argv.includes('--release') ? 'release' : 'debug'
 const stage = process.argv.includes('--stage')
+const measure = process.argv.includes('--measure')
+if (measure && !stage) {
+  console.error(`--measure needs --stage: a measurement build is used only from its staged copy\n${usage}`)
+  process.exit(2)
+}
+const targetDirectory = measure ? 'target/measure' : 'target'
 const env = {
   ...process.env,
   PATH: `${homedir()}/.cargo/bin:${process.env.PATH}`,
-  VITE_SPHYRNA_ACCEPTANCE: '1'
+  VITE_SPHYRNA_ACCEPTANCE: '1',
+  ...(measure ? { CARGO_TARGET_DIR: resolve(targetDirectory) } : {})
 }
 const peerPackages = ['sphyrna-provider-test-support', 'sphyrna-codex', 'sphyrna-runtime']
 const peerArguments = [
@@ -28,7 +37,7 @@ const peerArguments = [
   '--bins',
   ...(profile === 'release' ? ['--release'] : [])
 ]
-const hostFeatures = ['acceptance']
+const hostFeatures = ['acceptance', ...(measure ? ['measure'] : [])]
 const hostConfig = 'src-tauri/tauri.acceptance.conf.json'
 const hostArguments = [
   '--dir',
@@ -50,12 +59,13 @@ const host = spawnSync('pnpm', hostArguments, { stdio: 'inherit', env })
 if (host.status !== 0 || !stage) process.exit(host.status ?? 1)
 
 const after = sourceIdentity()
-const staged = await stageProcesses(nativeExecutables(profile))
+const staged = await stageProcesses(nativeExecutables(profile, targetDirectory))
 const identity = {
   createdAt: new Date().toISOString(),
   source,
   sourceChangedDuringBuild: sourceChanged(source, after),
   profile,
+  targetDirectory,
   packaging: 'none (tauri build --no-bundle)',
   features: {
     'sphyrna-desktop': hostFeatures,

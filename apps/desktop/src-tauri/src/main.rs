@@ -26,6 +26,8 @@ use tokio::sync::Mutex;
 
 mod attachment_commands;
 mod editor;
+#[cfg(feature = "measure")]
+mod measurement;
 mod named_provider;
 mod window_appearance;
 
@@ -91,6 +93,8 @@ async fn dispatch(
     errors: State<'_, Option<ErrorLog>>,
     command: Command,
 ) -> Result<CommandReceipt, String> {
+    #[cfg(feature = "measure")]
+    sphyrna_engine::measurement::command_received(&command);
     let engine = engine.inner().clone();
     tauri::async_runtime::spawn_blocking(move || engine.dispatch(command))
         .await
@@ -393,6 +397,8 @@ fn application_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<t
 }
 
 fn main() {
+    #[cfg(feature = "measure")]
+    measurement::host_started();
     #[cfg(not(feature = "acceptance"))]
     sphyrna_runtime::prepare_provider_path();
     #[cfg(feature = "acceptance")]
@@ -575,7 +581,9 @@ fn main() {
             open_editor,
             connect,
             #[cfg(feature = "acceptance")]
-            quit_app
+            quit_app,
+            #[cfg(feature = "measure")]
+            measurement::measure_take
         ]);
     #[cfg(target_os = "macos")]
     let builder = builder.menu(application_menu).on_menu_event(|app, event| {
@@ -639,6 +647,10 @@ fn main() {
                 let errors = app.state::<Option<ErrorLog>>().inner().clone();
                 tauri::async_runtime::spawn(async move {
                     engine.shutdown().await;
+                    #[cfg(feature = "measure")]
+                    let _ =
+                        tauri::async_runtime::spawn_blocking(sphyrna_engine::measurement::finish)
+                            .await;
                     if let Some(log) = errors {
                         let _ = tauri::async_runtime::spawn_blocking(move || log.flush()).await;
                     }

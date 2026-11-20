@@ -254,6 +254,14 @@ impl Engine {
                 engine.clone(),
                 provider_instance.clone(),
             ));
+            #[cfg(feature = "measure")]
+            super::measurement::record_event(
+                "send.versionProbe.start",
+                None,
+                Some(&session_id),
+                None,
+                Some(serde_json::json!({ "queueEntryId": entry_id })),
+            );
             let admission = Self::begin_admission(
                 &mut state,
                 engine.clone(),
@@ -280,6 +288,17 @@ impl Engine {
             Ok((guard, worker)) => (Some(guard), Self::finish_admission(worker)),
             Err(error) => (None, AdmissionResult::Unavailable(error)),
         };
+        #[cfg(feature = "measure")]
+        super::measurement::record_event(
+            "send.versionProbe.end",
+            None,
+            Some(&session_id),
+            None,
+            Some(serde_json::json!({
+                "queueEntryId": entry_id,
+                "result": result.measured_label(),
+            })),
+        );
         if let Some(inner) = engine.upgrade() {
             Self(inner).start_queued_prepared(
                 session_id,
