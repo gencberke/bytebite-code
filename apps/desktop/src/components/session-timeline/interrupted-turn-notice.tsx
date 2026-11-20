@@ -66,6 +66,7 @@ export function InterruptedTurnNotice({
 
 /** Whole seconds left until `at`, updated each second; 0 once it has passed. */
 function useSecondsUntil(at: number | undefined): number | undefined {
-  const now = usePresentationTime()
+  // A deadline can arrive between ticks while a different screen already subscribes.
+  const now = usePresentationTime('current')
   return at === undefined ? undefined : Math.max(0, Math.ceil((at - now) / 1000))
 }

@@ -1,5 +1,12 @@
 import { attachmentTargetKey } from '../app-source/attachment-source.ts'
-import type { Command, Project, SessionControl, Snapshot, HistoryTextValue } from '../generated/contracts'
+import type {
+  Command,
+  Project,
+  RestartContinuation,
+  SessionControl,
+  Snapshot,
+  HistoryTextValue
+} from '../generated/contracts'
 import { SessionHistoryState } from './session-history-state.ts'
 import { HistoryCacheBudget, HistoryReadPool } from './history-cache-budget.ts'
 import type { PlatformSource } from '../app-source/platform-source'
@@ -590,6 +597,44 @@ export class SessionController {
   }
   dismissRevert = () => {
     if (!this.closed) this.source.revert?.dismiss()
+  }
+
+  get restartContinuation(): RestartContinuation | undefined {
+    const { selected, selectionPending, snapshot, control, history } = this.state
+    if (!selected || selectionPending || !snapshot || snapshot.storage?.error || snapshot.runtimeRecoveryError)
+      return undefined
+    if (control?.sessionId === selected && control.restartContinuation) {
+      const offer = control.restartContinuation
+      return control.latestTurn?.id === offer.turnId &&
+        control.latestTurn.status === 'interrupted' &&
+        !control.runtimePresent
+        ? offer
+        : undefined
+    }
+    const simulated = history?.sessions[selected]?.recovery
+    return simulated ? { ...simulated, sessionId: selected, autoContinueAt: simulated.autoContinueAt } : undefined
+  }
+
+  continueRestart = (sessionId: string, turnId: string) => {
+    const offer = this.restartContinuation
+    if (this.closed || offer?.sessionId !== sessionId || offer.turnId !== turnId || !offer.canContinue || this.block)
+      return
+    if (this.source.history) {
+      const history = this.source.history
+      return this.workAction(() => history.continue(sessionId, this.commandId()))
+    }
+    return this.action({ kind: 'continueInterruptedTurn', commandId: this.commandId(), sessionId, turnId })
+  }
+
+  cancelRestart = (sessionId: string, turnId: string) => {
+    const offer = this.restartContinuation
+    if (this.closed || offer?.sessionId !== sessionId || offer.turnId !== turnId || offer.autoContinueAt === undefined)
+      return
+    if (this.source.history) {
+      const history = this.source.history
+      return this.workAction(() => history.cancelContinuation(sessionId, this.commandId()))
+    }
+    return this.action({ kind: 'cancelRestartContinuation', commandId: this.commandId(), sessionId, turnId })
   }
 
   get block(): ComposerBlock | undefined {

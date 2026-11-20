@@ -171,3 +171,63 @@ test('a third rapid selection automatically loads after four retired reads settl
     world.close()
   }
 })
+
+test('restart actions are scoped to the selected interrupted Turn through real command inputs', async () => {
+  const world = new MockWorld(111, 'ready', 'm1')
+  const base = createMockSessionSource(world)
+  const id = world.snapshot().sessions[0].id
+  const sent = []
+  const source = {
+    ...base,
+    history: undefined,
+    historyReader: {
+      ...base.historyReader,
+      async control(sessionId) {
+        const value = await base.historyReader.control(sessionId)
+        return {
+          ...value,
+          latestTurn: { ...value.latestTurn, status: 'interrupted' },
+          runtimePresent: false,
+          restartContinuation: {
+            sessionId,
+            turnId: value.latestTurn.id,
+            reason: 'Work may have taken effect',
+            canContinue: true,
+            autoContinueAt: 10_000
+          }
+        }
+      }
+    },
+    submit(command) {
+      if (!['continueInterruptedTurn', 'cancelRestartContinuation'].includes(command.kind)) return base.submit(command)
+      sent.push(command)
+      return Promise.resolve({ accepted: true })
+    }
+  }
+  const controller = new SessionController(source, platform)
+  try {
+    await controller.select(id)
+    await setImmediate()
+    const offer = controller.restartContinuation
+    assert.equal(offer.sessionId, id)
+    await controller.continueRestart(id, 'obsolete-turn')
+    await controller.cancelRestart('wrong-session', offer.turnId)
+    assert.deepEqual(sent, [])
+    await controller.cancelRestart(id, offer.turnId)
+    await controller.continueRestart(id, offer.turnId)
+    assert.deepEqual(
+      sent.map(({ kind, sessionId, turnId }) => ({ kind, sessionId, turnId })),
+      [
+        { kind: 'cancelRestartContinuation', sessionId: id, turnId: offer.turnId },
+        { kind: 'continueInterruptedTurn', sessionId: id, turnId: offer.turnId }
+      ]
+    )
+    assert.notEqual(sent[0].commandId, sent[1].commandId)
+    await controller.openDraft()
+    await controller.continueRestart(id, offer.turnId)
+    assert.equal(sent.length, 2)
+  } finally {
+    controller.close()
+    world.close()
+  }
+})

@@ -99,6 +99,14 @@ in the composer and compact Providers with focus return. The synthetic release
 shipped policy's broken-version list is empty. The case captures both states
 against the design in light and dark.
 
+`pnpm test:native --built --ui-parity --case restart-continuation` interrupts
+scripted Codex work with actual app loss. It proves the manual offer, arming and
+disarming with the stored General preference, Cancel through the former
+deadline, a guarded manual resume, and automatic continuation after a second
+restart. It captures the offer and countdown against the fixtures in both
+themes. `--ui-parity --case queue-recovery` covers durable paused work and its
+separate Resume action.
+
 ## Editor links
 
 `pnpm test:native --built --ui-parity --case editor-links` saves the real

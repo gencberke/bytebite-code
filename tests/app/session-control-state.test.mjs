@@ -176,3 +176,26 @@ test('adopting a coherent control validates identity without starting a read', (
   assert.throws(() => state.adopt(snapshot(102, { epoch: 'wrong' })), /identity/)
   state.close()
 })
+
+test('restart offer changes and cancellation survive delayed Session control reads', async () => {
+  const { state, load, pending } = setup()
+  const offer = { sessionId: 'session', turnId: 'current', reason: 'Work may have taken effect', canContinue: true }
+  const scheduled = { ...offer, autoContinueAt: 10_000 }
+  const update = (continuation) => ({ kind: 'restartContinuationChanged', sessionId: 'session', continuation })
+  const first = state.refresh(load)
+  await setImmediate()
+  state.event(102, update(scheduled))
+  pending.shift().resolve(snapshot(101, { restartContinuation: offer }))
+  await first
+  assert.deepEqual(state.read().restartContinuation, scheduled)
+
+  const refresh = state.refresh(load)
+  await setImmediate()
+  state.event(103, update(offer))
+  pending.shift().resolve(snapshot(102, { restartContinuation: scheduled }))
+  await refresh
+  assert.deepEqual(state.read().restartContinuation, offer)
+  state.event(104, update(null))
+  state.event(103, update(scheduled))
+  assert.equal(state.read().restartContinuation, undefined)
+})

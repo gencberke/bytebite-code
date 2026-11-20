@@ -15,6 +15,7 @@ import { appearanceSettings } from './appearance-settings.mjs'
 import { applicationSettings } from './application-settings.mjs'
 import { scriptedTitles } from './session-titles.mjs'
 import { editorLinks } from './editor-links.mjs'
+import { restartContinuation } from './restart-continuation.mjs'
 import { largeFileDiff, unavailableFileDiff } from './file-diff.mjs'
 import { chatScroll } from './chat-scroll.mjs'
 import { pagingSmoke } from './paging-smoke.mjs'
@@ -127,7 +128,9 @@ const regions = {
   dock: '[data-slot="session-view"] > div:last-child',
   status: '[data-slot="status-bar"]',
   titlebar: '[data-slot="app-shell"] > header',
-  outcomeNotice: '[data-slot="toned-notice"][role="alert"]'
+  outcomeNotice: '[data-slot="toned-notice"][role="alert"]',
+  restartOffer: '[data-slot="history-recovery"] [data-slot="toned-notice"]',
+  restartFixture: '[data-fixture-root] [data-slot="toned-notice"]'
 }
 
 async function settle(browser) {
@@ -681,6 +684,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
                     ]
                   : fixtureStates
       const progress = progressComparisons[selection]
+      const restart = selection === 'restart-continuation' ? restartPairs : undefined
       if (selection === 'settings') {
         for (const state of ['connectedGeneral', 'connectedSessionView', 'connectedSaveFailed'])
           await fixture(settingsFixture, state)
@@ -692,6 +696,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       } else {
         const selectedFixtures =
           progress?.fixtures ??
+          restart?.fixtures ??
           (selection === 'mcp'
             ? [mcpApprovalFixture]
             : selection === 'broken-version'
@@ -703,6 +708,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       }
       if (
         !progress &&
+        !restart &&
         ![
           'all',
           'mcp',
@@ -723,6 +729,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await mkdir(join(run, 'pairs'), { recursive: true })
       const selectedPairs =
         progress?.pairs ??
+        restart?.pairs ??
         (selection === 'editor-links'
           ? editorPairs
           : selection === 'titles'
@@ -792,6 +799,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
               selection === 'settings' ||
               selection === 'titles' ||
               selection === 'editor-links' ||
+              !!restart ||
               pair === mcpApprovalPair ||
               providerVersionPairs.includes(pair) ||
               externalToolPairs.includes(pair)
@@ -814,7 +822,10 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           await browser.saveScreenshot(join(run, 'pairs', `${pair.id}-${theme}.png`))
         }
       }
-      if ((progress || selection === 'settings' || selection === 'broken-version') && app.result.missingPairs?.length)
+      if (
+        (progress || restart || selection === 'settings' || selection === 'broken-version') &&
+        app.result.missingPairs?.length
+      )
         throw new Error(`Missing ${selection} pairs: ${app.result.missingPairs.join(', ')}`)
     } finally {
       await browser.setWindowSize(VIEWPORT.width, VIEWPORT.height)
@@ -954,6 +965,12 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     undefined,
     ClaudeApp
   )
+  if (only === 'restart-continuation') {
+    await scenario('restart-continuation', 'ordinary', async (app) => {
+      await restartContinuation(app, (name) => shot(app, name))
+      await captureFixtures(app, 'restart-continuation')
+    })
+  }
   if (only === 'editor-links') {
     await scenario('editor-links', 'editor-links', async (app) => {
       await editorLinks(app, (name) => shot(app, name))
@@ -1156,6 +1173,18 @@ const providerVersionPairs = [
     app: ['version-settings', 'providerRow']
   }
 ]
+
+const restartFixtureStates = [
+  ['session-timeline/recovery-notice', 'manual'],
+  ['session-timeline/plans-and-notices', 'autoContinueCountdown']
+]
+const restartPairs = {
+  fixtures: restartFixtureStates,
+  pairs: restartFixtureStates.map(([file, state], index) => {
+    const id = index === 0 ? 'restart-manual' : 'restart-countdown'
+    return { id, design: [shotName(file, state), 'restartFixture'], app: [id, 'restartOffer'] }
+  })
+}
 
 const brokenVersionFixtures = [
   ['composer/composer', 'versionRefused'],

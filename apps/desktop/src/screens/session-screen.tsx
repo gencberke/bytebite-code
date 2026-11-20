@@ -155,7 +155,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   useEffect(() => {
     if (selected && !changes) controller.source.changes?.selectScope(selected, 'all')
   }, [controller, selected, changes])
-  const history = selected ? state.history?.sessions[selected] : undefined
+  const restartContinuation = controller.restartContinuation
   const paging = useSessionPaging(state.timeline, controller)
   const conversation = state.conversation
   const questions = conversation?.questions.filter((request) => request.sessionId === selected) ?? []
@@ -728,7 +728,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                       const artifacts = simulated
                         ? conversationArtifacts(simulated, active)
                         : { tasks: active ? undefined : turnTaskList(row.progress?.tasks) }
-                      const recovery = history?.recovery?.turnId === row.id ? history.recovery : undefined
+                      const recovery = restartContinuation?.turnId === row.id ? restartContinuation : undefined
                       return (
                         <HistoryTurn
                           key={row.id}
@@ -796,19 +796,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
                                     canContinue: recovery.canContinue && !block,
                                     reason: block?.kind === 'engine' ? block.reason : recovery.reason
                                   }}
-                                  onContinue={() =>
-                                    void controller.workAction(() =>
-                                      controller.source.history!.continue(row.sessionId, controller.commandId())
-                                    )
-                                  }
-                                  onCancel={() =>
-                                    void controller.workAction(() =>
-                                      controller.source.history!.cancelContinuation(
-                                        row.sessionId,
-                                        controller.commandId()
-                                      )
-                                    )
-                                  }
+                                  onContinue={() => void controller.continueRestart(row.sessionId, row.id)}
+                                  onCancel={() => void controller.cancelRestart(row.sessionId, row.id)}
                                 />
                               ) : null}
                             </>

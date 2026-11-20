@@ -60,7 +60,12 @@ export function connectEngine(
       } else if (update.kind === 'draftChanged') snapshot.setup = update.setup
       else if (update.kind === 'storageChanged') snapshot.storage = update.storage
       else if (update.kind === 'runtimeRecoveryChanged') snapshot.runtimeRecoveryError = update.error
-      else summaryChanged = false
+      else if (update.kind === 'restartContinuationChanged') {
+        const remaining = snapshot.restartContinuations?.filter((offer) => offer.sessionId !== update.sessionId) ?? []
+        snapshot.restartContinuations = update.continuation ? [...remaining, update.continuation] : remaining
+        // Selected-Session control publishes this event directly.
+        summaryChanged = false
+      } else summaryChanged = false
       if (summaryChanged) onSnapshot(snapshot)
       if (active()) onEvent(event)
     }

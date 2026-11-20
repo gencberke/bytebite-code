@@ -1,5 +1,7 @@
 export interface Clock {
   now(): number
+  /** A stable subscription snapshot when the current time can change between notifications. */
+  getSnapshot?(): number
   subscribe(listener: () => void): () => void
 }
 
@@ -9,7 +11,8 @@ export function createSystemClock(): Clock {
   let timer: ReturnType<typeof setInterval> | undefined
   const listeners = new Set<() => void>()
   return {
-    now: () => now,
+    now: () => Date.now(),
+    getSnapshot: () => now,
     subscribe(listener) {
       listeners.add(listener)
       if (!timer) {

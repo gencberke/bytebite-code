@@ -4,7 +4,8 @@ import { createSystemClock, type Clock } from './clock'
 /** Fixtures default to the real clock; the mock composition root injects its clock. */
 export const PresentationClock = createContext<Clock>(createSystemClock())
 
-export function usePresentationTime() {
+export function usePresentationTime(precision: 'tick' | 'current' = 'tick') {
   const clock = useContext(PresentationClock)
-  return useSyncExternalStore(clock.subscribe, clock.now)
+  const tick = useSyncExternalStore(clock.subscribe, clock.getSnapshot ?? clock.now)
+  return precision === 'current' ? clock.now() : tick
 }

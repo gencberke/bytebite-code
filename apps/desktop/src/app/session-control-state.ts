@@ -1,6 +1,7 @@
 import type {
   ApprovalRequest,
   EngineUpdate,
+  RestartContinuation,
   SessionControl,
   SessionSummary,
   TurnOverview
@@ -14,6 +15,7 @@ export class SessionControlState {
   private summary?: Version<SessionSummary>
   private latestTurn?: Version<TurnOverview | null>
   private runtime?: Version<boolean>
+  private restart?: Version<RestartContinuation | undefined>
   private requests = new Map<string, Version<ApprovalRequest>>()
   private closedRequests = new Map<string, number>()
   private fence = -1
@@ -40,6 +42,7 @@ export class SessionControlState {
   read(): SessionControl | undefined {
     if (!this.ready || !this.summary || !this.latestTurn || !this.runtime) return undefined
     return {
+      ...(this.restart?.value ? { restartContinuation: this.restart.value } : {}),
       epoch: this.epoch,
       sequence: this.sequence,
       sessionId: this.sessionId,
@@ -97,6 +100,7 @@ export class SessionControlState {
       control.epoch !== this.epoch ||
       control.sessionId !== this.sessionId ||
       control.summary.id !== this.sessionId ||
+      (control.restartContinuation !== undefined && control.restartContinuation.sessionId !== this.sessionId) ||
       (control.latestTurn !== null && control.latestTurn.sessionId !== this.sessionId)
     )
       throw new Error('Control read has a different identity')
@@ -134,6 +138,8 @@ export class SessionControlState {
       this.latestTurn = { value: control.latestTurn, sequence: control.sequence }
     if (!this.runtime || this.runtime.sequence <= control.sequence)
       this.runtime = { value: control.runtimePresent, sequence: control.sequence }
+    if (!this.restart || this.restart.sequence <= control.sequence)
+      this.restart = { value: control.restartContinuation, sequence: control.sequence }
     this.requests = nextRequests
     this.fence = control.sequence
     this.sequence = Math.max(this.sequence, control.sequence)
@@ -165,6 +171,12 @@ export class SessionControlState {
         case 'sessionControlChanged':
           if (sequence <= (this.runtime?.sequence ?? -1)) return
           this.runtime = { value: update.runtimePresent, sequence }
+          break
+        case 'restartContinuationChanged':
+          if (sequence <= (this.restart?.sequence ?? -1)) return
+          if (update.continuation && update.continuation.sessionId !== this.sessionId)
+            throw new Error('Restart continuation has a different Session')
+          this.restart = { value: update.continuation ?? undefined, sequence }
           break
         case 'requestChanged': {
           const id = update.history.id
@@ -204,6 +216,7 @@ export class SessionControlState {
     this.summary = undefined
     this.latestTurn = undefined
     this.runtime = undefined
+    this.restart = undefined
     this.requests.clear()
     this.closedRequests.clear()
     this.changed()

@@ -82,7 +82,11 @@ continuation, including while admission is checking the provider. A fresh
 message supersedes a scheduled continuation. The engine rechecks the offer,
 the original Turn, the provider binding and the queue after admission checks,
 before committing the new Turn. Offers and deadlines belong to the recovery run
-that created them.
+that created them. The desktop displays the offer beside its interrupted Turn
+when that Session is selected. The app still opens to New session, so an opted-in
+countdown can start before that Session is selected. The display reads the
+engine's deadline, and its actions send the selected Session and interrupted
+Turn IDs. A late control read cannot restore a cleared or superseded offer.
 
 The engine limits a contiguous chain to three automatic continuation Turns in
 five minutes. It saves that provenance with the new Turn, so restarting does

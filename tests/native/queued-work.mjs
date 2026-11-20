@@ -344,6 +344,11 @@ export async function queuedRecovery(app) {
   const startup = await passiveStartup(app, before)
   await app.selectSession(id)
   assert.deepEqual(await app.records(), startup, 'selecting paused queue does not start work')
+  assert.equal(
+    await app.browser.$('[data-slot="history-recovery"]').isExisting(),
+    false,
+    'a paused queue has no competing restart offer'
+  )
   assert.deepEqual(stored(app, id).queue.entries, [accepted])
   assert.equal(stored(app, id).queue.paused, true)
   assert.match(await app.browser.$('[data-slot="work-control"]').getText(), /Queue paused/)
