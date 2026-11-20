@@ -36,19 +36,16 @@ and usage. It also provides [message attachments](specs/message-attachments.md),
 and a [local error log](specs/local-error-log.md). The assembled engine has
 headless coverage with SQLite and scripted provider processes.
 
-M1 is not finished in the real app. An assessment on 2026-11-20, read from
-source without launching the app, found that the core loop works inside a
-Project but most of those engine features are not connected: Settings shows
-only Appearance and Providers, and attachments, steering, the next message's
-model, the task list and usage, editor links, the continue offer, the error log
-and provider profiles do not appear. Starting a Session without a Project is
-closed in the ordinary build, the redesign has not been compared with the real
-app, and the app cannot be installed. The
-[M1 closeout](plans/m1-closeout.md) plan holds the findings
-and the order the owner agreed: connection and engine fixes, design parity,
-packaging, review, acceptance. Provider versions and updates follow T3 Code
-([D-54](decisions.md#d-54-provider-versions-follow-t3-code)). The
-[roadmap](roadmap.md#remaining-m1-work) links the feature owners.
+The real app can start a Session in a managed workspace without choosing a
+Project. Saved Sessions accept a new model and effort for the next message.
+Codex Default can steer a working Turn with a new or queued message. The
+conversation shows the task list and usage that a provider reports. The
+initial comparison with the redesigned fixtures covers the connected screens;
+the [design checkpoint](design/ui-implementation-checkpoint.md) names their
+reference. The [M1 closeout plan](plans/m1-closeout.md) records the initial
+assessment and the agreed order for the remaining connections, packaging,
+review and acceptance. Provider versions and updates follow
+[D-54](decisions.md#d-54-provider-versions-follow-t3-code).
 
 ## Now and next
 

@@ -1,6 +1,6 @@
 # M1 closeout
 
-Status: queued
+Status: active
 
 Bring M1 from "the engine can do it" to "the owner uses it daily": connect the
 finished engine features to the real app, fix the engine gaps that would
@@ -117,12 +117,13 @@ read found:
   composite has them); a visible "renamed" title; the provider update states
   in the status bar and on the provider card
   ([GEN-137](https://linear.app/gencberke/issue/GEN-137)).
-- **Fixtures that show something the real app does not use:** `settings:general`
-  (`GeneralSettings`, with M2 rows) where the real screen composes
-  `ApplicationSettings`; `settings:providers` (`ProviderSettings`) where it
-  composes `ProviderManagement`; `app-shell:changesOpen` with the legacy
-  per-Turn panel where it shows the workspace panel; `app-shell:landing`, which
-  the real app never renders.
+- **Settings references:** the owner chose `settings/application-settings`
+  for General and the compact `settings:providers` list for Providers, as recorded
+  in [surfaces](../design/surfaces.md). The `settings:general` sidebar rows stay
+  in M2. The real Providers page uses the compact layout in `ProviderManagement`.
+- **Other fixture differences:** `app-shell:changesOpen` shows the legacy per-Turn
+  panel where the real app shows the workspace panel. The real app never renders
+  `app-shell:landing`.
 - **Placement differences to settle:** the launch adds notices and the
   connection row between the controls and the composer; the queue renders in
   the work dock, while `composer:workingQueue*` shows it above the composer.
@@ -188,8 +189,9 @@ for older releases and no currently blocked release
 The owner approved the five provider-update choices recorded in
 [GEN-80](https://linear.app/gencberke/issue/GEN-80) and [D-54](../decisions.md#d-54-provider-versions-follow-t3-code).
 
-Open with the owner: the M1 Settings reference, whether the landing fixture
-stays (GEN-130), and the packaging choices above.
+The M1 Settings references are settled in [surfaces](../design/surfaces.md).
+Whether the landing fixture stays (GEN-130) and the packaging choices above
+remain open.
 
 ## Acceptance and checks
 
