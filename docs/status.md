@@ -34,10 +34,21 @@ model selection, Codex steering, guarded restart continuation and saved progress
 and usage. It also provides [message attachments](specs/message-attachments.md),
 [editor links](specs/editor-links.md), [title generation](specs/projects-and-sessions.md)
 and a [local error log](specs/local-error-log.md). The assembled engine has
-headless coverage with SQLite and scripted provider processes. M1 still needs
-the remaining native controls and their acceptance, the installable app and the
-combined daily workflow. The [roadmap](roadmap.md#remaining-m1-work) links the
-feature owners.
+headless coverage with SQLite and scripted provider processes.
+
+M1 is not finished in the real app. An assessment on 2026-11-20, read from
+source without launching the app, found that the core loop works inside a
+Project but most of those engine features are not connected: Settings shows
+only Appearance and Providers, and attachments, steering, the next message's
+model, the task list and usage, editor links, the continue offer, the error log
+and provider profiles do not appear. Starting a Session without a Project is
+closed in the ordinary build, the redesign has not been compared with the real
+app, and the app cannot be installed. The
+[M1 closeout](plans/m1-closeout.md) plan holds the findings
+and the order the owner agreed: connection and engine fixes, design parity,
+packaging, review, acceptance. Provider versions and updates follow T3 Code
+([D-54](decisions.md#d-54-provider-versions-follow-t3-code)). The
+[roadmap](roadmap.md#remaining-m1-work) links the feature owners.
 
 ## Now and next
 
@@ -65,7 +76,9 @@ Two things shape every remaining feature:
   ([separate tracks](workflows/journey.md#design-and-engine-on-separate-tracks)).
 - **Code structure:** the structure changes from the architecture plan are open
   under [GEN-55](https://linear.app/gencberke/issue/GEN-55). Each one is the first step of the feature it blocks
-  ([architecture](architecture.md#planned-structure-changes)).
+  ([architecture](architecture.md#planned-structure-changes)). The larger
+  revision after M1 is shaped with the owner; its research input is the
+  [structure revision](plans/structure-revision.md) plan.
 
 ## Before you work
 

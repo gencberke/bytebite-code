@@ -16,6 +16,8 @@ holds the technical detail an issue links to. Historical package assignments are
 | [Session work controls](session-work-controls.md) | draft | Specify next-message selection and provider-specific steering, and verify queue ordering and recovery for GEN-19. |
 | [M1 investigations](m1-investigations.md) | queued | The Claude protocol investigation is done ([GEN-14](https://linear.app/gencberke/issue/GEN-14)); installable packaging ([GEN-28](https://linear.app/gencberke/issue/GEN-28)) remains. No current model-call or configuration authority. |
 | [Orca reference captures](orca-screenshot-brief.md) | queued, partially performed | Confirm outstanding reference needs before another capture assignment ([GEN-51](https://linear.app/gencberke/issue/GEN-51)). |
+| [M1 closeout](m1-closeout.md) | queued | The 2026-11-20 assessment of M1 and the order the owner agreed: connection, engine fixes, design parity, packaging, review and acceptance ([GEN-29](https://linear.app/gencberke/issue/GEN-29)). Each track starts when the owner assigns a session. |
+| [Structure revision after M1](structure-revision.md) | draft | Research input for the brainstorm with the owner after the M1 review ([GEN-66](https://linear.app/gencberke/issue/GEN-66)). Assigns nothing. |
 
 A new plan begins with `Status: draft`, `queued`, `active` or `blocked`, followed
 by the goal/user outcome, scope/exclusions, path owners, one completion owner,

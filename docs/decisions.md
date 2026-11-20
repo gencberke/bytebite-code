@@ -294,7 +294,7 @@ introduced with resume ([session-continuation.md](specs/session-continuation.md)
 
 ## D-28: Codex versions outside the tested list run with a visible warning
 
-Status: accepted
+Status: superseded by D-54
 
 Owner approved on 2026-11-12. The adapter currently refuses every Codex version
 except the one it was verified against, so a routine CLI update stops the app.
@@ -302,6 +302,10 @@ Keep a list of tested versions. A version outside it is allowed only with an
 explicit, visible warning before work starts; it is never accepted silently and
 never reported as verified. Exact detection, wording and what still blocks
 (for example a failed handshake or policy conflict) belong to the 1b spec.
+
+2026-11-20: [D-54](#d-54-provider-versions-follow-t3-code) replaces the tested
+list and its warning with T3 Code's version ranges. The code follows this entry
+until [GEN-136](https://linear.app/gencberke/issue/GEN-136) is delivered.
 
 ## D-29: Non-blocking unsupported provider activity is shown, not fatal
 
@@ -385,7 +389,7 @@ change the owner can see.
 
 ## D-33: Version acknowledgement precedes message acceptance
 
-Status: accepted
+Status: superseded by D-54
 
 Owner approved on 2026-11-13 during 1a, 1b and Group 2 hardening. When the
 provider version is untested and not acknowledged for this application run,
@@ -395,6 +399,11 @@ change after setup. It clarifies D-28 and is an exception to the general rule
 that a follow-up unable to start is retained as a failed Turn. History remains
 readable without contacting the provider. UI presentation remains the UI track's
 responsibility; engine acceptance and test evidence belong to this hardening.
+
+2026-11-20: [D-54](#d-54-provider-versions-follow-t3-code) removes the
+acknowledgement. The rule that a refused send creates no Turn and keeps the
+draft stays, and applies to a version marked broken. The code follows this
+entry until [GEN-136](https://linear.app/gencberke/issue/GEN-136) is delivered.
 
 ## D-34: Page saved history and detect cold corruption on access
 
@@ -1012,3 +1021,46 @@ connected surface and pinning the baseline with the owner's acceptance of the
 native pairs is [GEN-130](https://linear.app/gencberke/issue/GEN-130). The
 product summary's "look from Orca" now means Orca's primitives, density and UX
 rules inside this frame.
+
+## D-54: Provider versions follow T3 Code
+
+Status: accepted
+
+Owner, 2026-11-20, in the M1 assessment
+([M1 closeout](plans/m1-closeout.md)). Under D-28 and D-33 exactly one version
+of each provider counted as tested. Any other version asked for an
+acknowledgement on every app run and switched off steering and title
+generation. Both providers update often, so within days of daily use the
+exception had become the normal case.
+
+- **Versions.** Sphyrna takes T3 Code's behavior. Each provider has version
+  ranges. A version in the supported range, and a newer version the app does
+  not know, works with every capability and with no confirmation. An older,
+  unsupported version works with a warning that can be dismissed. Only a
+  version marked broken is refused: before a message is accepted, with the
+  draft kept and the version to install named. The acknowledgement is removed
+  ([GEN-136](https://linear.app/gencberke/issue/GEN-136)).
+- **Updates.** The app shows when a newer version of an installed provider is
+  available, and one action updates every provider that can be updated. Work
+  continues on the old version until then, and running work is not interrupted.
+  A provider the app cannot update itself shows the command to run. The app
+  never updates a provider by itself
+  ([GEN-80](https://linear.app/gencberke/issue/GEN-80)).
+- **Where.** The update shows at the bottom left of the status bar and on the
+  provider's card in Settings. T3 Code supplies the behavior; the look is
+  designed and approved for Sphyrna
+  ([GEN-137](https://linear.app/gencberke/issue/GEN-137)), as D-50 requires.
+- **Scope.** Inventory row P6, provider update, moves from M3 into M1.
+  Installing a missing provider from the app stays later work (P5).
+
+Why: a version gate that fires on every provider release teaches the owner to
+click through it, so it protects nothing while it removes Steer and titles. A
+range with a refusal for known-bad versions keeps the protection where a
+version is actually known to fail.
+
+This supersedes D-28 and D-33, except the rule that a refused send creates no
+Turn and keeps the draft. Still open with the owner and listed on the issues:
+the floor versions, the indicator's form in an icon-only status bar, whether
+new work for a provider is refused while its update runs, confirmation, Quit
+during an update, and how the latest version is looked up without network code
+in the engine.

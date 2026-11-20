@@ -44,9 +44,9 @@ D-16. Ids refer to [t3code-inventory.md](reference/t3code-inventory.md); for a P
 
 | Milestone | Goal | Rows |
 | --- | --- | --- |
-| M1: daily use | One session with Codex or Claude Code, from first message through file work and restart; Session-to-Project move and exact Revert are deferred (D-41). | Engine and sessions: O1–O10, O11, O18, O21, O24. Providers: P1–P4, P7, P8, P15, X19. Storage: S1–S4. Changes: C2 current uncommitted workspace diff and the required read-only G1 subset (D-43), without per-Turn/checkpoint-comparison UI. App: CL2, CL11, X13, X15, X21, X20 (display detail level; color themes, transparency and motion, D-46, D-47), R3 (project view). |
+| M1: daily use | One session with Codex or Claude Code, from first message through file work and restart; Session-to-Project move and exact Revert are deferred (D-41). | Engine and sessions: O1–O10, O11, O18, O21, O24. Providers: P1–P4, P6 (update, D-54), P7, P8, P15, X19. Storage: S1–S4. Changes: C2 current uncommitted workspace diff and the required read-only G1 subset (D-43), without per-Turn/checkpoint-comparison UI. App: CL2, CL11, X13, X15, X21, X20 (display detail level; color themes, transparency and motion, D-46, D-47), R3 (project view). |
 | M2: orchestration | Several sessions working together, and the features that keep several sessions manageable. | O12–O17, O20, X1, R1, G2, P18, O22, CL7, X20 (window-close setting), R3 (activity view), R4, R6, X16, R7, R8. |
-| M3: visibility and polish | Capabilities that stand on their own and can be added in any order. | O19, O22 (file mentions, D-45), O23, P6, P16, C2 (line comments), CL9, X8, X12, X17, R5. |
+| M3: visibility and polish | Capabilities that stand on their own and can be added in any order. | O19, O22 (file mentions, D-45), O23, P16, C2 (line comments), CL9, X8, X12, X17, R5. |
 
 The owner-approved [mock coverage](archive/mock-first-m1-run.md#m1-journey-coverage)
 preserves the completed ten-journey mock and its design gaps. D-41 defers
@@ -69,7 +69,7 @@ and Session-to-Project move retain D-41's unscheduled status.
 | M2: background work, usage-limit continuation, idle compaction and Git worktrees | [GEN-71](https://linear.app/gencberke/issue/GEN-71), [GEN-72](https://linear.app/gencberke/issue/GEN-72), [GEN-73](https://linear.app/gencberke/issue/GEN-73), [GEN-74](https://linear.app/gencberke/issue/GEN-74) |
 | M2: provider Skills, window-close behavior, Activity view and durable drafts | [GEN-75](https://linear.app/gencberke/issue/GEN-75), [GEN-76](https://linear.app/gencberke/issue/GEN-76), [GEN-77](https://linear.app/gencberke/issue/GEN-77), [GEN-78](https://linear.app/gencberke/issue/GEN-78) |
 | M2: notifications, resource use/Keep awake, archiving and app slash commands | [GEN-41](https://linear.app/gencberke/issue/GEN-41), [GEN-44](https://linear.app/gencberke/issue/GEN-44), [GEN-45](https://linear.app/gencberke/issue/GEN-45), [GEN-46](https://linear.app/gencberke/issue/GEN-46) |
-| M3: external Session import, provider updates, communication logs and onboarding | [GEN-79](https://linear.app/gencberke/issue/GEN-79), [GEN-80](https://linear.app/gencberke/issue/GEN-80), [GEN-81](https://linear.app/gencberke/issue/GEN-81), [GEN-82](https://linear.app/gencberke/issue/GEN-82) |
+| M3: external Session import, communication logs and onboarding | [GEN-79](https://linear.app/gencberke/issue/GEN-79), [GEN-81](https://linear.app/gencberke/issue/GEN-81), [GEN-82](https://linear.app/gencberke/issue/GEN-82) |
 | M3: window capture, usage dashboard, Project file tree and Session-created files | [GEN-83](https://linear.app/gencberke/issue/GEN-83), [GEN-84](https://linear.app/gencberke/issue/GEN-84), [GEN-85](https://linear.app/gencberke/issue/GEN-85), [GEN-86](https://linear.app/gencberke/issue/GEN-86) |
 | M3: file mentions, search/find and diff line comments | [GEN-48](https://linear.app/gencberke/issue/GEN-48), [GEN-49](https://linear.app/gencberke/issue/GEN-49), [GEN-50](https://linear.app/gencberke/issue/GEN-50) |
 
@@ -77,7 +77,10 @@ The proposed architecture sizing point is after accepted M1 and before M2
 orchestration: [GEN-66](https://linear.app/gencberke/issue/GEN-66) reconciles the
 delivered source with the remaining structure work and proposes bounded slices.
 M1's feature prerequisites remain in M1. This is not a blanket rewrite or an
-assumption that every proposal will still be needed.
+assumption that every proposal will still be needed. A source scan of
+2026-11-20 is recorded as input in the
+[structure revision](plans/structure-revision.md) plan; the owner shapes the
+revision with the lead session after the M1 review.
 
 ## M1 delivery order
 
@@ -95,6 +98,12 @@ agreed spec, which the agent writes from T3 Code's behavior where none exists
 closes only when the real app matches the approved design
 ([separate tracks](workflows/journey.md#design-and-engine-on-separate-tracks)).
 
+Since 2026-11-20 the engine side of these rows is built and passes its headless
+checks. Most of what remains is connecting it in the real app, fixing the
+engine gaps that would disturb daily use, matching the redesign and packaging.
+The [M1 closeout](plans/m1-closeout.md) plan holds the assessment and the order
+the owner agreed.
+
 | Result | Issue | Depends on |
 | --- | --- | --- |
 | Claude Code works as a provider: first message, follow-up, approval, Stop, restart and resume | [GEN-15](https://linear.app/gencberke/issue/GEN-15) | Built and connected in the real app; waits for the owner to try and accept it |
@@ -105,9 +114,13 @@ closes only when the real app matches the approved design
 | Any provider question can be answered or cancelled | [GEN-20](https://linear.app/gencberke/issue/GEN-20), [GEN-21](https://linear.app/gencberke/issue/GEN-21) (Enter bug) | Spec |
 | Tasks, token usage and the live plan show in the conversation (saved plan cards already show) | [GEN-22](https://linear.app/gencberke/issue/GEN-22) | Spec |
 | Files and images can be attached; file links open the chosen editor | [GEN-23](https://linear.app/gencberke/issue/GEN-23), [GEN-24](https://linear.app/gencberke/issue/GEN-24) | Spec; settings |
-| General settings save; titles are generated; error logs are kept | [GEN-25](https://linear.app/gencberke/issue/GEN-25), [GEN-26](https://linear.app/gencberke/issue/GEN-26), [GEN-27](https://linear.app/gencberke/issue/GEN-27) | Settings storage |
+| General settings save; titles are generated, also when Codex has MCP servers configured; error logs are kept | [GEN-25](https://linear.app/gencberke/issue/GEN-25), [GEN-26](https://linear.app/gencberke/issue/GEN-26), [GEN-135](https://linear.app/gencberke/issue/GEN-135), [GEN-27](https://linear.app/gencberke/issue/GEN-27) | Settings storage |
+| A newer provider version keeps working; an update shows in the status bar and one action updates every provider (D-54) | [GEN-136](https://linear.app/gencberke/issue/GEN-136), [GEN-80](https://linear.app/gencberke/issue/GEN-80), [GEN-137](https://linear.app/gencberke/issue/GEN-137) | Spec from T3 Code; the owner choices listed on GEN-80 |
+| A Codex request to approve an MCP tool is answered; a question with an unknown field still shows; MCP tool calls and web searches show what they did | [GEN-131](https://linear.app/gencberke/issue/GEN-131), [GEN-132](https://linear.app/gencberke/issue/GEN-132), [GEN-134](https://linear.app/gencberke/issue/GEN-134) | Codex adapter |
+| A provider that fails says why | [GEN-133](https://linear.app/gencberke/issue/GEN-133) | Runtime |
 | The app is installable | [GEN-28](https://linear.app/gencberke/issue/GEN-28) | Owner choice of code identity |
 | Pending designs are approved; keyboard and hover are tried by hand; window chrome matches | [GEN-30](https://linear.app/gencberke/issue/GEN-30), [GEN-31](https://linear.app/gencberke/issue/GEN-31), [GEN-32](https://linear.app/gencberke/issue/GEN-32), [GEN-33](https://linear.app/gencberke/issue/GEN-33) | Owner review |
+| The real app matches the redesigned fixtures on every connected surface (D-53) | [GEN-130](https://linear.app/gencberke/issue/GEN-130) | Each surface's connection; owner acceptance of the pairs |
 | M1 acceptance on Codex and Claude Code | [GEN-29](https://linear.app/gencberke/issue/GEN-29) | Everything above |
 
 Before a feature expands, establish its boundary. Each is a structure change
@@ -150,8 +163,9 @@ dependencies. It is a scope reference, not a task list.
 M1's “one session” goal is a complete daily workflow, not a one-record database
 limit. It requires **both Codex and Claude Code** (P7/P8, D-9), plus ordinary
 Project/Session management; it does not pull M2's fork, delegation, concurrent
-orchestration, worktrees or window-close setting forward. Search, outside-session
-import and provider updates keep their M3 assignments. The Neutral, Warm and Cool
+orchestration, worktrees or window-close setting forward. Search and
+outside-session import keep their M3 assignments; provider updates moved into
+M1 (D-54). The Neutral, Warm and Cool
 color themes and window transparency moved into M1 (D-46), and the motion setting
 followed them (D-47).
 
