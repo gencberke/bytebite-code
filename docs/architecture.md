@@ -157,7 +157,7 @@ and remaining measurement work. Current state and order are tracked under
 | Provider interface without test providers | Done. `sphyrna-provider` holds only the interface; the fake provider and the scripted Claude peer live in `sphyrna-provider-test-support`, the scripted Codex peer is a binary of `sphyrna-codex`; Codex and Claude use `sphyrna-runtime` for owned processes | [GEN-59](https://linear.app/gencberke/issue/GEN-59) | Claude Code |
 | Queue rules decide from explicit inputs (pilot) | Done. Queue commands and queued-head preparation produce owned proposals in `sphyrna-queue`; the engine retains admission, commit and execution | [GEN-60](https://linear.app/gencberke/issue/GEN-60) | Steer and queue editing |
 | Run one engine test; map changes to checks | Done for the runner: it selects a Cargo suite or one exact test, rejects ambiguous/empty selections and preserves staging/cleanup. Nothing maps a change to its checks automatically; the [testing policy](testing.md#select-checks-by-change-impact) selects them | [GEN-61](https://linear.app/gencberke/issue/GEN-61) | Any time |
-| Measure before optimizing | Open. No baseline for startup, streaming or control delay | [GEN-62](https://linear.app/gencberke/issue/GEN-62) | After the first hardening fixes and before performance changes |
+| Measure before optimizing | Open. The release route, the `measure` build and the baseline harness (`pnpm native:measure`) exist; the recorded baseline is pending | [GEN-62](https://linear.app/gencberke/issue/GEN-62) | After the first hardening fixes and before performance changes |
 
 The [original proposal](archive/architecture-transition-proposal-2026-11-14.md)
 preserves the reasoning, risks and measurement workloads. Connecting checkpoint
@@ -329,6 +329,45 @@ adapter-to-engine/queue paths. It checks external dependency names at each
 workspace edge, without inspecting external package internals. GEN-64 owns the
 checker; the [testing policy](testing.md#focused-engine-commands) owns commands
 and limits.
+
+### Engine module map
+
+All engine state is one `State` behind one lock in `lib.rs`. Its fields are
+grouped as store, shared data, per-Session data, live handles and fences.
+Every saved or published change goes through `Engine::transition` or
+`Engine::publish` in `lib.rs`; a module proposes changes and never writes
+SQLite rows or the sequence itself, except the store modules named below.
+Modules import what they use explicitly; only unit-test modules import the
+parent wholesale. "Reads" and "writes" name `State` fields used directly.
+
+| Module | Owns | Reads | Writes directly |
+| --- | --- | --- | --- |
+| `lib.rs` | `State`, the lock, the command function, admission and its fences, `transition`/`publish`, effects, shutdown, stopping all live work | everything | everything |
+| `session_state` | One Session's loaded detail and its Turn/Item/Request indexes | its own Session | its own Session |
+| `continuation` | Building a follow-up Turn (`SendMessage`, continue) | sessions, runtimes, finishing Sessions, recovery state | nothing; proposes changes |
+| `queue` | Queue commands, the queue kick and queued-head admission | sessions, runtimes, providers, recovery state | queue kicks |
+| `steering` | Steer commands and settling a steer | sessions, runtimes, steer permits | steer permits |
+| `question` | Answering approval Requests and questions | sessions, runtimes | nothing; proposes changes |
+| `restart_continuation` | Restart offers, their countdown and automatic continuation | sessions, settings, providers, closing | restart offers, restart readiness |
+| `session_title` | Generated Session titles and their jobs | sessions, settings, providers | title jobs |
+| `organization` | Projects, Session order, pin and delete | sessions, projects, runtimes, recovery state | nothing; proposes changes |
+| `setup` | The draft target, model choice and draft inspection | setup, projects, providers, provider checks | setup generation, draft model/effort |
+| `provider_checks` | Provider checks, startup checks, version observation | providers, checks, setup, fences, recovery state | check jobs, check fences, startup waiter |
+| `provider_maintenance` | Provider update notices, probes, installs and the updating gate | providers, checks, maintenance, settings | maintenance, check jobs and fences |
+| `provider_profiles` | Named provider profiles and their binding revisions | providers, fences | check fences, setup generation |
+| `provider_registry` | Provider instances, adapters and profile bindings | its own registry | its own registry |
+| `provider_ingest` | Turning provider events into entity changes | sessions, runtimes, providers | runtimes (usage, start), via `transition` otherwise |
+| `attachments`, `attachment_content` | Attachment intake, storage rows and prepared content | sessions, providers, closing | its own rows inside the commit |
+| `managed_workspace` | Engine-created workspace folders for first messages | setup, providers | nothing |
+| `directory_identity` | Whether a saved directory is unchanged | nothing | nothing |
+| `live_fragments` | Splitting live text fragments into published pieces | nothing | nothing |
+| `history_store` | The SQLite connection, schema, migrations, commits and receipts | the store | SQLite |
+| `history_index`, `history_canonical`, `history_recovery` | Indexed paged-history rows, legacy conversion, startup recovery | the store | SQLite inside a commit or at startup |
+| `history_projection` | The event batch prepared inside a commit | sessions, sequence, epoch | sessions (applies changes) |
+| `history_read`, `history_live` | Bounded history pages, merged with unsaved live work | store, sessions, runtimes, sequence, epoch | nothing |
+| `session_preview`, `workspace_changes`, `editor` | Session preview text, workspace change reads, opening an editor | sessions, settings, store | nothing |
+| `local_errors` | The classified local error log | nothing | its own log file |
+| `measurement`, `measurement_store` | Measurement builds only (`measure` feature) | lock timing | its own output |
 
 ## UI and engine seam
 

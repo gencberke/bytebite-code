@@ -1,6 +1,11 @@
 //! Prepare the exact event batch while its candidate rows are still transactional.
-use super::*;
-use session_state::LiveRevisions;
+use super::history_store::HistoryStore;
+use super::session_state::LiveRevisions;
+use super::{Engine, State, history_live, id, live_fragments};
+use sphyrna_contracts::{
+    ContentField, EngineEvent, EngineUpdate, EntityUpdate, HistoryItem, Item, RequestStatus,
+};
+use std::collections::{HashMap, HashSet};
 
 pub(super) struct PreparedEvent {
     change: Option<EntityUpdate>,

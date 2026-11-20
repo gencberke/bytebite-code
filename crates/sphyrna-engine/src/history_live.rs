@@ -1,6 +1,13 @@
 //! Lock-fenced bounded reads merged with the current unsaved provider work.
-use super::*;
+use super::history_store::HistoryStore;
+use super::{ENGINE_FAILED, Engine, State, session_state};
 use rusqlite::params;
+use sphyrna_contracts::{
+    HistoryFileChange, HistoryItem, HistoryItemCollection, HistoryPage, HistoryQuestionAnswer,
+    HistoryQuestionSelection, HistoryReadError, HistoryReadErrorCode, HistoryRequest,
+    HistoryTextChunk, HistoryTextRef, HistoryTextValue, HistoryTextWindow, HistoryWindow, Item,
+    SessionControl, TurnOverview,
+};
 
 pub(super) fn live_value(
     stored: &HistoryTextValue,

@@ -41,7 +41,7 @@ use sphyrna_contracts::*;
 use sphyrna_provider::{
     Provider, ProviderControl, ProviderVersion, ResponsePermit, RuntimeRegistry, StartRequest,
     SteerPermit,
-    protocol::{Outcome, ProviderEvent, SteerResult},
+    protocol::{Outcome, ProviderEvent},
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -109,47 +109,58 @@ impl std::fmt::Display for RuntimeRecovery {
         })
     }
 }
+/// All engine state behind the one engine lock, grouped by what it is. Unit
+/// tests reach some fields directly, so the groups are sections, not nested types.
 struct State {
+    // Store: the history connection, the published sequence and storage health.
     store: Option<HistoryStore>,
     epoch: String,
     sequence: u32,
-    sessions: HashMap<String, SessionState>,
+    storage: Option<StorageState>,
+    // Set while the only storage fault is a refused write: committed history stays
+    // readable and navigation stays available, but nothing new is persisted.
+    storage_write_fault_only: bool,
+
+    // Shared data: what every Session and the draft read.
     projects: HashMap<String, Project>,
     settings: BTreeMap<String, Setting>,
     providers: ProviderRegistry,
     provider_checks: BTreeMap<String, ProviderCheck>,
     maintenance: provider_maintenance::Maintenance,
-    provider_check_generations: HashMap<String, u64>,
-    provider_observed_versions: HashMap<String, (u64, String)>,
-    provider_check_attempted: HashSet<String>,
-    provider_check_jobs: HashMap<String, JoinHandle<()>>,
-    finishing_check_jobs: Vec<JoinHandle<()>>,
-    title_jobs: HashMap<String, JoinHandle<()>>,
-    finishing_title_jobs: Vec<JoinHandle<()>>,
-    admissions: HashMap<String, Admission>,
-    queue_kicks: Vec<watch::Receiver<bool>>,
-    startup_checks_started: bool,
-    startup_check_waiter: Option<JoinHandle<()>>,
-    selected_session: Option<String>,
-    order: Vec<String>,
-    active_workspaces: HashMap<String, String>,
     setup: Option<SetupState>,
     setup_model: Option<String>,
     setup_effort: Option<String>,
-    storage: Option<StorageState>,
-    // Set while the only storage fault is a refused write: committed history stays
-    // readable and navigation stays available, but nothing new is persisted.
-    storage_write_fault_only: bool,
+    selected_session: Option<String>,
+    runtime_recovery_error: Option<RuntimeRecovery>,
+    startup_checks_started: bool,
+    restart_ready: bool,
+    closing: bool,
+
+    // Per-Session data: saved Session state and its display order.
+    sessions: HashMap<String, SessionState>,
+    order: Vec<String>,
+
+    // Live handles: running work, keyed by Session where it belongs to one.
     runtimes: HashMap<String, Runtime>,
     finishing_runtimes: Vec<JoinHandle<()>>,
     finishing_sessions: HashSet<String>,
-    closing: bool,
-    setup_generation: u64,
+    active_workspaces: HashMap<String, String>,
     response_permits: HashMap<String, HashMap<String, ResponsePermit>>,
     steer_permits: HashMap<String, SteerPermit>,
-    runtime_recovery_error: Option<RuntimeRecovery>,
+    title_jobs: HashMap<String, JoinHandle<()>>,
+    finishing_title_jobs: Vec<JoinHandle<()>>,
     restart_offers: HashMap<String, restart_continuation::Offer>,
-    restart_ready: bool,
+    admissions: HashMap<String, Admission>,
+    queue_kicks: Vec<watch::Receiver<bool>>,
+    provider_check_jobs: HashMap<String, JoinHandle<()>>,
+    finishing_check_jobs: Vec<JoinHandle<()>>,
+    startup_check_waiter: Option<JoinHandle<()>>,
+
+    // Fences: counters that let work started earlier see that its inputs changed.
+    setup_generation: u64,
+    provider_check_generations: HashMap<String, u64>,
+    provider_observed_versions: HashMap<String, (u64, String)>,
+    provider_check_attempted: HashSet<String>,
 }
 impl State {
     /// Stop all live work after history can no longer be written: titles,
