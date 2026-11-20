@@ -134,7 +134,7 @@ loaded. Exact visuals and wording belong to the UI responsibility's fixtures and
 8. Follow-up, Stop, answer, rename, pin, mark and deletion do not hydrate an entire
    Session. Receipt lookup remains exact across eviction/restart, including the
    second lookup after version preflight; read failure is never a receipt miss.
-9. Existing atomic writes, storage ownership, version acknowledgement, recovery,
+9. Existing atomic writes, storage ownership, provider version checks, recovery,
    provider isolation and completed-content-only durability remain unchanged.
    No unfinished body is written indirectly into chunks, caches or a durable log.
 10. Historical deletion invalidates pages, cursors and pending reads; a late

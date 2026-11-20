@@ -29,8 +29,9 @@ Activity view is planned, not connected: a setting chooses Projects or Activity 
 
 ## Conversation and Requests
 
-The shared approval card displays the app or connector name and the provider's
-message for a supported Codex MCP approval. The connector state is pending
+For supported Codex and Claude Code MCP approvals the shared card displays
+the app or connector name and the provider's message. An automatic decline
+appears in the conversation with its reason. The connector states await
 owner acceptance.
 
 A failed Turn with a provider process excerpt shows its summary in the usual
@@ -80,7 +81,17 @@ visual review; it does not replace the approved baseline.
 ## Planned surfaces and choices
 
 - Changes shows current uncommitted workspace changes with compact Staged/Unstaged/New file labels, no Turn scope picker or rollup (D-43). The real read-only query/panel is connected; provider cards are separate receipts. Open/reopen, Refresh and settled work refresh the list; external edits are not continuously watched. Non-Git remains usable with an honest state; Initialize Git and detailed Git/branch actions are later. The workspace-changes fixtures were accepted with the baseline on 2026-11-20. Search is a centered ⌘K palette with recent Sessions when empty and Session/message results while typing.
-- The status bar (the sidebar's foot) is a row of icons after Capy (owner choice 2026-11-20): Settings at the left, then provider updates; Usage, Resources and Keep computer awake at the right, each naming its state in its tooltip. Provider updates (D-54) is one icon that is there only while a provider has something to say: an arrow for a newer version, a spinner while an installer runs, then a green check, a red mark for a failure or an amber one for a version still old after updating. Its tooltip names the providers and versions; its popover lists them, offers one action that names what it updates, the command for an install Sphyrna cannot update, and says that running turns finish on the current version while new messages to that provider wait for its update. The owner approved these states on 2026-11-20 ([GEN-137](https://linear.app/gencberke/issue/GEN-137)); the real app shows them once GEN-80 and GEN-136 connect them. Keep awake is a coffee cup that brightens and carries a dot while the computer is kept awake. The working Session count is gone. Usage (provider usage limits) is pending design with no engine source; Resource usage (X16) and Keep awake (R7) are M2 under D-39. The real app shows only the icons it can back, so today only Settings.
+- The real status bar shows Settings and, when there is an update state to
+  report, the provider update icon (D-54). It shows an arrow for a newer
+  version, a spinner for a running installer, a green check for success, a red
+  mark for failure or amber when the version is still old. The popover lists
+  the providers and versions, offers one update action for eligible installs
+  and shows the command for installs requiring a manual update. Running Turns
+  settle on their current version. During that provider's update a new send
+  keeps its text in the draft. The [approved states](https://linear.app/gencberke/issue/GEN-137)
+  supply the visual reference. Resource usage (X16) and Keep computer awake
+  (R7) belong to M2 under D-39. Provider usage limits still need a design and
+  an engine source.
 - Appearance is connected; its choices are under [Retained detailed choices](#retained-detailed-choices). Accent choice is later. A new worktree chooses its base branch, defaulting to current. Provider-supported restart continuation is off by default and offers Continue now and Cancel during its countdown.
 - Shortcuts: ⌘N new Session, ⌘K search, ⌘B sidebar, ⌘, settings, ⌘⇧D changes, ⇧⌘P plan mode, ⌘↑/⌘↓ previous/next Session, ⌘1/⌘2 sidebar view, Esc stop; Ctrl replaces ⌘ off macOS. Only implemented capabilities are offered.
 - Session tags were dropped. The [inventory](../reference/t3code-inventory.md), specs and the Linear issues ([old identifier map](../backlog.md#old-identifiers)) govern scope and outstanding work; fixtures do not authorize future functionality.

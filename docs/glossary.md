@@ -11,6 +11,7 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Project        | A workspace record rooted at a directory.                                                                 |                                                                                       |
 | Workspace root | The project's base directory.                                                                             |                                                                                       |
 | Workspace      | The directory a session works in: a project's workspace root, a worktree, or a folder without a project.  | Docs and contracts use this for the folder a provider runtime is started in.         |
+| Managed workspace | A folder Sphyrna creates for a Session started without a Project. | [D-39](decisions.md#d-39-m1-mock-coverage-and-owner-refinements). |
 | Worktree       | A separate Git checkout a session can use instead of the project's main checkout.                          |                                                                                       |
 | Session        | The durable conversation and work history in a project or directly in a folder. It outlives any provider process. | T3 Code calls this a Thread (D-15). |
 | Turn           | One user-to-agent cycle: a user message, the agent's work, and the follow-up work that settles it.        | T3 Code's contracts call this a Run. Sphyrna uses Turn (D-12). |
@@ -18,6 +19,7 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Item           | One entry in a session's timeline: user message, assistant message, reasoning, tool call, command, file change, approval request, checkpoint, notice, error. | T3 Code: TurnItem.                              |
 | Session tab    | A tab on the window bar showing an open Session, or the New session draft. It is view state of the window, not a stored record. | T3 Code has no tabs; Sphyrna takes Capy's window tabs (one strip). |
 | Side panel     | The panel on the right of the inset panel beside a Session. It lists its tools (Changes today) or shows one; each Session remembers its own, across restarts. | T3 Code's right panel, per thread; Sphyrna lists only the tools it has. |
+| Work dock | The area above the composer for active work controls and feedback, including the queue, tasks and pending Requests. | See [surfaces](design/surfaces.md). |
 | Request        | Something the agent is waiting on from the user: an approval or a question. It is pending, resolved, expired or cancelled. | T3 Code: RuntimeRequest.                                             |
 
 ## Shell
@@ -36,6 +38,10 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Provider          | An agent runtime the engine controls, such as Codex or Claude Code.                                                       | "Harness" means the same thing in conversation; code says provider.  |
 | Driver            | The integration for one kind of provider.                                                                                 |                                                                      |
 | Provider instance | One configured provider with its own settings. Several instances can use the same driver.                                 |                                                                      |
+| Provider profile | A named record for managing a provider instance and its configuration directory. | [Provider registry](specs/provider-registry.md#named-provider-profiles). |
+| Provider update | An upgrade of a provider's installed executable through the installer that owns it. | [D-54](decisions.md#d-54-provider-versions-follow-t3-code). |
+| Compatibility floor | The minimum supported version of a provider. Older versions show a warning. | [Version policy](specs/provider-checks.md#version-compatibility). |
+| Known-broken release | A provider version explicitly listed as unable to run compatible work. The draft stays available when a send is refused. | [Version policy](specs/provider-checks.md#version-compatibility). |
 | Adapter           | The boundary that translates a provider's native protocol into the engine's operations and events.                        |                                                                      |
 | Capabilities      | What a provider instance can do (resume, fork, roll back, steer a running turn, and so on). The engine branches on these. | Never branch on a driver name.                                       |
 | Provider runtime  | A live provider process or runtime attached to a session. It can stop and be resumed without affecting the session. | Not the durable conversation. T3 Code: ProviderSession (D-15). |
@@ -43,6 +49,7 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Model selection   | Provider instance, model and options chosen for a turn.                                                                   | Each turn records its own; a session stays with its provider in the currently planned releases.            |
 | Runtime mode      | The session's permission policy: how much the agent may do without asking.                                                 |                                                                      |
 | Interaction mode  | How the agent approaches the task, such as planning first. Separate from permission policy.                               |                                                                      |
+| Work mode | The runtime permission mode and interaction mode selected for a message. | Both choices are captured when a Turn or queued message is accepted. |
 | Skill             | A named, reusable instruction set a provider offers, chosen from the composer's `/` menu and sent with a message (P18).   | Not one of Sphyrna's own commands, which share the `/` menu.         |
 
 ## Engine
@@ -82,6 +89,7 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Turn diff  | Historical/future comparison of one Turn's workspace boundaries; not the initial Changes UI (D-43). |
 | Revert     | Returning a session and its workspace to an earlier checkpoint. Later turns are rolled back.   |
 | Switch     | Changing model or supported options inside a session.                                                   |
+| Restart continuation | A new Turn offered after an unexpected restart to check and continue eligible interrupted work. |
 | Handoff    | A context summary transferred between sessions. Fork results can be transferred back to their source session; transfer details remain to be specified. |
 | Fork       | A new session that starts from a point in another session.                                      |
 | Subagent   | Work a turn delegates. Provider-native subagents live inside the provider; a delegated task is a child session the engine owns, on any provider. |

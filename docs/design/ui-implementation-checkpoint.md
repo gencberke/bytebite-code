@@ -17,7 +17,7 @@ owner approved in [D-53](../decisions.md#d-53-capys-frame-and-a-tone-based-desig
 their listed differences on 2026-11-20, which pins this revision as the
 approved baseline ([GEN-130](https://linear.app/gencberke/issue/GEN-130), with
 the GEN-30 checklist). A later visible change is compared with it and needs its
-own acceptance. The surface table and the
+own acceptance. Existing accepted states retain their baseline. The surface table and the
 [mock-first register](mock-first-baseline.md) below describe earlier builds.
 
 For New session, D-55's current revision uses
@@ -30,13 +30,22 @@ Connection details states and their pairs are retired under
 `new-session/launch-connection:managedDetailsOpen` and
 `session-list/workspace-session:managed` ([GEN-18](https://linear.app/gencberke/issue/GEN-18));
 `session-requests/approval-card:mcpConnector` ([GEN-131](https://linear.app/gencberke/issue/GEN-131));
+`session-requests/approval-card:claudeMcpConnector` is provisional ([GEN-138](https://linear.app/gencberke/issue/GEN-138));
 `session-timeline/plans-and-notices:providerProcessFailure` ([GEN-133](https://linear.app/gencberke/issue/GEN-133));
 `session-timeline/tool-run:externalToolsRunning` and `externalToolsSettled`
 ([GEN-134](https://linear.app/gencberke/issue/GEN-134)); `composer/work-control:applied`
 and `rejected` ([GEN-19](https://linear.app/gencberke/issue/GEN-19)). Whether each is
 accepted is on its issue.
 
-**GEN-130 comparison (2026-11-20):** every M1 surface connected at `e3ae7b6` is compared natively with this revision; the pairs and listed differences are on [GEN-130](https://linear.app/gencberke/issue/GEN-130). States built since: the provider update and version states of `status-bar/status-bar`, `settings/provider-management` and `composer/composer` ([GEN-137](https://linear.app/gencberke/issue/GEN-137)), the compact Providers page with its management actions, and from the owner's D-55 choices the Session tab's "···" menu (`session-tabs/session-tab-strip:tabActionsMenuOpen`), the signed-out setup (`new-session/launch-connection:signedOut`), the working line with the sidebar's ring and the idle Codex composer reference (`composer/work-modes:codexIdle`). The landing fixture is retired.
+**GEN-130 comparison (2026-11-20):** `e3ae7b6` identifies the assembled app
+compared against the `e2ce4c6` redesign. The pairs and accepted differences are
+on [GEN-130](https://linear.app/gencberke/issue/GEN-130). The provider update and
+version states use `status-bar/status-bar`, `settings/provider-management` and
+`composer/composer` ([GEN-137](https://linear.app/gencberke/issue/GEN-137)).
+D-55's references include the tab actions menu
+(`session-tabs/session-tab-strip:tabActionsMenuOpen`), signed-out setup
+(`new-session/launch-connection:signedOut`) and idle Codex composer
+(`composer/work-modes:codexIdle`). The landing fixture is retired.
 
 **Where the design contract stood (2026-11-15, superseded by the current working revision above):** no fixture revision was
 approved as the baseline yet, and no parity pass has been accepted. The owner
@@ -46,14 +55,13 @@ approving a revision. That walk-through is [GEN-30](https://linear.app/gencberke
 pinned, comparisons run against a provisional working revision and every result
 below stays "Not accepted". No difference has been approved.
 
-**Capy shell revision (2026-11-20):** the shell, sidebar, Session tabs, status
+**Capy shell revision (2026-11-20, before the GEN-130 comparison):** the shell, sidebar, Session tabs, status
 bar, side panel, composer, Turn bar, user bubble, send button, New session and
 Settings frame follow the [Capy appearance study](capy-appearance-study.md). The
 working revision for those surfaces is the current `components/app-shell/app-shell`,
 `components/session-tabs/session-tab-strip`, `components/status-bar/status-bar`
-and `components/side-panel/panel-tools` fixtures; every comparison of them below
-predates it. The real status bar now shows Settings only (the working count was
-removed by the owner). Not compared natively; not accepted.
+and `components/side-panel/panel-tools` fixtures. That build's status bar had
+Settings after the owner removed the working count.
 
 **Tone, type and rhythm revision (2026-11-20, owner-approved direction):** every
 surface's fixture changed: boxes became tone steps (`surface-panel`,
@@ -61,8 +69,8 @@ surface's fixture changed: boxes became tone steps (`surface-panel`,
 to 8/12/16 px, spacing to 4 px steps; Session rows and Activity cards lost the
 branch line, and the hammerhead replaced the New session dot texture. After an
 independent design review and its fixes the owner approved these fixtures
-(D-53); they reached `main` in `e2ce4c6`. Every comparison below predates it.
-Not compared natively; not accepted.
+(D-53). They reached `main` in `e2ce4c6` and became the baseline after the
+GEN-130 comparison.
 
 On 2026-11-15 the owner chose to deliver that walk-through as an acceptance
 sub-issue of [GEN-63](https://linear.app/gencberke/issue/GEN-63), together with the
@@ -119,7 +127,7 @@ First parity pass, 2026-11-13, dirty tree on HEAD `eb28811`. Evidence: [`artifac
 | Approval receipt | Receipt keeps the subject and answer (UI-4). It can say delivery is uncertain. | UI-4 asserted in the live flow. Not checked after a relaunch. | `approval-receipt` matches. The settle time is absent ([engine needs](engine-needs.md)). | Not accepted. |
 | Storage, runtime-recovery and action errors | `state-notices.tsx` composites. | Not reached natively. | Fixture only (pending `stateNotices`). | Not accepted. |
 | Resync while streaming (UI-1) | Buffered events survive the detail reread. | Not verified. It needs a host hook to force `resyncRequired` ([engine needs](engine-needs.md)). | Not applicable. | Not accepted. |
-| Window chrome | Traffic lights and tabs; Session actions on each tab's "···", Quit on ⌘Q and the app menu (D-55). | Verified with the tab menu and app-menu Quit (GEN-19). | `window-settled`, `window-new-session`. PAR-1: resolved by GEN-47 (overlay title bar; the traffic lights sit in the reserved inset). The tab menu pair is `tab-menu`. | Not accepted. |
+| Window chrome | Traffic lights, tabs, Session actions on the tab menu, and Quit on ⌘Q and the app menu (D-55). | Verified with the tab menu and app-menu Quit (GEN-19). | `window-settled`, `window-new-session` and `tab-menu`. The overlay title bar reserves the traffic-light inset. | The redesigned baseline is accepted in GEN-130. |
 | Narrow window (760 px) | Unchanged. | Captured. | `narrow` is paired with `settledSession` only; there is no approved narrow fixture. | Not accepted. |
 | Center header / folder identity | No change. The title-less header stays. | Not applicable. | PAR-2 open design question. | No new placement approved. |
 
@@ -148,7 +156,10 @@ copy jobs/limits and new approval/resync appearances are withdrawn. No paging
 source, native behavior, implementation review or parity is claimed; preserve
 all existing unrelated open decisions above.
 
-In real mode only supported capabilities enter parity; unsupported controls are absent. Mock capabilities are legacy reference only and never stand in for real verification. Codex launch/continuation, Project and Session organization, work timeline and approvals are connected; broader settings, search/Activity, archive/fork, queue/steer, attachments and complete diff/revert remain fixture-only or unimplemented. Their issues are in Linear ([roadmap](../roadmap.md#remaining-m1-work)); [engine needs](engine-needs.md) lists what each design requires from the engine.
+The real app connects General and Session view settings, queued work, Codex
+steering and attachments. Search, Activity view, archive, fork and exact Revert
+remain beyond the connected M1 surfaces. The [roadmap](../roadmap.md#remaining-m1-work)
+links the issues and [engine needs](engine-needs.md) records the design dependencies.
 
 ## R1 shared-source calibration
 

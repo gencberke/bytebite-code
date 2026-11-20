@@ -120,7 +120,7 @@ memory claim for arbitrary active-work/control payloads.
   null. The final reply is the last completed assistant Item of a terminal Turn under the
   current rule; while working it is null. These are bounded headers, not bodies.
 - `itemCount`, `requestCount`, `noticeCount`, `planCount`, `hasUnfinishedContent`, and
-  `hasUnfinishedMessageContent` (unfinished assistant/reasoning Items only). These are
+  `hasUnfinishedMessageContent` (unfinished assistant, reasoning or Plan Items). These are
   authoritative across the entire Turn and updated transactionally when needed.
 
 Counts and message references must be available without reading all Item bodies.

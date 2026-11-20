@@ -145,12 +145,9 @@ records the checked source and limits.
 The architecture plan of 2026-11-14 found the structure problems below. It was
 first scheduled after M1, then replaced by decision D-42: rebuild the
 foundation, then narrow each boundary as the first step of the feature that
-needs it. The foundation is done. Four of the changes below are in the code
-(lint boundaries, the provider interface, the queue pilot and the engine test
-runner); the other three are open and tracked under
-[GEN-55](https://linear.app/gencberke/issue/GEN-55). State and order are in Linear. The "today" column was
-checked in source on 2026-11-20 and is an observation of that source, not a
-standing fact.
+needs it. The foundation is done. The table includes the implemented boundaries
+and remaining measurement work. Current state and order are tracked under
+[GEN-55](https://linear.app/gencberke/issue/GEN-55).
 
 | Change | Today | Issue | Do it before |
 | --- | --- | --- | --- |
@@ -237,7 +234,8 @@ Claude; setup probes, inspection and Turn runtimes use it. The shared
 `sphyrna-runtime-launcher` preserves the existing recovery-token format.
 Cleanup removes a record only after confirmed coalition/job cleanup; failure
 keeps it and blocks new work. Launch reaping runs outside the engine lock, so
-history is readable immediately. Setup and sends wait until reaping succeeds.
+history is readable immediately. Until reaping succeeds, setup and sends are
+refused with a reason. The user can retry afterward.
 The boot UUID prevents selecting a reused coalition after reboot. Cleanup retains its process scans; scanning on every message or at a fixed 200 ms interval is no longer used. The current ownership mechanism uses macOS private APIs; packaging remains open.
 
 Before accepting a message, a Turn-bound provider checks its executable version

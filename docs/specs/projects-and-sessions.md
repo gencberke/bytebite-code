@@ -75,7 +75,10 @@ Session exists and launches no second title job.
 
 Sources: D-39 and T3 Code `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`
 (`ThreadTitleRegenerationService.ts`, `CodexTextGeneration.ts`,
-`ClaudeTextGeneration.ts`). Codex execution flags follow the
+`ClaudeTextGeneration.ts`). T3 Code supplies the separate title-job pattern.
+The configuration-layer isolation and explicit unavailability reasons are
+Sphyrna's implementation for [GEN-135](https://linear.app/gencberke/issue/GEN-135).
+Codex execution flags follow the
 [0.167.0 CLI source](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/exec/src/cli.rs).
 
 ## Entities

@@ -196,7 +196,9 @@ The starting assessment above predates the integration.
 [GEN-29](https://linear.app/gencberke/issue/GEN-29) records the assembled
 review, its observed checks and any remaining owner acceptance.
 
-- **State:** findings open.
+- **State:** review required on the revisions after `c2c9494`. Current results
+  and acceptance evidence belong to [GEN-29](https://linear.app/gencberke/issue/GEN-29)
+  and the individual findings.
 - **Last review:** 2026-11-20, the lead session (Claude Fable 5.2, Claude Code,
   session `51faf28f-98d0-4eee-a1a9-71f67dc650d7`) with seven Claude Opus 5.5
   subagents; none of them built tracks 1 to 3. Scope: the 42 commits
@@ -206,7 +208,7 @@ review, its observed checks and any remaining owner acceptance.
   (`artifacts/check/2026-11-20T15-29-17.143Z`). The app was not launched and no
   native case was run; the visual pairs were the owner's acceptance on GEN-130,
   not part of this review. No crash, data-loss or blocking defect was found.
-- **Open findings:** before acceptance
+- **Findings from that review:** before acceptance
   [GEN-144](https://linear.app/gencberke/issue/GEN-144) (a Codex request the app
   cannot answer ends the Turn),
   [GEN-145](https://linear.app/gencberke/issue/GEN-145) (a refused setting stops

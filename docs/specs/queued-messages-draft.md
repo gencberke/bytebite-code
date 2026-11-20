@@ -90,8 +90,10 @@ original provider default, never a later composer selection. A missing original
 provider pauses the queue without changing ownership; an unsupported captured
 mode is refused rather than replaced. Draft commands are fenced by provider and
 draft revision. Model/effort changing, steering and queue editing/reordering are
-not added by this extension. Assembled evidence is in the
-[mode extension plan](../archive/claude-engine-2026-11-20.md#provider-mode-extension-2026-11-16).
+outside this mode extension. The
+[mode journey](../journeys.md#gen-15-and-gen-19-provider-work-modes) records
+assembled evidence. The later model, effort and steering paths are described
+below.
 
 ## Captured model and reasoning effort
 

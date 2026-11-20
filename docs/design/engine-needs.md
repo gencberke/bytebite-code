@@ -52,7 +52,7 @@ notice keeps it under Details and saved history retains it with its Turn.
 
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
-| Approval | Title, subject (command, path or connector), reason, access scope, details, option references and consequence details. | Wired for bounded Codex command/file/permission and MCP connector approvals. Retain native option ids/order when supplied; decision variants use stable references mapped to exact native payloads. |
+| Approval | Title, subject (command, path or connector), reason, access scope, details, option references and consequence details. | Codex and Claude show supported MCP consent in the shared approval card. Decision variants use stable references mapped to exact native payloads. |
 | Question | One or more questions: prompt, options with descriptions, multi-select, free text allowed, optional. | |
 | Answer | A command with the chosen option ids and free text per question. | |
 | Receipt | After it settles: resolved, cancelled or expired, with the answers worded, and the time it settled. | "No longer answerable" for expired (answer 5). The approval contract has no settle time, so connected receipts omit the time the design shows. |
@@ -69,7 +69,7 @@ notice keeps it under Details and saved history retains it with its Turn.
 | Queued messages | List with id and text; steer one now, delete one. | Editing and reordering wait ([GEN-19](https://linear.app/gencberke/issue/GEN-19)). |
 | Runtime mode | Provider-native choices, descriptions, warnings and selected next-message mode. | Connected for Codex and Claude, including Full access. Active and queued messages retain accepted modes. |
 | Plan mode | Catalog support and next-message Plan selection. | Connected. Claude Plan overrides its effective permission while retaining the execution choice; Codex Plan keeps the selected sandbox. Durable plan cards remain visible in folded history. |
-| Models | Per provider instance: models with label, description, effort levels (with the default), fast mode support, and other session options (select or toggle). | Connected draft uses the two-step picker: model, then effort. Saved Sessions show frozen configuration under the current spec; in-Session switching remains later work. The setup contract carries no model description, so connected picker rows show labels only. |
+| Models | Per provider instance: models with labels and effort levels (with the default). | The model and effort picker configures the next message in a new or saved Session. The setup contract carries no model description. |
 | Context usage | Latest Turn context used in tokens and its window size when reported. | The composer shows the known count. It shows a percentage only with a reported window size (P15). |
 | Attachments | Accept images and files; per attachment a status (pending, ready, unavailable) and a preview for images. | O21. |
 | Skills | The provider's skills: id, token ("/code-review"), label, description, scope; and a loading state. | P18. Sphyrna's own `/` commands are not chosen yet. |
@@ -81,8 +81,8 @@ notice keeps it under Details and saved history retains it with its Turn.
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
 | Project or managed workspace | For the picker; adding a Project uses the system folder dialog. The managed target uses an empty draft path and no Project. | The managed workspace is allocated on first send. The saved workspace path is shown in the projectless Session. |
-| Provider instances | Id, provider, name when there are several, and why one cannot start a session now ("Not signed in"). | Installed Codex and Claude availability/auth/model catalogs and draft selection are wired; checks and compatibility notices follow the instance, and saved Sessions retain it. Account/instance management remains later work. |
-| Git checkout | For the chosen folder: whether it is Git, the checked-out branch, local branches, existing worktrees with name and branch. | Answer 19: a new worktree starts from a chosen branch. |
+| Provider instances | Id, provider, name when there are several, and why one cannot start a session now ("Not signed in"). | Checks and model catalogs follow the selected instance. A saved Session keeps its instance. Named profiles are managed in Settings. |
+| Git checkout | For the chosen folder: whether it is Git, the checked-out branch, local branches, existing worktrees with name and branch. | The branch picker and launch-time Git notice are preview states for worktree support. The [Changes panel](#changes-panel) reports Git availability in a saved Session. |
 | Start | A reusable draft carrying the Project or managed target and provider instance, with a command for the first message. | StartSession takes the current target and provider from the draft and saves the workspace path with the first Turn. Worktree choices remain later. |
 
 ## Changes panel
@@ -109,7 +109,8 @@ for the first real view. C3 exact Revert remains deferred beyond M1 (D-41).
 
 ## Status bar
 
-`components/status-bar/`. Answer 15. The status bar is icons only; the real app shows only the icons it can back, today Settings.
+`components/status-bar/`. The real status bar shows Settings and the provider
+update indicator when there is an update state to report.
 
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
@@ -125,9 +126,9 @@ for the first real view. C3 exact Revert remains deferred beyond M1 (D-41).
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
 | Stored settings | Sidebar view and activity order, keep running when the window closes, auto-continue, theme, color theme, motion, transparency (sidebar, conversation and Glass composer switches, an amount and a material), each Session's side panel (`sidePanels`), detail levels, notifications. | Some are UI-only; where they are stored is the engine's or the shell's call. |
-| Provider instances | Per instance: command, status (ready with version, not found, signed out with a hint, unsupported or known broken version with the engine's message), and a check-again command. | P2/P4: automatic startup/settings-change checks plus create/edit/remove flow still need specs. Version statuses come from [GEN-136](https://linear.app/gencberke/issue/GEN-136); the composer shows the same message above it and keeps the draft when the version is broken. |
+| Provider instances | Each instance has a status and a Check again action. Named profiles can be added, edited or removed. | [Provider registry](../specs/provider-registry.md) and [provider checks](../specs/provider-checks.md) cover management and automatic checks. A known-broken version keeps the composer's draft available. |
 | Title generation | One global provider-instance/model selection; generating, fallback and manually renamed title states. | X13/D-39: separate from the coding conversation; first-message fallback and manual rename are preserved. |
-| Editor and local logs | Preferred editor and actionable file/line-open failures; access to local error logs. | CL11/X21/X15, M1. The settings surfaces are still missing. |
+| Editor and local logs | Preferred editor, actionable file/line-open failures and access to logs. | General settings connects the [editor preference](../specs/settings-storage.md#defined-keys) and [local error log](../specs/local-error-log.md). |
 
 ## Window
 

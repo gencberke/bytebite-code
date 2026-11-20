@@ -44,9 +44,19 @@ SOFTWARE.
 - History paging was also investigated for the independently written `docs/reference/t3code-history-paging-findings.md`, `docs/specs/paged-history.md` and `docs/paged-history-contract.md`; no source or document text was copied, and T3's transport/service layout and oversized-row exception are not adopted.
 - Queue decision separation was investigated for GEN-60 in `docs/reference/journey-j04-work-control-findings.md`. The input-only policy examples and plan/commit/effect separation informed the independently written `sphyrna-queue` boundary; no T3 implementation or document text was copied, and its event log/outbox and queue exceptions are not adopted.
 - The managed workspace naming convention in `crates/sphyrna-engine/src/managed_workspace.rs` follows `apps/server/src/project/ManagedProjectFolders.ts`. The Rust implementation is independently written.
-- MCP approval behavior in `crates/sphyrna-codex/src/mcp_approval.rs` follows `apps/server/src/provider/CodexMcpElicitation.ts`. The Rust implementation is independently written and omits permanent grants for M1.
+- MCP approvals follow `apps/server/src/provider/CodexMcpElicitation.ts` and the
+  elicitation handlers in `CodexAdapterV2.ts` and `ClaudeAdapterV2.ts`. The Rust
+  adapters independently implement form consent and protocol-native declines.
+  Permanent grants are outside M1.
 - MCP tool and web search projection in `crates/sphyrna-codex/src/tool_activity.rs` follows the item lifecycle and selection of presented fields in `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts` and `packages/shared/src/toolOutput.ts`. The Rust projection is independently written for bounded textual display.
 - Provider update ownership, release caching and post-update verification follow the behavior in `packages/provider-core/src/server/{maintenanceResolver,ProviderLatestVersions}.ts` and `apps/server/src/provider/providerMaintenanceRunner.ts`. Sphyrna implements those rules independently with its owned runtime and queries only the installer that owns the executable.
+- Provider compatibility follows T3 Code's version-range behavior in
+  `apps/server/src/provider/providerCompatibility.ts`. Sphyrna defines its own
+  compatibility floors and known-broken releases under D-54.
+- The latest-Turn sidebar preview uses the attention precedence of the
+  T3 Code sidebar. Sphyrna combines it with the owner's approved second line
+  and its own durable preview projection. The Codex command approval uses
+  the comparable T3 Code choices and the wording approved in GEN-139.
 - Checkpoint storage/rollback, scratch promotion and separate title generation informed the independently written M1 planning follow-up in `docs/reference/engine-reuse-findings.md` and `docs/archive/mock-first-m1-run.md`; no source or document text was copied.
 
 - Bounded provider stderr and the end-of-stream drain budget in `crates/sphyrna-runtime/src/stderr_tail.rs` follow the policy in `packages/effect-codex-app-server/src/_internal/stdio.ts`. The Rust implementation and launcher transport are independently written.

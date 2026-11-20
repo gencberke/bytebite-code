@@ -17,19 +17,16 @@ records the selected instance; a follow-up uses
 the instance recorded with that Session and never silently substitutes another.
 If that instance is absent, history remains readable and the send is refused.
 
-Descriptors expose capabilities implemented by this application adapter, not
-everything a provider protocol might offer. The current Codex adapter declares
-continuation, interrupt, approvals and questions; steering, rollback, fork and
-attachments remain unavailable through it. Capability data is provisional and
-does not enable any new commands or change existing admission behavior. An
-adapter that does not declare a capability leaves it unavailable; native protocol
-claims alone do not make an application operation available.
+Descriptors expose the operations the application adapter implements. Codex
+declares continuation, interrupt, approvals, questions, steering and attachments.
+Steering additionally needs a live Turn in a supported mode. An operation
+requires an adapter declaration and the relevant admission checks.
 
-The Claude adapter declares continuation, interrupt, approvals and questions;
-steering, attachments, rollback and fork remain unavailable. The scripted fake
-question scenario declares question capability only for its simulated flow. Queued continuation resolves the recorded instance and its own
-version checks; an absent instance pauses the retained queue instead
-of using the primary provider.
+Claude declares continuation, interrupt, approvals, questions and attachments.
+Rollback and fork remain unavailable with both adapters. The scripted fake
+question scenario declares questions for its simulated flow. Queued continuation
+uses the recorded instance and its own version checks. An absent instance holds
+the retained queue.
 
 A late version report from work owned by another instance cannot overwrite the
 selected draft. The adapter classifies the actual executable version under the

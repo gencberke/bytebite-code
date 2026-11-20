@@ -60,9 +60,15 @@ while opening the resolved path.
   256 KiB per patch, 2 MiB total patch data and a 15-second query deadline
   (at most five seconds per subprocess). A larger list is marked partial;
   omitted or oversized bodies are never rendered/copied as complete patches.
+  The status subprocess currently returns a read error when its own byte or
+  time limit is exceeded. Partial results for that path are tracked in
+  [GEN-99](https://linear.app/gencberke/issue/GEN-99).
 - This is a best-effort current read, not an atomic workspace snapshot. Detect
   changed path/repository identity and file mutations observed during reading;
   report failure rather than a false clean result.
+  A tracked-file edit during `git diff` may leave the before and after status
+  listings identical. Detection for that case is tracked in
+  [GEN-111](https://linear.app/gencberke/issue/GEN-111).
 
 ## Application and UI
 

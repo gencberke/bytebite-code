@@ -98,10 +98,10 @@ agreed spec, which the agent writes from T3 Code's behavior where none exists
 closes only when the real app matches the approved design
 ([separate tracks](workflows/journey.md#design-and-engine-on-separate-tracks)).
 
-Since `e3ae7b6` (2026-11-20) these rows are built and connected in the real
-app; each issue holds its state. What remains for M1 is packaging, the final
-design sign-off and acceptance. The [M1 closeout](plans/m1-closeout.md) plan
-holds the order the owner agreed.
+The real app at `e3ae7b6` (2026-11-20) includes the core M1 connections.
+Packaging and acceptance have separate criteria below. Follow the
+[M1 closeout](plans/m1-closeout.md) order and the linked issues for current
+delivery state.
 
 | Result | Issue |
 | --- | --- |
@@ -110,7 +110,7 @@ holds the order the owner agreed.
 | Provider instances and accounts are managed in Settings; providers are rechecked when their settings change (checks at startup and for a workspace already run) | [GEN-16](https://linear.app/gencberke/issue/GEN-16), [GEN-17](https://linear.app/gencberke/issue/GEN-17) |
 | A Session can start without choosing a folder | [GEN-18](https://linear.app/gencberke/issue/GEN-18) |
 | Steer running work; change model and options (permission and Plan mode changes are already connected; queue editing and reordering are outside M1, D-39) | [GEN-19](https://linear.app/gencberke/issue/GEN-19) |
-| Any provider question can be answered or cancelled | [GEN-20](https://linear.app/gencberke/issue/GEN-20), [GEN-21](https://linear.app/gencberke/issue/GEN-21) (Enter bug) |
+| A supported blocking provider question offers Answer and Stop | [GEN-20](https://linear.app/gencberke/issue/GEN-20), [GEN-21](https://linear.app/gencberke/issue/GEN-21) (Enter bug) |
 | Tasks, token usage and the live plan show in the conversation (saved plan cards already show) | [GEN-22](https://linear.app/gencberke/issue/GEN-22) |
 | Files and images can be attached; file links open the chosen editor | [GEN-23](https://linear.app/gencberke/issue/GEN-23), [GEN-24](https://linear.app/gencberke/issue/GEN-24) |
 | General settings save; titles are generated, also when Codex has MCP servers configured; error logs are kept | [GEN-25](https://linear.app/gencberke/issue/GEN-25), [GEN-26](https://linear.app/gencberke/issue/GEN-26), [GEN-135](https://linear.app/gencberke/issue/GEN-135), [GEN-27](https://linear.app/gencberke/issue/GEN-27) |
