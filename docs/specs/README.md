@@ -17,6 +17,7 @@ Implemented identifies a domain with an accepted implementation baseline, not a 
 | [Durable history](durable-history.md) | implemented | Completed content, transactions, migration and H obligations. Accepted at schema v4; the current source is schema v8. |
 | [Settings storage](settings-storage.md) | draft, provisional engine foundation | Schema v5 settings table and key-agnostic read/write seam. Appearance is connected. Session view and editor have typed saved values. |
 | [Editor links](editor-links.md) | draft, host operation implemented | Saved editor choice, Session file resolution, positioned launch and failure feedback. |
+| [Local error log](local-error-log.md) | draft, recorder and host read built | Classified application errors, bounded on-device retention and the Settings read action. |
 | [Provider registry](provider-registry.md) | draft, provisional engine foundation | Instance-keyed routing, capability data and schema v6 runtime ownership; no instance management UI. |
 | [Passive provider checks](provider-checks.md) | draft, provisional engine foundation | Startup, workspace, retry, instance fencing and check failures, connected for Codex and Claude; rechecking when provider settings change remains open. |
 | [Session continuation](session-continuation.md) | implemented | Fresh-runtime resume, ownership recovery and T/LT obligations. |

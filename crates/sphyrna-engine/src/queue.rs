@@ -341,6 +341,9 @@ impl Engine {
         } else if let Some(error) = &state.runtime_recovery_error {
             Some(error.clone())
         } else if let Err(error) = &result {
+            self.record_local_error(LocalError::ProviderAdmission(ErrorProvider::from_name(
+                &session.summary.provider,
+            )));
             Some(format!("Provider version check failed: {error}"))
         } else if let Ok(Some(version)) = &result
             && !version.tested

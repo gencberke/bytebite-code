@@ -398,7 +398,12 @@ impl Engine {
                     check.availability = Some(availability.clone());
                     check.catalog_revision = Some(id());
                 }
-                Err(error) => check.error = Some(error.clone()),
+                Err(error) => {
+                    engine.record_local_error(LocalError::ProviderCheck(ErrorProvider::from_name(
+                        &check.provider,
+                    )));
+                    check.error = Some(error.clone());
+                }
             }
             engine.publish(&mut state, EntityUpdate::ProviderCheckChanged { check });
             if setup_generation.is_some_and(|expected| state.setup_generation == expected)

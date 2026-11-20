@@ -538,6 +538,9 @@ impl Engine {
                     Outcome::Completed => TurnStatus::Completed,
                     Outcome::Interrupted => TurnStatus::Interrupted,
                     Outcome::Failed { message } => {
+                        self.record_local_error(LocalError::ProviderTurn(
+                            ErrorProvider::from_name(&summary.provider),
+                        ));
                         turn.error = Some(if turn.position > 0 {
                             format!("{message} This Turn may exist only in Sphyrna history.")
                         } else {

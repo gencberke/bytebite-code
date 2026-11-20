@@ -7,6 +7,7 @@ mod history_projection;
 mod history_read;
 mod history_recovery;
 mod history_store;
+mod local_errors;
 mod managed_workspace;
 mod organization;
 mod provider_checks;
@@ -22,6 +23,7 @@ mod setup;
 mod steering;
 mod workspace_changes;
 use history_store::HistoryStore;
+pub use local_errors::{ErrorLog, ErrorProvider, LocalError};
 use managed_workspace::ManagedWorkspace;
 pub use provider_registry::ProviderRegistry;
 use rusqlite::{OptionalExtension, params};
@@ -291,6 +293,7 @@ struct Inner {
     recovery_worker: Mutex<Option<std::thread::JoinHandle<()>>>,
     fixture_workspace: PathBuf,
     managed_workspace_root: Option<PathBuf>,
+    error_log: Option<ErrorLog>,
 }
 #[derive(Clone)]
 struct Admission {
@@ -424,7 +427,14 @@ impl Engine {
         )
     }
     pub fn new_with_registry(workspace: PathBuf, providers: ProviderRegistry) -> Self {
-        Self::initialize(workspace, providers, HistoryStore::memory(), None, None)
+        Self::initialize(
+            workspace,
+            providers,
+            HistoryStore::memory(),
+            None,
+            None,
+            None,
+        )
     }
     pub fn open(workspace: PathBuf, provider: Arc<dyn Provider>, directory: PathBuf) -> Self {
         Self::open_with_registry(
@@ -438,7 +448,7 @@ impl Engine {
         providers: ProviderRegistry,
         directory: PathBuf,
     ) -> Self {
-        Self::open_store(workspace, providers, directory, None)
+        Self::open_store(workspace, providers, directory, None, None)
     }
 
     /// Open the desktop store with per-Session folders for the projectless target.
@@ -448,12 +458,23 @@ impl Engine {
         providers: ProviderRegistry,
         directory: PathBuf,
     ) -> Self {
+        Self::open_with_managed_workspaces_and_errors(workspace, providers, directory, None)
+    }
+
+    /// Attach the local error recorder before opening the store or starting recovery.
+    pub fn open_with_managed_workspaces_and_errors(
+        workspace: PathBuf,
+        providers: ProviderRegistry,
+        directory: PathBuf,
+        error_log: Option<ErrorLog>,
+    ) -> Self {
         let managed_workspace_root = directory.join("scratch");
         Self::open_store(
             workspace,
             providers,
             directory,
             Some(managed_workspace_root),
+            error_log,
         )
     }
 
@@ -462,6 +483,7 @@ impl Engine {
         providers: ProviderRegistry,
         directory: PathBuf,
         managed_workspace_root: Option<PathBuf>,
+        error_log: Option<ErrorLog>,
     ) -> Self {
         let path = directory
             .join("history.sqlite3")
@@ -473,6 +495,7 @@ impl Engine {
             HistoryStore::open(&directory),
             Some(path),
             managed_workspace_root,
+            error_log,
         )
     }
     pub fn unavailable(
@@ -487,6 +510,7 @@ impl Engine {
             Err(error),
             Some(path),
             None,
+            None,
         )
     }
     fn initialize(
@@ -495,6 +519,7 @@ impl Engine {
         store: Result<HistoryStore, String>,
         path: Option<String>,
         managed_workspace_root: Option<PathBuf>,
+        error_log: Option<ErrorLog>,
     ) -> Self {
         let descriptor = providers.primary().descriptor();
         let provider_checks = providers.checks().collect();
@@ -595,6 +620,9 @@ impl Engine {
         match loaded {
             Ok(store) => state.store = Some(store),
             Err(error) => {
+                if let Some(log) = &error_log {
+                    log.record(LocalError::StorageOpen);
+                }
                 state.storage = Some(StorageState {
                     path: path.unwrap_or_else(|| ":memory:".into()),
                     error: Some(error),
@@ -613,6 +641,7 @@ impl Engine {
             recovery_worker: Mutex::new(None),
             fixture_workspace: workspace,
             managed_workspace_root,
+            error_log,
         }));
         if !owned.is_empty() && engine.0.state.lock().unwrap().store.is_some() {
             // Keep the single-store lock until the recovery worker has finished.
@@ -635,8 +664,10 @@ impl Engine {
                                 .remove_runtime(&id, &provider_instance)
                         });
                     if let Err(error) = result {
+                        let engine = Engine(inner.clone());
+                        engine.record_local_error(LocalError::Recovery);
                         let mut state = inner.state.lock().unwrap();
-                        Engine(inner.clone()).publish(
+                        engine.publish(
                             &mut state,
                             EntityUpdate::RuntimeRecoveryChanged {
                                 error: Some(format!(
@@ -747,13 +778,20 @@ impl Engine {
             events: self.0.updates.subscribe(),
         }
     }
+    fn record_local_error(&self, error: LocalError) {
+        if let Some(log) = &self.0.error_log {
+            log.record(error);
+        }
+    }
     fn storage_failed(state: &State) -> bool {
         state.storage.as_ref().is_some_and(|s| s.error.is_some())
     }
     fn fail_storage(&self, state: &mut State, error: &str) {
+        self.record_local_error(LocalError::StorageWrite);
         self.fail_storage_operation(state, "write", error);
     }
     fn fail_storage_read(&self, state: &mut State, error: &str) {
+        self.record_local_error(LocalError::StorageRead);
         self.fail_storage_operation(state, "read", error);
     }
     fn fail_storage_operation(&self, state: &mut State, operation: &str, error: &str) {
@@ -2221,8 +2259,14 @@ impl Engine {
             } else if let AdmissionResult::Cancelled = &preflight.result {
                 refusal = Some("Provider version check cancelled".to_string());
             } else if let AdmissionResult::Unavailable(error) = &preflight.result {
+                self.record_local_error(LocalError::ProviderAdmission(ErrorProvider::from_name(
+                    &model_selection.provider,
+                )));
                 refusal = Some(format!("Provider version check failed: {error}"));
             } else if let AdmissionResult::Completed(Err(error)) = &preflight.result {
+                self.record_local_error(LocalError::ProviderAdmission(ErrorProvider::from_name(
+                    &model_selection.provider,
+                )));
                 if let (
                     Command::SendMessage { .. },
                     Some(Effect::Start {

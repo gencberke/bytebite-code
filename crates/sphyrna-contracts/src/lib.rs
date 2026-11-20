@@ -4,12 +4,14 @@ use ts_rs::TS;
 mod appearance;
 mod editor;
 mod history;
+mod local_errors;
 mod session_view;
 mod turn_progress;
 mod workspace_changes;
 pub use appearance::*;
 pub use editor::*;
 pub use history::*;
+pub use local_errors::*;
 pub use session_view::*;
 pub use turn_progress::*;
 pub use workspace_changes::*;
@@ -1030,6 +1032,7 @@ pub fn typescript() -> String {
     let config = ts_rs::Config::default();
     let declarations = [
         StorageState::decl(&config),
+        LocalErrorLogSnapshot::decl(&config),
         Setting::decl(&config),
         SettingsSnapshot::decl(&config),
         TitleModelSelection::decl(&config),
