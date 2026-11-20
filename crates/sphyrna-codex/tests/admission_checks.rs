@@ -2,7 +2,7 @@
 
 use sphyrna_codex::CodexProvider;
 use sphyrna_contracts::{Command, ModelSelection, TurnStatus};
-use sphyrna_engine::Engine;
+use sphyrna_engine::{Engine, ErrorLog, ProviderRegistry};
 use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -21,6 +21,14 @@ fn fixture(root: &Path) -> (Engine, PathBuf, PathBuf) {
 }
 
 fn fixture_for(root: &Path, scenario: &str) -> (Engine, PathBuf, PathBuf) {
+    fixture_with_log(root, scenario, None)
+}
+
+fn fixture_with_log(
+    root: &Path,
+    scenario: &str,
+    log: Option<ErrorLog>,
+) -> (Engine, PathBuf, PathBuf) {
     let control = root.join("control");
     let workspace = root.join("workspace");
     std::fs::create_dir_all(&control).unwrap();
@@ -51,11 +59,17 @@ fn fixture_for(root: &Path, scenario: &str) -> (Engine, PathBuf, PathBuf) {
     );
     std::fs::write(&executable, script).unwrap();
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let engine = Engine::open(
-        workspace.clone(),
-        Arc::new(CodexProvider::new(executable)),
-        root.join("store"),
-    );
+    let provider = Arc::new(CodexProvider::new(executable));
+    let engine = if let Some(log) = log {
+        Engine::open_with_managed_workspaces_and_errors(
+            workspace.clone(),
+            ProviderRegistry::new("default", provider).unwrap(),
+            root.join("store"),
+            Some(log),
+        )
+    } else {
+        Engine::open(workspace.clone(), provider, root.join("store"))
+    };
     (engine, control, workspace)
 }
 
@@ -1306,7 +1320,19 @@ async fn codex_turn_progress_fences_prior_usage_and_keeps_plan_and_tasks_after_r
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn codex_titles_use_a_dedicated_read_only_request_and_keep_fallback_on_invalid_output() {
     let root = TempDir::new().unwrap();
-    let (engine, control, workspace) = fixture(root.path());
+    let log = ErrorLog::start(root.path()).unwrap();
+    let (engine, control, workspace) = fixture_with_log(root.path(), "ordinary", Some(log.clone()));
+    let user_server = serde_json::json!({"fixture": {"command": "fixture-user-mcp"}});
+    std::fs::write(
+        control.join("title-config.json"),
+        serde_json::json!({
+            "config": {"mcp_servers": user_server},
+            "layers": [{"name": {"type": "user"}, "config": {"mcp_servers": user_server}}],
+            "origins": {}
+        })
+        .to_string(),
+    )
+    .unwrap();
     ready(&engine).await;
     let setting = engine.dispatch(Command::SaveSetting {
         command_id: "title-model".into(),
@@ -1393,5 +1419,116 @@ async fn codex_titles_use_a_dedicated_read_only_request_and_keep_fallback_on_inv
         engine.read_session_control(&second).unwrap().summary.title,
         "Ş".repeat(64)
     );
+    wait(|| {
+        log.read()
+            .is_ok_and(|snapshot| snapshot.content.contains("provider.title"))
+    })
+    .await;
+    let logged = log.read().unwrap().content;
+    assert!(logged.contains("Codex could not generate a Session title"));
+    assert!(!logged.contains("second line"));
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn title_setting_rejects_isolation_failures_without_disabling_codex_work() {
+    use serde_json::json;
+
+    let root = TempDir::new().unwrap();
+    let (engine, control, _) = fixture(root.path());
+    ready(&engine).await;
+
+    let save = |id: &str, effort: Option<&str>| {
+        engine.dispatch(Command::SaveSetting {
+            command_id: id.into(),
+            setting: sphyrna_contracts::Setting {
+                key: sphyrna_contracts::TITLE_MODEL_SETTING_KEY.into(),
+                value: json!({"providerInstance": "default", "model": "scripted-model", "effort": effort}),
+            },
+        })
+    };
+    assert!(save("original-title-model", None).accepted);
+    let original = engine.read_settings().unwrap().settings;
+    let server = |enabled: bool| json!({"fixture": {"command": "fixture-mcp", "enabled": enabled}});
+    let layer = |source: &str, mcp_servers| {
+        json!({
+            "name": {"type": source}, "config": {"mcp_servers": mcp_servers}
+        })
+    };
+    let cases = [
+        (
+            "hidden-system-server",
+            json!({
+                "config": {"mcp_servers": server(false)},
+                "layers": [layer("user", server(false)), layer("system", server(true))]
+            }),
+            Some("MCP server enabled outside the user configuration"),
+        ),
+        (
+            "managed-disable",
+            json!({
+                "config": {"mcp_servers": server(false)},
+                "layers": [
+                    layer("legacyManagedConfigTomlFromFile", server(false)),
+                    layer("user", server(true)),
+                    layer("system", server(true))
+                ]
+            }),
+            None,
+        ),
+        (
+            "managed-enable",
+            json!({
+                "config": {"mcp_servers": server(true)},
+                "layers": [
+                    layer("legacyManagedConfigTomlFromMdm", server(true)),
+                    layer("user", server(false)),
+                    layer("system", server(false))
+                ]
+            }),
+            Some("MCP server enabled outside the user configuration"),
+        ),
+        (
+            "custom-endpoint",
+            json!({
+                "config": {"openai_base_url": "https://custom.example.invalid"},
+                "layers": []
+            }),
+            Some("custom endpoint"),
+        ),
+    ];
+    for (id, config, cause) in cases {
+        std::fs::write(control.join("title-config.json"), config.to_string()).unwrap();
+        assert!(
+            engine
+                .dispatch(Command::RecheckProvider {
+                    command_id: format!("recheck-{id}"),
+                    provider_instance: "default".into()
+                })
+                .accepted
+        );
+        wait(|| {
+            engine
+                .snapshot()
+                .setup
+                .is_some_and(|setup| !setup.checking && setup.selection.is_some())
+        })
+        .await;
+        let availability = engine.snapshot().setup.unwrap().availability.unwrap();
+        let effort = matches!(id, "hidden-system-server" | "managed-disable").then_some("low");
+        let receipt = save(id, effort);
+        if let Some(cause) = cause {
+            let reason = availability.title_unavailable_reason.unwrap();
+            assert!(reason.contains(cause), "{id}: {reason}");
+            assert!(!receipt.accepted, "{id}: {receipt:?}");
+            assert_eq!(receipt.error.as_deref(), Some(reason.as_str()));
+            if id == "hidden-system-server" {
+                assert_eq!(engine.read_settings().unwrap().settings, original);
+            }
+        } else {
+            assert!(availability.title_unavailable_reason.is_none(), "{id}");
+            assert!(receipt.accepted, "{id}: {receipt:?}");
+        }
+    }
     engine.shutdown().await;
 }

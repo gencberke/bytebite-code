@@ -242,6 +242,12 @@ impl Runtime {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+        if direction == "in" && id == "sphyrna:config" && message.get("error").is_some() {
+            message["error"] = json!({
+                "code": message["error"]["code"],
+                "message": "Provider configuration could not be read"
+            });
+        }
         if direction == "in" && message.get("result").is_some() {
             if id == "sphyrna:account" {
                 message["result"] = json!({"signedIn":!message["result"]["account"].is_null()});

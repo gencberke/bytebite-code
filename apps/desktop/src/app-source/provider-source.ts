@@ -19,6 +19,7 @@ export type ProviderInstance = ProviderInput & {
   models: ModelInfo[]
   catalogStale: boolean
   reason: string | null
+  titleUnavailableReason?: string
   capabilities: ProviderCapabilities
 }
 export type ProviderState = { selectedId: string; instances: ProviderInstance[] }

@@ -216,7 +216,6 @@ async fn title_exec(directory: &std::path::Path, arguments: &[String]) {
         "features.shell_tool=false",
         "features.shell_snapshot=false",
         "features.code_mode=false",
-        "mcp_servers={}",
         "features.multi_agent=false",
         "features.multi_agent_v2=false",
         "features.in_app_browser=false",
@@ -264,6 +263,30 @@ second line"}}"#
     } else {
         println!(r#"{{"title":"Generated Codex title"}}"#);
     }
+}
+
+fn config_response(
+    directory: &std::path::Path,
+    scenario: &str,
+    approval: &str,
+    sandbox: &str,
+    include_layers: bool,
+) -> Value {
+    let mut response = if let Ok(config) = std::fs::read(directory.join("title-config.json")) {
+        serde_json::from_slice::<Value>(&config).unwrap()
+    } else {
+        json!({"config": {}, "origins": {}, "layers": []})
+    };
+    response["config"]["approval_policy"] = approval.into();
+    response["config"]["approvals_reviewer"] = "user".into();
+    response["config"]["sandbox_mode"] = sandbox.into();
+    if !include_layers {
+        response.as_object_mut().unwrap().remove("layers");
+    }
+    if scenario == "setup" {
+        response["fixturePadding"] = "x".repeat(128 * 1024).into();
+    }
+    response
 }
 
 fn emit_failure_stderr(dir: &std::path::Path) {
@@ -396,7 +419,11 @@ async fn main() {
                     Some("config/read") if scenario=="setup-hold" && !dir.join("setup-ready").exists()=>journal(&dir,"setup-held",json!({})),
                     // Setup exercises frames larger than the native transport buffer, as
                     // real installed configuration and model catalogs routinely are.
-                    Some("config/read")=>send(json!({"id":id,"result":{"config":{"approval_policy":approval,"approvals_reviewer":"user","sandbox_mode":sandbox},"origins":{},"fixturePadding":if scenario=="setup"{"x".repeat(128*1024)}else{String::new()}}})).await,
+                    Some("config/read") => {
+                        let include_layers = message["params"]["includeLayers"] == true;
+                        let result = config_response(&dir, &scenario, &approval, &sandbox, include_layers);
+                        send(json!({"id":id,"result":result})).await;
+                    },
                     Some("model/list")=>{
                         while dir.join("hold-models").exists() { tokio::time::sleep(Duration::from_millis(10)).await; }
                         let mut models = vec![json!({"id":"scripted-model","model":"scripted-model","displayName":"Scripted Codex model","description":if scenario=="setup"{"Fixture model catalog. ".repeat(8192)}else{"Deterministic native protocol model".into()},"hidden":false,"isDefault":true,"defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Fixture effort"}]})];

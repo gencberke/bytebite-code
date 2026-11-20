@@ -60,7 +60,7 @@ export type ModelInfo = { id: string, label: string, efforts: Array<string>, def
 
 export type ProviderCompatibility = { "status": "supported" } | { "status": "unknown" } | { "status": "unsupported", message: string, } | { "status": "broken", message: string, };
 
-export type ProviderAvailability = { executable: string, version: string, compatibility: ProviderCompatibility, models: Array<ModelInfo>, };
+export type ProviderAvailability = { executable: string, version: string, compatibility: ProviderCompatibility, titleUnavailableReason?: string, models: Array<ModelInfo>, };
 
 export type ProviderCatalog = { version: string, models: Array<ModelInfo>, };
 

@@ -58,6 +58,7 @@ pub enum LocalError {
     ProviderCheck(ErrorProvider),
     ProviderAdmission(ErrorProvider),
     ProviderTurn(ErrorProvider),
+    TitleGeneration(ErrorProvider),
     EditorOpen,
     WorkspaceChanges,
 }
@@ -112,6 +113,15 @@ impl LocalError {
                     "provider.turn",
                     format!(
                         "{} reported a Turn failure. Read the Turn error in the conversation before retrying.",
+                        provider.label()
+                    ),
+                );
+            }
+            Self::TitleGeneration(provider) => {
+                return (
+                    "provider.title",
+                    format!(
+                        "{} could not generate a Session title. The first message supplied the title.",
                         provider.label()
                     ),
                 );

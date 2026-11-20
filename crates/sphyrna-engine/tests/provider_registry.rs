@@ -108,6 +108,7 @@ impl Provider for Peer {
         }
         Ok(ProviderAvailability {
             executable: self.name.into(),
+            title_unavailable_reason: None,
             version: self.version.into(),
             compatibility: Default::default(),
             models: vec![ModelInfo {

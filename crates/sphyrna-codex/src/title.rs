@@ -3,51 +3,31 @@ use sphyrna_provider::title::{OUTPUT_LIMIT, SCHEMA, TitleRequest, prompt};
 
 impl CodexProvider {
     pub(crate) async fn title(&self, request: TitleRequest) -> Result<String, String> {
-        let mut executable = self.resolve_executable().await?;
-        let detected = version(
-            &executable,
-            &request.workspace,
-            Some(request.runtime_registry.clone()),
-            self.home_environment(),
-        )
-        .await?;
-        if let Some(message) = compatibility::classify(&detected).refusal() {
+        // The title runs in a disposable directory. Re-read the provider
+        // configuration there so a change since Settings cannot enable tools.
+        let availability = self
+            .inspect(
+                request.workspace.clone(),
+                Some(request.runtime_registry.clone()),
+            )
+            .await?;
+        if let Some(message) = availability.compatibility.refusal() {
             return Err(message.into());
         }
-        if executable != Path::new(&request.expected_executable)
-            || detected != request.expected_version
-        {
-            // Revalidate the current install and its model catalog before using
-            // a title configuration selected against the previous install.
-            let availability = self
-                .inspect(
-                    request.workspace.clone(),
-                    Some(request.runtime_registry.clone()),
-                )
-                .await?;
-            if let Some(message) = availability.compatibility.refusal() {
-                return Err(message.into());
-            }
-            if !availability.models.iter().any(|model| {
-                model.id == request.selection.model
-                    && request
-                        .selection
-                        .effort
-                        .as_ref()
-                        .is_some_and(|effort| model.efforts.contains(effort))
-            }) {
-                return Err("The selected title model or reasoning effort is unavailable".into());
-            }
-            executable = availability.executable.into();
-        }
-        if !self.executable.lock().unwrap().title_uses_builtin_endpoint {
-            return Err("The checked Codex title provider is no longer available".into());
+        if let Some(reason) = availability.title_unavailable_reason {
+            return Err(reason);
         }
         let effort = request
             .selection
             .effort
             .as_deref()
             .ok_or("Choose Codex reasoning effort")?;
+        if !availability.models.iter().any(|model| {
+            model.id == request.selection.model && model.efforts.iter().any(|entry| entry == effort)
+        }) {
+            return Err("The selected title model or reasoning effort is unavailable".into());
+        }
+        let executable = PathBuf::from(availability.executable);
         // JSON quoting also escapes the admitted TOML string value.
         let effort = format!(
             "model_reasoning_effort={}",
@@ -105,8 +85,6 @@ impl CodexProvider {
                 "features.standalone_web_search=false",
                 "--config",
                 "project_doc_max_bytes=0",
-                "--config",
-                "mcp_servers={}",
                 "--config",
                 "web_search=\"disabled\"",
                 "--model",

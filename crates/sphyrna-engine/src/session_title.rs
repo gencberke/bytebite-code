@@ -49,6 +49,9 @@ fn title_choice(
         .availability
         .as_ref()
         .ok_or("Title generation requires a checked provider model catalog")?;
+    if let Some(reason) = &availability.title_unavailable_reason {
+        return Err(reason.clone());
+    }
     let selection = setup::select(
         availability,
         &check.provider,
@@ -90,6 +93,7 @@ impl Engine {
             return;
         };
         let provider = provider.for_turn();
+        let error_provider = ErrorProvider::from_name(&selection.provider);
         let expected_version = availability.version.clone();
         let expected_executable = availability.executable.clone();
         let engine = Arc::downgrade(&self.0);
@@ -121,6 +125,7 @@ impl Engine {
                     return;
                 }
                 let Ok(Ok(title)) = result else {
+                    engine.record_local_error(LocalError::TitleGeneration(error_provider));
                     return;
                 };
                 let title = title.trim();
@@ -128,6 +133,7 @@ impl Engine {
                     || title.chars().count() > 64
                     || title.chars().any(char::is_control)
                 {
+                    engine.record_local_error(LocalError::TitleGeneration(error_provider));
                     return;
                 }
                 let Some(session) = state.sessions.get(&target) else {

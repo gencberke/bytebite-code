@@ -51,6 +51,20 @@ export const titleUnavailable = defineFixture({
     />
   )
 })
+export const titleProviderUnavailable = defineFixture({
+  render: () => (
+    <Sample
+      view={{
+        ...applicationSettings,
+        title: {
+          ...applicationSettings.title,
+          notice:
+            'Codex uses a custom endpoint. Choose a title model that uses the built-in endpoint. New Sessions use their first message as a title.'
+        }
+      }}
+    />
+  )
+})
 export const log = defineFixture({
   render: () => (
     <>

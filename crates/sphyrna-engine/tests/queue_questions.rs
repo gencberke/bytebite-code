@@ -720,6 +720,7 @@ impl Provider for VersionPeer {
     ) -> Result<ProviderAvailability, String> {
         Ok(ProviderAvailability {
             executable: "fake".into(),
+            title_unavailable_reason: None,
             version: "v1".into(),
             compatibility: Default::default(),
             models: vec![ModelInfo {

@@ -240,6 +240,7 @@ impl Provider for SetupPeer {
         self.check_paths.lock().unwrap().push(workspace);
         Ok(ProviderAvailability {
             executable: "scripted peer".into(),
+            title_unavailable_reason: None,
             version: "1".into(),
             compatibility: Default::default(),
             models: ["default", "chosen"]

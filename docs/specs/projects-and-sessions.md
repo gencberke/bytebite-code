@@ -40,12 +40,20 @@ The one-shot request has its own owned process and disposable workspace. It
 does not receive the coding workspace, conversation reference, runtime mode,
 or tool results. Codex uses ephemeral execution in read-only mode with
 approvals, shell, browser and desktop actions, web search, subagents, memory,
-project instructions, user configuration, plugins, apps, and hooks disabled. A known alternate endpoint or enabled MCP configuration makes the
-isolated path unavailable. Claude uses print mode with an empty tool list,
+project instructions, user configuration, plugins, apps, and hooks disabled.
+MCP servers defined only in Codex user configuration do not affect titles.
+The passive check reads configuration layers in provider precedence order and
+evaluates the MCP servers still enabled after dropping the user layers. A
+custom endpoint, an enabled server in the retained layers, or a configuration
+the adapter cannot verify makes the title choice unavailable. The same reason
+appears when saving a selection and when an existing choice becomes
+unavailable. Codex rechecks in the disposable directory before sending the
+title prompt. Claude uses print mode with an empty tool list,
 strict empty MCP settings, hooks and slash commands disabled, no settings
 layers, and no Session persistence. A provider error, unusable selection,
-invalid response, or deadline leaves the fallback title. Sphyrna never
-substitutes another title provider.
+invalid response, or deadline leaves the fallback title. A failed title job
+adds a classified entry to the [local error log](local-error-log.md). Sphyrna
+never substitutes another title provider.
 
 An explicit rename wins even when the user enters the current title. Deleting
 the Session cancels its job. Relaunch restores committed titles and settings.

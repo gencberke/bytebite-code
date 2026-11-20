@@ -48,6 +48,7 @@ impl Provider for Probe {
     ) -> Result<ProviderAvailability, String> {
         Ok(ProviderAvailability {
             executable: "test-provider".into(),
+            title_unavailable_reason: None,
             version: "1".into(),
             compatibility: Default::default(),
             models: vec![ModelInfo {

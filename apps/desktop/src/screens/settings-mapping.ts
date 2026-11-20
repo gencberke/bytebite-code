@@ -33,9 +33,11 @@ export function applicationSettingsView(settings: SettingsState, providers?: Pro
       choices,
       effort: value.titleModel.effort,
       efforts: model?.efforts ?? [],
-      notice: unavailable
-        ? 'The selected model is unavailable. New Sessions use their first message as a title.'
-        : undefined
+      notice: instance?.titleUnavailableReason
+        ? `${instance.titleUnavailableReason} New Sessions use their first message as a title.`
+        : unavailable
+          ? 'The selected model is unavailable. New Sessions use their first message as a title.'
+          : undefined
     },
     save: { status: settings.status, error: settings.error ?? undefined }
   }

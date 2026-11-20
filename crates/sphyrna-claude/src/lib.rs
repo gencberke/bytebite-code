@@ -425,6 +425,7 @@ impl Provider for ClaudeProvider {
         if compatibility.refusal().is_some() {
             return Ok(ProviderAvailability {
                 executable: path.to_string_lossy().into(),
+                title_unavailable_reason: None,
                 version: v,
                 compatibility,
                 models: Vec::new(),
@@ -470,6 +471,7 @@ impl Provider for ClaudeProvider {
             verify_mode(&init, Mode::Manual)?;
             Ok(ProviderAvailability {
                 executable: path.to_string_lossy().into(),
+                title_unavailable_reason: None,
                 compatibility,
                 version: v,
                 models: models(&init)?,

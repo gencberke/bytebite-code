@@ -18,8 +18,8 @@ where relevant, a fixed Codex, Claude or generic provider label. Descriptions
 and recovery guidance come from the category. Recognized failures include
 application start after local data has been located, storage open/read/write,
 previous provider work recovery, passive provider checks, provider preflight,
-failed Turns, unexpected desktop command failure, editor launch and Workspace
-Changes reads. An interrupted Turn, declined user request or ordinary input
+failed Turns and title jobs, unexpected desktop command failure, editor
+launch, and Workspace Changes reads. An interrupted Turn, declined user request or ordinary input
 validation uses its existing feedback.
 
 The writer accepts only typed categories. Session IDs, custom instance names,

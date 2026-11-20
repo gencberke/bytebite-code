@@ -51,6 +51,7 @@ export class RealProviders implements ProviderSource {
           models: availability?.models ?? check.lastSuccessfulCatalog?.models ?? [],
           catalogStale: !availability && !!check.lastSuccessfulCatalog,
           reason: check.error ?? (compatibility && 'message' in compatibility ? compatibility.message : null),
+          titleUnavailableReason: availability?.titleUnavailableReason,
           capabilities: {
             questions: check.capabilities.questions,
             steer: check.capabilities.steering,

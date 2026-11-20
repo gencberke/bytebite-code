@@ -67,6 +67,7 @@ impl Provider for Peer {
         };
         Ok(ProviderAvailability {
             executable: self.name.into(),
+            title_unavailable_reason: None,
             version: model.into(),
             compatibility: Default::default(),
             models: vec![ModelInfo {
@@ -192,6 +193,7 @@ impl Provider for CompatibilityPeer {
         };
         Ok(ProviderAvailability {
             executable: "compatibility".into(),
+            title_unavailable_reason: None,
             version: version.into(),
             compatibility: if tested {
                 Default::default()
@@ -457,6 +459,7 @@ impl Provider for RefreshPeer {
         };
         Ok(ProviderAvailability {
             executable: "refresh".into(),
+            title_unavailable_reason: None,
             version: version.into(),
             compatibility: Default::default(),
             models: model
@@ -770,6 +773,7 @@ impl Provider for RecoveringPeer {
         self.0.checks.fetch_add(1, Ordering::SeqCst);
         Ok(ProviderAvailability {
             executable: "recovery".into(),
+            title_unavailable_reason: None,
             version: "v1".into(),
             compatibility: Default::default(),
             models: vec![ModelInfo {
@@ -871,6 +875,7 @@ impl Provider for VersionRacePeer {
         }
         Ok(ProviderAvailability {
             executable: "race".into(),
+            title_unavailable_reason: None,
             version: "old".into(),
             compatibility: Default::default(),
             models: vec![ModelInfo {
@@ -1046,6 +1051,7 @@ impl Provider for BoundVersionFactory {
     ) -> Result<ProviderAvailability, String> {
         Ok(ProviderAvailability {
             executable: "alpha".into(),
+            title_unavailable_reason: None,
             version: if self.0.new_version.load(Ordering::SeqCst) {
                 "new"
             } else {

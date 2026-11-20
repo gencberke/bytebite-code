@@ -232,6 +232,7 @@ impl Provider for DelayedVersion {
         };
         Ok(ProviderAvailability {
             executable: version.into(),
+            title_unavailable_reason: None,
             version: version.into(),
             compatibility: Default::default(),
             models: vec![ModelInfo {
@@ -379,6 +380,7 @@ impl Provider for GatedPreflight {
         };
         Ok(ProviderAvailability {
             executable: version.into(),
+            title_unavailable_reason: None,
             version: version.into(),
             compatibility: Default::default(),
             models: vec![ModelInfo {
@@ -543,6 +545,7 @@ impl Provider for ModesProvider {
     ) -> Result<ProviderAvailability, String> {
         Ok(ProviderAvailability {
             executable: "test".into(),
+            title_unavailable_reason: None,
             version: "test".into(),
             compatibility: Default::default(),
             models: vec![ModelInfo {

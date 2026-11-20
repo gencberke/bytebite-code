@@ -910,6 +910,9 @@ pub struct ProviderAvailability {
     pub version: String,
     #[serde(default)]
     pub compatibility: ProviderCompatibility,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title_unavailable_reason: Option<String>,
     pub models: Vec<ModelInfo>,
 }
 

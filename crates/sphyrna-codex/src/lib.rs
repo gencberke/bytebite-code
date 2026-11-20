@@ -7,6 +7,7 @@ mod compatibility;
 mod runtime;
 mod steering;
 mod title;
+mod title_configuration;
 mod tool_activity;
 mod turn_progress;
 use async_trait::async_trait;
@@ -45,7 +46,6 @@ pub struct CodexProvider {
 struct ExecutableSelection {
     generation: u64,
     path: Option<PathBuf>,
-    title_uses_builtin_endpoint: bool,
 }
 impl CodexProvider {
     pub fn installed(search: ExecutableSearch) -> Self {
@@ -62,7 +62,6 @@ impl CodexProvider {
             executable: Arc::new(Mutex::new(ExecutableSelection {
                 generation: 0,
                 path: Some(executable),
-                title_uses_builtin_endpoint: false,
             })),
             search: None,
             home: None,
@@ -73,8 +72,7 @@ impl CodexProvider {
     /// Select a native Codex config directory for this instance. Pass an absolute, canonical path.
     pub fn with_home(mut self, home: PathBuf) -> Self {
         self.home = Some(home);
-        let mut selection = self.executable.lock().unwrap().clone();
-        selection.title_uses_builtin_endpoint = false;
+        let selection = self.executable.lock().unwrap().clone();
         self.executable = Arc::new(Mutex::new(selection));
         self.prepared_version = Arc::new(Mutex::new(None));
         self
@@ -372,6 +370,7 @@ impl Provider for CodexProvider {
         if compatibility.refusal().is_some() {
             return Ok(ProviderAvailability {
                 executable: executable.to_string_lossy().into(),
+                title_unavailable_reason: None,
                 version,
                 compatibility,
                 models: Vec::new(),
@@ -405,17 +404,12 @@ impl Provider for CodexProvider {
                 .rpc(
                     "sphyrna:config",
                     "config/read",
-                    json!({"includeLayers":false}),
+                    json!({"includeLayers":true}),
                 )
                 .await?;
             ModePolicy::for_id("workspace-write")?.verify_config(&config)?;
-            let config = &config["config"];
-            let title_uses_builtin_endpoint = (config["model_provider"].is_null()
-                || config["model_provider"] == "openai")
-                && config["openai_base_url"].is_null()
-                && config["mcp_servers"].as_object().is_none_or(|servers| {
-                    servers.values().all(|server| server["enabled"] == false)
-                });
+            let title_unavailable_reason =
+                title_configuration::unavailable_reason(&config).map(str::to_owned);
             let mut models = vec![];
             let mut cursor = Value::Null;
             for page in 0..4 {
@@ -454,28 +448,25 @@ impl Provider for CodexProvider {
             if !cursor.is_null() || models.is_empty() {
                 return Err("Codex returned an unavailable or oversized model catalog".into());
             }
-            Ok((
-                ProviderAvailability {
-                    executable: executable.to_string_lossy().into(),
-                    compatibility,
-                    version,
-                    models,
-                },
-                title_uses_builtin_endpoint,
-            ))
+            Ok(ProviderAvailability {
+                executable: executable.to_string_lossy().into(),
+                title_unavailable_reason,
+                compatibility,
+                version,
+                models,
+            })
         }
         .await;
         runtime.shutdown().await?;
-        if let Ok((_, title_uses_builtin_endpoint)) = &result {
+        if result.is_ok() {
             let mut selected = self.executable.lock().unwrap();
             // Cleanup may finish after a newer inspection. Only its own generation
             // can select an executable; an old success cannot undo a newer failure.
             if selected.generation == generation {
                 selected.path = Some(executable);
-                selected.title_uses_builtin_endpoint = *title_uses_builtin_endpoint;
             }
         }
-        result.map(|(availability, _)| availability)
+        result
     }
     async fn run(
         &self,

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { providerEntry, providerVersionLabel } from '../../apps/desktop/src/screens/provider-mapping.ts'
 import { providerSetup } from '../../apps/desktop/src/screens/setup-mapping.ts'
+import { applicationSettingsView } from '../../apps/desktop/src/screens/settings-mapping.ts'
 import { RealProviders } from '../../apps/desktop/src/real-source/provider-source.ts'
 
 const model = { id: 'luna', label: 'Luna', efforts: ['medium'], defaultEffort: 'medium', isDefault: true }
@@ -134,4 +135,17 @@ test('only a recognized Codex release display drops its CLI prefix', () => {
   assert.equal(providerVersionLabel('Codex', 'codex-cli dev build'), 'codex-cli dev build')
   assert.equal(providerVersionLabel('Codex', 'codex-cli 0.168.0-beta.1'), 'codex-cli 0.168.0-beta.1')
   assert.equal(providerVersionLabel('Claude', '2.1.311 (Claude Code)'), '2.1.311 (Claude Code)')
+})
+
+test('a saved title choice shows its provider isolation reason while conversation work stays available', () => {
+  const providers = new RealProviders(() => {
+    throw new Error('Unexpected dispatch')
+  })
+  const reason = 'Codex keeps an MCP server enabled outside the user configuration. Choose another title model.'
+  providers.update(snapshot({ availability: { ...availability, titleUnavailableReason: reason } }))
+  const draft = { titleModel: { providerInstance: 'default', model: model.id, effort: 'medium' } }
+  const view = applicationSettingsView({ draft, status: 'saved' }, providers.read())
+  assert.equal(view.title.notice, `${reason} New Sessions use their first message as a title.`)
+  assert.equal(providers.unavailableReason('default'), undefined)
+  assert.equal(providers.defaultSelection('default').model, model.id)
 })
