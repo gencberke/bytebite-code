@@ -65,6 +65,16 @@ that state with its pending fixture in light and dark. The headless
 `crash_diagnostics` suite exercises Codex and Claude exits, successful Turns
 with stderr, child cleanup, saved details and the typed local error log.
 
+## Reported Turn progress
+
+Run `pnpm test:native --ui-parity --case codex-progress` and the equivalent
+`--case claude-progress` for the two scripted peers. Both check the live task
+dock and context indicator, then verify saved per-Turn usage and task status
+after restarting the app. Codex exercises a known window and preserved Plan
+Item; Claude exercises a missing window and distinct complete, partial and
+unavailable usage through paged history. Each case writes its real-app and
+pending-fixture pairs in light and dark under `ui-parity/pairs/`.
+
 ## Default provider state
 
 `pnpm test:native --ui-parity --case providers` exercises the real default Codex

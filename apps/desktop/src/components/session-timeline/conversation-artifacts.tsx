@@ -4,6 +4,7 @@ import type { ConversationArtifactsView } from './conversation-artifacts-view'
 
 /** Pending M1 composition of the existing plan/task pieces and unavailable usage. */
 export function ConversationArtifacts({ plan, tasks, usageLabel }: ConversationArtifactsView) {
+  if (!plan && !tasks && !usageLabel) return null
   return (
     <div data-slot="conversation-artifacts" className="flex flex-col gap-3">
       {plan ? <PlanCard plan={plan} /> : null}

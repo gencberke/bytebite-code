@@ -25,8 +25,9 @@ export function createRealConversationSource(submit: (command: Command) => Promi
           submissions.delete(id)
       }
     }
+    const latest = value?.latestTurn
     state = {
-      progress: {},
+      progress: latest?.progress ? { [latest.id]: latest.progress } : {},
       questions: (value?.pendingRequests ?? []).flatMap((request) => {
         if (request.status !== 'pending' || !request.question || !value) return []
         return [

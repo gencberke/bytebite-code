@@ -17,9 +17,11 @@ type Context = {
   settle(sessionId: string, turnId: string, failed: boolean): void
 }
 
+type SimulatedConversationState = ConversationState & { progress: Record<string, WorkProgress> }
+
 /** Conversation capabilities share the world's identities, transitions and clock. */
 export class MockConversation implements ConversationSource {
-  private state: ConversationState = { progress: {}, questions: [] }
+  private state: SimulatedConversationState = { progress: {}, questions: [] }
   private listeners = new Set<() => void>()
   private receipts = new Map<string, CommandReceipt>()
   private context: Context
@@ -36,7 +38,7 @@ export class MockConversation implements ConversationSource {
   pending(sessionId: string) {
     return this.state.questions.filter((q) => q.sessionId === sessionId && q.status === 'pending').length
   }
-  private publish(sessionId: string, state: ConversationState) {
+  private publish(sessionId: string, state: SimulatedConversationState) {
     this.state = state
     this.context.changed(sessionId)
     for (const listener of this.listeners) listener()

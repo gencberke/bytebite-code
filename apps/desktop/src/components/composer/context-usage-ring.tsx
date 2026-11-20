@@ -1,3 +1,4 @@
+import { CircleDashed } from 'lucide-react'
 import { IconButton } from '@/components/ui/icon-button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/class-names'
@@ -15,29 +16,46 @@ type ContextUsageRingProps = {
 
 /** How full the provider's context window is. Rendered only once the provider reports it. */
 export function ContextUsageRing({ usage, defaultOpen }: ContextUsageRingProps) {
-  const fraction = Math.min(Math.max(usage.fraction, 0), 1)
-  const critical = fraction >= CRITICAL
-  const percent = Math.round(fraction * 100)
+  const fraction = usage.fraction === undefined ? undefined : Math.min(Math.max(usage.fraction, 0), 1)
+  const critical = fraction !== undefined && fraction >= CRITICAL
+  const percent = fraction === undefined ? undefined : Math.round(fraction * 100)
 
   return (
     <Popover defaultOpen={defaultOpen}>
       <PopoverTrigger asChild>
-        <IconButton size="xs" side="top" label={`Context ${percent}% used`} className={cn(critical && 'text-destructive')}>
-          <svg viewBox="0 0 16 16" className="size-4 -rotate-90" aria-hidden="true">
-            {/* The track is the ring's own color at a quarter strength, in SVG rather than as an opacity step. */}
-            <circle cx="8" cy="8" r={RADIUS} fill="none" strokeWidth="2" strokeOpacity={0.25} className="stroke-current" />
-            <circle
-              cx="8"
-              cy="8"
-              r={RADIUS}
-              fill="none"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeDasharray={CIRCUMFERENCE}
-              strokeDashoffset={CIRCUMFERENCE * (1 - fraction)}
-              className="stroke-current"
-            />
-          </svg>
+        <IconButton
+          size="xs"
+          side="top"
+          label={percent === undefined ? 'Context usage' : `Context ${percent}% used`}
+          className={cn(critical && 'text-destructive')}
+        >
+          {fraction === undefined ? (
+            <CircleDashed className="size-4" aria-hidden="true" />
+          ) : (
+            <svg viewBox="0 0 16 16" className="size-4 -rotate-90" aria-hidden="true">
+              {/* The track is the ring's own color at a quarter strength, in SVG rather than as an opacity step. */}
+              <circle
+                cx="8"
+                cy="8"
+                r={RADIUS}
+                fill="none"
+                strokeWidth="2"
+                strokeOpacity={0.25}
+                className="stroke-current"
+              />
+              <circle
+                cx="8"
+                cy="8"
+                r={RADIUS}
+                fill="none"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeDasharray={CIRCUMFERENCE}
+                strokeDashoffset={CIRCUMFERENCE * (1 - fraction)}
+                className="stroke-current"
+              />
+            </svg>
+          )}
         </IconButton>
       </PopoverTrigger>
       <PopoverContent
@@ -48,16 +66,23 @@ export function ContextUsageRing({ usage, defaultOpen }: ContextUsageRingProps) 
       >
         <div className="flex items-baseline justify-between">
           <span className="font-medium text-foreground">Context</span>
-          <span className={cn('tabular-nums text-muted-foreground', critical && 'text-destructive')}>{percent}%</span>
+          {percent === undefined ? null : (
+            <span className={cn('tabular-nums text-muted-foreground', critical && 'text-destructive')}>{percent}%</span>
+          )}
         </div>
-        <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-          <div
-            className={cn('h-full rounded-full bg-foreground', critical && 'bg-destructive')}
-            style={{ width: `${percent}%` }}
-          />
-        </div>
+        {percent === undefined ? null : (
+          <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+            <div
+              className={cn('h-full rounded-full bg-foreground', critical && 'bg-destructive')}
+              style={{ width: `${percent}%` }}
+            />
+          </div>
+        )}
         <p className="tabular-nums text-muted-foreground">
-          {usage.usedLabel} of {usage.windowLabel} tokens{usage.estimated ? ' (estimated)' : ''}
+          {usage.windowLabel
+            ? `${usage.usedLabel} of ${usage.windowLabel} tokens`
+            : `${usage.usedLabel} tokens reported. Context window size not reported.`}
+          {usage.estimated ? ' (estimated)' : ''}
         </p>
       </PopoverContent>
     </Popover>

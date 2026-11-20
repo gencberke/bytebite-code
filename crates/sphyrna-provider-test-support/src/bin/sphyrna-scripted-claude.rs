@@ -494,6 +494,11 @@ impl Peer {
                     "TodoWrite",
                     json!({"todos":[{"content":"Read source","status":"in_progress"}]}),
                 )?;
+                while self.directory.join("hold-progress").exists()
+                    && !self.directory.join("advance-progress").exists()
+                {
+                    thread::sleep(Duration::from_millis(10));
+                }
                 task_call(
                     "todo-2",
                     "TodoWrite",

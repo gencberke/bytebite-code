@@ -65,6 +65,27 @@ const deferred = () => {
   return { promise, resolve, reject }
 }
 
+test('reported progress belongs to the latest Turn of the selected control', () => {
+  const source = createRealConversationSource(async () => {
+    throw new Error('Unexpected command')
+  })
+  const current = control(1, [])
+  const first = {
+    tasks: { explanation: null, steps: [{ id: 't1', text: 'Read files', status: 'inProgress' }] },
+    usage: null,
+    context: { usedTokens: 45, maxTokens: null }
+  }
+  source.control({ ...current, latestTurn: { ...current.latestTurn, progress: first } })
+  assert.deepEqual(source.read().progress, { 'turn-1': first })
+  const second = { ...first, tasks: { explanation: null, steps: [] } }
+  source.control({ ...current, sequence: 2, latestTurn: { ...current.latestTurn, progress: second } })
+  assert.deepEqual(source.read().progress, { 'turn-1': second })
+  source.control({ ...current, sequence: 3, latestTurn: { ...current.latestTurn, id: 'turn-2' } })
+  assert.deepEqual(source.read().progress, {})
+  source.resync()
+  assert.deepEqual(source.read().progress, {})
+})
+
 test('selected control preserves complete pending payload, partial and canonical empty answers', async () => {
   const source = createRealConversationSource(async () => {
     throw new Error('Unexpected command')

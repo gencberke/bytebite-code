@@ -1,8 +1,8 @@
 # Turn progress
 
 Status: draft. The engine and provider adapters record reported task progress
-and usage. The desktop conversation still needs to display these fields and
-pass native verification.
+and usage. The desktop conversation projects the reports. Native verification
+and owner review of the pending display states are tracked in GEN-22.
 
 Source: [GEN-22](https://linear.app/gencberke/issue/GEN-22),
 [GEN-122](https://linear.app/gencberke/issue/GEN-122),
@@ -76,6 +76,21 @@ usage and context values without contacting the provider.
 Live `turnChanged`, Session control and paged history expose the same optional
 `TurnOverview.progress`, containing `tasks`, `usage`, and `context`. Older
 saved Turns omit progress. Plan Items remain available through the Plans
-collection. Deterministic adapter-to-engine tests cover counters, stable tasks
-and reopening SQLite. Installed-provider and conversation UI checks remain
+collection and stay visible when the Turn folds.
+
+The selected Session's current Turn supplies the running task dock and context
+indicator. An empty task snapshot clears the task rows. The context indicator
+shows a percentage only with a reported window size. With just a used count, it
+shows that count and identifies the missing window size. If the latest Turn
+has no context report, the composer omits its indicator.
+
+Each saved Turn uses its own paged progress for the task list and settled Turn
+bar. Complete usage shows the sum of input and output. Partial usage labels
+the reported count as partial, identifying input or output if only one is
+known. With no usable count, the bar reads “Usage not reported”. Status and
+elapsed time come from the Turn lifecycle. Providers currently supply no
+explicit Finalizing phase for the conversation to show.
+
+Deterministic adapter-to-engine tests cover counters, stable tasks and
+reopening SQLite. Installed-provider and conversation UI checks remain
 separate evidence.

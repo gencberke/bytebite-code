@@ -8,6 +8,8 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { CodexApp, jsonLines, until, waitForHistoryContent } from './codex-app.mjs'
+import { ClaudeApp } from './claude-app.mjs'
+import { claudeTurnProgress, codexTurnProgress } from './turn-progress.mjs'
 import { providerState } from './provider-state.mjs'
 import { appearanceSettings } from './appearance-settings.mjs'
 import { largeFileDiff, unavailableFileDiff } from './file-diff.mjs'
@@ -69,6 +71,8 @@ const controlCases = [
   'queue',
   'queue-recovery',
   'questions',
+  'codex-progress',
+  'claude-progress',
   'question-stop',
   'question-restart',
   'question-expiry',
@@ -110,6 +114,10 @@ const regions = {
   providerRow: '[data-provider-instance="default"]',
   request: '[aria-label="Approval request"]',
   toolRun: '[data-slot="tool-run"]',
+  taskDock: '[data-slot="docked-task-list"]',
+  contextPopup: '[data-slot="popover-content"]',
+  progressBar: '[data-slot="turn-bar"]',
+  settledTasks: '[data-slot="task-list"]',
   dock: '[data-slot="session-view"] > div:last-child',
   status: '[data-slot="status-bar"]',
   titlebar: '[data-slot="app-shell"] > header',
@@ -153,7 +161,7 @@ async function dispatch(app, command) {
  * Saves the current window in both themes with reduced motion, plus the region rects. Focus
  * left by the driver's clicks is cleared first unless the state is an open menu.
  */
-async function shot(app, name, { keepFocus = false } = {}) {
+async function shot(app, name, { keepFocus = false, extraRegions } = {}) {
   const { browser } = app
   await waitForHistoryContent(browser)
   if (!keepFocus) await browser.execute(() => document.activeElement?.blur?.())
@@ -166,7 +174,7 @@ async function shot(app, name, { keepFocus = false } = {}) {
     await browser.saveScreenshot(join(app.output, `${name}-${theme}.png`))
   }
   await browser.execute(() => document.documentElement.classList.remove('dark'))
-  const rects = await measure(browser, regions)
+  const rects = await measure(browser, { ...regions, ...extraRegions })
   app.result.captures.push({ name, rects })
   await writeFile(join(app.output, 'captures.json'), JSON.stringify(app.result.captures, null, 2))
 }
@@ -264,9 +272,9 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
   const results = []
   const selected = only === 'pairs' ? pairCases : only ? [only] : undefined
-  const scenario = async (id, script, body, prepare) => {
+  const scenario = async (id, script, body, prepare, App = CodexApp) => {
     if (selected && !selected.includes(id)) return
-    const app = new CodexApp(service, binary, run, id, script)
+    const app = new App(service, binary, run, id, script)
     app.result.captures = []
     try {
       await prepare?.(app)
@@ -665,16 +673,22 @@ export async function runUiParityCapture({ service, binary, run, only }) {
                       ['composer/work-control', 'uncertain']
                     ]
                   : fixtureStates
+      const progress = progressComparisons[selection]
       const selectedFixtures =
-        selection === 'mcp'
+        progress?.fixtures ??
+        (selection === 'mcp'
           ? [mcpApprovalFixture]
           : selection === 'broken-version'
             ? brokenVersionFixtures
             : selection === 'external-tools'
               ? externalToolFixtures
-              : states
+              : states)
       for (const [file, state] of selectedFixtures) await fixture(file, state)
-      if (!['all', 'mcp', 'provider-version-pairs', 'broken-version', 'external-tools'].includes(selection)) return
+      if (
+        !progress &&
+        !['all', 'mcp', 'provider-version-pairs', 'broken-version', 'external-tools'].includes(selection)
+      )
+        return
 
       const captures = {}
       for (const result of results)
@@ -682,7 +696,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       for (const capture of app.result.captures) captures[capture.name] = { ...capture, dir: app.output }
       await mkdir(join(run, 'pairs'), { recursive: true })
       const selectedPairs =
-        selection === 'mcp'
+        progress?.pairs ??
+        (selection === 'mcp'
           ? [mcpApprovalPair]
           : selection === 'provider-version-pairs'
             ? providerVersionPairs
@@ -690,7 +705,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
               ? brokenVersionPairs
               : selection === 'external-tools'
                 ? externalToolPairs
-                : pairs
+                : pairs)
       for (const pair of selectedPairs) {
         const sides = [pair.design, pair.app].map(([name, region]) => ({ name, region, capture: captures[name] }))
         if (sides.some((side) => !side.capture?.rects[side.region])) {
@@ -741,7 +756,10 @@ export async function runUiParityCapture({ service, binary, run, only }) {
             },
             images,
             [
-              pair === mcpApprovalPair || providerVersionPairs.includes(pair) || externalToolPairs.includes(pair)
+              progress ||
+              pair === mcpApprovalPair ||
+              providerVersionPairs.includes(pair) ||
+              externalToolPairs.includes(pair)
                 ? 'Pending fixture'
                 : 'Approved design',
               'App'
@@ -761,8 +779,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           await browser.saveScreenshot(join(run, 'pairs', `${pair.id}-${theme}.png`))
         }
       }
-      if (selection === 'broken-version' && app.result.missingPairs?.length)
-        throw new Error(`Missing broken version pairs: ${app.result.missingPairs.join(', ')}`)
+      if ((progress || selection === 'broken-version') && app.result.missingPairs?.length)
+        throw new Error(`Missing ${selection} pairs: ${app.result.missingPairs.join(', ')}`)
     } finally {
       await browser.setWindowSize(VIEWPORT.width, VIEWPORT.height)
       await browser.url(origin)
@@ -887,6 +905,20 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await externalToolActivity(app, shot)
     if (only === 'external-tools') await captureFixtures(app, 'external-tools')
   })
+  await scenario('codex-progress', 'turn-progress', async (app) => {
+    await codexTurnProgress(app, shot)
+    await captureFixtures(app, 'codex-progress')
+  })
+  await scenario(
+    'claude-progress',
+    'turn-progress',
+    async (app) => {
+      await claudeTurnProgress(app, shot)
+      await captureFixtures(app, 'claude-progress')
+    },
+    undefined,
+    ClaudeApp
+  )
   await scenario('fixtures', 'fixture-only', captureFixtures)
   if (only === 'history-fixtures')
     await scenario('history-fixtures', 'fixture-only', (app) => captureFixtures(app, 'history'))
@@ -917,6 +949,19 @@ const historyFixtureStates = [
   ['session-timeline/history-content', 'loading'],
   ['session-timeline/history-content', 'retry']
 ]
+
+const progressFixture = 'session-timeline/reported-progress'
+
+function progressComparison(states) {
+  return {
+    fixtures: states.map(([state]) => [progressFixture, state]),
+    pairs: states.map(([state, capture, region]) => ({
+      id: capture,
+      design: [shotName(progressFixture, state), region],
+      app: [capture, region]
+    }))
+  }
+}
 
 const mcpApprovalFixture = ['session-requests/approval-card', 'mcpConnector']
 
@@ -976,6 +1021,21 @@ const fixtureStates = [
 ]
 
 const shotName = (file, state) => `${file.replaceAll('/', '_')}-${state}`
+
+const progressComparisons = {
+  'codex-progress': progressComparison([
+    ['codexLiveTasks', 'codex-live-tasks', 'taskDock'],
+    ['codexLiveContext', 'codex-live-context', 'contextPopup'],
+    ['codexCompleteUsage', 'codex-complete-usage', 'progressBar'],
+    ['codexSettledTasks', 'codex-settled-tasks', 'settledTasks']
+  ]),
+  'claude-progress': progressComparison([
+    ['claudeLiveTasks', 'claude-live-tasks', 'taskDock'],
+    ['claudeLiveContext', 'claude-live-context', 'contextPopup'],
+    ['claudePartialUsage', 'claude-partial-usage', 'progressBar'],
+    ['claudeUnavailableUsage', 'claude-unavailable-usage', 'progressBar']
+  ])
+}
 
 const mcpApprovalPair = {
   id: 'mcp-approval',

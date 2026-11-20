@@ -60,13 +60,9 @@ export type SessionOptionView =
       disabledReason?: string
     }
 
-export type ContextUsageView = {
-  usedLabel: string
-  windowLabel: string
-  /** 0 to 1. */
-  fraction: number
-  estimated?: boolean
-}
+export type ContextUsageView = { usedLabel: string; estimated?: boolean } & (
+  { windowLabel: string; fraction: number } | { windowLabel?: never; fraction?: never }
+)
 
 export type AttachmentView = {
   id: string

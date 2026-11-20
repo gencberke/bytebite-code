@@ -1,4 +1,4 @@
-import type { CommandReceipt, Question, QuestionAnswer, RequestStatus } from '../generated/contracts'
+import type { CommandReceipt, Question, QuestionAnswer, RequestStatus, TurnProgress } from '../generated/contracts'
 
 export type { Question, QuestionAnswer } from '../generated/contracts'
 export type QuestionRequest = {
@@ -20,7 +20,7 @@ export type WorkProgress = {
   context?: { usedTokens: number; windowTokens: number }
 }
 export type ConversationState = {
-  progress: Record<string, WorkProgress>
+  progress: Record<string, TurnProgress | WorkProgress>
   questions: QuestionRequest[]
 }
 export interface ConversationSource {

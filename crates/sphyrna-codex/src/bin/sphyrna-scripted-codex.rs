@@ -510,6 +510,9 @@ async fn main() {
                                 usage(&thread, &old, (990, 990), (990, 990)).await;
                                 notify("turn/plan/updated",json!({"threadId":thread,"turnId":old,"plan":[]})).await;
                             }
+                            while dir.join("hold-progress").exists() && !dir.join("advance-progress").exists() {
+                                tokio::time::sleep(Duration::from_millis(10)).await;
+                            }
                             notify("turn/plan/updated",json!({"threadId":thread,"turnId":turn,"explanation":"Reported tasks","plan":steps(true)})).await;
                             notify("turn/plan/updated",json!({"threadId":thread,"turnId":turn,"plan":[{"step":"Invalid","status":"unknown"}]})).await;
                             notify("item/plan/delta",json!({"threadId":thread,"turnId":turn,"itemId":"plan","delta":"Draft plan"})).await;

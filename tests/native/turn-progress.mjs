@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict'
+import { until } from './codex-app.mjs'
+
+const turn = (app, position) => app.browser.$$('[data-turn-status]').then((turns) => turns[position])
+
+function settled(app, position, label) {
+  return until(
+    async () => {
+      const row = await turn(app, position)
+      if (!row || (await row.getAttribute('data-turn-status')) !== 'completed') return
+      return (await row.$('[data-slot="turn-bar"]').getText()).endsWith(label) ? row : undefined
+    },
+    `Turn ${position + 1} completed with ${label}`
+  )
+}
+
+async function captureBar(app, capture, name, row) {
+  await row.$('[data-slot="turn-bar"]').scrollIntoView({ block: 'center' })
+  const id = await row.getAttribute('data-turn-id')
+  await capture(app, name, { extraRegions: { progressBar: `[data-turn-id="${id}"] [data-slot="turn-bar"]` } })
+}
+
+async function liveProgress(app, capture, { provider, tasks, current, contextButton, contextText }) {
+  await app.setup()
+  await app.gate('hold-progress')
+  await app.send('Show the task list and reported usage.')
+  const dock = app.browser.$('[data-slot="docked-task-list"]')
+  await dock.waitForDisplayed()
+  assert.equal(await dock.getAttribute('aria-label'), tasks)
+  assert.match(await dock.getText(), new RegExp(current))
+  await dock.$('button').click()
+  assert.equal(await dock.$('li:first-child [aria-label="In progress"]').isExisting(), true)
+  await capture(app, `${provider}-live-tasks`)
+  const context = app.browser.$(`button[aria-label="${contextButton}"]`)
+  await context.waitForDisplayed()
+  await context.click()
+  const popup = app.browser.$('[data-slot="popover-content"]')
+  await popup.waitForDisplayed()
+  assert.match(await popup.getText(), contextText)
+  if (contextButton === 'Context usage') assert.doesNotMatch(await popup.getText(), /%/)
+  await capture(app, `${provider}-live-context`, { keepFocus: true })
+  await app.browser.keys('Escape')
+  assert.equal(await app.browser.$('[data-slot="turn-activity-line"]*=Finalizing changes').isExisting(), false)
+  await app.gate('advance-progress')
+  await dock.waitForExist({ reverse: true })
+}
+
+export async function codexTurnProgress(app, capture) {
+  await liveProgress(app, capture, {
+    provider: 'codex',
+    tasks: 'Tasks 0/2',
+    current: 'Inspect files',
+    contextButton: 'Context 18% used',
+    contextText: /175 of 1,000 tokens/
+  })
+  const first = await settled(app, 0, '285 tokens')
+  assert.equal(await first.$('[data-slot="turn-bar"]').getAttribute('aria-expanded'), 'false')
+  const tasks = first.$('[data-slot="task-list"]')
+  assert.equal(await tasks.getAttribute('aria-label'), 'Tasks 1/2')
+  assert.equal(await tasks.$('li:first-child [aria-label="Done"]').isExisting(), true)
+  assert.equal(await tasks.$('li:last-child [aria-label="In progress"]').isExisting(), true)
+  await until(async () => (await first.getText()).includes('Final written plan'), 'plan stays visible when folded')
+  await captureBar(app, capture, 'codex-complete-usage', first)
+  await capture(app, 'codex-settled-tasks')
+  const session = (await app.identity()).session
+  await app.close()
+  await app.open()
+  await app.selectSession(session)
+  const reopened = await settled(app, 0, '285 tokens')
+  assert.equal(await reopened.$('[data-slot="task-list"]').getAttribute('aria-label'), 'Tasks 1/2')
+  app.result.assertions.push(
+    'Live Codex task states and context, folded saved tasks and plan, nonduplicated complete usage, and the same report after relaunch.'
+  )
+}
+
+export async function claudeTurnProgress(app, capture) {
+  await liveProgress(app, capture, {
+    provider: 'claude',
+    tasks: 'Tasks 0/1',
+    current: 'Read source',
+    contextButton: 'Context usage',
+    contextText: /24 tokens reported\. Context window size not reported\./
+  })
+  const first = await settled(app, 0, '55 tokens')
+  assert.equal(await first.$('[data-slot="task-list"]').getAttribute('aria-label'), 'Tasks 1/1')
+  const session = (await app.identity()).session
+  await app.gone()
+  await app.send('Continue with the next reported task.')
+  const resumed = await settled(app, 1, '15 tokens reported (partial)')
+  assert.equal(await resumed.$('[data-slot="task-list"]').getAttribute('aria-label'), 'Tasks 0/1')
+  assert.equal(await resumed.$('[data-slot="task-list"] [aria-label="In progress"]').isExisting(), true)
+  await captureBar(app, capture, 'claude-partial-usage', resumed)
+  await app.gone()
+  await app.gate('no-progress')
+  await app.send('Complete a Turn without a usable report.')
+  const missing = await settled(app, 2, 'Usage not reported')
+  assert.equal(await missing.$('[data-slot="task-list"]').isExisting(), false)
+  await until(
+    async () => !(await app.browser.$('button[aria-label^="Context"]').isExisting()),
+    'no context indicator for the latest Turn without a report'
+  )
+  await captureBar(app, capture, 'claude-unavailable-usage', missing)
+  await app.gone()
+  await app.send('Keep the first reported Turn on the older history page.')
+  await settled(app, 3, 'Usage not reported')
+  await app.close()
+  await app.open()
+  const savedSession = app.browser.$(`[data-session-row-id="${session}"] [role="button"]`)
+  await savedSession.waitForDisplayed()
+  await savedSession.click()
+  await until(async () => (await app.browser.$$('[data-turn-status]')).length === 3, 'latest three saved Turns')
+  await settled(app, 0, '15 tokens reported (partial)')
+  await settled(app, 1, 'Usage not reported')
+  await app.browser.execute(() => {
+    const history = document.querySelector('[data-slot="history-scroll"]')
+    history.scrollTo({ top: 0, behavior: 'instant' })
+    history.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }))
+  })
+  await until(async () => (await app.browser.$$('[data-turn-status]')).length === 4, 'older Turn page loaded')
+  const reports = await Promise.all(
+    ['55 tokens', '15 tokens reported (partial)', 'Usage not reported'].map((label, position) =>
+      settled(app, position, label)
+    )
+  )
+  assert.equal(await reports[0].$('[data-slot="task-list"]').getAttribute('aria-label'), 'Tasks 1/1')
+  assert.equal(await reports[1].$('[data-slot="task-list"]').getAttribute('aria-label'), 'Tasks 0/1')
+  assert.equal(await reports[2].$('[data-slot="task-list"]').isExisting(), false)
+  app.result.assertions.push(
+    'Live Claude task and context reports, complete first-Turn usage, partial resumed usage, and unavailable usage are distinct and remain attached to their Turns after relaunch and loading older work.'
+  )
+}

@@ -1,3 +1,6 @@
+import type { TurnContextUsage, TurnTasks, TurnUsage } from '@/generated/contracts'
+import type { ContextUsageView } from '@/components/composer/composer-view'
+import type { TaskListView, TaskStatus } from '@/components/session-timeline/timeline-view'
 import type { QuestionRequest, WorkProgress } from '@/app-source/conversation-source'
 import type { RequestReceiptView } from '@/components/session-requests/request-view'
 
@@ -30,4 +33,38 @@ export function conversationArtifacts(progress: WorkProgress, active: boolean) {
         ? `${(progress.usage.inputTokens + progress.usage.outputTokens).toLocaleString()} tokens reported`
         : 'Usage not reported'
   }
+}
+
+const taskStatuses: Record<TurnTasks['steps'][number]['status'], TaskStatus> = {
+  pending: 'pending',
+  inProgress: 'in-progress',
+  completed: 'done'
+}
+
+export function turnTaskList(tasks: TurnTasks | null | undefined): TaskListView | undefined {
+  if (!tasks?.steps.length) return
+  return { tasks: tasks.steps.map((task) => ({ ...task, status: taskStatuses[task.status] })) }
+}
+
+export function turnTokensLabel(usage: TurnUsage | null | undefined): string {
+  if (!usage) return 'Usage not reported'
+  const { inputTokens, outputTokens } = usage.counts
+  if (inputTokens !== null && outputTokens !== null) {
+    const label = `${(inputTokens + outputTokens).toLocaleString()} tokens`
+    return usage.coverage === 'complete' ? label : `${label} reported (partial)`
+  }
+  if (inputTokens !== null) return `${inputTokens.toLocaleString()} input tokens (partial)`
+  if (outputTokens !== null) return `${outputTokens.toLocaleString()} output tokens (partial)`
+  return 'Usage not reported'
+}
+
+export function contextUsageView(
+  context: TurnContextUsage | WorkProgress['context'] | null
+): ContextUsageView | undefined {
+  if (!context) return
+  const windowTokens = 'maxTokens' in context ? context.maxTokens : context.windowTokens
+  const usedLabel = context.usedTokens.toLocaleString()
+  return windowTokens
+    ? { usedLabel, windowLabel: windowTokens.toLocaleString(), fraction: context.usedTokens / windowTokens }
+    : { usedLabel }
 }

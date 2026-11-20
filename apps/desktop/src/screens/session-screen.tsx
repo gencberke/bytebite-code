@@ -76,7 +76,7 @@ import {
   sessionTabs
 } from './session-list-mapping'
 import { providerSetup } from './setup-mapping'
-import { conversationArtifacts } from './conversation-mapping'
+import { contextUsageView, conversationArtifacts, turnTaskList, turnTokensLabel } from './conversation-mapping'
 import { SettingsScreen } from './settings-screen'
 import { useAppearance } from './use-appearance'
 import type { SettingsPageId } from '@/components/settings/settings-view'
@@ -164,6 +164,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const conversation = state.conversation
   const questions = conversation?.questions.filter((request) => request.sessionId === selected) ?? []
   const activeProgress = turn ? conversation?.progress[turn.id] : undefined
+  const activeTasks =
+    activeProgress && 'phase' in activeProgress ? { tasks: activeProgress.tasks } : turnTaskList(activeProgress?.tasks)
+  const contextUsage = contextUsageView(activeProgress?.context)
   const control = selected ? state.workControl?.sessions[selected] : undefined
   const workSource = controller.source.workControl
   const controlModes = selected
@@ -400,15 +403,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
               onFastChange={() => {}}
               onOptionChange={() => {}}
             />
-            {activeProgress?.context ? (
-              <ContextUsageRing
-                usage={{
-                  usedLabel: activeProgress.context.usedTokens.toLocaleString(),
-                  windowLabel: activeProgress.context.windowTokens.toLocaleString(),
-                  fraction: activeProgress.context.usedTokens / activeProgress.context.windowTokens
-                }}
-              />
-            ) : null}
+            {contextUsage ? <ContextUsageRing usage={contextUsage} /> : null}
           </>
         ) : undefined
       }
@@ -730,7 +725,11 @@ export function SessionScreen({ controller }: { controller: SessionController })
                       const pendingQuestions = questions.filter(
                         (request) => request.turnId === row.id && request.status === 'pending'
                       )
-                      const progress = conversation?.progress[row.id]
+                      const liveProgress = conversation?.progress[row.id]
+                      const simulated = liveProgress && 'phase' in liveProgress ? liveProgress : undefined
+                      const artifacts = simulated
+                        ? conversationArtifacts(simulated, active)
+                        : { tasks: active ? undefined : turnTaskList(row.progress?.tasks) }
                       const recovery = history?.recovery?.turnId === row.id ? history.recovery : undefined
                       return (
                         <HistoryTurn
@@ -739,6 +738,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                           turn={row}
                           now={now}
                           modelLabel={modelLabel}
+                          tokensLabel={simulated ? undefined : turnTokensLabel(row.progress?.usage)}
                           attachments={
                             state.attachments?.saved.some(
                               (attachment) => attachment.messageId === row.userMessage.id
@@ -770,18 +770,14 @@ export function SessionScreen({ controller }: { controller: SessionController })
                               {active &&
                               !pending.length &&
                               !pendingQuestions.length &&
-                              (row.status === 'stopping' || progress?.phase === 'finalizing') ? (
+                              (row.status === 'stopping' || simulated?.phase === 'finalizing') ? (
                                 <TurnActivityLine
                                   label={row.status === 'stopping' ? 'Stopping…' : 'Finalizing changes…'}
                                 />
                               ) : null}
                             </>
                           }
-                          artifacts={
-                            progress ? (
-                              <ConversationArtifacts {...conversationArtifacts(progress, active)} />
-                            ) : undefined
-                          }
+                          artifacts={<ConversationArtifacts {...artifacts} />}
                           kept={
                             <>
                               {changes?.turns.some(
@@ -898,10 +894,10 @@ export function SessionScreen({ controller }: { controller: SessionController })
                             </div>
                           ))
                       : null}
-                    {activeProgress &&
+                    {activeTasks &&
                     (turn?.status === 'working' || turn?.status === 'stopping') &&
                     !questions.some((q) => q.status === 'pending') ? (
-                      <DockedTaskList list={{ tasks: activeProgress.tasks }} />
+                      <DockedTaskList key={turn.id} list={activeTasks} />
                     ) : null}
                     {versionNotice}
                   </>

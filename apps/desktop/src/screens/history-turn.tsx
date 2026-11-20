@@ -14,6 +14,7 @@ export function HistoryTurn({
   turn,
   now,
   modelLabel,
+  tokensLabel,
   attachments,
   workFooter,
   artifacts,
@@ -23,6 +24,7 @@ export function HistoryTurn({
   turn: TurnOverview
   now: number
   modelLabel(id: string): string
+  tokensLabel?: string
   attachments?: ReactNode
   workFooter?: ReactNode
   artifacts?: ReactNode
@@ -49,7 +51,8 @@ export function HistoryTurn({
         bar={{
           status: turn.status,
           durationLabel: minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`,
-          model: model.text === undefined ? undefined : modelLabel(model.text)
+          model: model.text === undefined ? undefined : modelLabel(model.text),
+          tokensLabel
         }}
         work={
           <>

@@ -32,13 +32,13 @@ Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.
 
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
-| Turns | Per turn: its user message, Items in order, status (working, stopping, completed, interrupted, failed), duration, model, token count. | The turn bar reads "Worked for 1m 2s · model · 12k tokens". |
+| Turns | Per turn: its user message, Items in order, status (working, stopping, completed, interrupted, failed), duration, model and reported usage coverage. | The settled Turn bar shows complete, partial or unavailable usage. A real Finalizing state needs an explicit provider phase. |
 | User message | Text, attachments, time, delivery: sending, sent or failed. | |
 | Assistant message | Markdown text, streamed while it arrives. | The UI fades in words. Streaming text is live-only until explicit Item completion; completed content is saved under D-24 and [durable-history.md](../specs/durable-history.md). |
 | Reasoning | Text and a label such as "Thought for 12s", when the provider shares it. | Shown hidden, folded or open by the X20 setting, which is UI-side. |
 | Tool calls | Per call: kind (command, read, list, search, edit, web, mcp, other), verb, target, status (running, succeeded, failed, interrupted, declined, outcome unconfirmed), exit code, duration, command, output. Consecutive calls group into a run with a summary sentence. | Connected mapping groups adjacent calls and keeps per-Item streaming subscriptions; parity evidence is in [ui-implementation-checkpoint.md](ui-implementation-checkpoint.md). |
 | File changes | Provider-reported file Items with counts and hunks; current workspace Changes comes from its own query. | D-43 does not require a per-Turn rollup; provider cards do not prove the complete workspace diff. |
-| Tasks and plans | A task list (pending, in progress, done) and a plan in markdown, when the provider sends them. | |
+| Tasks and plans | A task list (pending, in progress, done) and a plan in markdown, when the provider sends them. | Session control supplies the running dock; paged Turn progress supplies saved task lists. Plans stay Items. |
 | Notices | Model change, provider error with raw details, interrupted turn. | |
 | Interrupted turn | Whether the turn can continue, and with the auto-continue setting on, the time it will continue. | Answer 19, O10. The engine continues; the notice only counts down. |
 | File references | Nothing extra: references are parsed from the reply's markdown. Opening one is a command, open file at line in the preferred editor. | CL11, X21; needs the shell. |
@@ -70,7 +70,7 @@ notice keeps it under Details and saved history retains it with its Turn.
 | Runtime mode | Provider-native choices, descriptions, warnings and selected next-message mode. | Connected for Codex and Claude, including Full access. Active and queued messages retain accepted modes. |
 | Plan mode | Catalog support and next-message Plan selection. | Connected. Claude Plan overrides its effective permission while retaining the execution choice; Codex Plan keeps the selected sandbox. Durable plan cards remain visible in folded history. |
 | Models | Per provider instance: models with label, description, effort levels (with the default), fast mode support, and other session options (select or toggle). | Connected draft uses the two-step picker: model, then effort. Saved Sessions show frozen configuration under the current spec; in-Session switching remains later work. The setup contract carries no model description, so connected picker rows show labels only. |
-| Context usage | Used and window size in tokens, and whether it is an estimate. | Shown once reported (P15). |
+| Context usage | Latest Turn context used in tokens and its window size when reported. | The composer shows the known count. It shows a percentage only with a reported window size (P15). |
 | Attachments | Accept images and files; per attachment a status (pending, ready, unavailable) and a preview for images. | O21. |
 | Skills | The provider's skills: id, token ("/code-review"), label, description, scope; and a loading state. | P18. Sphyrna's own `/` commands are not chosen yet. |
 
