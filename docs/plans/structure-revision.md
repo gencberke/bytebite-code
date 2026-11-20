@@ -1,6 +1,6 @@
 # Hardening the assembled M1 app before M2
 
-Status: queued
+Status: active
 
 The owner agreed the scope and order on 2026-11-20 after the M1 closeout
 review and [two reviews of this plan](#the-critique-and-what-it-changed).
@@ -624,7 +624,18 @@ and release performance still need their own evidence.
 
 ## Implementation review
 
-- **State:** not applicable. Implementation awaits assignment.
-- **Last review:** the two plan reviews on 2026-11-20 are recorded above.
-  Implementation review begins with the first delivered fix.
-- **Open findings:** not assessed.
+- **State:** the first workstream, starting state and known defects, is
+  done and reviewed by the lead on 2026-11-20. Measurement and safety net
+  is next.
+- **Last review:** the four defects closed on the assembled tree at
+  `3c4465c`, each with a regression test that failed before its fix:
+  [GEN-150](https://linear.app/gencberke/issue/GEN-150) (`e92f766`; a first
+  message now carries its draft revision), [GEN-151](https://linear.app/gencberke/issue/GEN-151)
+  (`c1e7c4e`), [GEN-152](https://linear.app/gencberke/issue/GEN-152)
+  (`b2b4ecb`, `3c4465c`) and [GEN-153](https://linear.app/gencberke/issue/GEN-153)
+  (`e0d41d4`). Quick check and the affected native cases passed; each issue's
+  result names them.
+- **Open findings:** the write-fault banner still says history is
+  unavailable ([GEN-154](https://linear.app/gencberke/issue/GEN-154)); the
+  native runner starts the full suite on an argument it does not recognise
+  ([GEN-155](https://linear.app/gencberke/issue/GEN-155)).
