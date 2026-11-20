@@ -512,6 +512,10 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await openMenu(app, 'button[aria-label="Project actions: sphyrna"]')
     await shot(app, 'project-menu', { keepFocus: true })
     await app.browser.keys('Escape')
+    // D-55: the current Session tab's "···" holds the row's actions.
+    await openMenu(app, '[data-slot="session-tab"][data-current="true"] button[aria-label^="Session actions: "]')
+    await shot(app, 'tab-menu', { keepFocus: true })
+    await app.browser.keys('Escape')
 
     await viewport(app.browser, 760, 700)
     await shot(app, 'narrow-settled')
@@ -1239,6 +1243,7 @@ const fixtureStates = [
   ['session-list/session-row', 'readUnreadAndStates'],
   ['session-list/session-menu', 'rightClickForMenu'],
   ['session-list/session-menu', 'rowActionsMenuOpen'],
+  ['session-tabs/session-tab-strip', 'tabActionsMenuOpen'],
   ['session-list/session-menu', 'removeProjectConfirm'],
   ['composer/composer', 'codexSessionIdle'],
   ['composer/composer', 'codexSessionWorkingDraft'],
@@ -1491,6 +1496,11 @@ const pairs = [
     id: 'sidebar-collapsed-group',
     design: [shotName('session-list/sidebar-views', 'projectGroupFolded'), 'root'],
     app: ['group-collapsed', 'sidebar']
+  },
+  {
+    id: 'tab-menu',
+    design: [shotName('session-tabs/session-tab-strip', 'tabActionsMenuOpen'), 'root'],
+    app: ['tab-menu', 'window']
   },
   {
     id: 'sidebar-row-menu',

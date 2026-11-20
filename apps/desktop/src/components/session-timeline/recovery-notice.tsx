@@ -2,7 +2,10 @@ import { InterruptedTurnNotice } from './interrupted-turn-notice'
 import { TonedNotice } from './notice-row'
 
 export type RecoveryNoticeView = { reason: string; canContinue: boolean; autoContinueAt?: number }
-/** Pending connection of the existing interrupted-Turn composite. */
+/**
+ * The interrupted-Turn notice after an unexpected restart, in the approved notice's words
+ * (`plans-and-notices`); the engine's reason is the body.
+ */
 export function RecoveryNotice({
   view,
   onContinue,
@@ -12,7 +15,11 @@ export function RecoveryNotice({
   onContinue(): void
   onCancel(): void
 }) {
-  const notice = { tone: 'warning' as const, title: 'Work was interrupted by an app restart', body: view.reason }
+  const notice = {
+    tone: 'warning' as const,
+    title: 'This turn was interrupted when Sphyrna closed.',
+    body: view.reason
+  }
   return (
     <div data-slot="history-recovery">
       {view.canContinue || view.autoContinueAt !== undefined ? (
