@@ -173,6 +173,8 @@ fn direct_admission_uses_workspace_instead_of_host_directory() {
             assert!(!control.join("saw-host-sentinel").exists());
             engine.shutdown().await;
         });
+        // Proves to the parent that this child ran the fixture to its end.
+        std::fs::write(root.join("fixture-completed"), "yes").unwrap();
         return;
     }
     let root = TempDir::new().unwrap();
@@ -190,6 +192,10 @@ fn direct_admission_uses_workspace_instead_of_host_directory() {
         .status()
         .unwrap();
     assert!(result.success());
+    assert!(
+        root.path().join("fixture-completed").exists(),
+        "the child process did not run the workspace fixture"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

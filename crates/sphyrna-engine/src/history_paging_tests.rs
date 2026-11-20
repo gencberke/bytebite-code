@@ -575,6 +575,7 @@ fn escaping_heavy_entries_page_within_the_encoded_response_budget() {
 
 #[test]
 fn fixed_size_keyset_reads_stay_bounded_as_saved_history_grows() {
+    let mut steps = Vec::new();
     for extra in [100_u32, 2100] {
         let dir = tempfile::tempdir().unwrap();
         let mut store = HistoryStore::open(dir.path()).unwrap();
@@ -615,7 +616,15 @@ fn fixed_size_keyset_reads_stay_bounded_as_saved_history_grows() {
         assert_eq!(page.entries.len(), 100);
         assert!(bytes <= 256 * 1024);
         assert_eq!(store.connection.total_changes(), changes_before);
+        steps.push(work.page_steps);
     }
+    // Twenty times more saved items must not mean more query work: a scan or an
+    // offset read would visit every earlier row, and its step count would grow with them.
+    assert!(steps[0] > 0);
+    assert!(
+        steps[1] <= steps[0] * 3 / 2,
+        "page query work grew with saved history: {steps:?}"
+    );
 }
 
 #[test]

@@ -140,9 +140,28 @@ async fn prepared_session() -> (TempDir, Probe, Engine, String) {
         .await;
     engine.shutdown().await;
     drop(engine);
-    let engine = Engine::open(root.path().into(), Arc::new(provider.clone()), store);
-    wait(|| engine.subscribe().snapshot.runtime_recovery_error.is_none()).await;
+    let engine = reopen_settled(&root, &provider);
     (root, provider, engine, session)
+}
+
+/// Reopens the store and proves startup recovery has nothing left to do: `Engine::open` loads
+/// history synchronously and starts a recovery worker only for owned runtimes, so with none
+/// saved the reopened engine is settled on return.
+fn reopen_settled(root: &TempDir, provider: &Probe) -> Engine {
+    let db = rusqlite::Connection::open(root.path().join("store/history.sqlite3")).unwrap();
+    let owned: u32 = db
+        .query_row("SELECT count(*) FROM owned_runtimes", [], |row| row.get(0))
+        .unwrap();
+    drop(db);
+    assert_eq!(owned, 0, "the previous run left owned runtimes to recover");
+    let engine = Engine::open(
+        root.path().into(),
+        Arc::new(provider.clone()),
+        root.path().join("store"),
+    );
+    assert_eq!(engine.snapshot().storage.unwrap().error, None);
+    assert_eq!(engine.subscribe().snapshot.runtime_recovery_error, None);
+    engine
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -301,25 +320,14 @@ async fn failed_followup_receipt_write_rolls_back_turn_and_message() {
     let detail = engine.detail(&session).unwrap().session;
     assert_eq!(detail.turns.len(), 1);
     assert!(!detail.items.iter().any(|item| item.text == "not committed"));
-    assert_eq!(provider.runs.load(Ordering::SeqCst), 1);
     engine.shutdown().await;
+    // Shutdown has drained admissions and runtimes, so a wrongly started run would be counted.
+    assert_eq!(provider.runs.load(Ordering::SeqCst), 1);
     drop(engine);
     let db = rusqlite::Connection::open(root.path().join("store/history.sqlite3")).unwrap();
     db.execute_batch("DROP TRIGGER reject_followup").unwrap();
     drop(db);
-    let restored = Engine::open(
-        root.path().into(),
-        Arc::new(provider),
-        root.path().join("store"),
-    );
-    wait(|| {
-        restored
-            .subscribe()
-            .snapshot
-            .runtime_recovery_error
-            .is_none()
-    })
-    .await;
+    let restored = reopen_settled(&root, &provider);
     let detail = restored.detail(&session).unwrap().session;
     assert_eq!(detail.turns.len(), 1);
     assert!(!detail.items.iter().any(|item| item.text == "not committed"));

@@ -737,11 +737,23 @@ async fn switching_during_check_cannot_overwrite_selected_draft() {
             .is_some_and(|s| !s.checking && s.selection.is_some())
     })
     .await;
-    gate.notify_waiters();
-    sleep(Duration::from_millis(30)).await;
+    // A stored permit releases alpha's inspect even if it has not reached the gate yet.
+    gate.notify_one();
+    // The late result is published to alpha's check and decided against the draft under one
+    // engine lock, so once alpha's check shows it the draft decision has been made.
+    wait(|| {
+        engine
+            .subscribe()
+            .snapshot
+            .provider_checks
+            .iter()
+            .any(|check| check.provider_instance == "alpha-id" && check.availability.is_some())
+    })
+    .await;
     let setup = engine.subscribe().snapshot.setup.unwrap();
     assert_eq!(setup.provider_instance, "beta-id");
     assert_eq!(setup.selection.unwrap().provider, "beta");
+    assert_eq!(setup.availability.unwrap().executable, "beta");
     engine.shutdown().await;
 }
 

@@ -15,6 +15,8 @@ use std::hash::BuildHasher;
 #[derive(Clone, Copy, Default)]
 pub(super) struct ReadWork {
     pub page_rows: usize,
+    /// SQLite virtual-machine steps of the page query: grows with the rows it visits, not only those it returns.
+    pub page_steps: usize,
     pub header_bytes: usize,
     pub text_rows: usize,
     pub text_bytes: usize,
@@ -726,6 +728,16 @@ impl HistoryStore {
             encoded += entry_bytes;
             positions.push(identity.position);
             entries.push(entry);
+        }
+        #[cfg(test)]
+        {
+            drop(rows);
+            let steps = stmt.get_status(rusqlite::StatementStatus::VmStep);
+            READ_WORK.with(|work| {
+                let mut value = work.get();
+                value.page_steps += usize::try_from(steps).unwrap_or(0);
+                work.set(value);
+            });
         }
         if descending {
             positions.reverse();

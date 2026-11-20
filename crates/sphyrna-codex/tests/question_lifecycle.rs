@@ -341,6 +341,10 @@ async fn reused_native_rpc_id_is_refused_instead_of_misrouting_a_late_resolution
     h.gate("resolution");
     let failed = h.wait(ended).await;
     assert_eq!(failed.sessions[0].turns[0].status, TurnStatus::Failed);
+    assert_eq!(
+        failed.sessions[0].turns[0].error.as_deref(),
+        Some("Codex reused a request id that cannot be safely correlated")
+    );
     assert_eq!(failed.sessions[0].requests.len(), 1);
     assert_eq!(
         failed.sessions[0].requests[0].status,
@@ -432,7 +436,16 @@ async fn refused_secret_question_is_omitted_from_diagnostic_trace() {
         let h = Harness::new(scenario);
         h.start().await;
         let failed = h.wait(ended).await;
-        assert_eq!(failed.sessions[0].turns[0].status, TurnStatus::Failed);
+        assert_eq!(
+            failed.sessions[0].turns[0].status,
+            TurnStatus::Failed,
+            "{scenario}"
+        );
+        assert_eq!(
+            failed.sessions[0].turns[0].error.as_deref(),
+            Some("Unsupported Codex secret or unverifiable question"),
+            "{scenario}"
+        );
         h.engine.shutdown().await;
         assert!(h.journal("answer").is_empty());
         let trace = std::fs::read_to_string(h.dir.path().join("trace/codex.jsonl")).unwrap();
@@ -563,10 +576,16 @@ async fn native_preclosure_expires_without_failing_the_turn() {
 
 #[tokio::test]
 async fn cleanup_or_wrong_identity_after_write_leaves_delivery_uncertain() {
-    for scenario in [
-        "question-cleanup-exit",
-        "question-wrong-thread",
-        "question-wrong-turn",
+    for (scenario, error) in [
+        (
+            "question-cleanup-exit",
+            "Codex exited before the turn finished.",
+        ),
+        (
+            "question-wrong-thread",
+            "Codex event belongs to another thread",
+        ),
+        ("question-wrong-turn", "Codex event belongs to another Turn"),
     ] {
         let h = Harness::new(scenario);
         h.start().await;
@@ -583,6 +602,11 @@ async fn cleanup_or_wrong_identity_after_write_leaves_delivery_uncertain() {
         assert_eq!(
             terminal.sessions[0].turns[0].status,
             TurnStatus::Failed,
+            "{scenario}"
+        );
+        assert_eq!(
+            terminal.sessions[0].turns[0].error.as_deref(),
+            Some(error),
             "{scenario}"
         );
         let request = &terminal.sessions[0].requests[0];

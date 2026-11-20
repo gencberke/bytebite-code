@@ -88,6 +88,15 @@ fn journal(dir: &Path) -> Vec<serde_json::Value> {
         .map(|l| serde_json::from_str(l).unwrap())
         .collect()
 }
+fn assert_plan_final_replaces_stream(events: &[ProviderEvent], mode: &str) {
+    let streamed = events.iter().position(|e| matches!(e, ProviderEvent::ItemDelta {item_kind:ItemKind::Plan,text,..} if text=="Draft plan"));
+    let finished = events.iter().position(|e| matches!(e, ProviderEvent::ItemUpdated {completed:true,item_kind:ItemKind::Plan,text,..} if text=="Authoritative plan"));
+    match (streamed, finished) {
+        (Some(streamed), Some(finished)) => assert!(streamed < finished, "{mode}: {events:?}"),
+        _ => panic!("{mode}: streamed and final plan missing: {events:?}"),
+    }
+}
+
 #[tokio::test]
 async fn modes_are_applied_and_plan_final_replaces_stream_on_first_and_resumed_turns() {
     for mode in ["read-only", "workspace-write", "full-access"] {
@@ -101,9 +110,8 @@ async fn modes_are_applied_and_plan_final_replaces_stream_on_first_and_resumed_t
                 _ => None,
             })
             .unwrap();
-        assert!(events.iter().any(|e| matches!(e, ProviderEvent::ItemDelta {item_kind:ItemKind::Plan,text,..} if text=="Draft plan")));
-        assert!(events.iter().any(|e| matches!(e, ProviderEvent::ItemUpdated {completed:true,item_kind:ItemKind::Plan,text,..} if text=="Authoritative plan")));
-        let (result, _) = run(
+        assert_plan_final_replaces_stream(&events, mode);
+        let (result, resumed_events) = run(
             &provider,
             dir.path(),
             mode,
@@ -112,6 +120,7 @@ async fn modes_are_applied_and_plan_final_replaces_stream_on_first_and_resumed_t
         )
         .await;
         result.unwrap();
+        assert_plan_final_replaces_stream(&resumed_events, mode);
         let records = journal(dir.path());
         let turns: Vec<_> = records
             .iter()
@@ -126,18 +135,22 @@ async fn modes_are_applied_and_plan_final_replaces_stream_on_first_and_resumed_t
             turns[1]["value"]["params"]["collaborationMode"]["mode"],
             "default"
         );
-        let resumed = records
-            .iter()
-            .find(|e| e["stage"] == "received" && e["value"]["method"] == "thread/resume")
-            .unwrap();
-        assert_eq!(
-            resumed["value"]["params"]["sandbox"],
-            match mode {
-                "read-only" => "read-only",
-                "full-access" => "danger-full-access",
-                _ => "workspace-write",
-            }
-        );
+        let sandbox = match mode {
+            "read-only" => "read-only",
+            "full-access" => "danger-full-access",
+            _ => "workspace-write",
+        };
+        for method in ["thread/start", "thread/resume"] {
+            let opened = records
+                .iter()
+                .filter(|e| e["stage"] == "received" && e["value"]["method"] == method)
+                .collect::<Vec<_>>();
+            assert_eq!(opened.len(), 1, "{mode}: {method}");
+            assert_eq!(
+                opened[0]["value"]["params"]["sandbox"], sandbox,
+                "{mode}: {method}"
+            );
+        }
     }
 }
 #[tokio::test]

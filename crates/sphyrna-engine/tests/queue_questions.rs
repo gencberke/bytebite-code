@@ -23,6 +23,11 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+/// No public signal marks a queue kick that declined to start, so a wrong start gets this long to
+/// appear before the test checks that nothing started. A correct engine cannot fail on a busy
+/// machine: declined work never starts however long the test waits.
+const QUEUE_START_WINDOW: Duration = Duration::from_millis(100);
+
 struct Harness {
     engine: Engine,
     root: TempDir,
@@ -242,7 +247,7 @@ async fn stop_after_terminal_before_cleanup_pauses_queue_until_resume() {
     h.wait(|| h.journal().iter().any(|event| event["stage"] == "finished"))
         .await;
     assert!(h.queue("q2", &session, "third", "model-b").accepted);
-    sleep(Duration::from_millis(100)).await;
+    sleep(QUEUE_START_WINDOW).await;
     assert_eq!(h.session(&session).turns.len(), 1);
     assert!(
         h.engine
@@ -335,7 +340,7 @@ async fn explicit_pause_and_restart_do_not_release_the_queue() {
     h.wait(|| h.journal().iter().any(|entry| entry["stage"] == "finished"))
         .await;
     assert!(h.queue("q2", &session, "third", "model-b").accepted);
-    sleep(Duration::from_millis(100)).await;
+    sleep(QUEUE_START_WINDOW).await;
     assert_eq!(h.session(&session).turns.len(), 1);
     assert!(h.session(&session).queue.paused);
     h.engine.shutdown().await;
@@ -409,7 +414,7 @@ async fn shutdown_of_active_turn_pauses_even_an_unpaused_queue() {
     assert_eq!(session.turns[0].status, TurnStatus::Interrupted);
     assert!(session.queue.paused);
     assert_eq!(session.queue.entries[0].text, "second");
-    sleep(Duration::from_millis(100)).await;
+    sleep(QUEUE_START_WINDOW).await;
     let journal = std::fs::read_to_string(root.join("peer.jsonl")).unwrap();
     assert_eq!(
         journal
@@ -1019,7 +1024,7 @@ async fn stop_fences_a_queued_dispatch_still_checking_the_version() {
     ready.notify_all();
     assert!(stopped.accepted);
     assert!(engine.detail(&session).unwrap().session.queue.paused);
-    sleep(Duration::from_millis(100)).await;
+    sleep(QUEUE_START_WINDOW).await;
     assert_eq!(engine.detail(&session).unwrap().session.turns.len(), 1);
     assert!(
         engine

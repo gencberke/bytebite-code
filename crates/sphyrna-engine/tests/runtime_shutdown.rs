@@ -17,6 +17,31 @@ use tokio::{
     time::{Duration, sleep, timeout},
 };
 
+/// No public signal marks shutdown parked on blocked work, or a queue kick that declined to
+/// start, so a wrong early return or start gets this long to appear. A correct engine cannot fail
+/// on a busy machine: shutdown verdicts are read inside the shutdown task, and declined work
+/// never starts however long the test waits.
+const MISBEHAVIOR_WINDOW: Duration = Duration::from_millis(100);
+
+/// Starts shutdown and reports whether it returned while `released()` was still false.
+fn shutdown_reporting_early_return(
+    engine: &Engine,
+    released: impl Fn() -> bool + Send + 'static,
+) -> tokio::task::JoinHandle<bool> {
+    let engine = engine.clone();
+    tokio::spawn(async move {
+        engine.shutdown().await;
+        !released()
+    })
+}
+
+async fn returned_early(shutdown: tokio::task::JoinHandle<bool>) -> bool {
+    timeout(Duration::from_secs(5), shutdown)
+        .await
+        .expect("shutdown did not finish after release")
+        .unwrap()
+}
+
 #[derive(Default)]
 struct Gate {
     engine: Mutex<Option<Engine>>,
@@ -111,9 +136,9 @@ async fn concurrent_shutdowns_both_wait_for_admission_cleanup() {
     })
     .await
     .unwrap();
-    let mut first = tokio::spawn({
-        let engine = engine.clone();
-        async move { engine.shutdown().await }
+    let first = shutdown_reporting_early_return(&engine, {
+        let gate = gate.clone();
+        move || *gate.released.lock().unwrap()
     });
     timeout(Duration::from_secs(5), async {
         while !gate.cleaning.load(Ordering::SeqCst) {
@@ -122,35 +147,20 @@ async fn concurrent_shutdowns_both_wait_for_admission_cleanup() {
     })
     .await
     .unwrap();
-    let mut second = tokio::spawn({
-        let engine = engine.clone();
-        async move { engine.shutdown().await }
+    let second = shutdown_reporting_early_return(&engine, {
+        let gate = gate.clone();
+        move || *gate.released.lock().unwrap()
     });
-    let first_early = timeout(Duration::from_millis(100), &mut first)
-        .await
-        .is_ok();
-    let second_early = timeout(Duration::from_millis(100), &mut second)
-        .await
-        .is_ok();
+    sleep(MISBEHAVIOR_WINDOW).await;
     *gate.released.lock().unwrap() = true;
     gate.resume.notify_all();
-    if !first_early {
-        timeout(Duration::from_secs(5), first)
-            .await
-            .unwrap()
-            .unwrap();
-    }
-    if !second_early {
-        timeout(Duration::from_secs(5), second)
-            .await
-            .unwrap()
-            .unwrap();
-    }
-    assert!(!pending.await.unwrap().accepted);
+    let first_early = returned_early(first).await;
+    let second_early = returned_early(second).await;
     assert!(
         !first_early && !second_early,
         "shutdown returned while admission cleanup was pending"
     );
+    assert!(!pending.await.unwrap().accepted);
 }
 
 #[async_trait]
@@ -246,21 +256,14 @@ async fn shutdown_waits_until_a_finished_runtime_releases_its_engine_state() {
     .await
     .unwrap();
 
-    let mut shutdown = tokio::spawn({
-        let engine = engine.clone();
-        async move { engine.shutdown().await }
+    let shutdown = shutdown_reporting_early_return(&engine, {
+        let gate = gate.clone();
+        move || *gate.released.lock().unwrap()
     });
-    let completed_early = timeout(Duration::from_millis(100), &mut shutdown)
-        .await
-        .is_ok();
+    sleep(MISBEHAVIOR_WINDOW).await;
     *gate.released.lock().unwrap() = true;
     gate.resume.notify_one();
-    if !completed_early {
-        timeout(Duration::from_secs(5), shutdown)
-            .await
-            .unwrap()
-            .unwrap();
-    }
+    let completed_early = returned_early(shutdown).await;
     drop(engine);
     let reopened = Engine::open(PathBuf::from(workspace.path()), provider, dir.path().into());
     assert_eq!(reopened.snapshot().storage.unwrap().error, None);
@@ -292,21 +295,14 @@ async fn shutdown_waits_for_startup_runtime_recovery() {
     })
     .await
     .unwrap();
-    let mut shutdown = tokio::spawn({
-        let engine = engine.clone();
-        async move { engine.shutdown().await }
+    let shutdown = shutdown_reporting_early_return(&engine, {
+        let gate = gate.clone();
+        move || *gate.released.lock().unwrap()
     });
-    let completed_early = timeout(Duration::from_millis(100), &mut shutdown)
-        .await
-        .is_ok();
+    sleep(MISBEHAVIOR_WINDOW).await;
     *gate.released.lock().unwrap() = true;
     gate.resume.notify_one();
-    if !completed_early {
-        timeout(Duration::from_secs(5), shutdown)
-            .await
-            .unwrap()
-            .unwrap();
-    }
+    let completed_early = returned_early(shutdown).await;
     assert!(
         !completed_early,
         "shutdown returned before startup runtime recovery completed"
@@ -440,7 +436,7 @@ async fn queue_and_new_work_wait_for_the_finishing_provider_task() {
             effort: None,
         },
     });
-    sleep(Duration::from_millis(100)).await;
+    sleep(MISBEHAVIOR_WINDOW).await;
     let calls_before_release = gate.calls.load(Ordering::SeqCst);
     let queue_before_release = engine.detail(&session).unwrap().session.queue.entries.len();
     *gate.released.lock().unwrap() = true;

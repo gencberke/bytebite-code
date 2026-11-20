@@ -99,6 +99,13 @@ async fn wait(mut condition: impl FnMut() -> bool) {
     .unwrap();
 }
 
+/// Waits until a cancelled check that is still inside the provider has fully ended. A check job
+/// holds its provider until the job finishes, after it has decided whether to publish its result,
+/// so the provider's reference count falling below `held` orders this wait after that decision.
+async fn wait_for_check_to_end<P: ?Sized>(provider: &Arc<P>, held: usize) {
+    wait(|| Arc::strong_count(provider) < held).await;
+}
+
 fn model(engine: &Engine, id: &str) -> Option<String> {
     engine
         .subscribe()
@@ -234,10 +241,8 @@ impl Provider for CompatibilityPeer {
 async fn invalid_workspace_remains_invalid_during_successful_provider_checks() {
     let workspace = tempfile::tempdir().unwrap();
     let gate = Arc::new(CompatibilityGate::default());
-    let engine = Engine::new(
-        workspace.path().into(),
-        Arc::new(CompatibilityPeer(gate.clone())),
-    );
+    let peer = Arc::new(CompatibilityPeer(gate.clone()));
+    let engine = Engine::new(workspace.path().into(), peer.clone());
     let recheck = |command: &str| {
         engine.dispatch(Command::RecheckProvider {
             command_id: command.into(),
@@ -315,11 +320,12 @@ async fn invalid_workspace_remains_invalid_during_successful_provider_checks() {
         }
     })
     .await;
+    newer.expect("newer check did not finish");
+    let held = Arc::strong_count(&peer);
     *gate.released.lock().unwrap() = true;
     gate.resume.notify_one();
-    newer.expect("newer check did not finish");
     wait(|| gate.returned.load(Ordering::SeqCst)).await;
-    sleep(Duration::from_millis(100)).await;
+    wait_for_check_to_end(&peer, held).await;
     assert_eq!(check(&engine, "default").availability.unwrap().version, "E");
     invalid_setup();
     engine.shutdown().await;
@@ -638,15 +644,12 @@ async fn last_successful_catalog_is_display_only_and_scoped_to_the_current_run()
     fresh.shutdown().await;
 }
 
-fn setup(gate: Arc<Gate>, workspace: PathBuf) -> Engine {
-    let mut providers = ProviderRegistry::new(
-        "alpha",
-        Arc::new(Peer {
-            name: "alpha",
-            gate: Some(gate),
-        }),
-    )
-    .unwrap();
+fn setup(gate: Arc<Gate>, workspace: PathBuf) -> (Engine, Arc<Peer>) {
+    let alpha = Arc::new(Peer {
+        name: "alpha",
+        gate: Some(gate),
+    });
+    let mut providers = ProviderRegistry::new("alpha", alpha.clone()).unwrap();
     providers
         .register(
             "beta",
@@ -656,14 +659,14 @@ fn setup(gate: Arc<Gate>, workspace: PathBuf) -> Engine {
             }),
         )
         .unwrap();
-    Engine::new_with_registry(workspace, providers)
+    (Engine::new_with_registry(workspace, providers), alpha)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn late_noncooperative_check_cannot_replace_newer_or_other_instance_result() {
     let workspace = tempfile::tempdir().unwrap();
     let gate = Arc::new(Gate::default());
-    let engine = setup(gate.clone(), workspace.path().into());
+    let (engine, alpha) = setup(gate.clone(), workspace.path().into());
     engine.start_provider_checks();
     wait(|| {
         gate.entered.load(Ordering::SeqCst) && model(&engine, "beta").as_deref() == Some("beta")
@@ -675,9 +678,10 @@ async fn late_noncooperative_check_cannot_replace_newer_or_other_instance_result
     });
     wait(|| model(&engine, "alpha").as_deref() == Some("new")).await;
     let beta_before = model(&engine, "beta");
+    let held = Arc::strong_count(&alpha);
     *gate.released.lock().unwrap() = true;
     gate.resume.notify_one();
-    sleep(Duration::from_millis(100)).await;
+    wait_for_check_to_end(&alpha, held).await;
     assert!(retry.accepted);
     assert_eq!(model(&engine, "alpha").as_deref(), Some("new"));
     assert_eq!(model(&engine, "beta"), beta_before);
@@ -706,7 +710,7 @@ async fn late_noncooperative_check_cannot_replace_newer_or_other_instance_result
 async fn shutdown_waits_for_cancelled_checks_to_finish_releasing_resources() {
     let workspace = tempfile::tempdir().unwrap();
     let gate = Arc::new(Gate::default());
-    let engine = setup(gate.clone(), workspace.path().into());
+    let (engine, _alpha) = setup(gate.clone(), workspace.path().into());
     engine.start_provider_checks();
     wait(|| gate.entered.load(Ordering::SeqCst)).await;
     assert!(
@@ -718,21 +722,24 @@ async fn shutdown_waits_for_cancelled_checks_to_finish_releasing_resources() {
             .accepted
     );
     wait(|| model(&engine, "alpha").as_deref() == Some("new")).await;
-    let mut shutdown = tokio::spawn({
+    // The verdict is read inside the shutdown task when it returns, so a busy machine cannot fail
+    // a correct engine. No signal marks shutdown parked on the cancelled check, so a wrong early
+    // return gets 100 ms to happen.
+    let shutdown = tokio::spawn({
         let engine = engine.clone();
-        async move { engine.shutdown().await }
+        let gate = gate.clone();
+        async move {
+            engine.shutdown().await;
+            !*gate.released.lock().unwrap()
+        }
     });
-    let returned_early = timeout(Duration::from_millis(100), &mut shutdown)
-        .await
-        .is_ok();
+    sleep(Duration::from_millis(100)).await;
     *gate.released.lock().unwrap() = true;
     gate.resume.notify_one();
-    if !returned_early {
-        timeout(Duration::from_secs(5), shutdown)
-            .await
-            .unwrap()
-            .unwrap();
-    }
+    let returned_early = timeout(Duration::from_secs(5), shutdown)
+        .await
+        .expect("shutdown did not finish after release")
+        .unwrap();
     assert!(
         !returned_early,
         "shutdown detached a cancelled passive check"
@@ -818,10 +825,13 @@ async fn startup_defers_checks_until_owned_runtime_recovery_finishes() {
     let engine = Engine::open(workspace.path().into(), provider, root.path().into());
     wait(|| gate.entered.load(Ordering::SeqCst)).await;
     engine.start_provider_checks();
-    sleep(Duration::from_millis(100)).await;
+    // Starting a check marks it checking before `start_provider_checks` returns, so a check
+    // started during recovery would already show here.
+    let deferred = check(&engine, "default");
     let before_release = gate.checks.load(Ordering::SeqCst);
     *gate.released.lock().unwrap() = true;
     gate.resume.notify_one();
+    assert!(!deferred.checking, "{deferred:?}");
     assert_eq!(before_release, 0);
     wait(|| model(&engine, "default").as_deref() == Some("model")).await;
     assert_eq!(gate.checks.load(Ordering::SeqCst), 1);

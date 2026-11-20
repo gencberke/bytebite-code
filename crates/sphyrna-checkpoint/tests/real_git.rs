@@ -1093,15 +1093,17 @@ fn symlinked_checkpoint_namespace_cannot_load_another_repository_reference() {
 
 #[cfg(unix)]
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "needs a case-insensitive filesystem, such as default APFS"
+)]
 fn case_only_rename_uses_physical_spelling_without_changing_index() {
     use std::os::unix::fs::MetadataExt;
     let repo = Repo::new();
     repo.write("Name.txt", "content\n");
     let lower = repo.path().join("name.txt");
-    let Ok(lower_metadata) = fs::symlink_metadata(&lower) else {
-        eprintln!("case-only rename test requires a case-insensitive filesystem");
-        return;
-    };
+    let lower_metadata = fs::symlink_metadata(&lower)
+        .expect("case-only rename test requires a case-insensitive filesystem");
     assert_eq!(
         lower_metadata.ino(),
         fs::symlink_metadata(repo.path().join("Name.txt"))
@@ -1184,15 +1186,19 @@ fn linked_worktree_shared_permissions_are_not_silently_bypassed() {
 
 #[cfg(unix)]
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "needs a case-insensitive filesystem, such as default APFS"
+)]
 fn case_renamed_ignored_tracked_directory_remains_selected_and_checks_nested_repo() {
     let repo = Repo::new();
     repo.write(".gitignore", "folder/\n");
     fs::create_dir(repo.path().join("Folder")).unwrap();
     repo.write("Folder/Name.txt", "tracked\n");
-    if !repo.path().join("folder").exists() {
-        eprintln!("case-only rename test requires a case-insensitive filesystem");
-        return;
-    }
+    assert!(
+        repo.path().join("folder").exists(),
+        "case-only rename test requires a case-insensitive filesystem"
+    );
     repo.git(&["config", "--local", "core.ignoreCase", "true"]);
     repo.git(&["add", ".gitignore"]);
     repo.git(&["add", "-f", "Folder/Name.txt"]);
@@ -1229,16 +1235,20 @@ fn case_renamed_ignored_tracked_directory_remains_selected_and_checks_nested_rep
 
 #[cfg(unix)]
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "needs a case-insensitive filesystem, such as default APFS"
+)]
 fn case_only_symlink_rename_records_link_without_following_it() {
     use std::os::unix::fs::symlink;
     let repo = Repo::new();
     let outside = tempfile::tempdir().unwrap();
     fs::write(outside.path().join("secret"), b"outside").unwrap();
     symlink(outside.path().join("secret"), repo.path().join("Link")).unwrap();
-    if fs::symlink_metadata(repo.path().join("link")).is_err() {
-        eprintln!("case-only rename test requires a case-insensitive filesystem");
-        return;
-    }
+    assert!(
+        fs::symlink_metadata(repo.path().join("link")).is_ok(),
+        "case-only rename test requires a case-insensitive filesystem"
+    );
     repo.git(&["config", "--local", "core.ignoreCase", "true"]);
     repo.git(&["add", "Link"]);
     repo.commit();
@@ -1262,6 +1272,10 @@ fn case_only_symlink_rename_records_link_without_following_it() {
 
 #[cfg(unix)]
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "default APFS is case-insensitive; run with --ignored on a case-sensitive volume"
+)]
 fn case_distinct_files_remain_distinct_on_case_sensitive_filesystem() {
     let repo = Repo::new();
     repo.write("Name.txt", "upper\n");
@@ -1272,8 +1286,7 @@ fn case_distinct_files_remain_distinct_on_case_sensitive_filesystem() {
     match lower {
         Ok(_) => repo.write("name.txt", "lower\n"),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            eprintln!("case-collision test requires a case-sensitive filesystem");
-            return;
+            panic!("case-collision test requires a case-sensitive filesystem")
         }
         Err(error) => panic!("could not test filesystem case sensitivity: {error}"),
     }
@@ -1296,6 +1309,10 @@ fn case_distinct_files_remain_distinct_on_case_sensitive_filesystem() {
 
 #[cfg(unix)]
 #[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "needs a case-insensitive filesystem, such as default APFS"
+)]
 fn case_aliased_git_marker_cannot_hide_selected_nested_repository() {
     let repo = Repo::new();
     repo.write(".gitignore", "ignored/\n");
@@ -1304,10 +1321,10 @@ fn case_aliased_git_marker_cannot_hide_selected_nested_repository() {
     repo.git(&["add", "-f", "ignored/tracked.txt"]);
     git_ok(&repo.path().join("ignored"), &["init", "--quiet"]);
     let nested = repo.path().join("ignored");
-    if fs::symlink_metadata(nested.join(".GIT")).is_err() {
-        eprintln!("case-aliased Git marker test requires a case-insensitive filesystem");
-        return;
-    }
+    assert!(
+        fs::symlink_metadata(nested.join(".GIT")).is_ok(),
+        "case-aliased Git marker test requires a case-insensitive filesystem"
+    );
     fs::rename(nested.join(".git"), nested.join(".GIT")).unwrap();
     let output = git_ok(&nested, &["rev-parse", "--show-toplevel"]);
     assert_eq!(
