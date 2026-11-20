@@ -46,6 +46,10 @@ source-level findings as such.
   state, focus, motion and surface recipes of the
   [style guide](../design/STYLEGUIDE.md#controls). `pnpm check:ui` covers only
   the mechanical part; it cannot judge a design.
+- Check the system the guide's [principles](../design/STYLEGUIDE.md#principles)
+  set: surfaces separated by tone, lines only where the guide allows them, no
+  filled control on a surface of its own tone, four type sizes and two weights,
+  three radii and the 4px spacing rhythm.
 - Exercise representative empty, long and Unicode content, paths, Markdown or
   code when the change touches them. Literal content and copy must reflect the
   retained data; any omitted output must remain honestly disclosed. Do not

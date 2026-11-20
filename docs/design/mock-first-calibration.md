@@ -4,6 +4,11 @@ Status: R1 comparison, 2026-11-14; pending owner acceptance. Existing fixtures
 are unchanged. The [journey record](../journeys.md#r1-structure-and-pilot-evidence)
 owns behavior evidence and build identities. PC-01 remains provisional.
 
+**History.** This calibration predates the GEN-63 UI system pass and the
+2026-11-20 redesign ([D-53](../decisions.md#d-53-capys-frame-and-a-tone-based-design-system)).
+It is no guide to today's look; the current working revision is named in the
+[checkpoint](ui-implementation-checkpoint.md).
+
 All captures use native WebKit at 1280 × 850 CSS pixels, light/dark, reduced
 motion. Native screenshots include the host chrome strip. The completion owner
 opened the launch, work, approval and settled captures; a separate review is

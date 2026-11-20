@@ -1,7 +1,9 @@
 # UI composite
 
 Use for creating/changing a composite. Read the relevant [surface](../design/surfaces.md)
-and [style-guide](../design/STYLEGUIDE.md) sections. Consult the [Orca map](../reference/orca-screens.md)
+and [style-guide](../design/STYLEGUIDE.md) sections, starting from the guide's
+[principles](../design/STYLEGUIDE.md#principles). For the frame and the layering, the
+[Capy study](../design/capy-appearance-study.md) says why. Consult the [Orca map](../reference/orca-screens.md)
 and findings only where current design leaves a question; use [reference port](reference-port.md)
 if source investigation is needed. Check new capability scope against the inventory.
 

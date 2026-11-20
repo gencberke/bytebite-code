@@ -2,7 +2,10 @@
 
 Status: draft v2, 2026-11-13. The owner rejected the first eight-state preview
 and clarified the intended interaction (D-38). This replacement is not yet an
-approved fixture or native-app evidence.
+approved fixture or native-app evidence. It settles the flow, not the look:
+visual details follow the current [style guide](STYLEGUIDE.md), and the linked
+preview predates the 2026-11-20 redesign
+([D-53](../decisions.md#d-53-capys-frame-and-a-tone-based-design-system)).
 
 ## Only proposed flow
 

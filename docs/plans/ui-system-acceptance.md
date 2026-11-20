@@ -10,6 +10,12 @@ the owner accepts it. The owner can review the same evidence bundle for
 [GEN-15](https://linear.app/gencberke/issue/GEN-15) provider controls and
 [GEN-47](https://linear.app/gencberke/issue/GEN-47) Appearance.
 
+The 2026-11-20 redesign ([D-53](../decisions.md#d-53-capys-frame-and-a-tone-based-design-system))
+changed every fixture this plan prepares evidence for. Its native comparison
+is [GEN-130](https://linear.app/gencberke/issue/GEN-130); evidence captured
+before the redesign does not count for the new look, and the steps below apply
+to the redesigned fixtures.
+
 ## Implementation order and ownership
 
 1. Pick and record the assembled source, fixture exports, viewport and theme.

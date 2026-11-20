@@ -2,7 +2,18 @@
 
 Rules for every UI change. Token values live in `apps/desktop/src/styles/main.css` (canonical); this file documents roles and rules, not values.
 
-The visual language is adapted from Orca (see `orca-reference/` for the upstream documents). We take Orca's look: tokens, type, density, primitives, UX rules. We do not take its screen structure: Orca is organized around worktrees and terminals, Sphyrna around projects, sessions and turns. The window's frame follows the Capy desktop app instead ([Capy appearance study](capy-appearance-study.md)): a darker chrome holds the sidebar and the window bar, and one inset panel with rounded corners holds the work.
+Three references, each for one thing. T3 Code decides behavior ([D-50](../decisions.md#d-50-t3-code-is-the-default-for-unspecified-behavior)). Orca gives the primitives, the density and the UX rules (`orca-reference/` holds its upstream documents), but not its screen structure: Orca is organized around worktrees and terminals, Sphyrna around projects, sessions and turns. The Capy desktop app gives the window's frame and its layering by tone ([Capy appearance study](capy-appearance-study.md), [D-53](../decisions.md#d-53-capys-frame-and-a-tone-based-design-system)): a darker chrome holds the sidebar and the window bar, and one inset panel with rounded corners holds the work. Monochrome and the hammerhead are Sphyrna's own. Where a surface is decided, [surfaces](surfaces.md) records the owner's choice; this guide says how every surface is built.
+
+## Principles
+
+The system exists so that the next screen already looks like the rest without anyone choosing a value. Every rule below follows from one of these; when a rule seems not to fit, go back to them.
+
+1. **The work is the content; the app recedes.** Sphyrna frames a conversation and what an agent does. The chrome is darker and quieter than the panel that holds the work, and color only marks state.
+2. **Tone before line.** Layers separate by a step of tone (chrome, panel, raised, inset), so the eye reads depth without counting boxes. A line appears only where tone cannot do the job ([Surfaces](#surfaces)).
+3. **Few values, used everywhere.** Four type sizes and two weights; three radii (plus `full` for pills and `xs` for small marks); spacing on the 4px grid; five control heights, with the palette's search field the one exception. Hierarchy comes from the text color steps and position, not from new sizes. A value the system lacks becomes a token, never a one-off.
+4. **The role decides the value.** A control's height, a surface's radius and a row's padding follow from what it is (a toolbar control, a surface, a list row), so neighbours line up on their own.
+5. **Truthful and calm.** Feedback matches real state and real duration; motion is short, has a purpose and honors reduced motion; nothing moves for decoration.
+6. **Checked, not remembered.** `pnpm check:ui` enforces the mechanical part, a fixture shows each state in light and dark, and the [parity workflow](../workflows/ui-parity.md) compares the real app with it.
 
 ## Identity
 
@@ -83,8 +94,8 @@ Sidebar text has three steps:
 | Step | Token | Use for |
 | --- | --- | --- |
 | Primary | `text-sidebar-foreground` | Session titles and project names, at one size and weight. Unread titles are `font-medium`, not brighter. |
-| Secondary | `text-sidebar-secondary-foreground` | Section labels (as category labels), counts, times, state labels, branch, model. |
-| Faint | `text-muted-foreground` | Previews only. |
+| Secondary | `text-sidebar-secondary-foreground` | Section labels (as category labels), counts, times, state labels, the model, the project on an Activity card. |
+| Faint | `text-muted-foreground` | The latest-turn preview only. |
 
 ## Chat surface
 
@@ -97,7 +108,7 @@ The session view is the product's main surface and has its own token family (`ch
 - A line of the transcript (a disclosure row, a Turn bar) answers the pointer with its text and chevron only, so the conversation stays calm (`RowButton variant="quiet"`). Controls, and rows inside a card or panel, wash with `hover:bg-accent`.
 - Prose column is capped at `--chat-content-max-width`.
 
-Chat type scale, and no other sizes inside the session view:
+The conversation's content uses three sizes and no others. Controls inside the session view (buttons, pickers, menu rows) keep the interface size from [Typography](#typography).
 
 | Step             | Size | Use for                                                        |
 | ---------------- | ---- | -------------------------------------------------------------- |
@@ -112,7 +123,7 @@ One family, few sizes, two weights: hierarchy comes from the text color steps an
 | Role | Size | Weight |
 | --- | --- | --- |
 | Interface text: rows, tabs, menus, buttons, fields, card and dialog titles, settings labels | `text-row` 13px | normal; emphasis `font-medium` |
-| Meta: times, project names, model, counts, labels, captions, badges, paths | `text-xs` 12px | normal, in a secondary text step |
+| Meta: times, model, counts, the project on an Activity card, captions, badges, paths | `text-xs` 12px | normal, in a secondary text step |
 | Reading: message prose, activity rows and cards in the conversation, the composer | `text-sm` 14px | normal |
 | The one title of an empty surface (the landing) | `text-title` 20px | medium |
 
@@ -135,16 +146,16 @@ Every button, field, toggle and one-line row takes one of five heights (`--spaci
 
 | Step | Height | Role | `Button` size |
 | --- | --- | --- | --- |
-| `control-lg` | 36px | The one prominent action of a surface; the search field of a command list | `lg` |
+| `control-lg` | 36px | The one prominent action of a surface; the search field of a command list in a picker | `lg` |
 | `control-md` | 32px | Standalone actions and forms: dialog footers, request decisions, fields, the send button. Sidebar rows. | `default` |
-| `control-sm` | 28px | Toolbars and headers: titlebar, panel headers, launch pickers, notice and settings-row actions. Menu items and transcript lines. | `sm` |
+| `control-sm` | 28px | Toolbars and headers: window bar controls and Session tabs, panel headers, launch pickers, notice and settings-row actions. Menu items and transcript lines. | `sm` |
 | `control-xs` | 24px | Inside a dense row, or a block's own header or footer: the composer's toolbar, a code block's header, the status bar's icons | `xs` |
 | `control-2xs` | 20px | Inline with a line of text | `2xs` |
 
 - Write `h-control-sm`, `min-h-control-sm` or `size-control-xs`, never a raw `h-7`. Controls in one row share a step.
 - Controls keep their edge (fields, outline buttons, checkboxes, `Kbd`): it marks something to act on. Surfaces never draw one ([Surfaces](#surfaces)).
-- Spacing moves on 4px steps: `1`, `2`, `3`, `4`, `6`, `8` (4 to 32px) for padding, margins and gaps, then `12`, `16`, `24` for page layout. `0.5` and `1.5` (2 and 6px) only between an icon and its label inside a control. A row's inline padding is `px-2` or `px-3`, so text edges line up down the sidebar, a menu and a card.
-- Bars: the window bar, every panel header and the status bar (the sidebar's foot) are `h-bar` (36px). The status bar holds icons only (`StatusBarIcon`, the 24px step); each names its state in its tooltip.
+- Spacing moves on 4px steps: `1`, `2`, `3`, `4`, `6`, `8` (4 to 32px) for padding, margins and gaps, then `12`, `16`, `24` for page layout. `0.5` and `1.5` (2 and 6px) only between an icon and its label inside a control. A row's inline padding is `px-2` or `px-3`, so text edges line up down the sidebar, a menu and a card. A settings row in its well is the one wider row: `px-4` and at least 52px tall (`min-h-13`), so a label and its description sit beside their control.
+- Bars: the window bar, the side panel's header and the status bar (the sidebar's foot) are `h-bar` (36px). Controls on the window bar and the side panel's header take the `sm` step; the status bar holds icons only (`StatusBarIcon`, the `xs` step), each naming its state in its tooltip.
 - An icon-only control is an `IconButton`. Its `label` is required: it is the accessible name and the tooltip. `hint` adds a `ShortcutHint` after it.
 - A full-width row that acts is a `RowButton`: `wash` in lists, panels and cards, `quiet` for a line of the transcript, `sidebar` on the sidebar, `menu` in a popover that reads as a menu. The caller sets height and padding; hover, pressed, current, focus and disabled come from the primitive.
 - Forms: `Field` puts one label size and one gap above a control. `Input` for text, `NativeSelect` (the platform's select with the field's look) for a short list of plain values, `Switch` for on/off, `ToggleGroup` for one of a few named values.
@@ -186,8 +197,8 @@ Surfaces separate by tone, as in Capy, and the eye reads the layers without coun
 | Raised | `card`, `popover`, the composer | Cards that ask for something, menus, popovers, dialogs, the composer |
 | Inset | `inset` (`surface-inset`) | Wells inside a surface: code, output, a diff, a plan, a settings group, a list or a box inside a dialog |
 
-- A surface differs from the one beneath it by one step, never by a box. `pnpm check:ui` rejects a bare `border` or `divide-*` in a composite (`box`).
-- A line is drawn in four places only: a one-sided rule where two areas of the same tone meet (the side panel beside the conversation, a sticky header over content scrolling under it); a quiet rail on the left that marks nesting (the calls of a tool run, a request's receipt, a Markdown blockquote); an edge on a floating surface or a control; and attention (a pending request, an error, a drop target).
+- A surface differs from the one beneath it by one step, never by a box. `pnpm check:ui` rejects a bare `border` or `divide-*` in a composite (`box`); primitives and fixture files are exempt, so a fixture's own frame proves nothing about this rule.
+- A line is drawn in five places only: a one-sided rule where two areas of the same tone meet (the side panel beside the conversation, a sticky header over content scrolling under it); the Turn bar's two hairlines, which end a Turn in the transcript; a quiet rail on the left that marks nesting (the calls of a tool run, a request's receipt, a Markdown blockquote); an edge on a floating surface or a control; and attention (a pending request, an error, a drop target).
 - A filled control never sits on a surface of its own tone. An action inside a well or a card is an `outline` button; a track (a segmented choice, an off switch) is a translucent tint, so it stays a step above whatever holds it.
 - Rows inside a well are separated by space, not rules.
 
@@ -197,10 +208,10 @@ Surfaces separate by tone, as in Capy, and the eye reads the layers without coun
 | `surface-card` | A card raised off the panel: a pending request, a setup prompt. Its edge shows in light only, where card and panel share a tone; a border color class (`border-agent-question`) turns it into an attention edge. |
 | `surface-glass` | The composer and the task list docked above it: an opaque pane with a light top rim, liquid glass the transcript blurs through under the Glass composer setting (`data-composer-glass`). Nothing else. |
 | `history-fade` | Content that fades out at its foot instead of being cut: the transcript's scroller under the composer, a folded plan |
-| `surface-inset` | A well one step below its surface, with no edge: code, a command and its output, a diff, a plan, a settings group, a list or a box inside a dialog or card. `BlockHeader` is its title row. |
+| `surface-inset` | A well one step below its surface, with no edge: code, a command and its output, a diff, a plan, a settings group, a list or a box inside a dialog or card. `BlockHeader` (`components/session-timeline`) is its title row in the conversation. |
 | `menu-item`, `menu-label` | Every row and group heading of a menu, picker or command list |
 | `sidebar-row` | A selectable row on the sidebar surface |
-| `surface-panel` | The inset panel of the shell and of the settings page (`AppShell`, `SettingsPage`); nothing else. With `data-translucent` it lets the window material through. |
+| `surface-panel` | The inset panel of the shell and of the settings page (`AppShell`, `SettingsPage`); nothing else. In the shell, with `data-translucent`, it lets the window material through; the settings page stays opaque. |
 | `HammerheadArt` | The app's mark: the still ASCII hammerhead (`components/brand`), above the New session launch controls and the landing's title |
 | `text-label` | Category labels |
 
@@ -252,7 +263,7 @@ Each composite ships with a fixture (`<name>.fixture.tsx`) that renders it with 
 
 1. Follow the closest sibling in `apps/desktop/src/components/`.
 2. Check `components/ui/` for a primitive that already encodes the pattern.
-3. Check `orca-reference/` for the reasoning behind a rule. It is an unchanged upstream copy, so where it differs from this guide this guide wins: its loading icon, hand-built focus rings, hover washes, label tracking, elevation levels and button sizes are replaced by [Controls](#controls), [States](#states) and [Surfaces](#surfaces). Its file paths, lint commands and Orca-only surfaces (worktree sidebar, settings shell, Monaco, plugin themes, SSH latency) do not apply.
+3. Check the [Capy appearance study](capy-appearance-study.md) for the frame and the layering, and `orca-reference/` for the reasoning behind a control-level rule. It is an unchanged upstream copy, so where it differs from this guide this guide wins: its loading icon, hand-built focus rings, hover washes, label tracking, elevation levels and button sizes are replaced by [Controls](#controls), [States](#states) and [Surfaces](#surfaces). Its file paths, lint commands and Orca-only surfaces (worktree sidebar, settings shell, Monaco, plugin themes, SSH latency) do not apply.
 4. If a token question, `main.css` is canonical: use what is there or add a token in both light and dark.
 5. Otherwise build the closest thing from existing tokens and primitives and list the choice on the issue for the owner ([UI parity](../workflows/ui-parity.md)). Ask first only before introducing a pattern or look that nothing above covers.
 

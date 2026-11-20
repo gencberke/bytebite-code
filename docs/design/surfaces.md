@@ -8,11 +8,17 @@ strip ([Capy appearance study](capy-appearance-study.md)). After a first look th
 same day the owner moved search and New session back into the sidebar, made the
 status bar icons only, gave the composer liquid glass, put provider marks on the
 tabs and asked for a side panel that lists its tools and is remembered per
-Session. The revision below is provisional until the owner accepts its pairs.
+Session. In a third round the owner approved surfaces separated by tone instead
+of boxes, four type sizes and two weights, one radius and spacing rhythm, a
+Session row without the branch line, and the hammerhead as the app's mark. After
+an independent design review the owner approved the resulting fixtures
+([D-53](../decisions.md#d-53-capys-frame-and-a-tone-based-design-system)). The
+real app is not compared with them yet: that, and pinning the baseline, is
+[GEN-130](https://linear.app/gencberke/issue/GEN-130).
 
 ## Shell and sidebar
 
-The shell follows Capy's frame. A darker chrome holds the window bar and the sidebar; the conversation and the optional changes panel share one inset panel with rounded corners and no edge, set off the chrome by a step of tone and a small margin. The window bar runs across the top: the traffic lights and the sidebar toggle over the sidebar, then the Session tabs and the Session's actions over the panel. The sidebar opens with the search pill and the New session row, as wide rows under the window bar. The sidebar's current row is a soft fill without a border. Project tiles use initials and a fixed token palette. Project view has a pinned section, project groups in manual order (pinned projects first), and projectless Sessions below in a Recents section (D-37). Sessions within groups are newest started first; activity does not reorder them. Project names and Session titles share size, weight and indentation; space separates groups without guide lines. Top-level sections use sentence-case headings and spacing, not hairlines; the Projects heading ends with Add project. The status bar is the sidebar's foot, one row of icons after Capy's; with the sidebar hidden it runs along the bottom of the window.
+The shell follows Capy's frame. A darker chrome holds the window bar and the sidebar; the conversation and the optional side panel share one inset panel with rounded corners and no edge, set off the chrome by a step of tone and a small margin. The window bar runs across the top: the traffic lights and the sidebar toggle over the sidebar, then the Session tabs and the Session's actions over the panel. The sidebar opens with the search pill and the New session row, as wide rows under the window bar. The sidebar's current row is a soft fill without a border. Project tiles use initials and a fixed token palette. Project view has a pinned section, project groups in manual order (pinned projects first), and projectless Sessions below in a Recents section (D-37). Sessions within groups are newest started first; activity does not reorder them. Project names and Session titles share size, weight and indentation; space separates groups without guide lines. Top-level sections use sentence-case headings and spacing, not hairlines; the Projects heading ends with Add project. The status bar is the sidebar's foot, one row of icons after Capy's; with the sidebar hidden it runs along the bottom of the window.
 
 The Session tabs are one strip, after Capy's window tabs; Capy's second, inner strip is not taken. A tab shows its provider's mark and the Session's title; state stays in the sidebar row. The New session draft is one tab at most. Choosing a Session anywhere shows it in its open tab, otherwise in place of the current tab; + opens the draft in a new tab beside it. Closing the current tab selects the tab that takes its place, else the one before; the strip is never empty. Tabs are view state ([Projects and Sessions](../specs/projects-and-sessions.md#ui)).
 
@@ -71,7 +77,7 @@ visual review; it does not replace the approved baseline.
 These choices carry forward the latest approved design answers; they do not
 expand the implementation scope above.
 
-- Activity card title is `text-sm`, Project tile `size-4`, and the latest reply/status
+- Activity card title is `text-row`, Project tile `size-4`, and the latest reply/status
   is one muted line. Planned working/attention/date orderings retain their separate
   anatomy. Child Sessions expand under their parent; idle has no state icon.
 - The slash menu is above the composer, Commands before Skills, with mono tokens,
@@ -91,7 +97,7 @@ expand the implementation scope above.
   window shows behind translucent surfaces: Frosted (the system's sidebar material, the
   default) or Liquid Glass, which shows more of the desktop and reads lighter in dark
   mode (GEN-47). The window has no native title bar: the traffic lights sit on the
-  sidebar header's line, in the inset the shell reserves, and the headers drag the
+  window bar's line, in the inset the shell reserves, and the bars drag the
   window. Over a busy desktop, secondary text on a translucent
   surface moves toward the foreground so it keeps 4.5:1 at High. Neutral/Warm/Cool are
   the agreed token themes, not permission to introduce arbitrary palette values:
@@ -104,7 +110,7 @@ expand the implementation scope above.
   GEN-47).
 - The UI system pass's bolder moves (GEN-63), approved in their fixtures on
   2026-11-16: an empty surface has one 20px title (the landing; New session gave
-  its title up for the texture in the Capy revision); the
+  its title up for the hammerhead in the Capy revision); the
   composer comes forward while it holds focus; a working Turn's "Working for …"
   line carries one soft shimmer; a dialog dims and softly blurs the app behind it;
   keys are drawn as keycaps (shortcut list, palette footer). The
@@ -141,6 +147,10 @@ The parity pass records named exports, reference version and owner approval.
   and [grouped work](../../apps/desktop/src/components/session-timeline/tool-run.fixture.tsx)
 - [Approval](../../apps/desktop/src/components/session-requests/approval-card.fixture.tsx)
 - [Launch connection](../../apps/desktop/src/components/new-session/launch-connection.fixture.tsx)
+- [Shell](../../apps/desktop/src/components/app-shell/app-shell.fixture.tsx),
+  [Session tabs](../../apps/desktop/src/components/session-tabs/session-tab-strip.fixture.tsx)
+  and [side panel](../../apps/desktop/src/components/side-panel/panel-tools.fixture.tsx)
+- [Settings](../../apps/desktop/src/components/settings/settings.fixture.tsx)
 
 Legacy source comments referring to the numbered answers in `orca-screens.md`
 point to the preserved [answer record](../archive/ui-design-answers-2026-11-13.md).

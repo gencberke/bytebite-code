@@ -2,7 +2,14 @@
 
 Use for visible changes to a connected surface (D-32). Read the affected
 [surface rules](../design/surfaces.md), [style guide](../design/STYLEGUIDE.md) and
-[checkpoint](../design/ui-implementation-checkpoint.md). New/changed composites
+[checkpoint](../design/ui-implementation-checkpoint.md). The checkpoint names the
+current working revision: since 2026-11-20 it is the redesigned fixtures the
+owner approved in [D-53](../decisions.md#d-53-capys-frame-and-a-tone-based-design-system)
+for every surface. Their look is approved; states still pending on
+[GEN-30](https://linear.app/gencberke/issue/GEN-30)'s checklist stay provisional,
+and the revision is pinned when the owner accepts the native pairs
+([GEN-130](https://linear.app/gencberke/issue/GEN-130)). Every earlier pair
+predates them. New/changed composites
 also follow [UI composite](ui-composite.md). UI and engine may share one
 implementing session. A new surface or composite needs a design reviewer who is
 independent of that implementer; for other visible changes, including a new

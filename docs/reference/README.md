@@ -5,7 +5,7 @@ Two external repositories inform this project. They are read-only inputs, checke
 | Reference | Local path             | Pinned commit                              | We take                         |
 | --------- | ---------------------- | ------------------------------------------ | ------------------------------- |
 | T3 Code   | `../t3code`            | `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41` | Engine behavior, session model  |
-| Orca      | `../orca`              | `668089d638c0b72ddf43384696438f61b3b72193` | Visual language, UI conventions |
+| Orca      | `../orca`              | `668089d638c0b72ddf43384696438f61b3b72193` | Primitives, density, UI conventions |
 
 Both are MIT licensed. Anything copied or adapted is recorded in `/THIRD_PARTY_NOTICES.md`.
 

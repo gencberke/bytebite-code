@@ -1,7 +1,7 @@
 # Sphyrna
 
-A personal desktop app for directing coding agents: T3 Code behavior, Orca visual
-language, Rust engine. New implementation, not a fork. This is the shared entry
+A personal desktop app for directing coding agents: T3 Code behavior, a monochrome
+look in Capy's frame built on Orca's primitives, Rust engine. New implementation, not a fork. This is the shared entry
 for every harness; [CLAUDE.md](CLAUDE.md) imports it. The repo is shared memory;
 old chats, private notes and Obsidian are not prerequisites.
 
@@ -102,7 +102,7 @@ table below when the change grows past that.
 | Change engine, host or app structure | [Planned structure changes](docs/architecture.md#planned-structure-changes) and the invariants above them. |
 | Change product scope, behavior or terms | Relevant [product](docs/product.md), [glossary](docs/glossary.md), [roadmap](docs/roadmap.md), inventory and decisions via the [map](docs/README.md); affected domain spec. |
 | Implement engine behavior | [Engine workflow](docs/workflows/engine-slice.md), affected [spec](docs/specs/README.md), relevant [architecture](docs/architecture.md) boundaries. |
-| Change anything visible | Relevant [style guide](docs/design/STYLEGUIDE.md), [surface](docs/design/surfaces.md), [checkpoint](docs/design/ui-implementation-checkpoint.md), and [parity workflow](docs/workflows/ui-parity.md). New/changed composites also use [UI composite](docs/workflows/ui-composite.md). |
+| Change anything visible | Relevant [style guide](docs/design/STYLEGUIDE.md) (its principles first), [surface](docs/design/surfaces.md), [checkpoint](docs/design/ui-implementation-checkpoint.md), and [parity workflow](docs/workflows/ui-parity.md); the [Capy study](docs/design/capy-appearance-study.md) for why the frame looks as it does. New/changed composites also use [UI composite](docs/workflows/ui-composite.md). |
 | Review or fix UI interaction or accessibility | [Focused UI review](docs/workflows/ui-review.md); connected visual parity also uses [UI parity](docs/workflows/ui-parity.md). |
 | Substantial, cross-layer or delegated work; handoff or uncertain owner choice | Relevant [working agreement](docs/working-agreement.md) sections and active plan. Routine solo edits need no extra coordination ceremony. |
 | Choose or run checks | [Testing policy](docs/testing.md); runner details only for the selected checks. |

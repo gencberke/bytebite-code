@@ -16,7 +16,7 @@ file, not every document in a category.
 | Agreed behavior / technical boundaries | Domain [specs](specs/README.md) / [architecture](architecture.md) |
 | Open code structure changes | [Planned structure changes](architecture.md#planned-structure-changes), tracked under GEN-55 |
 | How design, engine and the real app meet | [Separate tracks](workflows/journey.md#design-and-engine-on-separate-tracks) |
-| Visual rules and engine requirements | [Style guide](design/STYLEGUIDE.md), [surfaces](design/surfaces.md), [engine needs](design/engine-needs.md) |
+| Design principles, visual rules and engine requirements | [Style guide](design/STYLEGUIDE.md), [surfaces](design/surfaces.md), [Capy study](design/capy-appearance-study.md) for the frame, [engine needs](design/engine-needs.md) |
 | Each surface's pinned design revision and acceptance state | [UI checkpoint](design/ui-implementation-checkpoint.md) |
 | Work, handoffs and owner decisions | [Working agreement](working-agreement.md), task [workflows](workflows/README.md) |
 | Check selection / execution details | [Testing policy](testing.md) / [native testing guide](testing-native.md) |

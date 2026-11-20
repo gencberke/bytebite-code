@@ -3,9 +3,14 @@
 The owner examined the installed Capy Mac app as a second visual reference and,
 on 2026-11-20, chose its frame and distribution for Sphyrna. The first candidate
 only recolored the existing shell; the connected revision below changes the
-shared composites, so the fixtures and the real app move together. It is
-provisional until the owner accepts its pairs in the design walk-through
-([GEN-30](https://linear.app/gencberke/issue/GEN-30)).
+shared composites, so the fixtures and the real app move together. The owner
+approved the resulting fixtures in the design walk-through
+([GEN-30](https://linear.app/gencberke/issue/GEN-30),
+[D-53](../decisions.md#d-53-capys-frame-and-a-tone-based-design-system)).
+Comparing the real app with them, and pinning the baseline, is
+[GEN-130](https://linear.app/gencberke/issue/GEN-130). How the system is built is
+in the [style guide](STYLEGUIDE.md); the choices per surface are in
+[surfaces](surfaces.md).
 
 ## What Capy showed
 
@@ -42,10 +47,10 @@ observations of the UI for those turns.
   window bar, one inset panel with rounded corners for the work, sentence-case
   section headings with their action, a soft current row, the status bar as the
   sidebar's foot (a row of icons), a borderless user
-  bubble, the centered Turn bar, a rounded-square send button and the empty
-  New session texture.
+  bubble, the centered Turn bar, a rounded-square send button and a mark on the
+  empty New session canvas.
 - **Color:** Sphyrna stays monochrome. Capy's orange accent is not taken; the
-  texture is ink of the text color.
+  mark is ink of the text color.
 - **Tabs:** one Session tab strip, after Capy's window tabs. Capy's second, inner
   strip of thread tools is not taken: Changes stays the right side of the panel.
 - **Kept from Sphyrna:** the model picker with its effort and options panel, the
@@ -57,6 +62,14 @@ observations of the UI for those turns.
   its liquid glass is a Transparency setting, off by default. Tabs show the provider's mark instead of state. The side panel
   lists its tools and each Session remembers its own, as T3 Code's right panel
   does.
+- **Third round, same day:** Capy's cohesion carried into the system. Surfaces
+  separate by a step of tone instead of a box; four type sizes and two weights;
+  radii of 8, 12 and 16 px and spacing on 4 px steps. A Session row lost its
+  branch line. The dither texture on New session gave way to Sphyrna's own mark,
+  the still ASCII hammerhead from its first app, which is also the app icon.
+- **Approved:** after an independent design review and its fixes, the owner
+  approved the fixtures. An open Session's branch is not shown for now, and
+  Pinned rows omit their Project.
 
 ## The connected revision
 
@@ -92,7 +105,8 @@ Bot design. [Bot glossary entry](../glossary.md#agents)
 
 Run `pnpm --dir apps/desktop fixtures`. The shell states are in
 `components/app-shell/app-shell` (settled, working with an approval, collapsed,
-New session, Changes open, landing and the translucent states) and the strip
+New session, Changes open, the side panel's tools, landing, the glass composer
+and the translucent states) and the strip
 alone in `components/session-tabs/session-tab-strip`. The first, recolor-only
 candidate fixture was removed once the direction was chosen; its commit is
 `b7c1121`. Compare in light and dark with Neutral, Warm and Cool, and follow the

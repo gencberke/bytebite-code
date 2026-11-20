@@ -1,6 +1,6 @@
 # What the UI needs from the engine
 
-This is the data and capability needs list for UI composites. The connected scope and parity evidence are in [the checkpoint](ui-implementation-checkpoint.md); open work is tracked in Linear ([tracking](../workflows/tracking.md)). The engine track checks these needs when writing a spec or contract; the UI track updates them as surfaces change.
+This is the data and capability needs list for UI composites. What each surface looks like is in [surfaces](surfaces.md) and the [style guide](STYLEGUIDE.md); the connected scope and parity evidence are in [the checkpoint](ui-implementation-checkpoint.md); open work is tracked in Linear ([tracking](../workflows/tracking.md)). The engine track checks these needs when writing a spec or contract; the UI track updates them as surfaces change.
 
 It is a list of needs, not a contract. Contracts are Rust types in the contracts crate and their TypeScript is generated ([architecture.md](../architecture.md), "UI and engine seam"). Each surface's view types are in its `apps/desktop/src/components/<feature>/<feature>-view.ts`; a mapping module turns contracts into those view types (roadmap U3). The engine does not have to match the view types field by field. Formatting (relative times, sizes, "2m") stays on the UI side unless a row says otherwise.
 
@@ -18,9 +18,9 @@ Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.
 
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
-| Session list | Per session: id, title, project, branch or worktree name, model, provider instance, last activity time, unread, child count, state. | Real sidebar summary/selection is wired; Project membership, pins and unread are wired by Group 2; branch/child management and activity cards remain later. |
+| Session list | Per session: id, title, project, worktree name (a plain branch is not shown in rows), model, provider instance, last activity time, unread, child count, state, the latest turn's text. | Real sidebar summary/selection is wired; Project membership, pins and unread are wired by Group 2; the latest turn's text has no engine source yet ([GEN-123](https://linear.app/gencberke/issue/GEN-123)); worktree/child management and activity cards remain later. |
 | Session state | One of working, needs approval, needs answer, done, failed, error, delivery unconfirmed, idle. | Working, needs approval, needs answer, done, failed and idle are wired from the agreed lifecycle. Error and delivery-unconfirmed states and activity sorting remain later. |
-| Card preview | One line: why the session needs the user, or the latest reply. | The engine or the mapping may cut it. |
+| Latest turn line | One line on a row and an Activity card: the latest turn, or why the Session needs the user. The UI shortens it from the right by the child count, worktree mark, model and mark. | The engine or the mapping may cut it. No engine source yet ([GEN-123](https://linear.app/gencberke/issue/GEN-123)). |
 | Pinning, unread, rename, archive, delete | Rename/pin/read/delete commands are wired. Archive and optional worktree removal remain later. | Group 2 deletes Sphyrna history only, preserving workspace files and provider history. Generated titles remain X13. |
 | Projects | Id, name, color from the fixed project palette, initials. | Color and initials can be UI-derived if the engine has no field for them. |
 | Fork | A command from a session, optionally from a point in it. | Orchestration, "Fork". |
@@ -106,12 +106,12 @@ for the first real view. C3 exact Revert remains deferred beyond M1 (D-41).
 
 ## Status bar
 
-`components/status-bar/`. Answer 15.
+`components/status-bar/`. Answer 15. The status bar is icons only; the real app shows only the icons it can back, today Settings.
 
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
 | Resource usage | CPU and memory of Sphyrna and the provider processes it runs, in total and per live session. | X16, moved from M3 to M2 by D-39; measurement still needs a spec. |
-| Working sessions | The number of sessions with a running turn. | Derivable from session states. |
+| Usage | Per provider: plan and its usage limits (a 5-hour and a weekly window), the used share and when each resets. | Pending design; no engine source ([GEN-113](https://linear.app/gencberke/issue/GEN-113)). |
 | Keep computer awake | Mode (on, agent, off) and whether it is active now; setting the mode. | R7/M2 (D-39); needs a shell/engine capability and lifecycle spec. |
 
 ## Settings
@@ -120,7 +120,7 @@ for the first real view. C3 exact Revert remains deferred beyond M1 (D-41).
 
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
-| Stored settings | Sidebar view and activity order, keep running when the window closes, auto-continue, theme, color theme, motion, transparency (two switches and an amount), detail levels, notifications. | Some are UI-only; where they are stored is the engine's or the shell's call. |
+| Stored settings | Sidebar view and activity order, keep running when the window closes, auto-continue, theme, color theme, motion, transparency (sidebar, conversation and Glass composer switches, an amount and a material), each Session's side panel (`sidePanels`), detail levels, notifications. | Some are UI-only; where they are stored is the engine's or the shell's call. |
 | Provider instances | Per instance: command, status (ready with version, not found, signed out with a hint), and a check-again command. | P2/P4: automatic startup/settings-change checks plus create/edit/remove flow still need specs and designs. |
 | Title generation | One global provider-instance/model selection; generating, fallback and manually renamed title states. | X13/D-39: separate from the coding conversation; first-message fallback and manual rename are preserved. |
 | Editor and local logs | Preferred editor and actionable file/line-open failures; access to local error logs. | CL11/X21/X15, M1. The settings surfaces are still missing. |
@@ -129,4 +129,4 @@ for the first real view. C3 exact Revert remains deferred beyond M1 (D-41).
 
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
-| Overlay titlebar | The window draws no title bar of its own; the macOS traffic lights sit over the shell's 36 px header, which reserves their inset and is the drag region. | PAR-1. The host configuration sets the overlay title bar, hidden title and traffic-light position (`src-tauri/tauri.conf.json`); how it looks in the running app has not been compared. Host-owned. |
+| Window bar (overlay title bar) | The window draws no title bar of its own; the macOS traffic lights sit on the 36 px window bar, which reserves their inset and is the drag region. Session tabs are view state and need nothing stored. | PAR-1. The host configuration sets the overlay title bar, hidden title and traffic-light position (`src-tauri/tauri.conf.json`); how it looks in the running app has not been compared. Host-owned. |

@@ -9,6 +9,16 @@ The [parity workflow](../workflows/ui-parity.md) defines the comparison;
 [separate tracks](../workflows/journey.md#design-and-engine-on-separate-tracks)
 says when a feature may close. Open work is in Linear.
 
+**Current working revision (2026-11-20):** every surface of the real app is
+compared with the fixtures as merged into `main` in `e2ce4c6`: the redesign the
+owner approved in [D-53](../decisions.md#d-53-capys-frame-and-a-tone-based-design-system)
+([Capy appearance study](capy-appearance-study.md), [style guide](STYLEGUIDE.md),
+[surfaces](surfaces.md)). The owner approved the look of these fixtures; states the GEN-30 checklist still lists as pending keep that status. No surface has been compared natively
+against it and no real-app pair is accepted; that pass, and pinning the baseline, is
+[GEN-130](https://linear.app/gencberke/issue/GEN-130). Every comparison below,
+the surface table included, predates it and is history, as is the earlier
+[mock-first register](mock-first-baseline.md) of working states.
+
 **What is connected (code scan, 2026-11-20):** entries below that call these
 fixture-only or unconnected are out of date. Connected in the real app: bounded
 paging with the top-edge loader, the queue (add, remove, resume), permission and
@@ -19,7 +29,7 @@ and option changes, Fork, attachments, the slash menu, search, the Activity
 view, question Cancel, and the restart Continue/Cancel notice. This is what the
 source contains, not a visual comparison.
 
-**Where the design contract stands (2026-11-15):** no fixture revision is
+**Where the design contract stood (2026-11-15, superseded by the current working revision above):** no fixture revision was
 approved as the baseline yet, and no parity pass has been accepted. The owner
 rejected the connected sidebar, Session card, composer and conversation flow on
 2026-11-13 and asked for a surface-by-surface design walk-through before
@@ -40,8 +50,10 @@ removed by the owner). Not compared natively; not accepted.
 surface's fixture changed: boxes became tone steps (`surface-panel`,
 `surface-inset`, `surface-card`), text moved to four sizes and two weights, radii
 to 8/12/16 px, spacing to 4 px steps; Session rows and Activity cards lost the
-branch line, and the hammerhead replaced the New session dot texture. Every
-comparison below predates it. Not compared natively; not accepted.
+branch line, and the hammerhead replaced the New session dot texture. After an
+independent design review and its fixes the owner approved these fixtures
+(D-53); they reached `main` in `e2ce4c6`. Every comparison below predates it.
+Not compared natively; not accepted.
 
 On 2026-11-15 the owner chose to deliver that walk-through as an acceptance
 sub-issue of [GEN-63](https://linear.app/gencberke/issue/GEN-63), together with the

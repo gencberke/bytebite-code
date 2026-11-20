@@ -1,8 +1,9 @@
 # UI development tooling
 
 Use these optional tools for a particular component or interaction. The
-[fixture gallery](../design/ui-implementation-checkpoint.md) remains the visual
-reference; [testing](../testing.md) and [UI parity](ui-parity.md) govern product
+fixture gallery remains the visual reference: the [style guide](../design/STYLEGUIDE.md)
+holds its rules and the [checkpoint](../design/ui-implementation-checkpoint.md)
+names its current working revision; [testing](../testing.md) and [UI parity](ui-parity.md) govern product
 acceptance. Existing fixture states keep their previous approval status.
 
 ## Interactive previews
@@ -15,9 +16,9 @@ and motion choices. Both local servers bind to loopback and may choose another
 port if one is occupied. Restart Cosmos after adding a new fixture directory if
 the running server does not discover it.
 
-The selected [working baseline](../design/mock-first-baseline.md#fixture-register)
-states use the original gallery fixtures, including the gallery frame and its
-declared width. The small adapter repeats the gallery's frame styles; keep them
+The Cosmos adapters cover a selection of the gallery's fixture modules (not yet
+`session-tabs`, `side-panel` or `ui/controls`) and render the original gallery
+fixtures, including the gallery frame and its declared width. The small adapter repeats the gallery's frame styles; keep them
 in sync if the gallery frame changes. Explicitly pending additions are left in
 the gallery for their existing review; displaying a working reference in Cosmos
 does not approve it.

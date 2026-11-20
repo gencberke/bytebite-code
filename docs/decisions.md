@@ -46,6 +46,8 @@ Status: accepted
 
 `apps/desktop/src/styles/main.css` and [STYLEGUIDE.md](design/STYLEGUIDE.md) are adapted from Orca at the pinned commit. Orca's information architecture (worktrees, terminals, tabs) is not adopted; Sphyrna's structure follows the session-first model.
 
+2026-11-20: [D-53](#d-53-capys-frame-and-a-tone-based-design-system) adds Capy's frame and the tone-based system on top. Orca's primitives, density and UX rules remain; the token values are now Sphyrna's own.
+
 ## D-6: Sessions stay with their provider
 
 Status: accepted
@@ -971,3 +973,42 @@ The owner delegated the legacy migration choice. At the first upgrade each
 pre-existing built-in Session adopts the CLI directory resolved at that time.
 New Sessions capture the directory on creation. Older releases recorded no
 directory with which to check the initial adoption.
+
+## D-53: Capy's frame and a tone-based design system
+
+Status: accepted
+
+Owner, 2026-11-20, in the [GEN-30](https://linear.app/gencberke/issue/GEN-30)
+design walk-through, after examining the Capy desktop app as a second visual
+reference ([Capy appearance study](design/capy-appearance-study.md)).
+
+- **Frame.** Sphyrna takes Capy's frame and distribution, not only its colors:
+  a darker chrome holds the sidebar, the window bar and the status bar, and one
+  edgeless inset panel holds the work. It stays monochrome and keeps its model
+  picker. One Session tab strip replaces Capy's two; search and New session sit
+  at the top of the sidebar; the status bar is icons only; the side panel lists
+  its tools and each Session keeps its own across restarts, as T3 Code does.
+- **System.** Surfaces separate by a step of tone instead of a box; lines are
+  kept for the few places tone cannot separate. Four type sizes and two weights,
+  radii of 8, 12 and 16 px, spacing on 4 px steps. `pnpm check:ui` enforces the
+  mechanical part.
+- **Rows.** A Session row keeps two lines: title, state and time; then the
+  latest turn with what runs it. A plain branch is not shown, in rows or for an
+  open Session, until the owner asks for it. Pinned rows omit their Project.
+- **Identity.** The app's mark is the still ASCII hammerhead from Sphyrna's first
+  app, also the app icon. The app is to be renamed "bytebite code" later
+  ([GEN-124](https://linear.app/gencberke/issue/GEN-124)).
+
+Why: the owner wanted the app to read as one calm product. Tone steps let the
+eye find the layers without counting lines, and a small fixed set of values
+lets a new screen match the others without new choices. The
+[style guide](design/STYLEGUIDE.md#principles) states these as principles.
+
+The owner approved the resulting fixtures after an independent design review.
+This approves the direction and the look of its fixtures as surface choices
+([surfaces](design/surfaces.md)); states the GEN-30 checklist still lists as
+pending keep that status. It does not verify the real app: matching every
+connected surface and pinning the baseline with the owner's acceptance of the
+native pairs is [GEN-130](https://linear.app/gencberke/issue/GEN-130). The
+product summary's "look from Orca" now means Orca's primitives, density and UX
+rules inside this frame.

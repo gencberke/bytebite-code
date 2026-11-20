@@ -1,4 +1,10 @@
-# Mock-first working visual baseline
+# Mock-first visual baseline register (history)
+
+This register is history: it predates the GEN-63 UI system pass and the
+2026-11-20 redesign ([D-53](../decisions.md#d-53-capys-frame-and-a-tone-based-design-system)).
+The current working revision is named in the
+[checkpoint](ui-implementation-checkpoint.md), the rules are in the
+[style guide](STYLEGUIDE.md).
 
 Working revision: `0b2c1e79371260b101d9bf5bf71d806b987c17e9` (2026-11-14).
 This is PC-01 in the [archived recovery plan](../archive/architecture-recovery-2026-11-15.md#pending-owner-choices-and-delivery-gates),
@@ -20,6 +26,9 @@ The working revision predates the GEN-63 UI system pass (`78654d5`), which
 changed how every composite renders while keeping its states. The register
 below still lists the states; a new comparison pins a later provisional
 revision ([UI parity](../workflows/ui-parity.md)) rather than this one.
+
+The 2026-11-20 redesign also added and renamed fixture modules and states, so
+the register below is not today's state list either.
 
 ## Fixture register
 

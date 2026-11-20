@@ -20,6 +20,15 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Side panel     | The panel on the right of the inset panel beside a Session. It lists its tools (Changes today) or shows one; each Session remembers its own, across restarts. | T3 Code's right panel, per thread; Sphyrna lists only the tools it has. |
 | Request        | Something the agent is waiting on from the user: an approval or a question. It is pending, resolved, expired or cancelled. | T3 Code: RuntimeRequest.                                             |
 
+## Shell
+
+| Term | Meaning | Note |
+| --- | --- | --- |
+| Chrome | The darker frame of the window: the sidebar, the window bar and the status bar. It recedes behind the work. | Capy's frame ([D-53](decisions.md#d-53-capys-frame-and-a-tone-based-design-system)). |
+| Window bar | The bar across the top of the window: the traffic lights, the sidebar toggle, the Session tabs and the Session's actions. The window has no native title bar. | Older docs say "titlebar". |
+| Inset panel | The one edgeless panel with rounded corners that holds the work: the conversation, the side panel, the settings pages. | `surface-panel` in the [style guide](design/STYLEGUIDE.md#surfaces). |
+| Status bar | The sidebar's foot: a row of icons, each naming its state in its tooltip. | Shows only what the app can back. |
+
 ## Providers
 
 | Term              | Meaning                                                                                                                   | Note                                                                 |
