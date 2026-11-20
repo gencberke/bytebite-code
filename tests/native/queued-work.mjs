@@ -10,9 +10,21 @@ const stored = (app, id) => inspect(app).history.sessions.find((session) => sess
 const starts = async (app) =>
   (await app.records()).filter((record) => record.direction === 'out' && record.message.method === 'turn/start')
 
+// The composer ignores Enter while it refuses new work, for example while a provider check is in
+// flight; a working Turn shows that only as Stop without its "Enter to queue" hint. Press Enter
+// once the composer accepts the draft and has focus, as a reader would after seeing the hint.
+const acceptsDraft =
+  '[data-slot="tooltip-trigger"][aria-label="Stop the agent"], button[aria-label="Queue"]:not([disabled])'
+
 async function enqueue(app, text, count) {
   await message(app).setValue(text)
   await message(app).click()
+  await until(
+    async () =>
+      (await app.browser.$(acceptsDraft).isExisting()) &&
+      (await app.browser.execute(() => document.activeElement?.matches('textarea[aria-label="Message"]'))),
+    'composer accepts the draft'
+  )
   await app.browser.keys('Enter')
   await until(async () => (await queue(app).$$('li')).length === count, `${count} queued messages`)
   assert.equal(await message(app).getValue(), '', 'accepted enqueue clears only its submitted draft')
@@ -124,24 +136,29 @@ async function captureRegion(app, id, selector, source = 'app') {
   const { browser } = app
   await browser.$(selector).waitForDisplayed()
   for (const theme of ['light', 'dark']) {
-    const bounds = await browser.execute(
-      (selector, dark) => {
-        document.documentElement.classList.toggle('dark', dark)
-        document.documentElement.dataset.motion = 'reduced'
-        for (const animation of document.getAnimations()) {
-          if (animation.effect?.getTiming().iterations !== Infinity) {
-            try {
-              animation.finish()
-            } catch {
-              // Detached element.
+    // The region can re-render between its first display and this read; read it again until present.
+    const bounds = await until(
+      () =>
+        browser.execute(
+          (selector, dark) => {
+            document.documentElement.classList.toggle('dark', dark)
+            document.documentElement.dataset.motion = 'reduced'
+            for (const animation of document.getAnimations()) {
+              if (animation.effect?.getTiming().iterations !== Infinity) {
+                try {
+                  animation.finish()
+                } catch {
+                  // Detached element.
+                }
+              }
             }
-          }
-        }
-        const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect()
-        return { rect: { x, y, width, height }, viewport: { width: innerWidth, height: innerHeight } }
-      },
-      selector,
-      theme === 'dark'
+            const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect()
+            return { rect: { x, y, width, height }, viewport: { width: innerWidth, height: innerHeight } }
+          },
+          selector,
+          theme === 'dark'
+        ),
+      `${id} region in view`
     )
     const name = `gen19-${source}-${id}-${theme}`
     app.result.gen19Captures ??= {}
