@@ -209,8 +209,8 @@
   --chat-composer-mix: 0%;
   --chat-composer-base: var(--chat-canvas);
   --chat-composer-border-mix: 11%;
-  /* The composer's glass (surface-glass): how much of its pane covers what passes beneath. */
-  --glass-alpha: 64%;
+  /* The composer's glass (surface-glass); the transparency preset sets how much shows through. */
+  --glass-shift: 0%;
   --glass-rim: rgb(255 255 255 / 0.9);
   --glass-sheen: rgb(255 255 255 / 0.55);
   --glass-shade: rgb(0 0 0 / 0.03);
@@ -302,7 +302,8 @@
   --chat-composer-mix: 4%;
   --chat-composer-base: transparent;
   --chat-composer-border-mix: 9%;
-  --glass-alpha: 50%;
+  /* Dark glass needs less tint for the transcript beneath to read through. */
+  --glass-shift: 14%;
   --glass-rim: rgb(255 255 255 / 0.1);
   --glass-sheen: rgb(255 255 255 / 0.035);
   --glass-shade: rgb(0 0 0 / 0.3);
@@ -430,14 +431,17 @@
 [data-transparency='low'] {
   --translucent-sidebar: 80%;
   --translucent-conversation: 88%;
+  --translucent-composer: 84%;
 }
 [data-transparency='medium'] {
   --translucent-sidebar: 60%;
   --translucent-conversation: 75%;
+  --translucent-composer: 66%;
 }
 [data-transparency='high'] {
   --translucent-sidebar: 40%;
   --translucent-conversation: 60%;
+  --translucent-composer: 50%;
 }
 /*
  * Over the window material a translucent surface reads lighter or darker than its token, so its
@@ -596,11 +600,7 @@
     var(--chat-source-foreground) var(--chat-composer-border-mix),
     transparent
   );
-  --chat-glass-surface: color-mix(
-    in srgb,
-    color-mix(in srgb, var(--chat-source-foreground) var(--chat-composer-mix), var(--chat-canvas)) var(--glass-alpha),
-    transparent
-  );
+  --chat-glass-base: color-mix(in srgb, var(--chat-source-foreground) var(--chat-composer-mix), var(--chat-canvas));
   --chat-focus-ring: color-mix(in srgb, var(--chat-source-foreground) 50%, var(--chat-canvas));
   --chat-warning: color-mix(in srgb, var(--status-warning) 70%, var(--chat-source-foreground));
   --chat-unread: color-mix(in srgb, var(--callout-note) 70%, var(--chat-source-foreground));
@@ -935,20 +935,23 @@
 }
 
 /*
- * The composer's liquid glass (owner choice 2026-11-20): a tinted pane that blurs and brightens
- * what passes beneath it, a sheen and a light rim along its top edge, a darker rim along its foot
- * and a soft drop. The rims sit on ::after, so a field's focus recipe can change the drop and the border.
- * Without backdrop filters it is the same pane at its tint, still readable.
+ * The composer's surface, floating over the transcript: a pane with a light rim and sheen along
+ * its top edge, a darker rim along its foot and a soft drop. The rims and the sheen sit on
+ * ::before behind the content, so text keeps its contrast and a field's focus recipe can still
+ * change the drop and the border. With the Glass composer setting (AppShell's
+ * data-composer-glass) it turns to liquid glass: the transcript beneath shows through, blurred,
+ * by the transparency preset's amount. Without that setting nothing is blurred.
  */
 @utility surface-glass {
   position: relative;
+  isolation: isolate;
   border: 1px solid var(--chat-composer-border);
-  background-color: var(--chat-glass-surface);
-  backdrop-filter: blur(10px) saturate(1.8);
+  background-color: var(--chat-glass-base);
   box-shadow: var(--elevation-glass);
-  &::after {
+  &::before {
     position: absolute;
     inset: 0;
+    z-index: -1;
     border-radius: inherit;
     pointer-events: none;
     content: '';
@@ -956,6 +959,14 @@
     box-shadow:
       inset 0 1px 0 0 var(--glass-rim),
       inset 0 -1px 0 0 var(--glass-shade);
+  }
+  [data-composer-glass] & {
+    background-color: color-mix(
+      in srgb,
+      var(--chat-glass-base) calc(var(--translucent-composer, 100%) - var(--glass-shift)),
+      transparent
+    );
+    backdrop-filter: blur(10px) saturate(1.8);
   }
 }
 

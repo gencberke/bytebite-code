@@ -32,14 +32,31 @@ const activityOrderChoices: ChoiceView<ActivityOrderSetting>[] = [
 ]
 
 /** The sidebar's view (answer 12), the window-close behavior (D-11) and restart continuation (O10). */
-export function GeneralSettings({ value, onValueChange }: { value: GeneralSettingsValue; onValueChange: (value: GeneralSettingsValue) => void }) {
+export function GeneralSettings({
+  value,
+  onValueChange
+}: {
+  value: GeneralSettingsValue
+  onValueChange: (value: GeneralSettingsValue) => void
+}) {
   return (
     <>
       <SettingsGroup title="Sidebar">
-        <SettingsRow label="View" description={`Sessions under their projects, or sorted by what they need from you. ${shortcutHint}`}>
-          <SettingsChoice label="Sidebar view" value={value.sidebarView} choices={sidebarViewChoices} onValueChange={(sidebarView) => onValueChange({ ...value, sidebarView })} />
+        <SettingsRow
+          label="View"
+          description={`Sessions under their projects, or sorted by what they need from you. ${shortcutHint}`}
+        >
+          <SettingsChoice
+            label="Sidebar view"
+            value={value.sidebarView}
+            choices={sidebarViewChoices}
+            onValueChange={(sidebarView) => onValueChange({ ...value, sidebarView })}
+          />
         </SettingsRow>
-        <SettingsRow label="Activity order" description="Needs you, Working and Recent; or Working, then Today, Yesterday and older.">
+        <SettingsRow
+          label="Activity order"
+          description="Needs you, Working and Recent; or Working, then Today, Yesterday and older."
+        >
           <SettingsChoice
             label="Activity order"
             value={value.activityOrder}
@@ -49,11 +66,25 @@ export function GeneralSettings({ value, onValueChange }: { value: GeneralSettin
         </SettingsRow>
       </SettingsGroup>
       <SettingsGroup title="Sessions">
-        <SettingsRow label="Keep sessions running when the window closes" description="Running turns go on in the background and the sidebar shows their state when you return.">
-          <Switch aria-label="Keep sessions running when the window closes" checked={value.keepRunning} onCheckedChange={(keepRunning) => onValueChange({ ...value, keepRunning })} />
+        <SettingsRow
+          label="Keep sessions running when the window closes"
+          description="Running turns go on in the background and the sidebar shows their state when you return."
+        >
+          <Switch
+            aria-label="Keep sessions running when the window closes"
+            checked={value.keepRunning}
+            onCheckedChange={(keepRunning) => onValueChange({ ...value, keepRunning })}
+          />
         </SettingsRow>
-        <SettingsRow label="Continue interrupted turns automatically" description="After a restart, a turn that was cut off continues after a short countdown, when its provider allows it.">
-          <Switch aria-label="Continue interrupted turns automatically" checked={value.autoContinue} onCheckedChange={(autoContinue) => onValueChange({ ...value, autoContinue })} />
+        <SettingsRow
+          label="Continue interrupted turns automatically"
+          description="After a restart, a turn that was cut off continues after a short countdown, when its provider allows it."
+        >
+          <Switch
+            aria-label="Continue interrupted turns automatically"
+            checked={value.autoContinue}
+            onCheckedChange={(autoContinue) => onValueChange({ ...value, autoContinue })}
+          />
         </SettingsRow>
       </SettingsGroup>
     </>
@@ -87,6 +118,8 @@ export type AppearanceSettingsValue = {
   /** Answer 18: the window's native macOS material shows through (GEN-47). */
   translucentSidebar: boolean
   translucentConversation: boolean
+  /** The composer as liquid glass over the transcript (owner choice 2026-11-20). */
+  translucentComposer: boolean
   transparency: TransparencyLevel
   material: WindowMaterialSetting
 }
@@ -112,25 +145,58 @@ const paletteChoices: ChoiceView<PaletteSetting>[] = [
 ]
 
 /** Theme, color theme, motion and transparency (orca-screens.md, answer 18). */
-export function AppearanceSettings({ value, onValueChange }: { value: AppearanceSettingsValue; onValueChange: (value: AppearanceSettingsValue) => void }) {
+export function AppearanceSettings({
+  value,
+  onValueChange
+}: {
+  value: AppearanceSettingsValue
+  onValueChange: (value: AppearanceSettingsValue) => void
+}) {
+  const window = value.translucentSidebar || value.translucentConversation
+  const any = window || value.translucentComposer
   return (
     <>
       <SettingsGroup title="Appearance">
         <SettingsRow label="Theme">
-          <SettingsChoice label="Theme" value={value.theme} choices={themeChoices} onValueChange={(theme) => onValueChange({ ...value, theme })} />
+          <SettingsChoice
+            label="Theme"
+            value={value.theme}
+            choices={themeChoices}
+            onValueChange={(theme) => onValueChange({ ...value, theme })}
+          />
         </SettingsRow>
         <SettingsRow label="Color theme" description="Tints the neutral surfaces, in light and in dark.">
-          <SettingsChoice label="Color theme" value={value.palette} choices={paletteChoices} onValueChange={(palette) => onValueChange({ ...value, palette })} />
+          <SettingsChoice
+            label="Color theme"
+            value={value.palette}
+            choices={paletteChoices}
+            onValueChange={(palette) => onValueChange({ ...value, palette })}
+          />
         </SettingsRow>
-        <SettingsRow label="Motion" description="Reduced turns off animations such as the word fade while a reply streams.">
-          <SettingsChoice label="Motion" value={value.motion} choices={motionChoices} onValueChange={(motion) => onValueChange({ ...value, motion })} />
+        <SettingsRow
+          label="Motion"
+          description="Reduced turns off animations such as the word fade while a reply streams."
+        >
+          <SettingsChoice
+            label="Motion"
+            value={value.motion}
+            choices={motionChoices}
+            onValueChange={(motion) => onValueChange({ ...value, motion })}
+          />
         </SettingsRow>
       </SettingsGroup>
       <SettingsGroup title="Transparency">
         <SettingsRow label="Translucent sidebar" description="The desktop shows through the sidebar, blurred.">
-          <Switch aria-label="Translucent sidebar" checked={value.translucentSidebar} onCheckedChange={(translucentSidebar) => onValueChange({ ...value, translucentSidebar })} />
+          <Switch
+            aria-label="Translucent sidebar"
+            checked={value.translucentSidebar}
+            onCheckedChange={(translucentSidebar) => onValueChange({ ...value, translucentSidebar })}
+          />
         </SettingsRow>
-        <SettingsRow label="Translucent conversation" description="The desktop shows through behind the conversation, blurred.">
+        <SettingsRow
+          label="Translucent conversation"
+          description="The desktop shows through behind the conversation, blurred."
+        >
           <Switch
             aria-label="Translucent conversation"
             checked={value.translucentConversation}
@@ -138,33 +204,47 @@ export function AppearanceSettings({ value, onValueChange }: { value: Appearance
           />
         </SettingsRow>
         <SettingsRow
+          label="Glass composer"
+          description="The conversation shows through the composer, blurred, as it scrolls beneath."
+        >
+          <Switch
+            aria-label="Glass composer"
+            checked={value.translucentComposer}
+            onCheckedChange={(translucentComposer) => onValueChange({ ...value, translucentComposer })}
+          />
+        </SettingsRow>
+        <SettingsRow
           label="Amount"
-          description="How much of the desktop shows through the sidebar. The conversation stays a little more opaque, so its text stays readable."
-          disabled={!value.translucentSidebar && !value.translucentConversation}
+          description="How much shows through. The conversation and the composer stay a little more opaque than the sidebar, so their text stays readable."
+          disabled={!any}
         >
           <SettingsChoice
             label="Transparency amount"
             value={value.transparency}
             choices={transparencyChoices}
-            disabled={!value.translucentSidebar && !value.translucentConversation}
+            disabled={!any}
             onValueChange={(transparency) => onValueChange({ ...value, transparency })}
           />
         </SettingsRow>
         <SettingsRow
           label="Material"
-          description="Frosted keeps text easiest to read. Liquid Glass shows more of the desktop and looks lighter in dark mode."
-          disabled={!value.translucentSidebar && !value.translucentConversation}
+          description="The desktop's material behind the sidebar and the conversation. Frosted keeps text easiest to read. Liquid Glass shows more of the desktop and looks lighter in dark mode."
+          disabled={!window}
         >
           <SettingsChoice
             label="Material"
             value={value.material}
             choices={materialChoices}
-            disabled={!value.translucentSidebar && !value.translucentConversation}
+            disabled={!window}
             onValueChange={(material) => onValueChange({ ...value, material })}
           />
         </SettingsRow>
-        {!value.translucentSidebar && !value.translucentConversation ? (
-          <SettingsNote>Amount and Material apply once the sidebar or the conversation is translucent.</SettingsNote>
+        {!any ? (
+          <SettingsNote>
+            Amount applies once a surface is translucent; Material once the sidebar or the conversation is.
+          </SettingsNote>
+        ) : !window ? (
+          <SettingsNote>Material applies once the sidebar or the conversation is translucent.</SettingsNote>
         ) : null}
       </SettingsGroup>
     </>
@@ -182,14 +262,33 @@ const openChoices: ChoiceView<Exclude<DetailLevel, 'hidden'>>[] = [
 ]
 
 /** X20: how much of the agent's work the timeline shows by default. */
-export function SessionViewSettings({ detail, onDetailChange }: { detail: TimelineDetail; onDetailChange: (detail: TimelineDetail) => void }) {
+export function SessionViewSettings({
+  detail,
+  onDetailChange
+}: {
+  detail: TimelineDetail
+  onDetailChange: (detail: TimelineDetail) => void
+}) {
   return (
-    <SettingsGroup title="Detail level" description="How much of the agent's work the timeline shows before you open it.">
+    <SettingsGroup
+      title="Detail level"
+      description="How much of the agent's work the timeline shows before you open it."
+    >
       <SettingsRow label="Reasoning" description="The agent's thinking, when the provider shares it.">
-        <SettingsChoice label="Reasoning" value={detail.reasoning} choices={reasoningChoices} onValueChange={(reasoning) => onDetailChange({ ...detail, reasoning })} />
+        <SettingsChoice
+          label="Reasoning"
+          value={detail.reasoning}
+          choices={reasoningChoices}
+          onValueChange={(reasoning) => onDetailChange({ ...detail, reasoning })}
+        />
       </SettingsRow>
       <SettingsRow label="Tool calls" description="Reads, edits and searches, grouped under one line.">
-        <SettingsChoice label="Tool calls" value={detail.toolCalls} choices={openChoices} onValueChange={(toolCalls) => onDetailChange({ ...detail, toolCalls })} />
+        <SettingsChoice
+          label="Tool calls"
+          value={detail.toolCalls}
+          choices={openChoices}
+          onValueChange={(toolCalls) => onDetailChange({ ...detail, toolCalls })}
+        />
       </SettingsRow>
       <SettingsRow label="Command output" description="What a command printed, under the command.">
         <SettingsChoice
@@ -206,17 +305,41 @@ export function SessionViewSettings({ detail, onDetailChange }: { detail: Timeli
 export type NotificationSettingsValue = { enabled: boolean; workCompletes: boolean; inputNeeded: boolean }
 
 /** R6: desktop notifications while Sphyrna is in the background. */
-export function NotificationSettings({ value, onValueChange }: { value: NotificationSettingsValue; onValueChange: (value: NotificationSettingsValue) => void }) {
+export function NotificationSettings({
+  value,
+  onValueChange
+}: {
+  value: NotificationSettingsValue
+  onValueChange: (value: NotificationSettingsValue) => void
+}) {
   return (
     <SettingsGroup title="Desktop notifications" description="Shown only while Sphyrna is in the background.">
       <SettingsRow label="Notifications">
-        <Switch aria-label="Notifications" checked={value.enabled} onCheckedChange={(enabled) => onValueChange({ ...value, enabled })} />
+        <Switch
+          aria-label="Notifications"
+          checked={value.enabled}
+          onCheckedChange={(enabled) => onValueChange({ ...value, enabled })}
+        />
       </SettingsRow>
       <SettingsRow label="Work completes" description="A turn finishes or fails." disabled={!value.enabled}>
-        <Switch aria-label="Work completes" checked={value.workCompletes} disabled={!value.enabled} onCheckedChange={(workCompletes) => onValueChange({ ...value, workCompletes })} />
+        <Switch
+          aria-label="Work completes"
+          checked={value.workCompletes}
+          disabled={!value.enabled}
+          onCheckedChange={(workCompletes) => onValueChange({ ...value, workCompletes })}
+        />
       </SettingsRow>
-      <SettingsRow label="Input is needed" description="An agent asks for approval or an answer." disabled={!value.enabled}>
-        <Switch aria-label="Input is needed" checked={value.inputNeeded} disabled={!value.enabled} onCheckedChange={(inputNeeded) => onValueChange({ ...value, inputNeeded })} />
+      <SettingsRow
+        label="Input is needed"
+        description="An agent asks for approval or an answer."
+        disabled={!value.enabled}
+      >
+        <Switch
+          aria-label="Input is needed"
+          checked={value.inputNeeded}
+          disabled={!value.enabled}
+          onCheckedChange={(inputNeeded) => onValueChange({ ...value, inputNeeded })}
+        />
       </SettingsRow>
     </SettingsGroup>
   )
@@ -229,7 +352,15 @@ const providerStatus = {
 } as const
 
 /** P2 and P4: the provider instances Sphyrna found and whether each can start a session. */
-export function ProviderSettings({ instances, checking, onRefresh }: { instances: ProviderStatusView[]; checking: boolean; onRefresh: () => void }) {
+export function ProviderSettings({
+  instances,
+  checking,
+  onRefresh
+}: {
+  instances: ProviderStatusView[]
+  checking: boolean
+  onRefresh: () => void
+}) {
   return (
     <SettingsGroup
       title="Providers"
@@ -253,14 +384,21 @@ export function ProviderSettings({ instances, checking, onRefresh }: { instances
                   <ProviderMark provider={instance.provider} />
                 </span>
                 <span className="flex min-w-0 flex-col">
-                  <span className="truncate">{instance.name ? `${instance.provider.name} · ${instance.name}` : instance.provider.name}</span>
+                  <span className="truncate">
+                    {instance.name ? `${instance.provider.name} · ${instance.name}` : instance.provider.name}
+                  </span>
                   <span className="truncate font-mono text-2xs text-muted-foreground">{instance.command}</span>
                   {instance.hint ? <span className="mt-0.5 text-xs text-muted-foreground">{instance.hint}</span> : null}
                 </span>
               </span>
             }
           >
-            <span className={cn('flex shrink-0 items-center gap-1.5 text-xs', instance.status === 'not-found' ? 'text-muted-foreground' : 'text-foreground')}>
+            <span
+              className={cn(
+                'flex shrink-0 items-center gap-1.5 text-xs',
+                instance.status === 'not-found' ? 'text-muted-foreground' : 'text-foreground'
+              )}
+            >
               <StatusIcon className={cn('size-3.5', status.className)} />
               {status.label}
               {instance.version ? <span className="text-muted-foreground tabular-nums">{instance.version}</span> : null}

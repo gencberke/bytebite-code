@@ -17,7 +17,7 @@ import { workspaceChangesView } from './workspace-changes-mapping'
 import { ChangesPanel } from '@/components/changes-panel/changes-panel'
 import { ChangesBoundary } from '@/components/changes-panel/changes-boundary'
 import { changesView, changesScopes, changesBoundary, canRetryCapture, captureFailureView } from './changes-mapping'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
 import { usePresentationTime } from '@/lib/presentation-clock'
 import { AppShell } from '@/components/app-shell/app-shell'
@@ -60,7 +60,7 @@ import { SessionView } from '@/components/session-view/session-view'
 import { StatusBar } from '@/components/status-bar/status-bar'
 import { PanelTools } from '@/components/side-panel/panel-tools'
 import { useSidePanel } from '@/components/side-panel/use-side-panel'
-import { changesTool } from './side-panel-mapping'
+import { changesTool, sidePanelStore } from './side-panel-mapping'
 import { DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import type { SessionSummary } from '@/generated/contracts'
 import { useShortcuts } from '@/lib/use-shortcuts'
@@ -146,7 +146,13 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const changes = selected ? state.changes?.sessions[selected] : undefined
   const boundary = changes ? changesBoundary(changes) : undefined
   const workspaceChanges = controller.source.workspaceChanges
-  const sidePanel = useSidePanel(selected)
+  const sessionIds = useRef(new Set<string>())
+  const panelSource = controller.source.sidePanels
+  const panelStore = useMemo(
+    () => panelSource && sidePanelStore(panelSource, (id) => !sessionIds.current.size || sessionIds.current.has(id)),
+    [panelSource]
+  )
+  const sidePanel = useSidePanel(selected, { store: panelStore })
   // The tool list reads the Changes summary, so the query opens with the panel, not with Changes.
   useEffect(() => {
     workspaceChanges?.open(sidePanel.open ? selected : undefined)
@@ -180,6 +186,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const block = controller.block?.kind === 'turn-working' && control ? undefined : controller.block
   const provider = instance?.provider ?? session?.provider ?? setup?.provider ?? 'Codex'
   const allSessions = orderedSessions(snapshot?.sessions ?? [])
+  sessionIds.current = new Set(allSessions.map((row) => row.id))
   const allProjects = orderedProjects(snapshot?.projects ?? [])
   const tabs = useSessionTabs({
     selected,
@@ -439,6 +446,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
           className="h-dvh"
           translucentSidebar={appearance?.translucentSidebar}
           translucentConversation={appearance?.translucentConversation}
+          translucentComposer={appearance?.translucentComposer}
           transparency={appearance?.transparency}
           sidebarCollapsed={collapsed}
           onSidebarCollapsedChange={setCollapsed}

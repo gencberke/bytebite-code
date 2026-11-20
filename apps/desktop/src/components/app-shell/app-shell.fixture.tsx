@@ -58,6 +58,8 @@ type ScreenProps = {
   /** Both transparency settings on. In the browser the gallery page shows through, not the desktop. */
   translucent?: 'sidebar' | 'both'
   transparency?: TransparencyLevel
+  /** The Glass composer setting: the transcript shows through the composer. */
+  glassComposer?: boolean
 } & (
   | { timeline: ReactNode; dock?: ReactNode; composer: ComposerDemoProps; center?: never }
   | { center: ReactNode; timeline?: never; dock?: never; composer?: never }
@@ -74,13 +76,13 @@ function SessionScreen({
   sidePanel: initialPanel,
   shortcuts = false,
   translucent,
-  transparency
+  transparency,
+  glassComposer = false
 }: ScreenProps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(collapsed)
-  const panel = useSidePanel(
-    'fixture',
-    initialPanel ? { fixture: { open: true, tool: initialPanel === 'changes' ? 'changes' : undefined } } : {}
-  )
+  const panel = useSidePanel('fixture', {
+    initial: initialPanel ? { fixture: { open: true, tool: initialPanel === 'changes' ? 'changes' : undefined } } : {}
+  })
   // Which scope the panel opens on: the turn whose card asked for it, or all changes.
   const [changesScope, setChangesScope] = useState('all')
   const openTurnChanges = (scopeId: string) => {
@@ -113,6 +115,7 @@ function SessionScreen({
         translucentSidebar={translucent !== undefined}
         translucentConversation={translucent === 'both'}
         transparency={transparency}
+        translucentComposer={glassComposer}
         sidebar={
           <SidebarContent
             onOpenSearch={() => undefined}
@@ -286,6 +289,12 @@ export const sidePanelTools = defineFixture({
   render: () => (
     <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} sidePanel="tools" />
   )
+})
+
+/** The Glass composer setting on, at the default amount. */
+export const glassComposer = defineFixture({
+  width: 1280,
+  render: () => <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} glassComposer />
 })
 
 export const translucentSidebar = defineFixture({

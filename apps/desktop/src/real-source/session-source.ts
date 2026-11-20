@@ -8,6 +8,7 @@ import { realHistoryReader } from './history-reader'
 import { invoke } from '@tauri-apps/api/core'
 import { RealWorkspaceChanges } from './workspace-changes-source'
 import { RealAppearance } from './appearance-source'
+import { RealSidePanels } from './side-panel-source'
 
 export function createRealSessionSource(): SessionSource & { appearance: RealAppearance } {
   let closed = false
@@ -31,8 +32,14 @@ export function createRealSessionSource(): SessionSource & { appearance: RealApp
     () => invoke('read_settings'),
     () => crypto.randomUUID()
   )
+  const sidePanels = new RealSidePanels(
+    submit,
+    () => invoke('read_settings'),
+    () => crypto.randomUUID()
+  )
   return {
     appearance,
+    sidePanels,
     historyReader: realHistoryReader,
     providers,
     conversation,
@@ -55,12 +62,14 @@ export function createRealSessionSource(): SessionSource & { appearance: RealApp
         },
         (event) => {
           appearance.event(event)
+          sidePanels.event(event)
           conversation.event(event)
           observer.event(event)
           workspaceChanges.event(event)
         },
         () => {
           void appearance.load()
+          void sidePanels.load()
           conversation.resync()
           workspaceChanges.resync()
           observer.resync()

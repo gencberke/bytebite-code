@@ -8,6 +8,7 @@ import type { ChangesSource } from './changes-source'
 import type { WorkspaceChangesSource } from './workspace-changes-source'
 import type { SettingsSource } from './settings-source'
 import type { AppearanceSource } from './appearance-source'
+import type { SidePanelSource } from './side-panel-source'
 import type { DiagnosticsSource } from './diagnostics-source'
 import type { HistorySource } from './history-source'
 import type { AttachmentSource } from './attachment-source'
@@ -42,6 +43,7 @@ export interface SessionSource {
   readonly workspaceChanges?: WorkspaceChangesSource
   readonly settings?: SettingsSource
   readonly appearance?: AppearanceSource
+  readonly sidePanels?: SidePanelSource
   readonly diagnostics?: DiagnosticsSource
   readonly history?: HistorySource
   readonly attachments?: AttachmentSource

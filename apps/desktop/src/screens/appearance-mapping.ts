@@ -8,6 +8,7 @@ export function appearanceSettingsValue(value: AppearancePreferences): Appearanc
     palette: value.colorTheme,
     translucentSidebar: value.translucentSidebar,
     translucentConversation: value.translucentConversation,
+    translucentComposer: value.translucentComposer,
     transparency: value.transparency,
     material: value.material,
     motion: value.motion
@@ -21,6 +22,7 @@ export function appearanceFromSettings(value: AppearanceSettingsValue): Appearan
     colorTheme: value.palette,
     translucentSidebar: value.translucentSidebar,
     translucentConversation: value.translucentConversation,
+    translucentComposer: value.translucentComposer,
     transparency: value.transparency,
     material: value.material,
     motion: value.motion

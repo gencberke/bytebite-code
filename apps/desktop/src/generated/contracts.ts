@@ -15,7 +15,12 @@ export type WindowMaterial = "frosted" | "liquidGlass";
 
 export type MotionPreference = "system" | "full" | "reduced";
 
-export type AppearancePreferences = { mode: AppearanceMode, colorTheme: ColorTheme, translucentSidebar: boolean, translucentConversation: boolean, transparency: TransparencyLevel, material: WindowMaterial, motion: MotionPreference, };
+export type AppearancePreferences = { mode: AppearanceMode, colorTheme: ColorTheme, translucentSidebar: boolean, translucentConversation: boolean, 
+/**
+ * The composer as liquid glass over the transcript. It needs no window material: the
+ * webview blurs the conversation beneath it, by the same transparency amount.
+ */
+translucentComposer: boolean, transparency: TransparencyLevel, material: WindowMaterial, motion: MotionPreference, };
 
 export type ProviderCapabilities = { continuation: boolean, interrupt: boolean, approvals: boolean, steering: boolean, questions: boolean, rollback: boolean, fork: boolean, attachments: boolean, };
 

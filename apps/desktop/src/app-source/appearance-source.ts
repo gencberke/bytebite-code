@@ -21,6 +21,7 @@ export const defaultAppearance: AppearancePreferences = {
   colorTheme: 'neutral',
   translucentSidebar: false,
   translucentConversation: false,
+  translucentComposer: false,
   transparency: 'medium',
   material: 'frosted',
   motion: 'system'
@@ -46,7 +47,7 @@ export function appearanceFromSetting(value: unknown): AppearancePreferences {
     const field = stored[key]
     if ((choices[key] as readonly unknown[]).includes(field)) Object.assign(result, { [key]: field })
   }
-  for (const key of ['translucentSidebar', 'translucentConversation'] as const) {
+  for (const key of ['translucentSidebar', 'translucentConversation', 'translucentComposer'] as const) {
     if (typeof stored[key] === 'boolean') result[key] = stored[key]
   }
   return result

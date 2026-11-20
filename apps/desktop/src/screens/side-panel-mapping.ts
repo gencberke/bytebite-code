@@ -1,5 +1,8 @@
+import type { SidePanelSource, StoredSidePanels } from '@/app-source/side-panel-source'
 import type { ChangesState } from '@/components/changes-panel/changes-view'
+import type { SidePanels } from '@/components/side-panel/side-panels'
 import type { PanelToolView } from '@/components/side-panel/side-panel-view'
+import type { SidePanelStore } from '@/components/side-panel/use-side-panel'
 
 /**
  * The Changes entry of the side panel's tool list. It reads what the Changes panel would show:
@@ -25,5 +28,31 @@ export function changesTool(state: ChangesState | undefined, workspace: boolean)
           deletions: state.files.reduce((sum, file) => sum + file.deletions, 0)
         }
       : undefined
+  }
+}
+
+/**
+ * The stored panels as the side panel reads them: a tool the app no longer offers opens the tool
+ * list instead. Saving drops the panels of Sessions that no longer exist.
+ */
+export function sidePanelStore(source: SidePanelSource, exists: (sessionId: string) => boolean): SidePanelStore {
+  let raw: StoredSidePanels | undefined
+  let panels: SidePanels = {}
+  return {
+    read() {
+      const current = source.read()
+      if (current !== raw) {
+        raw = current
+        panels = Object.fromEntries(
+          Object.entries(current).map(([id, panel]) => [
+            id,
+            panel.tool === 'changes' ? { open: panel.open, tool: 'changes' as const } : { open: panel.open }
+          ])
+        )
+      }
+      return panels
+    },
+    subscribe: (listener) => source.subscribe(listener),
+    save: (next) => source.save(Object.fromEntries(Object.entries(next).filter(([id]) => exists(id))))
   }
 }

@@ -7,6 +7,7 @@ const saved = {
   colorTheme: 'warm',
   translucentSidebar: true,
   translucentConversation: false,
+  translucentComposer: true,
   transparency: 'high',
   material: 'liquidGlass',
   motion: 'reduced'

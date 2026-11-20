@@ -64,6 +64,9 @@ pub struct AppearancePreferences {
     pub color_theme: ColorTheme,
     pub translucent_sidebar: bool,
     pub translucent_conversation: bool,
+    /// The composer as liquid glass over the transcript. It needs no window material: the
+    /// webview blurs the conversation beneath it, by the same transparency amount.
+    pub translucent_composer: bool,
     pub transparency: TransparencyLevel,
     pub material: WindowMaterial,
     pub motion: MotionPreference,
@@ -89,6 +92,9 @@ impl AppearancePreferences {
         if let Some(Ok(on)) = field("translucentConversation").map(serde_json::from_value) {
             preferences.translucent_conversation = on;
         }
+        if let Some(Ok(on)) = field("translucentComposer").map(serde_json::from_value) {
+            preferences.translucent_composer = on;
+        }
         if let Some(Ok(level)) = field("transparency").map(serde_json::from_value) {
             preferences.transparency = level;
         }
@@ -101,7 +107,8 @@ impl AppearancePreferences {
         preferences
     }
 
-    /// Whether any surface lets the window material show through.
+    /// Whether any surface lets the window material show through. The composer's glass shows
+    /// the conversation, not the desktop, so it does not count.
     pub fn translucent(&self) -> bool {
         self.translucent_sidebar || self.translucent_conversation
     }
@@ -114,12 +121,13 @@ mod tests {
 
     #[test]
     fn unreadable_fields_keep_their_defaults_and_the_rest_is_used() {
-        let stored = json!({"mode": "dark", "colorTheme": "sepia", "translucentSidebar": true, "transparency": 7, "material": "liquidGlass", "motion": "reduced"});
+        let stored = json!({"mode": "dark", "colorTheme": "sepia", "translucentSidebar": true, "translucentComposer": true, "transparency": 7, "material": "liquidGlass", "motion": "reduced"});
         assert_eq!(
             AppearancePreferences::from_setting(&stored),
             AppearancePreferences {
                 mode: AppearanceMode::Dark,
                 translucent_sidebar: true,
+                translucent_composer: true,
                 material: WindowMaterial::LiquidGlass,
                 motion: MotionPreference::Reduced,
                 ..AppearancePreferences::default()

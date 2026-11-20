@@ -16,28 +16,48 @@ import {
 } from './settings-sections'
 import type { SettingsPageId } from './settings-view'
 
-export function SettingsDemo({ pageId: initialPage = 'general', checking = false }: { pageId?: SettingsPageId; checking?: boolean }) {
+export function SettingsDemo({
+  pageId: initialPage = 'general',
+  checking = false
+}: {
+  pageId?: SettingsPageId
+  checking?: boolean
+}) {
   const [pageId, setPageId] = useState(initialPage)
-  const [general, setGeneral] = useState<GeneralSettingsValue>({ sidebarView: 'projects', activityOrder: 'attention', keepRunning: true, autoContinue: false })
+  const [general, setGeneral] = useState<GeneralSettingsValue>({
+    sidebarView: 'projects',
+    activityOrder: 'attention',
+    keepRunning: true,
+    autoContinue: false
+  })
   const [appearance, setAppearance] = useState<AppearanceSettingsValue>({
     theme: 'system',
     palette: 'neutral',
     motion: 'system',
     translucentSidebar: false,
     translucentConversation: false,
+    translucentComposer: false,
     transparency: 'medium',
     material: 'frosted'
   })
   const [detail, setDetail] = useState<TimelineDetail>(defaultTimelineDetail)
-  const [notifications, setNotifications] = useState<NotificationSettingsValue>({ enabled: true, workCompletes: true, inputNeeded: true })
+  const [notifications, setNotifications] = useState<NotificationSettingsValue>({
+    enabled: true,
+    workCompletes: true,
+    inputNeeded: true
+  })
 
   return (
     <SettingsPage pageId={pageId} onPageChange={setPageId} onClose={() => undefined}>
       {pageId === 'general' ? <GeneralSettings value={general} onValueChange={setGeneral} /> : null}
       {pageId === 'appearance' ? <AppearanceSettings value={appearance} onValueChange={setAppearance} /> : null}
       {pageId === 'session-view' ? <SessionViewSettings detail={detail} onDetailChange={setDetail} /> : null}
-      {pageId === 'notifications' ? <NotificationSettings value={notifications} onValueChange={setNotifications} /> : null}
-      {pageId === 'providers' ? <ProviderSettings instances={providerInstances} checking={checking} onRefresh={() => undefined} /> : null}
+      {pageId === 'notifications' ? (
+        <NotificationSettings value={notifications} onValueChange={setNotifications} />
+      ) : null}
+      {pageId === 'providers' ? (
+        <ProviderSettings instances={providerInstances} checking={checking} onRefresh={() => undefined} />
+      ) : null}
     </SettingsPage>
   )
 }

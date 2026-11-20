@@ -19,11 +19,15 @@ export async function until(check, description, timeout = 15000) {
   throw new Error(`Timed out: ${description}${last ? ` (${last})` : ''}`)
 }
 /** Wait for visible lazy history reads; an error is evidence, not a settled capture. */
-/** Opens Changes in the side panel: the panel button, then Changes when the panel opens on its tool list. */
+/**
+ * Opens Changes in the side panel: the panel button, then Changes when the panel opens on its
+ * tool list. Panels survive a restart, so a reopened Session may already show either.
+ */
 export async function showChanges(browser) {
-  await browser.$('button[aria-label="Show side panel"]').click()
   const tools = browser.$('[data-slot="panel-tools"]')
   const changes = browser.$('[data-slot="changes-panel"]')
+  if (await changes.isExisting()) return
+  if (!(await tools.isExisting())) await browser.$('button[aria-label="Show side panel"]').click()
   await until(async () => (await tools.isExisting()) || (await changes.isExisting()), 'side panel')
   if (await tools.isExisting()) await tools.$('button*=Changes').click()
 }

@@ -31,6 +31,8 @@ type AppShellProps = {
    */
   translucentSidebar?: boolean
   translucentConversation?: boolean
+  /** The composer as liquid glass over the transcript (main.css, `surface-glass`). */
+  translucentComposer?: boolean
   /** How much shows through the translucent surfaces (main.css, Transparency presets). */
   transparency?: TransparencyLevel
   className?: string
@@ -55,6 +57,7 @@ export function AppShell({
   onSidebarCollapsedChange,
   translucentSidebar = false,
   translucentConversation = false,
+  translucentComposer = false,
   transparency = 'medium',
   className
 }: AppShellProps) {
@@ -66,7 +69,10 @@ export function AppShell({
       data-slot="app-shell"
       data-translucent-sidebar={translucentSidebar || undefined}
       data-translucent-conversation={translucentConversation || undefined}
-      data-transparency={translucentSidebar || translucentConversation ? transparency : undefined}
+      data-composer-glass={translucentComposer || undefined}
+      data-transparency={
+        translucentSidebar || translucentConversation || translucentComposer ? transparency : undefined
+      }
       className={cn(
         'flex h-full min-h-0 flex-col text-sidebar-foreground',
         translucentSidebar ? 'bg-sidebar/(--translucent-sidebar)' : 'bg-sidebar',
