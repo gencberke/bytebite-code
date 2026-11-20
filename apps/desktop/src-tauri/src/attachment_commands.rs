@@ -9,7 +9,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
-use tauri::{AppHandle, Emitter, Manager, State, WebviewEvent};
+use tauri::{AppHandle, Emitter, Manager, State, Window, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
 struct SelectedFile {
@@ -82,34 +82,35 @@ enum AttachmentDrag {
 
 const ATTACHMENT_DRAG_EVENT: &str = "message-attachment-drop";
 
-pub fn on_webview_event(webview: &tauri::Webview, event: &WebviewEvent) {
-    if webview.label() != "main" {
+pub fn on_window_event(window: &Window, event: &WindowEvent) {
+    if window.label() != "main" {
         return;
     }
-    let WebviewEvent::DragDrop(event) = event else {
+    // Tauri delivers drag and drop from the main WebviewWindow as window events.
+    let WindowEvent::DragDrop(event) = event else {
         return;
     };
-    let selections = webview.state::<AttachmentSelections>();
+    let selections = window.state::<AttachmentSelections>();
     match event {
         tauri::DragDropEvent::Enter { .. } => {
             let id = selections.next_drag.fetch_add(1, Ordering::Relaxed);
             *selections.drag.lock().unwrap() = Some(id);
-            let _ = webview.emit(ATTACHMENT_DRAG_EVENT, AttachmentDrag::Enter { id });
+            let _ = window.emit(ATTACHMENT_DRAG_EVENT, AttachmentDrag::Enter { id });
         }
         tauri::DragDropEvent::Leave => {
             if let Some(id) = selections.drag.lock().unwrap().take() {
-                let _ = webview.emit(ATTACHMENT_DRAG_EVENT, AttachmentDrag::Leave { id });
+                let _ = window.emit(ATTACHMENT_DRAG_EVENT, AttachmentDrag::Leave { id });
             }
         }
         tauri::DragDropEvent::Drop { paths, .. } => {
             let Some(id) = selections.drag.lock().unwrap().take() else {
                 return;
             };
-            let webview = webview.clone();
+            let window = window.clone();
             let paths = paths.clone();
             tauri::async_runtime::spawn_blocking(move || {
-                let paths = webview.state::<AttachmentSelections>().grant(paths);
-                let _ = webview.emit(ATTACHMENT_DRAG_EVENT, AttachmentDrag::Drop { id, paths });
+                let paths = window.state::<AttachmentSelections>().grant(paths);
+                let _ = window.emit(ATTACHMENT_DRAG_EVENT, AttachmentDrag::Drop { id, paths });
             });
         }
         _ => {}

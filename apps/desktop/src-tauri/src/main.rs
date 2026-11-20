@@ -494,7 +494,7 @@ fn main() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(attachment_commands::AttachmentSelections::default())
-        .on_webview_event(attachment_commands::on_webview_event)
+        .on_window_event(attachment_commands::on_window_event)
         .setup(move |app| {
             #[cfg(not(feature = "acceptance"))]
             let directory = app.path().app_local_data_dir().map_err(|e| e.to_string());

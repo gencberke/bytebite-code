@@ -659,8 +659,9 @@ under `file`. Handle requests in order.
    and press Command-V yourself. The test does not read or write the system
    clipboard directly.
 
-After each action, reply with its matching request ID and status `applied`,
-as in the project picker above. The paste observer admits only an actual
+After pick or paste, reply with its matching request ID and status `applied`,
+as in the project picker above. Finder drop advances when the host reports the
+requested file. The paste observer admits only an actual
 trusted paste event containing the exact scratch text. The case checks the
 prepared previews and exact provider payload, removes the three scratch
 sources after sending, and reopens their saved previews. A run without the
@@ -668,7 +669,10 @@ foreground handoff exits 3 as unverified.
 
 Use `SPHYRNA_MANUAL_PICKER=1 pnpm test:native --built --ui-parity --case attachments-native-paste`
 to repeat only the paste handoff, sending, and saved preview after deletion of
-the scratch source. The physical cases take best-effort screenshots directly.
+the scratch source. Use `--case attachments-native-drop` with the same
+foreground handoff to check only Finder. It verifies the host drop event and
+the real filename in the draft, provider input and saved preview. The physical
+cases take best-effort screenshots directly.
 The scripted attachment parity case supplies the light and dark pairs.
 
 ## Evidence records and current-tree limits

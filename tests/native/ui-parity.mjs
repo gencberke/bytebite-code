@@ -316,7 +316,7 @@ const pairCases = ['main', 'approval', 'interrupt', 'failure', 'version', 'setup
 export async function runUiParityCapture({ service, binary, run, only }) {
   await mkdir(run, { recursive: true })
   if (
-    ['attachments-native-input', 'attachments-native-paste'].includes(only) &&
+    ['attachments-native-input', 'attachments-native-paste', 'attachments-native-drop'].includes(only) &&
     (process.env.SPHYRNA_MANUAL_PICKER !== '1' || process.env.SPHYRNA_ACCEPTANCE_BACKGROUND === '1')
   ) {
     const error = 'Physical attachment intake requires the foreground manual picker handoff.'
@@ -936,6 +936,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   }
   if (only?.startsWith('attachments')) {
     const capture = (app) => (name) => shot(app, name, { keepFocus: true })
+    await scenario('attachments-native-drop', 'ordinary', (app) => nativeAttachmentInput(app, { dropOnly: true }))
     await scenario('attachments-codex', 'ordinary', async (app) => {
       await codexAttachments(app, capture(app))
       await captureFixtures(app, 'attachments')

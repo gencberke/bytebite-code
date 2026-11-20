@@ -17,7 +17,7 @@ import {
 const message = (app) => app.browser.$('textarea[aria-label="Message"]')
 
 /** The operator supplies native input. Only the actual picker/drop path can acquire the file grants. */
-async function nativeInput(app, action, file, activate, verify) {
+async function nativeInput(app, action, file, activate, verify, observed) {
   const requestPath = process.env.SPHYRNA_PICKER_REQUEST
   const responsePath = process.env.SPHYRNA_PICKER_RESPONSE
   const bundlePath = process.env.SPHYRNA_PICKER_BUNDLE
@@ -31,6 +31,7 @@ async function nativeInput(app, action, file, activate, verify) {
   await activate?.()
   const response = await until(
     async () => {
+      if (await observed?.()) return { requestId: request.requestId, status: 'observed' }
       try {
         const value = JSON.parse(await readFile(responsePath, 'utf8'))
         return value.requestId === request.requestId && value.status === 'applied'
@@ -109,7 +110,10 @@ async function observeScratchPaste(app, text) {
     })
 }
 
-export async function nativeAttachmentInput(app, { pasteOnly = false } = {}) {
+export async function nativeAttachmentInput(app, { pasteOnly = false, dropOnly = false } = {}) {
+  const pick = !pasteOnly && !dropOnly
+  const drop = !pasteOnly
+  const paste = !dropOnly
   // A covered WebKit window can stop producing animation frames during operator input.
   // Best-effort screenshots leave the independent renderer, peer, and history checks in charge.
   const capture = (name) =>
@@ -128,13 +132,11 @@ export async function nativeAttachmentInput(app, { pasteOnly = false } = {}) {
   const picture = join(output, pictureName)
   const dropped = join(output, textName)
   const pasteFile = join(output, 'native-paste-source.txt')
-  await writeFile(pasteFile, pasteText)
   const draft = 'ul[aria-label="Attachments"]'
   const saved = '[data-slot="saved-attachments"]'
 
-  if (!pasteOnly) {
+  if (pick) {
     await writeFile(picture, Buffer.from(imageBase64, 'base64'))
-    await writeFile(dropped, text)
     await nativeInput(
       app,
       'pick-attachment',
@@ -147,40 +149,54 @@ export async function nativeAttachmentInput(app, { pasteOnly = false } = {}) {
         await closePreview(app)
       }
     )
+  }
+  if (drop) {
+    await writeFile(dropped, text)
     const stopObserving = await observeScratchDrop(app, dropped)
     try {
-      await nativeInput(app, 'drop-attachment', dropped, undefined, async () => {
-        await textPreview(app, draft, textName, text)
-        const preview = await app.browser.$('[role="dialog"]').getText()
-        app.result.nativeDrop = {
-          hostEvent: await app.browser.execute(() => window.__nativeAttachmentDrop?.observed === true),
-          previewOrigin: /Dropped file/.test(preview) ? 'drop' : /Pasted file/.test(preview) ? 'paste' : 'unknown'
-        }
-        assert.deepEqual(app.result.nativeDrop, { hostEvent: true, previewOrigin: 'drop' })
-        await capture('attachments-native-dropped')
-        await closePreview(app)
-        return { nativeDrop: app.result.nativeDrop }
-      })
+      const hostDrop = () => app.browser.execute(() => window.__nativeAttachmentDrop?.observed === true)
+      await nativeInput(
+        app,
+        'drop-attachment',
+        dropped,
+        undefined,
+        async () => {
+          await textPreview(app, draft, textName, text)
+          const preview = await app.browser.$('[role="dialog"]').getText()
+          app.result.nativeDrop = {
+            hostEvent: await hostDrop(),
+            previewOrigin: /Dropped file/.test(preview) ? 'drop' : /Pasted file/.test(preview) ? 'paste' : 'unknown'
+          }
+          assert.deepEqual(app.result.nativeDrop, { hostEvent: true, previewOrigin: 'drop' })
+          await capture('attachments-native-dropped')
+          await closePreview(app)
+          return { nativeDrop: app.result.nativeDrop }
+        },
+        hostDrop
+      )
     } finally {
       await stopObserving()
     }
   }
 
-  const stopObserving = await observeScratchPaste(app, pasteText)
-  try {
-    await nativeInput(app, 'paste-attachment', pasteFile, undefined, async () => {
-      await until(
-        () => app.browser.execute(() => window.__nativeAttachmentPaste?.observed === true),
-        'a trusted macOS paste of the exact scratch text reaches the composer'
-      )
-      assert.equal(await message(app).getValue(), '', 'long pasted text stays out of the message body')
-      await textPreview(app, draft, pasteName, pasteSample)
-      await capture('attachments-native-pasted')
-      await closePreview(app)
-      return { trustedPaste: true }
-    })
-  } finally {
-    await stopObserving()
+  if (paste) {
+    await writeFile(pasteFile, pasteText)
+    const stopObserving = await observeScratchPaste(app, pasteText)
+    try {
+      await nativeInput(app, 'paste-attachment', pasteFile, undefined, async () => {
+        await until(
+          () => app.browser.execute(() => window.__nativeAttachmentPaste?.observed === true),
+          'a trusted macOS paste of the exact scratch text reaches the composer'
+        )
+        assert.equal(await message(app).getValue(), '', 'long pasted text stays out of the message body')
+        await textPreview(app, draft, pasteName, pasteSample)
+        await capture('attachments-native-pasted')
+        await closePreview(app)
+        return { trustedPaste: true }
+      })
+    } finally {
+      await stopObserving()
+    }
   }
 
   await app.gate('continue')
@@ -188,33 +204,43 @@ export async function nativeAttachmentInput(app, { pasteOnly = false } = {}) {
   await app.browser.$('button[aria-label="Send"]').click()
   await app.terminal('completed', { expand: false })
   const session = (await app.identity()).session
-  const fileInputs = pasteOnly ? [] : [codexImage, codexText(documentText(textName, text))]
-  assert.deepEqual(await codexInputs(app), [[...fileInputs, codexText(documentText(pasteName, pasteText))]])
+  const inputs = []
+  if (pick) inputs.push(codexImage)
+  if (drop) inputs.push(codexText(documentText(textName, text)))
+  if (paste) inputs.push(codexText(documentText(pasteName, pasteText)))
+  assert.deepEqual(await codexInputs(app), [inputs])
   await app.close()
-  if (!pasteOnly) {
-    await rm(picture)
-    await rm(dropped)
-  }
-  await rm(pasteFile)
+  if (pick) await rm(picture)
+  if (drop) await rm(dropped)
+  if (paste) await rm(pasteFile)
   await app.open()
   await app.selectSession(session)
-  if (!pasteOnly) {
+  if (pick) {
     await imagePreview(app, saved, pictureName)
     await capture('attachments-native-saved-image')
     await closePreview(app)
+  }
+  if (drop) {
     await textPreview(app, saved, textName, text)
+    await capture('attachments-native-saved-drop')
     await closePreview(app)
   }
-  await textPreview(app, saved, pasteName, pasteSample)
-  await capture('attachments-native-saved-paste')
-  await closePreview(app)
+  if (paste) {
+    await textPreview(app, saved, pasteName, pasteSample)
+    await capture('attachments-native-saved-paste')
+    await closePreview(app)
+  }
   assert.equal((await codexInputs(app)).length, 1, 'reading history does not send a provider message')
   app.result.attachmentInput = pasteOnly
     ? 'Trusted macOS system clipboard paste'
-    : 'macOS file chooser, Finder drop, and trusted system clipboard paste'
+    : dropOnly
+      ? 'Native Finder file drop'
+      : 'macOS file chooser, Finder drop, and trusted system clipboard paste'
   app.result.assertions.push(
     pasteOnly
       ? 'Trusted native paste sent the exact scratch text once. Its saved preview reopened after the scratch source was removed.'
-      : 'Native pick, drop, and paste prepared and sent exact payloads once. All three previews reopened after the scratch sources were removed.'
+      : dropOnly
+        ? 'Finder drop used the host event with the real filename, sent the exact named payload once and reopened the preview from history after the scratch source was removed.'
+        : 'Native pick, drop, and paste prepared and sent exact payloads once. All three previews reopened after the scratch sources were removed.'
   )
 }

@@ -80,7 +80,8 @@ entry, and attachment identity.
 ## Host and UI connection
 
 - `pick_attachment_files` authorizes a selection and returns paths. The
-  `message-attachment-drop` enter/leave/drop events share one drag identity.
+  main Tauri window receives native file drops and forwards them as
+  `message-attachment-drop` enter/leave/drop events with one drag identity.
   The composer captures its target on entry, before the host grants dropped
   paths. A stale gesture does not attach files to the next draft.
 - `prepare_message_attachment` takes optional `draftSessionId` and an
