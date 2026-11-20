@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { CircleAlert, CircleCheck, Plus, RefreshCw } from 'lucide-react'
+import { CircleAlert, CircleArrowUp, CircleCheck, CircleDashed, Ellipsis, Plus, RefreshCw, TriangleAlert } from 'lucide-react'
 import { ProviderMark } from '@/components/session-list/provider-mark'
+import { CopyButton } from '@/components/session-timeline/copy-button'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -15,19 +16,56 @@ import {
   DialogDescription,
   DialogFooter
 } from '@/components/ui/dialog'
-import { SettingsGroup } from './settings-rows'
-import type { ProviderEntryInput, ProviderEntryView } from './provider-management-view'
+import { SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
+import { IconButton } from '@/components/ui/icon-button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from '@/components/ui/dropdown-menu'
+import type { ProviderEntryInput, ProviderEntryUpdateView, ProviderEntryView } from './provider-management-view'
 
-const labels = {
-  unchecked: 'Not checked',
-  checking: 'Checking…',
-  ready: 'Ready',
-  missing: 'Not found',
-  'signed-out': 'Not signed in',
-  incompatible: 'Incompatible version',
-  untested: 'Untested version',
-  failed: 'Check failed'
+/** Each status as the row names it, after the compact list the owner chose as the M1 reference. */
+const statuses: Record<ProviderEntryView['status'], { icon: typeof CircleCheck; className: string; label: string }> = {
+  unchecked: { icon: CircleDashed, className: 'text-muted-foreground', label: 'Not checked' },
+  checking: { icon: CircleDashed, className: 'text-muted-foreground', label: 'Checking…' },
+  ready: { icon: CircleCheck, className: 'text-status-success', label: 'Ready' },
+  missing: { icon: CircleDashed, className: 'text-muted-foreground', label: 'Not found' },
+  'signed-out': { icon: CircleAlert, className: 'text-status-warning', label: 'Not signed in' },
+  unsupported: { icon: TriangleAlert, className: 'text-status-warning-text', label: 'Unsupported version' },
+  incompatible: { icon: CircleAlert, className: 'text-destructive', label: 'Known broken version' },
+  untested: { icon: CircleAlert, className: 'text-status-warning', label: 'Untested version' },
+  failed: { icon: CircleAlert, className: 'text-status-warning', label: 'Check failed' }
 }
+
+/** An instance's name tells instances of one provider apart; a provider with one instance is named alone. */
+const instanceLabel = (instance: ProviderEntryView, instances: ProviderEntryView[]) =>
+  instances.some((other) => other !== instance && other.provider === instance.provider)
+    ? `${instance.mark.name} · ${instance.name}`
+    : instance.mark.name
+
+/** Edit and Remove for one instance, behind its row's menu. */
+function InstanceMenu({ label, onEdit, onRemove }: { label: string; onEdit?: () => void; onRemove?: () => void }) {
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <IconButton size="sm" label={`Actions for ${label}`} tooltip="Actions" className="text-muted-foreground">
+          <Ellipsis />
+        </IconButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {onEdit ? <DropdownMenuItem onSelect={onEdit}>Edit…</DropdownMenuItem> : null}
+        {onRemove ? (
+          <DropdownMenuItem variant="destructive" onSelect={onRemove}>
+            Remove…
+          </DropdownMenuItem>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 const empty: ProviderEntryInput = { provider: 'Codex', name: '', command: 'codex', configDirectory: '' }
 
 type Props = {
@@ -36,123 +74,137 @@ type Props = {
   onRemove?(id: string): Promise<string | undefined>
   onCheck(id: string): void
   onAcknowledge(id: string, version: string): void
+  /** Runs this instance's update, or tries a failed one again (GEN-80). */
+  onUpdate?(id: string): void
 }
 /** Pending J01 instance management; the existing read-only provider fixtures remain intact. */
-export function ProviderManagement({ instances, onSave, onRemove, onCheck, onAcknowledge }: Props) {
+export function ProviderManagement({ instances, onSave, onRemove, onCheck, onAcknowledge, onUpdate }: Props) {
   const [editing, setEditing] = useState<ProviderEntryView | 'new'>()
   const [removing, setRemoving] = useState<ProviderEntryView>()
   const [removeError, setRemoveError] = useState<string>()
+  const checking = instances.some((instance) => instance.status === 'checking')
+  const updating = instances.some((instance) => instance.update?.state === 'updating')
   return (
     <>
       <SettingsGroup
         title="Providers"
-        description="Availability is checked automatically. Install and sign in through the provider."
+        description="Sphyrna uses the providers installed and signed in on this computer."
         action={
-          onSave ? (
-            <Button variant="outline" size="sm" onClick={() => setEditing('new')}>
-              <Plus />
-              Add instance
+          <div className="flex items-center gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={checking || updating}
+              onClick={() => instances.forEach((instance) => onCheck(instance.id))}
+            >
+              {checking ? <Spinner /> : <RefreshCw />}
+              {checking ? 'Checking…' : 'Check again'}
             </Button>
-          ) : undefined
+            {onSave ? (
+              <Button variant="outline" size="sm" onClick={() => setEditing('new')}>
+                <Plus />
+                Add instance
+              </Button>
+            ) : null}
+          </div>
         }
       >
         {instances.length ? (
-          instances.map((instance) => (
-            <div
-              key={instance.id}
-              data-provider-instance={instance.id}
-              data-provider-status={instance.status}
-              // The mark has its own column, so everything about the instance starts at one edge.
-              className="flex gap-3 px-4 py-3"
-            >
-              <span className="flex size-control-sm shrink-0 items-center justify-center rounded-md bg-muted">
-                <ProviderMark provider={instance.mark} />
-              </span>
-              <div className="flex min-w-0 flex-1 flex-col gap-2">
-              <div className="flex min-h-control-sm flex-wrap items-center gap-3">
-                <span className="min-w-0 flex-1 text-row font-medium">
-                  {instance.provider} · {instance.name}
-                </span>
-                <span className="flex items-center gap-1.5 text-xs">
-                  {instance.status === 'checking' ? (
-                    <Spinner className="size-3.5" />
-                  ) : instance.status === 'ready' ? (
-                    <CircleCheck className="size-3.5 text-status-success" />
-                  ) : (
-                    <CircleAlert className="size-3.5 text-status-warning" />
-                  )}
-                  {labels[instance.status]}
-                  {instance.version ? (
-                    <span className="text-muted-foreground tabular-nums">{instance.version}</span>
-                  ) : null}
-                </span>
-              </div>
-              <div className="space-y-1 text-xs text-muted-foreground">
-                <p className="break-all font-mono">
-                  {instance.command}
-                  {instance.configDirectory ? ` · ${instance.configDirectory}` : ''}
-                </p>
-                {instance.reason ? <p className="text-foreground">{instance.reason}</p> : null}
-                {instance.catalog.length ? (
-                  <p>
-                    {instance.catalogStale ? 'Last known models (refresh required)' : 'Models'}:{' '}
-                    {instance.catalog.join(', ')}
-                  </p>
-                ) : null}
-                <p>{instance.capabilities}</p>
-              </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                {instance.status === 'untested' && instance.version ? (
-                  instance.acknowledged ? (
-                    <span className="text-xs text-muted-foreground">Version acknowledged for this app run</span>
-                  ) : (
-                    <Button variant="outline" size="xs" onClick={() => onAcknowledge(instance.id, instance.version!)}>
-                      Use this version
-                    </Button>
-                  )
-                ) : null}
-                {/* Quiet actions hang into the gutter by their own padding, so their text meets the edge. */}
-                <div
-                  className={cn(
-                    'flex flex-wrap items-center gap-1',
-                    !(instance.status === 'untested' && instance.version) && '-ml-1.5'
-                  )}
+          instances.map((instance) => {
+            const status = statuses[instance.status]
+            const StatusIcon = status.icon
+            const label = instanceLabel(instance, instances)
+            const updatable =
+              onUpdate &&
+              instance.update &&
+              (instance.update.state === 'failed' ||
+                (instance.update.state === 'available' && !instance.update.manualCommand))
+            const acknowledge = instance.status === 'untested' && !!instance.version && !instance.acknowledged
+            return (
+              <div key={instance.id} data-provider-instance={instance.id} data-provider-status={instance.status}>
+                <SettingsRow
+                  label={
+                    <span className="flex items-start gap-3">
+                      <span className="flex size-control-sm shrink-0 items-center justify-center rounded-md bg-muted">
+                        <ProviderMark provider={instance.mark} />
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col gap-2">
+                        <span className="flex min-w-0 flex-col">
+                          <span className="truncate">{label}</span>
+                          <span className="truncate font-mono text-xs text-muted-foreground">
+                            {instance.command}
+                            {instance.configDirectory ? ` · ${instance.configDirectory}` : ''}
+                          </span>
+                          {instance.reason ? (
+                            <span className="mt-0.5 text-xs text-muted-foreground">{instance.reason}</span>
+                          ) : null}
+                          {instance.catalogStale && instance.catalog.length ? (
+                            <span className="mt-0.5 text-xs text-muted-foreground">
+                              Last known models (refresh required): {instance.catalog.join(', ')}
+                            </span>
+                          ) : null}
+                          {instance.status === 'untested' && instance.acknowledged ? (
+                            <span className="mt-0.5 text-xs text-muted-foreground">Version acknowledged for this app run</span>
+                          ) : null}
+                        </span>
+                        {instance.update ? <UpdateStatus update={instance.update} provider={instance.mark.name} /> : null}
+                        {updatable || acknowledge ? (
+                          <span className="flex flex-wrap gap-2">
+                            {updatable ? (
+                              <Button variant="outline" size="xs" onClick={() => onUpdate(instance.id)}>
+                                {instance.update!.state === 'failed'
+                                  ? 'Try again'
+                                  : `Update to ${instance.update!.latestVersion}`}
+                              </Button>
+                            ) : null}
+                            {acknowledge ? (
+                              <Button
+                                variant="outline"
+                                size="xs"
+                                onClick={() => onAcknowledge(instance.id, instance.version!)}
+                              >
+                                Use this version
+                              </Button>
+                            ) : null}
+                          </span>
+                        ) : null}
+                      </span>
+                    </span>
+                  }
                 >
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  disabled={instance.status === 'checking'}
-                  onClick={() => onCheck(instance.id)}
-                >
-                  <RefreshCw />
-                  Check again
-                </Button>
-                {onSave ? (
-                  <Button variant="ghost" size="xs" onClick={() => setEditing(instance)}>
-                    Edit
-                  </Button>
-                ) : null}
-                {onRemove ? (
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    onClick={() => {
-                      setRemoveError(undefined)
-                      setRemoving(instance)
-                    }}
-                  >
-                    Remove
-                  </Button>
-                ) : null}
-                </div>
+                  <span className="flex shrink-0 items-center gap-3 self-start">
+                    <span className="flex min-h-control-sm items-center gap-1.5 text-xs text-foreground">
+                      {instance.status === 'checking' ? (
+                        <Spinner className="size-3.5" />
+                      ) : (
+                        <StatusIcon className={cn('size-3.5', status.className)} />
+                      )}
+                      {status.label}
+                      {instance.version ? (
+                        <span className="text-muted-foreground tabular-nums">{instance.version}</span>
+                      ) : null}
+                    </span>
+                    {onSave || onRemove ? (
+                      <InstanceMenu
+                        label={label}
+                        onEdit={onSave ? () => setEditing(instance) : undefined}
+                        onRemove={
+                          onRemove
+                            ? () => {
+                                setRemoveError(undefined)
+                                setRemoving(instance)
+                              }
+                            : undefined
+                        }
+                      />
+                    ) : null}
+                  </span>
+                </SettingsRow>
               </div>
-              </div>
-            </div>
-          ))
+            )
+          })
         ) : (
-          <p className="px-4 py-4 text-row text-muted-foreground">
-            Add a provider instance to start new work. Saved sessions remain available.
-          </p>
+          <SettingsNote>Add a provider instance to start new work. Saved sessions remain available.</SettingsNote>
         )}
       </SettingsGroup>
       {editing && onSave ? (
@@ -313,5 +365,56 @@ export function ProviderInstanceEditor({
         </form>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/**
+ * Where this instance's update stands, under its details (GEN-137, pending): a newer version, the
+ * installer's latest line while it runs, its last output after a failure, or the command to run
+ * for an install Sphyrna cannot update.
+ */
+function UpdateStatus({ update, provider }: { update: ProviderEntryUpdateView; provider: string }) {
+  return (
+    <div className="flex flex-col gap-2 text-xs">
+      <p className="flex items-center gap-1.5 text-foreground">
+        {update.state === 'updating' ? (
+          <Spinner className="size-3.5" />
+        ) : update.state === 'failed' ? (
+          <CircleAlert className="size-3.5 text-destructive" />
+        ) : (
+          <CircleArrowUp className="size-3.5" />
+        )}
+        {update.state === 'updating'
+          ? `Updating to ${update.latestVersion}`
+          : update.state === 'failed'
+            ? `Update to ${update.latestVersion} failed`
+            : `Update available: ${update.latestVersion}`}
+      </p>
+      {update.state === 'updating' && update.output ? (
+        <p className="truncate font-mono text-muted-foreground" aria-live="polite">
+          {update.output}
+        </p>
+      ) : null}
+      {update.state === 'failed' && update.output ? (
+        <pre
+          tabIndex={0}
+          aria-label="Installer output"
+          className="surface-inset focus-ring max-h-32 overflow-auto px-3 py-2 font-mono whitespace-pre-wrap wrap-break-word text-muted-foreground"
+        >
+          {update.output}
+        </pre>
+      ) : null}
+      {update.manualCommand && update.state !== 'updating' ? (
+        <div className="flex flex-col gap-1">
+          <span className="text-muted-foreground">
+            {update.state === 'failed' ? 'Update it with its installer:' : 'Sphyrna cannot update this install. Run:'}
+          </span>
+          <div className="surface-inset flex min-w-0 items-center gap-1 py-0.5 pr-0.5 pl-3">
+            <code className="min-w-0 flex-1 py-1 font-mono wrap-anywhere text-foreground">{update.manualCommand}</code>
+            <CopyButton text={update.manualCommand} label={`Copy the ${provider} update command`} />
+          </div>
+        </div>
+      ) : null}
+    </div>
   )
 }

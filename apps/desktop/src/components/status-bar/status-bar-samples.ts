@@ -1,6 +1,6 @@
 // Fixed data for status bar fixtures.
 import { providers } from '@/components/session-list/session-list-samples'
-import type { ResourceUsageView, UsageView } from './status-bar-view'
+import type { ProviderUpdateEntryView, ProviderUpdatesView, ResourceUsageView, UsageView } from './status-bar-view'
 
 export const resourceUsage: ResourceUsageView = {
   cpuLabel: '14%',
@@ -57,4 +57,59 @@ export const nearLimitUsage: UsageView = {
       ? { ...entry, limits: entry.limits.map((limit, index) => (index === 0 ? { ...limit, fraction: 0.93 } : limit)) }
       : entry
   )
+}
+
+const codexUpdate: ProviderUpdateEntryView = {
+  provider: providers.codex,
+  state: 'available',
+  currentVersion: '0.167.0',
+  latestVersion: '0.170.0'
+}
+const claudeUpdate: ProviderUpdateEntryView = {
+  provider: providers.claude,
+  state: 'available',
+  currentVersion: '2.1.311',
+  latestVersion: '2.1.320'
+}
+
+/** Both installs can be updated from Sphyrna. */
+export const updatesAvailable: ProviderUpdatesView = { entries: [codexUpdate, claudeUpdate] }
+
+/** Claude Code was installed in a way Sphyrna cannot update, so it offers the command instead. */
+export const updatesWithManual: ProviderUpdatesView = {
+  entries: [codexUpdate, { ...claudeUpdate, manualCommand: 'npm install -g @anthropic-ai/claude-code@latest' }]
+}
+
+export const updateRunning: ProviderUpdatesView = {
+  entries: [{ ...codexUpdate, state: 'updating', output: '==> Upgrading codex 0.167.0 -> 0.170.0' }]
+}
+
+export const updateFinished: ProviderUpdatesView = { entries: [{ ...codexUpdate, state: 'updated' }] }
+
+export const updateFailedRun: ProviderUpdatesView = {
+  entries: [
+    {
+      ...codexUpdate,
+      state: 'failed',
+      output: [
+        '==> Upgrading codex 0.167.0 -> 0.170.0',
+        '==> Downloading https://github.com/openai/codex/releases/download/rust-v0.170.0/codex-aarch64-apple-darwin.tar.gz',
+        'curl: (6) Could not resolve host: github.com',
+        'Error: codex: Failed to download resource "codex"'
+      ].join('\n'),
+      manualCommand: 'brew upgrade --cask codex'
+    }
+  ]
+}
+
+export const updateStillOutdated: ProviderUpdatesView = {
+  entries: [{ ...codexUpdate, state: 'outdated', manualCommand: 'brew upgrade --cask codex' }]
+}
+
+export const updateFailedWithAvailable: ProviderUpdatesView = {
+  entries: [...updateFailedRun.entries, claudeUpdate]
+}
+
+export const updateOutdatedNoCommand: ProviderUpdatesView = {
+  entries: [{ ...codexUpdate, state: 'outdated' }]
 }

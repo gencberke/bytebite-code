@@ -1,4 +1,5 @@
 import { Button } from '@/components/ui/button'
+import { Spinner } from '@/components/ui/spinner'
 import { PlainNotice, TonedNotice } from './notice-row'
 
 /** The history store cannot be read or written; nothing can be sent until it can. */
@@ -59,6 +60,75 @@ export function UntestedVersionNotice({
           )
         }
       />
+    </div>
+  )
+}
+
+/**
+ * The selected provider's version (D-54, GEN-136). An old version warns and can be put away while
+ * work continues; a broken one refuses work, and the draft stays in the composer. The message is
+ * the engine's and names the version to install. Pending design (GEN-137).
+ */
+export function ProviderVersionNotice({
+  provider,
+  compatibility,
+  message,
+  updateVersion,
+  onUpdate,
+  onDismiss,
+  onOpenSettings
+}: {
+  provider: string
+  compatibility: 'unsupported' | 'broken'
+  message: string
+  /** The version an update would install, when Sphyrna can run it. */
+  updateVersion?: string
+  onUpdate?: () => void
+  onDismiss?: () => void
+  /** Settings → Providers, the way on when Sphyrna cannot update this install. */
+  onOpenSettings?: () => void
+}) {
+  const broken = compatibility === 'broken'
+  const actions = (
+    <>
+      {updateVersion && onUpdate ? (
+        <Button variant="outline" size="sm" onClick={onUpdate}>
+          Update to {updateVersion}
+        </Button>
+      ) : onOpenSettings ? (
+        <Button variant="outline" size="sm" onClick={onOpenSettings}>
+          Provider settings
+        </Button>
+      ) : null}
+      {!broken && onDismiss ? (
+        <Button variant="ghost" size="sm" onClick={onDismiss}>
+          Dismiss
+        </Button>
+      ) : null}
+    </>
+  )
+  return (
+    <div data-slot="provider-version-notice" data-compatibility={compatibility}>
+      <TonedNotice
+        notice={{
+          tone: broken ? 'error' : 'warning',
+          // A broken version refuses work: the title says so; the engine's message says what to install.
+          title: broken ? `Sending to ${provider} is blocked` : `Unsupported ${provider} version`,
+          body: message
+        }}
+        actions={(updateVersion && onUpdate) || onOpenSettings || (!broken && onDismiss) ? actions : undefined}
+      />
+    </div>
+  )
+}
+
+/** While a provider updates, new messages to it wait; running turns go on (GEN-80). Pending (GEN-137). */
+export function ProviderUpdatingNotice({ provider, version }: { provider: string; version: string }) {
+  return (
+    <div data-slot="provider-updating-notice">
+      <PlainNotice icon={<Spinner />}>
+        Updating {provider} to {version}. New messages to {provider} can be sent once its update finishes.
+      </PlainNotice>
     </div>
   )
 }

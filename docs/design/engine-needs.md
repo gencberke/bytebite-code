@@ -113,6 +113,7 @@ for the first real view. C3 exact Revert remains deferred beyond M1 (D-41).
 | Resource usage | CPU and memory of Sphyrna and the provider processes it runs, in total and per live session. | X16, moved from M3 to M2 by D-39; measurement still needs a spec. |
 | Usage | Per provider: plan and its usage limits (a 5-hour and a weekly window), the used share and when each resets. | Pending design; no engine source ([GEN-113](https://linear.app/gencberke/issue/GEN-113)). |
 | Keep computer awake | Mode (on, agent, off) and whether it is active now; setting the mode. | R7/M2 (D-39); needs a shell/engine capability and lifecycle spec. |
+| Provider updates | Per provider instance: installed and newest version; whether Sphyrna can run the update or only the command the user runs (`brew upgrade --cask codex`); the update's state (available, running, finished, failed, still on the old version after updating) with the installer's latest line while it runs and its output after a failure; an update action for every updatable instance, a retry, and dismissing a failed or still-outdated notice. Sending to an instance is refused while its update runs. | P6, M1 (D-54, [GEN-80](https://linear.app/gencberke/issue/GEN-80)). Pending design in [GEN-137](https://linear.app/gencberke/issue/GEN-137): `ProviderUpdateIndicator` and the provider row's update block. |
 
 ## Settings
 
@@ -121,7 +122,7 @@ for the first real view. C3 exact Revert remains deferred beyond M1 (D-41).
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
 | Stored settings | Sidebar view and activity order, keep running when the window closes, auto-continue, theme, color theme, motion, transparency (sidebar, conversation and Glass composer switches, an amount and a material), each Session's side panel (`sidePanels`), detail levels, notifications. | Some are UI-only; where they are stored is the engine's or the shell's call. |
-| Provider instances | Per instance: command, status (ready with version, not found, signed out with a hint), and a check-again command. | P2/P4: automatic startup/settings-change checks plus create/edit/remove flow still need specs and designs. |
+| Provider instances | Per instance: command, status (ready with version, not found, signed out with a hint, unsupported or known broken version with the engine's message), and a check-again command. | P2/P4: automatic startup/settings-change checks plus create/edit/remove flow still need specs. Version statuses come from [GEN-136](https://linear.app/gencberke/issue/GEN-136); the composer shows the same message above it and keeps the draft when the version is broken. |
 | Title generation | One global provider-instance/model selection; generating, fallback and manually renamed title states. | X13/D-39: separate from the coding conversation; first-message fallback and manual rename are preserved. |
 | Editor and local logs | Preferred editor and actionable file/line-open failures; access to local error logs. | CL11/X21/X15, M1. The settings surfaces are still missing. |
 

@@ -1,12 +1,26 @@
 import type { ReactNode } from 'react'
 import { defineFixture } from '@/fixtures/define-fixture'
+import { cn } from '@/lib/class-names'
+import { ProviderUpdateIndicator } from './provider-update-indicator'
+import { StatusBar } from './status-bar'
 import { StatusBarDemo } from './status-bar-demo'
-import { idleUsage, nearLimitUsage } from './status-bar-samples'
+import {
+  idleUsage,
+  nearLimitUsage,
+  updateFailedRun,
+  updateFinished,
+  updateRunning,
+  updatesAvailable,
+  updatesWithManual,
+  updateStillOutdated
+} from './status-bar-samples'
+import type { ProviderUpdatesView } from './status-bar-view'
+import { updateFailedWithAvailable, updateOutdatedNoCommand } from './status-bar-samples'
 
 // The sidebar's foot at the sidebar's width, with room above it so an open popover or menu fits.
-function Frame({ children }: { children: ReactNode }) {
+function Frame({ children, tall }: { children: ReactNode; tall?: boolean }) {
   return (
-    <div className="flex h-96 overflow-hidden rounded-md border bg-sidebar text-sidebar-foreground">
+    <div className={cn('flex overflow-hidden rounded-md border bg-sidebar text-sidebar-foreground', tall ? 'h-150' : 'h-96')}>
       <div className="flex w-80 flex-col justify-end">{children}</div>
     </div>
   )
@@ -65,5 +79,81 @@ export const keepAwakeOpen = defineFixture({
     <Frame>
       <StatusBarDemo initialMode="on" keepAwakeOpen />
     </Frame>
+  )
+})
+
+// Provider updates (GEN-137, pending owner approval). The M1 status bar backs only Settings, so
+// these states show Settings and the update icon after it, with its popover open.
+function Updates({ updates }: { updates: ProviderUpdatesView }) {
+  return (
+    <Frame tall>
+      <StatusBar
+        onOpenSettings={() => undefined}
+        leading={
+          <ProviderUpdateIndicator
+            updates={updates}
+            onUpdate={() => undefined}
+            onRetry={() => undefined}
+            onDismiss={() => undefined}
+            onOpenSettings={() => undefined}
+            defaultOpen
+          />
+        }
+      />
+    </Frame>
+  )
+}
+
+/** Pending: both providers have a newer version; the button names what it will update. */
+export const updateAvailable = defineFixture({ width: 800, render: () => <Updates updates={updatesAvailable} /> })
+
+/** Pending: Claude Code's install is not one Sphyrna can update, so it offers the command to copy. */
+export const updateAvailableManual = defineFixture({ width: 800, render: () => <Updates updates={updatesWithManual} /> })
+
+/** Pending: the installer runs; its latest line is the progress. New messages to Codex wait. */
+export const updating = defineFixture({ width: 800, render: () => <Updates updates={updateRunning} /> })
+
+/** Pending: shown briefly after the update, then the icon leaves the bar. */
+export const updated = defineFixture({ width: 800, render: () => <Updates updates={updateFinished} /> })
+
+/** Pending: the installer failed; its last output and the manual command stay readable. */
+export const updateFailed = defineFixture({ width: 800, render: () => <Updates updates={updateFailedRun} /> })
+
+/** Pending: the installer finished but the provider still reports the old version. */
+export const stillOutdated = defineFixture({ width: 800, render: () => <Updates updates={updateStillOutdated} /> })
+
+/** Pending: one provider failed while another can still be updated; both actions stay. */
+export const updateFailedAndAvailable = defineFixture({
+  width: 800,
+  render: () => <Updates updates={updateFailedWithAvailable} />
+})
+
+/** Pending: still outdated and Sphyrna knows no command; Settings is the way on. */
+export const stillOutdatedNoCommand = defineFixture({
+  width: 800,
+  render: () => <Updates updates={updateOutdatedNoCommand} />
+})
+
+/** Pending: each state as the bar shows it at rest, the popover closed. */
+export const updateIconsAtRest = defineFixture({
+  width: 800,
+  render: () => (
+    <div className="flex w-80 flex-col gap-2">
+      {[updatesAvailable, updateRunning, updateFinished, updateFailedRun, updateStillOutdated].map((updates, index) => (
+        <div key={index} className="rounded-md bg-sidebar text-sidebar-foreground">
+          <StatusBar
+            onOpenSettings={() => undefined}
+            leading={
+              <ProviderUpdateIndicator
+                updates={updates}
+                onUpdate={() => undefined}
+                onRetry={() => undefined}
+                onDismiss={() => undefined}
+              />
+            }
+          />
+        </div>
+      ))}
+    </div>
   )
 })

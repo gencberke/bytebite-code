@@ -55,7 +55,7 @@ export function ApprovalCard({
         {request.access && (
           <p>
             <span className="text-foreground">Needs access to: </span>
-            <span className="font-mono text-chat-code break-all">{request.access}</span>
+            <span className="font-mono text-chat-code wrap-anywhere">{request.access}</span>
           </p>
         )}
         {(request.details || described.length > 0) && (
@@ -85,7 +85,9 @@ export function ApprovalCard({
               </dl>
             )}
             {detailsOpen && request.details && (
-              <pre className="pt-1 font-mono text-chat-code break-all whitespace-pre-wrap">{request.details}</pre>
+              <pre className="surface-inset mt-1 px-3 py-2 font-mono text-chat-code whitespace-pre-wrap wrap-anywhere">
+                {request.details}
+              </pre>
             )}
           </div>
         )}

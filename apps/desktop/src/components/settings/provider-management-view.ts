@@ -9,7 +9,20 @@ export type ProviderEntryInput = {
 export type ProviderEntryView = ProviderEntryInput & {
   id: string
   mark: ProviderView
-  status: 'unchecked' | 'checking' | 'ready' | 'missing' | 'signed-out' | 'incompatible' | 'untested' | 'failed'
+  /**
+   * `unsupported`: older than the supported range, so it warns and work continues; `incompatible`:
+   * a version known to be broken, so work is refused (D-54, GEN-136).
+   */
+  status:
+    | 'unchecked'
+    | 'checking'
+    | 'ready'
+    | 'missing'
+    | 'signed-out'
+    | 'unsupported'
+    | 'incompatible'
+    | 'untested'
+    | 'failed'
   version?: string
   reason?: string
   catalog: string[]
@@ -17,4 +30,15 @@ export type ProviderEntryView = ProviderEntryInput & {
   acknowledged: boolean
   identityLocked: boolean
   capabilities: string
+  /** A newer version and where its update stands (GEN-80). Pending design (GEN-137). */
+  update?: ProviderEntryUpdateView
+}
+
+export type ProviderEntryUpdateView = {
+  latestVersion: string
+  state: 'available' | 'updating' | 'failed'
+  /** The installer's latest line while it runs, or its last output after a failure. */
+  output?: string
+  /** Set when Sphyrna cannot run the update itself: the command the user runs instead. */
+  manualCommand?: string
 }

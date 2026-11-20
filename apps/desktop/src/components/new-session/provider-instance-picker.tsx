@@ -18,8 +18,11 @@ type ProviderInstancePickerProps = {
   defaultOpen?: boolean
 }
 
-export const instanceLabel = (instance: ProviderInstanceView) =>
-  instance.name ? `${instance.provider.name} · ${instance.name}` : instance.provider.name
+/** An instance's name tells instances of one provider apart; a provider with one instance is named alone. */
+const instanceLabel = (instance: ProviderInstanceView, instances: ProviderInstanceView[]) =>
+  instance.name && instances.some((other) => other !== instance && other.provider.name === instance.provider.name)
+    ? `${instance.provider.name} · ${instance.name}`
+    : instance.provider.name
 
 /**
  * The provider instance the session runs with. It is chosen once, here: a session stays
@@ -33,7 +36,7 @@ export function ProviderInstancePicker({ instances, instanceId, onInstanceChange
       <DropdownMenuTrigger asChild>
         <Button variant="outline" size="sm" className="max-w-56" aria-label="Provider">
           {current ? <ProviderMark provider={current.provider} /> : null}
-          <span className="truncate">{current ? instanceLabel(current) : 'Choose a provider'}</span>
+          <span className="truncate">{current ? instanceLabel(current, instances) : 'Choose a provider'}</span>
           <ChevronDown className="text-muted-foreground" />
         </Button>
       </DropdownMenuTrigger>
@@ -55,7 +58,7 @@ export function ProviderInstancePicker({ instances, instanceId, onInstanceChange
               >
                 <ProviderMark provider={instance.provider} className={cn('mt-0.5', unavailable && 'opacity-50')} />
                 <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className={cn('truncate', unavailable && 'text-muted-foreground')}>{instanceLabel(instance)}</span>
+                  <span className={cn('truncate', unavailable && 'text-muted-foreground')}>{instanceLabel(instance, instances)}</span>
                   {unavailable ? <span className="text-xs text-muted-foreground">{instance.unavailableReason}</span> : null}
                 </span>
               </DropdownMenuRadioItem>

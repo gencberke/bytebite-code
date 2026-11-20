@@ -71,7 +71,7 @@ visual review; it does not replace the approved baseline.
 ## Planned surfaces and choices
 
 - Changes shows current uncommitted workspace changes with compact Staged/Unstaged/New file labels, no Turn scope picker or rollup (D-43). The real read-only query/panel is connected; provider cards are separate receipts. Open/reopen, Refresh and settled work refresh the list; external edits are not continuously watched. Non-Git remains usable with an honest state; Initialize Git and detailed Git/branch actions are later. New workspace-changes fixtures are pending acceptance. Search is a centered ⌘K palette with recent Sessions when empty and Session/message results while typing.
-- The status bar (the sidebar's foot) is a row of icons after Capy (owner choice 2026-11-20): Settings at the left; Usage, Resources and Keep computer awake at the right, each naming its state in its tooltip. Keep awake is a coffee cup that brightens and carries a dot while the computer is kept awake. The working Session count is gone. Usage (provider usage limits) is pending design with no engine source; Resource usage (X16) and Keep awake (R7) are M2 under D-39. The real app shows only the icons it can back, so today only Settings.
+- The status bar (the sidebar's foot) is a row of icons after Capy (owner choice 2026-11-20): Settings at the left, then provider updates; Usage, Resources and Keep computer awake at the right, each naming its state in its tooltip. Provider updates (D-54) is one icon that is there only while a provider has something to say: an arrow for a newer version, a spinner while an installer runs, then a green check, a red mark for a failure or an amber one for a version still old after updating. Its tooltip names the providers and versions; its popover lists them, offers one action that names what it updates, the command for an install Sphyrna cannot update, and says that running turns finish on the current version while new messages to that provider wait for its update. The states are pending owner approval ([GEN-137](https://linear.app/gencberke/issue/GEN-137)). Keep awake is a coffee cup that brightens and carries a dot while the computer is kept awake. The working Session count is gone. Usage (provider usage limits) is pending design with no engine source; Resource usage (X16) and Keep awake (R7) are M2 under D-39. The real app shows only the icons it can back, so today only Settings.
 - Appearance is connected; its choices are under [Retained detailed choices](#retained-detailed-choices). Accent choice is later. A new worktree chooses its base branch, defaulting to current. Provider-supported restart continuation is off by default and offers Continue now and Cancel during its countdown.
 - Shortcuts: ⌘N new Session, ⌘K search, ⌘B sidebar, ⌘, settings, ⌘⇧D changes, ⇧⌘P plan mode, ⌘↑/⌘↓ previous/next Session, ⌘1/⌘2 sidebar view, Esc stop; Ctrl replaces ⌘ off macOS. Only implemented capabilities are offered.
 - Session tags were dropped. The [inventory](../reference/t3code-inventory.md), specs and the Linear issues ([old identifier map](../backlog.md#old-identifiers)) govern scope and outstanding work; fixtures do not authorize future functionality.
@@ -91,6 +91,13 @@ expand the implementation scope above.
 - Settings is a full page in the shell's frame: General, Appearance, Session view,
   Notifications and Providers navigation on the chrome, the page in the inset panel,
   the breadcrumb and close action on the window bar, and Escape dismissal.
+  For M1 the owner chose (2026-11-20, [GEN-130](https://linear.app/gencberke/issue/GEN-130))
+  `settings/application-settings` as the General reference and the compact
+  `settings:providers` list as the Providers reference; `settings:general` stays the
+  later design of the sidebar rows. The real Providers page keeps the compact row and
+  adds what M1 needs to it: Add instance beside Check again, Edit and Remove in the
+  row's menu, an instance's name only when a provider has more than one, and the
+  version and update states (pending, GEN-137).
   General contains sidebar view/order and separately specified Session policies.
   Session detail levels are reasoning Hidden/Folded/Open, tools and command output
   Folded/Open. Notifications has a master switch plus Work completes/Input is

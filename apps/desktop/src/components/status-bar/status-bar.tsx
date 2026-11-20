@@ -6,16 +6,18 @@ import { cn } from '@/lib/class-names'
 
 type StatusBarProps = {
   onOpenSettings?: () => void
+  /** Icons right after Settings, at the left: provider updates. */
+  leading?: ReactNode
   /** The readouts at the right, icon only: usage, resources, Keep computer awake. */
   children?: ReactNode
 }
 
 /**
  * The sidebar's foot, on the chrome, after Capy's sidebar footer: one row of icons. Settings
- * leads at the left; the readouts sit at the right and name their state in the tooltip. With
+ * leads at the left, followed by provider updates when there are any; the readouts sit at the right and name their state in the tooltip. With
  * the sidebar hidden it runs along the bottom of the window.
  */
-export function StatusBar({ onOpenSettings, children }: StatusBarProps) {
+export function StatusBar({ onOpenSettings, leading, children }: StatusBarProps) {
   return (
     <footer
       data-slot="status-bar"
@@ -26,6 +28,7 @@ export function StatusBar({ onOpenSettings, children }: StatusBarProps) {
           <Settings />
         </StatusBarIcon>
       ) : null}
+      {leading}
       <div className="ml-auto flex items-center gap-0.5">{children}</div>
     </footer>
   )

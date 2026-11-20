@@ -13,6 +13,7 @@ import {
 } from './composer-samples'
 import { ModelOptionsPicker } from './model-options-picker'
 import { Composer } from './composer'
+import { ProviderUpdatingNotice, ProviderVersionNotice } from '@/components/session-timeline/state-notices'
 import { sessionOptionsFixedReason, type ComposerTurnState } from './composer-view'
 
 /** Leaves room above the composer, where its menus open. */
@@ -272,6 +273,51 @@ export const codexSessionCannotContinue = defineFixture({
         readOnly
         newSession
       />
+    </ComposerFrame>
+  )
+})
+
+// The selected provider's version and updates (GEN-137, pending owner approval). The notice sits
+// above the composer, where today's version notice is; the engine words the message (GEN-136).
+export const versionRefused = defineFixture({
+  render: () => (
+    <ComposerFrame>
+      <ProviderVersionNotice
+        provider="Codex"
+        compatibility="broken"
+        message="Codex 0.160.1 is incompatible with Sphyrna. Install Codex 0.167.0 or newer."
+        updateVersion="0.170.0"
+        onUpdate={() => undefined}
+      />
+      <CodexSessionComposer
+        draft="Add idempotency keys to the payments handler."
+        disabledReason="Install a compatible Codex version before sending"
+      />
+    </ComposerFrame>
+  )
+})
+
+export const versionWarning = defineFixture({
+  render: () => (
+    <ComposerFrame>
+      <ProviderVersionNotice
+        provider="Codex"
+        compatibility="unsupported"
+        message="Codex 0.150.0 is outside the supported range. Install Codex 0.167.0 or newer."
+        updateVersion="0.170.0"
+        onUpdate={() => undefined}
+        onDismiss={() => undefined}
+      />
+      <CodexSessionComposer draft="Add idempotency keys to the payments handler." />
+    </ComposerFrame>
+  )
+})
+
+export const providerUpdating = defineFixture({
+  render: () => (
+    <ComposerFrame>
+      <ProviderUpdatingNotice provider="Codex" version="0.170.0" />
+      <CodexSessionComposer draft="Add idempotency keys to the payments handler." disabledReason="Codex is updating" />
     </ComposerFrame>
   )
 })

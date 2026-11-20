@@ -3,7 +3,13 @@ import { SettingsPage } from './settings-page'
 import { ProviderManagement, ProviderInstanceEditor } from './provider-management'
 import { providerEntries } from './provider-management-samples'
 import type { ProviderEntryView } from './provider-management-view'
-const actions = { onSave: async () => undefined, onRemove: async () => undefined, onCheck() {}, onAcknowledge() {} }
+const actions = {
+  onSave: async () => undefined,
+  onRemove: async () => undefined,
+  onCheck() {},
+  onAcknowledge() {},
+  onUpdate() {}
+}
 function page(instances: ProviderEntryView[]) {
   return (
     <div className="h-150">
@@ -68,4 +74,100 @@ export const editBound = defineFixture({
       onClose={() => {}}
     />
   )
+})
+
+// Provider updates and versions (GEN-137, pending owner approval). Messages are the engine's
+// words from GEN-136; the update states follow T3 Code (D-54).
+const codex = providerEntries[0]!
+const claude = providerEntries[1]!
+
+/** Pending: a newer Codex is available; one click updates it. */
+export const updateAvailable = defineFixture({
+  width: 1100,
+  render: () => page([{ ...codex, update: { state: 'available', latestVersion: '0.170.0' } }, claude])
+})
+
+/** Pending: the installer runs; its latest line is the progress, and Check again waits for it. */
+export const updating = defineFixture({
+  width: 1100,
+  render: () =>
+    page([
+      {
+        ...codex,
+        update: { state: 'updating', latestVersion: '0.170.0', output: '==> Upgrading codex 0.167.0 -> 0.170.0' }
+      },
+      claude
+    ])
+})
+
+/** Pending: the update failed; its last output stays readable, with the installer's command as the way out. */
+export const updateFailed = defineFixture({
+  width: 1100,
+  render: () =>
+    page([
+      {
+        ...codex,
+        update: {
+          state: 'failed',
+          latestVersion: '0.170.0',
+          output: [
+            '==> Upgrading codex 0.167.0 -> 0.170.0',
+            '==> Downloading https://github.com/openai/codex/releases/download/rust-v0.170.0/codex-aarch64-apple-darwin.tar.gz',
+            'curl: (6) Could not resolve host: github.com',
+            'Error: codex: Failed to download resource "codex"'
+          ].join('\n'),
+          manualCommand: 'brew upgrade --cask codex'
+        }
+      },
+      claude
+    ])
+})
+
+/** Pending: Sphyrna cannot update this install, so the card offers the command to copy. */
+export const manualUpdate = defineFixture({
+  width: 1100,
+  render: () =>
+    page([
+      codex,
+      {
+        ...claude,
+        update: {
+          state: 'available',
+          latestVersion: '2.1.320',
+          manualCommand: 'npm install -g @anthropic-ai/claude-code@latest'
+        }
+      }
+    ])
+})
+
+/** Pending: older than the supported range. Work continues with a warning; updating clears it. */
+export const oldVersion = defineFixture({
+  width: 1100,
+  render: () =>
+    page([
+      {
+        ...codex,
+        status: 'unsupported',
+        version: '0.150.0',
+        reason: 'Codex 0.150.0 is outside the supported range. Install Codex 0.167.0 or newer.',
+        update: { state: 'available', latestVersion: '0.170.0' }
+      },
+      claude
+    ])
+})
+
+/** Pending: a version known to be broken. Work is refused until another version is installed. */
+export const brokenVersion = defineFixture({
+  width: 1100,
+  render: () =>
+    page([
+      {
+        ...codex,
+        status: 'incompatible',
+        version: '0.160.1',
+        reason: 'Codex 0.160.1 is incompatible with Sphyrna. Install Codex 0.167.0 or newer.',
+        update: { state: 'available', latestVersion: '0.170.0' }
+      },
+      claude
+    ])
 })

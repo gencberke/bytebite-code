@@ -196,7 +196,16 @@ export function Composer({
         readOnly={readOnly}
         autoFocus={autoFocus}
         aria-label="Message"
-        placeholder={readOnly && disabledReason ? disabledReason : slashMenu ? placeholder[turn] : plainPlaceholder}
+        placeholder={
+          readOnly && disabledReason
+            ? disabledReason
+            : slashMenu
+              ? placeholder[turn]
+              : // A queue without a slash menu still promises what it can do while stopping.
+                turn === 'stopping' && sendMode === 'queue'
+                ? placeholder.stopping
+                : plainPlaceholder
+        }
         role={slashMenu ? 'combobox' : undefined}
         aria-autocomplete={slashMenu ? 'list' : undefined}
         aria-expanded={slashMenu ? menuOpen : undefined}

@@ -8,6 +8,8 @@ import { passiveStartup } from './durable-history.mjs'
 export async function providerState(app) {
   const { browser } = app
   const row = () => browser.$('[data-provider-instance="default"]')
+  // Check again leads the Providers group and checks every instance (the compact list, GEN-130).
+  const checkAgain = () => browser.$('section[aria-label="Providers"] header').$('button*=Check')
   const state = (value) =>
     until(async () => (await row().getAttribute('data-provider-status')) === value, `provider ${value}`)
   const settings = async () => {
@@ -25,13 +27,13 @@ export async function providerState(app) {
   assert.equal(await browser.$('button=Add instance').isExisting(), false)
   assert.equal(await browser.$('button=Edit').isExisting(), false)
   assert.equal(await browser.$('button=Remove').isExisting(), false)
-  assert.equal(await row().$('button=Check again').isEnabled(), false)
+  assert.equal(await checkAgain().isEnabled(), false)
   await app.appearance('settings-checking')
   await rm(join(app.control, 'hold-models'))
   await state('ready')
   await passiveStartup(app, [])
-  assert.match(await row().getText(), /Models: Scripted Codex model/)
-  assert.match(await row().getText(), /Questions · Plan · Steering unavailable/)
+  // The engine reports Codex's own version line today; the fixture shows the bare number.
+  assert.match(await row().getText(), /Ready\s*(?:codex-cli )?0\.167\.0/)
   await app.appearance('settings-ready')
   await close()
   await app.setup()
@@ -39,7 +41,7 @@ export async function providerState(app) {
   await settings()
 
   await app.gate('handshake-failure')
-  await row().$('button=Check again').click()
+  await checkAgain().click()
   await state('failed')
   assert.match(await row().getText(), /Last known models \(refresh required\): Scripted Codex model/)
   assert.match(await row().getText(), /scripted handshake failed/)
@@ -51,7 +53,7 @@ export async function providerState(app) {
   await app.appearance('launch-failed-refresh')
   await settings()
   await rm(join(app.control, 'handshake-failure'))
-  await row().$('button=Check again').click()
+  await checkAgain().click()
   await state('ready')
   await close()
   await app.connectionDetails()
@@ -64,7 +66,7 @@ export async function providerState(app) {
   )
   await settings()
   await app.gate('untested-version')
-  await row().$('button=Check again').click()
+  await checkAgain().click()
   await state('untested')
   await app.appearance('settings-untested')
   await row().$('button=Use this version').click()
@@ -86,7 +88,7 @@ export async function providerState(app) {
   assert.match(await browser.$('[data-slot="provider-setup"]').getText(), /Choose an existing workspace directory/)
   await settings()
   await rm(join(app.control, 'untested-version'))
-  await row().$('button=Check again').click()
+  await checkAgain().click()
   await state('ready')
   assert.match(await row().getText(), /0\.167\.0/)
   assert.doesNotMatch(await row().getText(), /0\.166\.0|Untested version|Version acknowledged/)
