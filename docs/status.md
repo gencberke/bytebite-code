@@ -58,8 +58,8 @@ Two things shape every remaining feature:
   under [GEN-55](https://linear.app/gencberke/issue/GEN-55). Each one is the first step of the feature it blocks
   ([architecture](architecture.md#planned-structure-changes)). The round
   after M1 that hardens it and prepares M2 is drafted in the
-  [structure revision](plans/structure-revision.md) plan; it waits for a
-  critique and the owner's agreement.
+  [structure revision](plans/structure-revision.md) plan; it was
+  critiqued on 2026-11-20 and waits for the owner's agreement on scope.
 
 ## Before you work
 

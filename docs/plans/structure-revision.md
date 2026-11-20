@@ -5,10 +5,12 @@ Status: draft
 A proposal for the round between the M1 closeout and M2: make M1 solid, settle
 its code in a clean structure, and leave a base that M2 is built on without
 restructuring. It is not an assignment. The owner asked for it on 2026-11-20
-after the M1 closeout review, intends to have it critiqued by another agent,
-and agrees the scope before any step starts
-([GEN-66](https://linear.app/gencberke/issue/GEN-66)). Structure sub-issues stay
-under [GEN-55](https://linear.app/gencberke/issue/GEN-55); measurement is
+after the M1 closeout review and agrees the scope before any step starts
+([GEN-66](https://linear.app/gencberke/issue/GEN-66)). A separate agent
+critiqued the first draft the same day;
+[what it changed](#the-critique-and-what-it-changed) is recorded at the end.
+Structure sub-issues stay under
+[GEN-55](https://linear.app/gencberke/issue/GEN-55); measurement is
 [GEN-62](https://linear.app/gencberke/issue/GEN-62).
 
 The earlier contents of this file, a research scan at `5ae29b7`, are in Git
@@ -26,11 +28,26 @@ history at `c8183ce`. What still holds is folded in below.
 
 ## What the source shows
 
-Scanned read-only on 2026-11-20 at `c8183ce`. The four fixes that landed
-afterwards, up to `8f408ec`, are reflected where they changed a statement, and
-the adapter line numbers were reread there. Items marked "lead" were rechecked
-by the lead session. Nothing was measured: every statement about speed is
-presumed until the measurement workstream has numbers.
+Scanned read-only on 2026-11-20 at `c8183ce`; the fixes that landed afterwards,
+up to `8f408ec`, are reflected where they changed a statement. The critique
+reread the source at `1e55528`. Items marked "lead" were rechecked by the lead
+session. Nothing was measured: every statement about speed is presumed until
+the measurement workstream has numbers.
+
+### Known defects
+
+Found by the critique. The lead session confirmed each code path and reran
+nothing.
+
+| Defect | Where | Issue |
+| --- | --- | --- |
+| A message whose reply was lost is sent again under a new command id, so it is queued twice. The engine recognises a repeat only by its id. Settings already retry with the same id | `apps/desktop/src/app/composer-flow.ts:249`, `crates/sphyrna-engine/src/lib.rs:1333` | [GEN-150](https://linear.app/gencberke/issue/GEN-150) |
+| Selecting a Session while the connection renews counts the renewal as finished. A question that reaches that Session meanwhile shows no card until the reader leaves and returns | `apps/desktop/src/app/session-controller.ts:101`, `520` | [GEN-151](https://linear.app/gencberke/issue/GEN-151) |
+| After one failed write the engine refuses every new history read. The spec says saved history stays readable | `crates/sphyrna-engine/src/history_live.rs:73`, `docs/specs/durable-history.md:82` | [GEN-152](https://linear.app/gencberke/issue/GEN-152) |
+| Three native migration cases expect schema 8; the app writes 9 | `crates/sphyrna-engine/src/attachments.rs:24`, `tests/native/session-foundation.mjs:99` | [GEN-153](https://linear.app/gencberke/issue/GEN-153) |
+
+The first three have one cause in common: the UI, the engine and the provider
+each count an operation as finished at a different moment.
 
 ### Engine
 
@@ -38,16 +55,18 @@ presumed until the measurement workstream has numbers.
 | --- | --- |
 | One lock guards all engine state (37 fields) and the only SQLite connection | `crates/sphyrna-engine/src/lib.rs:82`, `284` (lead) |
 | Every commit is a rollback-journal transaction with a full sync, inside the lock | `history_store.rs:267-270` (lead) |
-| A durable provider event costs one lookup before the transaction, the transaction, and a reread for publishing, all inside the lock. Live text fragments use no SQL | `lib.rs:926-971`, `1112-1143`, `1207` |
+| A durable provider event costs one lookup before the transaction, the transaction, and a reread for publishing, all inside the lock. Part of that reread checks what will be published before the commit is final. Live text fragments use no SQL | `lib.rs:926-971`, `1112-1143`, `1207`, `history_store.rs:394` (lead) |
 | History page reads run their SQL inside the same lock | `history_live.rs:68` (lead) |
 | File-system calls (`canonicalize`, `is_dir`, `mkdir`) and attachment reads run inside the lock | `continuation.rs:108`, `queue.rs:223`, `418`, `managed_workspace.rs:27`, `attachments.rs:261` |
-| Every send runs a provider `--version` probe on a new OS thread with its own async runtime, then starts a new provider process and resumes the conversation (D-31) | `lib.rs:1265`, `crates/sphyrna-codex/src/lib.rs:276`, `493`, `crates/sphyrna-claude/src/lib.rs:343`, `515` (lead) |
+| Every send runs a provider `--version` probe on a new OS thread with its own async runtime, then starts a new provider process and resumes the conversation (D-31). The lock is released while the probe runs | `lib.rs:1265`, `2248`, `crates/sphyrna-codex/src/lib.rs:276`, `493`, `crates/sphyrna-claude/src/lib.rs:343`, `515` (lead) |
 | The command function is about 1,140 lines. StartSession (about 185 lines), Interrupt (about 70) and admission revalidation (about 215) decide inline; only queue commands use a pure decision | `lib.rs:1326-2466` |
+| Stop revokes the steer permit before its commit and the answer permit after it, in the effect step. An answer already being written to the provider can end with an unknown result | `lib.rs:2131`, `2548` (lead), `docs/specs/question-requests-draft.md:51` |
+| A refusal is stored under its command id like an acceptance, including a temporary one such as "the provider is updating" | `lib.rs:2397`, `queue.rs:24` (lead) |
 | Work starts through several paths: host dispatch, queue start with its own admission and a direct start, the restart timer, the runtime-finished waiter, title, check and maintenance jobs. There is no shared path for work that follows a commit | `queue.rs:548` (lead), `lib.rs:2636`, `restart_continuation.rs:157` |
 | A Session's live resources (runtime, permits, title job, restart offer, workspace claim, queued admission) sit in engine-wide maps; `SessionState` holds data only | `lib.rs:82-120`, `session_state.rs:8` |
 | Copies of one rule: the fragment splitter (3), stop all live work (2 near-identical, a third overlapping), directory unchanged (3), the "provider is updating" check (about 16 call sites), recovery state matched by message prefix (2) | `lib.rs:792-879`, `1214`, `2828`, `history_projection.rs:354`, `provider_maintenance.rs:94`, `provider_checks.rs:98` |
 | About 20 places index or unwrap state data under the lock. A panic there poisons the lock; every later command fails, and guards that lock while unwinding would abort the process | `lib.rs:222-257`, `provider_checks.rs:329`, `lib.rs:307`, `382` |
-| Two Sessions in different folders can work at once today; no engine test runs two at once. Two Sessions in one folder cannot (D-30) | `lib.rs:129` (lead), `tests/native/session-foundation.mjs:250` |
+| Two Sessions in different folders can work at once today. Two Sessions in one folder cannot (D-30) | `lib.rs:129` (lead) |
 | Sessions have no relation to each other in contracts or schema. The start request carries no Session or Turn identity | `crates/sphyrna-provider/src/lib.rs:21` (lead) |
 | Fifteen production modules import everything from the parent | scan at `5ae29b7` |
 
@@ -61,11 +80,14 @@ presumed until the measurement workstream has numbers.
   ([GEN-144](https://linear.app/gencberke/issue/GEN-144),
   [GEN-138](https://linear.app/gencberke/issue/GEN-138), both In Review). Any
   other blocking Claude request still fails the Turn
-  (`crates/sphyrna-claude/src/lib.rs:976`, lead), and each adapter decides
-  decline-or-fail on its own.
+  (`crates/sphyrna-claude/src/lib.rs:976`, lead).
 - Job cleanup and `launchctl` calls block async workers; a cleanup error
   replaces the first error in the Codex, Claude and installer paths
   ([GEN-149](https://linear.app/gencberke/issue/GEN-149)).
+- The installer's wait before installing ends as ready when the app is
+  closing, so the flow can go on towards the install call after Quit
+  (`crates/sphyrna-engine/src/provider_maintenance.rs:564`, `696`; read by the
+  lead, not reproduced).
 - The Claude adapter has no watchdog for the process exiting; host shutdown
   awaits the engine without a limit; the five-second runtime connection limit
   can expire while macOS shows a folder-consent prompt.
@@ -91,44 +113,60 @@ presumed until the measurement workstream has numbers.
 
 ### Tests and evidence
 
+- Native cases exist for two provider processes in two folders, where an
+  approval reaches the right process and Stop on one leaves the other
+  (`tests/native/session-foundation.mjs:250`), and for Claude approval,
+  question and Stop (`tests/native/claude-sessions.mjs:67`). Not covered: three
+  streams at once, Stop while an approval waits, Stop while a child process
+  runs. [GEN-104](https://linear.app/gencberke/issue/GEN-104) is reread
+  against the cases that exist before work starts on it.
+- No engine-level test runs two Sessions at once. `detail-stream-cost`
+  measures a mock-world data path, not the engine.
 - Four in-crate test modules reach private engine state
   (`history_paging_tests.rs` locks state 33 times and runs 141 SQL calls).
   Eight of the twelve public-interface test files also open SQLite directly.
-- No harness runs several scripted Sessions at once. `detail-stream-cost`
-  measures a mock-world data path, not the engine.
 - Native runs record their source identity and include the closeout's flows
   since `a69c77b`. The full run on the tree that goes to acceptance is still
   missing ([GEN-148](https://linear.app/gencberke/issue/GEN-148)).
-- Claude approvals, questions and Stop have no automatic check
-  ([GEN-104](https://linear.app/gencberke/issue/GEN-104)); test files are not
-  type-checked ([GEN-105](https://linear.app/gencberke/issue/GEN-105)).
+- Test files are not type-checked
+  ([GEN-105](https://linear.app/gencberke/issue/GEN-105)).
 
 ## Direction
 
-1. **Keep one engine lock; leave only in-memory work inside it.** The lock
-   being single is not the problem; the slow work inside it is. File-system
-   calls, attachment reads and the version probe move out. History reads move
-   to a read connection. Frequent snapshot events are written in groups, while
-   control events still commit alone and at once. This keeps every existing
-   race fence and avoids a concurrency rewrite. Per-Session locks or actors are
-   considered only if the closing measurement shows the single lock is still
-   the limit.
+1. **Keep one engine lock and one writer; move out what does not need them.**
+   The lock being single is not the problem. The SQLite write, the sequence
+   number and the preparation of what is published protect each other inside
+   one transaction, and they stay there. What moves out first is file-system
+   work and attachment preparation, with the result checked again under the
+   lock. The version probe already runs outside the lock; its cost is a
+   thread, an async runtime and a process on every send. A read connection and
+   grouped commits are separate experiments, each with its own test (see
+   speed). Per-Session locks or actors are considered only if, with three
+   Sessions streaming and history being read, Stop misses its budget and the
+   delay is shown to be waiting for the lock.
 2. **One owner for a Session's live resources.** Runtime, permits, title job,
    restart offer, workspace claim and queued admission belong to one structure
    per Session. "Stop this Session's live work" exists once; stop-all and
    shutdown call it.
-3. **One admission decision and one path for follow-up work.** Sending, queue
-   start and restart continuation use the same pure admission decision. Work
-   the engine gives itself goes through one path as ordinary commands with
-   derived identifiers, so receipts deduplicate. No stored event log or outbox
-   is added (D-27); recovery is a sweep at startup.
-4. **A pure decision per command family.** The command function becomes a
-   router: load the inputs, call the decision, commit, start effects. The shape
-   is the one `sphyrna-queue` already has.
-5. **UI state keyed by what it belongs to.** One live record per Session;
-   selection only chooses which one renders. Transient state belongs to a
-   Session or a draft. Subscriptions are narrow, so a fragment re-renders its
-   row and a keystroke re-renders the composer.
+3. **One admission check and one path for the engine's own follow-up work.**
+   A direct send, queue start and restart continuation use the same check; the
+   same obstacle refuses the direct send and leaves a queue head in place. Work
+   the engine gives itself goes through one path, scoped to the paths that
+   exist today. No stored event log or outbox is added (D-27). Derived command
+   identifiers are not a general answer: a temporary refusal is stored under
+   the command id, so a later attempt needs its own id, and a startup sweep
+   finds only what a durable record names. What M2's result delivery needs is
+   designed with that feature.
+4. **Decisions as plain functions where the races live.** Three families get a
+   decision that receives only its inputs and returns changes, receipt and
+   effects, the shape `sphyrna-queue` already has. Simple settings commands
+   are not reshaped only to turn the command function into a pure router.
+5. **UI state keyed by what it belongs to.** Transient state belongs to a
+   Session or a draft. Each Session keeps a small live record (status and
+   pending requests, not its history); selection chooses which one renders,
+   and a renewed connection rereads the selected Session's answerable
+   requests. Subscriptions are narrow, so a fragment re-renders its row and a
+   keystroke re-renders the composer.
 
 This adds two structures (the live-resource owner and the decision functions)
 and removes more than it adds: copies, ad hoc entry paths, single slots and
@@ -157,32 +195,62 @@ this scope, not before.
 In the order they should start. Sizes are for agent work: small is up to half
 a day, medium about a day, large more. They are estimates.
 
+### Starting state and known defects
+
+First: these are certain, bounded, and the later steps rest on them.
+
+- The migration cases expect the current schema and still check migrated
+  content, identifiers and receipts (GEN-153). The test inventory is reread
+  against the cases that exist, so later steps ask only for what is missing.
+- A message sent again after a lost reply keeps its command id (GEN-150).
+  A retry shows one message; the same text sent again on purpose shows two.
+- A renewed connection rereads the selected Session's answerable requests
+  (GEN-151). Background Sessions keep summaries only.
+- Saved history stays readable after a failed write; a store that cannot be
+  read keeps its own error (GEN-152).
+- Each fix starts with a test that fails today.
+
+Small to medium; low risk. They do not depend on the rest of the round, so the
+owner may want them before M1 acceptance instead.
+
 ### Measurement and safety net
 
-First; everything else depends on it. This is GEN-62 with the tests the later
-workstreams need.
+Everything after it depends on its numbers. This is GEN-62 with the tests the
+later workstreams need.
 
-- **Single-Session baseline** on generated stores and scripted providers: cold
-  start to a usable window with ten times the history and Sessions; send to
-  provider start, split into version probe, process start and resume;
-  streaming with 50, 500 and 2,000 items in view; Stop and answer while a
-  stream runs; memory after a long Session and after a multi-megabyte output;
-  commit time per durable event; lock hold time behind a build flag.
-- **Three Sessions at once** with the same numbers, plus assertions that
-  approvals, Stop, errors and queues stay with their Session.
+- **Conditions:** a release build, generated stores of fixed size, scripted
+  providers. A normal start and a first start that migrates the schema are
+  measured apart.
+- **Single-Session baseline:** cold start to a usable window; a send split
+  into app preparation, version probe, provider process start and first
+  output; Stop and an answer while a stream runs, from the click to the
+  engine's durable acceptance and to its appearance on screen, with the
+  provider's confirmation measured apart; commit time per durable event; lock
+  wait and hold time behind a build flag.
+- **Streaming** counts three things apart: items in the Session's history,
+  items resident in memory (the contract's limit is 1,000 entries or 16 MiB,
+  `docs/specs/paged-history-contract.md:205`) and rows drawn. The same total
+  text is streamed as many small and as few large fragments.
+- **Memory:** a 5 MiB output opened and closed repeatedly. Retained text and
+  DOM nodes are counted, and host and web-content process memory are watched
+  apart with time to settle; the existing sampler reads the operating
+  system's figure, which lags (`tests/native/history-resource-sampling.mjs:71`).
+- **Three Sessions at once**, extending the existing two-Session case: three
+  streams, Stop while an approval waits, Stop while a child process runs, a
+  history read under way, and assertions that approvals, Stop, errors and
+  queues stay with their Session.
 - **Tests that pin today's rules before they move:** each admission-race
-  refusal by message, permits around Stop and answers, queue start against a
-  direct send, the update gate for every command it guards.
+  refusal by message, both permits around Stop and answers, queue start
+  against a direct send, the update gate for every command it guards.
 - **Trust in the suite:** tests that can pass without checking
   ([GEN-101](https://linear.app/gencberke/issue/GEN-101)), mock results counted
   as real-app evidence
   ([GEN-103](https://linear.app/gencberke/issue/GEN-103)), fixed waits in the
-  touched tests ([GEN-106](https://linear.app/gencberke/issue/GEN-106)),
-  automatic checks for Claude approvals, questions and Stop (GEN-104), and
-  type-checked test files before contracts move (GEN-105).
-- **Result:** a table of numbers on GEN-62, budgets confirmed before any
-  optimization result is seen, and a ranked list of what is slow. That list
-  decides which items of the speed workstream are built.
+  touched tests ([GEN-106](https://linear.app/gencberke/issue/GEN-106)), what
+  GEN-104 still lacks, and type-checked test files before contracts move
+  (GEN-105).
+- **Result:** a table of numbers on GEN-62 and a ranked list of what is slow.
+  That list decides which items of the speed workstream are built.
 
 Medium to large; low risk. No product change.
 
@@ -193,10 +261,11 @@ Medium to large; low risk. No product change.
   for a restart. Guards do not lock while unwinding.
 - Bounded waits: host shutdown, a Claude exit watchdog, the runtime connection
   limit against the consent prompt.
+- After Quit, an install that has not started does not start. A time limit
+  alone does not meet this (GEN-149).
 - The first error is reported together with a cleanup error (Codex, Claude,
   installer; GEN-149).
 - A Codex event from another thread does not fail the Turn.
-- Stop revoking a response permit before its commit is settled either way.
 
 Medium; low risk. Independent of the structure work.
 
@@ -218,18 +287,24 @@ Behavior-preserving consolidation in the engine.
 
 Medium to large; low to medium risk.
 
-### Decisions as functions, one admission, one follow-up path
+### Decisions as functions, in three parts
 
-The large one, and where today's race protection lives.
+The large one, and where today's race protection lives. Each part moves with
+its own behavior tests and gets a lead review.
 
-- Families in this order: the first-Turn builder shared by StartSession and
-  SendMessage; admission revalidation as a pure decision used by dispatch and
-  by queue start; Interrupt; the settings and provider commands last, since
-  they are mostly delegated already.
-- The engine's own follow-up work goes through one path with derived command
-  identifiers, scoped to the paths that exist today.
-- For each family: tests first, the extraction, then removal of the old path.
-  One family per change, with a lead review per family.
+1. **The first Turn and its user message**, shared by StartSession and
+   SendMessage.
+2. **One admission check** for a direct send, queue start and continuation.
+   The same obstacle refuses the direct send and keeps the queue head in place
+   (`docs/specs/queued-messages-draft.md:34`).
+3. **Stop, answer and steer racing each other.** The two permits behave
+   differently today and both are pinned first: the steer permit is revoked
+   before Stop's commit, the answer permit after it, and an answer already
+   being written can end with an unknown result.
+
+The engine's own follow-up work goes through one path, scoped to today's paths
+(direction 3). Settings and provider commands stay as they are unless one of
+their rules is duplicated.
 
 Large; medium to high risk.
 
@@ -254,16 +329,28 @@ Medium; low risk. Runs beside the others.
 Each item is built only if the baseline ranks it and a paired run shows a
 gain. "No change needed" closes an item.
 
-- **Fixed cost of a message:** the version probe off the send path or reused
-  for a short time; no thread and runtime per probe; an idle runtime kept for
-  the next message for a bounded time. The last is the largest candidate and
-  the riskiest, because it touches process ownership and cleanup; it needs a
-  spec and reopens D-31.
-- **Engine write path:** no lookup and reread where the decision already holds
-  the values; grouped commits for snapshot events; write-ahead logging and a
-  read connection so reads do not wait for writes.
-- **Lock:** file-system calls and attachment reads outside it; the Session
-  summary cloned only for durable events.
+- **Fixed cost of a message:** the thread, async runtime and probe process
+  started on every send; a probe result reused for a short time; an idle
+  runtime kept for the next message for a bounded time. The last is the
+  largest candidate and the riskiest. It touches process ownership and
+  cleanup, and it changes how long a session-scoped approval lives, so its
+  permission behavior is tested together with its gain. It needs a spec and
+  reopens D-31.
+- **Engine write path:** the lookup and reread, only where they do not check
+  what is published.
+- **A read connection with write-ahead logging**, as its own experiment. Its
+  test: a history page is read while new text arrives for the same message and
+  the message completes. The UI receives one consistent revision or repeats
+  the read (`docs/specs/paged-history-contract.md:297`); older stored content
+  never gets a newer sequence number, which could lose live text.
+- **Grouped commits**, as a separate experiment. Task and usage updates each
+  write a copy of the same Turn record (`provider_ingest.rs:164`), so holding
+  two and writing the last must not drop the other's change. The experiment
+  names which intermediate values may be lost. A completed message, an
+  approval, an answer and a terminal state keep their durability
+  (`docs/specs/durable-history.md:40`).
+- **Lock:** file-system calls and attachment preparation outside it, checked
+  again under it; the Session summary cloned only for durable events.
 - **UI streaming:** per-fragment work that does not grow with the rows in
   view; narrow subscriptions; memoized Turn rows.
 - **Memory:** multi-megabyte output and very large diffs
@@ -282,7 +369,7 @@ large.
   ([GEN-145](https://linear.app/gencberke/issue/GEN-145) fixed the refusal
   case).
 - The controller split into narrow stores: sidebar and snapshot, the selected
-  Session's view, composer, settings. One live record per Session.
+  Session's view, composer, settings. One small live record per Session.
 - `session-screen.tsx` reduced by four extractions: the per-Session view
   model, navigation and menu commands, attachment inspection, composer wiring.
   Copy leaves `screens/`. Lint rules cover copy, state and effects in
@@ -300,17 +387,21 @@ Large; medium risk. Any visible difference goes to the owner In Review.
 
 ### Adapters and host
 
-- One JSONL transport, one executable search, one version probe; attachment
-  encoders in their own adapters; job cleanup off the async workers.
-- The Codex `run` function and request handler split; one place that decides
-  whether an unanswerable request is declined or fails the Turn.
+- Shared: JSONL line reading, executable discovery, the version probe and
+  process cleanup. Attachment encoders move to their own adapters; job cleanup
+  leaves the async workers.
+- Per protocol: whether a notification belongs to another conversation, and
+  how a request that waits for an answer is declined. The rule is written once
+  in the specs; the code stays with each adapter.
+- The Codex `run` function and request handler split.
 - One host error mapping; acceptance wiring in its own module.
 
 Medium; medium risk.
 
 ## Order and ownership
 
-Measurement and safety net first. Then two lanes that touch different paths:
+Starting state and known defects first, then measurement and safety net. Then
+two lanes that touch different paths:
 
 - **Engine lane** (`crates/`, `apps/desktop/src-tauri`): crash safety, one
   rule one place, decisions as functions, then the engine items of speed.
@@ -319,21 +410,22 @@ Measurement and safety net first. Then two lanes that touch different paths:
 
 Adapters and host follow crash safety in the engine lane or run as a third
 lane. Contracts and documents run beside them. `tests/native` and `scripts/`
-have one writer at a time. The owner assigns sessions; the lead session is the
-completion owner and reviews each workstream when it ends, not only the
-round, because the closeout review found its defects after every issue was
-Done.
+have one writer at a time. Engine and UI changes go behavior by behavior in
+small parts. The owner assigns sessions; the lead session is the completion
+owner and reviews each workstream when it ends, not only the round, because
+the closeout review found its defects after every issue was Done.
 
 The round ends with the measurements rerun, the full native run on the final
-tree, and the concurrency decision of direction 1.
+tree, and the concurrency decision of direction 1. That closing performance
+decision is separate from M1 acceptance
+([GEN-29](https://linear.app/gencberke/issue/GEN-29)), which judges daily use
+on the installed providers and does not wait for the round.
 
 In Linear the steps become sub-issues of GEN-55, each with its affected
-journeys, checks and owner, as GEN-66 requires. The existing Foundation
-cleanup milestone already holds GEN-97, GEN-98 and GEN-100 and can carry the
-round.
+journeys, checks and owner, as GEN-66 requires.
 
-**Next step:** the critique by another agent, then the owner's agreement on
-the scope. Nothing is filed or started before that.
+**Next step:** the owner's agreement on the scope. Apart from the four defect
+issues, nothing is filed or started before that.
 
 ## Budgets
 
@@ -341,20 +433,21 @@ Accepted by the owner on 2026-11-20 as the working targets (D-56). They have
 no measured basis yet and describe what a person notices; a target the first
 measurement shows to be out of the app's hands goes back to the owner.
 
-| What | Budget |
-| --- | --- |
-| Cold start to a usable window on the large generated store | 1 second |
-| Sphyrna's own share of a send, before the provider starts working | 300 ms |
-| Longest frame while streaming with 2,000 items in view | 50 ms |
-| Stop or an answer shown as accepted, with three Sessions streaming | 100 ms |
-| Engine lock hold time | 5 ms at the 99th percentile, 50 ms at most |
-| Memory after a 5 MiB output is shown and closed | returns to within 10% of before |
+| What | Budget | Measured as |
+| --- | --- | --- |
+| Cold start to a usable window on the large generated store | 1 second | Release build, fixed store; a start that migrates the schema is reported apart |
+| Sphyrna's own share of a send | 300 ms | App preparation and version probe; provider process start and first output are reported apart |
+| Longest frame while streaming in a Session of 2,000 items | 50 ms | Items in history, resident items and drawn rows counted apart; small and large fragments |
+| Stop or an answer shown as accepted, with three Sessions streaming | 100 ms | Click to the engine's durable acceptance on screen; the provider's confirmation apart |
+| Engine lock | 5 ms hold at the 99th percentile, 50 ms at most | Wait and hold time both |
+| Memory after a 5 MiB output is shown and closed | returns to within 10% of before | After repeated open and close and a settling time; host and web content apart |
 
 ## Open M1 work: in the round or not
 
 | Work | Where it goes |
 | --- | --- |
 | GEN-144, GEN-145, GEN-138 (In Review), GEN-146, GEN-147 | Before the round; the M1 closeout |
+| GEN-150, GEN-151, GEN-152, GEN-153 | Starting state and known defects; before M1 acceptance if the owner prefers |
 | GEN-148 | Its full native run is the round's closing run, or earlier at the owner's word |
 | GEN-149 | Crash safety |
 | GEN-111, GEN-53 | Contracts and documents |
@@ -370,37 +463,55 @@ measurement shows to be out of the app's hands goes back to the owner.
 ## What M2 adds on this base
 
 From T3 Code at `bbdc7dc`, the default where behavior is unspecified (D-50).
-None of it is built in this round. The issues are delegation
+None of it is built in this round, and its contracts are written with the
+first feature that needs them. The issues are delegation
 ([GEN-69](https://linear.app/gencberke/issue/GEN-69)), messaging
 ([GEN-70](https://linear.app/gencberke/issue/GEN-70)), worktrees
 ([GEN-74](https://linear.app/gencberke/issue/GEN-74)), the activity view
 ([GEN-77](https://linear.app/gencberke/issue/GEN-77)) and provider-native
 subagents ([GEN-68](https://linear.app/gencberke/issue/GEN-68)).
 
+- **First slice: independent Sessions in different folders.** Its base exists
+  today, and it shows the limits of the shared engine with the fewest new
+  variables.
 - **A child Session** is an ordinary Session with a parent, and a task record
   on the parent. The child, its first message and the parent's task Item are
-  written in one transaction. The child gets the task text only.
-- **The result** returns later by default: the tool answers at once, and a
-  message is queued to the parent when the child ends. Stop goes from parent
-  to children as separate commands after the commit; locks are never nested.
+  written together, so nobody sees a half-made task. The child gets the task
+  text only.
+- **The result** returns later by default: the tool answers at once. When the
+  child ends, the result is queued to the parent, or enters the parent's
+  active Turn where the provider can be steered without interrupting
+  (`Orchestrator.ts:6066`, lead). What to copy: after the user stops the
+  parent, a child's result does not start it again, and one result never
+  shows twice.
+- **Delivery after a crash** rests on the task record and a unique result id
+  on the parent, not on a general outbox: a crash as the child ends still
+  leaves a result to deliver, and a crash after it was written makes no second
+  copy. The result's id and a delivery attempt's id are different things.
+- **Stop** goes from parent to children as separate commands after the
+  commit. On some follow-up and answer paths T3 takes the parent's lock before
+  the child's, never the reverse (`Orchestrator.ts:14150`, lead).
 - **Another provider** for the child works in both directions; the child's
-  permissions cannot be wider than its parent's.
+  permissions cannot be wider than its parent's. Codex checks network access
+  and sandbox limits, Claude uses permission modes; a mapping that cannot be
+  shown to be equivalent is refused.
 - **Messaging** an independent Session reuses the queue and steer decision of
-  the target.
+  the target. T3 also checks that the calling Session is still active and
+  what the target permits.
 - **The tools** reach the provider through an HTTP MCP endpoint inside the app
-  with a credential per Session. The alternative, tools over the existing
-  pipe (Codex dynamic tools, Claude in-process tools), needs no listener and
-  no credential but is untried.
+  with a credential per Session, or over the existing pipe (Codex dynamic
+  tools, Claude in-process tools), which needs no listener and no credential
+  but is untried. A provider trial decides.
 
-On this base these are new command kinds through the one admission and
-follow-up path, a parent column and a task table, and a view on the
-per-Session records. Two things stay open for M2: D-30 forbids a child in its
-parent's folder while the parent works, so either the child gets a worktree or
-the rule changes; and the tool channel needs a provider trial before a choice.
+Open for M2: D-30 forbids a child in its parent's folder while the parent
+works, so either the child gets a worktree or the rule changes; and which file
+state a child sees. T3's optional worktree starts from the parent's commit
+without uncommitted changes, and a workspace Sphyrna manages may not be a Git
+repository at all.
 
 ## Owner decisions
 
-Decided on 2026-11-20, before the critique (D-56):
+Decided on 2026-11-20 (D-56):
 
 - The budgets above are the working targets.
 - Write-ahead logging with a read connection and grouped commits may be built
@@ -414,28 +525,50 @@ Decided on 2026-11-20, before the critique (D-56):
 
 Still open:
 
-- The scope as a whole, after the critique.
+- The scope as a whole.
+- Whether GEN-150, GEN-151 and GEN-152 are fixed before M1 acceptance or as
+  the round's first step.
 
-## Questions for the critique
+## The critique and what it changed
 
-1. Is one lock with only in-memory work inside it enough for a handful of
-   working Sessions, and which measurement would disprove it?
-2. Without an outbox, are derived command identifiers and a startup sweep
-   enough for follow-up work, and at which crash point is work lost or done
-   twice?
-3. Is "decisions as functions" too large as one workstream, and where can it
-   be cut safely?
-4. Does any workstream design M2 ahead of need, and what could wait for the
-   first M2 feature?
-5. Is anything that makes M1 fragile or slow missing from the list?
-6. Are the budgets the right ones, and are any of them unreachable for reasons
-   outside the app (provider start time)?
+A separate agent the owner commissioned (Astra) read the first draft
+read-only on 2026-11-20, at `1e55528` with T3 Code at `bbdc7dc`. It ran two
+existing connection tests and reproduced two new cases without a window. It
+did not run the native app, the installed providers or any measurement. The
+lead session reread the cited passages for each point below.
+
+- **Four defects go first** (GEN-150 to GEN-153).
+- **"Only in-memory work inside the lock" was too strong.** The writer's
+  transaction stays whole, and the version probe was already outside the lock.
+- **A read connection and grouped commits are two experiments**, each with a
+  named test.
+- **Derived command ids are not enough alone.** A refusal is stored under its
+  id, and a sweep needs a durable record. M2's delivery design waits for its
+  feature.
+- **Decisions move in three parts.** The first draft confused the steer
+  permit with the answer permit, and settings commands are not reshaped.
+- **Adapters share transport, discovery and cleanup**, not protocol
+  judgments. Quit before an install starts became a criterion.
+- **The test inventory was stale.** Native cases for Claude approval, question
+  and Stop exist; the first draft said none did.
+- **The T3 reading had two errors.** A result can enter an active Turn, and
+  locks nest parent-then-child on some paths.
+- **Budgets gained their measurement definitions**; M1 acceptance is separate
+  from the round's closing performance decision; independent Sessions in
+  different folders are the first M2 slice.
+
+Taken from the critique without a recheck by the lead: where T3's worktree
+starts, T3's permission checks for messaging, and how Codex sandbox limits map
+to Claude permission modes.
 
 ## Acceptance and checks
 
+- The four known defects are closed, each with a test that failed before its
+  fix.
 - Every budget is met, or its miss is explained and accepted by the owner.
 - Each listed rule has one implementation. Production modules import
-  explicitly. The command function routes and does not decide.
+  explicitly. The command function no longer decides for the three extracted
+  families.
 - No indexing or unwrap of state data under the lock; a panic leaves a visible
   failed state.
 - No app-wide transient slot from the UI list remains; a fragment re-renders
@@ -450,5 +583,6 @@ Still open:
 ## Implementation review
 
 - **State:** not applicable. This is a proposal; nothing is assigned.
-- **Last review:** none.
+- **Last review:** none of an implementation. The plan itself was critiqued on
+  2026-11-20 (above).
 - **Open findings:** not assessed.

@@ -79,8 +79,8 @@ delivered source with the remaining structure work and proposes bounded slices.
 M1's feature prerequisites remain in M1. This is not a blanket rewrite or an
 assumption that every proposal will still be needed. The
 [structure revision](plans/structure-revision.md) plan holds the draft of that
-round, written with the owner on 2026-11-20; it waits for a critique and the
-owner's agreement.
+round, written with the owner and critiqued on 2026-11-20; it waits for the
+owner's agreement on scope.
 
 ## M1 delivery order
 
