@@ -727,8 +727,15 @@ and release performance still need their own evidence.
   cut the longest streaming frame from 15,043 to 249 ms (small fragments)
   and 294 to 246 ms (large), still over the 50 ms budget; a WebContent
   sample puts the rest in style and layout forced by scroll following,
-  filed as [GEN-178](https://linear.app/gencberke/issue/GEN-178). Still to
-  come: round close (full check, full native run, repeated measurements).
+  filed as [GEN-178](https://linear.app/gencberke/issue/GEN-178). Its cause
+  was one composited fading span per word, kept after the fade: text now
+  fades by arrived run (`9ae4e22`), and a finished reply is no longer read
+  again when it completes or moves to the answer slot (`5b54e13`,
+  `f91ce57`). Paired run `artifacts/measure/2026-11-21T10-13-00.709Z`:
+  median frame 17 ms for both shapes, with one frame over budget, the
+  316–331 ms settle redraw filed as
+  [GEN-179](https://linear.app/gencberke/issue/GEN-179). Still to come:
+  round close (full check, full native run, repeated measurements).
 - **Last review:** the four defects closed on the assembled tree at
   `3c4465c`, each with a regression test that failed before its fix:
   [GEN-150](https://linear.app/gencberke/issue/GEN-150) (`e92f766`; a first
