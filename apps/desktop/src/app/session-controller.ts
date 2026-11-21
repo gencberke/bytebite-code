@@ -237,7 +237,11 @@ export class SessionController {
     this.stopConversation = source.conversation?.subscribe(() => {
       this.update(this.conversationUpdate())
     })
-    this.stopWorkControl = source.workControl?.subscribe(() => this.update({ workControl: source.workControl?.read() }))
+    this.stopWorkControl = source.workControl?.subscribe(() => {
+      const workControl = source.workControl?.read()
+      // A global snapshot already adopted its matching work state before this notification.
+      if (workControl !== this.state.workControl) this.update({ workControl })
+    })
     this.stopWorkspaceChanges = source.workspaceChanges?.subscribe(() =>
       this.update({ workspaceChanges: source.workspaceChanges?.read() })
     )

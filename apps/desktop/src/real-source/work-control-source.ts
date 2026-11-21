@@ -4,7 +4,60 @@ import {
   type WorkControlState,
   type WorkModes
 } from '../app-source/work-control-source.ts'
-import type { Command, CommandReceipt, Snapshot } from '../generated/contracts'
+import type {
+  Command,
+  CommandReceipt,
+  EngineEvent,
+  ProviderCheck,
+  SessionSummary,
+  Snapshot
+} from '../generated/contracts'
+
+type SessionWork = WorkControlState['sessions'][string]
+
+function projectWork(session: SessionSummary, check: ProviderCheck | undefined): SessionWork {
+  const selection = session.nextModelSelection ?? session.latestModelSelection
+  const model = check?.availability?.models.find((item) => item.id === selection.model)
+  let selectionReason: string | undefined
+  if (!check || check.provider !== session.provider || check.checking || check.error || !check.availability) {
+    selectionReason = 'Provider model catalog is unavailable.'
+  } else if (
+    selection.provider !== session.provider ||
+    !model ||
+    (selection.effort !== null && !model.efforts.includes(selection.effort))
+  ) {
+    selectionReason = 'The current model or reasoning effort is unavailable for this provider.'
+  }
+  const catalog = check?.workModeCatalog ?? undefined
+  const modes = session.nextWorkModes ?? catalog?.defaultModes
+  const latestSteer = session.latestSteer
+  const steerableTurnId =
+    check?.capabilities.steering && session.latestTurnStatus === 'working' ? session.steerableTurnId : undefined
+  return {
+    catalog,
+    next: { selection: { ...selection }, ...modes },
+    queue: session.queue.entries.map((entry) => ({
+      id: entry.id,
+      text: entry.text,
+      ...(entry.attachments?.length ? { attachments: entry.attachments } : {}),
+      options: { selection: { ...entry.modelSelection }, runtimeMode: entry.runtimeMode, ...entry.workModes }
+    })),
+    paused: session.queue.paused,
+    pausedReason: session.queue.pauseReason ?? undefined,
+    selectionReason,
+    appliedGuidance: [],
+    steerableTurnId,
+    canSteer: !!steerableTurnId && !(latestSteer?.turnId === steerableTurnId && latestSteer?.status === 'submitting'),
+    steer: latestSteer
+      ? {
+          turnId: latestSteer.turnId,
+          text: latestSteer.text,
+          status: latestSteer.status,
+          reason: latestSteer.reason ?? undefined
+        }
+      : undefined
+  }
+}
 
 /** The engine owns queue state; command receipts do not change this projection. */
 export function createRealWorkControlSource(submit: (command: Command) => Promise<CommandReceipt>) {
@@ -17,61 +70,31 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
     if (!closed) for (const listener of listeners) listener()
   }
 
-  function update(snapshot: Snapshot, notify = true) {
+  function update(snapshot: Snapshot, notify = true, change?: EngineEvent['update']) {
     if (closed) return
+    const previous = snapshotTarget
     snapshotTarget = snapshot
-    const sessions: WorkControlState['sessions'] = {}
-    for (const session of snapshot.sessions) {
-      const check = snapshot.providerChecks.find((item) => item.providerInstance === session.providerInstance)
-      const selection = session.nextModelSelection ?? session.latestModelSelection
-      const model = check?.availability?.models.find((item) => item.id === selection.model)
-      let selectionReason: string | undefined
-      if (!check || check.provider !== session.provider || check.checking || check.error || !check.availability) {
-        selectionReason = 'Provider model catalog is unavailable.'
-      } else if (
-        selection.provider !== session.provider ||
-        !model ||
-        (selection.effort !== null && !model.efforts.includes(selection.effort))
-      ) {
-        selectionReason = 'The current model or reasoning effort is unavailable for this provider.'
-      }
-      const catalog = check?.workModeCatalog ?? undefined
-      const modes = session.nextWorkModes ?? catalog?.defaultModes
-      const latestSteer = session.latestSteer
-      const steerableTurnId =
-        check?.capabilities.steering && session.latestTurnStatus === 'working' ? session.steerableTurnId : undefined
-      sessions[session.id] = {
-        catalog,
-        next: { selection: { ...selection }, ...modes },
-        queue: session.queue.entries.map((entry) => ({
-          id: entry.id,
-          text: entry.text,
-          ...(entry.attachments?.length ? { attachments: entry.attachments } : {}),
-          options: { selection: { ...entry.modelSelection }, runtimeMode: entry.runtimeMode, ...entry.workModes }
-        })),
-        paused: session.queue.paused,
-        pausedReason: session.queue.pauseReason ?? undefined,
-        selectionReason,
-        appliedGuidance: [],
-        steerableTurnId,
-        canSteer:
-          !!steerableTurnId && !(latestSteer?.turnId === steerableTurnId && latestSteer?.status === 'submitting'),
-        steer: latestSteer
-          ? {
-              turnId: latestSteer.turnId,
-              text: latestSteer.text,
-              status: latestSteer.status,
-              reason: latestSteer.reason ?? undefined
-            }
-          : undefined
+    // An event-derived snapshot can change only its named Session, unless the
+    // catalog changed. A fresh connection replaces the complete projection.
+    const reuse = change && previous && previous.providerChecks === snapshot.providerChecks
+    const changedSession = change?.kind === 'sessionChanged' ? change.session.id : undefined
+    let sessions = state.sessions
+    if (!reuse || previous.sessions !== snapshot.sessions) {
+      const checks = new Map(snapshot.providerChecks.map((check) => [check.providerInstance, check]))
+      sessions = {}
+      for (const session of snapshot.sessions) {
+        const existing = reuse && session.id !== changedSession ? state.sessions[session.id] : undefined
+        sessions[session.id] = existing ?? projectWork(session, checks.get(session.providerInstance))
       }
     }
     const draftCatalog =
       snapshot.providerChecks.find((check) => check.providerInstance === snapshot.draft?.providerInstance)
         ?.workModeCatalog ?? undefined
     const draft = snapshot.draft?.workModes ?? draftCatalog?.defaultModes
+    if (sessions === state.sessions && draft === state.draft && draftCatalog === state.draftCatalog) return false
     state = { sessions, draft, draftCatalog, configuring: state.configuring }
     if (notify) publish()
+    return true
   }
 
   function refused(sessionId: string, commandId: string, error: string): CommandReceipt {
