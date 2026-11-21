@@ -337,6 +337,8 @@ mod mac {
         boot: String,
         registry: Option<Arc<dyn RuntimeRegistry>>,
         stderr: Option<StderrCapture>,
+        /// `cleanup_async` failed, so Drop retries on a blocking thread.
+        retry_off_worker: bool,
     }
     impl Job {
         fn record(&self) -> Result<(), String> {
@@ -395,6 +397,7 @@ mod mac {
                 boot: current_boot,
                 registry: None,
                 stderr: None,
+                retry_off_worker: false,
             };
             job.cleanup_with_observer(observer)
         }
@@ -527,6 +530,7 @@ mod mac {
                 boot: boot()?,
                 registry,
                 stderr: None,
+                retry_off_worker: false,
             };
             // Persist the unique job before registration, then its kernel identity
             // before the launcher is allowed to execute the provider.
@@ -691,6 +695,7 @@ mod mac {
             .await
             .unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()));
             *self = job;
+            self.retry_off_worker = result.is_err();
             result
         }
         /// An already cleaned job that owns nothing; it stands in while the
@@ -710,6 +715,7 @@ mod mac {
                 boot: String::new(),
                 registry: None,
                 stderr: None,
+                retry_off_worker: false,
             }
         }
         fn cleanup_with_observer(
@@ -787,6 +793,19 @@ mod mac {
     }
     impl Drop for Job {
         fn drop(&mut self) {
+            // After a failed `cleanup_async`, the job is usually dropped on an
+            // async worker; its retry, with the same waits and launchctl calls,
+            // belongs on a blocking thread too. Its runtime record stays until
+            // a cleanup succeeds, so startup recovery still reaps it.
+            if self.retry_off_worker
+                && !self.cleaned
+                && let Ok(runtime) = tokio::runtime::Handle::try_current()
+            {
+                let mut job = std::mem::replace(self, Self::released());
+                job.retry_off_worker = false;
+                runtime.spawn_blocking(move || drop(job));
+                return;
+            }
             let _ = self.cleanup();
         }
     }
@@ -943,6 +962,47 @@ mod mac {
                 SignalOutcome::AlreadyGone
             );
             assert!(unrelated.0.try_wait().unwrap().is_none());
+        }
+
+        /// Refuses every removal, so cleanup fails after its owned work is gone.
+        #[derive(Default)]
+        struct RefusingRegistry {
+            removals: std::sync::Mutex<Vec<std::thread::ThreadId>>,
+        }
+        impl RuntimeRegistry for RefusingRegistry {
+            fn store(&self, _: &str, _: &str) -> Result<(), String> {
+                Ok(())
+            }
+            fn remove(&self, _: &str) -> Result<(), String> {
+                self.removals
+                    .lock()
+                    .unwrap()
+                    .push(std::thread::current().id());
+                Err("fixture removal failure".into())
+            }
+        }
+
+        #[tokio::test]
+        async fn a_failed_async_cleanup_is_not_retried_on_the_async_worker() {
+            let registry = Arc::new(RefusingRegistry::default());
+            let mut job = Job::released();
+            job.cleaned = false;
+            job.target = "dev.sphyrna.runtime.fixture".into();
+            job.registry = Some(registry.clone());
+            assert!(job.cleanup_async().await.is_err());
+            // The current-thread test runtime's only worker is this thread.
+            let worker = std::thread::current().id();
+            drop(job);
+            time::timeout(Duration::from_secs(5), async {
+                while registry.removals.lock().unwrap().len() < 2 {
+                    time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("the dropped job retried its cleanup");
+            let removals = registry.removals.lock().unwrap();
+            assert_ne!(removals[0], worker);
+            assert_ne!(removals[1], worker);
         }
     }
 }
