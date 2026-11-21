@@ -43,11 +43,15 @@ import { useShortcuts } from '@/lib/use-shortcuts'
 import { AppShell, type TransparencyLevel } from './app-shell'
 import { SidebarContent } from './sidebar-content'
 import { SidebarNavButton } from './sidebar-nav-button'
+import { SidebarSearchButton } from './sidebar-search-button'
+import { SidebarViewToggle, type SidebarView } from './sidebar-view-toggle'
 import { SessionTabsDemo } from '@/components/session-tabs/session-tabs-demo'
 import { StatusBarDemo } from '@/components/status-bar/status-bar-demo'
 
 type ScreenProps = {
+  /** Projects view; the view toggle switches to an Activity view sample. */
   sidebar: ReactNode
+  view?: SidebarView
   collapsed?: boolean
   newSessionOpen?: boolean
   /** The side panel open on its tool list or on Changes. */
@@ -66,6 +70,7 @@ type ScreenProps = {
 
 function SessionScreen({
   sidebar,
+  view: initialView = 'projects',
   timeline,
   dock,
   composer,
@@ -79,6 +84,7 @@ function SessionScreen({
   glassComposer = false
 }: ScreenProps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(collapsed)
+  const [view, setView] = useState(initialView)
   const panel = useSidePanel('fixture', {
     initial: initialPanel ? { fixture: { open: true, tool: initialPanel === 'changes' ? 'changes' : undefined } } : {}
   })
@@ -111,9 +117,14 @@ function SessionScreen({
         translucentConversation={translucent === 'both'}
         transparency={transparency}
         translucentComposer={glassComposer}
+        sidebarActions={
+          <>
+            <SidebarViewToggle view={view} onViewChange={setView} />
+            <SidebarSearchButton onOpen={() => undefined} />
+          </>
+        }
         sidebar={
           <SidebarContent
-            onOpenSearch={() => undefined}
             nav={
               <SidebarNavButton
                 icon={SquarePen}
@@ -124,7 +135,7 @@ function SessionScreen({
               />
             }
           >
-            {sidebar}
+            {view === 'activity' ? <ActivityByAttentionSample /> : sidebar}
           </SidebarContent>
         }
         tabs={center && !newSessionOpen ? undefined : <SessionTabsDemo draft={newSessionOpen} />}
@@ -210,7 +221,8 @@ export const workingWithPendingApproval = defineFixture({
   width: 1280,
   render: () => (
     <SessionScreen
-      sidebar={<ActivityByAttentionSample />}
+      sidebar={<ProjectViewSample />}
+      view="activity"
       timeline={
         <>
           {settledTurns}

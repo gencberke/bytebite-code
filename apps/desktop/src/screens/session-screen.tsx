@@ -2,6 +2,7 @@ import { OpenFileContext } from '@/components/session-timeline/file-reference'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
 import { AppShell } from '@/components/app-shell/app-shell'
+import { SidebarViewToggle } from '@/components/app-shell/sidebar-view-toggle'
 import { useSessionTabs } from '@/components/session-tabs/use-session-tabs'
 import { DeleteSessionDialog } from '@/components/session-list/delete-session-dialog'
 import { RuntimeRecoveryNotice, StorageErrorNotice } from '@/components/session-timeline/state-notices'
@@ -173,6 +174,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
           transparency={appearance?.transparency}
           sidebarCollapsed={collapsed}
           onSidebarCollapsedChange={setCollapsed}
+          sidebarActions={<SidebarViewToggle view="projects" />}
           sidebar={
             <SidebarPane
               controller={controller}

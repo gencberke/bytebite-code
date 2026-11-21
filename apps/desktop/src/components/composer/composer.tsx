@@ -16,6 +16,7 @@ import type {
 import { SendButton } from './send-button'
 import { SkillPills } from './skill-pills'
 import { filterSlashItems, optionId, SlashMenu } from './slash-menu'
+import { useCompactRow } from './use-compact-row'
 import { useModifierHeld } from './use-modifier-held'
 
 type ComposerProps = {
@@ -191,12 +192,15 @@ export function Composer({
   }
 
   const startNewSession = readOnly && onStartNewSession
-  const hasRunControls = providerControl || leadingControls || trailingControls
+  const hasLocation = Boolean(locationControls || startNewSession)
+  const hasRunControls = Boolean(providerControl || leadingControls || trailingControls)
+  const controlsRow = useRef<HTMLDivElement>(null)
+  const compact = useCompactRow(controlsRow, `${hasLocation}-${hasRunControls}`)
   return (
     <div data-slot="composer" className={cn('flex min-w-0 flex-col gap-2', className)}>
       <div
         data-slot="composer-bar"
-        className="flex min-h-16 min-w-0 flex-col rounded-composer p-composer-inset surface-glass transition-control focus-field-within"
+        className="flex min-h-14 min-w-0 flex-col rounded-composer p-composer-inset surface-glass transition-control focus-field-within"
       >
         {menuOpen ? (
           <SlashMenu
@@ -217,7 +221,7 @@ export function Composer({
               size="lg"
               side="top"
               label="Attach file"
-              className="size-12 rounded-full bg-accent p-0 hover:bg-accent-pressed"
+              className="size-10 rounded-full bg-accent p-0 hover:bg-accent-pressed"
               onClick={onAttach}
             >
               <Plus className="size-5" />
@@ -244,7 +248,7 @@ export function Composer({
             }}
             onKeyDown={handleKeyDown}
             // ui-check-ignore bare-outline-none: the message bar shows focus (focus-field-within)
-            className="max-h-42 min-h-12 min-w-0 flex-1 resize-none bg-transparent px-1 py-3 text-sm leading-6 text-chat-foreground-strong outline-none placeholder:text-chat-foreground-faint"
+            className="max-h-42 min-h-10 min-w-0 flex-1 resize-none bg-transparent px-1 py-2 text-sm leading-6 text-chat-foreground-strong outline-none placeholder:truncate placeholder:text-chat-foreground-faint"
           />
           <SendButton
             turn={turn}
@@ -258,15 +262,20 @@ export function Composer({
           />
         </div>
       </div>
-      {locationControls || startNewSession || hasRunControls ? (
-        <div className="flex min-w-0 flex-wrap items-start justify-between gap-2 px-2">
-          {locationControls || startNewSession ? (
+      {hasLocation || hasRunControls ? (
+        <div
+          ref={controlsRow}
+          data-slot="composer-controls"
+          data-compact={compact || undefined}
+          className="flex min-w-0 items-start justify-between gap-2 px-2 data-compact:flex-wrap"
+        >
+          {hasLocation ? (
             <div data-slot="composer-location" className="composer-capsule">
               {locationControls}
               {startNewSession ? (
                 <Button variant="ghost" onClick={onStartNewSession}>
                   <SquarePen />
-                  New session
+                  <span>New session</span>
                 </Button>
               ) : null}
             </div>
@@ -284,7 +293,8 @@ export function Composer({
   )
 }
 
+// An empty draft keeps one line: WebKit counts a wrapping placeholder in the scroll height.
 function fitDraft(element: HTMLTextAreaElement) {
   element.style.height = 'auto'
-  element.style.height = `${element.scrollHeight}px`
+  if (element.value) element.style.height = `${element.scrollHeight}px`
 }

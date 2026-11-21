@@ -30,7 +30,7 @@ export function InteractionModeToggle({ planning, disabled, onPlanningChange, sh
           onClick={() => onPlanningChange(!planning)}
         >
           <PencilRuler />
-          Plan
+          <span>Plan</span>
         </Button>
       </TooltipTrigger>
       <TooltipContent side="top">

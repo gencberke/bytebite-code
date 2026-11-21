@@ -45,7 +45,7 @@ export function SendButton({
     const button = (
       <Button
         size="icon"
-        className="size-12 rounded-full p-0"
+        className="size-10 rounded-full p-0"
         disabled={stopping}
         aria-label={stopping ? 'Stopping…' : 'Stop the agent'}
         onClick={onStop}
@@ -75,7 +75,7 @@ export function SendButton({
     <Button
       size="icon"
       aria-label={label}
-      className="size-12 rounded-full p-0"
+      className="size-10 rounded-full p-0"
       disabled={disabled}
       onClick={() => onSend(mode)}
       onMouseDown={(event) => event.preventDefault()}

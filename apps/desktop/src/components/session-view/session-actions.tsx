@@ -1,5 +1,6 @@
-import { GitFork, PanelRight } from 'lucide-react'
+import { GitFork } from 'lucide-react'
 import { IconButton } from '@/components/ui/icon-button'
+import { SidebarRightIcon } from '@/components/ui/panel-icons'
 
 type SessionActionsProps = {
   sidePanelOpen?: boolean
@@ -27,7 +28,7 @@ export function SessionActions({ sidePanelOpen, onSidePanelOpenChange, onFork }:
           aria-pressed={sidePanelOpen}
           onClick={() => onSidePanelOpenChange(!sidePanelOpen)}
         >
-          <PanelRight />
+          <SidebarRightIcon />
         </IconButton>
       ) : null}
     </div>

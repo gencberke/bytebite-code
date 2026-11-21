@@ -141,16 +141,19 @@ One family, few sizes, two weights: hierarchy comes from the text color steps an
 - Three elevation levels: (1) tone, the default: a surface sits one step off the one beneath it ([Surfaces](#surfaces)); (2) `shadow-xs` with an edge for controls (outline buttons, fields) and raised cards; (3) `shadow-floating` for popovers, menus and dialogs. One card may come forward while it is in use, between (2) and (3): the composer holding the draft (`--elevation-lifted`, through `focus-field-within`). A dialog dims and softly blurs the app behind it (`bg-scrim backdrop-blur-xs`). Nothing else adds a shadow.
 - Two layers: `z-10` inside a surface, `z-50` for floating surfaces.
 
-The rounded message bar has a 32px radius and 8px padding. A single-line
-draft gives it a 64px height. Attach and Send or Stop have 48px circular
-targets. Below the bar, 32px chips sit in capsules with 4px padding.
+The rounded message bar has a 28px radius and 8px padding. A single-line
+draft gives it a 56px height; the placeholder stays on that one line and is cut
+at the bar's edge. Attach and Send or Stop have 40px circular targets. Below the
+bar, 32px chips sit in capsules with 4px padding on one row. When their labels
+no longer fit, every chip drops to its leading icon (the label stays its
+accessible name); only at the narrowest do the icons wrap.
 The same geometry applies on the launch canvas and in a Session.
 
 ## Controls
 
 Buttons, fields, toggles and one-line rows follow the five control heights
-(`--spacing-control-*`). The command palette's search field and the composer's
-round actions use the 48px targets specified for those surfaces.
+(`--spacing-control-*`). The command palette's 48px search field and the
+composer's 40px round actions are the targets specified for those surfaces.
 
 | Step          | Height | Role                                                                                                                                                         | `Button` size |
 | ------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- |
@@ -169,7 +172,7 @@ round actions use the 48px targets specified for those surfaces.
 - Forms: `Field` puts one label size and one gap above a control. `Input` for text, `NativeSelect` (the platform's select with the field's look) for a short list of plain values, `Switch` for on/off, `ToggleGroup` for one of a few named values.
 - Each button size sets its own text and icon size; do not size an icon inside a button. `Spinner` follows the button it sits in.
 - The fixture `components/ui/controls` shows the scale, the states, fields, rows and surfaces on one page; a new control is right when it could sit in one of its rows unnoticed.
-- A command list (`Command`) owns the inset of its rows, grouped or not. The palette's own search field (`CommandInput size="lg"`) is 48px, the same target height as the composer’s round actions. Its search icon, group headings and the rows' leading marks share one left edge.
+- A command list (`Command`) owns the inset of its rows, grouped or not. The palette's own search field (`CommandInput size="lg"`) is 48px. Its search icon, group headings and the rows' leading marks share one left edge.
 
 ## States
 
@@ -232,7 +235,7 @@ A menu row with a second line (a description under its label) takes `py-1.5`; it
 - Buttons: `default` is the single affirmative action; `secondary` sits next to it; `outline` for toolbar and standalone; `ghost` for row triggers (an icon-only control is an `IconButton`); `link` inline in prose; `destructive` never for Cancel.
 - Use the local `Tooltip` for icon labels, `DropdownMenu` for click menus, `ContextMenu` for right-click menus, `Popover` for click-revealed forms and pickers, `Dialog` for blocking decisions only, `Command` in `Popover` for search, and `NativeSelect` for short plain lists. See [Controls](#controls) for other form controls. Do not style one primitive to act like another.
 - Examples for future additions include `HoverCard` for rich previews, `Sheet` for edge panels, `Select` for list pickers, `sonner` for transient confirmations, and inline text with `Badge` for persistent status. These examples would require adding a primitive to `components/ui/`.
-- Icons: `lucide-react` only, default stroke, color inherited. `size-4` in rows, menus and controls from the `sm` step up; the button scale sets 3 and 3.5 px less for its `2xs` and `xs` steps, and a transcript line's icon is `size-3.5`. Do not size an icon inside a button. Loading is `Spinner` from `components/ui/spinner`, never a hand-spun icon.
+- Icons: `lucide-react` only, default stroke, color inherited. The one exception is the panel toggles' marks (`components/ui/panel-icons.tsx`), drawn on Lucide's grid with `createLucideIcon`. `size-4` in rows, menus and controls from the `sm` step up; the button scale sets 3 and 3.5 px less for its `2xs` and `xs` steps, and a transcript line's icon is `size-3.5`. Do not size an icon inside a button. Loading is `Spinner` from `components/ui/spinner`, never a hand-spun icon.
 - Tooltips only name unlabeled controls; never carry critical messages. A tooltip opens on hover and on keyboard focus, not when the app itself moves focus to the control.
 - Keys are drawn with `Kbd`; a shortcut next to a tooltip's label goes in `TooltipHint`.
 - Approval requests from an agent (run a command, edit a file) are trust decisions: one shared approval component, never restyled per provider.

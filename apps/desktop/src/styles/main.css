@@ -64,8 +64,8 @@
   --spacing-bar: 2.25rem;
   --spacing-bar-sm: 1.75rem;
 
-  /* The 64px message bar leaves an 8px inset around its 48px buttons. */
-  --radius-composer: 2rem;
+  /* The 56px message bar leaves an 8px inset around its 40px buttons. */
+  --radius-composer: 1.75rem;
   --spacing-composer-inset: calc(0.5rem - 1px);
 }
 
@@ -981,22 +981,22 @@
   }
 }
 
-/* The tracks can wrap beside a narrow panel while every chip and action stays reachable. */
+/*
+ * The tracks under the message bar. Their chips keep one row: when the labels no longer fit
+ * (the composer's `data-compact`, measured in `useCompactRow`), each chip drops to its leading
+ * icon, keeping its label for assistive technology. Only at the narrowest do icons wrap.
+ */
 @utility composer-capsule {
   display: flex;
-  min-width: 0;
-  max-width: 100%;
-  flex-wrap: wrap;
+  flex-shrink: 0;
   align-items: center;
   gap: calc(var(--spacing) * 0.5);
   padding: var(--spacing);
   border-radius: 9999px;
   background-color: var(--inset);
 
-  & > button {
-    min-width: 0;
-    max-width: 100%;
-    flex-shrink: 1;
+  & > :is(button, span) {
+    flex-shrink: 0;
     height: var(--spacing-control-md);
     gap: calc(var(--spacing) * 1.5);
     padding-inline: calc(var(--spacing) * 3);
@@ -1008,6 +1008,29 @@
   }
   & > button:not(:hover, :active, [data-state='open'], [aria-expanded='true'], [aria-pressed='true']) {
     background-color: transparent;
+  }
+
+  [data-compact] & {
+    min-width: 0;
+    max-width: 100%;
+    flex-shrink: 1;
+    flex-wrap: wrap;
+  }
+  [data-compact] & > :is(button, span) {
+    padding-inline: calc(var(--spacing) * 2);
+  }
+  /* The label goes; the leading icon (an icon, a provider mark, a project tile) stays. */
+  [data-compact] & > :is(button, span) > span:not(:first-child) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  [data-compact] & > button > .lucide-chevron-down {
+    display: none;
   }
 }
 

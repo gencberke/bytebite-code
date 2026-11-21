@@ -20,9 +20,9 @@ type PillComposerProps = {
 }
 
 /**
- * Geometry: the bar is 64px tall at one line with an 8px padding, so its corner radius is 32
- * and the round buttons inside are 48px (radius 24): concentric. When the draft wraps, the
- * corners keep the 32px curve and the buttons stay at the bottom, still concentric with them.
+ * Geometry: the bar is 56px tall at one line with an 8px padding, so its corner radius is 28
+ * and the round buttons inside are 40px (radius 20): concentric. When the draft wraps, the
+ * corners keep the 28px curve and the buttons stay at the bottom, still concentric with them.
  * The capsules are 40px with a 4px padding around 32px chips (radii 20 / 16), and the row is
  * inset by the bar's padding, so each capsule's outer edge lines up with the button above it.
  */
@@ -39,14 +39,13 @@ export function PillComposer({ turn = 'idle', draft: initialDraft = '', placehol
 
   return (
     <div data-slot="pill-composer" className="flex flex-col gap-2">
-      {/* ui-check-ignore arbitrary-value: half the 64px bar; becomes a radius token when the design is adopted */}
-      <div className="flex min-h-16 items-end gap-2 rounded-[32px] p-2 surface-glass transition-control focus-field-within">
+      <div className="flex min-h-14 items-end gap-2 rounded-composer p-2 surface-glass transition-control focus-field-within">
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
               variant="ghost"
               aria-label="Attach file"
-              className="size-12 rounded-full bg-accent p-0 hover:bg-accent-pressed"
+              className="size-10 rounded-full bg-accent p-0 hover:bg-accent-pressed"
             >
               <Plus className="size-5" />
             </Button>
@@ -62,7 +61,7 @@ export function PillComposer({ turn = 'idle', draft: initialDraft = '', placehol
           placeholder={placeholder ?? (turn === 'idle' ? 'Ask anything' : 'Queue a message')}
           onChange={(event) => setDraft(event.target.value)}
           // ui-check-ignore bare-outline-none: the bar shows the focus (focus-field-within)
-          className="max-h-42 min-w-0 flex-1 resize-none bg-transparent px-1 py-3 text-sm leading-6 text-chat-foreground-strong outline-none placeholder:text-chat-foreground-faint"
+          className="max-h-42 min-w-0 flex-1 resize-none bg-transparent px-1 py-2 text-sm leading-6 text-chat-foreground-strong outline-none placeholder:truncate placeholder:text-chat-foreground-faint"
         />
         <SendCircle turn={turn} hasDraft={draft.trim().length > 0} onSend={() => setDraft('')} />
       </div>
@@ -156,7 +155,7 @@ function SendCircle({ turn, hasDraft, onSend }: { turn: ComposerTurnState; hasDr
       aria-label={working ? 'Stop the agent' : 'Send'}
       disabled={!working && !hasDraft}
       onClick={working ? undefined : onSend}
-      className="size-12 rounded-full p-0"
+      className="size-10 rounded-full p-0"
     >
       {working ? <Square className="size-3.5 fill-current" /> : <ArrowUp className="size-5" />}
     </Button>

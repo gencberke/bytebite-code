@@ -1,7 +1,7 @@
-import { PanelLeft } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
 import { IconButton } from '@/components/ui/icon-button'
+import { SidebarLeftIcon } from '@/components/ui/panel-icons'
 import { cn } from '@/lib/class-names'
 import { PanelResizeHandle } from './panel-resize-handle'
 import { WindowControlsInset } from './window-controls-inset'
@@ -20,6 +20,8 @@ function panelLimit({ min, max }: { min: number; max: number }, available: numbe
 type AppShellProps = {
   /** The sidebar under the window bar: search, New session and the session list. */
   sidebar: ReactNode
+  /** Icons at the right of the window bar over the sidebar: the view toggle and search. */
+  sidebarActions?: ReactNode
   /** The window bar's tabs, over the panel. */
   tabs?: ReactNode
   /** Controls at the right end of the window bar, such as the session's actions. */
@@ -51,11 +53,13 @@ export type TransparencyLevel = 'low' | 'medium' | 'high'
 /**
  * The window, after Capy: everything sits on the chrome (the sidebar surface) except one inset
  * panel with rounded corners, which holds the conversation and the optional right panel. The
- * window bar runs across the top: the traffic lights and the sidebar toggle over the sidebar, then
- * the tabs and the session's actions over the panel. The bar drags the window.
+ * window bar runs across the top: the traffic lights, the sidebar toggle and the sidebar's own
+ * icons over the sidebar, then the tabs and the session's actions over the panel. The toggle
+ * stays beside the traffic lights whether the sidebar shows or not. The bar drags the window.
  */
 export function AppShell({
   sidebar,
+  sidebarActions,
   tabs,
   titlebarActions,
   children,
@@ -121,8 +125,13 @@ export function AppShell({
           className="flex h-full shrink-0 items-center gap-0.5 px-2"
         >
           <WindowControlsInset />
-          {sidebarCollapsed ? null : <div data-tauri-drag-region className="flex-1 self-stretch" />}
           <SidebarToggle collapsed={sidebarCollapsed} onToggle={() => onSidebarCollapsedChange(!sidebarCollapsed)} />
+          {sidebarCollapsed ? null : (
+            <>
+              <div data-tauri-drag-region className="flex-1 self-stretch" />
+              {sidebarActions}
+            </>
+          )}
         </div>
         <div
           data-tauri-drag-region
@@ -192,7 +201,7 @@ function SidebarToggle({ collapsed, onToggle }: { collapsed: boolean; onToggle: 
       onClick={onToggle}
       className="text-sidebar-secondary-foreground"
     >
-      <PanelLeft />
+      <SidebarLeftIcon />
     </IconButton>
   )
 }
