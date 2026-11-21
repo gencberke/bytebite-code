@@ -233,7 +233,9 @@ settled controls use the authoritative Turn descriptor. Cold answers load direct
 from that descriptor. On long replies, unchanged plain paragraphs keep their
 measured heights during the move so WebKit can skip offscreen line layout at the
 same width. A width change restores ordinary layout. Fade styling ends immediately
-and the existing block timers retire their spans (GEN-179).
+and the existing block timers retire their spans. A final burst renders newly added
+blocks together while existing blocks keep their positions. Cross-block references
+still use a whole-document parse (GEN-179).
 
 If replacement admission fails, retain the last validated body and its matching
 dropped-byte notice, show local Retry and withhold Copy until the current body is

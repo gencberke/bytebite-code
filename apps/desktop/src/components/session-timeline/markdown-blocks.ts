@@ -141,3 +141,19 @@ export function markdownBlockGroups(blocks: MarkdownBlocks): string[][] {
     settled.push(rest.slice(index, index + MARKDOWN_BLOCK_GROUP))
   return settled
 }
+
+/** Keep the mounted groups by position and recover the new tail's original source. */
+export function splitMarkdownTail(groups: string[][], source: string, from: number) {
+  const groupIndex = Math.floor(from / MARKDOWN_BLOCK_GROUP)
+  const withinGroup = from % MARKDOWN_BLOCK_GROUP
+  const prefix = groups.slice(0, groupIndex)
+  if (withinGroup) prefix.push(groups[groupIndex]!.slice(0, withinGroup))
+
+  let tailLength = 0
+  for (let index = groupIndex; index < groups.length; index++) {
+    const group = groups[index]!
+    for (let block = index === groupIndex ? withinGroup : 0; block < group.length; block++)
+      tailLength += group[block]!.length
+  }
+  return { prefix, tail: source.slice(source.length - tailLength) }
+}

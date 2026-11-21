@@ -3,6 +3,7 @@ import {
   memo,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -24,6 +25,7 @@ import {
   advanceMarkdownBlocks,
   markdownBlockGroups,
   MARKDOWN_BLOCK_GROUP,
+  splitMarkdownTail,
   type MarkdownBlocks
 } from './markdown-blocks'
 import { rehypeWordSpans, type ArrivedRuns } from './rehype-word-spans'
@@ -252,12 +254,44 @@ function StreamedMarkdown({ text, fadeWords }: { text: string; fadeWords?: boole
   // Each state is derived from the one before it and its own source only, so a render React
   // discards leaves nothing wrong behind: text that does not extend it starts again.
   const blocks = useRef<MarkdownBlocks | undefined>(undefined)
+  const committed = useRef<{ blocks: MarkdownBlocks; tailFrom?: number } | undefined>(undefined)
   blocks.current = advanceMarkdownBlocks(blocks.current, text)
   const current = blocks.current
   const groups = useMemo(() => markdownBlockGroups(current), [current])
-  return groups.map((group, index) => (
-    <MarkdownBlockGroup key={index} blocks={group} first={index * MARKDOWN_BLOCK_GROUP} fadeWords={fadeWords} />
-  ))
+  const before = committed.current
+  let tailFrom: number | undefined
+  if (
+    !fadeWords &&
+    before &&
+    !before.blocks.whole &&
+    !current.whole &&
+    (current === before.blocks || text.startsWith(before.blocks.source))
+  ) {
+    // Parse a terminal burst as one document. Existing block owners, including the
+    // last open paragraph, still receive their own text at the same positions.
+    const firstNew = before.tailFrom ?? before.blocks.sealedCount + before.blocks.open.length
+    if (firstNew + 1 < current.sealedCount + current.open.length) tailFrom = firstNew
+  }
+  useLayoutEffect(() => {
+    committed.current = { blocks: current, tailFrom }
+  }, [current, tailFrom])
+  const settled = useMemo(
+    () => (tailFrom === undefined ? undefined : splitMarkdownTail(groups, text, tailFrom)),
+    [groups, text, tailFrom]
+  )
+  return (
+    <>
+      {(settled?.prefix ?? groups).map((group, index) => (
+        <MarkdownBlockGroup key={index} blocks={group} first={index * MARKDOWN_BLOCK_GROUP} fadeWords={fadeWords} />
+      ))}
+      {settled && (
+        <>
+          {'\n'}
+          <MarkdownSource text={settled.tail} />
+        </>
+      )}
+    </>
+  )
 }
 
 /**
