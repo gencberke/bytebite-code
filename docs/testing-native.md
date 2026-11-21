@@ -457,7 +457,9 @@ The fixture gallery accepts `state=<namedExport>` alongside `file`, `theme` and
 `motion`. Use it to isolate an interactive state from default-open sibling
 dialogs/popovers. F1–F6 record target, fixture URL, actual observed focus/hover,
 opacity and screenshots after finite animations/paint, using the same-byte native
-host and isolated stores. No engine/provider work is required for these fixtures.
+host and isolated stores. No engine/provider work is required for these fixtures:
+each case fences the one D-39 passive startup check, then fails on any further
+provider traffic.
 
 On this host, embedded driver 1.5.1 generates untrusted DOM input events. Synthetic
 Tab does not traverse focus, pointer movement does not establish CSS `:hover`,

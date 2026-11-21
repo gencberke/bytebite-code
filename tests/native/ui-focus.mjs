@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { CodexApp, until } from './codex-app.mjs'
+import { passiveStartup } from './durable-history.mjs'
 
 const sectionSelector = (name) => `//section[h2[normalize-space()="${name}"]]`
 
@@ -162,8 +163,13 @@ export async function runUiFocusAcceptance({ service, binary, run, only }) {
           return state
         }
         try {
+          // D-39 runs one passive startup check on launch; fence it, then require zero traffic.
+          // The helper records a relaunch assertion; this case states its own below.
+          const startup = await passiveStartup(app, [])
+          app.result.assertions.pop()
           await body({ app, browser, fixture, tabTo, focused, observe, capture, focusEvidence, hoverEvidence })
-          assert.equal((await app.records()).length, 0, 'Fixture interaction must never contact a provider')
+          assert.deepEqual(await app.records(), startup, 'Fixture interaction must never contact a provider')
+          app.result.assertions.push('One passive startup check on launch; fixture interaction contacted no provider')
           app.result.componentChecks = 'passed'
         } catch (error) {
           await browser.saveScreenshot(join(app.output, 'fixture-failure.png')).catch(() => {})
