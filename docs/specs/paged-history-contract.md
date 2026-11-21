@@ -223,7 +223,7 @@ again only when its rows, windows or refresh state change, or a row's other valu
 change, so per-fragment work does not grow with the resident page (GEN-170).
 Streamed fragments render their row at most once per animation frame, or after 100 ms
 when no frame comes; in a hidden window, which draws no frames and slows its timers,
-each fragment renders at once. The row's Markdown parses only its blocks that can still
+each fragment renders at once and its text shows without the paced reveal. The row's Markdown parses only its blocks that can still
 change, so per-fragment work does not grow with the message either; any other change to
 the row renders at once (GEN-176).
 
