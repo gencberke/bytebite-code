@@ -66,7 +66,10 @@ design previews. The repository holds nothing that no longer serves a purpose.
 
 ## What the package contains
 
-Read from source at `0376d84`; nothing was built.
+Read from source at `0376d84`. Since then `pnpm package` (`scripts/package.mjs`,
+`apps/desktop/src-tauri/tauri.package.conf.json`) builds the bundle and checks
+it against this table; the bundle's executable is named `ByteBite Code` and the
+launcher sits beside it as an external binary.
 
 | Item | Today | In 0.1.0 |
 | --- | --- | --- |

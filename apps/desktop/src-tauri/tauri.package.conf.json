@@ -1,0 +1,17 @@
+{
+  "identifier": "dev.bytebite.code",
+  "mainBinaryName": "ByteBite Code",
+  "build": {
+    "beforeBuildCommand": "pnpm build --mode package"
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "category": "DeveloperTool",
+    "copyright": "ByteBite Code",
+    "externalBin": ["binaries/bytebite-code-launcher"],
+    "resources": {
+      "../../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
+    }
+  }
+}

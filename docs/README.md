@@ -44,7 +44,8 @@ Run from the repository root. Test selection and commands live in testing.
 | `pnpm test:tooling` | Test Rust boundary checks, engine test selection, aggregate outcomes, and native runner argument, fixture-pair and measurement tooling. |
 | `pnpm test:app` | Check controller, history and source ordering and reset behavior on the real source. |
 | `pnpm --dir apps/desktop test` | Run the rendered-component tests, including the selected UI SDK pattern checks (`apps/desktop/tests/*.test.tsx`). |
-| `pnpm dev` | Build the runtime launcher and run the ordinary native app (`tauri dev`); providers are detected at runtime. |
+| `pnpm dev` | Build the runtime launcher and run the ordinary native app (`tauri dev`); providers are detected at runtime. It uses the development identifier `dev.bytebite.code.dev`, so it never shares the installed app's store. |
+| `pnpm package` | Build the signed `ByteBite Code.app` (identifier `dev.bytebite.code`) with its launcher and notices, and check it against the [release plan](plans/release-0.1.0.md#what-the-package-contains): file allowlist, no fixtures or test hooks in the page, no acceptance code in the executable, identity, version and signature. `--identity` names the signing identity when the keychain holds more than one. The record lands in `artifacts/package/`. |
 | `pnpm --dir apps/desktop fixtures` | Open the design fixture gallery. |
 | `pnpm check:ui` | Reject class names that break the mechanical rules of the [style guide](design/STYLEGUIDE.md#verifying-ui-work). |
 | `node scripts/ui-capture.mjs --out <folder>` | Needs a desktop Vite server already running at `--origin` (default `http://127.0.0.1:5179`, which no package script serves): start `pnpm --dir apps/desktop exec vite --host 127.0.0.1 --port 5179 --strictPort`, or point `--origin` at another running server. Capture every fixture state, light and dark, for before/after pictures of a UI change; `--palettes neutral,warm,cool` adds the color themes. |

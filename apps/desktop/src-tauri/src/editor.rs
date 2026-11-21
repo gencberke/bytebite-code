@@ -22,9 +22,12 @@ struct EditorLocations {
     current_directory: Option<PathBuf>,
 }
 
+/// `search_path` is the login shell's PATH that provider discovery found (GEN-128): an app
+/// started from Finder or the Dock inherits a PATH without the user's command-line tools.
 pub(crate) fn prepare(
     engine: &Engine,
     request: &EditorOpenRequest,
+    search_path: Option<OsString>,
 ) -> Result<EditorLaunch, String> {
     if !cfg!(target_os = "macos") {
         return Err("Opening file links in an editor is currently supported on macOS.".into());
@@ -36,7 +39,7 @@ pub(crate) fn prepare(
         .into_iter()
         .chain([PathBuf::from("/Applications")])
         .collect();
-    let search_path = std::env::var_os("PATH")
+    let search_path = search_path
         .map(|path| std::env::split_paths(&path).collect())
         .unwrap_or_default();
     let current_directory = std::env::current_dir()

@@ -80,8 +80,9 @@ async fn open_editor(
 ) -> Result<EditorOpenResult, String> {
     let engine = engine.inner().clone();
     let result = async {
+        let search_path = sphyrna_runtime::provider_path().await;
         let launch = background_worker::run("Editor launch preparation failed", move || {
-            editor::prepare(&engine, &request)
+            editor::prepare(&engine, &request, search_path)
         })
         .await??;
         launch.run().await

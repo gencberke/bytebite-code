@@ -9,3 +9,6 @@ dist/
 
 artifacts/
 apps/desktop/src-tauri/gen/
+
+# The package script stages the release launcher here (GEN-28).
+apps/desktop/src-tauri/binaries/

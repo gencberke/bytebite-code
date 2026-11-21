@@ -21,17 +21,33 @@ function refreshStylesOnNewFiles(): Plugin {
   }
 }
 
+const page = (name: string) => fileURLToPath(new URL(`./${name}.html`, import.meta.url))
+
+/**
+ * The package build (`vite build --mode package`, GEN-28) takes the app page only. Every other
+ * build also carries the fixture gallery, which the native parity cases open.
+ */
+function appPageOnlyForPackage(): Plugin {
+  return {
+    name: 'sphyrna:app-page-only-for-package',
+    apply: 'build',
+    config(config, { mode }) {
+      if (mode !== 'package') return
+      // Vite 8 reads Rolldown's options; Rollup's name stays as the alias the config uses.
+      const input = { app: page('index') }
+      config.build = { ...config.build, rollupOptions: { input }, rolldownOptions: { input } }
+    }
+  }
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), refreshStylesOnNewFiles()],
+  plugins: [react(), tailwindcss(), refreshStylesOnNewFiles(), appPageOnlyForPackage()],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) }
   },
   build: {
     rollupOptions: {
-      input: {
-        app: fileURLToPath(new URL('./index.html', import.meta.url)),
-        fixtures: fileURLToPath(new URL('./fixtures.html', import.meta.url))
-      }
+      input: { app: page('index'), fixtures: page('fixtures') }
     }
   }
 })
