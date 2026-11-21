@@ -256,3 +256,68 @@ test('the Settings card tries a still-outdated update again and disables it whil
     }
   })
 })
+
+// GEN-149: a failed cleanup of a successful installer is added to its result and never replaces
+// it, so the note shows with Updated and Outdated, not only with Failed.
+test('a note added to a finished install shows with Updated and Outdated on both surfaces', async (t) => {
+  await withDom(t, async () => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { ProviderUpdateIndicator } = await import('../src/components/status-bar/provider-update-indicator')
+    const { ProviderManagement } = await import('../src/components/settings/provider-management')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const { providerEntries } = await import('../src/components/settings/provider-management-samples')
+
+    const note = 'Some installer processes could not be cleaned up.'
+    const entry = (state: 'updated' | 'outdated') => ({
+      provider: { name: 'Codex', mark: 'codex' as const },
+      instanceId: 'default',
+      state,
+      currentVersion: state === 'updated' ? '0.170.0' : '0.167.0',
+      latestVersion: '0.170.0',
+      output: note
+    })
+    const container = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(container)
+    try {
+      for (const state of ['updated', 'outdated'] as const) {
+        await React.act(async () =>
+          root.render(
+            <TooltipProvider>
+              <ProviderUpdateIndicator
+                updates={{ entries: [entry(state)] }}
+                onUpdate={() => undefined}
+                onRetry={() => undefined}
+                onDismiss={() => undefined}
+                defaultOpen
+              />
+            </TooltipProvider>
+          )
+        )
+        const popover = document.querySelector('[aria-label="Provider updates"][role="dialog"]')
+        assert.match(popover?.textContent ?? '', new RegExp(note), `status bar ${state} shows the note`)
+      }
+
+      await React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <ProviderManagement
+              instances={[
+                {
+                  ...providerEntries[0]!,
+                  update: { state: 'outdated', latestVersion: '0.170.0', output: note }
+                }
+              ]}
+              onCheck={() => undefined}
+              onUpdate={() => undefined}
+            />
+          </TooltipProvider>
+        )
+      )
+      const row = container.querySelector('[data-provider-instance="default"]')
+      assert.match(row?.textContent ?? '', new RegExp(note), 'Settings shows the note with Outdated')
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  })
+})

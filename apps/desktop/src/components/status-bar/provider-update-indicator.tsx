@@ -113,8 +113,7 @@ export function ProviderUpdateIndicator({
           onUpdate={onUpdate}
           onRetry={
             onRetry &&
-            (state === 'failed' ||
-              updates.entries.some((entry) => entry.state === 'outdated' && !entry.manualCommand))
+            (state === 'failed' || updates.entries.some((entry) => entry.state === 'outdated' && !entry.manualCommand))
               ? onRetry
               : undefined
           }
@@ -204,6 +203,11 @@ function UpdateEntry({ entry }: { entry: ProviderUpdateEntryView }) {
         <p className="text-muted-foreground">
           {entry.provider.name} still reports {entry.currentVersion} after updating.
         </p>
+      ) : null}
+      {/* A note added to a finished install (a failed cleanup, an unverified version) never
+          replaces its result. */}
+      {(entry.state === 'updated' || entry.state === 'outdated') && entry.output ? (
+        <InstallerOutput output={entry.output} />
       ) : null}
       {command && entry.state !== 'updating' && entry.state !== 'updated' ? (
         <ManualCommand

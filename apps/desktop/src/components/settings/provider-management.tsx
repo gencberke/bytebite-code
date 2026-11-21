@@ -135,10 +135,7 @@ export function ProviderManagement({
               ['failed', 'missing', 'signed-out'].includes(instance.status)
             const manageable = !namedProfiles || !!instance.profile
             const updatable =
-              onUpdate &&
-              instance.update &&
-              !instance.update.manualCommand &&
-              instance.update.state !== 'updating'
+              onUpdate && instance.update && !instance.update.manualCommand && instance.update.state !== 'updating'
             return (
               <div key={instance.id} data-provider-instance={instance.id} data-provider-status={instance.status}>
                 <SettingsRow
@@ -494,7 +491,9 @@ function UpdateStatus({ update, provider }: { update: ProviderEntryUpdateView; p
           {update.output}
         </p>
       ) : null}
-      {update.state === 'failed' && update.output ? (
+      {/* A failure's output, or a note added to a finished install (a failed cleanup, an
+          unverified version), which never replaces its result. */}
+      {(update.state === 'failed' || update.state === 'outdated') && update.output ? (
         <pre
           tabIndex={0}
           aria-label="Installer output"
