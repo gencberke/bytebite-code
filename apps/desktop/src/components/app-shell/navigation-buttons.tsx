@@ -1,0 +1,39 @@
+import { ArrowLeft, ArrowRight } from 'lucide-react'
+import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
+import { IconButton } from '@/components/ui/icon-button'
+
+/** Back and Forward beside the sidebar toggle, through the places opened in this window (D-59). */
+export function NavigationButtons({
+  canGoBack,
+  canGoForward,
+  onBack,
+  onForward
+}: {
+  canGoBack: boolean
+  canGoForward: boolean
+  onBack: () => void
+  onForward: () => void
+}) {
+  return (
+    <>
+      <IconButton
+        label="Back"
+        hint={<ShortcutHint id="navigate-back" />}
+        disabled={!canGoBack}
+        onClick={onBack}
+        className="text-sidebar-secondary-foreground"
+      >
+        <ArrowLeft />
+      </IconButton>
+      <IconButton
+        label="Forward"
+        hint={<ShortcutHint id="navigate-forward" />}
+        disabled={!canGoForward}
+        onClick={onForward}
+        className="text-sidebar-secondary-foreground"
+      >
+        <ArrowRight />
+      </IconButton>
+    </>
+  )
+}

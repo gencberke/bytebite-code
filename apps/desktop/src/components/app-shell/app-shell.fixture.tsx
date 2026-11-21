@@ -41,6 +41,7 @@ import desktopBackdrop from '@/fixtures/assets/desktop-backdrop.svg'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { useShortcuts } from '@/lib/use-shortcuts'
 import { AppShell } from './app-shell'
+import { NavigationButtons } from './navigation-buttons'
 import { SidebarContent } from './sidebar-content'
 import { SidebarNavButton } from './sidebar-nav-button'
 import { SidebarSearchButton } from './sidebar-search-button'
@@ -109,6 +110,9 @@ function SessionScreen({
         sidebarCollapsed={sidebarCollapsed}
         onSidebarCollapsedChange={setSidebarCollapsed}
         translucent={translucent}
+        navigation={
+          <NavigationButtons canGoBack canGoForward={false} onBack={() => undefined} onForward={() => undefined} />
+        }
         sidebarActions={
           <>
             <SidebarViewToggle view={view} onViewChange={setView} />

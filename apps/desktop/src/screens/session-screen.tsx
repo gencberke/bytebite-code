@@ -3,6 +3,9 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import type { SessionController } from '@/app/session-controller'
 import { AppShell } from '@/components/app-shell/app-shell'
 import { SidebarViewToggle } from '@/components/app-shell/sidebar-view-toggle'
+import { NavigationButtons } from '@/components/app-shell/navigation-buttons'
+import { useNavigationHistory } from '@/components/app-shell/navigation-history'
+import { useShortcuts } from '@/lib/use-shortcuts'
 import { useSessionTabs } from '@/components/session-tabs/use-session-tabs'
 import { DeleteSessionDialog } from '@/components/session-list/delete-session-dialog'
 import { RuntimeRecoveryNotice, StorageErrorNotice } from '@/components/session-timeline/state-notices'
@@ -97,8 +100,19 @@ export function SessionScreen({ controller }: { controller: SessionController })
       void openDraft()
     }
   })
+  const history = useNavigationHistory({
+    selected,
+    exists: (id) => sessionIds.current.has(id),
+    onSelect: (id) => {
+      void select(id)
+    },
+    onOpenDraft: () => {
+      void openDraft()
+    }
+  })
   const inspection = useAttachmentInspection(controller, selected, settingsOpen)
   const shortcutsEnabled = !settingsOpen && !inspection.target
+  useShortcuts({ 'navigate-back': history.back, 'navigate-forward': history.forward }, shortcutsEnabled)
   useSessionShortcuts(controller, {
     selected,
     enabled: shortcutsEnabled,
@@ -158,6 +172,14 @@ export function SessionScreen({ controller }: { controller: SessionController })
         <AppShell
           className="h-dvh"
           translucent={appearance ? appearance.translucency !== 'off' : false}
+          navigation={
+            <NavigationButtons
+              canGoBack={history.canGoBack}
+              canGoForward={history.canGoForward}
+              onBack={history.back}
+              onForward={history.forward}
+            />
+          }
           sidebarCollapsed={collapsed}
           onSidebarCollapsedChange={setCollapsed}
           sidebarActions={<SidebarViewToggle view="projects" />}

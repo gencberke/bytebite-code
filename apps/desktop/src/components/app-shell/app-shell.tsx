@@ -41,6 +41,8 @@ type AppShellProps = {
    * material itself comes from the Tauri window.
    */
   translucent?: boolean
+  /** Back and Forward, beside the sidebar toggle whether the sidebar shows or not (D-59). */
+  navigation?: ReactNode
   className?: string
 }
 
@@ -62,6 +64,7 @@ export function AppShell({
   sidebarCollapsed,
   onSidebarCollapsedChange,
   translucent = false,
+  navigation,
   className
 }: AppShellProps) {
   const body = useRef<HTMLDivElement>(null)
@@ -113,6 +116,7 @@ export function AppShell({
         >
           <WindowControlsInset />
           <SidebarToggle collapsed={sidebarCollapsed} onToggle={() => onSidebarCollapsedChange(!sidebarCollapsed)} />
+          {navigation}
           {sidebarCollapsed ? null : (
             <>
               <div data-tauri-drag-region className="flex-1 self-stretch" />

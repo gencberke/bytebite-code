@@ -10,6 +10,8 @@ export type ShortcutId =
   | 'toggle-plan-mode'
   | 'previous-session'
   | 'next-session'
+  | 'navigate-back'
+  | 'navigate-forward'
   | 'projects-view'
   | 'activity-view'
   | 'stop-turn'
@@ -32,6 +34,8 @@ export const shortcuts: Record<ShortcutId, { title: string; chord: Chord }> = {
   'toggle-plan-mode': { title: 'Toggle plan mode', chord: { key: 'p', glyph: 'P', mod: true, shift: true } },
   'previous-session': { title: 'Previous session', chord: { key: 'ArrowUp', glyph: '↑', mod: true } },
   'next-session': { title: 'Next session', chord: { key: 'ArrowDown', glyph: '↓', mod: true } },
+  'navigate-back': { title: 'Back', chord: { key: '[', glyph: '[', mod: true } },
+  'navigate-forward': { title: 'Forward', chord: { key: ']', glyph: ']', mod: true } },
   'projects-view': { title: 'Projects view', chord: { key: '1', glyph: '1', mod: true } },
   'activity-view': { title: 'Activity view', chord: { key: '2', glyph: '2', mod: true } },
   'stop-turn': { title: 'Stop the running turn', chord: { key: 'Escape', glyph: 'Esc' } }
