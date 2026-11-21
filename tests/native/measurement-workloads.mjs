@@ -5,6 +5,7 @@
  * larger path; the summary ranks them to show where time goes.
  */
 import { controls } from './measurement-controls.mjs'
+import { largeDiff } from './measurement-diff.mjs'
 import { memory } from './measurement-memory.mjs'
 import { navigation } from './measurement-navigation.mjs'
 import { send } from './measurement-send.mjs'
@@ -69,9 +70,15 @@ export const WORKLOADS = {
   memory: {
     run: memory,
     measures:
-      'A 5 MiB command output opened and closed five times: host and WebContent RSS before and after a 10 s settle, retained history bytes and DOM nodes',
+      'A 5 MiB command output opened and closed five times: host and WebContent RSS at baseline and 60 s after the last close, retained history bytes and DOM nodes',
     stores: [],
     parts: [/^memory\.openToShownMedianMs$/]
+  },
+  'large-diff': {
+    run: largeDiff,
+    measures: 'Open, scroll and close the 10,003-row Work diff three times, then observe WebContent RSS for 10 seconds',
+    stores: [],
+    parts: [/^diff\.(coldOpenToShownMs|reopenToShownMs|longestScrollFrameMs)$/]
   }
 }
 
