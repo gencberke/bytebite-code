@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { CodexApp, until, jsonLines } from './codex-app.mjs'
 import { inspect, crash, passiveStartup, currentHistorySchema } from './durable-history.mjs'
+import { framesWithin, hideHost, restoreVisibility } from './window-visibility.mjs'
 
 const dbPath = (app) => join(app.dataDir, 'history.sqlite3')
 async function fixture(app, kind, conflict = false) {
@@ -344,6 +345,35 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
       assert.deepEqual(await app.records(), records)
       app.result.assertions.push(
         'Host loss interrupts only the active Session; completed history is unchanged and recovery is idempotent'
+      )
+    },
+    async (app) => {
+      await fixture(app, 'completed')
+    }
+  )
+  // GEN-89: a relaunched host that comes back hidden delivers no animation frames.
+  await scenario(
+    'N7-hidden-window',
+    'ordinary',
+    async (app) => {
+      const completed = inspect(app).history.sessions[0]
+      await app.close()
+      await app.open()
+      assert.equal(app.result.windowAtOpen.at(-1).page.visibility, 'visible', 'the relaunch opens visible')
+      const frameBoundMs = 2000
+      const hidden = await hideHost(app.browser, app.control)
+      const started = Date.now()
+      // The page timer, not the WebDriver script timeout, ends this wait.
+      assert.equal(await framesWithin(app.browser, frameBoundMs), false, 'a hidden host delivers no frames')
+      const hiddenWaitMs = Date.now() - started
+      const restored = await restoreVisibility(app.browser, app.control)
+      assert.equal(restored.restored, true)
+      assert.equal(await framesWithin(app.browser, frameBoundMs), true, 'the restored host delivers frames')
+      app.result.hiddenWindow = { frameBoundMs, hiddenWaitMs, hidden, restored }
+      await checkDetail(app, completed)
+      await app.capture('restored')
+      app.result.assertions.push(
+        'After a restart, a hidden host stalls a two-frame wait; restoring the owned PID resumes frames and hydrated history'
       )
     },
     async (app) => {

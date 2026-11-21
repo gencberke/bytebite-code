@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout } from 'node:timers/promises'
 import { hostPid, requestNativeQuit, requestTeardown } from './app-quit.mjs'
+import { hostWindow, restoreVisibility } from './window-visibility.mjs'
 
 export async function until(check, description, timeout = 15000) {
   const end = Date.now() + timeout
@@ -141,6 +142,10 @@ export class CodexApp {
     assert.match(this.result.origin, /^tauri:\/\/localhost/)
     this.result.capabilities = this.browser.capabilities
     await this.browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
+    // A relaunched host can come back hidden and would deliver no animation frames.
+    // Every open, first or after a restart, starts from this host's own visible window.
+    this.result.windowAtOpen ??= []
+    this.result.windowAtOpen.push(await restoreVisibility(this.browser, this.control))
   }
   async selectSession(id, { expand = true } = {}) {
     const row = this.browser.$(
@@ -424,9 +429,12 @@ export class CodexApp {
       if (this.browser) {
         // A hidden or covered window delivers no animation frames; this tells
         // an environment failure from a defect when reading the result.
-        this.result.windowAtFailure = await this.browser
-          .execute(() => ({ visibility: document.visibilityState, focused: document.hasFocus() }))
-          .catch(() => 'unavailable')
+        this.result.windowAtFailure = {
+          ...(await this.browser
+            .execute(() => ({ visibility: document.visibilityState, focused: document.hasFocus() }))
+            .catch(() => ({ visibility: 'unavailable' }))),
+          host: await hostWindow(this.control).catch((error) => String(error))
+        }
         await this.capture('failure').catch(() => {})
         await writeFile(
           join(this.output, 'failure-dom.html'),

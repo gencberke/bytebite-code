@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { hostPid, requestTeardown } from './app-quit.mjs'
+import { restoreVisibility } from './window-visibility.mjs'
 
 // These cases run on the test-support fake provider, not a product adapter: their results are
 // test-adapter evidence. The Codex suite covers streaming, reported failure, unexpected exit and
@@ -91,6 +92,9 @@ export async function runAcceptance({ service, binary, run, workspaceRoot, only 
       details.origin = origin
       details.capabilities = browser.capabilities
       await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
+      // Like the shared open path: a relaunch can come back hidden and draw no frames (GEN-89).
+      details.windowAtOpen ??= []
+      details.windowAtOpen.push(await restoreVisibility(browser, control))
       return browser
     }
     const text = () => browser.$('[data-slot="assistant-message"] p').getText()

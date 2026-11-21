@@ -284,6 +284,7 @@ plain text. Evidence and narrower adoption/read-revision limits are on the
 - Save the tested build/configuration, scenario results, relevant logs and failure screenshots to an ignored artifact directory. Keep reproducible commands and a concise result table in the delivery record; do not commit bulky recordings or machine-specific artifacts.
 - `source.json` records the commit and uncommitted changes when the native run starts, whether they changed during the run, and whether the build was reused. `build.json` and `staging.json` record executable hashes. For final-tree evidence build during the run. With `--built`, the recorded source identifies the test checkout and the executable hashes identify the reused build.
 - A runner unable to open or control the native app reports failure or an unmet prerequisite. It must not silently skip scenarios while returning an overall passing result. Record manual native observations separately if automation is blocked, and leave the automated criterion open.
+- Every native window opened through the shared harness first restores its own host to visible, by the PID in its private `host.json` and never by application name, and fails within 10 s with the page and macOS state when it cannot. A locked screen draws no window, so nothing can be restored: the open records `screenLocked` and the case goes on, because checks that read the DOM, the store or a provider journal still observe real behavior; a wait for animation frames then times out. `windowAtOpen` and `windowAtFailure.host` in each `result.json` record that state.
 - Expose focused acceptance commands and an aggregate repo check command that includes native acceptance. Choose them by change impact during development and at delivery. The aggregate must report unmet native prerequisites clearly rather than claiming full verification.
 
 The shared runner originated in the first test-adapter (walking-skeleton) delivery. Commands are below; historical skeleton evidence lives in [walking-skeleton-brief.md](archive/walking-skeleton-brief.md) and Codex C/L evidence in [first-codex-brief.md](archive/first-codex-brief.md). Today only A2 and A5 remain of the skeleton, as test-adapter evidence.
@@ -315,7 +316,7 @@ Run from the repository root:
 | `pnpm test:codex:live` | Explicit L1–L4 against installed Codex and existing sign-in; bounded model calls in disposable folders. `--built` reuses the acceptance binary for a matched deterministic/live delivery. |
 | `pnpm test:native --history` | Only deterministic H cases: H1, H2, H3-pending, H3-submitted, H4, H5-corrupt, H5-newer, H5-unusable, H5-transaction. `--case <exact id>` focuses one; bare `H3` and `H5` select nothing and fail with "No history case selected". |
 | `pnpm test:native --history --live --case H6` | One actual gpt-6-luna / medium file-writing Turn, Quit/relaunch and zero-replay trace. Explicit only; never part of `pnpm check`. |
-| `pnpm test:native --foundation` | Session foundation cases N1-completed, N1-pending, N1-failure, N2–N5 (`--case N1` selects the three N1 cases). No live cases. |
+| `pnpm test:native --foundation` | Session foundation cases N1-completed, N1-pending, N1-failure, N2–N5 and N7-hidden-window (`--case N1` selects the three N1 cases). No live cases. |
 | `pnpm test:native --continuation` | Continuation cases T1–T8; `--live` adds LT1–LT2 (`--case LT1` or `LT2` implies live). |
 | `pnpm test:native --projects` | Project and session cases PJ1–PJ6, PJManaged, PJMigration-success and PJMigration-rollback (`--case PJMigration` selects both). No live cases. |
 | `pnpm test:native --claude` | Scripted Claude cases CS1–CS9, which run without a live model; `--claude --live` runs CL1–CL6 against installed Claude. |
@@ -610,12 +611,16 @@ A source fix or a later passing run does not erase the recorded failed attempt.
 
 ## Session foundation acceptance
 
-`tests/native/session-foundation.mjs` adds N1–N5 to the default native/aggregate
+`tests/native/session-foundation.mjs` adds N1–N5 and N7 to the default native/aggregate
 check. `pnpm test:native --foundation` focuses that suite; `--case N1` through
 `--case N5` focuses a case. N1 has completed/pending/failure variants. Existing
 relaunch/reload cases select a Session from the real sidebar before inspecting
 history. H5 uses a receipts trigger after entity writes and a schema greater than
 the current schema for the newer-store rejection.
+N7-hidden-window relaunches a completed Session, hides the owned host, shows that
+a two-frame wait stalls (ended by a page timer, not the WebDriver timeout), then
+restores the host by its PID and checks that frames and the hydrated history
+resume. It needs an unlocked screen.
 
 Genuine v1 SQL stores and capture provenance are committed under
 `tests/fixtures/session-foundation/`. They came from the production engine and
