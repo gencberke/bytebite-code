@@ -79,9 +79,11 @@ On New session, the still Turn hammerhead sits above “Welcome back” and
 Sending the first message starts the Session. The pill-shaped message bar
 holds round Attach and Send controls. Stop takes Send's place during work.
 One capsule below the bar selects the Project or workspace. In an open Session
-it identifies the actual location. The other groups the applicable provider,
-access, Plan, model and context controls. Available choices remain reachable
-when the row wraps. [Approved design](../decisions.md#d-57-adopt-the-pill-composer-new-session-canvas-and-solid-app-icon).
+it identifies the actual location. On the right, one capsule holds access and
+Plan, and the next holds the provider, model and context
+([GEN-191](https://linear.app/gencberke/issue/GEN-191)). The model chip
+shows the whole effort; a long model name shortens first. Available choices
+remain reachable when the row wraps. [Approved design](../decisions.md#d-57-adopt-the-pill-composer-new-session-canvas-and-solid-app-icon).
 
 At the minimum window width, opening the side panel reserves 240px for the
 conversation so the text field, Attach and Stop stay within reach. Each panel

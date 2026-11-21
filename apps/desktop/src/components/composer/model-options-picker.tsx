@@ -100,7 +100,7 @@ export function ModelOptionsPicker({
         <Button
           variant="ghost"
           size="xs"
-          className="max-w-72"
+          className="max-w-80"
           aria-label={`Model and options, ${providerName}`}
           aria-describedby={summaryId}
           title={[modelLabel, ...summary].join(' · ')}
@@ -109,7 +109,8 @@ export function ModelOptionsPicker({
           <span id={summaryId} className="flex min-w-0 items-baseline overflow-hidden">
             <span className="min-w-0 truncate text-chat-foreground">{modelLabel}</span>
             {summary.length > 0 ? (
-              <span className="max-w-1/2 shrink-0 truncate whitespace-pre">{' · ' + summary.join(' · ')}</span>
+              // The model name gives way first; the effort and options stay whole.
+              <span className="shrink-0 whitespace-pre">{' · ' + summary.join(' · ')}</span>
             ) : null}
           </span>
           <ChevronDown />

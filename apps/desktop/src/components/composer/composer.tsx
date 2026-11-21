@@ -281,10 +281,23 @@ export function Composer({
             </div>
           ) : null}
           {hasRunControls ? (
-            <div data-slot="composer-run-controls" className="composer-capsule ml-auto">
-              {providerControl}
-              {leadingControls}
-              {trailingControls}
+            // How the agent works (access, Plan) and what runs it (provider, model, context) are
+            // separate tracks, so the model chip never reads as part of the access choice.
+            <div
+              data-slot="composer-run-controls"
+              className="ml-auto flex shrink-0 items-start gap-2 [[data-compact]_&]:min-w-0 [[data-compact]_&]:shrink [[data-compact]_&]:flex-wrap [[data-compact]_&]:justify-end"
+            >
+              {leadingControls ? (
+                <div data-slot="composer-work-modes" className="composer-capsule">
+                  {leadingControls}
+                </div>
+              ) : null}
+              {providerControl || trailingControls ? (
+                <div data-slot="composer-model" className="composer-capsule">
+                  {providerControl}
+                  {trailingControls}
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>

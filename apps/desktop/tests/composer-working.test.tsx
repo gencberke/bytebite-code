@@ -84,8 +84,10 @@ test('the working composer keeps Stop in the send slot and submits drafts by key
       assert.equal(location.querySelector('[title]')?.getAttribute('title'), '/work/agent')
       assert.deepEqual(
         [...run.querySelectorAll('button')].map((button) => button.textContent),
-        ['Current provider', 'Permissions', '43%']
+        ['Permissions', 'Current provider', '43%']
       )
+      // Access and Plan sit in their own capsule, apart from the provider and model.
+      assert.equal(run.querySelector('[data-slot="composer-work-modes"]')?.textContent, 'Permissions')
       const field = bar.querySelector('textarea')
       assert.equal(field?.placeholder, 'Ask the selected provider')
       const attach = bar.querySelector<HTMLButtonElement>('button[aria-label="Attach file"]')
