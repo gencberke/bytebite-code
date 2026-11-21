@@ -19,25 +19,29 @@ const KEY_STEP = 16
  */
 export function PanelResizeHandle({ edge, label, width, min, max, onWidthChange }: PanelResizeHandleProps) {
   const direction = edge === 'right' ? 1 : -1
-  const drag = useRef<{ startX: number; startWidth: number } | null>(null)
+  const drag = useRef<{ startX: number; startWidth: number; lastWidth: number } | null>(null)
   const clamp = (value: number) => Math.min(Math.max(value, min), max)
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     event.currentTarget.setPointerCapture(event.pointerId)
-    drag.current = { startX: event.clientX, startWidth: width }
+    drag.current = { startX: event.clientX, startWidth: width, lastWidth: width }
   }
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (!drag.current) return
-    onWidthChange(clamp(drag.current.startWidth + direction * (event.clientX - drag.current.startX)))
+    const next = clamp(drag.current.startWidth + direction * (event.clientX - drag.current.startX))
+    // A drag against a limit must not save a temporarily compressed width.
+    if (next === drag.current.lastWidth) return
+    drag.current.lastWidth = next
+    onWidthChange(next)
   }
   const onPointerUp = () => {
     drag.current = null
   }
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'ArrowLeft') onWidthChange(clamp(width - direction * KEY_STEP))
-    else if (event.key === 'ArrowRight') onWidthChange(clamp(width + direction * KEY_STEP))
-    else return
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     event.preventDefault()
+    const next = clamp(width + direction * (event.key === 'ArrowRight' ? KEY_STEP : -KEY_STEP))
+    if (next !== width) onWidthChange(next)
   }
 
   return (

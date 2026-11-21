@@ -1,5 +1,5 @@
 import { Check, ChevronDown } from 'lucide-react'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import type { ProviderView } from '@/components/session-list/session-list-view'
 import { Button } from '@/components/ui/button'
@@ -56,6 +56,8 @@ export function ModelOptionsPicker({
   const [changingModel, setChangingModel] = useState(false)
   const [requestedModel, setRequestedModel] = useState<string>()
   const model = models.find((candidate) => candidate.id === modelId)
+  const summaryId = useId()
+  const modelLabel = model?.label ?? (modelId || 'Model')
   const effortLabel = model?.effortLevels?.find((level) => level.id === effort?.valueId)?.label ?? effort?.valueId
   const summary = [
     effortLabel,
@@ -95,13 +97,20 @@ export function ModelOptionsPicker({
       }}
     >
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="xs" className="max-w-72" aria-label={`Model and options, ${providerName}`}>
+        <Button
+          variant="ghost"
+          size="xs"
+          className="max-w-72"
+          aria-label={`Model and options, ${providerName}`}
+          aria-describedby={summaryId}
+          title={[modelLabel, ...summary].join(' · ')}
+        >
           <ProviderMark provider={provider} />
-          <span className="truncate">
-            <span className="text-chat-foreground">{model?.label ?? (modelId || 'Model')}</span>
-            {summary.map((label) => (
-              <span key={label}> · {label}</span>
-            ))}
+          <span id={summaryId} className="flex min-w-0 items-baseline overflow-hidden">
+            <span className="min-w-0 truncate text-chat-foreground">{modelLabel}</span>
+            {summary.length > 0 ? (
+              <span className="max-w-1/2 shrink-0 truncate whitespace-pre">{' · ' + summary.join(' · ')}</span>
+            ) : null}
           </span>
           <ChevronDown />
         </Button>

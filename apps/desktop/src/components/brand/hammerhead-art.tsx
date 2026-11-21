@@ -1,8 +1,8 @@
 import { cn } from '@/lib/class-names'
-import { risingHammerhead } from './hammerhead-art-frame'
+import { hammerheadTurn } from './hammerhead-sketches'
 
 type HammerheadArtProps = {
-  /** `mark` above an empty surface's title; `hero` faint behind the New session canvas. */
+  /** `mark` above an empty surface's title; `hero` above the New session greeting. */
   size: 'mark' | 'hero'
   className?: string
 }
@@ -14,7 +14,7 @@ type HammerheadArtProps = {
 export function HammerheadArt({ size, className }: HammerheadArtProps) {
   return (
     <pre data-slot="hammerhead-art" data-size={size} aria-hidden="true" className={cn('ascii-art', className)}>
-      {risingHammerhead}
+      {hammerheadTurn}
     </pre>
   )
 }

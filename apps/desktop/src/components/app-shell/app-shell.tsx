@@ -1,5 +1,5 @@
 import { PanelLeft } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
 import { IconButton } from '@/components/ui/icon-button'
 import { cn } from '@/lib/class-names'
@@ -8,6 +8,14 @@ import { WindowControlsInset } from './window-controls-inset'
 
 const SIDEBAR = { initial: 280, min: 220, max: 500 }
 const RIGHT_PANEL = { initial: 480, min: 320, max: 900 }
+// The conversation has 12px of composer padding on each side. At 240px its
+// 216px message bar and wrapping controls still fit beside both panels.
+const CONVERSATION_MIN = 240
+const PANEL_INSET = 8 // pr-2, plus pl-2 when the sidebar is collapsed.
+
+function panelLimit({ min, max }: { min: number; max: number }, available: number) {
+  return Math.max(min, Math.min(max, available))
+}
 
 type AppShellProps = {
   /** The sidebar under the window bar: search, New session and the session list. */
@@ -61,8 +69,31 @@ export function AppShell({
   transparency = 'medium',
   className
 }: AppShellProps) {
-  const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR.initial)
-  const [rightWidth, setRightWidth] = useState(RIGHT_PANEL.initial)
+  const body = useRef<HTMLDivElement>(null)
+  const [bodyWidth, setBodyWidth] = useState<number>()
+  const [preferredSidebarWidth, setSidebarWidth] = useState(SIDEBAR.initial)
+  const [preferredRightWidth, setRightWidth] = useState(RIGHT_PANEL.initial)
+
+  useLayoutEffect(() => {
+    const element = body.current
+    if (!element) return
+    const measure = () => setBodyWidth(element.clientWidth || undefined)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  // Keep requested widths across viewport and visibility changes. Use the same
+  // available space for the rendered widths and the ranges of the separators.
+  const panelSpace = (bodyWidth ?? Infinity) - CONVERSATION_MIN - PANEL_INSET * (sidebarCollapsed ? 2 : 1)
+  const sidebarWidth = sidebarCollapsed
+    ? 0
+    : Math.min(preferredSidebarWidth, panelLimit(SIDEBAR, panelSpace - (rightPanel ? RIGHT_PANEL.min : 0)))
+  const rightMax = panelLimit(RIGHT_PANEL, panelSpace - sidebarWidth)
+  const rightWidth = rightPanel ? Math.min(preferredRightWidth, rightMax) : 0
+  const sidebarMax = panelLimit(SIDEBAR, panelSpace - rightWidth)
 
   return (
     <div
@@ -102,7 +133,7 @@ export function AppShell({
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1">
+      <div ref={body} className="flex min-h-0 flex-1">
         {sidebarCollapsed ? null : (
           <aside
             aria-label="Sessions"
@@ -117,7 +148,7 @@ export function AppShell({
               label="Resize sidebar"
               width={sidebarWidth}
               min={SIDEBAR.min}
-              max={SIDEBAR.max}
+              max={sidebarMax}
               onWidthChange={setSidebarWidth}
             />
           </aside>
@@ -137,7 +168,7 @@ export function AppShell({
                   label="Resize panel"
                   width={rightWidth}
                   min={RIGHT_PANEL.min}
-                  max={RIGHT_PANEL.max}
+                  max={rightMax}
                   onWidthChange={setRightWidth}
                 />
                 {rightPanel}

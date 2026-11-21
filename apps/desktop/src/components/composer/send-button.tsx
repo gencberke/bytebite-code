@@ -43,7 +43,13 @@ export function SendButton({
   if (turn !== 'idle') {
     const stopping = turn === 'stopping'
     const button = (
-      <Button size="icon" disabled={stopping} aria-label={stopping ? 'Stopping…' : 'Stop the agent'} onClick={onStop}>
+      <Button
+        size="icon"
+        className="size-12 rounded-full p-0"
+        disabled={stopping}
+        aria-label={stopping ? 'Stopping…' : 'Stop the agent'}
+        onClick={onStop}
+      >
         {stopping ? <Spinner /> : <Square className="size-3.5 fill-current" />}
       </Button>
     )
@@ -65,29 +71,26 @@ export function SendButton({
   const mode = alternate ? alternateMode : sendMode
   const { label, icon: Icon } = modeLabel[mode]
 
-  // Holding the modifier turns the button into a labelled pill, so the alternate is never a surprise.
-  const button = alternate ? (
-    <Button onClick={() => onSend(mode)} onMouseDown={(event) => event.preventDefault()}>
-      <Icon />
-      {label}
-    </Button>
-  ) : (
+  const button = (
     <Button
       size="icon"
       aria-label={label}
+      className="size-12 rounded-full p-0"
       disabled={disabled}
       onClick={() => onSend(mode)}
       onMouseDown={(event) => event.preventDefault()}
     >
-      <ArrowUp />
+      {alternate ? <Icon className="size-5" /> : <ArrowUp className="size-5" />}
     </Button>
   )
 
   const hint =
     disabledReason ??
-    (alternateMode && !alternate
-      ? `${label} · ${modKeyLabel}↵ to ${modeLabel[alternateMode].label.toLowerCase()}`
-      : undefined)
+    (alternate
+      ? label
+      : alternateMode
+        ? `${label} · ${modKeyLabel}↵ to ${modeLabel[alternateMode].label.toLowerCase()}`
+        : undefined)
   if (!hint) return button
 
   return (

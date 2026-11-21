@@ -23,6 +23,8 @@ test('the working composer keeps Stop in the send slot and submits drafts by key
     const React = await import('react')
     const { createRoot } = await import('react-dom/client')
     const { Composer } = await import('../src/components/composer/composer')
+    const { ComposerLocation } = await import('../src/components/composer/composer-location')
+    const { ContextUsageRing } = await import('../src/components/composer/context-usage-ring')
     const { TooltipProvider } = await import('../src/components/ui/tooltip')
     const { isMacPlatform } = await import('../src/lib/platform-keys')
 
@@ -64,6 +66,39 @@ test('the working composer keeps Stop in the send slot and submits drafts by key
       await render()
       assert.equal(stop()?.disabled, false, 'a working Turn keeps Stop enabled with a draft')
       assert.equal(container.querySelector('button[aria-label="Queue"]') === null, true, 'no Queue button')
+
+      await render({
+        locationControls: <ComposerLocation workspace="/work/agent" projectName="Agent project" />,
+        providerControl: <button>Current provider</button>,
+        leadingControls: <button>Permissions</button>,
+        trailingControls: (
+          <ContextUsageRing usage={{ usedLabel: '425', windowLabel: '1,000', fraction: 0.425 }} showPercentage />
+        ),
+        placeholder: 'Ask the selected provider',
+        onAttach: () => events.push('attach')
+      })
+      const bar = container.querySelector('[data-slot="composer-bar"]')!
+      const location = container.querySelector('[data-slot="composer-location"]')!
+      const run = container.querySelector('[data-slot="composer-run-controls"]')!
+      assert.equal(location.textContent, 'Agent project')
+      assert.equal(location.querySelector('[title]')?.getAttribute('title'), '/work/agent')
+      assert.deepEqual(
+        [...run.querySelectorAll('button')].map((button) => button.textContent),
+        ['Current provider', 'Permissions', '43%']
+      )
+      const field = bar.querySelector('textarea')
+      assert.equal(field?.placeholder, 'Ask the selected provider')
+      const attach = bar.querySelector<HTMLButtonElement>('button[aria-label="Attach file"]')
+      assert.ok(attach)
+      assert.ok(bar.contains(stop()!))
+      await React.act(async () => attach.click())
+      assert.equal(events.pop(), 'attach')
+      for (const init of [{ shiftKey: true }, { isComposing: true }]) {
+        await React.act(async () =>
+          field?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...init }))
+        )
+      }
+      assert.deepEqual(events, [], 'multiline and composing Enter do not send')
 
       await enter()
       await enter(true)

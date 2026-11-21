@@ -58,7 +58,20 @@ and "Working". It also keeps Stop in the composer while a draft is written
 (no separate Stop above it) and drops the launch's Connection details row
 ([GEN-140](https://linear.app/gencberke/issue/GEN-140)).
 
-New Session uses the empty conversation view with launch controls above the composer, a little above the panel's middle; sending the first message starts it. After Capy it shows no visible title: the app's hammerhead, still and faint in the text color, rises above the launch controls, and gives way on a short window. The send button is a rounded square; Stop takes its place with the same fill. The composer floats over the transcript: the transcript runs on beneath it and fades out along the panel's foot, its end stopping clear of the composer. The composer is a pane with a light rim and sheen along its top, opaque by default; the Glass composer setting (Appearance › Transparency, owner choice 2026-11-20) turns it into liquid glass at the transparency amount. The task list docked above it shares the surface; other docked items keep their card. The model-maker mark appears in the model pill and each picker model; an instance name is a group heading only when multiple instances of that provider exist. Plan mode has a visible toolbar button and shortcut when supported. Typing `/` at the draft start opens provider Skills and Sphyrna commands; a selected skill becomes a pill. The exact Sphyrna commands remain undecided. See `components/new-session/` and `components/composer/` fixtures.
+On New session, the still Turn hammerhead sits above “Welcome back” and
+“What should we work on?” on a canvas with a soft glow and dot texture.
+Sending the first message starts the Session. The pill-shaped message bar
+holds round Attach and Send controls. Stop takes Send's place during work.
+One capsule below the bar selects the Project or workspace. In an open Session
+it identifies the actual location. The other groups the applicable provider,
+access, Plan, model and context controls. Available choices remain reachable
+when the row wraps. [Approved design](../decisions.md#d-57-adopt-the-pill-composer-new-session-canvas-and-solid-app-icon).
+
+At the minimum window width, opening the side panel reserves 240px for the
+conversation so the text field, Attach and Stop stay within reach. Each panel
+returns to its chosen width when space permits.
+
+The composer floats over the transcript: the transcript runs on beneath it and fades out along the panel's foot, its end stopping clear of the composer. The composer is a pane with a light rim and sheen along its top, opaque by default; the Glass composer setting (Appearance › Transparency, owner choice 2026-11-20) turns it into liquid glass at the transparency amount. The task list docked above it shares the surface; other docked items keep their card. The model-maker mark appears in the model pill and each picker model; an instance name is a group heading only when multiple instances of that provider exist. Plan mode has a visible toolbar button and shortcut when supported. Typing `/` at the draft start opens provider Skills and Sphyrna commands; a selected skill becomes a pill. The exact Sphyrna commands remain undecided. See `components/new-session/` and `components/composer/` fixtures.
 
 A lost Send or Queue reply keeps the draft in place. Enter retries the unchanged draft through the existing composer. The toolbar keeps its regular Send or Stop control.
 

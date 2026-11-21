@@ -18,10 +18,18 @@ approved baseline ([GEN-130](https://linear.app/gencberke/issue/GEN-130), with
 the GEN-30 checklist). A later visible change is compared with it and needs its
 own acceptance. Existing accepted states retain their baseline.
 
-For New session, D-55's current revision uses
-`new-session/new-session` for the Project and folder launches and
-`new-session/launch-connection` for checking and setup errors. The open
-Connection details states and their pairs are retired under
+**Composer, New session and app identity (2026-11-21).** [D-57](../decisions.md#d-57-adopt-the-pill-composer-new-session-canvas-and-solid-app-icon)
+pins `17ba7c8` for the pill composer (`composer/pill-composer:session`),
+the launch canvas (`new-session/pill-new-session:gitProjectReady` and
+`folderWithoutGit`) and the Solid app icon
+(`brand/hammerhead-appearances:appearancesInTheDock`). The reference panels use
+sample data. The live provider, Project and workspace determine which options
+appear. The 960×640 launch canvas and working composer were compared in light
+and dark. The icon was compared with the Apple and Finder renders. The native
+result awaits owner acceptance on [GEN-188](https://linear.app/gencberke/issue/GEN-188).
+
+Launch provider checks and setup failures still use `new-session/launch-connection`.
+The old Connection details states retired under
 [GEN-140](https://linear.app/gencberke/issue/GEN-140).
 
 **States built with the M1 connections:** `new-session/new-session:managedPickerOpen`,

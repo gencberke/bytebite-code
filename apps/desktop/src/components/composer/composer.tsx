@@ -44,9 +44,12 @@ type ComposerProps = {
   onChooseSlashItem?: (item: SlashItemView) => void
   skills?: SkillPillView[]
   onRemoveSkill?: (id: string) => void
-  /** Toolbar controls after the attach button: Runtime mode, Interaction mode. */
+  locationControls?: ReactNode
+  providerControl?: ReactNode
+  placeholder?: string
+  /** Runtime and interaction modes, before the model controls. */
   leadingControls?: ReactNode
-  /** Toolbar controls before Send: provider, model and options, context usage. */
+  /** Model, effort and context controls. */
   trailingControls?: ReactNode
   onSend: (mode: SendMode, modifiedEnter?: boolean) => void
   onStop: () => void
@@ -54,17 +57,14 @@ type ComposerProps = {
   className?: string
 }
 
-const placeholder: Record<ComposerTurnState, string> = {
-  idle: 'Ask anything, @ to mention files, / for commands',
-  working: 'Ask anything, @ to mention files, / for commands',
-  stopping: 'Queue a message to run after the stop'
+function messageHint(turn: ComposerTurnState, mode: SendMode, slashMenu?: SlashMenuView) {
+  if (mode === 'queue' && turn === 'working') return 'Queue a message'
+  if (mode === 'queue' && turn === 'stopping') return 'Queue a message to run after the stop'
+  return slashMenu ? 'Ask anything, @ to mention files, / for commands' : 'Ask anything'
 }
 
-/** Without mentions, commands or a queue, the placeholder promises none of them. */
-const plainPlaceholder = 'Ask anything'
-
 /**
- * The message box under the timeline. A card with attachments, the draft and a toolbar.
+ * The message bar and the location and run controls beneath it.
  * Enter sends, Shift+Enter breaks the line, Mod+Enter sends the alternate way, Esc stops.
  */
 export function Composer({
@@ -86,6 +86,9 @@ export function Composer({
   onChooseSlashItem,
   skills = [],
   onRemoveSkill,
+  locationControls,
+  providerControl,
+  placeholder,
   leadingControls,
   trailingControls,
   onSend,
@@ -122,9 +125,22 @@ export function Composer({
   useLayoutEffect(() => {
     const element = textarea.current
     if (!element) return
-    element.style.height = 'auto'
-    element.style.height = `${element.scrollHeight}px`
+    fitDraft(element)
   }, [draft])
+
+  // A panel can change wrapping without changing the draft.
+  useLayoutEffect(() => {
+    const element = textarea.current
+    if (!element || typeof ResizeObserver === 'undefined') return
+    let width = element.clientWidth
+    const observer = new ResizeObserver(() => {
+      if (width === element.clientWidth) return
+      width = element.clientWidth
+      fitDraft(element)
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return
@@ -174,75 +190,62 @@ export function Composer({
     }
   }
 
+  const startNewSession = readOnly && onStartNewSession
+  const hasRunControls = providerControl || leadingControls || trailingControls
   return (
-    <div
-      data-slot="composer"
-      className={cn(
-        // The card is the field: its edge firms up while the draft inside it has focus.
-        'flex flex-col rounded-xl p-1.5 surface-glass transition-control focus-field-within',
-        className
-      )}
-    >
-      {menuOpen ? (
-        <SlashMenu
-          id={menuId}
-          items={slashItems}
-          loadingSkills={slashMenu.loadingSkills}
-          activeIndex={active}
-          onActiveIndexChange={setActiveIndex}
-          onChoose={chooseSlashItem}
-        />
-      ) : null}
-      <AttachmentChips attachments={attachments} onRemove={onRemoveAttachment} onInspect={onInspectAttachment} />
-      {attachmentFeedback}
-      <SkillPills skills={skills} onRemove={onRemoveSkill} />
-      <textarea
-        ref={textarea}
-        value={draft}
-        rows={1}
-        readOnly={readOnly}
-        autoFocus={autoFocus}
-        aria-label="Message"
-        placeholder={
-          readOnly && disabledReason
-            ? disabledReason
-            : slashMenu
-              ? placeholder[turn]
-              : // A queue without a slash menu still promises what it can do while stopping.
-                turn === 'stopping' && sendMode === 'queue'
-                ? placeholder.stopping
-                : plainPlaceholder
-        }
-        role={slashMenu ? 'combobox' : undefined}
-        aria-autocomplete={slashMenu ? 'list' : undefined}
-        aria-expanded={slashMenu ? menuOpen : undefined}
-        aria-controls={menuOpen ? menuId : undefined}
-        aria-activedescendant={menuOpen && slashItems.length > 0 ? optionId(menuId, active) : undefined}
-        onChange={(event) => {
-          setActiveIndex(0)
-          onDraftChange(event.target.value)
-        }}
-        onKeyDown={handleKeyDown}
-        // ui-check-ignore bare-outline-none: the composer card shows the focus (focus-field-within)
-        className="max-h-42 min-h-12 w-full resize-none bg-transparent px-2 py-1.5 text-sm text-chat-foreground-strong outline-none placeholder:text-chat-foreground-faint"
-      />
-      <div className="flex flex-wrap items-center justify-between gap-2 text-chat-foreground-faint">
-        <div className="flex min-w-0 flex-wrap items-center gap-0.5">
+    <div data-slot="composer" className={cn('flex min-w-0 flex-col gap-2', className)}>
+      <div
+        data-slot="composer-bar"
+        className="flex min-h-16 min-w-0 flex-col rounded-composer p-composer-inset surface-glass transition-control focus-field-within"
+      >
+        {menuOpen ? (
+          <SlashMenu
+            id={menuId}
+            items={slashItems}
+            loadingSkills={slashMenu.loadingSkills}
+            activeIndex={active}
+            onActiveIndexChange={setActiveIndex}
+            onChoose={chooseSlashItem}
+          />
+        ) : null}
+        <AttachmentChips attachments={attachments} onRemove={onRemoveAttachment} onInspect={onInspectAttachment} />
+        {attachmentFeedback}
+        <SkillPills skills={skills} onRemove={onRemoveSkill} />
+        <div className="flex min-w-0 items-end gap-2">
           {onAttach ? (
-            <IconButton size="xs" side="top" label="Attach file" onClick={onAttach}>
-              <Plus />
+            <IconButton
+              size="lg"
+              side="top"
+              label="Attach file"
+              className="size-12 rounded-full bg-accent p-0 hover:bg-accent-pressed"
+              onClick={onAttach}
+            >
+              <Plus className="size-5" />
             </IconButton>
           ) : null}
-          {leadingControls}
-          {readOnly && onStartNewSession ? (
-            <Button variant="outline" size="xs" onClick={onStartNewSession}>
-              <SquarePen />
-              New session
-            </Button>
-          ) : null}
-        </div>
-        <div className="ml-auto flex min-w-0 items-center gap-1.5">
-          {trailingControls}
+          <textarea
+            ref={textarea}
+            value={draft}
+            rows={1}
+            readOnly={readOnly}
+            autoFocus={autoFocus}
+            aria-label="Message"
+            placeholder={
+              readOnly && disabledReason ? disabledReason : (placeholder ?? messageHint(turn, sendMode, slashMenu))
+            }
+            role={slashMenu ? 'combobox' : undefined}
+            aria-autocomplete={slashMenu ? 'list' : undefined}
+            aria-expanded={slashMenu ? menuOpen : undefined}
+            aria-controls={menuOpen ? menuId : undefined}
+            aria-activedescendant={menuOpen && slashItems.length > 0 ? optionId(menuId, active) : undefined}
+            onChange={(event) => {
+              setActiveIndex(0)
+              onDraftChange(event.target.value)
+            }}
+            onKeyDown={handleKeyDown}
+            // ui-check-ignore bare-outline-none: the message bar shows focus (focus-field-within)
+            className="max-h-42 min-h-12 min-w-0 flex-1 resize-none bg-transparent px-1 py-3 text-sm leading-6 text-chat-foreground-strong outline-none placeholder:text-chat-foreground-faint"
+          />
           <SendButton
             turn={turn}
             hasDraft={hasDraft}
@@ -255,6 +258,33 @@ export function Composer({
           />
         </div>
       </div>
+      {locationControls || startNewSession || hasRunControls ? (
+        <div className="flex min-w-0 flex-wrap items-start justify-between gap-2 px-2">
+          {locationControls || startNewSession ? (
+            <div data-slot="composer-location" className="composer-capsule">
+              {locationControls}
+              {startNewSession ? (
+                <Button variant="ghost" onClick={onStartNewSession}>
+                  <SquarePen />
+                  New session
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+          {hasRunControls ? (
+            <div data-slot="composer-run-controls" className="composer-capsule ml-auto">
+              {providerControl}
+              {leadingControls}
+              {trailingControls}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   )
+}
+
+function fitDraft(element: HTMLTextAreaElement) {
+  element.style.height = 'auto'
+  element.style.height = `${element.scrollHeight}px`
 }

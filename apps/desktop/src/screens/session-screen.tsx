@@ -259,7 +259,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 draftProjectId={frame.draftProjectId}
                 notices={notices}
                 versionWarnings={versionWarnings}
-                composer={composer}
+                shortcutsEnabled={shortcutsEnabled}
+                onInspect={inspection.inspect}
               />
             ) : (
               <OpenSession

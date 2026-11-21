@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useSyncExternalStore, type ReactNode } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { ProviderState } from '@/app-source/provider-source'
 import type { WorkModes } from '@/app-source/work-control-source'
@@ -7,6 +7,7 @@ import { AttachmentFeedback } from '@/components/attachments/attachment-details'
 import { AttachmentIntake } from '@/components/attachments/attachment-intake'
 import { Composer } from '@/components/composer/composer'
 import { cannotContinue, composerBlockText, composerReadOnly } from '@/components/composer/composer-availability'
+import { ComposerLocation } from '@/components/composer/composer-location'
 import { sessionOptionsFixedReason } from '@/components/composer/composer-view'
 import { ContextUsageRing } from '@/components/composer/context-usage-ring'
 import { InteractionModeToggle } from '@/components/composer/interaction-mode-toggle'
@@ -34,7 +35,10 @@ export function ComposerPane({
   setup,
   storageError,
   shortcutsEnabled,
-  onInspect
+  onInspect,
+  locationControls,
+  providerControl,
+  placeholder
 }: {
   controller: SessionController
   providers: ProviderState | undefined
@@ -42,10 +46,17 @@ export function ComposerPane({
   storageError: string | null | undefined
   shortcutsEnabled: boolean
   onInspect: (target: AttachmentPreviewTarget) => void
+  locationControls?: ReactNode
+  providerControl?: ReactNode
+  placeholder?: string
 }) {
   const view = useSyncExternalStore(controller.composerView.subscribe, controller.composerView.read)
   useSyncExternalStore(controller.composer.subscribe, controller.composer.read)
   const { selected, session, turn, work: control, configuring } = view
+  const projectName = useSyncExternalStore(
+    controller.sidebar.subscribe,
+    () => controller.sidebar.read().projects.find((project) => project.id === session?.projectId)?.name
+  )
   const { configure, openDraft, send, stop, setDraft } = controller
   const composerStatus = controller.composerStatus
   const draft = controller.composer.readDraft() ?? ''
@@ -68,7 +79,7 @@ export function ComposerPane({
   useShortcuts(
     {
       'toggle-plan-mode':
-        controlModes?.runtimeMode && controlModes.interactionMode && modeCatalog?.supportsPlan !== false && !configuring
+        controlModes?.runtimeMode && controlModes.interactionMode && modeCatalog?.supportsPlan === true && !configuring
           ? () => configureModes({ interactionMode: controlModes.interactionMode === 'plan' ? 'default' : 'plan' })
           : undefined
     },
@@ -94,6 +105,12 @@ export function ComposerPane({
   const composerContent = (
     <Composer
       draft={draft}
+      placeholder={placeholder}
+      locationControls={
+        locationControls ??
+        (session?.workspace ? <ComposerLocation workspace={session.workspace} projectName={projectName} /> : null)
+      }
+      providerControl={providerControl}
       attachments={attached.map(attachmentChip)}
       allowPendingAttachments={!!native}
       onAttach={native ? () => void controller.composer.pick() : undefined}
@@ -130,7 +147,7 @@ export function ComposerPane({
           : undefined
       }
       leadingControls={
-        controlModes?.runtimeMode && controlModes.interactionMode ? (
+        controlModes?.runtimeMode && controlModes.interactionMode && modeCatalog ? (
           <>
             <RuntimeModePicker
               disabled={configuring}
@@ -146,7 +163,7 @@ export function ComposerPane({
                 })
               }
             />
-            {modeCatalog?.supportsPlan !== false ? (
+            {modeCatalog?.supportsPlan === true ? (
               <InteractionModeToggle
                 shortcut="toggle-plan-mode"
                 disabled={configuring}
@@ -158,45 +175,47 @@ export function ComposerPane({
         ) : undefined
       }
       trailingControls={
-        selection ? (
+        selection || contextUsage ? (
           <>
-            <ModelOptionsPicker
-              provider={providerMark(provider)}
-              models={models}
-              modelId={selection.model}
-              effort={
-                selection.effort
-                  ? { valueId: selection.effort, defaultId: selectedModel?.defaultEffort ?? selection.effort }
-                  : undefined
-              }
-              options={[]}
-              disabledReason={
-                selected && (!workSource?.configure || workSource.canConfigureSelection === false)
-                  ? sessionOptionsFixedReason
-                  : controller.source.providers && instanceId
-                    ? controller.source.providers.unavailableReason(instanceId)
+            {selection ? (
+              <ModelOptionsPicker
+                provider={providerMark(provider)}
+                models={models}
+                modelId={selection.model}
+                effort={
+                  selection.effort
+                    ? { valueId: selection.effort, defaultId: selectedModel?.defaultEffort ?? selection.effort }
                     : undefined
-              }
-              onModelChange={(model) =>
-                control && workSource?.configure && workSource.canConfigureSelection !== false
-                  ? controller.configureWork({
-                      selection: {
-                        ...control.next.selection,
-                        model,
-                        effort: catalog.find((choice) => choice.id === model)?.defaultEffort ?? null
-                      }
-                    })
-                  : configure(model)
-              }
-              onEffortChange={(effort) =>
-                control && workSource?.configure && workSource.canConfigureSelection !== false
-                  ? controller.configureWork({ selection: { ...control.next.selection, effort } })
-                  : void configure(setup?.selection?.model, effort)
-              }
-              onFastChange={() => {}}
-              onOptionChange={() => {}}
-            />
-            {contextUsage ? <ContextUsageRing usage={contextUsage} /> : null}
+                }
+                options={[]}
+                disabledReason={
+                  selected && (!workSource?.configure || workSource.canConfigureSelection === false)
+                    ? sessionOptionsFixedReason
+                    : controller.source.providers && instanceId
+                      ? controller.source.providers.unavailableReason(instanceId)
+                      : undefined
+                }
+                onModelChange={(model) =>
+                  control && workSource?.configure && workSource.canConfigureSelection !== false
+                    ? controller.configureWork({
+                        selection: {
+                          ...control.next.selection,
+                          model,
+                          effort: catalog.find((choice) => choice.id === model)?.defaultEffort ?? null
+                        }
+                      })
+                    : configure(model)
+                }
+                onEffortChange={(effort) =>
+                  control && workSource?.configure && workSource.canConfigureSelection !== false
+                    ? controller.configureWork({ selection: { ...control.next.selection, effort } })
+                    : void configure(setup?.selection?.model, effort)
+                }
+                onFastChange={() => {}}
+                onOptionChange={() => {}}
+              />
+            ) : null}
+            {contextUsage ? <ContextUsageRing usage={contextUsage} showPercentage /> : null}
           </>
         ) : undefined
       }

@@ -68,6 +68,7 @@ import {
 } from './question-requests.mjs'
 import { externalToolActivity } from './tool-activity.mjs'
 import { readFixturePair, renderFixturePair } from './fixture-pair.mjs'
+import { composerDesign } from './composer-design.mjs'
 
 const VIEWPORT = { width: 1280, height: 850 }
 const settingsNarrow = { width: 800, height: 700 }
@@ -174,6 +175,8 @@ const regions = {
   center: '[data-slot="app-panel"]',
   timeline: '[data-slot="session-view"] > div:first-child',
   composer: '[data-slot="composer"]',
+  launchCanvas: '[data-slot="new-session"]',
+  fixtureWorkingComposer: 'section:last-of-type [data-slot="pill-composer"]',
   providerNotice: '[data-slot="provider-version-notice"][data-compatibility="unsupported"]',
   providerRow: '[data-provider-instance="default"]',
   profileDialog: '[role="dialog"]',
@@ -767,7 +770,18 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           const root = document.querySelector('[data-fixture-root] > *')
           return Math.ceil(Math.max(root?.scrollHeight ?? 0, root?.getBoundingClientRect().bottom ?? 0))
         })
-        if (content > frame.height) await viewport(browser, frame.width, content)
+        const workingComposer = selection === 'composer-design' && file === 'composer/pill-composer'
+        if (workingComposer) {
+          // The approved gallery puts this state last. A screen-limited native window
+          // cannot grow to the whole gallery, so bring the actual comparison into view.
+          const visible = await browser.execute((selector) => {
+            const element = document.querySelector(selector)
+            element.scrollIntoView({ block: 'center' })
+            const rect = element.getBoundingClientRect()
+            return rect.top >= 0 && rect.bottom <= innerHeight
+          }, regions.fixtureWorkingComposer)
+          assert.ok(visible, 'the whole working composer fixture is inside the screenshot')
+        } else if (content > frame.height) await viewport(browser, frame.width, content)
         for (const theme of themes) {
           await browser.execute((theme) => document.documentElement.classList.toggle('dark', theme === 'dark'), theme)
           await settle(browser)
@@ -775,7 +789,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         }
         const rects = await measure(browser, { root: '[data-fixture-root] > *', ...regions })
         if (rects.root) rects.root.height = Math.max(rects.root.height, content - rects.root.y)
-        if (content > frame.height) await viewport(browser, frame.width, frame.height)
+        if (!workingComposer && content > frame.height) await viewport(browser, frame.width, frame.height)
         app.result.captures.push({ name, rects })
         if (selection === 'workspace' && state === 'currentChanges') {
           for (const [variant, selectors] of [
@@ -849,6 +863,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
                     ]
                   : fixtureStates
       const comparison =
+        (selection === 'composer-design' ? composerDesignComparison : undefined) ??
         progressComparisons[selection] ??
         providerUpdateComparisons[selection] ??
         (selection === 'attachments' ? attachmentComparison : undefined) ??
@@ -928,7 +943,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         }
         for (const [theme, images] of byTheme) {
           const labels = [
-            (comparison && !providerUpdateComparisons[selection]) ||
+            (comparison && comparison !== composerDesignComparison && !providerUpdateComparisons[selection]) ||
             pair.id === 'provider-updates-checks' ||
             // These post-install states await the owner's visual review.
             pair.id === 'provider-updates-outdated' ||
@@ -1180,6 +1195,12 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       app.result.parityDifference = 'The fixture shows Cancel. Live blocking questions offer Answer or Stop.'
     })
   }
+  if (only === 'composer-design') {
+    await scenario('composer-design', 'ordinary', async (app) => {
+      await composerDesign(app, { openMenu, shot, viewport })
+      await captureFixtures(app, 'composer-design')
+    })
+  }
   if (only === 'local-error-log') {
     await scenario('local-error-log', 'ordinary', async (app) => {
       await localErrorLog(app, (name) => shot(app, name))
@@ -1329,6 +1350,27 @@ const fixtureStates = [
 ]
 
 const shotName = (file, state) => `${file.replaceAll('/', '_')}-${state}`
+
+const composerDesignFixtures = [
+  ['new-session/pill-new-session', 'gitProjectReady'],
+  ['composer/pill-composer', 'session']
+]
+
+const composerDesignComparison = {
+  fixtures: composerDesignFixtures,
+  pairs: [
+    {
+      id: 'composer-design-launch',
+      design: [shotName(...composerDesignFixtures[0]), 'launchCanvas'],
+      app: ['design-launch-reference-size', 'launchCanvas']
+    },
+    {
+      id: 'composer-design-working',
+      design: [shotName(...composerDesignFixtures[1]), 'fixtureWorkingComposer'],
+      app: ['design-working', 'composer']
+    }
+  ]
+}
 
 const progressComparisons = {
   'codex-progress': progressComparison([

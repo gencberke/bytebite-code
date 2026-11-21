@@ -1173,3 +1173,20 @@ its native suite, its source ports and the mock-only branches of the controller
 and Session screen were removed under
 [GEN-173](https://linear.app/gencberke/issue/GEN-173). Fixtures remain the
 design previews.
+
+## D-57: Adopt the pill composer, New session canvas and Solid app icon
+
+Status: accepted design
+
+On 2026-11-21 the owner asked to integrate the three previews from
+`composer-redesign` revision `17ba7c8` into the real app. New session uses
+the Turn hammerhead in still characters above “Welcome back” and “What should
+we work on?”. The app icon uses the Solid silhouette entering from the right.
+
+The rounded message bar holds Attach and Send or Stop. Location controls
+sit in a capsule below it on the left. Provider, access, model and context
+controls share the capsule on the right when applicable. Existing Plan and
+keyboard actions remain available. An unanswered send uses the same controls
+and command identity when the unchanged draft is submitted again. The
+[checkpoint](design/ui-implementation-checkpoint.md) pins the references for
+comparison with the running app.

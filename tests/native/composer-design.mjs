@@ -1,0 +1,94 @@
+import assert from 'node:assert/strict'
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+
+/** Drive the controls in their new positions, then compare the two live surfaces with the approved previews. */
+export async function composerDesign(app, { openMenu, shot, viewport }) {
+  const { browser } = app
+  await app.setup()
+  const project = join(app.control, 'ledger-api')
+  await mkdir(project, { recursive: true })
+  await app.seedProject(project)
+  await app.chooseProject('ledger-api')
+
+  const launch = browser.$('[data-slot="new-session"]')
+  assert.equal(await launch.$('h1').getText(), 'What should we work on?')
+  assert.ok(await launch.$('p=Welcome back').isDisplayed())
+  const composer = browser.$('[data-slot="composer"]')
+  const provider = composer.$('button[aria-label="Provider"]')
+  assert.match(await provider.getText(), /Codex/)
+  await openMenu(app, '[data-slot="composer"] button[aria-label="Provider"]')
+  await browser.$('[role="menuitemradio"][aria-checked="true"]').waitForDisplayed()
+  await browser.keys('Escape')
+  const model = composer.$('button[aria-label="Model and options, Codex"]')
+  await model.click()
+  await browser.$('input[placeholder="Search models"]').waitForDisplayed()
+  await composer.$('textarea').click()
+  await browser.$('input[placeholder="Search models"]').waitForExist({ reverse: true })
+  assert.match(await composer.$('button[aria-label="Project"]').getText(), /ledger-api/)
+  await shot(app, 'design-launch', { keepFocus: true })
+  // The approved launch preview fixes its canvas at 960 × 640. Resize the native
+  // window around its actual chrome to compare both panels at that same size.
+  const chrome = await browser.execute(() => {
+    const canvas = document.querySelector('[data-slot="new-session"]').getBoundingClientRect()
+    return { width: innerWidth - canvas.width, height: innerHeight - canvas.height }
+  })
+  await viewport(browser, 960 + chrome.width, 640 + chrome.height)
+  const canvasSize = await launch.getSize()
+  assert.deepEqual([canvasSize.width, canvasSize.height], [960, 640])
+  await shot(app, 'design-launch-reference-size', { keepFocus: true })
+  await viewport(browser, 1280, 850)
+  for (const palette of ['warm', 'cool']) {
+    await browser.execute((palette) => (document.documentElement.dataset.palette = palette), palette)
+    await shot(app, `design-launch-${palette}`, { keepFocus: true })
+  }
+  await browser.execute(() => delete document.documentElement.dataset.palette)
+
+  await viewport(browser, 800, 700)
+  await controlsFit(browser)
+  await shot(app, 'design-launch-narrow', { keepFocus: true })
+  await viewport(browser, 1280, 850)
+
+  await app.send('Check the composer in this project')
+  await app.partial()
+  assert.ok(await composer.$('button[aria-label="Stop the agent"]').isDisplayed())
+  assert.equal(await composer.$('textarea').getAttribute('placeholder'), 'Queue a message')
+  assert.match(await composer.getText(), /ledger-api/)
+  await shot(app, 'design-working')
+  await viewport(browser, 800, 700)
+  await browser.$('button[aria-label="Show side panel"]').click()
+  await browser.$('button[aria-label="Hide side panel"]').waitForDisplayed()
+  await controlsFit(browser)
+  await composer.$('textarea').click()
+  await shot(app, 'design-working-narrow-panel')
+  await composer.$('button[aria-label="Stop the agent"]').click()
+  await browser.$('[data-turn-status="stopping"]').waitForExist()
+  await app.gate('interrupt-terminal')
+  await app.terminal('interrupted', { expand: false })
+  await composer.$('button[aria-label="Send"]').waitForDisplayed()
+  app.result.assertions.push(
+    'An actual Project was selected, the provider and model menus opened, the controls fit an 800px window even with the side panel open, and the round Send and Stop buttons started and interrupted the Turn.'
+  )
+}
+
+async function controlsFit(browser) {
+  const narrow = await browser.execute(() => {
+    const composer = document.querySelector('[data-slot="composer"]')
+    const content = composer.closest('main').getBoundingClientRect()
+    const box = composer.getBoundingClientRect()
+    return {
+      width: innerWidth,
+      insidePanel: box.left >= content.left - 1 && box.right <= content.right + 1,
+      controls: [...composer.querySelectorAll('button, textarea')].map((button) => {
+        const rect = button.getBoundingClientRect()
+        return {
+          name: button.getAttribute('aria-label') || button.textContent,
+          inside: rect.width > 0 && rect.left >= box.left - 1 && rect.right <= Math.min(box.right, innerWidth) + 1
+        }
+      })
+    }
+  })
+  assert.equal(narrow.width, 800)
+  assert.ok(narrow.insidePanel, 'the composer stays in the conversation pane')
+  for (const control of narrow.controls) assert.ok(control.inside, `narrow control fits: ${control.name}`)
+}

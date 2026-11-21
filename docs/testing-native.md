@@ -176,6 +176,12 @@ run as part of the deterministic suite.
 
 ## Appearance settings
 
+Use `pnpm test:native --ui-parity --case composer-design` to open the live
+launch controls, select a Project, check a narrow window, send a message and
+stop its Turn with both side panels open at the 800px minimum. The case pairs
+the launch canvas and working composer with the approved designs in light and
+dark and captures the launch glow in the Warm and Cool palettes.
+
 `pnpm test:native --ui-parity --case application-settings` saves General and
 Session view preferences, checks that the history opens tool output from the
 saved detail level, and Quits and relaunches the real app. A trigger on the

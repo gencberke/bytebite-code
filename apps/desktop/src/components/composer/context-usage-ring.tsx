@@ -10,12 +10,13 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS
 
 type ContextUsageRingProps = {
   usage: ContextUsageView
+  showPercentage?: boolean
   /** Fixtures only: render open and stay open when focus moves, so several open states can sit on one page. */
   defaultOpen?: boolean
 }
 
 /** How full the provider's context window is. Rendered only once the provider reports it. */
-export function ContextUsageRing({ usage, defaultOpen }: ContextUsageRingProps) {
+export function ContextUsageRing({ usage, showPercentage = false, defaultOpen }: ContextUsageRingProps) {
   const fraction = usage.fraction === undefined ? undefined : Math.min(Math.max(usage.fraction, 0), 1)
   const critical = fraction !== undefined && fraction >= CRITICAL
   const percent = fraction === undefined ? undefined : Math.round(fraction * 100)
@@ -27,7 +28,10 @@ export function ContextUsageRing({ usage, defaultOpen }: ContextUsageRingProps) 
           size="xs"
           side="top"
           label={percent === undefined ? 'Context usage' : `Context ${percent}% used`}
-          className={cn(critical && 'text-destructive')}
+          className={cn(
+            showPercentage && percent !== undefined && 'w-auto px-2 tabular-nums',
+            critical && 'text-destructive'
+          )}
         >
           {fraction === undefined ? (
             <CircleDashed className="size-4" aria-hidden="true" />
@@ -56,6 +60,7 @@ export function ContextUsageRing({ usage, defaultOpen }: ContextUsageRingProps) 
               />
             </svg>
           )}
+          {showPercentage && percent !== undefined ? <span aria-hidden="true">{percent}%</span> : null}
         </IconButton>
       </PopoverTrigger>
       <PopoverContent

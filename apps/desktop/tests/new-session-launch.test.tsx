@@ -1,0 +1,212 @@
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import test from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import { JSDOM } from 'jsdom'
+import type { SessionController } from '../src/app/session-controller'
+import type { Command, EngineUpdate, ProviderCheck, Snapshot } from '../src/generated/contracts'
+
+// The real source over a scripted engine (tests/app); typed here only as far as this test uses it.
+type Engine = {
+  snapshot: Snapshot
+  dispatched: Command[]
+  decide: (command: Command) => string | undefined
+  emit(update: EngineUpdate): void
+}
+type Harness = {
+  ScriptedEngine: new () => Engine
+  providerCheck(instanceId: string, name: string): ProviderCheck
+  openRealController(engine: Engine): Promise<{ controller: SessionController; close(): void }>
+}
+const harnessUrl = new URL('../../../tests/app/scripted-engine-connection.ts', import.meta.url).href
+
+// Vite serves the provider marks' SVG files as URLs; here they are empty ones.
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith('.svg')) return { format: 'module', source: 'export default ""', shortCircuit: true }
+    return nextLoad(url, context)
+  }
+})
+
+test('New session keeps live project and provider actions in the composer without offering unknown Git choices', async () => {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
+  const window = dom.window
+  window.HTMLElement.prototype.scrollTo = function () {}
+  window.HTMLElement.prototype.scrollIntoView = function () {}
+  window.matchMedia = ((query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {}
+  })) as unknown as typeof window.matchMedia
+  const globals = new Map<string, unknown>([
+    ['window', window],
+    ['document', window.document],
+    ['navigator', window.navigator],
+    ['HTMLElement', window.HTMLElement],
+    ['HTMLButtonElement', window.HTMLButtonElement],
+    ['HTMLFormElement', window.HTMLFormElement],
+    ['HTMLInputElement', window.HTMLInputElement],
+    ['HTMLTextAreaElement', window.HTMLTextAreaElement],
+    ['SVGElement', window.SVGElement],
+    ['Document', window.Document],
+    ['DocumentFragment', window.DocumentFragment],
+    ['ShadowRoot', window.ShadowRoot],
+    ['NodeFilter', window.NodeFilter],
+    ['CustomEvent', window.CustomEvent],
+    ['Element', window.Element],
+    ['Node', window.Node],
+    ['Event', window.Event],
+    ['MouseEvent', window.MouseEvent],
+    ['PointerEvent', window.MouseEvent],
+    ['KeyboardEvent', window.KeyboardEvent],
+    ['FocusEvent', window.FocusEvent],
+    ['DOMRect', window.DOMRect],
+    ['customElements', window.customElements],
+    ['MutationObserver', window.MutationObserver],
+    ['getComputedStyle', window.getComputedStyle.bind(window)],
+    ['requestAnimationFrame', window.requestAnimationFrame.bind(window)],
+    ['cancelAnimationFrame', window.cancelAnimationFrame.bind(window)],
+    [
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    ],
+    ['IS_REACT_ACT_ENVIRONMENT', true]
+  ])
+  const saved = new Map<string, PropertyDescriptor | undefined>()
+  for (const [name, value] of globals) {
+    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+
+  const React = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { SessionScreen } = await import('../src/screens/session-screen')
+  const { TooltipProvider } = await import('../src/components/ui/tooltip')
+
+  const { ScriptedEngine, openRealController, providerCheck } = (await import(harnessUrl)) as Harness
+  const engine = new ScriptedEngine()
+  const project = { id: 'terminal', name: 'Terminal', root: '/workspace/terminal', pinned: false, position: 0 }
+  const claude = providerCheck('claude', 'Claude')
+  engine.snapshot.projects = [project]
+  engine.snapshot.providerChecks.push(claude)
+  engine.snapshot.draft = { ...engine.snapshot.draft!, workspace: '' }
+  engine.decide = (command) => {
+    if (command.kind === 'configure') {
+      engine.snapshot.draft = { ...engine.snapshot.draft!, workspace: command.workspace, projectId: command.projectId }
+      engine.emit({ kind: 'draftChanged', draft: engine.snapshot.draft })
+    }
+    if (command.kind === 'selectProvider') {
+      engine.snapshot.draft = {
+        ...engine.snapshot.draft!,
+        provider: 'Claude',
+        providerInstance: command.providerInstance,
+        selection: { provider: 'Claude', model: 'model-a', effort: 'high' }
+      }
+      engine.emit({ kind: 'draftChanged', draft: engine.snapshot.draft })
+    }
+  }
+  const app = await openRealController(engine)
+  const container = window.document.getElementById('root')!
+  const root = createRoot(container)
+  const flush = async () => {
+    for (let round = 0; round < 20; round++) await React.act(() => setImmediate())
+  }
+  try {
+    await React.act(async () =>
+      root.render(
+        <TooltipProvider>
+          <SessionScreen controller={app.controller} />
+        </TooltipProvider>
+      )
+    )
+    await flush()
+    const launch = container.querySelector('[data-slot="new-session"]')!
+    const composer = launch.querySelector('[data-slot="composer"]')!
+    const message = composer.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!
+    const projectPicker = composer.querySelector<HTMLButtonElement>(
+      '[data-slot="composer-location"] [aria-label="Project"]'
+    )!
+    const providerPicker = composer.querySelector<HTMLButtonElement>(
+      '[data-slot="composer-run-controls"] [aria-label="Provider"]'
+    )!
+    assert.equal(launch.querySelector('h1')?.textContent, 'What should we work on?')
+    assert.match(launch.textContent ?? '', /Welcome back/)
+    assert.equal(message.placeholder, 'Describe a task or ask a question')
+    assert.equal(window.document.activeElement, message, 'ready launch keeps the input focused')
+    assert.match(projectPicker.textContent ?? '', /Without a project/)
+    assert.match(providerPicker.textContent ?? '', /Codex/)
+    assert.equal(launch.querySelector('[aria-label="Workspace"]'), null)
+    assert.doesNotMatch(launch.textContent ?? '', /not a Git repository/)
+
+    await React.act(async () => projectPicker.click())
+    await flush()
+    const projectOption = [...window.document.querySelectorAll<HTMLElement>('[role="option"]')].find((item) =>
+      item.textContent?.endsWith('Terminal')
+    )
+    assert.ok(projectOption)
+    await React.act(async () => projectOption.click())
+    await flush()
+    assert.ok(
+      engine.dispatched.some(
+        (command) =>
+          command.kind === 'configure' && command.projectId === project.id && command.workspace === project.root
+      )
+    )
+    assert.match(projectPicker.textContent ?? '', /Terminal/)
+
+    await React.act(async () => projectPicker.click())
+    await flush()
+    const managedOption = [...window.document.querySelectorAll<HTMLElement>('[role="option"]')].find((item) =>
+      item.textContent?.includes('Without a project')
+    )
+    assert.ok(managedOption)
+    await React.act(async () => managedOption.click())
+    await flush()
+    assert.ok(
+      engine.dispatched.some(
+        (command) => command.kind === 'configure' && command.projectId === null && command.workspace === ''
+      )
+    )
+    assert.match(projectPicker.textContent ?? '', /Without a project/)
+
+    await React.act(async () => {
+      providerPicker.dispatchEvent(
+        new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+      )
+    })
+    await flush()
+    const claudeOption = [...window.document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((item) =>
+      item.textContent?.endsWith('Claude')
+    )
+    assert.ok(claudeOption)
+    await React.act(async () => claudeOption.click())
+    await flush()
+    assert.ok(
+      engine.dispatched.some((command) => command.kind === 'selectProvider' && command.providerInstance === 'claude')
+    )
+    assert.match(providerPicker.textContent ?? '', /Claude/)
+    assert.ok(composer.querySelector('[data-slot="composer-run-controls"] [aria-label="Model and options, Claude"]'))
+
+    await React.act(async () => {
+      engine.snapshot.draft = { ...engine.snapshot.draft!, error: 'Please sign in to Claude.' }
+      engine.emit({ kind: 'draftChanged', draft: engine.snapshot.draft })
+    })
+    await flush()
+    assert.match(launch.textContent ?? '', /Claude is unavailable.*Please sign in to Claude\./s)
+  } finally {
+    await React.act(async () => root.unmount())
+    app.close()
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+    window.close()
+  }
+})

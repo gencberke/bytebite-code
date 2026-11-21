@@ -1,6 +1,6 @@
 // Fixture support: a composer wired to local state, so typing, pickers and the queue respond
 // in the gallery. Screens wire the real composer to the engine instead.
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { providers } from '@/components/session-list/session-list-samples'
 import { Composer } from './composer'
 import { claudeModels, codexModels, runtimeModes, sessionOptions, slashMenu } from './composer-samples'
@@ -22,6 +22,9 @@ import { RuntimeModePicker } from './runtime-mode-picker'
 export type ComposerDemoProps = {
   turn?: ComposerTurnState
   draft?: string
+  placeholder?: string
+  locationControls?: ReactNode
+  providerControl?: ReactNode
   canSteer?: boolean
   queued?: QueuedMessageView[]
   attachments?: AttachmentView[]
@@ -72,6 +75,9 @@ export function ComposerDemo(props: ComposerDemoProps) {
       />
       <Composer
         draft={draft}
+        placeholder={props.placeholder}
+        locationControls={props.locationControls}
+        providerControl={props.providerControl}
         onDraftChange={setDraft}
         turn={turn}
         sendMode={working ? 'queue' : 'send'}
@@ -133,7 +139,9 @@ export function ComposerDemo(props: ComposerDemoProps) {
               onOptionChange={changeOption}
               defaultOpen={props.open === 'models' || props.open === 'effort' ? props.open : undefined}
             />
-            {props.usage ? <ContextUsageRing usage={props.usage} defaultOpen={props.open === 'context'} /> : null}
+            {props.usage ? (
+              <ContextUsageRing usage={props.usage} showPercentage defaultOpen={props.open === 'context'} />
+            ) : null}
           </>
         }
       />

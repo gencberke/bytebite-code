@@ -63,6 +63,10 @@
   /* The titlebar and every panel header; the status bar. */
   --spacing-bar: 2.25rem;
   --spacing-bar-sm: 1.75rem;
+
+  /* The 64px message bar leaves an 8px inset around its 48px buttons. */
+  --radius-composer: 2rem;
+  --spacing-composer-inset: calc(0.5rem - 1px);
 }
 
 @theme inline {
@@ -977,6 +981,36 @@
   }
 }
 
+/* The tracks can wrap beside a narrow panel while every chip and action stays reachable. */
+@utility composer-capsule {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--spacing) * 0.5);
+  padding: var(--spacing);
+  border-radius: 9999px;
+  background-color: var(--inset);
+
+  & > button {
+    min-width: 0;
+    max-width: 100%;
+    flex-shrink: 1;
+    height: var(--spacing-control-md);
+    gap: calc(var(--spacing) * 1.5);
+    padding-inline: calc(var(--spacing) * 3);
+    border: 0;
+    border-radius: 9999px;
+    box-shadow: none;
+    font-size: var(--text-row);
+    font-weight: var(--font-weight-normal);
+  }
+  & > button:not(:hover, :active, [data-state='open'], [aria-expanded='true'], [aria-pressed='true']) {
+    background-color: transparent;
+  }
+}
+
 /* Content fades out along its foot instead of being cut: the transcript under the composer, a folded plan. */
 @utility history-fade {
   mask-image: linear-gradient(to top, transparent, black 1.5rem);
@@ -1004,11 +1038,33 @@
   &[data-size='hero'] {
     --ascii-ink: var(--ascii-hero-mix);
     font-size: 0.375rem;
+    &[data-slot='hammerhead-art'] {
+      --ascii-ink: 30%;
+    }
     /* On a short window the launch controls need the height; the hammerhead gives way. */
     @media (max-height: 40rem) {
       display: none;
     }
   }
+}
+
+/* A wash of light and a dot grid behind the New session greeting. */
+@utility new-session-glow {
+  background-image:
+    radial-gradient(
+      ellipse at 76% 7%,
+      color-mix(in srgb, var(--chat-source-foreground) 7%, transparent),
+      transparent 62%
+    ),
+    radial-gradient(
+      circle at 1px 1px,
+      color-mix(in srgb, var(--chat-source-foreground) 16%, transparent) 1px,
+      transparent 1.4px
+    );
+  background-size:
+    100% 100%,
+    6px 6px;
+  mask-image: radial-gradient(ellipse 72% 64% at 78% -2%, black 12%, transparent 96%);
 }
 
 @layer base {

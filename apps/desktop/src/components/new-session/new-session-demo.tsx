@@ -2,7 +2,7 @@
 // gallery. Screens wire it to the engine instead.
 import { useState } from 'react'
 import { ComposerDemo } from '@/components/composer/composer-demo'
-import { NewSessionLaunch } from './new-session-launch'
+import { NewSessionLaunch, newSessionPlaceholder } from './new-session-launch'
 import { instances, projectList } from './new-session-samples'
 import type { LaunchLocationView, WorkspaceChoice } from './new-session-view'
 import { ProjectPicker } from './project-picker'
@@ -25,26 +25,49 @@ export function NewSessionDemo(props: NewSessionDemoProps) {
   return (
     <NewSessionLaunch
       location={location}
-      controls={
-        <>
-          <ProjectPicker
-            projects={projectList}
-            location={location}
-            onProjectChange={(id) => {
-              const project = projectList.find((candidate) => candidate.id === id)
-              if (project) setLocation({ kind: 'project', project, git: { branch: 'main', branches: ['main'], worktrees: [] } })
-            }}
-            onChooseFolder={() => undefined}
-            onAddProject={() => undefined}
-            defaultOpen={props.open === 'project'}
-          />
-          <ProviderInstancePicker instances={instances} instanceId={instanceId} onInstanceChange={setInstanceId} defaultOpen={props.open === 'provider'} />
-          {location.git ? (
-            <WorkspacePicker git={location.git} choice={workspace} onChoiceChange={setWorkspace} defaultOpen={props.open === 'workspace' || props.open === 'base-branch' ? props.open : undefined} />
-          ) : null}
-        </>
+      composer={
+        <ComposerDemo
+          key={instanceId}
+          codex={codex}
+          placeholder={newSessionPlaceholder}
+          locationControls={
+            <>
+              <ProjectPicker
+                projects={projectList}
+                location={location}
+                onProjectChange={(id) => {
+                  const project = projectList.find((candidate) => candidate.id === id)
+                  if (project)
+                    setLocation({
+                      kind: 'project',
+                      project,
+                      git: { branch: 'main', branches: ['main'], worktrees: [] }
+                    })
+                }}
+                onChooseFolder={() => undefined}
+                onAddProject={() => undefined}
+                defaultOpen={props.open === 'project'}
+              />
+              {location.git ? (
+                <WorkspacePicker
+                  git={location.git}
+                  choice={workspace}
+                  onChoiceChange={setWorkspace}
+                  defaultOpen={props.open === 'workspace' || props.open === 'base-branch' ? props.open : undefined}
+                />
+              ) : null}
+            </>
+          }
+          providerControl={
+            <ProviderInstancePicker
+              instances={instances}
+              instanceId={instanceId}
+              onInstanceChange={setInstanceId}
+              defaultOpen={props.open === 'provider'}
+            />
+          }
+        />
       }
-      composer={<ComposerDemo key={instanceId} codex={codex} />}
     />
   )
 }

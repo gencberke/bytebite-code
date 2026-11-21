@@ -53,7 +53,9 @@ Two things shape every remaining feature:
   ([GEN-130](https://linear.app/gencberke/issue/GEN-130)) are
   [D-55](decisions.md#d-55-design-parity-choices-from-the-first-native-comparison).
   The owner accepted the native fixture/app pairs on 2026-11-20, so these
-  fixtures are the approved baseline ([UI parity](workflows/ui-parity.md)).
+  fixtures are the approved baseline ([UI parity](workflows/ui-parity.md)). The composer,
+  New session canvas and application icon now follow the later
+  [D-57 designs](decisions.md#d-57-adopt-the-pill-composer-new-session-canvas-and-solid-app-icon).
 - **Code structure:** the structure changes from the architecture plan are tracked
   under [GEN-55](https://linear.app/gencberke/issue/GEN-55). Each one is the first step of the feature it blocks
   ([architecture](architecture.md#planned-structure-changes)). The

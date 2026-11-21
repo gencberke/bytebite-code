@@ -28,10 +28,11 @@ Two identity exceptions to "color is for state":
 - A project's tile uses that project's color from the project palette tokens, and only on the tile.
 - Use the model maker's original mark (such as OpenAI or Claude), monochrome in the surrounding text color. Treat providers equally.
 
-The app's own mark is a hammerhead: Rising, from the art engine of Sphyrna's first app (`gencberke/Sphyrna-v1-archived`, `design/reference-src/shared/iconart.js`), facing right. It is monochrome like everything else:
+The hammerhead has two monochrome forms. Both come from the silhouette in
+`scripts/hammerhead-sketches.mjs`, as selected in [D-57](../decisions.md#d-57-adopt-the-pill-composer-new-session-canvas-and-solid-app-icon).
 
-- In the app it is one still frame of ASCII text (`HammerheadArt` in `components/brand`, the `ascii-art` recipe): a faint `hero` above the launch controls of the empty New session canvas (it gives way on a short window and never passes behind a control) (the smaller `mark` stood above the landing's title until the landing retired on 2026-11-20). It never animates; the first app's live art was removed for its per-frame cost, and a still frame has none.
-- The app icon (`apps/desktop/src-tauri/icons/icon.png`) is the same frame drawn by that engine in near-white on a near-black squircle on Apple's icon grid. A simplified silhouette for 16 and 32px waits until the app is bundled.
+- New session shows the Turn sketch in still characters. The text-colored glow and dot grid fade toward the center. The decorative art gives way on short windows.
+- The app icon uses the bolder Solid silhouette entering from the right. The eyes are cutouts in the foreground layer above a dark tile. On macOS, `node scripts/build-app-icon.mjs` uses Xcode to regenerate the tracked asset catalog, ICNS and PNG from the approved SVG layers. The bundle names the layered AppIcon catalog and the development host uses the static fallback.
 - A project tile's initials are the one text below 12px: a mark drawn to the tile's size, marked `ui-check-ignore`.
 
 ## Layers
@@ -125,13 +126,13 @@ One family, few sizes, two weights: hierarchy comes from the text color steps an
 | Interface text: rows, tabs, menus, buttons, fields, card and dialog titles, settings labels | `text-row` 13px   | normal; emphasis `font-medium`   |
 | Meta: times, model, counts, the project on an Activity card, captions, badges, paths        | `text-xs` 12px    | normal, in a secondary text step |
 | Reading: message prose, activity rows and cards in the conversation, the composer           | `text-sm` 14px    | normal                           |
-| The one title of an empty surface (none in M1 since the landing retired, 2026-11-20)        | `text-title` 20px | medium                           |
+| The title of an empty surface, including New session        | `text-title` 20px | medium                           |
 
 - Sans is Geist. Mono is `var(--font-mono)` for paths, code, commands and anything literal, at `text-chat-code` (12px) in the conversation and `text-xs` elsewhere; never for interface text.
 - Body letter-spacing is set globally on `body`; do not override per component.
 - Category labels (sidebar sections, panel titles) use `text-label`: 13px medium, in sentence case like a heading. Nothing sets letter-spacing.
 - Two weights: normal and medium. Emphasis an author wrote (Markdown bold and headings in a message) keeps its semibold, marked `ui-check-ignore font-weight`; it is content, not interface.
-- No other sizes: not 11 or 10px, not `text-base`. A dialog title is `text-row font-medium`. The New session canvas has no visible title; its hammerhead marks it.
+- No other sizes: not 11 or 10px, not `text-base`. A dialog title is `text-row font-medium`. The New session greeting uses one 20px title below the hammerhead.
 
 ## Radius and elevation
 
@@ -140,16 +141,23 @@ One family, few sizes, two weights: hierarchy comes from the text color steps an
 - Three elevation levels: (1) tone, the default: a surface sits one step off the one beneath it ([Surfaces](#surfaces)); (2) `shadow-xs` with an edge for controls (outline buttons, fields) and raised cards; (3) `shadow-floating` for popovers, menus and dialogs. One card may come forward while it is in use, between (2) and (3): the composer holding the draft (`--elevation-lifted`, through `focus-field-within`). A dialog dims and softly blurs the app behind it (`bg-scrim backdrop-blur-xs`). Nothing else adds a shadow.
 - Two layers: `z-10` inside a surface, `z-50` for floating surfaces.
 
+The rounded message bar has a 32px radius and 8px padding. A single-line
+draft gives it a 64px height. Attach and Send or Stop have 48px circular
+targets. Below the bar, 32px chips sit in capsules with 4px padding.
+The same geometry applies on the launch canvas and in a Session.
+
 ## Controls
 
-Every button, field, toggle and one-line row takes one of five heights (`--spacing-control-*`). The step follows the control's role, so neighbours line up without anyone choosing a number:
+Buttons, fields, toggles and one-line rows follow the five control heights
+(`--spacing-control-*`). The command palette's search field and the composer's
+round actions use the 48px targets specified for those surfaces.
 
 | Step          | Height | Role                                                                                                                                                         | `Button` size |
 | ------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- |
 | `control-lg`  | 36px   | The one prominent action of a surface; the search field of a command list in a picker                                                                        | `lg`          |
-| `control-md`  | 32px   | Standalone actions and forms: dialog footers, request decisions, fields, the send button. Sidebar rows.                                                      | `default`     |
+| `control-md`  | 32px   | Standalone actions and forms: dialog footers, request decisions, fields and sidebar rows.                                                      | `default`     |
 | `control-sm`  | 28px   | Toolbars and headers: window bar controls and Session tabs, panel headers, launch pickers, notice and settings-row actions. Menu items and transcript lines. | `sm`          |
-| `control-xs`  | 24px   | Inside a dense row, or a block's own header or footer: the composer's toolbar, a code block's header, the status bar's icons                                 | `xs`          |
+| `control-xs`  | 24px   | Inside a dense row, or a block's own header or footer: a code block's header and the status bar's icons                                 | `xs`          |
 | `control-2xs` | 20px   | Inline with a line of text                                                                                                                                   | `2xs`         |
 
 - Write `h-control-sm`, `min-h-control-sm` or `size-control-xs`, never a raw `h-7`. Controls in one row share a step.
@@ -161,7 +169,7 @@ Every button, field, toggle and one-line row takes one of five heights (`--spaci
 - Forms: `Field` puts one label size and one gap above a control. `Input` for text, `NativeSelect` (the platform's select with the field's look) for a short list of plain values, `Switch` for on/off, `ToggleGroup` for one of a few named values.
 - Each button size sets its own text and icon size; do not size an icon inside a button. `Spinner` follows the button it sits in.
 - The fixture `components/ui/controls` shows the scale, the states, fields, rows and surfaces on one page; a new control is right when it could sit in one of its rows unnoticed.
-- A command list (`Command`) owns the inset of its rows, grouped or not. The palette's own search field (`CommandInput size="lg"`) is 48px, the one control above the scale. Its search icon, group headings and the rows' leading marks share one left edge.
+- A command list (`Command`) owns the inset of its rows, grouped or not. The palette's own search field (`CommandInput size="lg"`) is 48px, the same target height as the composer’s round actions. Its search icon, group headings and the rows' leading marks share one left edge.
 
 ## States
 
@@ -212,7 +220,7 @@ Surfaces separate by tone, as in Capy, and the eye reads the layers without coun
 | `menu-item`, `menu-label` | Every row and group heading of a menu, picker or command list                                                                                                                                                                                   |
 | `sidebar-row`             | A selectable row on the sidebar surface                                                                                                                                                                                                         |
 | `surface-panel`           | The inset panel of the shell and of the settings page (`AppShell`, `SettingsPage`); nothing else. In the shell, with `data-translucent`, it lets the window material through; the settings page stays opaque.                                   |
-| `HammerheadArt`           | The app's mark: the still ASCII hammerhead (`components/brand`), above the New session launch controls                                                                                                                                          |
+| `HammerheadArt`           | The app's mark: the still ASCII hammerhead (`components/brand`), above the New session greeting                                                                                                                                          |
 | `text-label`              | Category labels                                                                                                                                                                                                                                 |
 
 A menu row with a second line (a description under its label) takes `py-1.5`; its leading icon is quiet and sits on the first line. The chosen row of a menu or picker carries a trailing check (`text-current`), as strong as its label. A box inside a dialog or a card (a path, a file list, a log) is `surface-inset`. Floating surfaces sit 6px from their trigger, the primitives' default; do not pass another offset.
