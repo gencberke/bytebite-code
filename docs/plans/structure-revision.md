@@ -637,9 +637,8 @@ and release performance still need their own evidence.
 
 ## Implementation review
 
-- **State:** review required for the follow-up fixes to lost Send and Steer replies,
-  provider launch, cleanup on cancellation, first-subscription settings and
-  feedback after a write or version-check failure.
+- **State:** no blocking findings in the follow-up implementation through
+  `37fcdc5`. The acceptance and measurement gaps below remain open.
 - The first workstream, starting state and known defects, is
   done and reviewed by the lead on 2026-11-20. Measurement and safety net
   is under way: the release route and the rule-pinning tests landed under
@@ -822,7 +821,7 @@ and release performance still need their own evidence.
   wording ([GEN-154](https://linear.app/gencberke/issue/GEN-154)) landed in
   `32b7a9e` and the native runner's refusal of unknown arguments
   ([GEN-155](https://linear.app/gencberke/issue/GEN-155)) in `e21b2c1`.
-- **Last independent review (2026-11-21, GPT-6 / Codex, `9af9a72..b0b1cb0`):**
+- **Earlier independent review (2026-11-21, GPT-6 / Codex, `9af9a72..b0b1cb0`):**
   findings open on that revision. Repeating Enter could enqueue an accepted Send twice,
   and a Steer targeted at another Turn could reuse the first Turn's receipt (GEN-183).
   A new release probe could start after a write fault, and Quit could win after
@@ -839,5 +838,22 @@ and release performance still need their own evidence.
   ends, and an unverified installed version is reported as such. On the same
   debug build, native `C1-send-retry`, `application-settings` and
   `provider-update-outdated` passed on 2026-11-21. The linked issue results
-  identify the implementation and its checks. The next independent review and
-  the full native evidence for GEN-148 are separate obligations.
+  identify the implementation and its checks.
+- **Independent follow-up (2026-11-21, GPT-6 / Codex):** the runtime and UI
+  reviewers independently read `b0b1cb0..6af3f0d` and then re-examined the
+  corrections through `37fcdc5`. A successful manual provider check could
+  leave a stale update notice, Quit could admit an installer before cleanup
+  first ran, and reconnecting could restart the elapsed clock for a runtime
+  that had already ended unsaved. All three failed their regression checks
+  before the fixes. The launcher also rejects the older bootstrap format in
+  both host/launcher pairings. Neither reviewer found another defect in the
+  corrected paths. The UI reviewer also exercised overlapping reconnects
+  with a Session change.
+- Native WebKit checks passed for manual provider recheck with automatic
+  updates off, Command-Q during an authorized install, and saved history
+  after a SQLite write fault. The failed reconnect was reproduced in a
+  mounted timeline test. GEN-146, GEN-154 and GEN-184 record the results.
+  [GEN-187](https://linear.app/gencberke/issue/GEN-187) retains the
+  three-Session test gap. The full native run (GEN-148), installed-app
+  acceptance (GEN-29), and the recorded frame and memory budgets
+  (GEN-179, GEN-35) keep their own checks.

@@ -138,9 +138,10 @@ owns the order after the assembled feature review.
 - The [desktop Vite build](../../apps/desktop/vite.config.ts) includes the app and
   fixture gallery. GEN-173 removed the mock entry.
 
-Owner choices before the first install: the app name and bundle identifier
-(the rename in [GEN-124](https://linear.app/gencberke/issue/GEN-124) would move
-the store if made later) and the signing identity.
+On 2026-11-21 the owner chose their own stable signing identity and deferred
+installation to a later task. The app name and bundle identifier remain open
+for that task ([GEN-124](https://linear.app/gencberke/issue/GEN-124)); a later
+identifier change would move the store.
 
 ### 5. Review, acceptance and what follows
 
