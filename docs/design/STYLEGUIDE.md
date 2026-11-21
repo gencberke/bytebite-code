@@ -43,7 +43,7 @@ The app's own mark is a hammerhead: Rising, from the art engine of Sphyrna's fir
 | Composites | `apps/desktop/src/components/<feature>/` | Product pieces: session list row, message, tool-call card, composer                                                                           |
 | Screens    | `apps/desktop/src/screens/`              | Layout and data wiring only; no new visual decisions                                                                                          |
 
-A lower layer never imports a higher one. A visual decision that a composite needs and no token covers becomes a token first.
+A lower layer never imports a higher one; `pnpm lint` (`eslint.config.mjs`) enforces that and keeps copy, state and effects out of screens. A visual decision that a composite needs and no token covers becomes a token first.
 
 ## Tokens
 

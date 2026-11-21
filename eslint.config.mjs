@@ -15,6 +15,59 @@ const restrict = (...patterns) => ({
     }))
   ]
 })
+
+// Screens map and compose (docs/design/STYLEGUIDE.md, "Layers"): no copy, state or effects of their own.
+// A screen's strings are selectors, identifiers and codes; visible copy lives in a component's wording module.
+const letter = '/[A-Za-z]/'
+// Props that carry copy: native ones, the components' own (label, description, tooltip, disabledReason,
+// timeLabel, sessionTitle, previewMessage, ...) and object keys of the same names in view mappings.
+const copyName =
+  '/^(aria-(label|description|placeholder|roledescription|valuetext)|alt|placeholder|title|label|description|' +
+  'tooltip|text|hint|caption|heading|message|notice|reason|summary|details?|error|warning|body|prompt|subject)$|' +
+  '[a-z](Label|Title|Text|Description|Tooltip|Hint|Message|Notice|Reason|Caption|Detail|Error|Warning|Placeholder|Summary)$/'
+// A literal with a letter given as the value itself or as a branch of `a ? 'x' : 'y'` / `a && 'x'`.
+const copyValues = (parent) =>
+  ['', ' > :matches(ConditionalExpression, LogicalExpression)'].flatMap((branch) => [
+    `${parent}${branch} > Literal[value=${letter}]`,
+    `${parent}${branch} > TemplateLiteral:has(> TemplateElement[value.raw=${letter}])`
+  ])
+const copyMessage = "Copy belongs to the component that renders it: put it in that component's wording module."
+const screenCopy = [
+  `JSXText[value=${letter}]`,
+  ...copyValues(':matches(JSXElement, JSXFragment) > JSXExpressionContainer'),
+  ...copyValues(`JSXAttribute[name.name=${copyName}]`),
+  ...copyValues(`JSXAttribute[name.name=${copyName}] > JSXExpressionContainer`),
+  ...copyValues(`Property[key.name=${copyName}]`)
+].map((selector) => ({ selector, message: copyMessage }))
+const stateHook = '/^use(State|Reducer|Effect|LayoutEffect)$/'
+const screenState = {
+  selector: `CallExpression:matches([callee.name=${stateHook}], [callee.property.name=${stateHook}])`,
+  message:
+    'Screens map and compose; state and effects belong to stores (app/) or components. ' +
+    'An allowed screen hook is listed with its reason in eslint.config.mjs.'
+}
+const screens = `${src}/screens`
+// The screens that may still hold state or effects, each with its reason. Any other screen file may not.
+const screenStateAllowed = [
+  // Ends a native attachment inspection when the attachment target changes or Settings opens or closes.
+  `${screens}/attachment-inspection.tsx`,
+  // Subscribes to native file drops for as long as its composer is mounted.
+  `${screens}/composer-drop-owner.tsx`,
+  // Layout effects that keep the last accepted file change and output size and the previous tool groups.
+  `${screens}/history-work.tsx`,
+  // History paging: resets on a new page, reads rows scrolled into view and follows the latest entry.
+  `${screens}/history-collection.tsx`,
+  // Loads a native attachment preview and holds its result and retry attempt.
+  `${screens}/native-attachment-preview.tsx`,
+  // The sidebar's own UI state: collapsed projects, renaming and removing a project.
+  `${screens}/session-sidebar.tsx`,
+  // Paging and data wiring for a Session's history: pending, failed and edge-check state.
+  `${screens}/use-session-paging.ts`,
+  // The frame's own UI state (Settings open, renaming, deleting, collapsed) and the Changes query lifetime.
+  `${screens}/session-screen.tsx`,
+  // A mounted nested history collection holds its cache entry for its lifetime.
+  `${screens}/use-history-child.ts`
+]
 export default tseslint.config(
   { ignores: ['**/node_modules/**', '**/dist/**', '**/target/**', '**/gen/**', '**/generated/**', 'artifacts/**'] },
   ...tseslint.configs.recommended,
@@ -47,6 +100,15 @@ export default tseslint.config(
       regex: segment('components'),
       message: 'Stores and controllers do not import components. Map their state to a view type in a screen.'
     })
+  },
+  {
+    files: [`${screens}/**/*.ts`, `${screens}/**/*.tsx`],
+    rules: { 'no-restricted-syntax': ['error', ...screenCopy, screenState] }
+  },
+  {
+    // A later block replaces the rule's options, so the allowed files keep the copy selectors.
+    files: screenStateAllowed,
+    rules: { 'no-restricted-syntax': ['error', ...screenCopy] }
   },
   {
     files: ['scripts/**/*.mjs', 'tests/**/*.mjs', '*.mjs'],
