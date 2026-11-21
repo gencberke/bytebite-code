@@ -152,6 +152,37 @@ async fn completion_racing_stop_wins_once_and_late_output_cannot_reopen_turn() {
         final_state.sessions[0].items[1].text,
         "The fake provider is streaming."
     );
+    // The peer writes its late text after the terminal frame. Shutdown drops
+    // every later frame, so checking only after it would pass whether or not
+    // late output is ignored. Wait instead until the run has ended: the engine
+    // frees the runtime only after ingesting every frame the adapter passed on.
+    let session_id = receipt.session_id.clone().unwrap();
+    let settled = h
+        .wait(|_| {
+            !h.engine
+                .read_session_control(&session_id)
+                .unwrap()
+                .runtime_present
+        })
+        .await;
+    let journal = std::fs::read_to_string(h.folder.path().join("peer.jsonl")).unwrap();
+    assert!(
+        journal.contains("\"stage\":\"finished\""),
+        "the peer wrote its late text before the run ended: {journal}"
+    );
+    let texts: Vec<_> = settled.sessions[0]
+        .items
+        .iter()
+        .map(|item| item.text.as_str())
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "First real child-process message",
+            "The fake provider is streaming."
+        ]
+    );
+    assert_eq!(settled.sessions, final_state.sessions);
     assert!(
         h.engine
             .dispatch(Command::Interrupt {
@@ -165,7 +196,7 @@ async fn completion_racing_stop_wins_once_and_late_output_cannot_reopen_turn() {
     assert_eq!(h.engine.snapshot().sessions, final_state.sessions);
     assert_eq!(
         h.engine.snapshot().sequence,
-        final_state.sequence,
+        settled.sequence,
         "receipt-only commands publish no entity change"
     );
 }
