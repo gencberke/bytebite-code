@@ -100,6 +100,9 @@ historical receipt. Loading its history cannot restore its permit.
 This control set is proportional to current actionable work, not old history.
 Its size is measured separately from page budgets; there is no blanket constant
 memory claim for arbitrary active-work/control payloads.
+Live fragments leave the existing Session summary in place when its values stay
+the same. An append beyond the sidebar's 512-byte preview prefix cannot change
+that preview. Request previews still take priority while a Request is pending.
 
 ### Turn overviews
 
@@ -335,8 +338,9 @@ The wire projection changes together with generated contracts:
 The content update fields are `sessionId`, `itemId`, `field` (`text` or `output`),
 `previousRevision`, `value` (the resulting `HistoryTextValue`, including its new
 revision), `fragment`, `trimStartBytes`, and `outputDroppedBytes` (null for text).
-Apply the append first, then trim the stated UTF-8 prefix; the dropped-byte count
-retains its existing saturating meaning. Splitting a large provider update must
+The retained value is the appended text with the stated UTF-8 prefix removed.
+The engine and Codex adapter trim that prefix before growing their live
+buffers. The dropped-byte count saturates. Splitting a large provider update must
 produce exactly the same retained text/drop count as that operation, with valid
 scalar boundaries at every step. Do not apply the original trim independently to
 each emitted piece.

@@ -1,9 +1,11 @@
 use rusqlite::{Connection, OptionalExtension};
 use sphyrna_contracts::ApprovalRequest;
 
+pub(super) const PREFIX_BYTES: usize = 512;
+
 pub(super) fn line(text: &str) -> Option<String> {
     // The same bounded prefix is available for both live and saved Items.
-    let mut end = text.len().min(512);
+    let mut end = text.len().min(PREFIX_BYTES);
     while !text.is_char_boundary(end) {
         end -= 1;
     }

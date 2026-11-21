@@ -90,6 +90,24 @@ pub enum ProviderEvent {
     },
 }
 
+/// Apply the head trim of an output delta before reserving for its retained tail.
+/// A trim outside the text or within a character leaves the output untouched.
+pub fn append_output_delta(output: &mut String, fragment: &str, trim_start_bytes: u32) -> bool {
+    let trim = trim_start_bytes as usize;
+    let from_output = trim.min(output.len());
+    let Some(fragment) = fragment.get(trim - from_output..) else {
+        return false;
+    };
+    if !output.is_char_boundary(from_output) {
+        return false;
+    }
+    if from_output > 0 {
+        output.drain(..from_output);
+    }
+    output.push_str(fragment);
+    true
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SteerResult {
@@ -111,4 +129,31 @@ pub enum Outcome {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::append_output_delta;
+
+    #[test]
+    fn capped_output_keeps_its_buffer_capacity() {
+        let mut output = String::with_capacity(8192);
+        output.push('é');
+        output.push_str(&"x".repeat(8190));
+        let capacity = output.capacity();
+        assert!(append_output_delta(&mut output, "ø", 2));
+        assert_eq!(output, format!("{}ø", "x".repeat(8190)));
+        assert_eq!(output.capacity(), capacity);
+    }
+
+    #[test]
+    fn output_trim_accepts_only_complete_utf8_prefixes() {
+        let mut output = "é".to_string();
+        for trim in [1, 3, 6] {
+            assert!(!append_output_delta(&mut output, "λx", trim));
+            assert_eq!(output, "é");
+        }
+        assert!(append_output_delta(&mut output, "λx", 4));
+        assert_eq!(output, "x");
+    }
 }

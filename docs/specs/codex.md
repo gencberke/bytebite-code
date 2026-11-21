@@ -158,6 +158,11 @@ identify any omitted bytes. Command, file and function output Items
 keep their current projections. Other nonblocking activity, including
 subagent, image and compaction Items, remains a notice.
 
+The adapter emits assistant, plan and reasoning fragments directly and uses the
+provider's full text when an Item completes. It retains ordered file paths for
+approval subjects and the prior fields that sparse tool and command updates use.
+The engine owns the emitted text and file patches.
+
 ## Commands, events and invariants
 
 Commands cover setup selection/refresh, message submission, answering a

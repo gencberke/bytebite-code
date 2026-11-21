@@ -1,4 +1,5 @@
 use super::local_errors::{ErrorProvider, LocalError};
+use super::session_preview;
 use super::session_state::SessionState;
 use super::{Engine, close_requests, has_proposed_response, id, now, question, revoke};
 use sphyrna_contracts::{
@@ -8,6 +9,7 @@ use sphyrna_contracts::{
 };
 use sphyrna_provider::ProviderControl;
 use sphyrna_provider::protocol::{Outcome, ProviderEvent};
+use std::borrow::Cow;
 
 pub(super) fn valid_failure_detail(detail: &str) -> bool {
     !detail.is_empty()
@@ -159,7 +161,7 @@ impl Engine {
         };
         let mut changes = vec![];
         let mut durable = true;
-        let mut summary = session.summary.clone();
+        let mut summary = Cow::Borrowed(&session.summary);
         let mut revoke_request = None;
         let terminal = matches!(&event, ProviderEvent::Terminal { .. });
         let settlement = match &event {
@@ -249,6 +251,7 @@ impl Engine {
                     }
                     return;
                 }
+                let mut summary = summary.into_owned();
                 summary.provider_conversation_reference = Some(reference);
                 if !state.providers.is_retired(&summary.provider_instance) {
                     summary.continuation_unavailable_reason = None;
@@ -424,7 +427,8 @@ impl Engine {
                     session_id: session_id.into(),
                     request,
                 });
-                if let Err(error) = adjust_pending(&mut summary, false, true) {
+                let summary = summary.to_mut();
+                if let Err(error) = adjust_pending(summary, false, true) {
                     self.fail_storage(&mut state, error);
                     return;
                 }
@@ -482,7 +486,8 @@ impl Engine {
                     session_id: session_id.into(),
                     request,
                 });
-                if let Err(error) = adjust_pending(&mut summary, true, true) {
+                let summary = summary.to_mut();
+                if let Err(error) = adjust_pending(summary, true, true) {
                     self.fail_storage(&mut state, error);
                     return;
                 }
@@ -516,7 +521,7 @@ impl Engine {
                         request.uncertain = request.response_submitted;
                     }
                     if let Err(error) =
-                        adjust_pending(&mut summary, request.question.is_some(), false)
+                        adjust_pending(summary.to_mut(), request.question.is_some(), false)
                     {
                         self.fail_storage(&mut state, error);
                         return;
@@ -563,6 +568,7 @@ impl Engine {
                         .usage = Some(usage);
                 }
                 turn.settled_at_ms = Some(now());
+                let summary = summary.to_mut();
                 if turn.status != TurnStatus::Completed {
                     summary.queue.paused = true;
                     summary.queue.pause_reason =
@@ -585,12 +591,30 @@ impl Engine {
         if changes.is_empty() {
             return;
         }
-        let live_append = !durable && summary.pending_requests == 0 && changes.iter().any(|change| {
-            matches!(change, EntityUpdate::ContentAppended { item_id, field: ContentField::Text, .. }
-                if session.items.get(item_id).and_then(|index| session.detail.items.get(*index)).is_some_and(|item| item.kind == ItemKind::AssistantMessage))
-        });
-        let previous_preview = live_append.then(|| session.live_preview());
+        // Appending beyond the sidebar's byte prefix cannot change its preview.
+        let preview_may_change = !durable
+            && summary.pending_requests == 0
+            && changes.iter().any(|change| {
+                let EntityUpdate::ContentAppended {
+                    item_id,
+                    field: ContentField::Text,
+                    ..
+                } = change
+                else {
+                    return false;
+                };
+                session
+                    .items
+                    .get(item_id)
+                    .and_then(|index| session.detail.items.get(*index))
+                    .is_some_and(|item| {
+                        item.kind == ItemKind::AssistantMessage
+                            && item.text.len() < session_preview::PREFIX_BYTES
+                    })
+            });
+        let previous_preview = preview_may_change.then(|| session.live_preview());
         if durable {
+            let mut summary = summary.into_owned();
             summary.last_activity_at_ms = now();
             changes.push(EntityUpdate::SessionChanged { session: summary });
         }

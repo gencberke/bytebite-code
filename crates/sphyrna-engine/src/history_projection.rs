@@ -5,6 +5,7 @@ use super::{Engine, State, history_live, id, live_fragments};
 use sphyrna_contracts::{
     ContentField, EngineEvent, EngineUpdate, EntityUpdate, HistoryItem, Item, RequestStatus,
 };
+use sphyrna_provider::protocol::append_output_delta;
 use std::collections::{HashMap, HashSet};
 
 pub(super) struct PreparedEvent {
@@ -169,12 +170,9 @@ fn append_piece(
         }
         ContentField::Output => {
             let work = live.item.work.as_mut().ok_or("Live work is missing")?;
-            work.output.push_str(&fragment);
-            let trim = trim_start_bytes as usize;
-            if trim > work.output.len() || !work.output.is_char_boundary(trim) {
+            if !append_output_delta(&mut work.output, &fragment, trim_start_bytes) {
                 return Err("Invalid provider output trim".into());
             }
-            work.output.drain(..trim);
             work.output_dropped_bytes = work.output_dropped_bytes.saturating_add(trim_start_bytes);
             live.revisions.output = id();
         }

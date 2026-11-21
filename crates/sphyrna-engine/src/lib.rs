@@ -345,12 +345,13 @@ impl State {
                     }
                     ContentField::Output => {
                         if let Some(work) = &mut item.work {
-                            work.output.push_str(fragment);
-                            let trim = *trim_start_bytes as usize;
-                            if !work.output.is_char_boundary(trim) {
+                            if !sphyrna_provider::protocol::append_output_delta(
+                                &mut work.output,
+                                fragment,
+                                *trim_start_bytes,
+                            ) {
                                 return Err("Live output trim is outside the output".into());
                             }
-                            work.output.drain(..trim);
                             work.output_dropped_bytes =
                                 work.output_dropped_bytes.saturating_add(*trim_start_bytes);
                             revisions.output = id();

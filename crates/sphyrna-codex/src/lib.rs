@@ -22,7 +22,7 @@ use sphyrna_contracts::{
 };
 use sphyrna_provider::{
     Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
-    protocol::{Outcome, ProviderEvent},
+    protocol::{Outcome, ProviderEvent, append_output_delta},
 };
 use sphyrna_runtime as runtime_job;
 use std::{
@@ -584,7 +584,7 @@ struct RunState {
     questions: HashMap<String, question::Request>,
     seen_question_ids: HashSet<String>,
     seen_approval_ids: HashSet<String>,
-    items: HashMap<String, ItemProjection>,
+    items: HashMap<String, RetainedItem>,
     control_error: Option<String>,
     stop_deadline: Option<Instant>,
 }
@@ -892,20 +892,11 @@ impl RunState {
                         item_reference,
                         ..
                     } = &mut event
-                    && let Some(paths) = self
-                        .items
-                        .get(item_reference.as_str())
-                        .and_then(|item| item.2.as_ref())
-                        .map(|work| {
-                            work.changes
-                                .iter()
-                                .map(|c| c.path.clone())
-                                .collect::<Vec<_>>()
-                                .join("\n")
-                        })
-                        .filter(|paths| !paths.is_empty())
+                    && let Some(RetainedItem::FilePaths(paths)) =
+                        self.items.get(item_reference.as_str())
+                    && !paths.is_empty()
                 {
-                    *subject = paths;
+                    subject.clone_from(paths);
                 }
                 self.approvals.insert(key, approval);
                 let _ = events.send(event);
@@ -1037,11 +1028,11 @@ impl RunState {
         } else {
             ItemKind::Reasoning
         };
-        let item = self
-            .items
-            .entry(reference.clone())
-            .or_insert((kind, String::new(), None));
-        item.1.push_str(&text);
+        // A bare output delta can introduce a command, so retain identities
+        // already observed through another kind of item.
+        if !self.items.contains_key(&reference) {
+            self.items.insert(reference.clone(), RetainedItem::Seen);
+        }
         let _ = events.send(ProviderEvent::ItemDelta {
             reference,
             item_kind: kind,
@@ -1057,21 +1048,28 @@ impl RunState {
     ) -> Result<(), String> {
         let reference = str_field(params, "itemId")?.to_string();
         let delta = str_field(params, "delta")?;
-        let item = self.items.entry(reference.clone()).or_insert((
-            ItemKind::CommandExecution,
-            String::new(),
-            Some(WorkItem {
-                title: "Command".into(),
-                status: WorkStatus::Running,
-                output: String::new(),
-                output_dropped_bytes: 0,
-                changes: vec![],
-            }),
-        ));
-        if let Some(work) = &mut item.2 {
-            work.output.push_str(delta);
-            let trim_start_bytes = cap_output(&mut work.output);
-            work.output_dropped_bytes = work.output_dropped_bytes.saturating_add(trim_start_bytes);
+        let item =
+            self.items
+                .entry(reference.clone())
+                .or_insert_with(|| RetainedItem::CommandOutput {
+                    output: String::new(),
+                    dropped_bytes: 0,
+                });
+        if let RetainedItem::CommandOutput {
+            output,
+            dropped_bytes,
+        } = item
+        {
+            let cut = (output.len() + delta.len()).saturating_sub(OUTPUT_LIMIT);
+            let trim_start_bytes = if cut <= output.len() {
+                output.ceil_char_boundary(cut)
+            } else {
+                output.len() + delta.ceil_char_boundary(cut - output.len())
+            } as u32;
+            if !append_output_delta(output, delta, trim_start_bytes) {
+                return Err("Invalid Codex output trim".into());
+            }
+            *dropped_bytes = dropped_bytes.saturating_add(trim_start_bytes);
             let _ = events.send(ProviderEvent::OutputDelta {
                 reference,
                 text: delta.to_string(),
@@ -1089,14 +1087,15 @@ impl RunState {
     ) -> Result<(), String> {
         let native = &params["item"];
         let reference = str_field(native, "id")?.to_string();
-        if let Some((kind, text, mut work)) = normalize_item(
+        if let Some((kind, text, work)) = normalize_item(
             native,
             self.items.get(&reference),
             method == "item/completed",
         )? {
-            bounded_work(&reference, native, &mut work, &self.items);
-            self.items
-                .insert(reference.clone(), (kind, text.clone(), work.clone()));
+            self.items.insert(
+                reference.clone(),
+                RetainedItem::from_update(kind, &text, work.as_ref()),
+            );
             let _ = events.send(ProviderEvent::ItemUpdated {
                 // A notice records observed unsupported activity, not its work outcome.
                 completed: if matches!(kind, ItemKind::McpToolCall | ItemKind::WebSearch) {
@@ -1125,10 +1124,9 @@ impl RunState {
         if let Some(final_items) = turn["items"].as_array() {
             for item in final_items {
                 let reference = str_field(item, "id")?.to_string();
-                if let Some((kind, text, mut work)) =
+                if let Some((kind, text, work)) =
                     normalize_item(item, self.items.get(&reference), false)?
                 {
-                    bounded_work(&reference, item, &mut work, &self.items);
                     let _ = events.send(ProviderEvent::ItemUpdated {
                         completed: if matches!(kind, ItemKind::McpToolCall | ItemKind::WebSearch) {
                             activity_completed(work.as_ref())
@@ -1165,6 +1163,43 @@ impl RunState {
 
 type ItemProjection = (ItemKind, String, Option<WorkItem>);
 
+/// State needed to resolve later notifications and file approval requests.
+enum RetainedItem {
+    Seen,
+    FilePaths(String),
+    CommandOutput { output: String, dropped_bytes: u32 },
+    Activity(ItemProjection),
+}
+
+impl RetainedItem {
+    fn from_update(kind: ItemKind, text: &str, work: Option<&WorkItem>) -> Self {
+        match (kind, work) {
+            (ItemKind::FileChange, Some(work)) => Self::FilePaths(
+                work.changes
+                    .iter()
+                    .map(|change| change.path.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            (ItemKind::CommandExecution, Some(work)) => Self::CommandOutput {
+                output: work.output.clone(),
+                dropped_bytes: work.output_dropped_bytes,
+            },
+            (ItemKind::McpToolCall | ItemKind::WebSearch, Some(work)) => {
+                Self::Activity((kind, text.to_owned(), Some(work.clone())))
+            }
+            _ => Self::Seen,
+        }
+    }
+
+    fn activity(&self) -> Option<&ItemProjection> {
+        match self {
+            Self::Activity(activity) => Some(activity),
+            _ => None,
+        }
+    }
+}
+
 // Keep the newest UTF-8 boundary-aligned tail, and account for dropped bytes.
 const OUTPUT_LIMIT: usize = runtime_job::FRAME_LIMIT;
 fn cap_output(output: &mut String) -> u32 {
@@ -1178,35 +1213,23 @@ fn cap_output(output: &mut String) -> u32 {
     output.drain(..cut);
     cut.min(u32::MAX as usize) as u32
 }
-fn bounded_work(
-    reference: &str,
-    native: &Value,
-    work: &mut Option<WorkItem>,
-    items: &HashMap<String, ItemProjection>,
-) {
-    if native["type"] != "commandExecution" {
-        return;
-    }
-    let Some(work) = work else {
-        return;
+fn command_output(aggregate: Option<&str>, prior: Option<&RetainedItem>) -> (String, u32) {
+    let previous = match prior {
+        Some(RetainedItem::CommandOutput {
+            output,
+            dropped_bytes,
+        }) => (output.as_str(), *dropped_bytes),
+        _ => ("", 0),
     };
-    let previous = items.get(reference).and_then(|item| item.2.as_ref());
-    if let Some(full) = native["aggregatedOutput"].as_str() {
-        if full.len() > OUTPUT_LIMIT {
-            // This complete authoritative output replaces, rather than adds to, deltas.
-            work.output_dropped_bytes = 0;
-            work.output = full.into();
-        } else if let Some(previous) = previous.filter(|w| w.output_dropped_bytes > 0) {
-            // A short or absent provider aggregate must not erase a known truncated tail.
-            work.output = previous.output.clone();
-            work.output_dropped_bytes = previous.output_dropped_bytes;
-        }
-    } else if let Some(previous) = previous {
-        work.output_dropped_bytes = previous.output_dropped_bytes;
-    }
-    work.output_dropped_bytes = work
-        .output_dropped_bytes
-        .saturating_add(cap_output(&mut work.output));
+    // A complete authoritative output replaces deltas. A short or absent
+    // aggregate must preserve a known truncated tail and its drop count.
+    let (output, dropped_bytes) = match aggregate {
+        Some(full) if full.len() > OUTPUT_LIMIT || previous.1 == 0 => (full, 0),
+        _ => previous,
+    };
+    let cut = output.ceil_char_boundary(output.len().saturating_sub(OUTPUT_LIMIT));
+    let dropped_bytes = dropped_bytes.saturating_add(cut as u32);
+    (output[cut..].to_owned(), dropped_bytes)
 }
 
 // A terminal Turn includes its current Items, which can still be in progress.
@@ -1229,7 +1252,7 @@ fn activity_completed(work: Option<&WorkItem>) -> bool {
 
 fn normalize_item(
     native: &Value,
-    prior: Option<&ItemProjection>,
+    prior: Option<&RetainedItem>,
     completion_event: bool,
 ) -> Result<Option<ItemProjection>, String> {
     let kind = str_field(native, "type")?;
@@ -1262,21 +1285,21 @@ fn normalize_item(
                 .unwrap_or_default(),
             None,
         )),
-        "commandExecution" => Some((
-            ItemKind::CommandExecution,
-            String::new(),
-            Some(WorkItem {
-                title: text("command"),
-                status,
-                output: native["aggregatedOutput"]
-                    .as_str()
-                    .map(String::from)
-                    .or_else(|| prior.and_then(|p| p.2.as_ref()).map(|w| w.output.clone()))
-                    .unwrap_or_default(),
-                output_dropped_bytes: 0,
-                changes: vec![],
-            }),
-        )),
+        "commandExecution" => {
+            let (output, output_dropped_bytes) =
+                command_output(native["aggregatedOutput"].as_str(), prior);
+            Some((
+                ItemKind::CommandExecution,
+                String::new(),
+                Some(WorkItem {
+                    title: text("command"),
+                    status,
+                    output,
+                    output_dropped_bytes,
+                    changes: vec![],
+                }),
+            ))
+        }
         "fileChange" => Some((
             ItemKind::FileChange,
             String::new(),
@@ -1299,8 +1322,16 @@ fn normalize_item(
                     .collect::<Result<_, String>>()?,
             }),
         )),
-        "mcpToolCall" => Some(tool_activity::mcp(native, prior, completion_event)),
-        "webSearch" => Some(tool_activity::web(native, prior, completion_event)),
+        "mcpToolCall" => Some(tool_activity::mcp(
+            native,
+            prior.and_then(RetainedItem::activity),
+            completion_event,
+        )),
+        "webSearch" => Some(tool_activity::web(
+            native,
+            prior.and_then(RetainedItem::activity),
+            completion_event,
+        )),
         "functionCallOutput" => Some((
             ItemKind::Tool,
             String::new(),
