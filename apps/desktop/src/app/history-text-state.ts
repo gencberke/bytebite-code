@@ -10,7 +10,8 @@ import {
   HistoryReadPool,
   HISTORY_CACHE_BYTES,
   HISTORY_CACHE_ENTRIES,
-  historyEncodedBytes
+  historyEncodedBytes,
+  historyEncodedTextBytes
 } from './history-cache-budget.ts'
 
 const encoder = new TextEncoder()
@@ -18,6 +19,8 @@ const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 export const HISTORY_TEXT_BYTES = HISTORY_CACHE_BYTES
 export const HISTORY_TEXT_ENTRIES = HISTORY_CACHE_ENTRIES
 const MAX_CHUNK_BYTES = 64 * 1024
+// Chunk validation is synchronous. Do not allocate a new UTF-8 copy of every read.
+const validationBytes = new Uint8Array(MAX_CHUNK_BYTES)
 const EMPTY_CHUNKS: readonly HistoryTextChunk[] = []
 
 type Body = {
@@ -406,6 +409,8 @@ export class HistoryTextState {
         const chunks = current.chunks.filter(
           (entry) => entry.startByte !== chunk.startByte || entry.endByte !== chunk.endByte
         )
+        const chunkBytes = historyEncodedBytes({ ...chunk, text: '' })
+        this.sizes.set(chunk, chunkBytes + historyEncodedTextBytes(chunk.text, bytes) - 2)
         chunks.push(chunk)
         this.install(textRef.id, { ...current, chunks })
         return true
@@ -421,13 +426,13 @@ export class HistoryTextState {
   private validateChunk(chunk: HistoryTextChunk, body: Body, ref: HistoryTextRef, epoch: string, sessionId: string) {
     if (chunk.epoch !== epoch || chunk.sessionId !== sessionId || !sameRef(chunk.textRef, ref))
       throw new Error('History text response has a different identity')
-    const bytes = encoder.encode(chunk.text).byteLength
+    const { read, written: bytes } = encoder.encodeInto(chunk.text, validationBytes)
     const start = offset(chunk.startByte)
     const end = offset(chunk.endByte)
     if (
       end < start ||
       end - start !== BigInt(bytes) ||
-      bytes > MAX_CHUNK_BYTES ||
+      read !== chunk.text.length ||
       offset(chunk.totalBytes) !== offset(body.value.byteLength) ||
       end > offset(chunk.totalBytes)
     )

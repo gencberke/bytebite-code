@@ -224,6 +224,9 @@ promise recovery of bytes already dropped under that policy or arbitrary-size
 Markdown rendering. The history foundation completion record adds multi-body pressure, Retry,
 full retained clipboard content and PH3/PH4/resource evidence. The resource
 measurements report serialized cache accounting and process RSS separately.
+Large command output keeps one scrollable text well and its full literal source.
+At widths that fit a segment's words, WebKit can defer laying out that segment's
+offscreen lines. Other segments use ordinary wrapping and horizontal scrolling.
 
 ## Differences from the reference
 
@@ -246,6 +249,6 @@ clipboard and semantic-render-index expansion.
 The current history foundation source keeps ordinary presentation, materialized
 content leases and bounded replacement construction. The
 [independent implementation review](https://linear.app/gencberke/issue/GEN-13)
-records the reviewed revision and its separate findings. Multi-MiB WebKit rendering
-cost is measured separately under [GEN-35](https://linear.app/gencberke/issue/GEN-35), without an agreed performance target or
-arbitrary giant-message renderer.
+records the reviewed revision and its separate findings. The 5 MiB release
+open/close workload tracks WebKit process memory separately under
+[GEN-35](https://linear.app/gencberke/issue/GEN-35).

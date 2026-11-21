@@ -1,4 +1,5 @@
 import { Eye, FilePen, Folder, Globe, Plug, Search, SquareTerminal, Wrench } from 'lucide-react'
+import { useMemo } from 'react'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { CopyButton } from './copy-button'
@@ -99,6 +100,33 @@ export function ToolLine({
   )
 }
 
+const OUTPUT_SEGMENT_LINES = 256
+// Blank-line-heavy output still needs a bounded number of DOM nodes.
+const OUTPUT_SEGMENT_MIN_LENGTH = 16 * 1024
+const OUTPUT_SEGMENT_THRESHOLD = 64 * 1024
+
+function outputSegments(text: string) {
+  if (text.length < OUTPUT_SEGMENT_THRESHOLD) return null
+  const segments = []
+  let start = 0
+  while (start < text.length) {
+    let end = start
+    let lines = 0
+    while (end < text.length && (lines < OUTPUT_SEGMENT_LINES || end - start < OUTPUT_SEGMENT_MIN_LENGTH)) {
+      const newline = text.indexOf('\n', end)
+      end = newline < 0 ? text.length : newline + 1
+      lines++
+    }
+    const value = text.slice(start, end)
+    // Paint containment would hide horizontal overflow. Only enable it where
+    // printable monospace ASCII runs fit the CSS container query's 68ch.
+    const fits = !/[^ -~\r\n]|\r(?!\n)|(?:^|[ \r\n])[!-~]{65}/.test(value)
+    segments.push({ start, value, lines, fits })
+    start = end
+  }
+  return segments.length > 1 ? segments : null
+}
+
 export function ToolDetailContent({
   command,
   input,
@@ -118,6 +146,7 @@ export function ToolDetailContent({
     ? `[Output truncated: ${outputDroppedBytes === 4294967295 ? 'at least ' : ''}${outputDroppedBytes} bytes dropped]\n`
     : ''
   const displayed = prefix + (output ?? '')
+  const segments = useMemo(() => outputSegments(displayed), [displayed])
   const request = input ?? command
   if (!request && !displayed) return null
   // One well with the command or tool input above the output.
@@ -145,10 +174,22 @@ export function ToolDetailContent({
         <pre
           className={cn(
             'max-h-64 overflow-auto px-3 pb-2 font-mono text-chat-code whitespace-pre-wrap',
+            segments && '@container/command-output',
             failed ? 'text-destructive' : 'text-chat-foreground-faint'
           )}
         >
-          {displayed}
+          {segments
+            ? segments.map(({ start, value, lines, fits }) => (
+                <span
+                  key={start}
+                  // ui-check-ignore arbitrary-value: paint containment needs room for the allowed 64-character runs.
+                  className={cn('block', fits && '@min-[68ch]/command-output:[content-visibility:auto]')}
+                  style={fits ? { containIntrinsicBlockSize: `auto calc(${lines} * 1lh)` } : undefined}
+                >
+                  {value}
+                </span>
+              ))
+            : displayed}
         </pre>
       )}
     </div>

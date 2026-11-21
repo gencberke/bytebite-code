@@ -211,6 +211,8 @@ The history foundation's ordinary-content path hands complete messages and comma
 read chunks to one materialized lease owner, including while work is active.
 Redundant chunks retire without removing the descriptor/revision fence; complete
 previews already charged to a descriptor page do not allocate another lease.
+Chunk validation reuses a bounded UTF-8 buffer. Cache admission uses validated byte
+lengths and exact JSON escape charges without allocating a second serialized body.
 Matching appends and UTF-8 trims update the ready body from the bounded fragment
 without retaining a fragment backlog or rereading an unchanged body. An append
 without a trim validates its length and preview against the admitted body and

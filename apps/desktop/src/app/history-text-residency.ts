@@ -1,5 +1,10 @@
 import type { HistoryTextValue } from '../generated/contracts'
-import { HISTORY_CACHE_BYTES, HistoryCacheBudget, historyEncodedBytes } from './history-cache-budget.ts'
+import {
+  HISTORY_CACHE_BYTES,
+  HistoryCacheBudget,
+  historyEncodedBytes,
+  historyEncodedTextBytes
+} from './history-cache-budget.ts'
 import type { HistoryTextState } from './history-text-state.ts'
 
 export type OrdinaryTextSnapshot = {
@@ -290,7 +295,7 @@ export class HistoryTextResidency {
     if (
       snapshot.text !== undefined &&
       entry.materialized?.revision === entry.value.textRef.revision &&
-      BigInt(encoder.encode(snapshot.text).byteLength) === BigInt(entry.value.byteLength)
+      entry.materialized.byteLength === BigInt(entry.value.byteLength)
     )
       this.text.discardChunks(entry.value.textRef)
   }
@@ -456,7 +461,7 @@ export class HistoryTextResidency {
     entry: Entry,
     value: HistoryTextValue,
     text: string,
-    encodedBytes = historyEncodedBytes(text),
+    encodedBytes = historyEncodedTextBytes(text, Number(value.byteLength)),
     prefix = text.slice(0, MAX_PREVIEW_CODE_UNITS)
   ): MaterializedText {
     const materialized = {
@@ -527,7 +532,11 @@ export class HistoryTextResidency {
     this.text.discardChunks(value.textRef)
     const parts = [
       value.preview,
-      ...ranges.map((range) => decoder.decode(encoder.encode(range.text).subarray(range.skip)))
+      ...ranges.map(({ text, skip }) =>
+        // Whole chunks already have the desired text. Preserve UTF-8's replacement
+        // of malformed surrogates and decode a sliced UTF-8 buffer only on overlap.
+        skip ? decoder.decode(encoder.encode(text).subarray(skip)) : text.replace(/[\uD800-\uDFFF]/gu, '\uFFFD')
+      )
     ]
     const text = parts.join('')
     entry.materialized = this.chargeMaterialized(entry, value, text)

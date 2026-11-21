@@ -861,7 +861,8 @@ A substantial reorganization also gets the fresh-context continuation check in
 
 Run `pnpm test:native --ui-parity --case large-content` for complete multi-chunk
 user/reply/code/output rendering and real OS clipboard, head/middle/tail visible
-reachability, Unicode/GFM, narrow output and reply/output copy after restart.
+reachability, Unicode/GFM, exact selection across a command-output segment boundary,
+horizontal access to a long line, narrow output and reply/output copy after restart.
 `--case large-output --ui-parity` exercises the existing retained 8 MiB output
 policy with an explicit original-byte-loss marker; its complete retained value
 and marker must display/copy exactly after restart. Only the external peer is
