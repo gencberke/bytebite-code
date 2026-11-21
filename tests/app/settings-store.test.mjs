@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { SettingsStore } from '../../apps/desktop/src/real-source/settings-store.ts'
+import { gate } from './scripted-engine-connection.ts'
 import { partialWire } from './wire-fixture.ts'
 /** @import { CommandReceipt, EngineEvent, SettingsSnapshot } from '../../apps/desktop/src/generated/contracts.ts' */
 
@@ -102,4 +103,70 @@ test('a refused change to one key does not stop a later change to another key in
     writes.map((command) => command.setting.key),
     ['titleModel', 'appearance', 'appearance', 'general.autoContinue', 'sidePanels']
   )
+})
+
+test('rapid appearance and panel edits persist in order without holding back other keys', async () => {
+  const firstAppearance = gate()
+  const firstPanels = gate()
+  const lastPanels = gate()
+  const gates = new Map([
+    ['appearance', [firstAppearance.promise]],
+    ['sidePanels', [firstPanels.promise, lastPanels.promise]]
+  ])
+  let id = 0
+  let saved = snapshot(1)
+  const read = async () => saved
+  /** @type {SettingsStore} */
+  const store = new SettingsStore(
+    async (command) => {
+      if (command.kind !== 'saveSetting') throw new Error('Expected a setting save')
+      const { key, value } = command.setting
+      await gates.get(key)?.shift()
+      saved = snapshot(saved.sequence + 1, {
+        ...Object.fromEntries(saved.settings.map((setting) => [setting.key, setting.value])),
+        [key]: value
+      })
+      store.event(changed(saved.sequence, key, value))
+      return receipt(true)
+    },
+    read,
+    () => String(++id)
+  )
+  await store.load()
+  store.appearance.update({ mode: 'dark' })
+  store.sidePanels.save({ a: { open: true } })
+  store.appearance.update({ mode: 'light', colorTheme: 'warm' })
+  const panels = { a: { open: false }, b: { open: true, tool: 'changes' } }
+  store.sidePanels.save(panels)
+  store.settings.update({ autoContinue: true })
+
+  assert.equal(store.appearance.read().draft.mode, 'light')
+  assert.deepEqual(store.sidePanels.read(), panels)
+  await setImmediate()
+  assert.equal(store.settings.read().committed.autoContinue, true, 'other settings can save while both keys wait')
+
+  firstAppearance.release()
+  await setImmediate()
+  assert.equal(store.appearance.read().status, 'saved', 'Appearance can finish while the panels wait')
+  lastPanels.release()
+  await setImmediate()
+  firstPanels.release()
+  await setImmediate()
+
+  const reopened = new SettingsStore(
+    async () => receipt(true),
+    read,
+    () => String(++id)
+  )
+  await reopened.load()
+  assert.deepEqual(
+    {
+      mode: reopened.appearance.read().draft.mode,
+      colorTheme: reopened.appearance.read().draft.colorTheme,
+      panels: reopened.sidePanels.read()
+    },
+    { mode: 'light', colorTheme: 'warm', panels }
+  )
+  assert.equal(store.appearance.read().draft.mode, 'light')
+  assert.deepEqual(store.sidePanels.read(), panels)
 })

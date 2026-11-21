@@ -9,8 +9,9 @@ const key = sidePanelsKey
 export class RealSidePanels implements SidePanelSource {
   private panels: StoredSidePanels = {}
   private sequence = 0
-  /** Saves in flight: until they settle, the window's own state wins over echoed events. */
+  /** Saves queued or in flight: until they settle, the window's own state wins over echoed events. */
   private pending = 0
+  private saveQueue = Promise.resolve()
   private readonly listeners = new Set<() => void>()
   private readonly submit: (command: Command) => Promise<CommandReceipt>
   private readonly commandId: () => string
@@ -44,13 +45,14 @@ export class RealSidePanels implements SidePanelSource {
   }
 
   save(panels: StoredSidePanels) {
-    this.set(panels)
     this.pending += 1
-    void this.submit({ kind: 'saveSetting', commandId: this.commandId(), setting: { key, value: panels } })
-      .catch(() => undefined)
-      .finally(() => {
-        this.pending -= 1
-      })
+    const settled = () => {
+      this.pending -= 1
+    }
+    this.saveQueue = this.saveQueue
+      .then(() => this.submit({ kind: 'saveSetting', commandId: this.commandId(), setting: { key, value: panels } }))
+      .then(settled, settled)
+    this.set(panels)
   }
 
   private set(panels: StoredSidePanels) {
