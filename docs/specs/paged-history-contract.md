@@ -216,6 +216,8 @@ Redundant chunks retire without removing the descriptor/revision fence; complete
 previews already charged to a descriptor page do not allocate another lease.
 Chunk validation reuses a bounded UTF-8 buffer. Cache admission uses validated byte
 lengths and exact JSON escape charges without allocating a second serialized body.
+Materializing already validated ranges can reuse their text charges. Overlaps
+and normalized text use the exact charge for the resulting body.
 Matching appends and UTF-8 trims update the ready body from the bounded fragment
 without retaining a fragment backlog or rereading an unchanged body. They
 validate length, preview and trim boundaries against the admitted body. For a

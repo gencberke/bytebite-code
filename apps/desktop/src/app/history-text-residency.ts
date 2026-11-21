@@ -1,4 +1,4 @@
-import type { HistoryTextValue } from '../generated/contracts'
+import type { HistoryTextChunk, HistoryTextValue } from '../generated/contracts'
 import { HISTORY_CACHE_BYTES, HistoryCacheBudget, historyEncodedTextBytes } from './history-cache-budget.ts'
 import type { HistoryTextState } from './history-text-state.ts'
 
@@ -547,30 +547,42 @@ export class HistoryTextResidency {
     const chunks = [...this.text.chunks(value.textRef)].sort((a, b) =>
       Number(BigInt(a.startByte) - BigInt(b.startByte))
     )
-    let covered = BigInt(encoder.encode(value.preview).byteLength)
-    const ranges: { text: string; skip: number }[] = []
+    const previewBytes = encoder.encode(value.preview).byteLength
+    let covered = BigInt(previewBytes)
+    const ranges: { chunk: HistoryTextChunk; skip: number; bytes: number }[] = []
     for (const chunk of chunks) {
       const start = BigInt(chunk.startByte),
         end = BigInt(chunk.endByte)
       if (start > covered) break
       if (end <= covered) continue
-      ranges.push({ text: chunk.text, skip: Number(covered - start) })
+      ranges.push({ chunk, skip: Number(covered - start), bytes: Number(end - covered) })
       covered = end
     }
     if (covered !== total) return false
     // The exact materialized body replaces redundant ranges, including for live
     // output; independently retained raw ranges remain available.
     this.text.discardChunks(value.textRef)
-    const parts = [
-      value.preview,
-      ...ranges.map(({ text, skip }) =>
-        // Whole chunks already have the desired text. Preserve UTF-8's replacement
-        // of malformed surrogates and decode a sliced UTF-8 buffer only on overlap.
-        skip ? decoder.decode(encoder.encode(text).subarray(skip)) : text.replace(/[\uD800-\uDFFF]/gu, '\uFFFD')
-      )
-    ]
+    const parts = [value.preview]
+    let encodedBytes: number | undefined = historyEncodedTextBytes(value.preview, previewBytes)
+    for (const { chunk, skip, bytes } of ranges) {
+      // Whole chunks already have the desired text. Preserve UTF-8's replacement
+      // of malformed surrogates and decode a sliced UTF-8 buffer only on overlap.
+      const text = skip
+        ? decoder.decode(encoder.encode(chunk.text).subarray(skip))
+        : chunk.text.replace(/[\uD800-\uDFFF]/gu, '\uFFFD')
+      parts.push(text)
+      if (encodedBytes === undefined) continue
+      if (skip) {
+        encodedBytes += historyEncodedTextBytes(text, bytes) - 2
+        continue
+      }
+      // Each piece contributes its escaped content apart from the enclosing quotes.
+      // Fall back to charging the joined body if a whole piece changed or has no charge.
+      const cached = text === chunk.text ? this.text.encodedChunkTextBytes(chunk) : undefined
+      encodedBytes = cached === undefined ? undefined : encodedBytes + cached - 2
+    }
     const text = parts.join('')
-    entry.materialized = this.chargeMaterialized(entry, value, text)
+    entry.materialized = this.chargeMaterialized(entry, value, text, encodedBytes)
     this.notify(entry, { text, pending: false, revision: value.textRef.revision, lineage: entry.lineage })
     return true
   }

@@ -70,6 +70,7 @@ export class HistoryTextState {
   private notifyingAppend?: Extract<EngineUpdate, { kind: 'contentAppended' }>
   // Descriptors/chunks are replaced, never mutated. Weak keys do not retain evicted text.
   private sizes = new WeakMap<HistoryTextValue | HistoryTextChunk, number>()
+  private chunkTextSizes = new WeakMap<HistoryTextChunk, number>()
 
   constructor(
     epoch: string,
@@ -177,6 +178,10 @@ export class HistoryTextState {
   chunks(textRef: HistoryTextRef): readonly HistoryTextChunk[] {
     const body = this.bodies.get(textRef.id)
     return body && sameRef(body.value.textRef, textRef) ? body.chunks : EMPTY_CHUNKS
+  }
+  /** JSON string charge for the full text of a validated chunk. */
+  encodedChunkTextBytes(chunk: HistoryTextChunk) {
+    return this.chunkTextSizes.get(chunk)
   }
   /** Retire ranges duplicated by a full owner, preserving explicitly retained ranges. */
   discardChunks(textRef: HistoryTextRef) {
@@ -411,8 +416,10 @@ export class HistoryTextState {
         const chunks = current.chunks.filter(
           (entry) => entry.startByte !== chunk.startByte || entry.endByte !== chunk.endByte
         )
-        const chunkBytes = historyEncodedBytes({ ...chunk, text: '' })
-        this.sizes.set(chunk, chunkBytes + historyEncodedTextBytes(chunk.text, bytes) - 2)
+        const textBytes = historyEncodedTextBytes(chunk.text, bytes)
+        const headerBytes = historyEncodedBytes({ ...chunk, text: '' })
+        this.sizes.set(chunk, headerBytes + textBytes - 2)
+        this.chunkTextSizes.set(chunk, textBytes)
         chunks.push(chunk)
         this.install(textRef.id, { ...current, chunks })
         return true
