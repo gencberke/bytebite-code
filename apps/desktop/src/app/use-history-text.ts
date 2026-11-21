@@ -2,7 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { HistoryTextValue } from '../generated/contracts'
 import type { SessionHistoryState } from './session-history-state'
 import { selectOrdinaryText } from './history-text-residency'
-import type { AcceptedTextLineage, OrdinaryTextLease, OrdinaryTextObservation } from './history-text-residency'
+import type {
+  AcceptedTextLineage,
+  OrdinaryTextLease,
+  OrdinaryTextObservation,
+  ReadyOrdinaryText
+} from './history-text-residency'
 
 /** Ordinary messages render only complete values; nested large-body UX remains separate. */
 export function useHistoryText(
@@ -22,12 +27,22 @@ export function useHistoryText(
     if (leaseRef.current?.view === view && leaseRef.current.key === key) leaseRef.current.lease.retry()
     else setAttempt((value) => value + 1)
   }, [view, key])
+  // A message moved to another slot (a settled Turn's answer) mounts again, and the old
+  // lease closes before this one acquires. Layout effects run before that close, so capture
+  // the ready body here and adopt it below instead of reading it again.
+  const handoff = useRef<ReadyOrdinaryText | undefined>(undefined)
+  useLayoutEffect(() => {
+    handoff.current = enabled && !value.complete ? view.ordinaryText.ready(value) : undefined
+  }, [view, key, enabled, value.complete, attempt])
   useEffect(() => {
+    const ready = handoff.current
+    handoff.current = undefined
     // Complete previews already belong to the bounded descriptor page. Keeping
     // another descriptor/lease for every short path/label duplicates residency.
     if (!enabled || value.complete) return
     let lease: OrdinaryTextLease
     try {
+      if (ready) view.ordinaryText.adoptReady(value, sequence, ready)
       lease = view.ordinaryText.acquire(value, sequence, completed)
     } catch (error) {
       setCurrent({
