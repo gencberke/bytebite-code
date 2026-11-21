@@ -474,10 +474,12 @@ values; the engine owns observation, commit and execution.
 | --- | --- |
 | `main.rs` | Starting the engine, the Tauri commands the renderer calls, and quit with its stop limit |
 | `named_provider` | Creating a Codex or Claude provider from a provider profile |
+| `background_worker` | Running blocking command work; a failed worker returns the command's fixed text, never panic or cancellation text |
 | `attachment_commands` | Picking, dropping and preparing attachment files |
 | `editor` | Finding and launching the chosen editor |
 | `window_appearance` | Native light or dark and the window material |
 | `measurement` | Measurement builds only: aggregates for the WebView |
+| `acceptance` | Acceptance builds only (no-ops otherwise): scripted providers, the isolated data directory, control files, the renderer pause, the Quit command, WebDriver, hidden windows and WebContent attribution |
 
 ## UI and engine seam
 

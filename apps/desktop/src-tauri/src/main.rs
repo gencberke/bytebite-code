@@ -1,5 +1,4 @@
 use sphyrna_claude::ClaudeProvider;
-#[cfg(not(feature = "acceptance"))]
 use sphyrna_claude::ExecutableSearch as ClaudeExecutableSearch;
 use sphyrna_codex::{CodexProvider, ExecutableSearch};
 use sphyrna_contracts::WorkspaceChangesSnapshot;
@@ -12,8 +11,6 @@ use sphyrna_contracts::{
 };
 use sphyrna_engine::{Engine, ErrorLog, LocalError, ProviderRegistry};
 use sphyrna_provider::Provider;
-#[cfg(feature = "acceptance")]
-use sphyrna_provider_test_support::ProcessProvider;
 use std::{
     path::PathBuf,
     sync::{
@@ -30,7 +27,9 @@ use tokio::sync::Mutex;
 /// Accepted installer work extends the wait (provider-checks spec).
 const SHUTDOWN_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 
+mod acceptance;
 mod attachment_commands;
+mod background_worker;
 mod editor;
 #[cfg(feature = "measure")]
 mod measurement;
@@ -39,51 +38,6 @@ mod window_appearance;
 
 #[derive(Default)]
 struct RendererConnection(Mutex<Option<tauri::async_runtime::JoinHandle<()>>>);
-
-// Read-only process attribution for the native acceptance resource sampler.
-// WKWebView has no public renderer PID getter on this SDK; validate the local
-// private method signature and keep all access out of ordinary builds.
-#[cfg(all(feature = "acceptance", target_os = "macos"))]
-fn record_webcontent_process(webview: &tauri::Webview) {
-    use std::ffi::{c_char, c_void};
-    #[link(name = "objc")]
-    unsafe extern "C" {
-        fn sel_registerName(name: *const c_char) -> *mut c_void;
-        fn object_getClass(object: *mut c_void) -> *mut c_void;
-        fn class_getInstanceMethod(class: *mut c_void, selector: *mut c_void) -> *mut c_void;
-        fn method_getReturnType(method: *mut c_void, output: *mut c_char, length: usize);
-        fn method_getNumberOfArguments(method: *mut c_void) -> u32;
-        fn objc_msgSend();
-    }
-    let _ = webview.with_webview(|platform| {
-        let object = platform.inner();
-        let mut pid = 0;
-        if !object.is_null() {
-            // Only call a present, no-argument signed-int getter on this exact view.
-            unsafe {
-                let selector = sel_registerName(c"_webProcessIdentifier".as_ptr());
-                let method = class_getInstanceMethod(object_getClass(object), selector);
-                if !method.is_null() {
-                    let mut result = [0_i8; 8];
-                    method_getReturnType(method, result.as_mut_ptr(), result.len());
-                    if result[0] == b'i' as i8 && method_getNumberOfArguments(method) == 2 {
-                        let getter: unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32 =
-                            std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-                        pid = getter(object, selector);
-                    }
-                }
-            }
-        }
-        if let Some(dir) = std::env::var_os("SPHYRNA_CONTROL_DIR") {
-            let host = std::process::id();
-            let valid = pid > 0 && pid as u32 != host;
-            let _ = std::fs::write(
-                PathBuf::from(dir).join("renderer-process.json"),
-                format!("{{\"host\":{host},\"webContent\":{pid},\"valid\":{valid}}}"),
-            );
-        }
-    });
-}
 
 impl Drop for RendererConnection {
     fn drop(&mut self) {
@@ -102,13 +56,12 @@ async fn dispatch(
     #[cfg(feature = "measure")]
     sphyrna_engine::measurement::command_received(&command);
     let engine = engine.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || engine.dispatch(command))
+    background_worker::run("Command worker failed", move || engine.dispatch(command))
         .await
-        .map_err(|error| {
+        .inspect_err(|_| {
             if let Some(log) = errors.inner() {
                 log.record(LocalError::HostOperation);
             }
-            error.to_string()
         })
 }
 
@@ -120,10 +73,10 @@ async fn open_editor(
 ) -> Result<EditorOpenResult, String> {
     let engine = engine.inner().clone();
     let result = async {
-        let launch =
-            tauri::async_runtime::spawn_blocking(move || editor::prepare(&engine, &request))
-                .await
-                .map_err(|_| "Editor launch preparation failed".to_owned())??;
+        let launch = background_worker::run("Editor launch preparation failed", move || {
+            editor::prepare(&engine, &request)
+        })
+        .await??;
         launch.run().await
     }
     .await;
@@ -142,11 +95,11 @@ async fn read_workspace_changes(
     session_id: String,
 ) -> Result<WorkspaceChangesSnapshot, String> {
     let engine = engine.inner().clone();
-    let result =
-        tauri::async_runtime::spawn_blocking(move || engine.read_workspace_changes(&session_id))
-            .await
-            .map_err(|_| "Workspace Changes reader failed".to_owned())
-            .and_then(|result| result);
+    let result = background_worker::run("Workspace Changes reader failed", move || {
+        engine.read_workspace_changes(&session_id)
+    })
+    .await
+    .and_then(|result| result);
     if result.is_err()
         && let Some(log) = errors.inner()
     {
@@ -162,20 +115,22 @@ async fn read_local_error_log(
     let log = errors.inner().clone().ok_or(
         "The local error log could not start. Check application data access and relaunch.",
     )?;
-    tauri::async_runtime::spawn_blocking(move || log.read())
-        .await
-        .map_err(|_| "The local error log reader stopped. Try again.".to_owned())?
+    background_worker::run(
+        "The local error log reader stopped. Try again.",
+        move || log.read(),
+    )
+    .await?
 }
 
 async fn history_worker<T: Send + 'static>(
     session_id: String,
     read: impl FnOnce() -> Result<T, HistoryReadError> + Send + 'static,
 ) -> Result<T, HistoryReadError> {
-    tauri::async_runtime::spawn_blocking(read)
+    background_worker::run("History read worker failed", read)
         .await
-        .map_err(|_| HistoryReadError {
+        .map_err(|message| HistoryReadError {
             code: HistoryReadErrorCode::StorageUnavailable,
-            message: "History read worker failed".into(),
+            message,
             session_id,
             entity_id: None,
         })?
@@ -293,9 +248,7 @@ async fn read_history_text(
 #[tauri::command]
 async fn read_settings(engine: State<'_, Engine>) -> Result<SettingsSnapshot, String> {
     let engine = engine.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || engine.read_settings())
-        .await
-        .map_err(|e| e.to_string())?
+    background_worker::run("Settings reader failed", move || engine.read_settings()).await?
 }
 
 #[tauri::command]
@@ -307,24 +260,11 @@ async fn connect(
     // Keep subscription creation and forwarding replacement ordered across async calls.
     let mut forwarding = connection.0.lock().await;
     let engine = engine.inner().clone();
-    let mut subscription = tauri::async_runtime::spawn_blocking(move || engine.subscribe())
-        .await
-        .map_err(|e| e.to_string())?;
+    let mut subscription =
+        background_worker::run("Connection worker failed", move || engine.subscribe()).await?;
     let task = tauri::async_runtime::spawn(async move {
         loop {
-            // Acceptance delays the real receiver; overflowing the actual engine
-            // broadcast exercises the same Lagged path as a stalled renderer.
-            #[cfg(feature = "acceptance")]
-            if let Some(dir) = std::env::var_os("SPHYRNA_CONTROL_DIR") {
-                let dir = PathBuf::from(dir);
-                let pause = dir.join("pause-renderer-events");
-                if pause.exists() {
-                    let _ = std::fs::write(dir.join("renderer-paused"), "paused\n");
-                    while pause.exists() {
-                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-                    }
-                }
-            }
+            acceptance::pause_renderer_events().await;
             match subscription.events.recv().await {
                 Ok(event) => {
                     if on_event
@@ -335,22 +275,7 @@ async fn connect(
                     }
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
-                    #[cfg(feature = "acceptance")]
-                    if let Some(dir) = std::env::var_os("SPHYRNA_CONTROL_DIR") {
-                        use std::io::Write;
-                        if let Ok(mut file) = std::fs::OpenOptions::new()
-                            .create(true)
-                            .append(true)
-                            .open(PathBuf::from(dir).join("renderer-resync.jsonl"))
-                        {
-                            let _ = writeln!(
-                                file,
-                                "{{\"kind\":\"resyncRequired\",\"dropped\":{dropped}}}"
-                            );
-                        }
-                    }
-                    #[cfg(not(feature = "acceptance"))]
-                    let _ = dropped;
+                    acceptance::record_renderer_resync(dropped);
                     let _ = on_event.send(ConnectionEvent::ResyncRequired);
                     break;
                 }
@@ -364,13 +289,6 @@ async fn connect(
     #[cfg(feature = "measure")]
     measurement::renderer_connected();
     Ok(subscription.snapshot)
-}
-
-// Native tests can close a hidden acceptance window without sending keyboard input.
-#[cfg(feature = "acceptance")]
-#[tauri::command]
-fn quit_app(app: tauri::AppHandle) {
-    app.exit(0);
 }
 
 #[cfg(target_os = "macos")]
@@ -407,65 +325,15 @@ fn application_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<t
 fn main() {
     #[cfg(feature = "measure")]
     measurement::host_started();
-    #[cfg(not(feature = "acceptance"))]
-    sphyrna_runtime::prepare_provider_path();
-    #[cfg(feature = "acceptance")]
-    if let Some(dir) = std::env::var_os("SPHYRNA_CONTROL_DIR") {
-        let default_hook = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            let _ = std::fs::write(PathBuf::from(&dir).join("host-panic.txt"), info.to_string());
-            default_hook(info);
-        }));
+    if !acceptance::ENABLED {
+        sphyrna_runtime::prepare_provider_path();
     }
+    acceptance::install_panic_hook();
     // An empty initial workspace selects a managed Session under app-local data.
     let workspace = PathBuf::new();
-    #[cfg(not(feature = "acceptance"))]
-    let provider: Arc<dyn Provider> =
-        Arc::new(CodexProvider::installed(ExecutableSearch::environment()));
-    #[cfg(feature = "acceptance")]
-    let provider: Arc<dyn Provider>;
-    #[cfg(feature = "acceptance")]
-    let workspace = {
-        if std::env::var("SPHYRNA_TEST_DRIVER").as_deref() == Ok("fake") {
-            let executable = std::env::current_exe()
-                .expect("app executable")
-                .parent()
-                .unwrap()
-                .join("sphyrna-fake-provider");
-            let mut fake = ProcessProvider::new(executable);
-            fake.scenario = std::env::var("SPHYRNA_SCENARIO").unwrap_or_else(|_| "success".into());
-            fake.control_dir = std::env::var_os("SPHYRNA_CONTROL_DIR").map(PathBuf::from);
-            provider = Arc::new(fake);
-        } else if std::env::var("SPHYRNA_TEST_DRIVER").as_deref() == Ok("claude") {
-            let executable = std::env::var_os("SPHYRNA_CLAUDE_EXECUTABLE")
-                .map(PathBuf::from)
-                .expect("Claude acceptance requires an explicit scripted executable");
-            provider = Arc::new(ClaudeProvider::new(executable));
-        } else {
-            let mut codex = if let Some(executable) = std::env::var_os("SPHYRNA_CODEX_EXECUTABLE") {
-                CodexProvider::new(PathBuf::from(executable))
-            } else {
-                let search = std::env::var_os("SPHYRNA_CODEX_DISCOVERY_ROOT")
-                    .map(PathBuf::from)
-                    .map(|root| {
-                        ExecutableSearch::new(
-                            vec![root.join("path")],
-                            Some(root.join("home")),
-                            vec![root.join("system")],
-                        )
-                    })
-                    .unwrap_or_else(ExecutableSearch::environment);
-                CodexProvider::installed(search)
-            };
-            codex.trace_dir = std::env::var_os("SPHYRNA_CODEX_TRACE_DIR").map(PathBuf::from);
-            provider = Arc::new(codex);
-        }
-        std::env::var_os("SPHYRNA_WORKSPACE")
-            .map(PathBuf::from)
-            .unwrap_or(workspace)
-    };
-    #[cfg(not(feature = "acceptance"))]
-    let providers = {
+    let (provider, providers, workspace) = acceptance::providers(&workspace).unwrap_or_else(|| {
+        let provider: Arc<dyn Provider> =
+            Arc::new(CodexProvider::installed(ExecutableSearch::environment()));
         // Legacy Sessions and runtime records keep their original Codex identity.
         let mut providers =
             ProviderRegistry::new("default", provider.clone()).expect("default provider");
@@ -477,30 +345,8 @@ fn main() {
                 )),
             )
             .expect("Claude provider");
-        providers
-    };
-    #[cfg(feature = "acceptance")]
-    let providers = {
-        let primary = if std::env::var("SPHYRNA_TEST_DRIVER").as_deref() == Ok("claude") {
-            "claude"
-        } else {
-            "default"
-        };
-        let mut providers =
-            ProviderRegistry::new(primary, provider.clone()).expect("acceptance provider");
-        // Opt-in dual-provider acceptance follows the ordinary registry and picker.
-        if primary != "claude"
-            && let Some(executable) = std::env::var_os("SPHYRNA_CLAUDE_EXECUTABLE")
-        {
-            providers
-                .register(
-                    "claude",
-                    Arc::new(ClaudeProvider::new(PathBuf::from(executable))),
-                )
-                .expect("Claude acceptance provider");
-        }
-        providers
-    };
+        (provider, providers, workspace)
+    });
     let providers = providers.with_named_provider_factory(named_provider::create);
     let startup_errors = Arc::new(OnceLock::<ErrorLog>::new());
     let setup_errors = startup_errors.clone();
@@ -510,14 +356,8 @@ fn main() {
         .manage(attachment_commands::AttachmentSelections::default())
         .on_window_event(attachment_commands::on_window_event)
         .setup(move |app| {
-            #[cfg(not(feature = "acceptance"))]
-            let directory = app.path().app_local_data_dir().map_err(|e| e.to_string());
-            #[cfg(feature = "acceptance")]
-            let directory = std::env::var_os("SPHYRNA_DATA_DIR")
-                .map(PathBuf::from)
-                .ok_or_else(|| {
-                    "Acceptance build requires an isolated SPHYRNA_DATA_DIR".to_string()
-                });
+            let directory = acceptance::data_directory()
+                .unwrap_or_else(|| app.path().app_local_data_dir().map_err(|e| e.to_string()));
             let errors = directory
                 .as_deref()
                 .ok()
@@ -548,13 +388,7 @@ fn main() {
             tauri::async_runtime::spawn(async move {
                 checks_engine.start_provider_checks();
             });
-            #[cfg(feature = "acceptance")]
-            if let Some(dir) = std::env::var_os("SPHYRNA_CONTROL_DIR") {
-                let _ = std::fs::write(
-                    PathBuf::from(dir).join("host.json"),
-                    format!("{{\"pid\":{}}}", std::process::id()),
-                );
-            }
+            acceptance::record_host_started();
             Ok(())
         })
         .manage(RendererConnection::default())
@@ -580,49 +414,19 @@ fn main() {
             open_editor,
             connect,
             #[cfg(feature = "acceptance")]
-            quit_app,
+            acceptance::quit_app,
             #[cfg(feature = "measure")]
             measurement::measure_take
         ]);
     #[cfg(target_os = "macos")]
     let builder = builder.menu(application_menu).on_menu_event(|app, event| {
         if event.id().as_ref() == QUIT_MENU_ITEM {
-            #[cfg(feature = "acceptance")]
-            if let Some(dir) = std::env::var_os("SPHYRNA_CONTROL_DIR") {
-                let _ = std::fs::write(
-                    PathBuf::from(dir).join("quit-menu-pid"),
-                    std::process::id().to_string(),
-                );
-            }
+            acceptance::record_quit_menu();
             app.exit(0);
         }
     });
-    #[cfg(feature = "acceptance")]
-    let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
-    #[cfg(all(feature = "acceptance", target_os = "macos"))]
-    let builder = if std::env::var("SPHYRNA_ACCEPTANCE_BACKGROUND").as_deref() == Ok("1") {
-        builder.activate_ignoring_other_apps(false)
-    } else {
-        builder
-    };
-    #[cfg(all(feature = "acceptance", target_os = "macos"))]
-    let builder = builder.on_page_load(|view, payload| {
-        if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
-            record_webcontent_process(view);
-        }
-    });
-    let context = tauri::generate_context!();
-    #[cfg(feature = "acceptance")]
-    let context = {
-        let mut context = context;
-        if std::env::var("SPHYRNA_ACCEPTANCE_BACKGROUND").as_deref() == Ok("1") {
-            for window in &mut context.config_mut().app.windows {
-                window.visible = false;
-                window.focus = false;
-            }
-        }
-        context
-    };
+    let builder = acceptance::configure_builder(builder);
+    let context = acceptance::configure_context(tauri::generate_context!());
     let app = builder
         .build(context)
         .inspect_err(|_| {

@@ -1,3 +1,4 @@
+use crate::background_worker;
 use sphyrna_contracts::{MessageAttachment, MessageAttachmentContent, MessageAttachmentInput};
 use sphyrna_engine::Engine;
 use std::{
@@ -119,7 +120,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
 
 #[tauri::command]
 pub async fn pick_attachment_files(app: AppHandle) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    background_worker::run("Attachment picker failed", move || {
         let paths = app
             .dialog()
             .file()
@@ -130,7 +131,6 @@ pub async fn pick_attachment_files(app: AppHandle) -> Result<Vec<String>, String
         app.state::<AttachmentSelections>().grant(paths)
     })
     .await
-    .map_err(|error| error.to_string())
 }
 
 fn open_selection(path: &Path) -> Result<File, String> {
@@ -164,7 +164,7 @@ pub async fn prepare_message_attachment(
         .await
         .map_err(|err| err.to_string())?;
     let engine = engine.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    background_worker::run("Attachment preparation failed", move || {
         let _permit = permit;
         let session = draft_session_id.as_deref();
         match input {
@@ -185,8 +185,7 @@ pub async fn prepare_message_attachment(
             }
         }
     })
-    .await
-    .map_err(|error| error.to_string())?
+    .await?
 }
 
 #[tauri::command]
@@ -196,11 +195,10 @@ pub async fn remove_draft_attachment(
     attachment_id: String,
 ) -> Result<(), String> {
     let engine = engine.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    background_worker::run("Attachment removal failed", move || {
         engine.remove_draft_attachment(draft_session_id.as_deref(), &attachment_id)
     })
-    .await
-    .map_err(|error| error.to_string())?
+    .await?
 }
 
 #[tauri::command]
@@ -210,11 +208,10 @@ pub async fn read_draft_attachment(
     attachment_id: String,
 ) -> Result<MessageAttachmentContent, String> {
     let engine = engine.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    background_worker::run("Attachment reader failed", move || {
         engine.read_draft_attachment(draft_session_id.as_deref(), &attachment_id)
     })
-    .await
-    .map_err(|error| error.to_string())?
+    .await?
 }
 
 #[tauri::command]
@@ -225,11 +222,10 @@ pub async fn read_message_attachment(
     attachment_id: String,
 ) -> Result<MessageAttachmentContent, String> {
     let engine = engine.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    background_worker::run("Attachment reader failed", move || {
         engine.read_message_attachment(&session_id, &item_id, &attachment_id)
     })
-    .await
-    .map_err(|error| error.to_string())?
+    .await?
 }
 
 #[tauri::command]
@@ -240,11 +236,10 @@ pub async fn read_queued_attachment(
     attachment_id: String,
 ) -> Result<MessageAttachmentContent, String> {
     let engine = engine.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    background_worker::run("Attachment reader failed", move || {
         engine.read_queued_attachment(&session_id, &queued_message_id, &attachment_id)
     })
-    .await
-    .map_err(|error| error.to_string())?
+    .await?
 }
 
 #[cfg(test)]

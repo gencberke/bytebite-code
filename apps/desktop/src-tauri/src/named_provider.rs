@@ -6,17 +6,8 @@ use std::{path::PathBuf, sync::Arc};
 
 pub(super) fn create(profile: &ProviderProfile) -> Arc<dyn Provider> {
     let home = PathBuf::from(&profile.config_home);
-    #[cfg(not(feature = "acceptance"))]
-    let executable = profile.executable_path.as_ref().map(PathBuf::from);
-    // Acceptance runs use only the scripted driver selected by the host harness.
-    #[cfg(feature = "acceptance")]
-    let executable = {
-        let key = match profile.driver {
-            ProviderDriver::Codex => "SPHYRNA_CODEX_EXECUTABLE",
-            ProviderDriver::Claude => "SPHYRNA_CLAUDE_EXECUTABLE",
-        };
-        Some(std::env::var_os(key).map(PathBuf::from).unwrap_or_default())
-    };
+    let executable = crate::acceptance::scripted_executable(&profile.driver)
+        .or_else(|| profile.executable_path.as_ref().map(PathBuf::from));
     match profile.driver {
         ProviderDriver::Codex => {
             let provider = match executable {
