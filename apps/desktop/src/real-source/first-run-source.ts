@@ -6,12 +6,13 @@ export const firstRunKey = 'firstRun.completed'
 
 /**
  * Acceptance builds start every case on an empty store, so their cases skip the first run unless
- * one opts in first. A package build compiles this check away.
+ * one opts in first. The opt-in lives in session storage: it survives the case's reload but never
+ * reaches disk, where every acceptance run would share it. A package build compiles this away.
  */
 function skippedForAcceptance() {
   return (
     import.meta.env?.VITE_SPHYRNA_ACCEPTANCE === '1' &&
-    globalThis.localStorage?.getItem('__SPHYRNA_FIRST_RUN__') !== '1'
+    globalThis.sessionStorage?.getItem('__SPHYRNA_FIRST_RUN__') !== '1'
   )
 }
 

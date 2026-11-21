@@ -11,7 +11,7 @@ export async function firstRun(app) {
   let { browser } = app
   const origin = await browser.getUrl()
   const optIn = async () => {
-    await browser.execute(() => localStorage.setItem('__SPHYRNA_FIRST_RUN__', '1'))
+    await browser.execute(() => sessionStorage.setItem('__SPHYRNA_FIRST_RUN__', '1'))
     await browser.url(origin)
   }
   const shot = async (name) => {
@@ -81,7 +81,7 @@ export async function firstRun(app) {
     assert.equal(await editor.$('button=Cursor').getAttribute('data-state'), 'on')
     await browser.$('button[aria-label="Close settings"]').click()
   } finally {
-    await app.browser?.execute(() => localStorage.removeItem('__SPHYRNA_FIRST_RUN__')).catch(() => undefined)
+    await app.browser?.execute(() => sessionStorage.removeItem('__SPHYRNA_FIRST_RUN__')).catch(() => undefined)
   }
   app.result.assertions.push(
     'An empty store opens the first run before the app. The scripted Codex shows Ready, Dark and Cursor save from the basics, and finishing opens the app. After a relaunch the app opens directly with Dark and Cursor kept.'
