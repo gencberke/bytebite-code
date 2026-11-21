@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { flushSync } from 'react-dom'
 
 /**
  * Whether a row of chips must drop to their icons: true while their labels would overflow it.
@@ -24,7 +25,8 @@ export function useCompactRow(row: RefObject<HTMLElement | null>, layoutKey: str
       }
     }
     // The tracks change size when a label changes; the row when the window or a panel does.
-    const observer = new ResizeObserver(check)
+    // The switch lands before the next paint, so the labels never show overflowing for a frame.
+    const observer = new ResizeObserver(() => flushSync(check))
     observer.observe(element)
     for (const track of element.children) observer.observe(track)
     check()

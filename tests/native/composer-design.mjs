@@ -11,6 +11,12 @@ export async function composerDesign(app, { openMenu, shot, viewport }) {
   await app.seedProject(project)
   await app.chooseProject('ledger-api')
 
+  // The sidebar's window bar: the toggle beside the traffic lights, then the view toggle, which
+  // holds its place while Activity view is not connected.
+  const viewToggle = browser.$('header button[aria-label="Activity view"]')
+  assert.equal(await viewToggle.getAttribute('aria-disabled'), 'true')
+  assert.ok(await browser.$('header button[aria-label="Hide sidebar"]').isDisplayed())
+
   const launch = browser.$('[data-slot="new-session"]')
   assert.equal(await launch.$('h1').getText(), 'What should we work on?')
   assert.ok(await launch.$('p=Welcome back').isDisplayed())
@@ -59,6 +65,19 @@ export async function composerDesign(app, { openMenu, shot, viewport }) {
   await browser.$('button[aria-label="Show side panel"]').click()
   await browser.$('button[aria-label="Hide side panel"]').waitForDisplayed()
   await controlsFit(browser)
+  // Beside the side panel the labels no longer fit: the chips keep one row, as icons.
+  const row = await browser.execute(() => {
+    const element = document.querySelector('[data-slot="composer-controls"]')
+    const textarea = document.querySelector('[data-slot="composer"] textarea')
+    return {
+      compact: element.dataset.compact,
+      height: element.getBoundingClientRect().height,
+      draftHeight: textarea.getBoundingClientRect().height
+    }
+  })
+  assert.equal(row.compact, 'true', 'the run controls drop to their icons')
+  assert.ok(row.height <= 41, `the run controls keep one row: ${row.height}px`)
+  assert.ok(row.draftHeight <= 41, `the empty draft keeps one line: ${row.draftHeight}px`)
   await composer.$('textarea').click()
   await shot(app, 'design-working-narrow-panel')
   await composer.$('button[aria-label="Stop the agent"]').click()
@@ -67,11 +86,21 @@ export async function composerDesign(app, { openMenu, shot, viewport }) {
   await app.terminal('interrupted', { expand: false })
   await composer.$('button[aria-label="Send"]').waitForDisplayed()
   app.result.assertions.push(
-    'An actual Project was selected, the provider and model menus opened, the controls fit an 800px window even with the side panel open, and the round Send and Stop buttons started and interrupted the Turn.'
+    'An actual Project was selected, the provider and model menus opened, the controls fit an 800px window even with the side panel open, dropping to one row of icons with a one-line draft, the window bar over the sidebar held its toggle and the unconnected Activity view toggle, and the round Send and Stop buttons started and interrupted the Turn.'
   )
 }
 
 async function controlsFit(browser) {
+  // The chips drop to their icons once the composer has measured the new width.
+  await browser
+    .waitUntil(
+      () =>
+        browser.execute(() => document.querySelector('[data-slot="composer-controls"]')?.dataset.compact === 'true'),
+      {
+        timeout: 3000
+      }
+    )
+    .catch(() => undefined)
   const narrow = await browser.execute(() => {
     const composer = document.querySelector('[data-slot="composer"]')
     const content = composer.closest('main').getBoundingClientRect()
