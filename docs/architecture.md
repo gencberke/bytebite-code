@@ -17,24 +17,18 @@ claimed.
 
 The source has `SessionController`, `SessionControlState` and
 `SessionHistoryState` under `src/app`, a `SessionSource` under `src/app-source`,
-and real/legacy-mock composition roots. `SessionScreen` composes shared composites including `AppShell`;
+and the real composition root. `SessionScreen` composes shared composites including `AppShell`;
 `real-source` owns Tauri connection and platform calls. Reuse the real
 connection, shared composites and tokens. Real development and acceptance use
 the native UI, host, engine and SQLite, with only the external provider scripted
 when deterministic behavior is needed. Fixture previews establish presentation,
 not connected behavior.
 
-`index.html`, `fixtures.html` and the legacy `mock.html` remain separate Vite
-entries. The mock uses `MockWorld` and does not invoke the engine or start a
-provider; its native acceptance host uses a disposable store. Freeze expansion of
-product simulation in `MockWorld`. Preserve source ports, narrow test doubles,
-existing evidence and scenario obligations; migrate useful cases when their real
-flow exists, and retire the mock only after those obligations are preserved. No
-per-capability simulation fallback enters the real app. Mock evidence never proves
-real persistence, connection races or process cleanup. Mock actions cannot mutate
-real history or workspaces. Its connected world applies related simulated changes
-together before publication; reset fences scheduled work from the previous run.
-A simulated restart is not evidence of real persistence.
+`index.html` and `fixtures.html` are separate Vite entries. The browser mock
+entry and its native suite are retired (D-56); the remaining `MockWorld` code and
+the controller's mock-only branches are being removed with it. No per-capability
+simulation fallback enters the real app. Historical mock evidence never proves
+real persistence, connection races or process cleanup.
 
 The engine owns authoritative domain state; the UI owns derived read caches and
 interaction state. Commands report admission separately from completion, and

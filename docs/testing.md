@@ -17,7 +17,6 @@ automatically requires a full suite; do not weaken acceptance to reduce a run.
 
 | Change | Relevant evidence |
 | --- | --- |
-| Legacy mock case | Preserve applicable scenario obligations and evidence; migrate useful cases when their real flow exists. Mock results remain separate from real acceptance. |
 | Documentation | Navigation, whitespace and semantic consistency; check tooling if changed. No app run. |
 | Appearance | `pnpm check:ui`; affected fixture/app states in light, dark and the color themes, and parity comparison; native interaction when layout, focus or hit targets affect behavior. |
 | UI and engine user flow | The affected flow on the assembled native app and adjacent behavior sharing its path. |
@@ -120,10 +119,9 @@ support, but not replace, visible assertions. Fixture inspection proves appearan
 not integration; headless real-process tests can protect ordering and failures that
 UI actions cannot reliably schedule. Static checks do not prove runtime behavior.
 
-The legacy mock entry and its cases remain isolated until their obligations are
-preserved and they can be retired. Freeze product simulation expansion; migrate
-useful cases when their real flow exists. Retain narrow test doubles and source
-ports where needed. Record historical mock behavior, real behavior, visual
+The browser mock entry and its native cases are retired (D-56); their useful
+cases moved to the real source. Retain narrow test doubles and source ports
+where needed. Record historical mock behavior, real behavior, visual
 comparison and owner acceptance as separate evidence classes. Fixture inspection
 and historical mock comparisons do not establish protocol, persistence or process
 correctness; mock acceptance is not a gate for real integration.

@@ -17,7 +17,7 @@ const restrict = (...patterns) => ({
 })
 const mockCode = {
   regex: segment('mock'),
-  message: 'The real app must not import mock code. Only the mock entry (app/mock-main.tsx) composes it.'
+  message: 'The real app must not import mock code.'
 }
 const realSource = {
   regex: segment('real-source'),
@@ -49,7 +49,7 @@ export default tseslint.config(
     )
   },
   {
-    // Real application code. The mock entry is the one file here that composes mock code.
+    // Real application code.
     files: [
       `${src}/app/**/*.ts`,
       `${src}/app/**/*.tsx`,
@@ -60,12 +60,11 @@ export default tseslint.config(
       `${src}/lib/**/*.ts`,
       `${src}/lib/**/*.tsx`
     ],
-    ignores: [`${src}/app/mock-main.tsx`],
     rules: restrict(mockCode)
   },
   {
-    // Mock code and the mock entry never reach the real source.
-    files: [`${src}/mock/**/*.ts`, `${src}/mock/**/*.tsx`, `${src}/app/mock-main.tsx`],
+    // Mock code never reaches the real source.
+    files: [`${src}/mock/**/*.ts`, `${src}/mock/**/*.tsx`],
     rules: restrict(realSource)
   },
   {

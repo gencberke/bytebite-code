@@ -94,8 +94,7 @@ the warning, the saved Session can select its next model on that release and no
 provider work begins before Send. Use `--ui-parity --case
 version` to capture the composer advisory and compact Providers row against
 the pending fixtures, or `--ui-parity --case provider-version-fixtures` to
-capture those fixtures without the scripted peer. Compare the matching
-`pnpm test:native --mock --case providers` captures separately; neither establishes
+capture those fixtures without the scripted peer. They do not establish
 installed-provider account isolation or complete provider management in the
 launch and providers journey.
 
@@ -306,9 +305,7 @@ Run from the repository root:
 | Command | Checks |
 | --- | --- |
 | `pnpm docs:check` | Local doc navigation and lifecycle; no application acceptance. |
-| `pnpm dev:mock` | Browser mock at `/mock.html`, using in-memory state and simulated platform actions. Never a real provider/store. |
 | `pnpm test:app` | Controller, history and source checks on the real source for ordering, background consistency, reset and cancellation. |
-| `pnpm test:native --mock` | All ten mock journeys through the shared UI in the isolated native webview; captures, unchanged host store and zero provider traffic. The acceptance-only mock host mode suppresses automatic provider checks; ordinary builds and real native cases always check. Separate from real acceptance. |
 | `pnpm check` | Sixteen steps: documentation structure, Rust boundaries, tooling tests, `cargo fmt --check`, Prettier format, clippy, normal host compile without acceptance, UI typecheck, lint, `check:ui`, generated-type freshness, app tests, rendered-component tests, engine and checkpoint integration and wire serialization, the detail-stream cost check, then the default `pnpm test:native` run (it builds the native app first). Every step runs even after a failure. `--quick` omits only that last step and opens no windows; the full command opens test windows and needs the owner's word ([testing](testing.md#command-routes)). The native build runs the UI typecheck and Vite production build, including the fixture gallery. |
 | `pnpm test:native` arguments | Every argument must be a suite flag, `--built`, `--release` or `--case <id>`; anything else, such as a misspelt flag or several flags passed as one shell word, exits 2 naming it before anything is built or opened. |
 | `pnpm test:native` | Builds the external peers and the real Tauri binary, then drives the test-adapter skeleton cases A2 and A5 (reported separately as test-adapter evidence), the C, deterministic H, N, PH, T and PJ suites, the controls and [M1 closeout cases](#m1-closeout), scripted Claude `CS1`–`CS6` and the scripted work modes through the bundled frontend with embedded WebDriver. Every suite runs all of its cases even after a failure. Exit 0 passed, 1 failed, 3 when nothing failed but physical input was not exercised; `results.json` starts as `running` and a run that ends without an outcome is recorded as failed. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
@@ -903,10 +900,8 @@ Both drive the assembled real app against the external scripted Codex peer and
 inspect its disposable store/traffic. They do not establish installed-provider
 queue fidelity or later model/mode/steering support.
 
-`pnpm test:native --mock --case controls` supplies the shared-screen reference,
-including failed-Turn pause/Resume. Its zero-provider/no-store-effects assertions
-remain separate from real acceptance. The [journey record](journeys.md) keeps build identities,
-failed attempts and mock/real visual comparisons.
+The [journey record](journeys.md) keeps build identities, failed attempts and
+historical mock/real visual comparisons.
 
 ## Blocking question subset
 
@@ -922,9 +917,7 @@ node scripts/native-acceptance.mjs --built --ui-parity --case question-expiry
 
 They exercise required single choice/Other, navigation drafts, accepted answers
 across renderer reload, outcome-less native closure, Stop, host-loss expiry and
-pre-submit native expiry without replay. The separate `--mock --case conversation`
-reference includes multiple choice and simulated cancellation/uncertainty; those
-are not proof of a real provider capability. A submitted Codex answer stays
+pre-submit native expiry without replay. A submitted Codex answer stays
 unconfirmed even when its Turn completes, because the wire closure has no
 answer-specific outcome (settled under [GEN-20](https://linear.app/gencberke/issue/GEN-20)).
 Installed-provider question and Plan fidelity is a separate live gate, run

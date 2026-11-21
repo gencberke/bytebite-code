@@ -1,4 +1,4 @@
-// Captures every fixture state and the mock app's stages in headless Chrome, in light and dark,
+// Captures every fixture state in headless Chrome, in light and dark,
 // so a UI change can be judged from before/after pictures instead of from its diff
 // (docs/design/STYLEGUIDE.md, "Verifying UI work").
 //
@@ -34,7 +34,6 @@ const scale = Number(option('scale', '2'))
 const chromePath = option('chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
 const WINDOW = { width: 1280, height: 850 }
 const MARGIN = 12
-const mockStages = ['launch', 'working', 'approval', 'question', 'finalizing', 'settled']
 
 if (!existsSync(chromePath)) throw new Error(`Chrome not found at ${chromePath}. Pass --chrome <path>.`)
 
@@ -48,14 +47,6 @@ const fixtureIds = walk(source)
   .map((file) => relative(source, file).replace(/\.fixture\.tsx$/, ''))
   .sort()
   .filter((id) => !only || `fixtures/${id}`.includes(only))
-const windows = mockStages
-  .flatMap((stage) =>
-    themes.map((theme) => ({
-      name: `app/${stage}.${theme}`,
-      url: `${origin}/mock.html?scenario=m1&stage=${stage}&profile=ready&theme=${theme}&motion=reduced&checks=ready`
-    }))
-  )
-  .filter((job) => !only || job.name.includes(only))
 
 /** A minimal Chrome DevTools Protocol client over the browser's WebSocket. */
 function connect(url) {
@@ -218,16 +209,6 @@ try {
         })
       }
     }
-  }
-  for (const job of windows) {
-    await attempt(job.name, async () => {
-      await viewport(WINDOW.width, WINDOW.height)
-      await page('Page.navigate', { url: job.url })
-      await waitFor(() => evaluate(`Boolean(document.querySelector('[data-slot="app-shell"]'))`), job.name)
-      await evaluate(`document.fonts.ready.then(() => true)`)
-      await sleep(900)
-      await save(job.name)
-    })
   }
   mkdirSync(out, { recursive: true })
   writeFileSync(join(out, 'index.json'), JSON.stringify({ origin, scale, themes, palettes, captured }, null, 2))

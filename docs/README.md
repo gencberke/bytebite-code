@@ -38,17 +38,15 @@ Run from the repository root. Test selection and commands live in testing.
 | `pnpm install` | Install pinned workspace dependencies. |
 | `pnpm check` | Run every static, app, engine and native check and report each result; see [testing](testing.md#command-routes). Opens test windows. |
 | `pnpm check --quick` | The same without the native app run: no windows, a few minutes, safe beside other work. Not a full pass. |
-| `pnpm dev:mock` | Legacy isolated mock reference at `/mock.html`; frozen product simulation, no provider or real store. |
 | `pnpm test:engine --suite <target> [--test <name>]` | Run one staged engine suite/test; unknown or ambiguous selections fail. |
 | `pnpm check:rust-boundaries` | Reject forbidden Rust normal/build dependency paths. |
 | `pnpm test:tooling` | Check boundary and engine-selector behavior. |
 | `pnpm test:app` | Check controller, history and source ordering and reset behavior on the real source. |
 | `pnpm --dir apps/desktop test` | Run the rendered-component tests (`apps/desktop/tests/*.test.tsx`). |
-| `pnpm test:native --mock` | Replay retained legacy mock cases in isolated native WebKit; not a new-feature delivery gate. |
 | `pnpm dev` | Build the runtime launcher and run the ordinary native app (`tauri dev`); providers are detected at runtime. |
 | `pnpm --dir apps/desktop fixtures` | Open the design fixture gallery. |
 | `pnpm check:ui` | Reject class names that break the mechanical rules of the [style guide](design/STYLEGUIDE.md#verifying-ui-work). |
-| `node scripts/ui-capture.mjs --out <folder>` | Needs a desktop Vite server already running at `--origin` (default `http://127.0.0.1:5179`, which no package script serves): start `pnpm --dir apps/desktop exec vite --host 127.0.0.1 --port 5179 --strictPort`, or point `--origin` at another running server. Capture every fixture state and mock stage, light and dark, for before/after pictures of a UI change; `--palettes neutral,warm,cool` adds the color themes. |
+| `node scripts/ui-capture.mjs --out <folder>` | Needs a desktop Vite server already running at `--origin` (default `http://127.0.0.1:5179`, which no package script serves): start `pnpm --dir apps/desktop exec vite --host 127.0.0.1 --port 5179 --strictPort`, or point `--origin` at another running server. Capture every fixture state, light and dark, for before/after pictures of a UI change; `--palettes neutral,warm,cool` adds the color themes. |
 | `pnpm --dir apps/desktop cosmos` | Open opt-in interactive component previews; see [UI tooling](workflows/ui-tooling.md). |
 | `pnpm --dir apps/desktop check:cosmos` | Typecheck previews and run selected SDK pattern checks. |
 | `pnpm --dir apps/desktop test:ui-patterns` | Run the selected UI SDK pattern checks. |

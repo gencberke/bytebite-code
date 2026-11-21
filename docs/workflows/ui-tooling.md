@@ -79,7 +79,7 @@ dependencies. Cosmos source is outside the app TypeScript project and has its ow
 by both relevant projects. Keep SDK testing imports in Cosmos or test files,
 outside product entry points and `*.fixture.tsx` gallery modules.
 
-The app, mock and gallery import `styles/app.css`, which imports the shared
+The app and gallery import `styles/app.css`, which imports the shared
 `main.css` tokens/styles but excludes `apps/desktop/cosmos` from production
 Tailwind scanning. Cosmos imports `main.css` directly, so its preview-only
 classes, project tokens and theme variants still work. Cosmos also has a

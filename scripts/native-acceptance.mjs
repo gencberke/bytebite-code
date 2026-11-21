@@ -88,25 +88,23 @@ if (!process.argv.includes('--runner')) {
               ? process.argv.includes('--live')
                 ? 'live-claude'
                 : 'claude'
-              : process.argv.includes('--mock')
-                ? 'mock'
-                : process.argv.includes('--paged-history')
-                  ? 'paged-history'
-                  : process.argv.includes('--ui-parity')
-                    ? 'ui-parity'
-                    : process.argv.includes('--ui-focus')
-                      ? 'ui-focus'
-                      : process.argv.includes('--projects')
-                        ? 'projects'
-                        : process.argv.includes('--continuation')
-                          ? 'continuation'
-                          : process.argv.includes('--foundation')
-                            ? 'foundation'
-                            : process.argv.includes('--live')
-                              ? 'live-codex'
-                              : process.argv.includes('--codex')
-                                ? 'codex'
-                                : 'deterministic'
+              : process.argv.includes('--paged-history')
+                ? 'paged-history'
+                : process.argv.includes('--ui-parity')
+                  ? 'ui-parity'
+                  : process.argv.includes('--ui-focus')
+                    ? 'ui-focus'
+                    : process.argv.includes('--projects')
+                      ? 'projects'
+                      : process.argv.includes('--continuation')
+                        ? 'continuation'
+                        : process.argv.includes('--foundation')
+                          ? 'foundation'
+                          : process.argv.includes('--live')
+                            ? 'live-codex'
+                            : process.argv.includes('--codex')
+                              ? 'codex'
+                              : 'deterministic'
       },
       null,
       2
@@ -193,7 +191,7 @@ if (!process.argv.includes('--runner')) {
     }
     await writeFile(join(run, 'staging.json'), JSON.stringify(stage, null, 2))
     console.log(
-      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--work-modes') ? (process.argv.includes('--live') ? 'WML-Codex and WML-Claude' : 'WM-Codex and WM-Claude') : process.argv.includes('--claude') ? (process.argv.includes('--live') ? 'CL1–CL6' : 'CS1–CS6') : process.argv.includes('--paged-history') ? 'PH1–PH9 native cases' : process.argv.includes('--projects') ? 'PJ1–PJ6 and migration' : process.argv.includes('--continuation') ? (process.argv.includes('--live') ? 'LT1–LT2' : 'T1–T8') : process.argv.includes('--mock') ? 'Mock journey walkthroughs' : process.argv.includes('--ui-parity') ? 'UI parity captures' : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--foundation') ? 'N1–N5' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'C1–C6, H1–H5, N1–N5, PH1–PH9, T1–T8, PJ1–PJ6, controls, M1 closeout, CS1–CS6, WM and test-adapter A2/A5'} in native WebKit`
+      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--work-modes') ? (process.argv.includes('--live') ? 'WML-Codex and WML-Claude' : 'WM-Codex and WM-Claude') : process.argv.includes('--claude') ? (process.argv.includes('--live') ? 'CL1–CL6' : 'CS1–CS6') : process.argv.includes('--paged-history') ? 'PH1–PH9 native cases' : process.argv.includes('--projects') ? 'PJ1–PJ6 and migration' : process.argv.includes('--continuation') ? (process.argv.includes('--live') ? 'LT1–LT2' : 'T1–T8') : process.argv.includes('--ui-parity') ? 'UI parity captures' : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--foundation') ? 'N1–N5' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'C1–C6, H1–H5, N1–N5, PH1–PH9, T1–T8, PJ1–PJ6, controls, M1 closeout, CS1–CS6, WM and test-adapter A2/A5'} in native WebKit`
     )
     result = spawnSync(
       process.execPath,
@@ -215,7 +213,6 @@ if (!process.argv.includes('--runner')) {
         ...(process.argv.includes('--ui-focus') ? ['--ui-focus'] : []),
         ...(process.argv.includes('--ui-parity') ? ['--ui-parity'] : []),
         ...(process.argv.includes('--paged-history') ? ['--paged-history'] : []),
-        ...(process.argv.includes('--mock') ? ['--mock'] : []),
         ...(process.argv.includes('--case') ? ['--case', process.argv[process.argv.indexOf('--case') + 1]] : [])
       ],
       {
@@ -288,9 +285,8 @@ const build = {
   arch: process.arch,
   node: process.version,
   caseSelection: process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : 'all',
-  configuration: process.argv.includes('--mock')
-    ? 'acceptance mock host + isolated store; native WebKit mock.html; simulated source, no startup checks, page IPC or provider work'
-    : 'acceptance feature + tauri.acceptance.conf.json; embedded WebDriver, bundled frontend, real IPC; no mocks'
+  configuration:
+    'acceptance feature + tauri.acceptance.conf.json; embedded WebDriver, bundled frontend, real IPC; no mocks'
 }
 await writeFile(join(run, 'build.json'), JSON.stringify(build, null, 2))
 await copyFile('apps/desktop/src-tauri/tauri.acceptance.conf.json', join(run, 'tauri.acceptance.conf.json'))
@@ -336,10 +332,6 @@ try {
       status: 'passed',
       results: 'claude/results.json'
     })
-  } else if (process.argv.includes('--mock')) {
-    const { runMockJourneys } = await import('../tests/native/mock-journeys.mjs')
-    await runMockJourneys({ service, binary, run: join(run, 'mock'), only: selectedCase })
-    results.push({ suite: 'mock', status: 'passed', results: 'mock/results.json' })
   } else if (process.argv.includes('--paged-history')) {
     const { runPagedHistoryAcceptance } = await import('../tests/native/ui-parity.mjs')
     await runPagedHistoryAcceptance({ service, binary, run: join(run, 'paged-history'), only: selectedCase })

@@ -539,24 +539,15 @@ fn main() {
                     error,
                 ),
             };
-            // The isolated native mock harness uses no provider capability.
-            // Ordinary builds always perform automatic startup checks.
-            #[cfg(feature = "acceptance")]
-            let automatic_checks =
-                std::env::var("SPHYRNA_ACCEPTANCE_MODE").as_deref() != Ok("mock");
-            #[cfg(not(feature = "acceptance"))]
-            let automatic_checks = true;
             let checks_engine = engine.clone();
             if let Some(window) = app.get_webview_window("main") {
                 window_appearance::follow(engine.clone(), window);
             }
             app.manage(engine);
             app.manage(errors);
-            if automatic_checks {
-                tauri::async_runtime::spawn(async move {
-                    checks_engine.start_provider_checks();
-                });
-            }
+            tauri::async_runtime::spawn(async move {
+                checks_engine.start_provider_checks();
+            });
             #[cfg(feature = "acceptance")]
             if let Some(dir) = std::env::var_os("SPHYRNA_CONTROL_DIR") {
                 let _ = std::fs::write(

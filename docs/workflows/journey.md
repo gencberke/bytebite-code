@@ -22,10 +22,10 @@ do not quietly weaken the reference. A future-milestone fixture does not bring
 that capability forward. Small fixes with settled behavior need focused checks,
 not a new plan.
 
-The legacy mock entry and `MockWorld` still exist; freeze product simulation
-expansion. Preserve source ports, narrow test doubles and recorded evidence.
-Migrate useful cases when the corresponding real flow exists and retire the mock
-only after its obligations are preserved. Historical mock acceptance is not a
+The browser mock entry and its native suite are retired (D-56); the remaining
+`MockWorld` code goes with the controller's mock-only branches. Add no product
+simulation. Preserve source ports, narrow test doubles and recorded evidence.
+Historical mock acceptance is not a
 mandatory gate for real integration.
 
 ## Design and engine on separate tracks

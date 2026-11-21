@@ -21,6 +21,8 @@ test('documented native invocations are accepted', () => {
 test('an unknown flag is refused by name', () => {
   assert.throws(() => parseNativeArguments(['--built', '--project']), /Unknown argument '--project'/)
   assert.throws(() => parseNativeArguments(['PJ1']), /Unknown argument 'PJ1'/)
+  // The retired mock suite (D-56) is refused like any other unknown flag.
+  assert.throws(() => parseNativeArguments(['--mock']), /Unknown argument '--mock'/)
 })
 
 test('several flags merged into one shell word are refused, not run as the full suite', () => {
