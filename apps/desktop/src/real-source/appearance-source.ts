@@ -4,20 +4,16 @@ import {
   type AppearanceSource,
   type AppearanceState
 } from '../app-source/appearance-source.ts'
-import type {
-  AppearancePreferences,
-  Command,
-  CommandReceipt,
-  EngineEvent,
-  SettingsSnapshot
-} from '../generated/contracts'
+import type { AppearancePreferences, Command, CommandReceipt, SettingsSnapshot } from '../generated/contracts'
 
 /** The settings key shared with the host (`APPEARANCE_SETTING_KEY` in the contracts). */
-const key = 'appearance'
+export const appearanceKey = 'appearance'
+const key = appearanceKey
 
 /**
- * Appearance in the engine's settings store. The host applies the window material from the same
- * setting, so saving here is the only write; both sides follow the engine's change.
+ * Appearance in the engine's settings store, fed by the settings store's reads and events. The host
+ * applies the window material from the same setting, so saving here is the only write; both sides
+ * follow the engine's change.
  */
 export class RealAppearance implements AppearanceSource {
   private state: AppearanceState = {
@@ -33,37 +29,25 @@ export class RealAppearance implements AppearanceSource {
   private failed: AppearancePreferences | null = null
   private readonly listeners = new Set<() => void>()
   private readonly submit: (command: Command) => Promise<CommandReceipt>
-  private readonly readSettings: () => Promise<SettingsSnapshot>
   private readonly commandId: () => string
 
-  constructor(
-    submit: (command: Command) => Promise<CommandReceipt>,
-    readSettings: () => Promise<SettingsSnapshot>,
-    commandId: () => string
-  ) {
+  constructor(submit: (command: Command) => Promise<CommandReceipt>, commandId: () => string) {
     this.submit = submit
-    this.readSettings = readSettings
     this.commandId = commandId
   }
 
-  /** Reads the saved value. Startup awaits this so the first paint already has the theme. */
-  async load() {
-    try {
-      const snapshot = await this.readSettings()
-      if (snapshot.sequence < this.sequence) return
-      this.sequence = snapshot.sequence
-      const committed = appearanceFromSetting(snapshot.settings.find((setting) => setting.key === key)?.value)
-      this.set({ committed, draft: this.pending ? this.state.draft : committed })
-    } catch {
-      // Without a store the defaults stay in use; a later save reports the store's error.
-    }
+  /** Adopts a settings read unless an event already carried a newer value. */
+  snapshot(snapshot: SettingsSnapshot) {
+    if (snapshot.sequence < this.sequence) return
+    this.sequence = snapshot.sequence
+    const committed = appearanceFromSetting(snapshot.settings.find((setting) => setting.key === key)?.value)
+    this.set({ committed, draft: this.pending ? this.state.draft : committed })
   }
 
-  event(event: EngineEvent) {
-    const update = event.update
-    if (event.sequence <= this.sequence) return
-    if (update.kind === 'settingChanged' && update.setting.key === key) this.adopt(event.sequence, update.setting.value)
-    else if (update.kind === 'settingRemoved' && update.key === key) this.adopt(event.sequence, undefined)
+  /** A change of the appearance setting; `undefined` is its removal. */
+  setting(sequence: number, value: unknown) {
+    if (sequence <= this.sequence) return
+    this.adopt(sequence, value)
   }
 
   read() {

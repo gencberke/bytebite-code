@@ -108,10 +108,10 @@ still present. The installer ran zero times.
 | Each streamed fragment recomputes the byte cost of every resident row and re-sorts the rows of its page | `app/history-page-state.ts:236-249` (lead) |
 | Live detail exists only for the selected Session; events of other Sessions are dropped apart from summary fields | `app/session-history-state.ts:380`, `app/session-control-state.ts:152` (lead) |
 | App-wide single slots: two error slots, `sending`, `configuring`, the Changes panel's Session, the revert operation | `app/composer-flow.ts:17-23`, `real-source/work-control-source.ts:84` |
-| Three readers each call `read_settings` and fence their own sequence | `real-source/session-source.ts:76-90` |
+| Three readers each call `read_settings` and fence their own sequence. Done under [GEN-175](https://linear.app/gencberke/issue/GEN-175): one settings store reads once and feeds the three views | `real-source/settings-store.ts` |
 | `session-screen.tsx` is 1,035 lines and holds derivation, command construction, effects and copy next to composition | `screens/session-screen.tsx` |
 | Every feature is written twice: 17 port files, and a 1,276-line mock world that simulates engine rules; the controller and screen branch on mock-only capabilities. Done under [GEN-173](https://linear.app/gencberke/issue/GEN-173): the mock world, its ports and the mock-only branches are gone | `app-source/`, `mock/mock-world.ts` (removed) |
-| Lint enforces import boundaries but not copy, state or effects in `screens/`, nor `app/` importing `components/` | `eslint.config.mjs` |
+| Lint enforces import boundaries but not copy, state or effects in `screens/`; `app/` importing `components/` is rejected since [GEN-175](https://linear.app/gencberke/issue/GEN-175) | `eslint.config.mjs` |
 
 ### Tests and evidence
 

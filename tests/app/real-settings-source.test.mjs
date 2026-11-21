@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { RealSettings } from '../../apps/desktop/src/real-source/settings-source.ts'
+import { SettingsStore } from '../../apps/desktop/src/real-source/settings-store.ts'
 import { partialWire } from './wire-fixture.ts'
 /** @import { CommandReceipt, EngineEvent, SettingsSnapshot } from '../../apps/desktop/src/generated/contracts.ts' */
 
@@ -26,7 +26,13 @@ const receipt = (accepted, error = null) => partialWire({ accepted, error })
  */
 function source({ read = async () => snapshot(0), submit = async () => receipt(true) } = {}) {
   let id = 0
-  return new RealSettings(submit, read, () => String(++id))
+  const store = new SettingsStore(submit, read, () => String(++id))
+  // The settings form as a view of the store, which owns the reads and events.
+  return Object.assign(store.settings, {
+    load: () => store.load(),
+    /** @param {EngineEvent} event */
+    event: (event) => store.event(event)
+  })
 }
 
 test('startup read can be retried and each key rejects stale reads, changes and removals independently', async () => {

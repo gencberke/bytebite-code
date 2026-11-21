@@ -10,9 +10,7 @@ import { listen } from '@tauri-apps/api/event'
 import type { AttachmentDragEvent } from '@/app-source/attachment-source'
 import { RealAttachments } from './attachment-source'
 import { RealWorkspaceChanges } from './workspace-changes-source'
-import { RealAppearance } from './appearance-source'
-import { RealSidePanels } from './side-panel-source'
-import { RealSettings } from './settings-source'
+import { SettingsStore } from './settings-store'
 import { RealDiagnostics } from './diagnostics-source'
 import { EditorAttempts } from '@/app/editor-attempts'
 
@@ -25,7 +23,10 @@ const messageCommands = new Set<Command['kind']>([
   'submitAttachedMessage'
 ])
 
-export function createRealSessionSource(): SessionSource & { appearance: RealAppearance } {
+export function createRealSessionSource(): SessionSource & {
+  appearance: SettingsStore['appearance']
+  settingsStore: SettingsStore
+} {
   let closed = false
   let fixtureFolder: boolean | undefined
   let draftGeneration = 0
@@ -86,17 +87,7 @@ export function createRealSessionSource(): SessionSource & { appearance: RealApp
   const conversation = createRealConversationSource(submit)
   const workControl = createRealWorkControlSource(submit)
   const workspaceChanges = new RealWorkspaceChanges((sessionId) => invoke('read_workspace_changes', { sessionId }))
-  const appearance = new RealAppearance(
-    submit,
-    () => invoke('read_settings'),
-    () => crypto.randomUUID()
-  )
-  const sidePanels = new RealSidePanels(
-    submit,
-    () => invoke('read_settings'),
-    () => crypto.randomUUID()
-  )
-  const settings = new RealSettings(
+  const settingsStore = new SettingsStore(
     submit,
     () => invoke('read_settings'),
     () => crypto.randomUUID()
@@ -119,12 +110,13 @@ export function createRealSessionSource(): SessionSource & { appearance: RealApp
   )
   const editor = new EditorAttempts((request) => invoke('open_editor', { request }))
   return {
-    appearance,
+    appearance: settingsStore.appearance,
     attachments,
     diagnostics,
     editor,
-    settings,
-    sidePanels,
+    settings: settingsStore.settings,
+    settingsStore,
+    sidePanels: settingsStore.sidePanels,
     historyReader: realHistoryReader,
     providers,
     conversation,
@@ -141,13 +133,8 @@ export function createRealSessionSource(): SessionSource & { appearance: RealApp
     captureAttachedDraft,
     connect(observer) {
       if (closed) throw new Error('Session source is closed.')
-      let loadSettings = true
       const connection = connectEngine(
         (snapshot) => {
-          if (loadSettings) {
-            loadSettings = false
-            void settings.load()
-          }
           fixtureFolder ??= Boolean(
             import.meta.env?.VITE_SPHYRNA_ACCEPTANCE === '1' && snapshot.draft?.workspace && !snapshot.draft.projectId
           )
@@ -162,17 +149,13 @@ export function createRealSessionSource(): SessionSource & { appearance: RealApp
         },
         (event) => {
           if (event.update.kind === 'providerUpdatesChanged') providers.updateMaintenance(event.update.updates)
-          settings.event(event)
-          appearance.event(event)
-          sidePanels.event(event)
+          settingsStore.event(event)
           conversation.event(event)
           observer.event(event)
           workspaceChanges.event(event)
         },
         () => {
-          loadSettings = true
-          void appearance.load()
-          void sidePanels.load()
+          void settingsStore.load()
           conversation.resync()
           workspaceChanges.resync()
           observer.resync()
@@ -189,7 +172,7 @@ export function createRealSessionSource(): SessionSource & { appearance: RealApp
           if (closed) return
           closed = true
           connection.close()
-          settings.close()
+          settingsStore.close()
           diagnostics.close()
           editor.close()
           attachments.close()

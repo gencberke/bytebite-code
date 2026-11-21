@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { RealAppearance } from '../../apps/desktop/src/real-source/appearance-source.ts'
+import { SettingsStore } from '../../apps/desktop/src/real-source/settings-store.ts'
 
 const saved = {
   mode: 'dark',
@@ -28,8 +28,14 @@ const snapshot = (sequence, value) => ({
 let id = 0
 const commandId = () => `command-${++id}`
 
+/** The appearance view of a settings store, which owns the reads and events. */
+function appearanceSource(submit, read, commandId) {
+  const store = new SettingsStore(submit, read, commandId)
+  return Object.assign(store.appearance, { load: () => store.load(), event: (event) => store.event(event) })
+}
+
 test('a saved value from another version keeps the fields it can read and defaults the rest', async () => {
-  const source = new RealAppearance(
+  const source = appearanceSource(
     async (command) => receipt(command),
     async () =>
       snapshot(4, { ...saved, colorTheme: 'sepia', transparency: 7, material: 'mica', motion: 'slow', extra: true }),
@@ -49,7 +55,7 @@ test('a saved value from another version keeps the fields it can read and defaul
 test('a failed save returns the window to the saved appearance and Retry stores the attempted value', async () => {
   const sent = []
   let refuse = true
-  const source = new RealAppearance(
+  const source = appearanceSource(
     async (command) => {
       sent.push(command)
       return refuse ? receipt(command, { accepted: false, error: 'Storage is unavailable' }) : receipt(command)
@@ -74,7 +80,7 @@ test('a failed save returns the window to the saved appearance and Retry stores 
 
 test('an old failure cannot replace a newer appearance choice that is still saving', async () => {
   const requests = []
-  const source = new RealAppearance(
+  const source = appearanceSource(
     (command) => new Promise((resolve) => requests.push({ command, resolve })),
     async () => snapshot(1, saved),
     commandId
@@ -97,7 +103,7 @@ test('an old failure cannot replace a newer appearance choice that is still savi
 })
 
 test('changes older than the read are ignored and newer ones, including removal, are adopted', async () => {
-  const source = new RealAppearance(
+  const source = appearanceSource(
     async (command) => receipt(command),
     async () => snapshot(10, saved),
     commandId

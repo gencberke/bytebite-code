@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { RealSidePanels } from '../../apps/desktop/src/real-source/side-panel-source.ts'
+import { SettingsStore } from '../../apps/desktop/src/real-source/settings-store.ts'
 
 const receipt = (command) => ({
   commandId: command.commandId,
@@ -17,9 +17,15 @@ const snapshot = (sequence, value) => ({
 let id = 0
 const commandId = () => `command-${++id}`
 
+/** The side panels view of a settings store, which owns the reads and events. */
+function sidePanelSource(submit, read, commandId) {
+  const store = new SettingsStore(submit, read, commandId)
+  return Object.assign(store.sidePanels, { load: () => store.load(), event: (event) => store.event(event) })
+}
+
 test('a restart reopens each Session on the panel it left, dropping entries that do not decode', async () => {
   const stored = { a: { open: true, tool: 'changes' }, b: { open: false }, c: { open: 'yes' }, d: 7 }
-  const source = new RealSidePanels(
+  const source = sidePanelSource(
     async (command) => receipt(command),
     async () => snapshot(3, stored),
     commandId
@@ -30,7 +36,7 @@ test('a restart reopens each Session on the panel it left, dropping entries that
 
 test('a change shows at once, is saved under one key and survives the echo of an older save', async () => {
   const requests = []
-  const source = new RealSidePanels(
+  const source = sidePanelSource(
     (command) => new Promise((resolve) => requests.push({ command, resolve })),
     async () => snapshot(1, {}),
     commandId

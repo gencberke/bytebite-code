@@ -6,7 +6,7 @@ import {
   type SettingsState,
   type TitleModelSelection
 } from '../app-source/settings-source.ts'
-import type { Command, CommandReceipt, EngineEvent, SettingsSnapshot } from '../generated/contracts'
+import type { Command, CommandReceipt, SettingsSnapshot } from '../generated/contracts'
 
 type Values = Required<Pick<SettingsState['draft'], 'autoContinue' | 'detail' | 'titleModel' | 'editor'>>
 const keys = ['general.autoContinue', 'sessionView', 'titleModel', 'editor'] as const
@@ -91,11 +91,19 @@ function settingValue(key: Key, values: SettingsState['draft']) {
   }
 }
 
+function isKey(key: string): key is Key {
+  return (keys as readonly string[]).includes(key)
+}
+
 function errorText(error: unknown, fallback: string) {
   return error instanceof Error ? error.message || fallback : typeof error === 'string' && error ? error : fallback
 }
 
-/** The engine owns committed preferences. The form holds edits while their writes settle. */
+/**
+ * The engine owns committed preferences. The form holds edits while their writes settle. The settings
+ * store feeds its reads and events; after an accepted write this view reads the settings itself,
+ * because a receipt carries no settings sequence.
+ */
 export class RealSettings implements SettingsSource {
   private state: SettingsState = {
     draft: defaults,
@@ -115,22 +123,24 @@ export class RealSettings implements SettingsSource {
   // Keep refused drafts out of the write queue until the user edits or retries them.
   private readonly refusals = new Map<Key, { revision: number; error: string }>()
   private revision = 0
-  private loadGeneration = 0
   private writing = false
   private closed = false
   // A failed transport can hide an accepted write. Replay the exact command before sending new edits.
   private uncertain?: { write: Write; error: string }
   private readonly submit: (command: Command) => Promise<CommandReceipt>
   private readonly readSettings: () => Promise<SettingsSnapshot>
+  private readonly reload: () => void
   private readonly commandId: () => string
 
   constructor(
     submit: (command: Command) => Promise<CommandReceipt>,
     readSettings: () => Promise<SettingsSnapshot>,
+    reload: () => void,
     commandId: () => string
   ) {
     this.submit = submit
     this.readSettings = readSettings
+    this.reload = reload
     this.commandId = commandId
   }
 
@@ -146,34 +156,30 @@ export class RealSettings implements SettingsSource {
     this.listeners.clear()
   }
 
-  async load() {
+  /** A settings read started; a failed earlier read shows as loading again. */
+  loading() {
     if (this.closed) return
-    const generation = ++this.loadGeneration
     if (this.state.load) this.publish({ load: { status: 'loading' } })
-    try {
-      const snapshot = await this.readSettings()
-      if (this.closed || generation !== this.loadGeneration) return
-      this.applySnapshot(snapshot)
-      this.publish({ load: undefined })
-      if (!this.uncertain) void this.flush()
-    } catch (error) {
-      if (!this.closed && generation === this.loadGeneration)
-        this.publish({ load: { status: 'error', error: errorText(error, 'Settings could not be read.') } })
-    }
   }
 
-  event(event: EngineEvent) {
+  /** The latest settings read arrived. Edits made meanwhile start saving. */
+  loaded(snapshot: SettingsSnapshot) {
     if (this.closed) return
-    const update = event.update
-    if (update.kind !== 'settingChanged' && update.kind !== 'settingRemoved') return
-    const key = update.kind === 'settingChanged' ? update.setting.key : update.key
-    if (key !== 'general.autoContinue' && key !== 'sessionView' && key !== 'titleModel' && key !== 'editor') return
-    const next = this.adopt(
-      this.state,
-      key,
-      update.kind === 'settingChanged' ? update.setting.value : undefined,
-      event.sequence
-    )
+    this.applySnapshot(snapshot)
+    this.publish({ load: undefined })
+    if (!this.uncertain) void this.flush()
+  }
+
+  /** The latest settings read failed; Retry reads again. */
+  loadFailed(error: unknown) {
+    if (!this.closed)
+      this.publish({ load: { status: 'error', error: errorText(error, 'Settings could not be read.') } })
+  }
+
+  /** A change of any setting; `undefined` is its removal. Keys this form does not own are ignored. */
+  setting(key: string, sequence: number, value: unknown) {
+    if (this.closed || !isKey(key)) return
+    const next = this.adopt(this.state, key, value, sequence)
     if (next !== this.state) this.publish(next)
   }
 
@@ -199,7 +205,7 @@ export class RealSettings implements SettingsSource {
   }
 
   retry() {
-    if (this.state.load?.status === 'error') void this.load()
+    if (this.state.load?.status === 'error') this.reload()
     else if (this.state.status === 'error') {
       for (const [key, { revision }] of this.refusals) this.edits.set(key, revision)
       void this.flush()
