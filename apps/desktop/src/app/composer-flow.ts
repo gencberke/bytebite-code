@@ -7,7 +7,7 @@ import type {
   NativeAttachmentSource
 } from '../app-source/attachment-source'
 import { UnconfirmedCommand, type SessionSource } from '../app-source/session-source.ts'
-import type { ComposerBlock } from '../components/composer/composer-availability'
+import type { SendBlock } from './send-block'
 import type { AttachedMessageTarget, Command, CommandReceipt } from '../generated/contracts'
 
 export type ComposerSendMode = 'send' | 'queue' | 'steer'
@@ -26,7 +26,7 @@ type ComposerContext = {
   /** The engine's draft revision a first message is written against. */
   draftRevision?: string | null
   turnId?: string
-  block?: ComposerBlock
+  block?: SendBlock
   isCurrent?: () => boolean
   canSubmitDraft?: () => boolean
   /** Runs as a send starts. */

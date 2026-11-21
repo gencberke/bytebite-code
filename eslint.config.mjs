@@ -39,6 +39,16 @@ export default tseslint.config(
     )
   },
   {
+    // Stores and controllers produce domain state; screens map it to component view types.
+    // main.tsx is the composition root that mounts the screen tree, so it may import components.
+    files: [`${src}/app/**/*.ts`, `${src}/app/**/*.tsx`],
+    ignores: [`${src}/app/main.tsx`],
+    rules: restrict({
+      regex: segment('components'),
+      message: 'Stores and controllers do not import components. Map their state to a view type in a screen.'
+    })
+  },
+  {
     files: ['scripts/**/*.mjs', 'tests/**/*.mjs', '*.mjs'],
     languageOptions: { globals: { process: 'readonly', console: 'readonly', document: 'readonly' } }
   }

@@ -13,7 +13,7 @@ import { SessionHistoryState } from './session-history-state.ts'
 import { HistoryCacheBudget, HistoryReadPool } from './history-cache-budget.ts'
 import type { PlatformSource } from '../app-source/platform-source'
 import type { SessionConnection, SessionSource } from '../app-source/session-source'
-import type { ComposerBlock } from '../components/composer/composer-availability'
+import type { SendBlock } from './send-block'
 import type { ConversationState, QuestionAnswer, QuestionRequest } from '../app-source/conversation-source'
 import type { WorkControlState, WorkOptions } from '../app-source/work-control-source'
 import type { CommandReceipt } from '../generated/contracts'
@@ -685,7 +685,7 @@ export class SessionController {
     )
   }
 
-  get block(): ComposerBlock | undefined {
+  get block(): SendBlock | undefined {
     const { snapshot, control, selected, selectionPending, configurePending, workspaceDraft } = this.state
     const setup = snapshot?.draft
     const providers = this.source.providers?.read()

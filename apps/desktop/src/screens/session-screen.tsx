@@ -56,7 +56,7 @@ import { useSidePanel } from '@/components/side-panel/use-side-panel'
 import { changesTool, sidePanelStore } from './side-panel-mapping'
 import type { HistoryItem, SessionSummary } from '@/generated/contracts'
 import { useShortcuts } from '@/lib/use-shortcuts'
-import { composerTurn } from './composer-mapping'
+import { composerBlock, composerTurn } from './composer-mapping'
 import { approvalView, awaitingTitle } from './request-mapping'
 import { SessionSidebar } from './session-sidebar'
 import {
@@ -191,7 +191,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
         void controller.workAction(() => workSource.configureDraft!(patch, controller.commandId()))
   const workingTurn = turn?.status === 'working' || turn?.status === 'stopping'
   const queueMode = !!control && (workingTurn || control.queue.length > 0)
-  const block = controller.block?.kind === 'turn-working' && control ? undefined : controller.block
+  const sendBlock = controller.block
+  const block = sendBlock?.kind === 'turn-working' && control ? undefined : composerBlock(sendBlock)
   const provider = instance?.provider ?? session?.provider ?? setup?.provider ?? 'Codex'
   const allSessions = orderedSessions(snapshot?.sessions ?? [])
   sessionIds.current = new Set(allSessions.map((row) => row.id))
