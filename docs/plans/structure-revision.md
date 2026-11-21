@@ -740,8 +740,31 @@ and release performance still need their own evidence.
   `f91ce57`). Paired run `artifacts/measure/2026-11-21T10-13-00.709Z`:
   median frame 17 ms for both shapes, with one frame over budget, the
   316–331 ms settle redraw filed as
-  [GEN-179](https://linear.app/gencberke/issue/GEN-179). Still to come:
-  round close (full check, full native run, repeated measurements).
+  [GEN-179](https://linear.app/gencberke/issue/GEN-179).
+- **Round close (2026-11-21, `57340da`):** the full `pnpm check`
+  (`artifacts/check/2026-11-21T10-18-29.792Z`) passed 15 of 16 steps; the
+  native run failed in four suites. Every failure was rerun alone: `titles`,
+  `codex-progress`, `application-settings`, `restart-continuation`,
+  `attachments`, `provider-updates` and `version-broken` passed, so their
+  WebDriver timeouts in the long run were intermittent. Two fail every time,
+  also on a build without GEN-178's commits:
+  T5, where a message sent after recovery from a lost host clears the
+  composer and starts no Turn ([GEN-181](https://linear.app/gencberke/issue/GEN-181)),
+  and `claude-progress`, which still expects a three-Turn first page that
+  GEN-159 no longer produces ([GEN-182](https://linear.app/gencberke/issue/GEN-182)).
+  WM-Codex and WM-Claude could not raise their hidden test window and stay
+  unverified, as before. Release measurements, five runs of every workload
+  on the same code (`artifacts/measure/2026-11-21T10-51-31.495Z`): usable
+  window 532–795 ms median on the large stores (one first-run outlier of
+  1,982 ms), Sphyrna's share of a send about 45 ms, answer and Stop shown in
+  5–7 ms, streaming median frame 17 ms with only the GEN-179 settle frame
+  over budget, and WebContent memory after a 5 MiB output at 2.3 times its
+  start, over the 1.1 budget ([GEN-35](https://linear.app/gencberke/issue/GEN-35)).
+  Lock hold stays under the 50 ms maximum in every workload. Its 99th
+  percentile is over 5 ms only at startup (6.4 ms median, one 45.6 ms run)
+  and in the stream (4.7 ms median, up to 7.1 ms). In both, the percentile is
+  a single store open or completion commit in a small sample. The lead reads
+  this as no case for splitting the single lock.
 - **Last review:** the four defects closed on the assembled tree at
   `3c4465c`, each with a regression test that failed before its fix:
   [GEN-150](https://linear.app/gencberke/issue/GEN-150) (`e92f766`; a first
