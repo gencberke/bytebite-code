@@ -13,6 +13,7 @@ mod title_configuration;
 mod tool_activity;
 mod turn_progress;
 mod turn_run;
+mod usage_limits;
 use async_trait::async_trait;
 use runtime::{Runtime, TraceOutput};
 use serde_json::{Value, json};
@@ -389,6 +390,16 @@ impl Provider for CodexProvider {
     ) -> Result<String, String> {
         self.title(request).await
     }
+    fn reads_usage_limits(&self) -> bool {
+        true
+    }
+    async fn read_usage_limits(
+        &self,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<sphyrna_contracts::UsageLimitsReport, String> {
+        self.usage_limits(workspace, registry).await
+    }
     fn reap_runtime(&self, token: &str) -> Result<(), String> {
         let Some(trace) = self.trace_output() else {
             return runtime_job::Job::reap(token);
@@ -672,6 +683,13 @@ impl RunState {
             }
             return Ok(None);
         };
+        // Account-wide, so it carries no thread to correlate.
+        if message.get("id").is_none() && method == usage_limits::UPDATED_METHOD {
+            if let Some(update) = usage_limits::update(params) {
+                let _ = events.send(update);
+            }
+            return Ok(None);
+        }
         if message.get("id").is_none()
             && matches!(method, "thread/tokenUsage/updated" | "turn/plan/updated")
         {

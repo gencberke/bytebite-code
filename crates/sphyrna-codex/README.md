@@ -86,3 +86,9 @@ headless tests add concurrent Request/id correlation, queued-answer revocation,
 unsent-selection expiry, closed-input final-output and silent-setup shutdown
 ordering, plus double-fork/setsid cleanup for terminal, Stop and Quit. Real L
 scenarios use the actual CLI through the same native UI.
+
+Plan usage limits are read in their own owned app-server: `account/read`, then
+`account/rateLimits/read` (three seconds), mapped from the `codex` bucket. A
+running Turn forwards the account-wide `account/rateLimits/updated`
+notification as a partial update without thread correlation. The
+[usage limits spec](../../docs/specs/usage-limits.md) owns the mapping.

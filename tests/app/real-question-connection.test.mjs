@@ -109,6 +109,7 @@ const snapshot = (sequence, sessions) => ({
   sessions,
   projects: [],
   providerChecks: [],
+  usageLimits: [],
   storage: null,
   runtimeRecoveryError: null,
   providerUpdates: { checksEnabled: true, entries: [], manualCommands: [] },

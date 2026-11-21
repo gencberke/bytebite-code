@@ -342,8 +342,9 @@ grouped as store, shared data, per-Session data, live handles and fences.
 A Session's live resources (runtime, steer and answer permits, title job,
 restart offer) have one owner, `SessionLive`; workspace claims, finishing
 Sessions, admissions and engine-wide jobs stay in `State`.
-Every saved or published change goes through `Engine::transition` or
-`Engine::publish` in `lib.rs`; a module proposes changes and never writes
+Every saved or published change goes through `Engine::transition`,
+`Engine::publish` or, for an unsaved projection such as usage limits,
+`Engine::publish_projection` in `lib.rs`; a module proposes changes and never writes
 SQLite rows or the sequence itself, except the store modules named below.
 Modules import what they use explicitly; only unit-test modules import the
 parent wholesale. "Reads" and "writes" name `State` fields used directly.
@@ -367,6 +368,7 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `provider_maintenance` | Provider update notices, probes, installs and the updating gate | providers, checks, maintenance, settings | maintenance, check jobs and fences |
 | `provider_profiles` | Named provider profiles and their binding revisions | providers, fences | check fences, draft generation |
 | `provider_registry` | Provider instances, adapters and profile bindings | its own registry | its own registry |
+| `usage_limits` | Provider plan usage limits: reads after checks and on request, the refresh interval, merging Turn updates | providers, checks, maintenance, closing | its own entries, reads and interval |
 | `provider_ingest` | Turning provider events into entity changes | sessions, Session runtimes, providers | Session runtimes (usage, start) and answer permits, via `transition` otherwise |
 | `attachments`, `attachment_content` | Attachment intake, storage rows and prepared content | sessions, providers, closing | its own rows inside the commit |
 | `managed_workspace` | Engine-created workspace folders for first messages | draft, providers | nothing |
@@ -395,6 +397,7 @@ its public entry and the modules listed after it.
 | `attachments` | Message attachment kinds, inputs and prepared content |
 | `history` | Bounded read-only projections of saved Session history |
 | `turn_progress` | Turn tasks and provider-reported usage |
+| `usage_limits` | Provider plan usage windows and their snapshot entry |
 | `workspace_changes` | The workspace Changes snapshot and file changes |
 | `local_errors` | The local error log snapshot |
 | `bin/generate-contracts` | Writes or checks `apps/desktop/src/generated/contracts.ts` |
@@ -403,7 +406,7 @@ its public entry and the modules listed after it.
 
 | Module | Owns |
 | --- | --- |
-| `lib.rs` | The `Provider` and `RuntimeRegistry` traits, start requests and controls |
+| `lib.rs` | The `Provider` and `RuntimeRegistry` traits, start requests and controls, the usage-limits read |
 | `protocol` | `ProviderEvent` and the outcomes a provider reports |
 | `compatibility` | Version policy: compatibility floor and known-broken ranges |
 | `maintenance` | An adapter-proven install target and the installer interface |
@@ -436,6 +439,7 @@ its public entry and the modules listed after it.
 | `turn_progress` | Task progress and Turn usage |
 | `title`, `title_configuration` | Generated titles and whether Codex's config allows isolated titles |
 | `compatibility` | Codex's version policy |
+| `usage_limits` | Reading plan usage limits and the account update notification |
 | `attached_input` | Codex's content for attachments |
 | `measurement` | Measurement builds only: the app-server start line |
 | `bin/sphyrna-scripted-codex` | A scripted Codex peer for tests |
@@ -451,6 +455,7 @@ its public entry and the modules listed after it.
 | `turn_progress` | Task progress and Turn usage |
 | `title` | Generated titles |
 | `compatibility` | Claude Code's version policy |
+| `usage_limits` | Reading plan usage limits and the streamed rate-limit event |
 | `attached_input` | Claude's content blocks for attachments |
 
 **`sphyrna-provider-test-support`** (test providers)

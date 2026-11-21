@@ -251,6 +251,7 @@ impl Engine {
                 self.forget_installation(state, previous);
             }
             state.cancel_provider_check(previous);
+            self.forget_usage_limits(state, previous);
             *state
                 .provider_check_generations
                 .entry(previous.clone())

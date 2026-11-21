@@ -74,6 +74,17 @@ export function connectEngine(
       } else if (update.kind === 'providerUpdatesChanged') {
         snapshot.providerUpdates = update.updates
         summaryChanged = false
+      } else if (update.kind === 'usageLimitsChanged') {
+        snapshot.usageLimits = [
+          ...snapshot.usageLimits.filter((limits) => limits.providerInstance !== update.limits.providerInstance),
+          update.limits
+        ]
+        summaryChanged = false
+      } else if (update.kind === 'usageLimitsRemoved') {
+        snapshot.usageLimits = snapshot.usageLimits.filter(
+          (limits) => limits.providerInstance !== update.providerInstance
+        )
+        summaryChanged = false
       } else if (update.kind === 'draftChanged') snapshot.draft = update.draft
       else if (update.kind === 'storageChanged') snapshot.storage = update.storage
       else if (update.kind === 'runtimeRecoveryChanged') snapshot.runtimeRecoveryError = update.error

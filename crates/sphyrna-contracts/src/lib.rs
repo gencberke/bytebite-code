@@ -9,6 +9,7 @@ mod history;
 mod local_errors;
 mod session_view;
 mod turn_progress;
+mod usage_limits;
 mod workspace_changes;
 pub use appearance::*;
 pub use editor::*;
@@ -16,6 +17,7 @@ pub use history::*;
 pub use local_errors::*;
 pub use session_view::*;
 pub use turn_progress::*;
+pub use usage_limits::*;
 pub use workspace_changes::*;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -443,6 +445,8 @@ pub struct Snapshot {
     pub epoch: String,
     #[serde(default)]
     pub provider_checks: Vec<ProviderCheck>,
+    #[serde(default)]
+    pub usage_limits: Vec<ProviderUsageLimits>,
     pub projects: Vec<Project>,
     pub runtime_recovery_error: Option<String>,
     pub storage: Option<StorageState>,
@@ -535,6 +539,12 @@ pub enum EntityUpdate {
 pub enum EngineUpdate {
     ProviderUpdatesChanged {
         updates: ProviderUpdates,
+    },
+    UsageLimitsChanged {
+        limits: ProviderUsageLimits,
+    },
+    UsageLimitsRemoved {
+        provider_instance: String,
     },
     ProviderProfilesChanged {
         profiles: Vec<ProviderProfile>,
@@ -672,6 +682,11 @@ pub enum Command {
     RecheckProvider {
         command_id: String,
         provider_instance: String,
+    },
+    /// Read plan usage limits again: one instance, or every instance that reports them.
+    RefreshUsageLimits {
+        command_id: String,
+        provider_instance: Option<String>,
     },
     UpdateProviders {
         command_id: String,
@@ -830,6 +845,7 @@ impl Command {
             | Self::SteerQueuedMessage { command_id, .. }
             | Self::ConfigureWorkModes { command_id, .. }
             | Self::RecheckProvider { command_id, .. }
+            | Self::RefreshUsageLimits { command_id, .. }
             | Self::UpdateProviders { command_id, .. }
             | Self::DismissProviderUpdate { command_id, .. }
             | Self::SetProviderUpdateChecks { command_id, .. }
@@ -889,6 +905,7 @@ impl Command {
             | Self::EditProviderProfile { .. }
             | Self::RemoveProviderProfile { .. }
             | Self::RecheckProvider { .. }
+            | Self::RefreshUsageLimits { .. }
             | Self::UpdateProviders { .. }
             | Self::DismissProviderUpdate { .. }
             | Self::SetProviderUpdateChecks { .. }
@@ -1221,6 +1238,11 @@ pub fn typescript() -> String {
         ProviderUpdate::decl(&config),
         ProviderManualUpdate::decl(&config),
         ProviderUpdates::decl(&config),
+        UsageWindowKind::decl(&config),
+        UsageWindow::decl(&config),
+        UsageLimitsUnavailable::decl(&config),
+        UsageLimitsReport::decl(&config),
+        ProviderUsageLimits::decl(&config),
         DraftState::decl(&config),
         FileChange::decl(&config),
         WorkStatus::decl(&config),

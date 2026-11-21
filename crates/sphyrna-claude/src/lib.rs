@@ -6,6 +6,7 @@ mod runtime;
 mod stream;
 mod title;
 mod turn_progress;
+mod usage_limits;
 use async_trait::async_trait;
 use runtime::Runtime;
 use serde_json::{Value, json};
@@ -393,6 +394,16 @@ impl Provider for ClaudeProvider {
         request: sphyrna_provider::title::TitleRequest,
     ) -> Result<String, String> {
         self.title(request).await
+    }
+    fn reads_usage_limits(&self) -> bool {
+        true
+    }
+    async fn read_usage_limits(
+        &self,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<sphyrna_contracts::UsageLimitsReport, String> {
+        self.usage_limits(workspace, registry).await
     }
     fn reap_runtime(&self, token: &str) -> Result<(), String> {
         Job::reap(token)
@@ -841,6 +852,13 @@ async fn run_turn(
                     }
                 };
                 let kind = frame["type"].as_str().unwrap_or("");
+                // Account-wide usage, independent of this Turn's verification.
+                if kind == usage_limits::EVENT_TYPE {
+                    if let Some(update) = usage_limits::update(&frame) {
+                        let _ = events.send(update);
+                    }
+                    continue;
+                }
                 if kind == "result" {
                     if stopping {
                         return Ok(Some(Outcome::Interrupted.into()));

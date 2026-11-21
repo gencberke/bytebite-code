@@ -6,7 +6,7 @@ pub mod title;
 use async_trait::async_trait;
 use sphyrna_contracts::{
     ModelSelection, ProviderAvailability, ProviderCapabilities, ProviderCompatibility,
-    QuestionAnswer, WorkModeCatalog, WorkModes,
+    QuestionAnswer, UsageLimitsReport, WorkModeCatalog, WorkModes,
 };
 use std::{
     path::PathBuf,
@@ -200,6 +200,20 @@ pub trait Provider: Send + Sync + 'static {
     }
     /// Drop executable discovery cached by this instance, leaving already bound Turns alone.
     fn refresh_installation(&self) {}
+    /// Whether `read_usage_limits` reads the account's plan usage limits.
+    fn reads_usage_limits(&self) -> bool {
+        false
+    }
+    /// Read the signed-in account's plan usage limits in a bounded, owned
+    /// runtime that sends no model request. Like `inspect`, a started process is
+    /// registered durably and released when this future is dropped.
+    async fn read_usage_limits(
+        &self,
+        _workspace: PathBuf,
+        _registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<UsageLimitsReport, String> {
+        Err("Provider does not report usage limits".into())
+    }
     /// A separate, bounded and isolated text-generation operation.
     async fn generate_title(&self, _request: title::TitleRequest) -> Result<String, String> {
         Err("Provider does not support title generation".into())

@@ -1021,3 +1021,116 @@ async fn global_title_binding_is_independent_and_same_text_manual_rename_wins() 
     );
     assert!(!fixture.control.join("title-call").exists());
 }
+
+async fn usage_limits(
+    engine: &Engine,
+    instance: &str,
+    condition: impl Fn(&sphyrna_contracts::ProviderUsageLimits) -> bool,
+) -> sphyrna_contracts::ProviderUsageLimits {
+    let found = || {
+        engine
+            .subscribe()
+            .snapshot
+            .usage_limits
+            .into_iter()
+            .find(|limits| limits.provider_instance == instance && condition(limits))
+    };
+    wait(|| found().is_some()).await;
+    found().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_plan_limits_come_from_its_usage_read_and_a_turn_updates_them() {
+    use sphyrna_contracts::UsageWindowKind;
+    let fixture = Fixture::new();
+    fs::write(fixture.control.join("scenario"), "turn-progress").unwrap();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let limits = usage_limits(&engine, "claude", |limits| limits.checked_at_ms.is_some()).await;
+    assert_eq!(limits.provider, "Claude");
+    assert_eq!(limits.plan.as_deref(), Some("max"));
+    assert_eq!(limits.unavailable, None);
+    let windows = |limits: &sphyrna_contracts::ProviderUsageLimits| {
+        limits
+            .windows
+            .iter()
+            .map(|w| {
+                (
+                    w.id.clone(),
+                    w.kind,
+                    w.scope.clone(),
+                    w.used_percent,
+                    w.resets_at_ms,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        windows(&limits),
+        vec![
+            (
+                "five_hour".into(),
+                UsageWindowKind::Session,
+                None,
+                20.0,
+                Some(1_900_000_000_000.0)
+            ),
+            (
+                "seven_day".into(),
+                UsageWindowKind::Weekly,
+                None,
+                30.0,
+                Some(1_900_400_000_000.0)
+            ),
+            (
+                "seven_day_fable".into(),
+                UsageWindowKind::Weekly,
+                Some("Fable".into()),
+                64.5,
+                Some(1_900_400_000_000.0)
+            ),
+        ]
+    );
+
+    // The Turn's rate-limit event moves the session and weekly windows; the
+    // model-scoped window it does not report keeps its last reading.
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    let updated = usage_limits(&engine, "claude", |limits| {
+        limits
+            .windows
+            .first()
+            .is_some_and(|w| w.used_percent == 12.0)
+    })
+    .await;
+    let used: Vec<_> = updated
+        .windows
+        .iter()
+        .map(|w| (w.id.as_str(), w.used_percent))
+        .collect();
+    assert_eq!(
+        used,
+        vec![
+            ("five_hour", 12.0),
+            ("seven_day", 31.0),
+            ("seven_day_fable", 64.5)
+        ]
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_claude_account_without_plan_limits_reports_none() {
+    use sphyrna_contracts::UsageLimitsUnavailable;
+    let fixture = Fixture::new();
+    fs::write(fixture.control.join("api-key-account"), "").unwrap();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let limits = usage_limits(&engine, "claude", |limits| limits.checked_at_ms.is_some()).await;
+    assert_eq!(
+        limits.unavailable,
+        Some(UsageLimitsUnavailable::Unsupported)
+    );
+    assert!(limits.windows.is_empty());
+    engine.shutdown().await;
+}

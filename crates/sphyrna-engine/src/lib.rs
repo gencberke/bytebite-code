@@ -34,6 +34,7 @@ mod session_state;
 mod session_title;
 mod steering;
 mod turn_start;
+mod usage_limits;
 mod workspace_changes;
 use admission::{AdmissionPath, AdmissionVerdict, CheckedStart, DraftChanges, Obstacle};
 use history_store::HistoryStore;
@@ -138,6 +139,7 @@ struct State {
     providers: ProviderRegistry,
     provider_checks: BTreeMap<String, ProviderCheck>,
     maintenance: provider_maintenance::Maintenance,
+    usage: usage_limits::UsageLimits,
     draft: Option<DraftState>,
     draft_model: Option<String>,
     draft_effort: Option<String>,
@@ -185,6 +187,7 @@ impl State {
         if let Some(job) = self.startup_check_waiter.take() {
             job.abort();
         }
+        self.usage.stop();
     }
     fn cancel_provider_check(&mut self, instance: &str) {
         if let Some(job) = self.provider_check_jobs.remove(instance) {
@@ -215,6 +218,7 @@ impl State {
                 .collect(),
             epoch: self.epoch.clone(),
             provider_checks: self.provider_checks.values().cloned().collect(),
+            usage_limits: self.usage.snapshot(),
             provider_profiles: self.providers.active_profiles.clone(),
             projects: self.ordered_projects(),
             runtime_recovery_error: self
@@ -762,6 +766,7 @@ impl Engine {
             providers,
             provider_checks,
             maintenance: provider_maintenance::Maintenance::default(),
+            usage: usage_limits::UsageLimits::default(),
             provider_check_generations: HashMap::new(),
             provider_observed_versions: HashMap::new(),
             provider_check_attempted: HashSet::new(),
@@ -1089,6 +1094,15 @@ impl Engine {
             fault: Some(StorageFault::Unreadable),
         });
         state.stop_live_work();
+    }
+    /// Publish an unsaved engine-wide projection: no entity row, no receipt.
+    fn publish_projection(&self, state: &mut State, update: EngineUpdate) {
+        let Some(sequence) = state.sequence.checked_add(1) else {
+            Self::sequence_exhausted(state);
+            return;
+        };
+        state.sequence = sequence;
+        let _ = self.0.updates.send(EngineEvent { sequence, update });
     }
     fn publish(&self, state: &mut State, update: EntityUpdate) {
         let prior_header = match &update {
@@ -1696,6 +1710,11 @@ impl Engine {
             Ok(prepared_attachments) => match operation.as_ref().clone() {
                 Command::SubmitAttachedMessage { .. } => {
                     receipt.error = Some("Attached message was not prepared".into());
+                }
+                Command::RefreshUsageLimits {
+                    provider_instance, ..
+                } => {
+                    self.refresh_usage_limits(&mut state, &mut receipt, provider_instance);
                 }
                 Command::RecheckProvider {
                     provider_instance, ..
@@ -2949,6 +2968,7 @@ impl Engine {
             finishing_runtimes,
             check_jobs,
             finishing_check_jobs,
+            usage_jobs,
             title_jobs,
             startup_check_waiter,
             admissions,
@@ -2999,6 +3019,7 @@ impl Engine {
                 std::mem::take(&mut state.finishing_runtimes),
                 check_jobs,
                 std::mem::take(&mut state.finishing_check_jobs),
+                state.usage.take_jobs(),
                 std::mem::take(&mut state.finishing_title_jobs),
                 startup_check_waiter,
                 admissions,
@@ -3025,6 +3046,9 @@ impl Engine {
             let _ = job.await;
         }
         for job in finishing_check_jobs {
+            let _ = job.await;
+        }
+        for job in usage_jobs {
             let _ = job.await;
         }
         if let Some(job) = startup_check_waiter {

@@ -497,7 +497,13 @@ async fn main() {
                         else {send(json!({"id":id,"result":{"userAgent":"Scripted Codex/0.167.0","codexHome":dir,"platformFamily":std::env::consts::FAMILY,"platformOs":std::env::consts::OS}})).await;}
                     },
                     Some("initialized")=>{},
-                    Some("account/read")=>send(json!({"id":id,"result":{"account":if scenario=="setup" && !dir.join("auth-ready").exists(){Value::Null}else{json!({"type":"chatgpt","email":"fixture@example.invalid","planType":"plus"})},"requiresOpenaiAuth":true}})).await,
+                    Some("account/read")=>send(json!({"id":id,"result":{"account":if scenario=="setup" && !dir.join("auth-ready").exists(){Value::Null}else if dir.join("api-key-account").exists(){json!({"type":"apiKey"})}else{json!({"type":"chatgpt","email":"fixture@example.invalid","planType":"plus"})},"requiresOpenaiAuth":true}})).await,
+                    // Plan usage: a five-hour and a weekly window in the `codex` bucket.
+                    Some("account/rateLimits/read") if dir.join("usage-failure").exists()=>send(json!({"id":id,"error":{"code":-32603,"message":"scripted usage read failed"}})).await,
+                    Some("account/rateLimits/read")=>send(json!({"id":id,"result":{
+                        "rateLimits":{"limitId":"codex","planType":"plus","primary":{"usedPercent":42,"windowDurationMins":300,"resetsAt":1_900_000_000},"secondary":{"usedPercent":7,"windowDurationMins":10080,"resetsAt":1_900_400_000}},
+                        "rateLimitsByLimitId":null,"rateLimitResetCredits":null,"ordinaryUsageAllowed":true,"accountId":null,"rateLimitUpsell":null
+                    }})).await,
                     Some("config/read") if scenario=="setup-hold" && !dir.join("setup-ready").exists()=>journal(&dir,"setup-held",json!({})),
                     // Setup exercises frames larger than the native transport buffer, as
                     // real installed configuration and model catalogs routinely are.
@@ -578,6 +584,8 @@ async fn main() {
                                 {"step":"Write tests","status":if done {"inProgress"} else {"pending"}}
                             ]);
                             notify("turn/plan/updated",json!({"threadId":thread,"turnId":turn,"explanation":"Reported tasks","plan":steps(false)})).await;
+                            // A sparse account update: the five-hour window moved, nothing else is known.
+                            notify("account/rateLimits/updated",json!({"rateLimits":{"limitId":"codex","planType":null,"primary":{"usedPercent":55,"windowDurationMins":null,"resetsAt":null},"secondary":null}})).await;
                             let reports = if resumed {
                                 [((310,31),(50,6)), ((340,39),(30,8))]
                             } else {

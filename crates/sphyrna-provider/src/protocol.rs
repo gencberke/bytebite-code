@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use sphyrna_contracts::{
-    ApprovalOption, ItemKind, Question, TurnContextUsage, TurnTasks, TurnUsage, WorkItem,
+    ApprovalOption, ItemKind, Question, TurnContextUsage, TurnTasks, TurnUsage, UsageWindow,
+    WorkItem,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -38,6 +39,12 @@ pub enum ProviderEvent {
     UsageUpdated {
         usage: Option<TurnUsage>,
         context: Option<TurnContextUsage>,
+    },
+    /// A partial update of the account's plan usage limits, merged by window id.
+    /// It concerns the provider instance, not the Turn that carried it.
+    UsageLimitsUpdated {
+        plan: Option<String>,
+        windows: Vec<UsageWindow>,
     },
     ItemDelta {
         reference: String,

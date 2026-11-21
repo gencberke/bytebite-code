@@ -3,3 +3,9 @@
 `ClaudeProvider::installed(ExecutableSearch::environment())` discovers the installed CLI; `ClaudeProvider::new(path)` selects a specific executable. Manual is the default mode; `with_mode` also supports Accept edits and Plan. Setup checks authenticate and read the catalog without starting a Turn. Each Turn runs in an owned process.
 
 Claude's catalog does not report a default effort. The initial selection presented by the app is `medium` when available, otherwise the first supported effort; this is an app choice, not a provider-reported default. A Turn always sends its selected effort explicitly.
+
+Plan usage limits are read in the same model-free runtime as setup with the
+`get_usage` control request (`skip_behaviors`), and a Turn forwards each
+streamed `rate_limit_event` as a partial update, before and regardless of its
+workspace verification. The [usage limits spec](../../docs/specs/usage-limits.md)
+owns the mapping.

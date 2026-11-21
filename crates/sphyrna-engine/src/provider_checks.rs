@@ -13,10 +13,10 @@ use tokio::sync::broadcast;
 
 /// A neutral directory lets startup inspect a provider before a workspace exists.
 /// It is owned by this check and is removed after its provider runtime is reaped.
-struct CheckDirectory(PathBuf);
+pub(super) struct CheckDirectory(pub(super) PathBuf);
 
 impl CheckDirectory {
-    fn create() -> Result<Self, String> {
+    pub(super) fn create() -> Result<Self, String> {
         let path = std::env::temp_dir().join(format!("bytebite-code-provider-check-{}", id()));
         std::fs::create_dir(&path)
             .map_err(|error| format!("Could not create provider check directory: {error}"))?;
@@ -444,6 +444,9 @@ impl Engine {
                 engine.reconcile_update_notice(&mut state, &job_instance, &availability.version);
             }
             engine.probe_installation(&mut state, &job_instance);
+            if result.is_ok() {
+                engine.read_usage_limits(&mut state, &job_instance, true);
+            }
             if draft_generation.is_some_and(|expected| state.draft_generation == expected)
                 && let Some(mut draft) = state
                     .draft
