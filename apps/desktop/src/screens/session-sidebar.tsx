@@ -8,6 +8,7 @@ import { ProjectGroup, SessionSection } from '@/components/session-list/session-
 import { RemoveProjectDialog } from '@/components/session-list/remove-project-dialog'
 import { SessionContextMenu, SessionMenuButton, type SessionMenuActions } from '@/components/session-list/session-menu'
 import { SessionRow } from '@/components/session-list/session-row'
+import { sidebarLabels } from '@/components/session-list/session-list-wording'
 import { IconButton } from '@/components/ui/icon-button'
 import { orderedProjects, orderedSessions, projectView, sessionRow } from './session-list-mapping'
 
@@ -105,7 +106,7 @@ export function SessionSidebar({
       nav={
         <SidebarNavButton
           icon={SquarePen}
-          label="New session"
+          label={sidebarLabels.newSession}
           shortcut="new-session"
           current={!selected}
           onSelect={() => onNew()}
@@ -113,16 +114,16 @@ export function SessionSidebar({
       }
     >
       {pinned.length ? (
-        <SessionSection label="Pinned" count={pinned.length}>
+        <SessionSection label={sidebarLabels.pinned} count={pinned.length}>
           {pinned.map((session) => renderSession(session))}
         </SessionSection>
       ) : null}
       {groups.length ? (
         <SessionSection
-          label="Projects"
+          label={sidebarLabels.projects}
           action={
             onAddProject ? (
-              <IconButton size="xs" label="Add project" onClick={onAddProject}>
+              <IconButton size="xs" label={sidebarLabels.addProject} onClick={onAddProject}>
                 <Plus />
               </IconButton>
             ) : undefined
@@ -185,7 +186,9 @@ export function SessionSidebar({
         </SessionSection>
       ) : null}
       {folders.length ? (
-        <SessionSection label="Recents">{folders.map((session) => renderSession(session))}</SessionSection>
+        <SessionSection label={sidebarLabels.recents}>
+          {folders.map((session) => renderSession(session))}
+        </SessionSection>
       ) : null}
       <RemoveProjectDialog
         open={!!removing}

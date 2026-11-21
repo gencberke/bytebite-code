@@ -4,6 +4,7 @@ import type { TurnOverview } from '@/generated/contracts'
 import { SessionTurn } from '@/components/session-timeline/session-turn'
 import { TurnOutcomeNotice } from '@/components/session-timeline/state-notices'
 import { HistoryContent } from '@/components/session-timeline/history-content'
+import { turnDurationLabel } from '@/components/session-timeline/turn-wording'
 import { useHistoryText } from '@/app/use-history-text'
 import { HistoryMessage } from './history-messages'
 import { HistoryNotices, HistoryPlans, HistoryWork } from './history-work'
@@ -35,7 +36,6 @@ export function HistoryTurn({
   const model = useHistoryText(history, turn.modelId, sequence)
   const error = useHistoryText(history, turn.error ?? turn.modelId, sequence, !!turn.error)
   const seconds = Math.max(0, Math.floor(((turn.settledAtMs ?? now) - turn.startedAtMs) / 1000))
-  const minutes = Math.floor(seconds / 60)
   return (
     <div data-session-id={history.scope.sessionId} data-turn-id={turn.id} data-turn-status={turn.status}>
       <SessionTurn
@@ -50,7 +50,7 @@ export function HistoryTurn({
         }
         bar={{
           status: turn.status,
-          durationLabel: minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`,
+          durationLabel: turnDurationLabel(seconds),
           model: model.text === undefined ? undefined : modelLabel(model.text),
           tokensLabel
         }}

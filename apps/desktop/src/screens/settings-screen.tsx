@@ -2,6 +2,7 @@ import { useCallback, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
 import { SettingsPage } from '@/components/settings/settings-page'
 import { ProviderManagement } from '@/components/settings/provider-management'
+import { providerRemoveFailed, providerSaveFailed } from '@/components/settings/provider-management-wording'
 import { ApplicationSettings, SettingsSaveStatus } from '@/components/settings/application-settings'
 import { LocalErrorLog } from '@/components/settings/local-error-log'
 import type { DiagnosticsSource } from '@/app-source/diagnostics-source'
@@ -141,7 +142,7 @@ export function SettingsScreen({
                   const receipt = instance
                     ? await source.edit!(instance.id, value, controller.commandId(), instance.profile)
                     : await source.create!(value, controller.commandId())
-                  return receipt.accepted ? undefined : (receipt.error ?? 'Provider settings could not be saved.')
+                  return receipt.accepted ? undefined : (receipt.error ?? providerSaveFailed)
                 }
               : undefined
           }
@@ -149,7 +150,7 @@ export function SettingsScreen({
             source.remove
               ? async (instance) => {
                   const receipt = await source.remove!(instance.id, controller.commandId(), instance.profile)
-                  return receipt.accepted ? undefined : (receipt.error ?? 'Provider instance could not be removed.')
+                  return receipt.accepted ? undefined : (receipt.error ?? providerRemoveFailed)
                 }
               : undefined
           }

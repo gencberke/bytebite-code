@@ -4,6 +4,7 @@ import type { HistoryItem } from '@/generated/contracts'
 import { UserMessage } from '@/components/session-timeline/user-message'
 import { AssistantMessage } from '@/components/session-timeline/assistant-message'
 import { ReasoningRow } from '@/components/session-timeline/reasoning-row'
+import { reasoningLabel } from '@/components/session-timeline/turn-wording'
 import { PlanCard } from '@/components/session-timeline/plan-card'
 import { PlainNotice } from '@/components/session-timeline/notice-row'
 import { HistoryText } from './history-text'
@@ -46,7 +47,7 @@ export const HistoryMessage = memo(function HistoryMessage({
               />
             )
           if (item.kind === 'plan') return <PlanCard plan={{ text }} />
-          if (item.kind === 'reasoning') return <ReasoningRow reasoning={{ text, label: 'Reasoning' }} />
+          if (item.kind === 'reasoning') return <ReasoningRow reasoning={{ text, label: reasoningLabel }} />
           return <PlainNotice>{text}</PlainNotice>
         }}
       </HistoryText>

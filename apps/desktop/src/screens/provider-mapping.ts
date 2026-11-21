@@ -4,6 +4,8 @@ import type { ProviderEntryView } from '@/components/settings/provider-managemen
 import type { ProviderInstanceView } from '@/components/new-session/new-session-view'
 import type { ProviderUpdatesView } from '@/components/status-bar/status-bar-view'
 import type { ProviderView } from '@/components/session-list/session-list-view'
+import { providerCapabilitiesLabel } from '../components/settings/provider-management-wording.ts'
+import { providerInstanceName } from '../components/status-bar/provider-update-wording.ts'
 
 export function providerMark(name: string): ProviderView {
   return { name, mark: name === 'Codex' ? 'codex' : name === 'Claude' ? 'claude' : undefined }
@@ -43,11 +45,7 @@ export function providerEntry(
         ? { ...updateDetails(update), state: update.state, pending: updatePending }
         : undefined,
     manualUpdateCommand: updates?.manualCommands.find((entry) => entry.providerInstance === instance.id)?.command,
-    capabilities: [
-      instance.capabilities.questions ? 'Questions' : 'Questions unavailable',
-      instance.capabilities.plan ? 'Plan' : 'Plan unavailable',
-      instance.capabilities.steer ? 'Steering' : 'Steering unavailable'
-    ].join(' · ')
+    capabilities: providerCapabilitiesLabel(instance.capabilities)
   }
 }
 
@@ -59,7 +57,7 @@ export function providerUpdatesView(state: ProviderState | undefined): ProviderU
       if (!instance) return []
       const provider = providerMark(instance.provider)
       if (state?.instances.some((entry) => entry.id !== instance.id && entry.provider === instance.provider))
-        provider.name = `${provider.name} · ${instance.name}`
+        provider.name = providerInstanceName(provider.name, instance.name)
       return [
         {
           ...updateDetails(update),

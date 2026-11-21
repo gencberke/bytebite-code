@@ -2,6 +2,8 @@ import type { Project, SessionSummary, DraftState } from '@/generated/contracts'
 import type { ProjectColor, ProjectView, SessionRowView } from '@/components/session-list/session-list-view'
 import { draftTab } from '@/components/session-tabs/session-tabs'
 import type { SessionTabView } from '@/components/session-tabs/session-tab-strip'
+import { draftTabTitle, unknownSessionTabTitle } from '@/components/session-tabs/session-tab-wording'
+import { activityTimeLabel } from '@/components/session-list/session-list-wording'
 import { providerMark } from './provider-mapping'
 
 export function sessionRow(
@@ -25,7 +27,7 @@ export function sessionRow(
     title: session.title,
     unread: session.unread,
     state,
-    timeLabel: relativeTime(session.lastActivityAtMs, now),
+    timeLabel: activityTimeLabel(session.lastActivityAtMs, now),
     preview: session.latestTurnPreview ?? undefined,
     childCount: 0,
     model: modelLabel(session.latestModelSelection.model, session.providerInstance),
@@ -34,15 +36,6 @@ export function sessionRow(
       mark: session.provider === 'Codex' ? 'codex' : session.provider === 'Claude' ? 'claude' : undefined
     }
   }
-}
-
-function relativeTime(timestamp: number, now: number): string {
-  const minutes = Math.max(0, Math.floor((now - timestamp) / 60_000))
-  if (minutes < 1) return 'now'
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h`
-  return `${Math.floor(hours / 24)}d`
 }
 
 const colors: ProjectColor[] = ['teal', 'violet', 'amber', 'rose', 'sky', 'lime', 'orange', 'fuchsia']
@@ -106,8 +99,12 @@ export function modelLabeller(setup: DraftState | null | undefined) {
 /** The window bar's tabs: each repeats the sidebar row's title after its provider's mark. */
 export function sessionTabs(ids: string[], sessions: SessionSummary[]): SessionTabView[] {
   return ids.map((id) => {
-    if (id === draftTab) return { id, title: 'New session', draft: true }
+    if (id === draftTab) return { id, title: draftTabTitle, draft: true }
     const session = sessions.find((candidate) => candidate.id === id)
-    return { id, title: session?.title ?? 'Session', provider: session ? providerMark(session.provider) : undefined }
+    return {
+      id,
+      title: session?.title ?? unknownSessionTabTitle,
+      provider: session ? providerMark(session.provider) : undefined
+    }
   })
 }

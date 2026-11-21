@@ -2,10 +2,12 @@ import type { ReactNode } from 'react'
 import type { SelectedSessionView, SessionController } from '@/app/session-controller'
 import { WorkspaceSessionNotice } from '@/components/session-list/workspace-session-notice'
 import { AwaitingRequestRow } from '@/components/session-requests/awaiting-request-row'
+import { questionFallbackTitle } from '@/components/session-requests/request-wording'
 import { ConversationArtifacts } from '@/components/session-timeline/conversation-artifacts'
 import { RecoveryNotice } from '@/components/session-timeline/recovery-notice'
 import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
 import { TurnActivityLine, TurnWorkingLine } from '@/components/session-timeline/turn-activity-line'
+import { turnStoppingLabel } from '@/components/session-timeline/turn-wording'
 import type { HistoryItem } from '@/generated/contracts'
 import { turnTaskList, turnTokensLabel } from './conversation-mapping'
 import { HistoryTurn } from './history-turn'
@@ -71,12 +73,12 @@ export function OpenSessionTimeline({
                   <AwaitingRequestRow
                     key={request.id}
                     kind="question"
-                    title={request.questions[0]?.prompt ?? 'Question from the agent'}
+                    title={request.questions[0]?.prompt ?? questionFallbackTitle}
                   />
                 ))}
                 {active && !pending.length && !pendingQuestions.length ? (
                   row.status === 'stopping' ? (
-                    <TurnActivityLine label="Stopping…" />
+                    <TurnActivityLine label={turnStoppingLabel} />
                   ) : row.status === 'working' ? (
                     <TurnWorkingLine />
                   ) : null

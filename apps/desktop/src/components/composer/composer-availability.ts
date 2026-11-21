@@ -8,6 +8,8 @@ export type ComposerBlock =
   | { kind: 'saving-stopped' }
   | { kind: 'switching' }
   | { kind: 'updating-target' }
+  /** The work settings of the next turn are being applied. */
+  | { kind: 'updating-settings' }
   | { kind: 'sending' }
   | { kind: 'loading-session' }
   | { kind: 'turn-working' }
@@ -30,6 +32,8 @@ export function composerBlockText(block: ComposerBlock): string {
       return 'Switching session…'
     case 'updating-target':
       return 'Updating workspace…'
+    case 'updating-settings':
+      return 'Updating work settings…'
     case 'sending':
       return 'Sending…'
     case 'loading-session':

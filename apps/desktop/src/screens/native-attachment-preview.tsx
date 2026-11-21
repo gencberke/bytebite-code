@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { AttachmentPreviewTarget, AttachmentSample, NativeAttachmentSource } from '@/app-source/attachment-source'
 import { AttachmentPreview } from '@/components/attachments/attachment-details'
 import type { AttachmentDetailView } from '@/components/attachments/attachment-view'
+import { previewRetryLabel } from '@/components/attachments/attachment-wording'
 
 export function NativeAttachmentPreview({
   source,
@@ -51,7 +52,7 @@ export function NativeAttachmentPreview({
       view={view}
       onClose={onClose}
       onRetry={() => setAttempt((value) => value + 1)}
-      retryLabel="Retry preview"
+      retryLabel={previewRetryLabel}
     />
   )
 }

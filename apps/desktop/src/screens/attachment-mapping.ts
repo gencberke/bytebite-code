@@ -2,14 +2,8 @@ import type { DraftAttachment } from '@/app-source/attachment-source'
 import type { MessageAttachment } from '@/generated/contracts'
 import type { AttachmentView } from '@/components/composer/composer-view'
 import type { AttachmentDetailView } from '@/components/attachments/attachment-view'
+import { attachmentOriginLabel, attachmentSizeLabel, draftTypeLabel } from '@/components/attachments/attachment-wording'
 
-function sizeLabel(bytes: number) {
-  return bytes < 1024
-    ? `${bytes} B`
-    : bytes < 1024 * 1024
-      ? `${Math.round(bytes / 1024)} KB`
-      : `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
 export function attachmentChip(item: DraftAttachment): AttachmentView {
   return {
     id: item.id,
@@ -24,9 +18,9 @@ export function attachmentDetail(item: DraftAttachment): AttachmentDetailView {
     id: item.id,
     name: item.name,
     kind: item.kind,
-    typeLabel: item.type || 'File',
-    sizeLabel: sizeLabel(item.size),
-    originLabel: item.origin === 'drop' ? 'Dropped file' : item.origin === 'paste' ? 'Pasted file' : 'Selected file',
+    typeLabel: draftTypeLabel(item.type),
+    sizeLabel: attachmentSizeLabel(item.size),
+    originLabel: attachmentOriginLabel(item.origin),
     status: item.status,
     previewUrl: item.preview?.imageDataUrl,
     text: item.preview?.text,
@@ -40,8 +34,8 @@ export function durableAttachmentDetail(item: MessageAttachment, kind: 'message'
     name: item.name,
     kind: item.kind === 'image' ? 'image' : 'file',
     typeLabel: item.mimeType,
-    sizeLabel: sizeLabel(item.sizeBytes),
-    originLabel: kind === 'queue' ? 'Queued attachment' : 'Sent attachment',
+    sizeLabel: attachmentSizeLabel(item.sizeBytes),
+    originLabel: attachmentOriginLabel(kind),
     status: 'ready',
     saved: kind === 'message'
   }

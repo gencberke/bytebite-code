@@ -3,21 +3,22 @@ import type { ChangesState } from '@/components/changes-panel/changes-view'
 import type { SidePanels } from '@/components/side-panel/side-panels'
 import type { PanelToolView } from '@/components/side-panel/side-panel-view'
 import type { SidePanelStore } from '@/components/side-panel/use-side-panel'
+import { changedFilesSummary, changesToolWording, noGitSummary } from '@/components/side-panel/panel-tool-wording'
 
 /**
  * The Changes entry of the side panel's tool list. It reads what the Changes panel would show:
  * the file count, with the line counts only when the panel would print them too.
  */
 export function changesTool(state: ChangesState | undefined): PanelToolView {
-  const tool: PanelToolView = { id: 'changes', title: 'Changes', description: 'Uncommitted files in this workspace' }
-  if (state?.kind === 'no-git') return { ...tool, summary: 'No Git' }
+  const tool: PanelToolView = { id: 'changes', ...changesToolWording }
+  if (state?.kind === 'no-git') return { ...tool, summary: noGitSummary }
   if (state?.kind !== 'ready') return tool
   const files = new Set(state.files.map((file) => file.path)).size
-  if (files === 0) return { ...tool, summary: 'No changes' }
+  if (files === 0) return { ...tool, summary: changedFilesSummary(files) }
   const complete = !state.truncated && state.files.every((file) => !file.availability)
   return {
     ...tool,
-    summary: files === 1 ? '1 file' : `${files} files`,
+    summary: changedFilesSummary(files),
     counts: complete
       ? {
           additions: state.files.reduce((sum, file) => sum + file.additions, 0),

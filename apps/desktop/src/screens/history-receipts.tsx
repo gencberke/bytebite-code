@@ -5,6 +5,7 @@ import type { HistoryQuestionAnswer, HistoryRequest, TurnOverview } from '@/gene
 import { useHistoryText } from '@/app/use-history-text'
 import { HistoryContent } from '@/components/session-timeline/history-content'
 import { RequestReceipt, RequestReceiptAnswer } from '@/components/session-requests/request-receipt'
+import { skippedAnswer } from '@/components/session-requests/request-wording'
 import { HistoryText } from './history-text'
 import { HistoryCollection } from './history-collection'
 
@@ -35,7 +36,7 @@ function QuestionAnswer({
         {label.text}:{' '}
       </HistoryContent>
       {answer.skipped ? (
-        'Skipped'
+        skippedAnswer
       ) : (
         <>
           {answer.selectionCount ? (

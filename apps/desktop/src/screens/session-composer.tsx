@@ -115,7 +115,7 @@ export function ComposerPane({
       alternateMode={!attached.length && workSource?.steer && canSteerTurn(control, turn) ? 'steer' : undefined}
       disabledReason={
         configuring
-          ? 'Updating work settings…'
+          ? composerBlockText({ kind: 'updating-settings' })
           : block
             ? composerBlockText(block)
             : (attachmentReason ?? (queueMode ? control?.selectionReason : undefined))

@@ -1,6 +1,11 @@
 import type { SettingsState, TitleModelSelection } from '@/app-source/settings-source'
 import type { ProviderState } from '@/app-source/provider-source'
 import type { ApplicationSettingsView } from '@/components/settings/application-settings-view'
+import {
+  titleChoiceLabel,
+  titleFallbackNotice,
+  unavailableTitleChoiceLabel
+} from '../components/settings/application-settings-wording.ts'
 
 export function titleChoiceId(value: Pick<TitleModelSelection, 'providerInstance' | 'model'>) {
   return JSON.stringify([value.providerInstance, value.model])
@@ -15,7 +20,7 @@ function titleModelView(
   const choices = (providers?.instances ?? []).flatMap((entry) =>
     entry.models.map((model) => ({
       id: titleChoiceId({ providerInstance: entry.id, model: model.id }),
-      label: `${entry.provider} · ${entry.name} · ${model.label}`
+      label: titleChoiceLabel(entry.provider, entry.name, model.label)
     }))
   )
   if (!value)
@@ -24,13 +29,13 @@ function titleModelView(
       choices,
       effort: null,
       efforts: [],
-      notice: 'New Sessions use their first message as a title.'
+      notice: titleFallbackNotice({ kind: 'unset' })
     }
   const selected = titleChoiceId(value)
   if (!choices.some((choice) => choice.id === selected))
     choices.unshift({
       id: selected,
-      label: `${instance?.name ?? value.providerInstance} · ${value.model} (unavailable)`
+      label: unavailableTitleChoiceLabel(instance?.name ?? value.providerInstance, value.model)
     })
   const unavailable =
     !model ||
@@ -44,9 +49,9 @@ function titleModelView(
     effort: value.effort ?? model?.defaultEffort ?? null,
     efforts: model?.efforts ?? [],
     notice: instance?.titleUnavailableReason
-      ? `${instance.titleUnavailableReason} New Sessions use their first message as a title.`
+      ? titleFallbackNotice({ kind: 'provider', reason: instance.titleUnavailableReason })
       : unavailable
-        ? 'The selected model is unavailable. New Sessions use their first message as a title.'
+        ? titleFallbackNotice({ kind: 'unavailable' })
         : undefined
   }
 }

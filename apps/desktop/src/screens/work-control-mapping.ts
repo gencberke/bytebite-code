@@ -1,38 +1,17 @@
 import type { SessionWorkControl, WorkControlOptions } from '@/app-source/work-control-source'
 import type { RuntimeModeView } from '@/components/composer/composer-view'
 import type { WorkControlView } from '@/components/composer/work-control-view'
+import { fallbackRuntimeModes, planModeLabel } from '@/components/composer/work-mode-wording'
 import type { Turn, WorkModeCatalog } from '@/generated/contracts'
 import { queuedAttachmentChip } from './attachment-mapping'
 
-// The runtime modes shown when no provider work-mode catalog is available.
-export const workModes: RuntimeModeView[] = [
-  {
-    id: 'read-only',
-    label: 'Read only',
-    description: 'Inspect and plan without changing workspace files.',
-    icon: 'ask'
-  },
-  {
-    id: 'workspace-write',
-    label: 'Workspace write',
-    description: 'Work in the workspace and ask when approval is needed.',
-    icon: 'edits'
-  },
-  {
-    id: 'full-access',
-    label: 'Full access',
-    description: 'Work without approval prompts. Applies to the next turn.',
-    icon: 'full',
-    warning: true
-  }
-]
 export function providerWorkModes(catalog?: WorkModeCatalog): RuntimeModeView[] {
   return catalog
     ? catalog.runtimeModes.map((mode) => ({
         ...mode,
         icon: mode.warning ? 'full' : mode.id === 'accept-edits' || mode.id === 'workspace-write' ? 'edits' : 'ask'
       }))
-    : workModes
+    : fallbackRuntimeModes
 }
 export function workOptionsLabel(
   options: WorkControlOptions,
@@ -45,7 +24,7 @@ export function workOptionsLabel(
     (options.interactionMode === 'plan' && catalog?.planRuntimeLabel) ||
       providerWorkModes(catalog).find((mode) => mode.id === options.runtimeMode)?.label ||
       options.runtimeMode,
-    options.interactionMode === 'plan' ? 'Plan' : undefined
+    options.interactionMode === 'plan' ? planModeLabel : undefined
   ]
     .filter(Boolean)
     .join(' · ')

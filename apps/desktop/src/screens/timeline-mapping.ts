@@ -6,6 +6,7 @@ import type {
   TurnBarView,
   UserMessageView
 } from '@/components/session-timeline/timeline-view'
+import { turnDurationLabel } from '@/components/session-timeline/turn-wording'
 
 const time = (timestamp: number) => new Date(timestamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 
@@ -72,10 +73,9 @@ export function providerFileChange(change: FileChange): FileChangeView {
 
 export function turnBar(turn: Turn, now: number, modelLabel: (model: string) => string): TurnBarView {
   const seconds = Math.max(0, Math.floor(((turn.settledAtMs ?? now) - turn.startedAtMs) / 1000))
-  const minutes = Math.floor(seconds / 60)
   return {
     status: turn.status,
-    durationLabel: minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`,
+    durationLabel: turnDurationLabel(seconds),
     model: modelLabel(turn.modelSelection.model)
   }
 }

@@ -3,19 +3,21 @@ import type { ContextUsageView } from '@/components/composer/composer-view'
 import type { TaskListView, TaskStatus } from '@/components/session-timeline/timeline-view'
 import type { QuestionRequest } from '@/app-source/conversation-source'
 import type { RequestReceiptView } from '@/components/session-requests/request-view'
+import { questionAnswerLine, questionFallbackTitle } from '../components/session-requests/request-wording.ts'
+import { turnUsageLabel } from '../components/session-timeline/turn-wording.ts'
 
 export function questionReceipt(request: QuestionRequest): RequestReceiptView {
   return {
-    title: request.questions[0]?.prompt ?? 'Question from the agent',
+    title: request.questions[0]?.prompt ?? questionFallbackTitle,
     answers:
       request.status === 'resolved' || request.answers.length > 0
         ? request.questions.map((question) => {
             const answer = request.answers.find((item) => item.questionId === question.id)
             if (!answer || (!answer.optionIds.length && !answer.text))
-              return `${question.header ?? question.prompt}: Skipped`
+              return questionAnswerLine(question.header ?? question.prompt, undefined)
             const values = answer.optionIds.map((id) => question.options.find((o) => o.id === id)?.label ?? id)
             if (answer.text) values.push(answer.text)
-            return `${question.header ?? question.prompt}: ${values.join(', ')}`
+            return questionAnswerLine(question.header ?? question.prompt, values)
           })
         : [],
     status: request.status === 'pending' ? 'expired' : request.status,
@@ -35,15 +37,7 @@ export function turnTaskList(tasks: TurnTasks | null | undefined): TaskListView 
 }
 
 export function turnTokensLabel(usage: TurnUsage | null | undefined): string {
-  if (!usage) return 'Usage not reported'
-  const { inputTokens, outputTokens } = usage.counts
-  if (inputTokens !== null && outputTokens !== null) {
-    const label = `${(inputTokens + outputTokens).toLocaleString()} tokens`
-    return usage.coverage === 'complete' ? label : `${label} reported (partial)`
-  }
-  if (inputTokens !== null) return `${inputTokens.toLocaleString()} input tokens (partial)`
-  if (outputTokens !== null) return `${outputTokens.toLocaleString()} output tokens (partial)`
-  return 'Usage not reported'
+  return turnUsageLabel(usage ? { ...usage.counts, complete: usage.coverage === 'complete' } : undefined)
 }
 
 export function contextUsageView(context: TurnContextUsage | null | undefined): ContextUsageView | undefined {

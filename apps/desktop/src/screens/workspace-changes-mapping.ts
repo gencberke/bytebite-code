@@ -1,7 +1,6 @@
 import type { WorkspaceChangesState } from '@/app-source/workspace-changes-source'
 import type { ChangesState } from '@/components/changes-panel/changes-view'
-
-const labels = { staged: 'Staged', unstaged: 'Unstaged', untracked: 'New file', conflict: 'Conflict' }
+import { changeLayerLabels } from '@/components/changes-panel/changes-wording'
 
 export function workspaceChangesView(state: WorkspaceChangesState | undefined): ChangesState {
   if (!state || state.pending) return { kind: 'loading' }
@@ -17,7 +16,7 @@ export function workspaceChangesView(state: WorkspaceChangesState | undefined): 
       id: `${file.layer}:${file.path}`,
       path: file.path,
       layer: file.layer,
-      layerLabel: labels[file.layer],
+      layerLabel: changeLayerLabels[file.layer],
       change: file.change,
       additions: file.additions,
       deletions: file.deletions,
