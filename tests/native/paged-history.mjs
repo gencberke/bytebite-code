@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { until } from './codex-app.mjs'
@@ -423,13 +423,25 @@ export async function historyResync(app) {
   )
 }
 
-/** Prepared through the production HistoryStore, not a renderer/backend substitute. */
+/**
+ * The tracked browse store, written by the production HistoryStore, rebuilt as
+ * this case's store. Its long Turn's Item identities are read in stored order
+ * before the app opens it.
+ */
 export async function prepareLargeHistory(app) {
   await mkdir(app.dataDir, { recursive: true })
-  await copyFile(
-    resolve('artifacts/recovery/2026-11-14-a4-completion/native-browse-store/history.sqlite3'),
-    join(app.dataDir, 'history.sqlite3')
-  )
+  const db = new DatabaseSync(join(app.dataDir, 'history.sqlite3'))
+  try {
+    db.exec(await readFile(resolve('tests/fixtures/paged-history/browse-v8.sql'), 'utf8'))
+    app.largeHistory = {
+      orderedItemIds: db
+        .prepare("SELECT id FROM paging_items WHERE session_id='session-1' AND turn_id='turn-4' ORDER BY position")
+        .all()
+        .map((row) => row.id)
+    }
+  } finally {
+    db.close()
+  }
 }
 
 /** PH1/PH2/PH3: real 41-Session startup and nested bounded traversal. */
@@ -449,9 +461,7 @@ export async function historyTraversal(app) {
     await turn.$('[data-slot="turn-bar"][aria-expanded="false"]').click()
     await ready(app)
     await historyMetrics(app, 'huge-turn-first-page')
-    const expected = JSON.parse(
-      await readFile(resolve('artifacts/recovery/2026-11-14-a4-completion/native-browse-store.json'), 'utf8')
-    ).longSession.orderedItemIds
+    const expected = app.largeHistory.orderedItemIds
     const boundary = () =>
       app.browser.execute(() =>
         window

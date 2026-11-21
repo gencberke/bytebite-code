@@ -19,5 +19,40 @@
       "capturedStoreSha256": "4c353d5a09682c533d20d5110d774d59aa0a187b6de7f48fa45a4edfe3a4e30b",
       "sourceArtifact": "artifacts/native/2026-11-14T10-02-18.947Z/ui-parity/questions/question-settled-store.sqlite3"
     }
-  ]
+  ],
+  "browseStore": {
+    "file": "browse-v8.sql",
+    "schema": 8,
+    "sha256": "78a771af7fd24f5eedfabc53fbcabc9184e6b046860bee74e7a648e0e5bacb54",
+    "capturedStoreSha256": "1e30902b3b43c545abf80d00886b22a8d5c8232713201563440ce3d1ab007f36",
+    "capturedStoreBytes": 2801664,
+    "sourceArtifact": "artifacts/recovery/2026-11-14-a4-completion/native-browse-store/history.sqlite3",
+    "sourceManifest": "artifacts/recovery/2026-11-14-a4-completion/native-browse-store.json",
+    "capture": "Snapshot made through HistoryStore after commit and close, before oversized measurement body insertion. Exported with the sqlite3 3.54.0 CLI .dump; user_version is read from the store and emitted explicitly because .dump omits the pragma. No table contents or identities are rewritten. Workspace and provider metadata are synthetic.",
+    "roundTrip": "Imported into an empty file through node:sqlite: integrity_check ok, foreign_key_check empty, user_version 8, identical sqlite_master and an identical .dump of the captured store, and the turn-4 Item identities by position equal the manifest's orderedItemIds.",
+    "rows": {
+      "metadata": 1,
+      "sessions": 41,
+      "paging_positions": 41,
+      "paging_turns": 45,
+      "paging_items": 2166,
+      "paging_requests": 1,
+      "requests": 1,
+      "paging_texts": 2303,
+      "paging_text_parts": 2307,
+      "paging_text_tombstones": 0,
+      "paging_files": 0,
+      "paging_questions": 0,
+      "paging_selections": 0,
+      "receipts": 0,
+      "owned_runtimes": 0,
+      "projects": 0,
+      "settings": 0
+    },
+    "longSession": {
+      "id": "session-1",
+      "turnId": "turn-4",
+      "itemCount": 2122
+    }
+  }
 }

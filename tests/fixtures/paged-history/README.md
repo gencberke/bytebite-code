@@ -1,4 +1,6 @@
-# Paged-history migration fixtures
+# Paged-history fixtures
+
+## Migration stores
 
 These schema-v6 stores were captured from the running native application using
 real IPC, engine, SQLite and the scripted external Codex peer. The product engine
@@ -18,3 +20,13 @@ and preserve it; they must not execute it or contact its former process/workspac
 The originating native run verified process cleanup and removed its staged data.
 No live provider, real application store or owner workspace was used. These
 fixtures establish migration provenance, not paging or owner acceptance.
+
+## Browse store
+
+`browse-v8.sql` is the schema-v8 store the paged-history traversal, restart and
+corruption cases open: 41 Sessions, with `session-1` holding a 2122-Item
+`turn-4`. The production HistoryStore wrote it after commit and close; it holds
+only completed Turns and synthetic workspace and provider data. Each case imports
+it into a fresh `history.sqlite3` and reads the long Turn's Item identities from
+`paging_items` by `position` before the app starts. [Provenance](provenance.json)
+records the captured store's hash, size, row counts and the round-trip check.

@@ -984,7 +984,10 @@ matching native build. The default route runs 15 distinct real-app cases seriall
 `large-output`, `history-diff-revisions`, `history-file-pages`, `history-pressure`,
 `history-read-retry`, `history-selection`, `history-resync`, `chat-scroll`,
 `history-multi-restart`, `history-migration` and `history-corruption`.
-The deterministic aggregate also registers these cases; a pass of this suite
+Traversal, multi-restart and corruption import the tracked 41-Session
+[browse store](../tests/fixtures/paged-history/README.md#browse-store) into a
+fresh store, so no case needs local `artifacts/` evidence. The deterministic
+aggregate also registers these cases; a pass of this suite
 alone does not imply a global aggregate pass.
 
 Only external provider peers are scripted. Native tests drive actual UI/IPC,
