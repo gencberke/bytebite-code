@@ -1,6 +1,6 @@
 import type { ProviderView } from '@/components/session-list/session-list-view'
 
-/** One live Session's share of the resources Sphyrna uses. Labels arrive formatted. */
+/** One live Session's share of the resources ByteBite Code uses. Labels arrive formatted. */
 export type SessionUsageView = {
   id: string
   title: string
@@ -9,7 +9,7 @@ export type SessionUsageView = {
   memoryLabel: string
 }
 
-/** What Sphyrna and the provider processes it runs use right now (orca-screens.md, answer 15). */
+/** What ByteBite Code and the provider processes it runs use right now (orca-screens.md, answer 15). */
 export type ResourceUsageView = {
   cpuLabel: string
   memoryLabel: string
@@ -44,7 +44,7 @@ export type ProviderUsageView = {
   unavailable?: string
 }
 
-/** The usage limits of the providers Sphyrna runs. Pending design: no engine reads them yet. */
+/** The usage limits of the providers ByteBite Code runs. Pending design: no engine reads them yet. */
 export type UsageView = {
   providers: ProviderUsageView[]
   updatedLabel: string
@@ -68,7 +68,7 @@ export type ProviderUpdateEntryView = {
   latestVersion: string
   /** The installer's latest line while it runs, or its last output after a failure. */
   output?: string
-  /** Set when Sphyrna cannot run the update itself: the command the user runs instead. */
+  /** Set when ByteBite Code cannot run the update itself: the command the user runs instead. */
   manualCommand?: string
   /** An alternative after an updatable install failed. Retry remains available. */
   fallbackCommand?: string

@@ -45,7 +45,7 @@ output-idle watchdog for reasoning, commands or human approval waits. Interrupt
 write errors retain context while buffered final content/terminal evidence drains.
 
 On macOS a transient per-user launchd job starts the adjacent application
-`sphyrna-runtime-launcher`. Before executing Codex, the launcher connects two private
+`bytebite-code-launcher`. Before executing Codex, the launcher connects two private
 Unix sockets; the host verifies the peer PID/UID and a resource coalition distinct
 from its own. The kernel inherits this ownership across fork/exec, new sessions
 and reparenting. Current ancestry and periodic observations are diagnostics,

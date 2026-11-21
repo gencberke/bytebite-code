@@ -68,7 +68,7 @@ impl LocalError {
         let (code, message) = match self {
             Self::HostStartup => (
                 "host.startup",
-                "Sphyrna could not finish starting. Relaunch the app.",
+                "ByteBite Code could not finish starting. Relaunch the app.",
             ),
             Self::HostOperation => (
                 "host.operation",

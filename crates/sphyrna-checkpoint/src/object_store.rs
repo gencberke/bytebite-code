@@ -114,12 +114,12 @@ pub(crate) fn check_reference_access(repository: &GitRepository, reference: &str
         "inspect packed Git refs",
     )?;
     let name = reference
-        .strip_prefix("refs/sphyrna/checkpoints/")
+        .strip_prefix("refs/bytebite-code/checkpoints/")
         .ok_or_else(|| CheckpointError::Invalid("Invalid checkpoint reference".into()))?;
-    if let Some(sphyrna) = existing_directory(&repository.identity.refs_fd, "sphyrna")? {
-        verify_child(&repository.identity.refs_fd, &sphyrna, "sphyrna")?;
-        if let Some(checkpoints) = existing_directory(&sphyrna, "checkpoints")? {
-            verify_child(&sphyrna, &checkpoints, "checkpoints")?;
+    if let Some(namespace) = existing_directory(&repository.identity.refs_fd, "bytebite-code")? {
+        verify_child(&repository.identity.refs_fd, &namespace, "bytebite-code")?;
+        if let Some(checkpoints) = existing_directory(&namespace, "checkpoints")? {
+            verify_child(&namespace, &checkpoints, "checkpoints")?;
             existing_regular(&checkpoints, name, "inspect checkpoint ref")?;
         }
     }
@@ -154,7 +154,7 @@ fn write_object(objects: &File, prefix: &str, name: &str, staged: &Path) -> Resu
     if existing_regular(&bucket, name, "inspect Git object")? {
         return Ok(());
     }
-    let temporary = format!(".sphyrna-{}.lock", Uuid::new_v4());
+    let temporary = format!(".bytebite-code-{}.lock", Uuid::new_v4());
     let fd = openat(
         &bucket,
         temporary.as_str(),
@@ -252,14 +252,14 @@ pub(crate) fn publish(
     tree: &str,
 ) -> Result<()> {
     repository.identity.verify()?;
-    let sphyrna = child_directory(
+    let namespace = child_directory(
         &repository.identity.refs_fd,
-        "sphyrna",
+        "bytebite-code",
         "open checkpoint ref namespace",
     )?;
-    let checkpoints = child_directory(&sphyrna, "checkpoints", "open checkpoint ref namespace")?;
+    let checkpoints = child_directory(&namespace, "checkpoints", "open checkpoint ref namespace")?;
     let name = reference
-        .strip_prefix("refs/sphyrna/checkpoints/")
+        .strip_prefix("refs/bytebite-code/checkpoints/")
         .ok_or_else(|| CheckpointError::Invalid("Invalid checkpoint reference".into()))?;
     let lock = format!("{name}.lock");
     let fd = openat(
@@ -295,8 +295,8 @@ pub(crate) fn publish(
             .sync_all()
             .map_err(|source| error("sync checkpoint ref", source))?;
         repository.identity.verify()?;
-        verify_child(&repository.identity.refs_fd, &sphyrna, "sphyrna")?;
-        verify_child(&sphyrna, &checkpoints, "checkpoints")?;
+        verify_child(&repository.identity.refs_fd, &namespace, "bytebite-code")?;
+        verify_child(&namespace, &checkpoints, "checkpoints")?;
         linkat(
             &checkpoints,
             lock.as_str(),
@@ -309,8 +309,8 @@ pub(crate) fn publish(
         let identity = repository
             .identity
             .verify()
-            .and_then(|()| verify_child(&repository.identity.refs_fd, &sphyrna, "sphyrna"))
-            .and_then(|()| verify_child(&sphyrna, &checkpoints, "checkpoints"));
+            .and_then(|()| verify_child(&repository.identity.refs_fd, &namespace, "bytebite-code"))
+            .and_then(|()| verify_child(&namespace, &checkpoints, "checkpoints"));
         if let Err(changed) = identity {
             // The lock excludes normal Git writers. Only remove the ref if it
             // still names the inode created by this capture.

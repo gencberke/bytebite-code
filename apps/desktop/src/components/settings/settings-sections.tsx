@@ -304,7 +304,7 @@ export function SessionViewSettings({
 
 export type NotificationSettingsValue = { enabled: boolean; workCompletes: boolean; inputNeeded: boolean }
 
-/** R6: desktop notifications while Sphyrna is in the background. */
+/** R6: desktop notifications while ByteBite Code is in the background. */
 export function NotificationSettings({
   value,
   onValueChange
@@ -313,7 +313,7 @@ export function NotificationSettings({
   onValueChange: (value: NotificationSettingsValue) => void
 }) {
   return (
-    <SettingsGroup title="Desktop notifications" description="Shown only while Sphyrna is in the background.">
+    <SettingsGroup title="Desktop notifications" description="Shown only while ByteBite Code is in the background.">
       <SettingsRow label="Notifications">
         <Switch
           aria-label="Notifications"
@@ -351,7 +351,7 @@ const providerStatus = {
   'not-found': { icon: CircleDashed, className: 'text-muted-foreground', label: 'Not found' }
 } as const
 
-/** P2 and P4: the provider instances Sphyrna found and whether each can start a session. */
+/** P2 and P4: the provider instances ByteBite Code found and whether each can start a session. */
 export function ProviderSettings({
   instances,
   checking,
@@ -364,7 +364,7 @@ export function ProviderSettings({
   return (
     <SettingsGroup
       title="Providers"
-      description="Sphyrna uses the providers installed and signed in on this computer."
+      description="ByteBite Code uses the providers installed and signed in on this computer."
       action={
         <Button variant="ghost" size="sm" onClick={onRefresh} disabled={checking}>
           {checking ? <Spinner /> : <RefreshCw />}

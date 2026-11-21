@@ -15,7 +15,7 @@ type DeleteSessionDialogProps = {
   onConfirm: () => void
 }
 
-/** A permanent deletion of Sphyrna history, without changing workspace files. */
+/** A permanent deletion of ByteBite Code history, without changing workspace files. */
 export function DeleteSessionDialog({ open, onOpenChange, title, onConfirm }: DeleteSessionDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -23,7 +23,7 @@ export function DeleteSessionDialog({ open, onOpenChange, title, onConfirm }: De
         <DialogHeader>
           <DialogTitle>Delete “{title}”?</DialogTitle>
           <DialogDescription>
-            The session and its history will be permanently removed from Sphyrna. Workspace files and the provider
+            The session and its history will be permanently removed from ByteBite Code. Workspace files and the provider
             conversation will remain.
           </DialogDescription>
         </DialogHeader>

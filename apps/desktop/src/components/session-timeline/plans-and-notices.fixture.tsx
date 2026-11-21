@@ -139,8 +139,8 @@ export const stateNotices = defineFixture({
   render: () => (
     <ChatFrame>
       <StorageErrorNotice
-        error="The history store is already open in another Sphyrna window."
-        path="~/Library/Application Support/Sphyrna/history.sqlite3"
+        error="The history store is already open in another ByteBite Code window."
+        path="~/Library/Application Support/dev.bytebite.code/history.sqlite3"
       />
       <RuntimeRecoveryNotice error="Process 4312 from the previous run did not exit." />
       <ActionErrorNotice error="Another session is working in ~/code/ledger-api." />
@@ -155,7 +155,7 @@ export const savingStopped = defineFixture({
       <StorageErrorNotice
         savingStopped
         error="History write failed: disk I/O error"
-        path="~/Library/Application Support/Sphyrna/history.sqlite3"
+        path="~/Library/Application Support/dev.bytebite.code/history.sqlite3"
       />
     </ChatFrame>
   )

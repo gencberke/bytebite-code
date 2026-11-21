@@ -229,7 +229,7 @@ boundary to both Codex and Claude for setup probes, inspection and Turn runtimes
 The gated launcher and the older launcher require different executable fields in
 their bootstrap messages. A mixed host and launcher pair rejects the message
 before starting the child. The shared
-`sphyrna-runtime-launcher` preserves the existing recovery-token format.
+`bytebite-code-launcher` preserves the existing recovery-token format.
 Cleanup removes a record only after confirmed coalition/job cleanup; failure
 keeps it and blocks new work. A failed async cleanup retries on a blocking
 thread even when its caller is canceled before taking the result. Launch
@@ -421,7 +421,7 @@ its public entry and the modules listed after it.
 | `jsonl_transport` | Reading and writing bounded JSON lines |
 | `stderr_tail` | A bounded tail of a process's stderr |
 | `provider_installation` | Which installer owns a provider's executable |
-| `bin/sphyrna-runtime-launcher` | The launcher binary for owned jobs |
+| `bin/bytebite-code-launcher` | The launcher binary for owned jobs |
 
 **`sphyrna-codex`** (the Codex adapter, `CodexProvider`)
 

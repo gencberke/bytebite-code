@@ -840,7 +840,7 @@ async fn named_profile_writes_and_receipts_are_atomic_and_restore_after_restart(
         config: profile_config(" personal ", home.path()),
     });
     assert!(!duplicate.accepted && duplicate.error.unwrap().contains("name"));
-    const KEY: &str = "sphyrna.providerProfiles";
+    const KEY: &str = "bytebite-code.providerProfiles";
     for command in [
         Command::SaveSetting {
             command_id: "generic-save".into(),

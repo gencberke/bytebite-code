@@ -11,9 +11,9 @@ import type { ProviderUpdateEntryView, ProviderUpdateState, ProviderUpdatesView 
 
 type ProviderUpdateIndicatorProps = {
   updates: ProviderUpdatesView
-  /** Runs every update Sphyrna can run itself; the button names them, so it asks nothing more. */
+  /** Runs every update ByteBite Code can run itself; the button names them, so it asks nothing more. */
   onUpdate: () => void
-  /** Tries the failed and still-outdated updates again whose installer Sphyrna runs. */
+  /** Tries the failed and still-outdated updates again whose installer ByteBite Code runs. */
   onRetry?: () => void
   /** Puts away a failed or still-outdated notice; what remains shows again. */
   onDismiss: () => void
@@ -275,14 +275,14 @@ function InstallerOutput({ output }: { output: string }) {
 }
 
 /**
- * A command the user runs in a terminal: for an install Sphyrna cannot update itself, or as the
- * way out beside Try again after Sphyrna's own update failed or left the old version.
+ * A command the user runs in a terminal: for an install ByteBite Code cannot update itself, or as the
+ * way out beside Try again after ByteBite Code's own update failed or left the old version.
  */
 function ManualCommand({ command, provider, fallback }: { command: string; provider: string; fallback: boolean }) {
   return (
     <div className="flex flex-col gap-1">
       <span className="text-muted-foreground">
-        {fallback ? 'Update it with its installer:' : 'Sphyrna cannot update this install. Run:'}
+        {fallback ? 'Update it with its installer:' : 'ByteBite Code cannot update this install. Run:'}
       </span>
       <div className="surface-inset flex min-w-0 items-center gap-1 py-0.5 pr-0.5 pl-3">
         <code className="min-w-0 flex-1 py-1 font-mono wrap-anywhere text-foreground">{command}</code>

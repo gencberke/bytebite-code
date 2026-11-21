@@ -8,7 +8,7 @@ export const nativeExecutables = (profile, targetDirectory = 'target') =>
   [
     'sphyrna-desktop',
     'sphyrna-fake-provider',
-    'sphyrna-runtime-launcher',
+    'bytebite-code-launcher',
     'sphyrna-scripted-codex',
     'sphyrna-scripted-claude'
   ].map((name) => resolve(targetDirectory, profile, name))

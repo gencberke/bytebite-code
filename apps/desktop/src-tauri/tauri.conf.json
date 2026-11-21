@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Sphyrna",
+  "productName": "ByteBite Code",
   "version": "0.0.0",
-  "identifier": "dev.sphyrna.desktop",
+  "identifier": "dev.bytebite.code.dev",
   "build": {
     "beforeDevCommand": "pnpm dev --host 127.0.0.1 --port 1420 --strictPort",
     "devUrl": "http://127.0.0.1:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Sphyrna",
+        "title": "ByteBite Code",
         "width": 1280,
         "height": 850,
         "minWidth": 800,

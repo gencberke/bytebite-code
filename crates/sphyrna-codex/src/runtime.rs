@@ -137,7 +137,7 @@ impl Runtime {
         .map_err(|_| format!("Codex {method} timed out"))?
     }
     pub async fn initialize(&mut self, experimental: bool) -> Result<(), String> {
-        self.rpc("sphyrna:init", "initialize", json!({"clientInfo":{"name":"sphyrna","title":"Sphyrna","version":"0.0.0"},"capabilities":{"experimentalApi":experimental}})).await?;
+        self.rpc("sphyrna:init", "initialize", json!({"clientInfo":{"name":"bytebite-code","title":"ByteBite Code","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":experimental}})).await?;
         self.write(&json!({"method":"initialized"})).await
     }
     pub fn root_exited(&self) -> bool {

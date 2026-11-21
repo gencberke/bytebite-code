@@ -107,7 +107,7 @@ function Updates({ updates }: { updates: ProviderUpdatesView }) {
 /** Both providers have a newer version; the button names what it will update. */
 export const updateAvailable = defineFixture({ width: 800, render: () => <Updates updates={updatesAvailable} /> })
 
-/** Claude Code's install is not one Sphyrna can update, so it offers the command to copy. */
+/** Claude Code's install is not one ByteBite Code can update, so it offers the command to copy. */
 export const updateAvailableManual = defineFixture({ width: 800, render: () => <Updates updates={updatesWithManual} /> })
 
 /** The installer runs; its latest line is the progress. New messages to Codex wait. */
@@ -149,7 +149,7 @@ export const versionUnverified = defineFixture({
   )
 })
 
-/** Still outdated and Sphyrna knows no command; Settings is the way on. */
+/** Still outdated and ByteBite Code knows no command; Settings is the way on. */
 export const stillOutdatedNoCommand = defineFixture({
   width: 800,
   render: () => <Updates updates={updateOutdatedNoCommand} />

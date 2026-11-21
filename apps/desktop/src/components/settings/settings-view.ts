@@ -8,7 +8,7 @@ export type ProviderStatusView = {
   provider: ProviderView
   /** Shown when the user has more than one instance of the provider. */
   name?: string
-  /** The command Sphyrna runs, e.g. "claude". */
+  /** The command ByteBite Code runs, e.g. "claude". */
   command: string
   status: 'ready' | 'not-found' | 'signed-out'
   version?: string

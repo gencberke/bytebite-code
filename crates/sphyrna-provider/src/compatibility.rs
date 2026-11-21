@@ -20,7 +20,7 @@ impl CompatibilityPolicy {
         if self.broken.iter().any(|range| range.contains(&release)) {
             ProviderCompatibility::Broken {
                 message: format!(
-                    "{provider} {version} is incompatible with Sphyrna. Install {provider} {recommended} or newer."
+                    "{provider} {version} is incompatible with ByteBite Code. Install {provider} {recommended} or newer."
                 ),
             }
         } else if release < self.supported_from {
@@ -80,7 +80,7 @@ mod tests {
         assert_eq!(
             policy.classify("1.1.1").refusal(),
             Some(
-                "Test provider 1.1.1 is incompatible with Sphyrna. Install Test provider 1.2.0 or newer."
+                "Test provider 1.1.1 is incompatible with ByteBite Code. Install Test provider 1.2.0 or newer."
             )
         );
     }

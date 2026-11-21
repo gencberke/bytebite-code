@@ -27,7 +27,7 @@ export function composerBlockText(block: ComposerBlock): string {
     case 'history-unavailable':
       return 'History is unavailable'
     case 'saving-stopped':
-      return 'Saving stopped. Restart Sphyrna to send'
+      return 'Saving stopped. Restart ByteBite Code to send'
     case 'switching':
       return 'Switching session…'
     case 'updating-target':

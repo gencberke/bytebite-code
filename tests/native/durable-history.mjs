@@ -119,12 +119,12 @@ export async function crash(app) {
         `
 import pathlib,plistlib,subprocess,sys,os,json
 root=pathlib.Path(sys.argv[1]); workspace=sys.argv[2]; launcher=sys.argv[3]; jobs=[]
-for p in root.glob('sphyrna-runtime-*/job.plist'):
+for p in root.glob('bytebite-code-runtime-*/job.plist'):
  try:
   value=plistlib.loads(p.read_bytes())
   if value.get('WorkingDirectory')!=workspace or value.get('ProgramArguments',[None])[0]!=launcher:continue
   label=value['Label']
-  if not label.startswith('dev.sphyrna.runtime.sphyrna-runtime-'):raise RuntimeError('unexpected fixture label')
+  if not label.startswith('dev.bytebite.code.runtime.bytebite-code-runtime-'):raise RuntimeError('unexpected fixture label')
   target='gui/'+str(os.geteuid())+'/'+label
   result=subprocess.run(['/bin/launchctl','bootout',target],capture_output=True,text=True,timeout=5)
   probe=subprocess.run(['/bin/launchctl','print',target],capture_output=True,timeout=5)
@@ -135,7 +135,7 @@ print(json.dumps(jobs))
 `,
         tmpdir(),
         app.workspace,
-        join(app.binary, '..', 'sphyrna-runtime-launcher')
+        join(app.binary, '..', 'bytebite-code-launcher')
       ],
       { encoding: 'utf8' }
     )

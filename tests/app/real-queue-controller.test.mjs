@@ -246,7 +246,7 @@ test('the composer says saving stopped after a refused write, and history unavai
     const path = '/data/history.sqlite3'
     /** @type {[StorageFault, string][]} */
     const cases = [
-      ['writeFailed', 'Saving stopped. Restart Sphyrna to send'],
+      ['writeFailed', 'Saving stopped. Restart ByteBite Code to send'],
       ['unreadable', 'History is unavailable']
     ]
     for (const [fault, text] of cases) {

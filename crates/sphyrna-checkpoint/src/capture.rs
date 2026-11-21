@@ -129,7 +129,7 @@ pub(crate) fn capture(repository: &GitRepository, ignored: IgnoredFiles) -> Resu
         &objects,
         &["write-tree"],
     )?)?;
-    let reference = format!("refs/sphyrna/checkpoints/{}", Uuid::new_v4());
+    let reference = format!("refs/bytebite-code/checkpoints/{}", Uuid::new_v4());
     object_store::publish(repository, &objects, &reference, &tree)?;
     Ok(Checkpoint {
         root: root.clone(),

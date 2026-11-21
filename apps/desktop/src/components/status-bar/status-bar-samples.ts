@@ -72,10 +72,10 @@ const claudeUpdate: ProviderUpdateEntryView = {
   latestVersion: '2.1.320'
 }
 
-/** Both installs can be updated from Sphyrna. */
+/** Both installs can be updated from ByteBite Code. */
 export const updatesAvailable: ProviderUpdatesView = { entries: [codexUpdate, claudeUpdate] }
 
-/** Claude Code was installed in a way Sphyrna cannot update, so it offers the command instead. */
+/** Claude Code was installed in a way ByteBite Code cannot update, so it offers the command instead. */
 export const updatesWithManual: ProviderUpdatesView = {
   entries: [codexUpdate, { ...claudeUpdate, manualCommand: 'npm install -g @anthropic-ai/claude-code@latest' }]
 }

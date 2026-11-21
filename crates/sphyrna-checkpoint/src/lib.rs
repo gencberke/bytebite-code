@@ -162,10 +162,10 @@ impl GitRepository {
     pub fn load(&self, reference: &str) -> Result<Checkpoint> {
         self.ensure_root_scope()?;
         let id = reference
-            .strip_prefix("refs/sphyrna/checkpoints/")
+            .strip_prefix("refs/bytebite-code/checkpoints/")
             .and_then(|suffix| Uuid::parse_str(suffix).ok())
             .ok_or_else(|| CheckpointError::Invalid("Invalid checkpoint reference".into()))?;
-        if reference != format!("refs/sphyrna/checkpoints/{id}") {
+        if reference != format!("refs/bytebite-code/checkpoints/{id}") {
             return Err(CheckpointError::Invalid(
                 "Invalid checkpoint reference".into(),
             ));

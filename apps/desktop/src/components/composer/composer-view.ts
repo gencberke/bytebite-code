@@ -85,7 +85,7 @@ export type QueuedMessageView = {
 /** One entry of the composer's `/` menu (orca-screens.md, answer 14). */
 export type SlashItemView = {
   id: string
-  /** A provider skill (P18) or one of Sphyrna's own commands. */
+  /** A provider skill (P18) or one of ByteBite Code's own commands. */
   kind: 'skill' | 'command'
   /** What the user types, with the slash: "/code-review". */
   token: string

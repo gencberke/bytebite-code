@@ -49,7 +49,7 @@ export class ProviderUpdateRequests {
     )
   }
 
-  /** Tries the failed and still-outdated updates again whose installer Sphyrna runs: one request per provider kind. */
+  /** Tries the failed and still-outdated updates again whose installer ByteBite Code runs: one request per provider kind. */
   retry = async () => {
     const byKind = new Map<string, ProviderUpdate>()
     for (const entry of this.entries())

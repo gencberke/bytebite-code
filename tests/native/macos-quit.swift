@@ -16,7 +16,7 @@ func children(_ element: AXUIElement) -> [AXUIElement] {
 }
 
 func quitItem(in element: AXUIElement) -> AXUIElement? {
-    if attribute(element, kAXTitleAttribute) as? String == "Quit Sphyrna" {
+    if attribute(element, kAXTitleAttribute) as? String == "Quit ByteBite Code" {
         return element
     }
     for child in children(element) {
@@ -43,17 +43,17 @@ case "shortcut":
     }
 case "app-menu":
     guard AXIsProcessTrusted() else {
-        fail("The native runner needs macOS Accessibility access to press Quit Sphyrna.")
+        fail("The native runner needs macOS Accessibility access to press Quit ByteBite Code.")
     }
     let app = AXUIElementCreateApplication(pid)
     guard let bar = attribute(app, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID(),
           let item = quitItem(in: unsafeDowncast(bar, to: AXUIElement.self)) else {
-        fail("Quit Sphyrna was absent from the acceptance host's native menu.")
+        fail("Quit ByteBite Code was absent from the acceptance host's native menu.")
     }
     // The host may disconnect from Accessibility before returning the action response.
     let pressed = AXUIElementPerformAction(item, kAXPressAction as CFString)
     guard pressed == .success || pressed == .cannotComplete else {
-        fail("Could not press Quit Sphyrna in the native menu (AX error \(pressed.rawValue)).")
+        fail("Could not press Quit ByteBite Code in the native menu (AX error \(pressed.rawValue)).")
     }
 default:
     fail("Unknown native Quit input mode.")

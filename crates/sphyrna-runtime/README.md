@@ -2,7 +2,7 @@
 
 This crate holds the macOS launchd/coalition ownership mechanism shared by Codex
 and Claude. It depends on the provider registry callback, never on the engine or
-an adapter. `sphyrna-runtime-launcher` must be staged beside the host/test binary.
+an adapter. `bytebite-code-launcher` must be staged beside the host/test binary.
 
 `Job::spawn` opens private stdin, stdout and stderr transports for a protocol
 process. Stderr is drained to a bounded, in-memory tail and can provide an

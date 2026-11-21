@@ -409,7 +409,7 @@ export class CodexApp {
     await this.service.cleanupWdioSession(this.browser)
     this.browser = undefined
   }
-  /** Quits through Quit Sphyrna in the macOS application menu, then waits for owned processes and the host. */
+  /** Quits through Quit ByteBite Code in the macOS application menu, then waits for owned processes and the host. */
   async quitFromMenu() {
     const pid = await requestNativeQuit(this.control, 'app-menu', until)
     await this.gone()

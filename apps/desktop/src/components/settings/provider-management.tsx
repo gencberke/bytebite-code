@@ -104,7 +104,7 @@ export function ProviderManagement({
     <>
       <SettingsGroup
         title="Providers"
-        description="Sphyrna uses the providers installed and signed in on this computer."
+        description="ByteBite Code uses the providers installed and signed in on this computer."
         action={
           <div className="flex items-center gap-1">
             <Button
@@ -463,7 +463,7 @@ export function ProviderInstanceEditor({
 /**
  * Where this instance's update stands, under its details (GEN-137): a newer version, the
  * installer's latest line while it runs, its last output after a failure, a version still old
- * after updating (GEN-146), or the command to run for an install Sphyrna cannot update.
+ * after updating (GEN-146), or the command to run for an install ByteBite Code cannot update.
  */
 function UpdateStatus({ update, provider }: { update: ProviderEntryUpdateView; provider: string }) {
   const command = update.manualCommand ?? update.fallbackCommand
@@ -518,7 +518,7 @@ function UpdateCommand({ provider, command, fallback }: { provider: string; comm
   return (
     <div className="flex flex-col gap-1 text-xs">
       <span className="text-muted-foreground">
-        {fallback ? 'Update it with its installer:' : 'Sphyrna cannot update this install. Run:'}
+        {fallback ? 'Update it with its installer:' : 'ByteBite Code cannot update this install. Run:'}
       </span>
       <div className="surface-inset flex min-w-0 items-center gap-1 py-0.5 pr-0.5 pl-3">
         <code className="min-w-0 flex-1 py-1 font-mono wrap-anywhere text-foreground">{command}</code>

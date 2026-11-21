@@ -285,7 +285,7 @@ export const versionRefused = defineFixture({
       <ProviderVersionNotice
         provider="Codex"
         compatibility="broken"
-        message="Codex 0.160.1 is incompatible with Sphyrna. Install Codex 0.167.0 or newer."
+        message="Codex 0.160.1 is incompatible with ByteBite Code. Install Codex 0.167.0 or newer."
         updateVersion="0.170.0"
         onUpdate={() => undefined}
       />

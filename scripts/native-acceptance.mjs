@@ -161,7 +161,7 @@ if (!process.argv.includes('--runner')) {
     let host = join(stage.bin, 'sphyrna-desktop')
     let pickerEnv = {}
     if (process.env.SPHYRNA_MANUAL_PICKER === '1') {
-      const bundle = join(stage.root, 'Sphyrna Acceptance.app')
+      const bundle = join(stage.root, 'ByteBite Code Acceptance.app')
       const contents = join(bundle, 'Contents')
       const macos = join(contents, 'MacOS')
       await mkdir(macos, { recursive: true })

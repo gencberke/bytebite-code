@@ -379,10 +379,10 @@ mod mac {
                 .file_name()
                 .and_then(|n| n.to_str())
                 .ok_or("Invalid owned runtime directory")?;
-            let expected = format!("gui/{}/dev.sphyrna.runtime.{name}", unsafe {
+            let expected = format!("gui/{}/dev.bytebite.code.runtime.{name}", unsafe {
                 libc::geteuid()
             });
-            if !name.starts_with("sphyrna-runtime-")
+            if !name.starts_with("bytebite-code-runtime-")
                 || !token.directory.is_absolute()
                 || token.target != expected
             {
@@ -493,8 +493,8 @@ mod mac {
             let current = std::env::current_exe().map_err(|e| e.to_string())?;
             let parent = current.parent().ok_or("Missing application directory")?;
             let launcher = [
-                parent.join("sphyrna-runtime-launcher"),
-                parent.join("../sphyrna-runtime-launcher"),
+                parent.join("bytebite-code-launcher"),
+                parent.join("../bytebite-code-launcher"),
             ]
             .into_iter()
             .find(|p| p.is_file())
@@ -504,7 +504,7 @@ mod mac {
             .canonicalize()
             .map_err(|e| e.to_string())?;
             let mut template = std::env::temp_dir()
-                .join("sphyrna-runtime-XXXXXX")
+                .join("bytebite-code-runtime-XXXXXX")
                 .as_os_str()
                 .as_bytes()
                 .to_vec();
@@ -517,7 +517,7 @@ mod mac {
                 unsafe { CStr::from_ptr(created) }.to_bytes().to_vec(),
             ));
             let label = format!(
-                "dev.sphyrna.runtime.{}",
+                "dev.bytebite.code.runtime.{}",
                 directory.file_name().unwrap().to_string_lossy()
             );
             let target = format!("gui/{}/{}", unsafe { libc::geteuid() }, label);
@@ -1115,7 +1115,7 @@ mod mac {
             let registry = Arc::new(FailsFirstRemoval::default());
             let mut job = Job::released();
             job.cleaned = false;
-            job.target = "dev.sphyrna.runtime.fixture".into();
+            job.target = "dev.bytebite.code.runtime.fixture".into();
             job.registry = Some(registry.clone());
             (job, registry)
         }

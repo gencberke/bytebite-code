@@ -171,7 +171,7 @@ export const updateFailed = defineFixture({
     ])
 })
 
-/** Sphyrna cannot update this install, so the card offers the command to copy. */
+/** ByteBite Code cannot update this install, so the card offers the command to copy. */
 export const manualUpdate = defineFixture({
   width: 1100,
   render: () =>
@@ -213,7 +213,7 @@ export const brokenVersion = defineFixture({
         ...codex,
         status: 'incompatible',
         version: '0.160.1',
-        reason: 'Codex 0.160.1 is incompatible with Sphyrna. Install Codex 0.167.0 or newer.',
+        reason: 'Codex 0.160.1 is incompatible with ByteBite Code. Install Codex 0.167.0 or newer.',
         update: { state: 'available', latestVersion: '0.170.0' }
       },
       claude

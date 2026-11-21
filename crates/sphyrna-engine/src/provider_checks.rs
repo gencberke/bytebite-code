@@ -15,7 +15,7 @@ struct CheckDirectory(PathBuf);
 
 impl CheckDirectory {
     fn create() -> Result<Self, String> {
-        let path = std::env::temp_dir().join(format!("sphyrna-provider-check-{}", id()));
+        let path = std::env::temp_dir().join(format!("bytebite-code-provider-check-{}", id()));
         std::fs::create_dir(&path)
             .map_err(|error| format!("Could not create provider check directory: {error}"))?;
         Ok(Self(path))

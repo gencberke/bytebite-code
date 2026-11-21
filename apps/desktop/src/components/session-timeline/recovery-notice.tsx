@@ -17,7 +17,7 @@ export function RecoveryNotice({
 }) {
   const notice = {
     tone: 'warning' as const,
-    title: 'This turn was interrupted when Sphyrna closed.',
+    title: 'This turn was interrupted when ByteBite Code closed.',
     body: view.reason
   }
   return (

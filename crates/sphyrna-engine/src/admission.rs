@@ -145,7 +145,7 @@ impl AdmissionPath {
             (Self::QueueHead, obstacle) => AdmissionVerdict::Pause(obstacle.sentence()),
             (Self::FollowUp, obstacle @ Obstacle::CheckFailed(_)) => {
                 AdmissionVerdict::FailTurn(format!(
-                    "{} This Turn may exist only in Sphyrna history.",
+                    "{} This Turn may exist only in ByteBite Code history.",
                     obstacle.sentence()
                 ))
             }

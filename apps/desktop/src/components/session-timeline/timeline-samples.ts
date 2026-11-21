@@ -158,7 +158,7 @@ export const providerError: TonedNoticeView = {
 
 export const interruptedTurn: TonedNoticeView = {
   tone: 'warning',
-  title: 'This turn was interrupted when Sphyrna closed.',
+  title: 'This turn was interrupted when ByteBite Code closed.',
   body: 'The provider may not have finished its work. Continue asks it to pick up where it stopped.'
 }
 

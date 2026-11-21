@@ -7,7 +7,7 @@ INSERT INTO "items" VALUES('7586abfd-f20a-4735-94ad-5ac36d3fcc2f','ce2a4453-e318
 CREATE TABLE metadata (id INTEGER PRIMARY KEY CHECK(id=1), sequence INTEGER NOT NULL);
 INSERT INTO "metadata" VALUES(1,24);
 CREATE TABLE owned_runtimes (id TEXT PRIMARY KEY, token TEXT NOT NULL, provider_instance TEXT NOT NULL DEFAULT 'default');
-INSERT INTO "owned_runtimes" VALUES('gui/501/dev.sphyrna.runtime.sphyrna-runtime-TXdm5A','{"boot_session":"2D117109-01B3-4D49-BCB8-4BBF1C3727D4","directory":"/private/tmp/sphyrna-2xttuz/tmp/sphyrna-runtime-TXdm5A","target":"gui/501/dev.sphyrna.runtime.sphyrna-runtime-TXdm5A","root":{"pid":47464,"unique_id":939563,"pid_version":1769987,"coalition":62494}}','default');
+INSERT INTO "owned_runtimes" VALUES('gui/501/dev.bytebite.code.runtime.bytebite-code-runtime-TXdm5A','{"boot_session":"2D117109-01B3-4D49-BCB8-4BBF1C3727D4","directory":"/private/tmp/sphyrna-2xttuz/tmp/bytebite-code-runtime-TXdm5A","target":"gui/501/dev.bytebite.code.runtime.bytebite-code-runtime-TXdm5A","root":{"pid":47464,"unique_id":939563,"pid_version":1769987,"coalition":62494}}','default');
 CREATE TABLE projects (id TEXT PRIMARY KEY, root TEXT NOT NULL UNIQUE, position INTEGER NOT NULL, payload TEXT NOT NULL);
 CREATE TABLE receipts (command_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
 INSERT INTO "receipts" VALUES('5acdd9d5-4796-40db-96c0-5a0d794b4c49','{"projectId":null,"commandId":"5acdd9d5-4796-40db-96c0-5a0d794b4c49","accepted":true,"sessionId":null,"turnId":null,"error":null}');

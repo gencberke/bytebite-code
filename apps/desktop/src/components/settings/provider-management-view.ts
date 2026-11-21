@@ -36,7 +36,7 @@ export type ProviderEntryUpdateView = {
   pending?: boolean
   /** The installer's latest line while it runs, or its last output after a failure. */
   output?: string
-  /** Set when Sphyrna cannot run the update itself: the command the user runs instead. */
+  /** Set when ByteBite Code cannot run the update itself: the command the user runs instead. */
   manualCommand?: string
   /** An alternative after an updatable install failed or stayed outdated. Retry remains available. */
   fallbackCommand?: string

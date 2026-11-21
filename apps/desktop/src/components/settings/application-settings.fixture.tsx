@@ -151,7 +151,7 @@ export const logFailed = defineFixture({
 })
 
 // Pending GEN-27 comparisons with the real host's empty, warning and retry states.
-const localLogPath = '~/Library/Application Support/Sphyrna/diagnostics/errors.jsonl'
+const localLogPath = '~/Library/Application Support/dev.bytebite.code/diagnostics/errors.jsonl'
 export const connectedLogEmpty = defineFixture({
   render: () => <Sample logView={{ status: 'ready', path: localLogPath, content: '' }} />
 })

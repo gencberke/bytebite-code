@@ -145,7 +145,7 @@ pub(crate) fn prepare<'a>(
         }
     }
     let common = tempfile::Builder::new()
-        .prefix("sphyrna-git-read-")
+        .prefix("bytebite-code-git-read-")
         .tempdir()
         .map_err(|source| io("create private Git directory", source))?;
     std::fs::write(

@@ -442,7 +442,7 @@ fn main() {
                 let _ = log.flush();
             }
         })
-        .expect("build Sphyrna");
+        .expect("build ByteBite Code");
     let shutting_down = Arc::new(AtomicBool::new(false));
     let reaped = Arc::new(AtomicBool::new(false));
     app.run(move |app, event| {

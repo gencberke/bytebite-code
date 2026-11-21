@@ -156,11 +156,11 @@ export async function applicationSettings(app, capture) {
   await storageError.waitForDisplayed()
   assert.match(
     await storageError.getText(),
-    /Saving stopped.*Saved history can still be read\. Restart Sphyrna to save new work\..*History write failed: Settings write test failure/s
+    /Saving stopped.*Saved history can still be read\. Restart ByteBite Code to save new work\..*History write failed: Settings write test failure/s
   )
   const message = app.browser.$('textarea[aria-label="Message"]')
   assert.equal(await message.getProperty('readOnly'), true)
-  assert.equal(await message.getAttribute('placeholder'), 'Saving stopped. Restart Sphyrna to send')
+  assert.equal(await message.getAttribute('placeholder'), 'Saving stopped. Restart ByteBite Code to send')
   await until(
     async () =>
       (await waitingBar().getText()) === 'Working' &&

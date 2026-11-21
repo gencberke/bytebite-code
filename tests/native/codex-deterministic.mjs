@@ -541,7 +541,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     assert.deepEqual(await app.records(), startup, 'reading restored history starts no provider')
     assert.equal((await peerJournal(app)).filter((r) => r.stage === 'turn-started').length, 1)
     app.result.assertions.push(
-      'Quit Sphyrna in the macOS application menu reaped the live provider; relaunch restores the same interrupted Session with its user message, no unfinished assistant text, the Application closed alert and no provider start'
+      'Quit ByteBite Code in the macOS application menu reaped the live provider; relaunch restores the same interrupted Session with its user message, no unfinished assistant text, the Application closed alert and no provider start'
     )
     // Fixture inspection stays separate from the preceding application flow.
     const origin = await app.browser.getUrl()

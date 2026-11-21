@@ -263,7 +263,7 @@ mod tests {
         fn new() -> Self {
             static NEXT: AtomicU32 = AtomicU32::new(0);
             let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
-                "sphyrna-editor-{}-{}",
+                "bytebite-code-editor-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));

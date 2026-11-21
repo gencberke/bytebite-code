@@ -85,7 +85,7 @@ if (!suite)
 if (!artifacts.length) throw new Error('Cargo produced no executable tests')
 const stage = await stageProcesses([
   ...artifacts.map((artifact) => artifact.executable),
-  ...['sphyrna-fake-provider', 'sphyrna-runtime-launcher', 'sphyrna-scripted-codex', 'sphyrna-scripted-claude'].map(
+  ...['sphyrna-fake-provider', 'bytebite-code-launcher', 'sphyrna-scripted-codex', 'sphyrna-scripted-claude'].map(
     (name) => resolve('target/debug', name)
   )
 ])

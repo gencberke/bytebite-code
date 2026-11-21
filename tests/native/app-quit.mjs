@@ -18,6 +18,9 @@ export async function requestNativeQuit(control, input, until) {
   await rm(receipt, { force: true })
   await run('/usr/bin/swift', [nativeInput, String(pid), input])
   // Observe the actual MenuItem callback, so a delayed keystroke cannot pass the held-updater case.
-  await until(async () => (await readFile(receipt, 'utf8')) === String(pid), `native ${input} reaches Quit Sphyrna`)
+  await until(
+    async () => (await readFile(receipt, 'utf8')) === String(pid),
+    `native ${input} reaches Quit ByteBite Code`
+  )
   return pid
 }

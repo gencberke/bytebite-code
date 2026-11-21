@@ -17,7 +17,7 @@ impl TitleWorkspace {
         let temporary_root = std::env::temp_dir()
             .canonicalize()
             .map_err(|error| error.to_string())?;
-        let path = temporary_root.join(format!("sphyrna-title-{}", id()));
+        let path = temporary_root.join(format!("bytebite-code-title-{}", id()));
         let mut directory = fs::DirBuilder::new();
         #[cfg(unix)]
         {

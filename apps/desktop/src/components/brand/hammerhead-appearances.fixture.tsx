@@ -82,7 +82,7 @@ function HammerheadIcon({ appearance, size }: { appearance: Appearance; size: nu
   return (
     <div className="relative shrink-0" style={{ width: size, height: size }}>
       <div className="absolute" style={{ ...tileBox(size), ...look.tile }} />
-      <svg viewBox="0 0 1024 1024" className="absolute inset-0" width={size} height={size} role="img" aria-label={`Sphyrna icon, ${appearanceNames[appearance]}`}>
+      <svg viewBox="0 0 1024 1024" className="absolute inset-0" width={size} height={size} role="img" aria-label={`ByteBite Code icon, ${appearanceNames[appearance]}`}>
         <defs>
           <clipPath id={`${id}-clip`}>
             <rect x={100} y={100} width={824} height={824} rx={185} />

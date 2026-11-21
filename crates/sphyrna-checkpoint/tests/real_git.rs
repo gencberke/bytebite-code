@@ -234,7 +234,7 @@ fn discovery_unborn_repositories_and_scope_errors_are_explicit() {
         repository.load("refs/heads/main"),
         Err(CheckpointError::Invalid(_))
     ));
-    let missing = "refs/sphyrna/checkpoints/00000000-0000-0000-0000-000000000000";
+    let missing = "refs/bytebite-code/checkpoints/00000000-0000-0000-0000-000000000000";
     assert!(matches!(
         repository.load(missing),
         Err(CheckpointError::Git { .. })
@@ -319,7 +319,7 @@ fn unmerged_index_and_submodules_fail_without_creating_a_checkpoint() {
     );
     assert_eq!(fs::read(repo.path().join(".git/index")).unwrap(), index);
     assert!(
-        repo.git(&["for-each-ref", "refs/sphyrna/checkpoints/"])
+        repo.git(&["for-each-ref", "refs/bytebite-code/checkpoints/"])
             .is_empty()
     );
     repo.git(&["update-index", "--force-remove", "nested"]);
@@ -342,7 +342,7 @@ fn unmerged_index_and_submodules_fail_without_creating_a_checkpoint() {
     );
     assert_eq!(fs::read(repo.path().join(".git/index")).unwrap(), index);
     assert!(
-        repo.git(&["for-each-ref", "refs/sphyrna/checkpoints/"])
+        repo.git(&["for-each-ref", "refs/bytebite-code/checkpoints/"])
             .is_empty()
     );
 }
@@ -354,8 +354,12 @@ fn reference_write_failure_is_reported_and_preserves_branch_and_index() {
     repo.git(&["add", "file.txt"]);
     repo.commit();
     let state = repo.branch_and_index();
-    fs::create_dir_all(repo.path().join(".git/refs/sphyrna")).unwrap();
-    fs::write(repo.path().join(".git/refs/sphyrna/checkpoints"), "blocker").unwrap();
+    fs::create_dir_all(repo.path().join(".git/refs/bytebite-code")).unwrap();
+    fs::write(
+        repo.path().join(".git/refs/bytebite-code/checkpoints"),
+        "blocker",
+    )
+    .unwrap();
     let error = repo
         .open()
         .capture(IgnoredFiles::RespectGitExcludes)
@@ -478,7 +482,7 @@ fn inherited_git_environment_cannot_redirect_capture() {
         completed.exists(),
         "the child process did not run the inherited-environment fixture"
     );
-    assert!(!other.path().join(".git/refs/sphyrna").exists());
+    assert!(!other.path().join(".git/refs/bytebite-code").exists());
 }
 
 #[cfg(unix)]
@@ -586,7 +590,7 @@ fn unreadable_untracked_directory_is_reported_as_incomplete() {
         "{result:?}"
     );
     assert!(
-        repo.git(&["for-each-ref", "refs/sphyrna/checkpoints/"])
+        repo.git(&["for-each-ref", "refs/bytebite-code/checkpoints/"])
             .is_empty()
     );
 }
@@ -606,7 +610,7 @@ fn untracked_special_file_fails_instead_of_disappearing_from_the_snapshot() {
         "{result:?}"
     );
     assert!(
-        repo.git(&["for-each-ref", "refs/sphyrna/checkpoints/"])
+        repo.git(&["for-each-ref", "refs/bytebite-code/checkpoints/"])
             .is_empty()
     );
 }
@@ -708,7 +712,7 @@ fn initialize(path: &Path, name: &str, content: &[u8]) {
 
 #[cfg(unix)]
 fn assert_no_checkpoint_in(path: &Path, untracked: &str) {
-    assert!(git_ok(path, &["for-each-ref", "refs/sphyrna/checkpoints/"]).is_empty());
+    assert!(git_ok(path, &["for-each-ref", "refs/bytebite-code/checkpoints/"]).is_empty());
     let hash =
         String::from_utf8(git_ok(path, &["hash-object", "--no-filters", untracked])).unwrap();
     assert!(
@@ -855,7 +859,7 @@ fn ignored_directory_with_tracked_descendant_does_not_hide_nested_repository() {
         matches!(result, Err(CheckpointError::Unsupported(message)) if message.contains("nested Git repository"))
     );
     assert!(
-        repo.git(&["for-each-ref", "refs/sphyrna/checkpoints/"])
+        repo.git(&["for-each-ref", "refs/bytebite-code/checkpoints/"])
             .is_empty()
     );
 }
@@ -927,11 +931,15 @@ fn symlinked_checkpoint_namespace_cannot_create_refs_in_another_repository() {
     initialize(&a, "selected.txt", b"selected");
     initialize(&b, "private.txt", b"private");
     let handle = GitRepository::discover(&a).unwrap().unwrap();
-    fs::create_dir(b.join(".git/refs/sphyrna")).unwrap();
-    symlink(b.join(".git/refs/sphyrna"), a.join(".git/refs/sphyrna")).unwrap();
+    fs::create_dir(b.join(".git/refs/bytebite-code")).unwrap();
+    symlink(
+        b.join(".git/refs/bytebite-code"),
+        a.join(".git/refs/bytebite-code"),
+    )
+    .unwrap();
     let result = handle.capture(IgnoredFiles::RespectGitExcludes);
     assert!(
-        git_ok(&b, &["for-each-ref", "refs/sphyrna/checkpoints/"]).is_empty(),
+        git_ok(&b, &["for-each-ref", "refs/bytebite-code/checkpoints/"]).is_empty(),
         "foreign ref namespace was modified"
     );
     assert!(result.is_err());
@@ -951,7 +959,7 @@ fn replaced_refs_directory_cannot_create_refs_in_another_repository() {
     symlink(b.join(".git/refs"), a.join(".git/refs")).unwrap();
     let result = handle.capture(IgnoredFiles::RespectGitExcludes);
     assert!(
-        git_ok(&b, &["for-each-ref", "refs/sphyrna/checkpoints/"]).is_empty(),
+        git_ok(&b, &["for-each-ref", "refs/bytebite-code/checkpoints/"]).is_empty(),
         "foreign ref directory was modified"
     );
     assert!(result.is_err());
@@ -995,8 +1003,11 @@ fn capture_with_git_directory_swap(test_name: &str, swap_stage: &str, namespace:
         .find(|path| path.is_file())
         .expect("Git must be on PATH");
     let (old, new) = if namespace {
-        fs::create_dir(b.join(".git/refs/sphyrna")).unwrap();
-        (a.join(".git/refs/sphyrna"), b.join(".git/refs/sphyrna"))
+        fs::create_dir(b.join(".git/refs/bytebite-code")).unwrap();
+        (
+            a.join(".git/refs/bytebite-code"),
+            b.join(".git/refs/bytebite-code"),
+        )
     } else {
         (a.clone(), b.clone())
     };
@@ -1087,7 +1098,7 @@ fn shared_repository_permissions_are_not_silently_bypassed() {
     );
     assert_eq!(repo.git(&["count-objects", "-v"]), before);
     assert!(
-        repo.git(&["for-each-ref", "refs/sphyrna/checkpoints/"])
+        repo.git(&["for-each-ref", "refs/bytebite-code/checkpoints/"])
             .is_empty()
     );
     repo.git(&["config", "--local", "core.sharedRepository", "false"]);
@@ -1109,8 +1120,16 @@ fn symlinked_checkpoint_namespace_cannot_load_another_repository_reference() {
     let b_handle = GitRepository::discover(&b).unwrap().unwrap();
     a_handle.capture(IgnoredFiles::RespectGitExcludes).unwrap();
     let foreign = b_handle.capture(IgnoredFiles::RespectGitExcludes).unwrap();
-    fs::rename(a.join(".git/refs/sphyrna"), dir.path().join("saved-refs")).unwrap();
-    symlink(b.join(".git/refs/sphyrna"), a.join(".git/refs/sphyrna")).unwrap();
+    fs::rename(
+        a.join(".git/refs/bytebite-code"),
+        dir.path().join("saved-refs"),
+    )
+    .unwrap();
+    symlink(
+        b.join(".git/refs/bytebite-code"),
+        a.join(".git/refs/bytebite-code"),
+    )
+    .unwrap();
     assert!(a_handle.load(foreign.reference()).is_err());
 }
 
@@ -1202,7 +1221,7 @@ fn linked_worktree_shared_permissions_are_not_silently_bypassed() {
     );
     assert_eq!(repo.git(&["count-objects", "-v"]), before_objects);
     assert!(
-        repo.git(&["for-each-ref", "refs/sphyrna/checkpoints/"])
+        repo.git(&["for-each-ref", "refs/bytebite-code/checkpoints/"])
             .is_empty()
     );
 }
@@ -1359,7 +1378,7 @@ fn case_aliased_git_marker_cannot_hide_selected_nested_repository() {
         matches!(result, Err(CheckpointError::Unsupported(message)) if message.contains("nested Git repository"))
     );
     assert!(
-        repo.git(&["for-each-ref", "refs/sphyrna/checkpoints/"])
+        repo.git(&["for-each-ref", "refs/bytebite-code/checkpoints/"])
             .is_empty()
     );
 }

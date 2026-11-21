@@ -122,7 +122,7 @@ owns the order after the assembled feature review.
 
 - `tauri.conf.json` has `"bundle": { "active": false }`; a build yields a bare
   executable without the runtime launcher.
-- The host looks for `sphyrna-runtime-launcher` beside its executable, which is
+- The host looks for `bytebite-code-launcher` beside its executable, which is
   `Contents/MacOS/` in a bundle, so the lookup needs no change. The launcher
   has to be built and staged into the bundle by a package script, with the
   bundle settings in a separate configuration so `pnpm dev` is unaffected.

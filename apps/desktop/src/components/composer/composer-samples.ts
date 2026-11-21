@@ -117,7 +117,7 @@ export const multilineDraft = `Check the composer against the style guide:
 - the model pill never hides`
 
 /**
- * Placeholders: the skills come from the provider (P18); Sphyrna's own commands are not
+ * Placeholders: the skills come from the provider (P18); ByteBite Code's own commands are not
  * chosen yet, so these three only reuse actions the session view already has.
  */
 export const slashMenu: SlashMenuView = {

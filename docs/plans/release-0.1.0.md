@@ -1,14 +1,14 @@
 # Release 0.1.0 as ByteBite Code
 
-Status: draft
+Status: active
 
 The owner asked on 2026-11-21 for a clean repository, a package whose contents
 are decided item by item, and version 0.1.0 as the first installable release,
 under the name ByteBite Code
 ([D-58](../decisions.md#d-58-the-app-ships-as-bytebite-code-first-release-010)).
 This plan holds the cleanup record, the package contents and the order.
-Nothing in "Order" is assigned; it starts when the owner settles the open
-choices at the end. Packaging is
+The owner settled the choices on 2026-11-21 (see "Owner's choices" at the end)
+and asked for a first-run onboarding before the package. Packaging is
 [GEN-28](https://linear.app/gencberke/issue/GEN-28), the rename
 [GEN-124](https://linear.app/gencberke/issue/GEN-124), acceptance
 [GEN-29](https://linear.app/gencberke/issue/GEN-29). The lead session is the
@@ -47,6 +47,10 @@ design previews. The repository holds nothing that no longer serves a purpose.
   (351 MB). After the reinstall `pnpm check --quick` passes 15 of 15
   (`artifacts/check/2026-11-21T15-38-51.285Z`).
 
+- The 17 remote branches deleted at the owner's word: 14 merged into `main`,
+  and three paging checkpoints from 2026-11-14 that `main` rebuilt since,
+  saved first as `artifacts/recovery/2026-11-21-remote-branches/r5-paging.bundle`.
+
 ### Still to decide or do
 
 | What | Size | Proposal |
@@ -54,8 +58,6 @@ design previews. The repository holds nothing that no longer serves a purpose.
 | `target/` build cache | 43 GB (39 GB debug) | Clear it once the release changes land; it rebuilds |
 | `artifacts/native` | 7.4 GB, all from 2026-11-20 and 2026-11-21 | Keep until M1 acceptance: open issues cite these runs. Then delete everything but the acceptance run |
 | Other `artifacts/` folders | 1.3 GB | Keep `measure`, `check` and `recovery`; delete the per-topic folders of closed work after acceptance |
-| 14 remote branches merged into `main` (`codex/durable-history`, 13 `codex/mock-*`) | none locally | Delete on the remote, with the owner's word |
-| 3 remote branches not in `main` (`codex/r5-paging-storage`, `-text`, `-ui-checkpoint`; one to three commits each, 2026-11-14) | none locally | Paging was rebuilt on `main` since. Delete after a look at their commits, with the owner's word |
 | `docs/plans/structure-revision.md` | 859 lines, `active` | Archive when GEN-148 and GEN-187 close; its open items already live in their issues |
 | `docs/plans/paged-history-brief.md` | 296 lines, `draft` for built work | Archive; the two paging specs carry the contract |
 | `docs/journeys.md` | 2,765 lines, 153 links to evidence that no longer exists | Move to `docs/archive/` as closed history |
@@ -143,19 +145,29 @@ and `scripts/` have one writer at a time.
 - `main` is clean and pushed, and `v0.1.0` points at the revision that was
   installed.
 
-## Open choices for the owner
+## Owner's choices
 
-1. The bundle identifier. Proposal: `dev.bytebite.code`, with
-   `dev.bytebite.code.dev` for the development run.
-2. How far the rename reaches in 0.1.0: the proposal above (everything a
-   person or their system sees), or only what is seen in the app.
-3. Start the installed app with an empty store, or copy the development
-   history into it. Proposal: empty.
-4. An `.app` only, or also a `.dmg`. Proposal: `.app` only for the owner's
-   own Mac.
-5. Whether the notices go inside the bundle.
-6. The cleanup proposals that delete something: remote branches, evidence
-   after acceptance, archiving the three documents.
+Settled on 2026-11-21:
+
+1. Bundle identifier `dev.bytebite.code`; the development run uses
+   `dev.bytebite.code.dev` (the base `tauri.conf.json`), the acceptance build
+   keeps its own data folder.
+2. The rename reaches everything a person or their system sees: visible texts,
+   the launcher (`bytebite-code-launcher`), the launchd label
+   `dev.bytebite.code.runtime.*`, temporary folders `bytebite-code-*`, the
+   hidden Git refs `refs/bytebite-code/checkpoints/*` and the settings key
+   `bytebite-code.providerProfiles`. Crates, test variables, the repository and
+   the documents keep the code name.
+3. The installed app starts like a first install: an empty store, nothing
+   preset, no development history.
+4. An `.app` only, signed with the owner's own identity.
+5. The notices go inside the bundle: the Geist font's license asks for its
+   text to travel with the font.
+6. The 17 old remote branches are deleted; the three unmerged paging
+   checkpoints are kept as a bundle in
+   `artifacts/recovery/2026-11-21-remote-branches/`.
+7. A first-run onboarding (welcome, provider setup, a few basic settings)
+   is designed, approved and connected before the package is built.
 
 ## Implementation review
 

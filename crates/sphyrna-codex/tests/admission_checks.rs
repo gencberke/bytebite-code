@@ -287,7 +287,7 @@ async fn missing_executable_preserves_explicit_followup_as_failed_history() {
         turn.error
             .as_deref()
             .unwrap()
-            .contains("only in Sphyrna history")
+            .contains("only in ByteBite Code history")
     );
     assert!(
         session

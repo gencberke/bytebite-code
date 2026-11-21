@@ -24,7 +24,7 @@ export function StorageErrorNotice({
             ? {
                 tone: 'error',
                 title: 'Saving stopped',
-                body: `Saved history can still be read. Restart Sphyrna to save new work. ${detail}`
+                body: `Saved history can still be read. Restart ByteBite Code to save new work. ${detail}`
               }
             : { tone: 'error', title: 'History unavailable', body: detail }
         }
@@ -64,11 +64,11 @@ export function ProviderVersionNotice({
   provider: string
   compatibility: 'unsupported' | 'broken'
   message: string
-  /** The version an update would install, when Sphyrna can run it. */
+  /** The version an update would install, when ByteBite Code can run it. */
   updateVersion?: string
   onUpdate?: () => void
   onDismiss?: () => void
-  /** Settings → Providers, the way on when Sphyrna cannot update this install. */
+  /** Settings → Providers, the way on when ByteBite Code cannot update this install. */
   onOpenSettings?: () => void
 }) {
   const broken = compatibility === 'broken'
