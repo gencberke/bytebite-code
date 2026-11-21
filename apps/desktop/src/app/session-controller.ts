@@ -86,6 +86,11 @@ export type SelectedSessionView = {
   error?: string
   block?: SendBlock
   restartContinuation?: RestartContinuation
+  /**
+   * Saving stopped and the Session's runtime is gone: its latest Turn no longer works, though
+   * its saved status could not be updated (GEN-154).
+   */
+  workEndedUnsaved: boolean
 }
 
 /** What the composer reads besides its own drafts and attachments. */
@@ -136,7 +141,8 @@ export class SessionController {
     selectionPending: true,
     timelineRevision: 0,
     latestRequest: 0,
-    questionDrafts: {}
+    questionDrafts: {},
+    workEndedUnsaved: false
   })
   readonly composerView = new ViewStore<ComposerView>({ configuring: false })
   private state: SessionControllerState = {
@@ -572,7 +578,8 @@ export class SessionController {
       questionDrafts: this.state.questionDrafts,
       error: this.composerStatus.error ?? this.actionError,
       block,
-      restartContinuation: this.restartContinuation
+      restartContinuation: this.restartContinuation,
+      workEndedUnsaved: snapshot?.storage?.fault === 'writeFailed' && control?.runtimePresent === false
     })
     const turn = control?.latestTurn ?? undefined
     this.composerView.publish({

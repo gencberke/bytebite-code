@@ -47,7 +47,8 @@ export function OpenSessionTimeline({
       {notices}
       {session && managed && !session.projectId ? <WorkspaceSessionNotice workspace={session.workspace} /> : null}
       {view.timeline?.turns.entries().map((row) => {
-        const active = row.status === 'working' || row.status === 'stopping'
+        // A Turn saved as working whose runtime ended after saving stopped is not shown as working.
+        const active = (row.status === 'working' || row.status === 'stopping') && !view.workEndedUnsaved
         const pending =
           view.control?.pendingRequests.filter((request) => request.turnId === row.id && !request.question) ?? []
         const pendingQuestions = questions.filter(

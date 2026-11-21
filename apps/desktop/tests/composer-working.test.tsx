@@ -63,7 +63,7 @@ test('the working composer keeps Stop in the send slot and submits drafts by key
     try {
       await render()
       assert.equal(stop()?.disabled, false, 'a working Turn keeps Stop enabled with a draft')
-      assert.equal(container.querySelector('button[aria-label="Queue"]'), null)
+      assert.equal(container.querySelector('button[aria-label="Queue"]') === null, true, 'no Queue button')
 
       await enter()
       await enter(true)

@@ -146,7 +146,7 @@ test('a short Session loads its older Turns one at a time until none remain', as
     assert.deepEqual(session.turnIds(), ['turn-0', 'turn-1', 'turn-2', 'turn-3', 'turn-4', 'turn-5'])
     assert.equal(session.olderReads(), 3, 'one read per older Turn, and none past the beginning')
     assert.equal(session.maxInFlight(), 1, 'one in-flight request at a time')
-    assert.equal(session.container.querySelector('[data-slot="history-edge"]'), null)
+    assert.equal(session.container.querySelector('[data-slot="history-edge"]') === null, true, 'no edge row')
   } finally {
     await session.close()
   }
