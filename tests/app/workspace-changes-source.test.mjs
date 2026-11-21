@@ -70,6 +70,29 @@ test('settlement and repeated refresh during a read coalesce without publishing 
   assert.equal(requests.length, 2)
 })
 
+test('returning to Changes from the tools list refreshes the same workspace once', async () => {
+  const { source, requests } = fixture()
+  source.open('a', true)
+  await tick()
+  requests[0].resolve(reply('a', 'first'))
+  await tick()
+
+  source.open('a', false)
+  await tick()
+  assert.equal(requests.length, 1, 'the tools list can show the current summary')
+  source.open('a', true)
+  source.open('a', true)
+  await tick()
+  assert.deepEqual(
+    requests.map(({ id }) => id),
+    ['a', 'a']
+  )
+  assert.equal(source.read().pending, true)
+  requests[1].resolve(reply('a', 'edited while in tools'))
+  await tick()
+  assert.equal(/** @type {ReadyChanges} */ (source.read().snapshot.data).files[0].path, 'edited while in tools')
+})
+
 test('error stays distinct from clean and manual retry recovers', async () => {
   const { source, requests } = fixture()
   source.open('a')

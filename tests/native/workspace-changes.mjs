@@ -325,6 +325,16 @@ export async function workspaceChanges(app) {
   )
   await app.browser.setWindowSize(1280, 850)
   await app.browser.$('button[aria-label="Show sidebar"]').click()
+  await panel(app).$('button[aria-label="Side panel tools"]').click()
+  await writeFile(join(app.workspace, 'new.txt'), 'Edited from the tool list\n')
+  await app.browser.$('[data-slot="panel-tools"]').waitForDisplayed()
+  await showChanges(app.browser)
+  await loaded(app, 6)
+  await expand(app, 'new.txt', 'untracked')
+  await until(
+    async () => (await rows(app, 'new.txt', 'untracked')).includes('Edited from the tool list'),
+    'external edit seen on returning to Changes'
+  )
   await panel(app).$('button[aria-label="Close changes"]').click()
   await writeFile(join(app.workspace, 'reopened.txt'), 'Read on reopen\n')
   await showChanges(app.browser)
@@ -337,7 +347,7 @@ export async function workspaceChanges(app) {
   assert.equal(await section(app, 'ordinary.txt', 'untracked').isExisting(), true)
   await app.appearance('workspace-provider-settled')
   app.result.assertions.push(
-    'Manual external refresh, reopen refresh, wrap toggle, narrow layout and automatic settled-Turn refresh'
+    'Manual and automatic refresh after external edits, after returning from tools, on reopening the panel and at Turn settlement; wrap toggle and narrow layout'
   )
 
   await app.close()

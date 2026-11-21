@@ -9,6 +9,7 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
   private generation = 0
   private running = false
   private queued = false
+  private showingChanges = false
   private closed = false
 
   private readonly query: (sessionId: string) => Promise<WorkspaceChangesSnapshot>
@@ -56,17 +57,24 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
     this.queued = false
     if (this.state.sessionId) this.publish({ sessionId: this.state.sessionId, pending: true })
   }
-  open = (sessionId?: string) => {
-    if (this.closed || sessionId === this.state.sessionId) return
+  open = (sessionId?: string, showingChanges = false) => {
+    if (this.closed) return
+    const enteringChanges = !!sessionId && showingChanges && !this.showingChanges
+    this.showingChanges = !!sessionId && showingChanges
+    if (sessionId === this.state.sessionId) {
+      if (enteringChanges) this.refresh()
+      return
+    }
     this.generation++
-    this.queued = false
+    this.queued = !!sessionId
     this.publish({ sessionId, pending: !!sessionId })
-    if (sessionId) this.refresh()
+    this.pump()
   }
   refresh = () => {
-    if (this.closed || !this.state.sessionId) return
+    const { sessionId, pending } = this.state
+    if (this.closed || !sessionId) return
     this.queued = true
-    this.publish({ sessionId: this.state.sessionId, pending: true })
+    if (!pending) this.publish({ sessionId, pending: true })
     this.pump()
   }
   private pump() {

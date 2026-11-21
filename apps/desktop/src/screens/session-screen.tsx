@@ -81,11 +81,12 @@ export function SessionScreen({ controller }: { controller: SessionController })
     [panelSource]
   )
   const sidePanel = useSidePanel(selected, { store: panelStore })
-  // The tool list reads the Changes summary, so the query opens with the panel, not with Changes.
+  const showingChanges = sidePanel.tool === 'changes'
+  // Opening the panel loads its summary; entering Changes refreshes the current workspace.
   useEffect(() => {
-    workspaceChanges?.open(sidePanel.open ? selected : undefined)
-    return () => workspaceChanges?.open()
-  }, [workspaceChanges, sidePanel.open, selected])
+    workspaceChanges?.open(sidePanel.open ? selected : undefined, showingChanges)
+  }, [workspaceChanges, sidePanel.open, selected, showingChanges])
+  useEffect(() => () => workspaceChanges?.open(), [workspaceChanges])
   sessionIds.current = new Set(frame.sessionIds)
   const tabs = useSessionTabs({
     selected,

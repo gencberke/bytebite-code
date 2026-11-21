@@ -11,6 +11,6 @@ export type WorkspaceChangesState = {
 export interface WorkspaceChangesSource {
   read(): WorkspaceChangesState
   subscribe(listener: () => void): () => void
-  open(sessionId?: string): void
+  open(sessionId?: string, showingChanges?: boolean): void
   refresh(): void
 }
