@@ -50,5 +50,5 @@ export function usePacedText(text: string, streaming: boolean): string {
     return () => cancelAnimationFrame(frame)
   }, [text, streaming])
 
-  return text.slice(0, shown)
+  return streaming ? text.slice(0, shown) : text
 }

@@ -185,22 +185,30 @@ export function ChatMarkdownDocument({ text, className, fadeWords }: ChatMarkdow
  */
 function useArrivedRuns(text: string, fadeWords: boolean | undefined): ArrivedRuns | undefined {
   const [faded, setFaded] = useState<string>()
-  useEffect(() => {
-    if (!fadeWords) return
-    const timer = setTimeout(() => setFaded(text), WORD_SPANS_KEPT_MS)
-    return () => clearTimeout(timer)
-  }, [text, fadeWords])
   // Derived from the previous state and this text only, so a render React discards changes nothing.
   const state = useRef<{ text: string; runs: ArrivedRuns }>({ text: '', runs: { starts: [] } })
   const previous = state.current
   if (text !== previous.text)
     state.current = {
       text,
-      runs: { starts: text.startsWith(previous.text) ? [...previous.runs.starts, previous.text.length] : [0] }
+      runs: {
+        starts: fadeWords
+          ? text.startsWith(previous.text)
+            ? [...previous.runs.starts, previous.text.length]
+            : [0]
+          : []
+      }
     }
   else if (faded === text && previous.runs.starts.length) state.current = { text, runs: { starts: [] } }
   const { runs } = state.current
-  return fadeWords && runs.starts.length ? runs : undefined
+  useEffect(() => {
+    if (!runs.starts.length) return
+    const timer = setTimeout(() => setFaded(text), WORD_SPANS_KEPT_MS)
+    return () => clearTimeout(timer)
+  }, [text, runs])
+  // Settlement removes the opacity styling immediately. Let work already scheduled
+  // for unchanged blocks remove their spans so the terminal render doesn't reparse them all.
+  return runs.starts.length ? runs : undefined
 }
 
 /**
@@ -226,20 +234,15 @@ const MarkdownBlock = memo(function MarkdownBlock({
   )
 })
 
-/** A run of blocks by position; a group whose blocks did not change is skipped as a whole. */
-const MarkdownBlockGroup = memo(function MarkdownBlockGroup({
-  blocks,
-  first,
-  fadeWords
-}: {
-  blocks: string[]
-  first: number
-  fadeWords?: boolean
-}) {
-  return blocks.map((text, index) => (
-    <MarkdownBlock key={first + index} text={text} fadeWords={fadeWords} separated={first + index > 0} />
-  ))
-})
+/** The outer Markdown removes fade styling. A group only needs the flag when its text changes. */
+const MarkdownBlockGroup = memo(
+  function MarkdownBlockGroup({ blocks, first, fadeWords }: { blocks: string[]; first: number; fadeWords?: boolean }) {
+    return blocks.map((text, index) => (
+      <MarkdownBlock key={first + index} text={text} fadeWords={fadeWords} separated={first + index > 0} />
+    ))
+  },
+  (previous, next) => previous.blocks === next.blocks && previous.first === next.first
+)
 
 /**
  * Streamed text, block by block: each update parses only the blocks that can still change

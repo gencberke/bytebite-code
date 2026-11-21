@@ -2,6 +2,7 @@ import { memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore 
 import type { HistoryPageState } from '@/app/history-page-state'
 import { useHistoryChild } from './use-history-child'
 import { HistoryEntry } from '@/components/session-timeline/history-content'
+import { WorkReplySlot } from '@/components/session-timeline/reply-placement'
 import type { HistoryItem, HistoryFileChange, TurnOverview } from '@/generated/contracts'
 import type { SessionHistoryState } from '@/app/session-history-state'
 import type { FileChangeView, ToolCallView } from '@/components/session-timeline/timeline-view'
@@ -11,7 +12,7 @@ import { toolCallVerb, toolRunSummary } from '@/components/session-timeline/tool
 import { FileChangeCard } from '@/components/session-timeline/file-change-card'
 import { useHistoryText } from '@/app/use-history-text'
 import { HistoryContent } from '@/components/session-timeline/history-content'
-import { HistoryMessage } from './history-messages'
+import { HistoryMessage, HistoryReply } from './history-messages'
 import { HistoryCollection, useHistoryRow } from './history-collection'
 import { providerFileChange } from './timeline-mapping'
 
@@ -245,6 +246,24 @@ const LiveItem = memo(function LiveItem({
   const row = useHistoryRow(page, item)
   return <Item history={history} item={row.value} sequence={row.sequence} active={active} />
 })
+
+const LiveReply = memo(function LiveReply({
+  history,
+  page,
+  item,
+  active
+}: {
+  history: SessionHistoryState
+  page: HistoryPageState<HistoryItem>
+  item: HistoryItem
+  active: boolean
+}) {
+  const reply = useMemo(
+    () => <HistoryReply history={history} item={item} page={page} active={active} />,
+    [history, item, page, active]
+  )
+  return <WorkReplySlot id={item.id}>{reply}</WorkReplySlot>
+})
 /** A notice or plan row: always a message, whatever its kind, as before it became live. */
 const LiveMessage = memo(function LiveMessage({
   history,
@@ -342,6 +361,8 @@ function WorkRows({
   })
   return identified.map((group) => {
     const first = group.items[0]!
+    if (first.kind === 'assistantMessage' && (turn.status === 'working' || turn.status === 'stopping'))
+      return <LiveReply key={group.key} history={history} page={page} item={first} active={active} />
     if (!group.tools)
       return (
         <HistoryEntry key={group.key} id={first.id}>

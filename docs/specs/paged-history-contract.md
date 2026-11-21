@@ -225,6 +225,14 @@ each fragment renders at once and its text shows without the paced reveal. The r
 change, so per-fragment work does not grow with the message either; any other change to
 the row renders at once (GEN-176).
 
+When the engine identifies the final assistant Item, its mounted reply can move
+from Work to the answer slot with the same Markdown and surviving focus. The
+settled controls use the authoritative Turn descriptor. Cold answers load directly
+from that descriptor. On long replies, unchanged plain paragraphs keep their
+measured heights during the move so WebKit can skip offscreen line layout at the
+same width. A width change restores ordinary layout. Fade styling ends immediately
+and the existing block timers retire their spans (GEN-179).
+
 If replacement admission fails, retain the last validated body and its matching
 dropped-byte notice, show local Retry and withhold Copy until the current body is
 ready. Retry may construct one replacement of at most 16 MiB across all views
