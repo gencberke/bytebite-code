@@ -51,13 +51,12 @@ or uncorrelated confirmations are refused.
 A closed response path immediately removes the question from live controls and
 keeps the terminal receipt. A withdrawal records cancellation. A closure with
 no answer outcome records expiry. Both preserve any accepted answer and mark
-its delivery uncertain. Stop revokes the Turn's response permits, together with
-its steer permit, before Stop is recorded, so no provider write begins after
-Stop is accepted. The provider adapter claims the permit at the exact point its
-transport write begins; a revoked permit cannot be claimed, and revoking a
-claimed permit leaves that write under way. It marks any accepted answer
-uncertain when it cancels the Request. Transport writes already underway can
-still finish. Restart expires a question whose live response path was lost.
+its delivery uncertain. Stop revokes the Turn's available response and steer
+permits before recording Stop. The provider adapter atomically claims a response
+permit before encoding and writing the reply. If Stop revokes the permit first,
+the adapter sends nothing. If the adapter claims it first, it can still write
+the reply after Stop. Canceling the Request marks delivery of its accepted
+answer uncertain. Restart expires a question whose live response path was lost.
 Late answers and notifications leave the settled receipt unchanged, and
 uncertain answers are never automatically retried.
 
