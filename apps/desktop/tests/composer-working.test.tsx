@@ -69,10 +69,12 @@ test('the working composer keeps Stop in the send slot and submits drafts by key
 
       await render({
         locationControls: <ComposerLocation workspace="/work/agent" projectName="Agent project" />,
-        providerControl: <button>Current provider</button>,
         leadingControls: <button>Permissions</button>,
         trailingControls: (
-          <ContextUsageRing usage={{ usedLabel: '425', windowLabel: '1,000', fraction: 0.425 }} showPercentage />
+          <>
+            <button>Current model</button>
+            <ContextUsageRing usage={{ usedLabel: '425', windowLabel: '1,000', fraction: 0.425 }} showPercentage />
+          </>
         ),
         placeholder: 'Ask the selected provider',
         onAttach: () => events.push('attach')
@@ -84,9 +86,9 @@ test('the working composer keeps Stop in the send slot and submits drafts by key
       assert.equal(location.querySelector('[title]')?.getAttribute('title'), '/work/agent')
       assert.deepEqual(
         [...run.querySelectorAll('button')].map((button) => button.textContent),
-        ['Permissions', 'Current provider', '43%']
+        ['Permissions', 'Current model', '43%']
       )
-      // Access and Plan sit in their own capsule, apart from the provider and model.
+      // Access and Plan sit in their own track, apart from the model.
       assert.equal(run.querySelector('[data-slot="composer-work-modes"]')?.textContent, 'Permissions')
       const field = bar.querySelector('textarea')
       assert.equal(field?.placeholder, 'Ask the selected provider')

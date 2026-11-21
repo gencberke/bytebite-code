@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { chmod, copyFile, mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { CodexApp, until, jsonLines, alive, exists } from './codex-app.mjs'
+import { CodexApp, until, jsonLines, alive, exists, chooseHarness } from './codex-app.mjs'
 import { inspect } from './durable-history.mjs'
 
 export class ClaudeApp extends CodexApp {
@@ -42,24 +42,7 @@ export class ClaudeApp extends CodexApp {
     }
   }
   async selectProvider(name) {
-    const trigger = this.browser.$('button[aria-label="Provider"]')
-    const option = this.browser.$(`[role="menuitemradio"]*=${name}`)
-    await until(
-      async () => {
-        if ((await trigger.getAttribute('aria-expanded')) !== 'true') {
-          await trigger.click()
-          await this.browser.keys('ArrowDown')
-        }
-        return (await option.isExisting()) && (await option.getAttribute('aria-disabled')) !== 'true'
-      },
-      `${name} available in provider picker`,
-      45000
-    )
-    await option.click()
-    await until(
-      async () => (await this.browser.$('button[aria-label="Provider"]').getText()).includes(name),
-      `selected ${name}`
-    )
+    await chooseHarness(this.browser, name, 45000)
   }
   async setup() {
     await this.selectProvider('Claude')

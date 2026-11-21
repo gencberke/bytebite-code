@@ -1,14 +1,14 @@
 // Fixture support: a composer wired to local state, so typing, pickers and the queue respond
 // in the gallery. Screens wire the real composer to the engine instead.
 import { useState, type ReactNode } from 'react'
+import type { ProviderInstanceView } from '@/components/new-session/new-session-view'
 import { providers } from '@/components/session-list/session-list-samples'
 import { Composer } from './composer'
-import { claudeModels, codexModels, runtimeModes, sessionOptions, slashMenu } from './composer-samples'
+import { runtimeModes, sessionOptions, slashMenu } from './composer-samples'
 import type {
   AttachmentView,
   ComposerTurnState,
   ContextUsageView,
-  ModelView,
   QueuedMessageView,
   SessionOptionView,
   SkillPillView
@@ -18,13 +18,16 @@ import { InteractionModeToggle } from './interaction-mode-toggle'
 import { ModelOptionsPicker } from './model-options-picker'
 import { QueuedMessages } from './queued-messages'
 import { RuntimeModePicker } from './runtime-mode-picker'
+import { useDemoHarness } from './use-demo-harness'
 
 export type ComposerDemoProps = {
   turn?: ComposerTurnState
   draft?: string
   placeholder?: string
   locationControls?: ReactNode
-  providerControl?: ReactNode
+  /** New session: the harnesses the model picker offers. Without them the session keeps its provider. */
+  instances?: ProviderInstanceView[]
+  instanceId?: string
   canSteer?: boolean
   queued?: QueuedMessageView[]
   attachments?: AttachmentView[]
@@ -46,15 +49,14 @@ export function ComposerDemo(props: ComposerDemoProps) {
   const [attachments, setAttachments] = useState(props.attachments ?? [])
   const [modeId, setModeId] = useState(props.modeId ?? 'ask')
   const [planning, setPlanning] = useState(props.planning ?? false)
-  const models: ModelView[] = props.codex ? codexModels : claudeModels
-  const [modelId, setModelId] = useState(models[0]?.id ?? '')
-  const [effortId, setEffortId] = useState(props.codex ? 'medium' : 'high')
-  const [fast, setFast] = useState(!props.codex)
+  const choice = useDemoHarness({
+    provider: props.codex ? providers.codex : providers.claude,
+    instanceName: props.codex ? 'Work' : undefined,
+    instances: props.instances,
+    instanceId: props.instanceId
+  })
   const [options, setOptions] = useState(sessionOptions)
   const [skills, setSkills] = useState(props.skills ?? [])
-  const model = models.find((candidate) => candidate.id === modelId)
-  const defaultEffortId =
-    model?.effortLevels?.find((level) => level.id === 'high')?.id ?? model?.effortLevels?.at(-1)?.id
   const working = turn !== 'idle'
 
   const changeOption = (id: string, value: string | boolean) =>
@@ -77,7 +79,6 @@ export function ComposerDemo(props: ComposerDemoProps) {
         draft={draft}
         placeholder={props.placeholder}
         locationControls={props.locationControls}
-        providerControl={props.providerControl}
         onDraftChange={setDraft}
         turn={turn}
         sendMode={working ? 'queue' : 'send'}
@@ -122,20 +123,16 @@ export function ComposerDemo(props: ComposerDemoProps) {
         trailingControls={
           <>
             <ModelOptionsPicker
-              provider={props.codex ? providers.codex : providers.claude}
-              instanceName={props.codex ? 'Work' : undefined}
-              models={models}
-              modelId={modelId}
-              effort={defaultEffortId ? { valueId: effortId, defaultId: defaultEffortId } : undefined}
-              fast={{ enabled: fast }}
+              provider={choice.provider}
+              harness={choice.harness}
+              models={choice.models}
+              modelId={choice.modelId}
+              effort={choice.effort}
+              fast={choice.fast}
               options={options}
-              onModelChange={(id) => {
-                setModelId(id)
-                const levels = models.find((candidate) => candidate.id === id)?.effortLevels ?? []
-                if (!levels.some((level) => level.id === effortId)) setEffortId(levels.at(-1)?.id ?? '')
-              }}
-              onEffortChange={setEffortId}
-              onFastChange={setFast}
+              onModelChange={choice.onModelChange}
+              onEffortChange={choice.onEffortChange}
+              onFastChange={choice.onFastChange}
               onOptionChange={changeOption}
               defaultOpen={props.open === 'models' || props.open === 'effort' ? props.open : undefined}
             />

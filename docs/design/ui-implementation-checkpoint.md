@@ -35,6 +35,14 @@ uses the system face at the 14px interface size. These revisions await owner
 acceptance on [GEN-197](https://linear.app/gencberke/issue/GEN-197) and
 [GEN-198](https://linear.app/gencberke/issue/GEN-198).
 
+**Harness rail in the model picker (2026-11-22).** The owner chose option B of
+the three drafts on [GEN-192](https://linear.app/gencberke/issue/GEN-192). The
+New session fixtures (`new-session/pill-new-session`, `new-session/new-session`,
+whose `providerPickerOpen` state now opens the model picker on its rail) drop the
+harness chip. The session composer fixtures show the rail with only their own
+mark. The drafts' fixture `composer/harness-model-picker` is retired. The
+result awaits owner acceptance on GEN-192.
+
 Launch provider checks and setup failures still use `new-session/launch-connection`.
 The old Connection details states retired under
 [GEN-140](https://linear.app/gencberke/issue/GEN-140).

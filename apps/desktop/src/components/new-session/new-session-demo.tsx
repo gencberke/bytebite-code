@@ -6,7 +6,6 @@ import { NewSessionLaunch, newSessionPlaceholder } from './new-session-launch'
 import { instances, projectList } from './new-session-samples'
 import type { LaunchLocationView, WorkspaceChoice } from './new-session-view'
 import { ProjectPicker } from './project-picker'
-import { ProviderInstancePicker } from './provider-instance-picker'
 import { WorkspacePicker } from './workspace-picker'
 
 export type NewSessionDemoProps = {
@@ -18,17 +17,13 @@ export type NewSessionDemoProps = {
 
 export function NewSessionDemo(props: NewSessionDemoProps) {
   const [location, setLocation] = useState(props.location)
-  const [instanceId, setInstanceId] = useState(props.instanceId ?? 'claude')
   const [workspace, setWorkspace] = useState<WorkspaceChoice>(props.workspace ?? { kind: 'checkout' })
-  const codex = instances.find((instance) => instance.id === instanceId)?.provider.mark === 'codex'
 
   return (
     <NewSessionLaunch
       location={location}
       composer={
         <ComposerDemo
-          key={instanceId}
-          codex={codex}
           placeholder={newSessionPlaceholder}
           locationControls={
             <>
@@ -58,14 +53,9 @@ export function NewSessionDemo(props: NewSessionDemoProps) {
               ) : null}
             </>
           }
-          providerControl={
-            <ProviderInstancePicker
-              instances={instances}
-              instanceId={instanceId}
-              onInstanceChange={setInstanceId}
-              defaultOpen={props.open === 'provider'}
-            />
-          }
+          instances={instances}
+          instanceId={props.instanceId ?? 'claude'}
+          open={props.open === 'provider' ? 'models' : undefined}
         />
       }
     />

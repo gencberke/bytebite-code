@@ -46,7 +46,6 @@ type ComposerProps = {
   skills?: SkillPillView[]
   onRemoveSkill?: (id: string) => void
   locationControls?: ReactNode
-  providerControl?: ReactNode
   placeholder?: string
   /** Runtime and interaction modes, before the model controls. */
   leadingControls?: ReactNode
@@ -88,7 +87,6 @@ export function Composer({
   skills = [],
   onRemoveSkill,
   locationControls,
-  providerControl,
   placeholder,
   leadingControls,
   trailingControls,
@@ -193,7 +191,7 @@ export function Composer({
 
   const startNewSession = readOnly && onStartNewSession
   const hasLocation = Boolean(locationControls || startNewSession)
-  const hasRunControls = Boolean(providerControl || leadingControls || trailingControls)
+  const hasRunControls = Boolean(leadingControls || trailingControls)
   const controlsRow = useRef<HTMLDivElement>(null)
   const compact = useCompactRow(controlsRow, `${hasLocation}-${hasRunControls}`)
   return (
@@ -281,7 +279,7 @@ export function Composer({
             </div>
           ) : null}
           {hasRunControls ? (
-            // How the agent works (access, Plan) and what runs it (provider, model, context) are
+            // How the agent works (access, Plan) and what runs it (model with its harness, context) are
             // separate tracks, so the model chip never reads as part of the access choice.
             <div
               data-slot="composer-run-controls"
@@ -292,9 +290,8 @@ export function Composer({
                   {leadingControls}
                 </div>
               ) : null}
-              {providerControl || trailingControls ? (
+              {trailingControls ? (
                 <div data-slot="composer-model" className="composer-track">
-                  {providerControl}
                   {trailingControls}
                 </div>
               ) : null}

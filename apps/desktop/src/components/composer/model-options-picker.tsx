@@ -8,12 +8,18 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { cn } from '@/lib/class-names'
 import type { EffortView, FastModeView, ModelView, SessionOptionView } from './composer-view'
 import { EffortPanel } from './effort-panel'
+import { HarnessLockedNote, HarnessRail, HarnessUnavailable, harnessLabel, type HarnessChoice } from './harness-rail'
 
 type PickerStep = 'models' | 'effort'
 
 type ModelOptionsPickerProps = {
-  /** The Session's provider. Fixed for the Session (D-6), so it is shown, never picked. */
+  /** The provider that runs the Session, shown on the chip. */
   provider: ProviderView
+  /**
+   * The harnesses beside the models (GEN-192). On New session any available one can be picked;
+   * a started session keeps its own (D-6) and passes no `onChange`.
+   */
+  harness?: HarnessChoice
   /** Names the provider instance when the user has more than one, e.g. two accounts. */
   instanceName?: string
   models: ModelView[]
@@ -38,6 +44,7 @@ type ModelOptionsPickerProps = {
  */
 export function ModelOptionsPicker({
   provider,
+  harness,
   instanceName,
   models,
   modelId,
@@ -55,6 +62,8 @@ export function ModelOptionsPicker({
   const [step, setStep] = useState<PickerStep>(defaultOpen ?? 'models')
   const [changingModel, setChangingModel] = useState(false)
   const [requestedModel, setRequestedModel] = useState<string>()
+  /** An unavailable harness chosen in the rail; its reason shows in place of the models. */
+  const [unavailableId, setUnavailableId] = useState<string>()
   const model = models.find((candidate) => candidate.id === modelId)
   const summaryId = useId()
   const modelLabel = model?.label ?? (modelId || 'Model')
@@ -68,7 +77,14 @@ export function ModelOptionsPicker({
       return option.value ? option.label : undefined
     })
   ].filter((label): label is string => label !== undefined)
-  const providerName = instanceName ? `${provider.name} · ${instanceName}` : provider.name
+  const currentHarness = harness?.instances.find((instance) => instance.id === harness.instanceId)
+  const unavailable = harness?.instances.find((instance) => instance.id === unavailableId)
+  const providerName =
+    harness && currentHarness
+      ? harnessLabel(currentHarness, harness.instances)
+      : instanceName
+        ? `${provider.name} · ${instanceName}`
+        : provider.name
 
   const hasSettings = (candidate: ModelView) =>
     (candidate.effortLevels?.length ?? 0) > 1 || candidate.fastMode === true || options.length > 0
@@ -94,6 +110,7 @@ export function ModelOptionsPicker({
       onOpenChange={(next) => {
         setOpen(next)
         if (next) setStep('models')
+        setUnavailableId(undefined)
       }}
     >
       <PopoverTrigger asChild>
@@ -119,52 +136,74 @@ export function ModelOptionsPicker({
       <PopoverContent
         side="top"
         align="end"
-        className="flex w-80 flex-col p-0"
+        className={cn('flex p-0', harness ? 'w-92 overflow-hidden' : 'w-80')}
         onFocusOutside={defaultOpen ? (event) => event.preventDefault() : undefined}
       >
-        {disabledReason ? (
-          <p className="p-3 text-xs text-muted-foreground">{disabledReason}</p>
-        ) : step === 'effort' && model && (!requestedModel || requestedModel === modelId) ? (
-          <EffortPanel
-            autoFocus={defaultOpen === undefined}
-            provider={provider}
-            model={model}
-            effort={effort}
-            fast={fast}
-            options={options}
-            onEffortChange={onEffortChange}
-            onFastChange={onFastChange}
-            onOptionChange={onOptionChange}
-            onShowModels={() => setStep('models')}
+        {harness ? (
+          <HarnessRail
+            {...harness}
+            onChange={
+              harness.onChange &&
+              ((id) => {
+                setUnavailableId(undefined)
+                setStep('models')
+                harness.onChange?.(id)
+              })
+            }
+            onShowUnavailable={setUnavailableId}
           />
-        ) : (
-          <Command loop>
-            <CommandInput autoFocus={defaultOpen === undefined} placeholder="Search models" />
-            <CommandList>
-              <CommandEmpty>No model matches.</CommandEmpty>
-              <CommandGroup heading={providerName}>
-                {models.map((candidate) => (
-                  <CommandItem
-                    key={candidate.id}
-                    value={`${candidate.label} ${candidate.id}`}
-                    disabled={changingModel}
-                    onSelect={() => void chooseModel(candidate)}
-                    className={cn(candidate.description && 'py-1.5')}
-                  >
-                    <ProviderMark provider={provider} className="self-start pt-0.5" />
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate">{candidate.label}</span>
-                      {candidate.description ? (
-                        <span className="truncate text-xs text-muted-foreground">{candidate.description}</span>
-                      ) : null}
-                    </span>
-                    <Check className={cn('ml-auto text-current', candidate.id !== modelId && 'invisible')} />
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            </CommandList>
-          </Command>
-        )}
+        ) : null}
+        <div className="flex min-w-0 flex-1 flex-col">
+          {unavailable && harness ? (
+            <HarnessUnavailable
+              label={harnessLabel(unavailable, harness.instances)}
+              reason={unavailable.unavailableReason ?? ''}
+            />
+          ) : disabledReason ? (
+            <p className="p-3 text-xs text-muted-foreground">{disabledReason}</p>
+          ) : step === 'effort' && model && (!requestedModel || requestedModel === modelId) ? (
+            <EffortPanel
+              autoFocus={defaultOpen === undefined}
+              provider={provider}
+              model={model}
+              effort={effort}
+              fast={fast}
+              options={options}
+              onEffortChange={onEffortChange}
+              onFastChange={onFastChange}
+              onOptionChange={onOptionChange}
+              onShowModels={() => setStep('models')}
+            />
+          ) : (
+            <Command loop>
+              <CommandInput autoFocus={defaultOpen === undefined} placeholder="Search models" />
+              <CommandList>
+                <CommandEmpty>{models.length ? 'No model matches.' : 'No models available yet.'}</CommandEmpty>
+                <CommandGroup heading={providerName}>
+                  {models.map((candidate) => (
+                    <CommandItem
+                      key={candidate.id}
+                      value={`${candidate.label} ${candidate.id}`}
+                      disabled={changingModel}
+                      onSelect={() => void chooseModel(candidate)}
+                      className={cn(candidate.description && 'py-1.5')}
+                    >
+                      <ProviderMark provider={provider} className="self-start pt-0.5" />
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate">{candidate.label}</span>
+                        {candidate.description ? (
+                          <span className="truncate text-xs text-muted-foreground">{candidate.description}</span>
+                        ) : null}
+                      </span>
+                      <Check className={cn('ml-auto text-current', candidate.id !== modelId && 'invisible')} />
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              </CommandList>
+            </Command>
+          )}
+          {harness && !harness.onChange && step === 'models' ? <HarnessLockedNote /> : null}
+        </div>
       </PopoverContent>
     </Popover>
   )

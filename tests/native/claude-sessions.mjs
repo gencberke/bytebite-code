@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile, writeFile, access } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ClaudeApp } from './claude-app.mjs'
-import { until, alive, showChanges } from './codex-app.mjs'
+import { until, alive, showChanges, modelPickerSelector } from './codex-app.mjs'
 import { inspect, captureStore } from './durable-history.mjs'
 
 const exists = (path) =>
@@ -116,7 +116,8 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           assert.equal(inspect(app).history.sessions[0].providerInstance, 'claude')
           assert.equal(inspect(app).history.sessions[0].provider, 'Claude')
           const row = app.browser.$(`[data-session-row-id="${inspect(app).history.sessions[0].id}"]`)
-          assert.match(await row.getText(), /Scripted model/)
+          // Back on Claude, the draft restores the model last used with it in setup (GEN-190).
+          assert.match(await row.getText(), /Haiku 5\.5/)
           assert.doesNotMatch(await row.getText(), /Scripted Codex model/)
           app.result.assertions.push(
             'Provider picker switches actual engine drafts; first Session is stored against Claude'
@@ -155,9 +156,8 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           assert.equal(resumed[resumed.indexOf('--effort') + 1], 'high')
           app.result.assertions.push('Saved Claude model and effort reach the resumed CLI process')
           await app.newSession()
-          await app.browser.$('button[aria-label="Provider"]').click()
-          await app.browser.keys('ArrowDown')
-          await app.browser.$('[role="menuitemradio"]').waitForDisplayed()
+          await app.browser.$(modelPickerSelector).click()
+          await app.browser.$('[role="group"][aria-label="Harness"]').waitForDisplayed()
           await app.appearance('provider-picker')
           await app.browser.keys('Escape')
           await app.browser.setWindowSize(760, 850)

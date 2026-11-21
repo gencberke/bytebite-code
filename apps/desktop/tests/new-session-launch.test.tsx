@@ -133,15 +133,16 @@ test('New session keeps live project and provider actions in the composer withou
     const projectPicker = composer.querySelector<HTMLButtonElement>(
       '[data-slot="composer-location"] [aria-label="Project"]'
     )!
-    const providerPicker = composer.querySelector<HTMLButtonElement>(
-      '[data-slot="composer-run-controls"] [aria-label="Provider"]'
-    )!
+    // The harness is picked in the model picker's rail, not a chip of its own (GEN-192).
+    const modelPicker = () =>
+      composer.querySelector<HTMLButtonElement>('[data-slot="composer-run-controls"] [aria-label^="Model and options"]')!
+    assert.equal(composer.querySelector('[aria-label="Provider"]'), null)
     assert.equal(launch.querySelector('h1')?.textContent, 'What should we work on?')
     assert.match(launch.textContent ?? '', /Welcome back/)
     assert.equal(message.placeholder, 'Describe a task or ask a question')
     assert.equal(window.document.activeElement, message, 'ready launch keeps the input focused')
     assert.match(projectPicker.textContent ?? '', /Without a project/)
-    assert.match(providerPicker.textContent ?? '', /Codex/)
+    assert.equal(modelPicker().getAttribute('aria-label'), 'Model and options, Codex')
     assert.equal(launch.querySelector('[aria-label="Workspace"]'), null)
     assert.doesNotMatch(launch.textContent ?? '', /not a Git repository/)
 
@@ -176,14 +177,10 @@ test('New session keeps live project and provider actions in the composer withou
     )
     assert.match(projectPicker.textContent ?? '', /Without a project/)
 
-    await React.act(async () => {
-      providerPicker.dispatchEvent(
-        new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
-      )
-    })
+    await React.act(async () => modelPicker().click())
     await flush()
-    const claudeOption = [...window.document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((item) =>
-      item.textContent?.endsWith('Claude')
+    const claudeOption = window.document.querySelector<HTMLElement>(
+      '[role="group"][aria-label="Harness"] button[aria-label="Claude"]'
     )
     assert.ok(claudeOption)
     await React.act(async () => claudeOption.click())
@@ -191,7 +188,7 @@ test('New session keeps live project and provider actions in the composer withou
     assert.ok(
       engine.dispatched.some((command) => command.kind === 'selectProvider' && command.providerInstance === 'claude')
     )
-    assert.match(providerPicker.textContent ?? '', /Claude/)
+    assert.equal(modelPicker().getAttribute('aria-label'), 'Model and options, Claude')
     assert.ok(composer.querySelector('[data-slot="composer-run-controls"] [aria-label="Model and options, Claude"]'))
 
     await React.act(async () => {

@@ -19,7 +19,7 @@ import { attachmentChip, attachmentDetail } from './attachment-mapping'
 import { ComposerDropOwner } from './composer-drop-owner'
 import { composerBlock, composerTurn } from './composer-mapping'
 import { contextUsageView } from './conversation-mapping'
-import { providerMark } from './provider-mapping'
+import { providerChoice, providerMark } from './provider-mapping'
 import { providerTarget } from './provider-target'
 import { canSteerTurn, providerWorkModes } from './work-control-mapping'
 
@@ -37,7 +37,6 @@ export function ComposerPane({
   shortcutsEnabled,
   onInspect,
   locationControls,
-  providerControl,
   placeholder
 }: {
   controller: SessionController
@@ -47,7 +46,6 @@ export function ComposerPane({
   shortcutsEnabled: boolean
   onInspect: (target: AttachmentPreviewTarget) => void
   locationControls?: ReactNode
-  providerControl?: ReactNode
   placeholder?: string
 }) {
   const view = useSyncExternalStore(controller.composerView.subscribe, controller.composerView.read)
@@ -97,6 +95,20 @@ export function ComposerPane({
     label: model.label,
     effortLevels: model.efforts.map((id) => ({ id, label: id.charAt(0).toUpperCase() + id.slice(1) }))
   }))
+  // The harness is picked beside the models (GEN-192): any on New session, only its own once started (D-6).
+  const providerSource = controller.source.providers
+  const harness =
+    providers && providerSource && instanceId
+      ? {
+          instances: providers.instances
+            .filter((entry) => !selected || entry.id === instanceId)
+            .map((entry) => providerChoice(entry, providerSource)),
+          instanceId,
+          onChange: selected
+            ? undefined
+            : (id: string) => void controller.workAction(() => providerSource.select(id, controller.commandId()))
+        }
+      : undefined
   const attachmentSource = controller.source.attachments
   const native = controller.composer.native
   const attachmentTarget = controller.attachmentTarget
@@ -110,7 +122,6 @@ export function ComposerPane({
         locationControls ??
         (session?.workspace ? <ComposerLocation workspace={session.workspace} projectName={projectName} /> : null)
       }
-      providerControl={providerControl}
       attachments={attached.map(attachmentChip)}
       allowPendingAttachments={!!native}
       onAttach={native ? () => void controller.composer.pick() : undefined}
@@ -175,15 +186,16 @@ export function ComposerPane({
         ) : undefined
       }
       trailingControls={
-        selection || contextUsage ? (
+        selection || harness || contextUsage ? (
           <>
-            {selection ? (
+            {selection || harness ? (
               <ModelOptionsPicker
                 provider={providerMark(provider)}
+                harness={harness}
                 models={models}
-                modelId={selection.model}
+                modelId={selection?.model ?? ''}
                 effort={
-                  selection.effort
+                  selection?.effort
                     ? { valueId: selection.effort, defaultId: selectedModel?.defaultEffort ?? selection.effort }
                     : undefined
                 }

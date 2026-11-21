@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { until } from './codex-app.mjs'
+import { chooseHarness, until } from './codex-app.mjs'
 import { inspect } from './durable-history.mjs'
 
 export const dialog = (app) => app.browser.$('[role="dialog"]')
@@ -85,15 +85,7 @@ async function rowAction(app, name, action) {
 }
 
 export async function chooseProvider(app, name) {
-  const { browser } = app
-  const selector = 'button[aria-label="Provider"]'
-  const picker = browser.$(selector)
-  if ((await picker.getText()).includes(name)) return
-  await openMenu(browser, selector)
-  const item = browser.$(`[role="menuitemradio"]*=${name}`)
-  await item.waitForDisplayed()
-  await item.click()
-  await until(async () => (await picker.getText()).includes(name), `selected provider ${name}`)
+  await chooseHarness(app.browser, name)
 }
 
 async function chooseProfile(app, name) {

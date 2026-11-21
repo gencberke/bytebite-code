@@ -21,6 +21,33 @@ export async function until(check, description, timeout = 15000) {
   }
   throw new Error(`Timed out: ${description}${last ? ` (${last})` : ''}`)
 }
+/** The composer's model picker trigger; its label names the harness, e.g. "Model and options, Claude". */
+export const modelPickerSelector = '[data-slot="composer"] button[aria-label^="Model and options"]'
+
+/**
+ * Picks a harness on New session from the strip in the model picker (GEN-192), waiting until it
+ * is offered and available, then closes the picker.
+ */
+export async function chooseHarness(browser, name, timeout = 15000) {
+  const trigger = browser.$(modelPickerSelector)
+  const option = browser.$(`[role="group"][aria-label="Harness"] button[aria-label*="${name}"]`)
+  await until(
+    async () => {
+      if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click()
+      return (await option.isExisting()) && (await option.getAttribute('aria-disabled')) !== 'true'
+    },
+    `${name} available in the harness rail`,
+    timeout
+  )
+  if ((await option.getAttribute('aria-pressed')) !== 'true') await option.click()
+  await until(async () => (await trigger.getAttribute('aria-label')).includes(name), `selected harness ${name}`)
+  // The chosen mark's tooltip takes the first Escape; the next one closes the picker.
+  await until(async () => {
+    if ((await trigger.getAttribute('aria-expanded')) !== 'true') return true
+    await browser.keys('Escape')
+    return false
+  }, 'model picker closed')
+}
 /** Wait for visible lazy history reads; an error is evidence, not a settled capture. */
 /**
  * Opens Changes in the side panel: the panel button, then Changes when the panel opens on its

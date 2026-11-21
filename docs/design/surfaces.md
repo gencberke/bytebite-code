@@ -80,9 +80,17 @@ Sending the first message starts the Session. The pill-shaped message bar
 holds round Attach and Send controls. Stop takes Send's place during work.
 Below the bar, frameless controls (D-59) select the Project or workspace on the
 left; in an open Session they identify the actual location. On the right, one
-track holds access and Plan, and the next holds the provider, model and context
+track holds access and Plan, and the next holds the model chip and context
 ([GEN-191](https://linear.app/gencberke/issue/GEN-191)). The model chip
-shows the whole effort; a long model name shortens first. Available choices
+shows the whole effort; a long model name shortens first. The harness has no
+chip of its own: the model picker has a narrow strip of harness marks on its
+left, and the list beside it shows the chosen harness's models under its name
+(owner choice 2026-11-22, [GEN-192](https://linear.app/gencberke/issue/GEN-192)).
+On New session any available harness can be picked; an unavailable one stays
+in the strip, dimmed, and choosing it shows its reason in place of the models.
+Two instances of one provider share a mark; the tooltip and the heading name
+them. A started Session shows only its own mark, with a note that another
+harness needs a new session (D-6). Available choices
 remain reachable when the row wraps. [Approved design](../decisions.md#d-57-adopt-the-pill-composer-new-session-canvas-and-solid-app-icon).
 
 At the minimum window width, opening the side panel reserves 240px for the

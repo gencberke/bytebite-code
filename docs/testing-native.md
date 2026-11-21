@@ -1070,8 +1070,8 @@ remain separate from automated runtime checks.
 
 ## Claude provider selection and installed acceptance
 
-`pnpm test:native --claude --case CS1` drives the ordinary dual-provider picker
-through Codex → Claude, a checked disposable workspace and a completed Session.
+`pnpm test:native --claude --case CS1` picks Codex, then Claude, from the harness
+rail in the model picker (GEN-192), a checked disposable workspace and a completed Session.
 Only the external Claude and Codex executables are scripted. The app, IPC,
 engine, adapters, runtime owner and SQLite are real. The other scripted cases
 use the same setup and run without a live model:

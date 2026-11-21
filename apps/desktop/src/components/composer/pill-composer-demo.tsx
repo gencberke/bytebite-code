@@ -1,38 +1,35 @@
 // Fixture support for the pill composer design: the existing access, model and effort
 // pickers wired to local state, so their menus respond in the gallery.
 import { FolderClosed, FolderGit2, GitBranch } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { providers } from '@/components/session-list/session-list-samples'
 import type { ProviderView } from '@/components/session-list/session-list-view'
-import { claudeModels, codexModels, runtimeModes, sessionOptions } from './composer-samples'
+import type { ProviderInstanceView } from '@/components/new-session/new-session-view'
+import { runtimeModes, sessionOptions } from './composer-samples'
 import type { ComposerTurnState, ContextUsageView, SessionOptionView } from './composer-view'
 import { ModelOptionsPicker } from './model-options-picker'
 import { ContextChip, InfoChip, PillComposer } from './pill-composer'
 import { RuntimeModePicker } from './runtime-mode-picker'
+import { useDemoHarness } from './use-demo-harness'
 
-/** Access and the model picker with its effort step, as they work in the current composer. */
+/** Access and the model picker with its harness rail and effort step, as they work in the composer. */
 export function PillRunControls({
   provider = providers.claude,
   instanceName,
   usage,
-  before
+  instances,
+  instanceId
 }: {
   provider?: ProviderView
   instanceName?: string
   usage?: ContextUsageView
-  /** Chips placed before the access picker, such as the provider on New session. */
-  before?: ReactNode
+  /** New session: the harnesses the picker offers. Without them the session keeps `provider`. */
+  instances?: ProviderInstanceView[]
+  instanceId?: string
 }) {
-  const codex = provider.mark === 'codex'
-  const models = codex ? codexModels : claudeModels
+  const choice = useDemoHarness({ provider, instanceName, instances, instanceId })
   const [modeId, setModeId] = useState('ask')
-  const [modelId, setModelId] = useState(models[0]?.id ?? '')
-  const [effortId, setEffortId] = useState(codex ? 'medium' : 'high')
-  const [fast, setFast] = useState(!codex)
   const [options, setOptions] = useState(sessionOptions)
-  const model = models.find((candidate) => candidate.id === modelId)
-  const defaultEffortId =
-    model?.effortLevels?.find((level) => level.id === 'high')?.id ?? model?.effortLevels?.at(-1)?.id
 
   const changeOption = (id: string, value: string | boolean) =>
     setOptions((current) =>
@@ -44,23 +41,18 @@ export function PillRunControls({
 
   return (
     <>
-      {before}
       <RuntimeModePicker modes={runtimeModes} modeId={modeId} onModeChange={setModeId} />
       <ModelOptionsPicker
-        provider={provider}
-        instanceName={instanceName}
-        models={models}
-        modelId={modelId}
-        effort={defaultEffortId ? { valueId: effortId, defaultId: defaultEffortId } : undefined}
-        fast={{ enabled: fast }}
+        provider={choice.provider}
+        harness={choice.harness}
+        models={choice.models}
+        modelId={choice.modelId}
+        effort={choice.effort}
+        fast={choice.fast}
         options={options}
-        onModelChange={(id) => {
-          setModelId(id)
-          const levels = models.find((candidate) => candidate.id === id)?.effortLevels ?? []
-          if (!levels.some((level) => level.id === effortId)) setEffortId(levels.at(-1)?.id ?? '')
-        }}
-        onEffortChange={setEffortId}
-        onFastChange={setFast}
+        onModelChange={choice.onModelChange}
+        onEffortChange={choice.onEffortChange}
+        onFastChange={choice.onFastChange}
         onOptionChange={changeOption}
       />
       {usage ? <ContextChip usage={usage} /> : null}

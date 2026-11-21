@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { chmod, copyFile, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
-import { alive, exists, jsonLines, until } from './codex-app.mjs'
+import { alive, chooseHarness, exists, jsonLines, until } from './codex-app.mjs'
 import { requestNativeQuit } from './app-quit.mjs'
 
 const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`
@@ -196,12 +196,7 @@ export async function providerUpdates(app, capture) {
 
     // The other provider can be chosen and launch a real Turn while Codex remains blocked.
     await app.newSession()
-    const picker = browser.$('button[aria-label="Provider"]')
-    await picker.click()
-    const other = browser.$('[role="menuitemradio"]*=Claude')
-    if (!(await other.isExisting())) await browser.keys('ArrowDown')
-    await other.waitForDisplayed()
-    await other.click()
+    await chooseHarness(browser, 'Claude')
     const claudeWorkspace = join(app.output, 'claude-workspace')
     await mkdir(claudeWorkspace)
     await app.seedProject(claudeWorkspace)

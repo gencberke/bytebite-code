@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 
 /** Drive the controls in their new positions, then compare the two live surfaces with the approved previews. */
-export async function composerDesign(app, { openMenu, shot, viewport }) {
+export async function composerDesign(app, { shot, viewport }) {
   const { browser } = app
   await app.setup()
   const project = join(app.control, 'ledger-api')
@@ -21,14 +21,12 @@ export async function composerDesign(app, { openMenu, shot, viewport }) {
   assert.equal(await launch.$('h1').getText(), 'What should we work on?')
   assert.ok(await launch.$('p=Welcome back').isDisplayed())
   const composer = browser.$('[data-slot="composer"]')
-  const provider = composer.$('button[aria-label="Provider"]')
-  assert.match(await provider.getText(), /Codex/)
-  await openMenu(app, '[data-slot="composer"] button[aria-label="Provider"]')
-  await browser.$('[role="menuitemradio"][aria-checked="true"]').waitForDisplayed()
-  await browser.keys('Escape')
+  // The harness is picked in the model picker's rail; the chip under the bar names it (GEN-192).
+  assert.equal(await composer.$('button[aria-label="Provider"]').isExisting(), false)
   const model = composer.$('button[aria-label="Model and options, Codex"]')
   await model.click()
   await browser.$('input[placeholder="Search models"]').waitForDisplayed()
+  await browser.$('[role="group"][aria-label="Harness"] button[aria-pressed="true"]').waitForDisplayed()
   await composer.$('textarea').click()
   await browser.$('input[placeholder="Search models"]').waitForExist({ reverse: true })
   assert.match(await composer.$('button[aria-label="Project"]').getText(), /ledger-api/)

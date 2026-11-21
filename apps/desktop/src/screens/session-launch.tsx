@@ -5,16 +5,11 @@ import type { SessionController } from '@/app/session-controller'
 import { LaunchConnectionNotice } from '@/components/new-session/launch-connection'
 import { NewSessionLaunch, newSessionPlaceholder } from '@/components/new-session/new-session-launch'
 import { ProjectPicker } from '@/components/new-session/project-picker'
-import { ProviderInstancePicker } from '@/components/new-session/provider-instance-picker'
 import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
 import type { DraftState } from '@/generated/contracts'
-import { providerChoice } from './provider-mapping'
 import { providerTarget, versionNoticeOf, type VersionWarnings } from './provider-target'
 import { ComposerPane } from './session-composer'
 import { orderedProjects, orderedSessions, projectView, recentFolders } from './session-list-mapping'
-
-/** Legacy sources without the provider projection expose the original default. */
-const codexInstance = { id: 'default', provider: { name: 'Codex', mark: 'codex' as const } }
 
 /** The New session draft: where it starts, with which provider, and its composer. */
 export function LaunchPane({
@@ -90,20 +85,6 @@ export function LaunchPane({
               }
               onAddProject={() => {
                 void addProject()
-              }}
-            />
-          }
-          providerControl={
-            <ProviderInstancePicker
-              instances={
-                providers && controller.source.providers
-                  ? providers.instances.map((entry) => providerChoice(entry, controller.source.providers!))
-                  : [codexInstance]
-              }
-              instanceId={providers?.selectedId ?? codexInstance.id}
-              onInstanceChange={(id) => {
-                if (controller.source.providers)
-                  void controller.workAction(() => controller.source.providers!.select(id, controller.commandId()))
               }}
             />
           }

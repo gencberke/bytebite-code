@@ -1,7 +1,7 @@
 // Design (approved 2026-11-21, not yet adopted): the New session canvas with the pill composer.
 // The launch choices move into the composer's capsules: where on the left (project, workspace),
-// how on the right (provider, access, model and effort). A greeting sits above, the Turn
-// hammerhead above it, over the glow. Not wired to the engine.
+// how on the right (access, and the model picker with its harness rail, GEN-192). A greeting
+// sits above, the Turn hammerhead above it, over the glow. Not wired to the engine.
 import { CircleAlert } from 'lucide-react'
 import { useState, type CSSProperties } from 'react'
 import { hammerheadTurn } from '@/components/brand/hammerhead-sketches'
@@ -10,7 +10,6 @@ import { PillComposer } from '@/components/composer/pill-composer'
 import { instances, projectList } from './new-session-samples'
 import type { LaunchLocationView, WorkspaceChoice } from './new-session-view'
 import { ProjectPicker } from './project-picker'
-import { ProviderInstancePicker } from './provider-instance-picker'
 import { WorkspacePicker } from './workspace-picker'
 
 type PillNewSessionProps = {
@@ -20,9 +19,7 @@ type PillNewSessionProps = {
 
 export function PillNewSession(props: PillNewSessionProps) {
   const [location, setLocation] = useState(props.location)
-  const [instanceId, setInstanceId] = useState(props.instanceId ?? 'claude')
   const [workspace, setWorkspace] = useState<WorkspaceChoice>({ kind: 'checkout' })
-  const instance = instances.find((candidate) => candidate.id === instanceId) ?? instances[0]!
 
   return (
     <div
@@ -68,14 +65,7 @@ export function PillNewSession(props: PillNewSessionProps) {
               </>
             }
             trailing={
-              <PillRunControls
-                key={instanceId}
-                provider={instance.provider}
-                instanceName={instance.name}
-                before={
-                  <ProviderInstancePicker instances={instances} instanceId={instanceId} onInstanceChange={setInstanceId} />
-                }
-              />
+              <PillRunControls instances={instances} instanceId={props.instanceId ?? 'claude'} />
             }
           />
           {location.git ? null : (
