@@ -35,6 +35,10 @@ Connection details states and their pairs are retired under
 and `rejected` ([GEN-19](https://linear.app/gencberke/issue/GEN-19)). Whether each is
 accepted is on its issue.
 
+The provider update whose installed version could not be verified uses
+`status-bar/status-bar:versionUnverified` for owner review
+([GEN-146](https://linear.app/gencberke/issue/GEN-146)).
+
 **GEN-130 comparison (2026-11-20):** `e3ae7b6` identifies the assembled app
 compared against the `e2ce4c6` redesign. The pairs and accepted differences are
 on [GEN-130](https://linear.app/gencberke/issue/GEN-130). The provider update and

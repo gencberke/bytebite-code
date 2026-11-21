@@ -198,7 +198,16 @@ impl State {
                 && self.notice_applies(instance, notice)
                 && (checks_enabled || notice.state != ProviderUpdateState::Available)
             {
-                entries.push(notice.clone());
+                let mut entry = notice.clone();
+                if entry.state == ProviderUpdateState::Outdated && entry.current_version.is_none() {
+                    let reason =
+                        "The installer finished, but the installed version could not be verified.";
+                    entry.output = Some(match entry.output {
+                        Some(note) => format!("{reason} {note}"),
+                        None => reason.to_owned(),
+                    });
+                }
+                entries.push(entry);
                 continue;
             }
             if !checks_enabled {
@@ -223,7 +232,7 @@ impl State {
             entries.push(ProviderUpdate {
                 provider_instance: instance.clone(),
                 state: ProviderUpdateState::Available,
-                current_version: display_version(&installed.current),
+                current_version: Some(display_version(&installed.current)),
                 latest_version: latest.to_owned(),
                 output: None,
                 manual_command: (!self
@@ -412,6 +421,12 @@ impl Engine {
                 .probes
                 .insert(key.clone(), ProbeStamp::new(checked, found));
             if let Some(installation) = installed {
+                if let Some(notice) = state.maintenance.notices.get_mut(&key)
+                    && notice.state == ProviderUpdateState::Outdated
+                    && release(&version).is_some()
+                {
+                    notice.current_version = Some(display_version(&version));
+                }
                 state
                     .maintenance
                     .installations
@@ -561,7 +576,7 @@ impl Engine {
                     ProviderUpdate {
                         provider_instance: instance.clone(),
                         state: ProviderUpdateState::Updating,
-                        current_version: display_version(&current),
+                        current_version: Some(display_version(&current)),
                         latest_version: target.latest.clone(),
                         output: None,
                         manual_command: None,
@@ -697,17 +712,17 @@ impl Engine {
                 return;
             };
             state.maintenance.verifying.insert(target.kind.clone());
-            let instances: Vec<_> = state
-                .same_provider_instances(&target.kind)
-                .map(str::to_owned)
-                .collect();
             // A check cannot land after a storage failure, so none is awaited.
+            let mut instances = Vec::new();
             if !state.closing && !Engine::storage_failed(&state) {
-                for instance in &instances {
-                    if let Some(adapter) = state.providers.adapter(instance) {
-                        adapter.refresh_installation();
-                        engine.start_unchecked_instance(&mut state, instance.clone());
-                    }
+                let probes: Vec<_> = state
+                    .same_provider_instances(&target.kind)
+                    .filter_map(|id| Some((id.to_owned(), state.providers.adapter(id)?)))
+                    .collect();
+                for (instance, adapter) in probes {
+                    adapter.refresh_installation();
+                    engine.start_unchecked_instance(&mut state, instance.clone());
+                    instances.push(instance);
                 }
             }
             instances
@@ -750,38 +765,27 @@ impl Engine {
             let Some(check) = state.provider_checks.get(&instance) else {
                 continue;
             };
-            let original = state.maintenance.installations.get(&instance);
             let current = check
                 .availability
                 .as_ref()
+                .filter(|value| {
+                    verification_instances.contains(&instance) && release(&value.version).is_some()
+                })
                 .map(|value| value.version.clone());
             let fallback = target.installed.target.command();
             let outcome = match (&run, current.as_deref()) {
                 (Err(_), _) => ProviderUpdateState::Failed,
-                (Ok(_), Some(current))
-                    if release(current).is_some() && !behind(current, &latest) =>
-                {
-                    ProviderUpdateState::Updated
-                }
+                (Ok(_), Some(current)) if !behind(current, &latest) => ProviderUpdateState::Updated,
                 (Ok(_), _) => ProviderUpdateState::Outdated,
             };
-            let unverified = (outcome == ProviderUpdateState::Outdated && current.is_none())
-                .then_some(
-                    "The installer finished, but the installed version could not be verified.",
-                );
             let output = match &run {
                 Err(error) => Some(error.clone()),
-                Ok(note) => match (unverified, note) {
-                    (Some(unverified), Some(note)) => Some(format!("{unverified} {note}")),
-                    (Some(unverified), None) => Some(unverified.to_owned()),
-                    (None, note) => note.clone(),
-                },
+                Ok(note) => note.clone(),
             };
-            let current = current
-                .or_else(|| original.map(|value| value.current.clone()))
-                .unwrap_or_else(|| target.installed.current.clone());
             if let Some(install) = state.maintenance.installations.get_mut(&instance) {
-                install.current = current.clone();
+                if let Some(version) = &current {
+                    install.current.clone_from(version);
+                }
                 install.latest = Some(latest.clone());
             }
             state.maintenance.notices.insert(
@@ -789,7 +793,7 @@ impl Engine {
                 ProviderUpdate {
                     provider_instance: instance,
                     state: outcome,
-                    current_version: display_version(&current),
+                    current_version: current.as_deref().map(display_version),
                     latest_version: latest.clone(),
                     output,
                     manual_command: None,

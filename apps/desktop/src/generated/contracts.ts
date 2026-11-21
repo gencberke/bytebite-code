@@ -74,7 +74,7 @@ export type ProviderCheck = { catalogRevision?: string, workModeCatalog: WorkMod
 
 export type ProviderUpdateState = "available" | "updating" | "updated" | "failed" | "outdated";
 
-export type ProviderUpdate = { providerInstance: string, state: ProviderUpdateState, currentVersion: string, latestVersion: string, output?: string, manualCommand?: string, fallbackCommand?: string, };
+export type ProviderUpdate = { providerInstance: string, state: ProviderUpdateState, currentVersion: string | null, latestVersion: string, output?: string, manualCommand?: string, fallbackCommand?: string, };
 
 export type ProviderManualUpdate = { providerInstance: string, command: string, };
 

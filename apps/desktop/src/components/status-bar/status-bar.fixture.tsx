@@ -128,6 +128,27 @@ export const updateFailedAndAvailable = defineFixture({
   render: () => <Updates updates={updateFailedWithAvailable} />
 })
 
+/** The installer exited successfully and the post-install check could not read a version. */
+export const versionUnverified = defineFixture({
+  width: 800,
+  render: () => (
+    <Updates
+      updates={{
+        entries: [
+          {
+            provider: { name: 'Codex', mark: 'codex' },
+            state: 'outdated',
+            currentVersion: null,
+            latestVersion: '0.170.0',
+            output: 'The installer finished, but the installed version could not be verified.',
+            fallbackCommand: 'brew upgrade --cask codex'
+          }
+        ]
+      }}
+    />
+  )
+})
+
 /** Still outdated and Sphyrna knows no command; Settings is the way on. */
 export const stillOutdatedNoCommand = defineFixture({
   width: 800,

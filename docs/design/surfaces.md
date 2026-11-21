@@ -87,7 +87,7 @@ visual review; it does not replace the approved baseline.
 - The real status bar shows Settings and, when there is an update state to
   report, the provider update icon (D-54). It shows an arrow for a newer
   version, a spinner for a running installer, a green check for success, a red
-  mark for failure or amber when the version is still old. The popover lists
+  mark for failure or amber when the version is still old or unverified. The popover lists
   the providers and versions, offers one update action for eligible installs
   and shows the command for installs requiring a manual update. Running Turns
   settle on their current version. During that provider's update a new send

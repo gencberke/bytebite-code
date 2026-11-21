@@ -930,8 +930,9 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           const labels = [
             (comparison && !providerUpdateComparisons[selection]) ||
             pair.id === 'provider-updates-checks' ||
-            // GEN-146: the app's Outdated offers Try again and the installer fallback; no approved design has it yet.
+            // These post-install states await the owner's visual review.
             pair.id === 'provider-updates-outdated' ||
+            pair.id === 'provider-updates-unverified' ||
             pair.id === 'composer-idle' ||
             selection === 'settings' ||
             selection === 'titles' ||
@@ -1368,7 +1369,8 @@ function providerUpdateComparison(states) {
 const providerUpdateComparisons = {
   'provider-updates': providerUpdateComparison(updatePairStates),
   'provider-update-outdated': providerUpdateComparison([
-    ['outdated', 'status-bar/status-bar', 'stillOutdated', 'providerUpdatePopup']
+    ['outdated', 'status-bar/status-bar', 'stillOutdated', 'providerUpdatePopup'],
+    ['unverified', 'status-bar/status-bar', 'versionUnverified', 'providerUpdatePopup']
   ])
 }
 

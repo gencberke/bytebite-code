@@ -396,7 +396,7 @@ async fn running_turn_and_queued_followup_straddle_update_without_reconfiguratio
 
     codex.installed.hold.notify_one();
     let updated = state(&engine, "codex", ProviderUpdateState::Updated).await;
-    assert_eq!(updated.current_version, "1.0.2");
+    assert_eq!(updated.current_version.as_deref(), Some("1.0.2"));
     wait(|| {
         let detail = engine.detail(&session).unwrap().session;
         (detail.turns.len() == 2 && detail.turns[1].status == TurnStatus::Completed).then_some(())
@@ -464,7 +464,7 @@ async fn installer_failures_and_unchanged_versions_remain_retryable_and_quit_wai
     codex.installed.mode.store(2, SeqCst);
     assert!(update(&engine, "unchanged", Some("codex")).accepted);
     let outdated = state(&engine, "codex", ProviderUpdateState::Outdated).await;
-    assert_eq!(outdated.current_version, "1.0.1");
+    assert_eq!(outdated.current_version.as_deref(), Some("1.0.1"));
 
     codex.installed.mode.store(0, SeqCst);
     assert!(update(&engine, "retry", Some("codex")).accepted);
@@ -676,12 +676,26 @@ async fn a_later_good_check_clears_an_outdated_result_and_updated_can_be_dismiss
     codex.installed.hold.notify_one();
     let outdated = state(&engine, "codex", ProviderUpdateState::Outdated).await;
     assert!(
+        serde_json::to_value(&outdated).unwrap()["currentVersion"].is_null(),
+        "the wire result cannot report a cached version as the installed version"
+    );
+    assert!(
         outdated
             .output
             .as_deref()
             .is_some_and(|output| output.contains("could not be verified"))
     );
 
+    // A later check can verify the old release; only the installer's own output remains.
+    codex.installed.version.store(1, SeqCst);
+    recheck(&engine, "verify-old", "codex");
+    wait(|| {
+        let notice = entry(&engine, "codex")?;
+        (notice.current_version.as_deref() == Some("1.0.1") && notice.output.is_none())
+            .then_some(())
+    })
+    .await;
+    codex.installed.version.store(2, SeqCst);
     recheck(&engine, "recheck", "codex");
     wait(|| entry(&engine, "codex").is_none().then_some(())).await;
     let refused = dismiss(&engine, "dismiss-cleared", "codex");
@@ -823,7 +837,7 @@ async fn starting_an_update_clears_the_check_it_cancels() {
     wait(|| (codex.installed.calls.load(SeqCst) == 1).then_some(())).await;
     codex.installed.hold.notify_one();
     let updated = state(&engine, "codex", ProviderUpdateState::Updated).await;
-    assert_eq!(updated.current_version, "1.0.2");
+    assert_eq!(updated.current_version.as_deref(), Some("1.0.2"));
     let verified = check(&engine, "codex");
     assert!(!verified.checking);
     assert_eq!(verified.availability.unwrap().version, "1.0.2");

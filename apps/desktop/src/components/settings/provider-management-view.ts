@@ -29,8 +29,9 @@ export type ProviderEntryView = ProviderEntryInput & {
 
 export type ProviderEntryUpdateView = {
   latestVersion: string
-  /** `outdated`: the installer finished but the provider still reports the old version (GEN-146). */
+  /** `outdated`: the installer finished and the target version is still unconfirmed. */
   state: 'available' | 'updating' | 'failed' | 'outdated'
+  versionUnverified?: boolean
   /** An update or retry of this provider waits for its receipt; its button is disabled meanwhile. */
   pending?: boolean
   /** The installer's latest line while it runs, or its last output after a failure. */

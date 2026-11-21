@@ -39,10 +39,11 @@ async function prepare(app, { initial = 'fail', claudeManual = true } = {}) {
     for (const version of codexCask ? [versions.installed, versions.latest] : [versions.installed]) {
       const dir = join(prefix, 'Caskroom', cask, version)
       const release = codexCask ? `codex-cli ${version}` : `${version} (Claude Code)`
+      const versionUnavailable = quote(join(control, 'version-unavailable'))
       await mkdir(dir, { recursive: true })
       await writeFile(
         join(dir, versions.executable),
-        `#!/bin/sh\nif [ "$1" = '--version' ]; then\n  printf '%s\\n' ${quote(release)}\n  exit 0\nfi\nprintf '%s %s\\n' "$$" ${quote(version)} >> ${quote(join(control, `${cask}-processes`))}\nexec ${quote(binary)} "$@"\n`,
+        `#!/bin/sh\nif [ "$1" = '--version' ]; then\n  if [ -f ${versionUnavailable} ]; then exit 1; fi\n  printf '%s\\n' ${quote(release)}\n  exit 0\nfi\nprintf '%s %s\\n' "$$" ${quote(version)} >> ${quote(join(control, `${cask}-processes`))}\nexec ${quote(binary)} "$@"\n`,
         { mode: 0o755 }
       )
     }
@@ -295,8 +296,22 @@ export async function providerUpdateOutdated(app, capture) {
     const label = await entry(app).getAttribute('aria-label')
     return label.includes('Update available') && !label.includes('still needs an update')
   }, 'the dismissed Outdated notice gives way to the still-available release')
+  // Here the installer succeeds and the subsequent CLI version check fails.
+  await setMode(app, 'unverified')
+  await openUpdate(app, 'Update available')
+  await popover(app).$('button=Update Codex').click()
+  await openUpdate(app, 'Codex version unverified')
+  const result = await popover(app).getText()
+  assert.match(result, /installed version could not be verified/)
+  assert.doesNotMatch(result, /still reports|Still 0\.167\.0/)
+  await capture('provider-updates-unverified')
+  await entry(app).click()
+  await openSettings(app)
+  const card = await row(app).getText()
+  assert.match(card, /Codex version unverified/)
+  assert.doesNotMatch(card, /still needs an update/)
   app.result.assertions.push(
-    'An installer that exits successfully without changing the version leaves an outdated notice with a copyable command, Try again and Dismiss; trying again runs the installer once more without an error, and dismissing it leaves the release available.'
+    'A verified old version keeps its retry, dismissal and installer command. When the next installer succeeds and its version check fails, both the status bar and Settings identify the version as unverified.'
   )
 }
 

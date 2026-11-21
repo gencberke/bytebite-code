@@ -188,7 +188,8 @@ connected capability set to the Application Settings fixture in both themes.
 `pnpm test:native --ui-parity --case provider-updates` uses a disposable
 Homebrew cask layout and scripted provider peers. It exercises the real
 installer discovery, Update, manual command, Retry, per-provider sending,
-old and new process versions, an unchanged installed version, Quit waiting,
+old and new process versions, a verified old version, a failed post-install
+version check in both update views, Quit waiting,
 and persistent opt-out with an offline installer. The run captures the status bar, Providers page and
 composer against the approved states in both themes. The unchanged version,
 Quit and offline cases can run individually as `provider-update-outdated`,

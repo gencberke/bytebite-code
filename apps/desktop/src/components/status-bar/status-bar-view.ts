@@ -62,8 +62,8 @@ export type ProviderUpdateEntryView = {
   instanceId?: string
   provider: ProviderView
   state: ProviderUpdateState
-  /** The version it runs now. */
-  currentVersion: string
+  /** The reported version, or null when the post-install check could not verify one. */
+  currentVersion: string | null
   /** The newest version its installer offers. */
   latestVersion: string
   /** The installer's latest line while it runs, or its last output after a failure. */

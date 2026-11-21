@@ -42,7 +42,12 @@ export function providerEntry(
     // Updated is the status bar's passing notice; the card shows what still needs the user.
     update:
       update && update.state !== 'updated'
-        ? { ...updateDetails(update), state: update.state, pending: updatePending }
+        ? {
+            ...updateDetails(update),
+            state: update.state,
+            versionUnverified: update.currentVersion === null,
+            pending: updatePending
+          }
         : undefined,
     manualUpdateCommand: updates?.manualCommands.find((entry) => entry.providerInstance === instance.id)?.command,
     capabilities: providerCapabilitiesLabel(instance.capabilities)

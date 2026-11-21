@@ -41,6 +41,8 @@ if (task === '--prefix' && !flags.length) {
       process.stderr.write('Scripted update was not released.\n')
       process.exitCode = 13
     }
+  } else if (phase === 'unverified') {
+    await writeFile(join(control, 'version-unavailable'), '')
   } else if (phase !== 'unchanged') {
     process.stderr.write('Unexpected scripted upgrade request.\n')
     process.exitCode = 14

@@ -30,6 +30,7 @@ import { SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
 import { IconButton } from '@/components/ui/icon-button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import type { ProviderEntryInput, ProviderEntryUpdateView, ProviderEntryView } from './provider-management-view'
+import { outdatedUpdateLabel } from '../status-bar/provider-update-wording'
 
 /** Each status as the row names it, after the compact list the owner chose as the M1 reference. */
 const statuses: Record<ProviderEntryView['status'], { icon: typeof CircleCheck; className: string; label: string }> = {
@@ -483,7 +484,7 @@ function UpdateStatus({ update, provider }: { update: ProviderEntryUpdateView; p
           : update.state === 'failed'
             ? `Update to ${update.latestVersion} failed`
             : update.state === 'outdated'
-              ? `${provider} still needs an update`
+              ? outdatedUpdateLabel(provider, !!update.versionUnverified)
               : `Update available: ${update.latestVersion}`}
       </p>
       {update.state === 'updating' && update.output ? (

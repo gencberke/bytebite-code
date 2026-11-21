@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test, { type TestContext } from 'node:test'
 import { JSDOM } from 'jsdom'
+import type { ProviderInstance } from '../src/app-source/provider-source'
+import type { ProviderUpdates } from '../src/generated/contracts'
 
 // Vite serves the provider marks' SVG files as URLs; here they are empty ones.
 registerHooks({
@@ -75,6 +77,73 @@ async function withDom(t: TestContext, run: (window: JSDOM['window']) => Promise
 const frame = () => new Promise((resolve) => setTimeout(resolve, 30))
 const button = (root: ParentNode, text: string) =>
   [...root.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === text)
+
+test('a failed version check shows an unverified install result in both provider views', async (t) => {
+  await withDom(t, async () => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { ProviderUpdateIndicator } = await import('../src/components/status-bar/provider-update-indicator')
+    const { ProviderManagement } = await import('../src/components/settings/provider-management')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const { providerEntry, providerUpdatesView } = await import('../src/screens/provider-mapping')
+    const note = 'The installer finished, but the installed version could not be verified.'
+    const instance: ProviderInstance = {
+      id: 'default',
+      name: 'Default',
+      provider: 'Codex',
+      command: 'codex',
+      configDirectory: '',
+      status: 'failed',
+      reason: 'Version check failed',
+      version: null,
+      models: [],
+      catalogStale: true,
+      capabilities: { plan: true, steer: true, questions: true }
+    }
+    const updates: ProviderUpdates = {
+      checksEnabled: true,
+      manualCommands: [],
+      entries: [
+        {
+          providerInstance: instance.id,
+          state: 'outdated',
+          currentVersion: null,
+          latestVersion: '0.170.0',
+          output: note
+        }
+      ]
+    }
+    const root = createRoot(document.body.appendChild(document.createElement('div')))
+    try {
+      await React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <ProviderUpdateIndicator
+              updates={providerUpdatesView({ selectedId: instance.id, instances: [instance], updates })}
+              onUpdate={() => undefined}
+              onRetry={() => undefined}
+              onDismiss={() => undefined}
+              defaultOpen
+            />
+            <ProviderManagement instances={[providerEntry(instance, [], updates)]} onCheck={() => undefined} />
+          </TooltipProvider>
+        )
+      )
+      const popup = document.querySelector('[role="dialog"][aria-label="Provider updates"]')!
+      const card = document.querySelector('[data-provider-instance="default"]')!
+      const trigger = document.querySelector('button[aria-label^="Provider updates,"]')!
+      assert.match(trigger.getAttribute('aria-label')!, /version unverified/i)
+      for (const surface of [popup, card]) {
+        assert.match(surface.textContent!, /version unverified/i)
+        assert.ok(surface.textContent!.includes(note))
+        assert.doesNotMatch(surface.textContent!, /still reports|still needs an update|Still 0\./)
+      }
+      assert.ok(button(popup, 'Try again'))
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  })
+})
 
 test('Updated passes after three seconds in view, counting only while the window is focused', async (t) => {
   await withDom(t, async (window) => {

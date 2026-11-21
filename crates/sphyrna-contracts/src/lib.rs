@@ -1001,7 +1001,8 @@ pub enum ProviderUpdateState {
 pub struct ProviderUpdate {
     pub provider_instance: String,
     pub state: ProviderUpdateState,
-    pub current_version: String,
+    // Null when the installed version could not be verified after the installer ran.
+    pub current_version: Option<String>,
     pub latest_version: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

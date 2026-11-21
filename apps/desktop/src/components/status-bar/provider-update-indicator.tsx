@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Spinner } from '@/components/ui/spinner'
 import { StatusBarIcon } from './status-bar'
+import { outdatedUpdateLabel } from './provider-update-wording'
 import type { ProviderUpdateEntryView, ProviderUpdateState, ProviderUpdatesView } from './status-bar-view'
 
 type ProviderUpdateIndicatorProps = {
@@ -169,7 +170,10 @@ function summarize(state: ProviderUpdateState, entries: ProviderUpdateEntryView[
     case 'failed':
       return one ? `${name} ${first.latestVersion} update failed` : `${entries.length} provider updates failed`
     case 'outdated':
-      return one ? `${name} still needs an update` : `${entries.length} providers still need updates`
+      if (one) return outdatedUpdateLabel(name, first.currentVersion === null)
+      return entries.some((entry) => entry.currentVersion === null)
+        ? `${entries.length} provider updates to check`
+        : `${entries.length} providers still need updates`
   }
 }
 
@@ -194,12 +198,14 @@ function UpdateEntry({ entry }: { entry: ProviderUpdateEntryView }) {
       {entry.state === 'failed' ? (
         <>
           {entry.output ? <InstallerOutput output={entry.output} /> : null}
-          <p className="text-muted-foreground">
-            {entry.provider.name} stays on {entry.currentVersion}.
-          </p>
+          {entry.currentVersion && (
+            <p className="text-muted-foreground">
+              {entry.provider.name} stays on {entry.currentVersion}.
+            </p>
+          )}
         </>
       ) : null}
-      {entry.state === 'outdated' ? (
+      {entry.state === 'outdated' && entry.currentVersion ? (
         <p className="text-muted-foreground">
           {entry.provider.name} still reports {entry.currentVersion} after updating.
         </p>
@@ -253,7 +259,7 @@ function EntryStatus({ entry }: { entry: ProviderUpdateEntryView }) {
       return (
         <>
           <TriangleAlert className="size-3.5 text-status-warning-text" />
-          Still {entry.currentVersion}
+          {entry.currentVersion ? `Still ${entry.currentVersion}` : 'Version unverified'}
         </>
       )
   }
