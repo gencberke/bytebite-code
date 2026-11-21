@@ -52,6 +52,7 @@ export function OpenSession({
     <SessionView
       key={selected}
       history={paging}
+      latestRequest={view.latestRequest}
       timeline={
         <OpenSessionTimeline
           controller={controller}

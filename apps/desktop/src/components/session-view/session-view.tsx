@@ -32,6 +32,8 @@ type SessionViewProps = {
   dock?: ReactNode
   composer: ReactNode
   history?: HistoryNavigation
+  /** Changes on each of the user's sends; the view then returns to the latest Turn. */
+  latestRequest?: number
 }
 type Anchor = {
   turnId: string
@@ -43,7 +45,7 @@ type Anchor = {
 }
 
 /** Shared conversation scroll: live following and stable anchors are independent of page residency. */
-export function SessionView({ timeline, dock, composer, history }: SessionViewProps) {
+export function SessionView({ timeline, dock, composer, history, latestRequest }: SessionViewProps) {
   const scroller = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   const bottom = useRef<HTMLDivElement>(null)
@@ -203,6 +205,23 @@ export function SessionView({ timeline, dock, composer, history }: SessionViewPr
       automaticTop.current = element.scrollTop
     }
   }, [])
+  /** Jump to latest: read the latest Turns when they are not loaded, then follow the end. */
+  const jumpToLatest = useCallback(() => {
+    following.current = true
+    anchor.current = undefined
+    setAwayFromEnd(false)
+    const latest = latestHistory.current
+    if (latest?.onLatest) void latest.onLatest().then(() => scrollToEnd(false))
+    else scrollToEnd(true)
+  }, [scrollToEnd])
+  // A send of the user's own returns the view to the latest Turn; a view already following
+  // the loaded end shows the new Turn by following it.
+  const handledRequest = useRef(latestRequest)
+  useEffect(() => {
+    if (latestRequest === handledRequest.current) return
+    handledRequest.current = latestRequest
+    if (!following.current || awayFromEnd || latestHistory.current?.hasNewer) jumpToLatest()
+  }, [latestRequest, awayFromEnd, jumpToLatest])
   const settleLayout = useCallback(() => {
     const element = scroller.current
     if (!element) return
@@ -306,15 +325,7 @@ export function SessionView({ timeline, dock, composer, history }: SessionViewPr
         <div ref={bottom} className="pointer-events-none absolute inset-x-0 bottom-0 px-3 pb-3">
           {awayFromEnd || history?.hasNewer ? (
             <div className="absolute inset-x-0 -top-12 flex justify-center *:pointer-events-auto">
-              <JumpToLatest
-                onJump={() => {
-                  following.current = true
-                  anchor.current = undefined
-                  setAwayFromEnd(false)
-                  if (history?.onLatest) void history.onLatest().then(() => scrollToEnd(false))
-                  else scrollToEnd(true)
-                }}
-              />
+              <JumpToLatest onJump={jumpToLatest} />
             </div>
           ) : null}
           <div className="pointer-events-auto mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2">

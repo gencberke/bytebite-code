@@ -74,6 +74,8 @@ export type SelectedSessionView = {
   timeline?: SessionHistoryState
   /** Counts the history view's changes, so its readers render each one. */
   timelineRevision: number
+  /** Counts the user's sends in this Session; each returns its view to the latest Turn. */
+  latestRequest: number
   historyRead?: { pending: boolean; error?: string }
   conversation?: ConversationState
   /** The selected Session's work control. */
@@ -133,6 +135,7 @@ export class SessionController {
   readonly selectedSession = new ViewStore<SelectedSessionView>({
     selectionPending: true,
     timelineRevision: 0,
+    latestRequest: 0,
     questionDrafts: {}
   })
   readonly composerView = new ViewStore<ComposerView>({ configuring: false })
@@ -166,6 +169,7 @@ export class SessionController {
   private timelineRevision = 0
   private currentHistory?: SessionHistoryState
   private historyAnchor?: string
+  private latestRequest = 0
   private historyItemAnchor?: string
   private historyEntryAnchor?: string
   private awaitingHistorySnapshot = false
@@ -560,6 +564,7 @@ export class SessionController {
       control,
       timeline: this.state.timeline,
       timelineRevision: this.timelineRevision,
+      latestRequest: this.latestRequest,
       historyRead: this.state.historyRead,
       conversation,
       work,
@@ -891,6 +896,12 @@ export class SessionController {
         // Sending acts on the errors in view; they stay with no other target.
         this.setActionError(target)
         if (this.state.error) this.setError()
+        // The user sees their own message: the open Session returns to its latest Turn,
+        // wherever its reader was, as in T3 Code.
+        if (selected && currentTarget()) {
+          this.latestRequest++
+          this.publish()
+        }
       },
       firstMessageAccepted: (sessionId: string) => {
         // Reject navigation from a first-message receipt after the launch identity changed.
