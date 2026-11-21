@@ -267,9 +267,11 @@ export async function runAcceptance({ service, binary, run, workspaceRoot, only 
       async () => (await journal(test.control)).some((entry) => entry.stage === 'finished'),
       'late-output script finished'
     )
+    // The test adapter stops reading at the terminal frame, so the peer's late output never
+    // reaches the engine here; process_lifecycle.rs proves the engine ignores late output.
     assert.equal(await test.text(), PARTIAL)
     test.details.assertions.push(
-      'Stopping observed while terminal gate was closed; terminal Interrupted retains text; late output ignored'
+      'Stopping observed while terminal gate was closed; terminal Interrupted still shows the partial text after the peer finished'
     )
   })
   await scenario('A5', 'success', async (test) => {
