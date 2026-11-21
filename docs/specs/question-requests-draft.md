@@ -1,15 +1,15 @@
 # Question Requests
 
-Status: agreed for the supported blocking Codex questions and [Claude Code](claude-code.md)
+Status: implemented for the supported blocking Codex questions and [Claude Code](claude-code.md)
 `AskUserQuestion`. The real app offers Answer and Stop. The owner approved
 keeping the separate Cancel action in the design preview. Scripted native
 coverage includes host loss, and installed-provider checks exercise answer
-delivery on both adapters. The connected card awaits owner review in
-[GEN-20](https://linear.app/gencberke/issue/GEN-20). The Answer and Stop choices
+delivery on both adapters. [GEN-20](https://linear.app/gencberke/issue/GEN-20)
+records the connected card and native evidence. The Answer and Stop choices
 follow the owner's [M1 decision](../plans/m1-closeout.md#decisions-of-2026-11-20).
 
-Sources: [J05 Request research](../reference/journey-j05-requests-findings.md),
-the [Codex spec](codex.md), and T3 Code at
+Sources: [J05 Request research](../reference/journey-j05-requests-findings.md)
+and the [Codex spec](codex.md). Upstream reference: T3 Code at
 `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`.
 Cancellation and mode transitions were read in
 `apps/server/src/orchestration-v2/Orchestrator.ts`,
@@ -25,7 +25,7 @@ ID, selected option IDs and text. IDs are compared, not interpreted. The engine
 rejects unknown or duplicate IDs, invalid options, missing required answers,
 unsupported text, and excess choices for a single-select question. Optional
 questions may be omitted or answered empty. Malformed questions fail the Turn.
-Secret input and other provider-specific types are not represented by this draft.
+Secret input and other provider-specific types are outside the scope of this spec.
 
 ## Answerability and settlement
 

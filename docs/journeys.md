@@ -15,8 +15,9 @@ renews no old permission.
 
 ## Journey stages
 
-What each journey does in the real application today and where its remaining
-work is tracked. Research dossiers are linked from the journey names.
+This table records the 2026-11-18 snapshot. Use [status](status.md) and Linear for
+the current app and task state, and the [dossier index](reference/README.md#m1-journey-dossiers)
+for journey research.
 
 | Journey | Works in the real application | Remaining work |
 | --- | --- | --- |
@@ -29,7 +30,7 @@ work is tracked. Research dossiers are linked from the journey names.
 | [Attachments and editor links](reference/journey-j07-attachments-findings.md) | Not connected | [GEN-23](https://linear.app/gencberke/issue/GEN-23), [GEN-24](https://linear.app/gencberke/issue/GEN-24) |
 | [Git and changes](reference/journey-j08-changes-findings.md) | Read-only panel of current uncommitted changes | Owner acceptance: [GEN-12](https://linear.app/gencberke/issue/GEN-12). Per-Turn diffs and Git actions are later |
 | [Exact Revert](reference/journey-j09-revert-findings.md) | Deferred beyond M1 (D-41) | [GEN-42](https://linear.app/gencberke/issue/GEN-42) |
-| [Settings and shell](reference/journey-j10-settings-findings.md) | Shell, provider page; Appearance (light/dark, Neutral/Warm/Cool, Motion, sidebar and conversation transparency) saved and applied, owner acceptance pending ([GEN-47](https://linear.app/gencberke/issue/GEN-47), [checkpoint](design/ui-implementation-checkpoint.md#gen-47-color-themes-and-window-transparency--2026-11-15)) | [GEN-25](https://linear.app/gencberke/issue/GEN-25), [GEN-26](https://linear.app/gencberke/issue/GEN-26), [GEN-27](https://linear.app/gencberke/issue/GEN-27) |
+| [Settings and shell](reference/journey-j10-settings-findings.md) | Shell, provider page; Appearance (light/dark, Neutral/Warm/Cool, Motion, sidebar and conversation transparency) saved and applied, owner acceptance pending ([GEN-47](https://linear.app/gencberke/issue/GEN-47), [checkpoint](archive/ui-implementation-checkpoint-before-gen-130.md#gen-47-color-themes-and-window-transparency--2026-11-15)) | [GEN-25](https://linear.app/gencberke/issue/GEN-25), [GEN-26](https://linear.app/gencberke/issue/GEN-26), [GEN-27](https://linear.app/gencberke/issue/GEN-27) |
 
 Every in-scope journey still needs the owner's acceptance where its issue says
 so. The [roadmap](roadmap.md) gives scope and dependencies.
@@ -63,8 +64,8 @@ Existing provisional designs are not approved by this move.
 
 ## Open the mock
 
-Legacy reference only under D-42; new product work uses the real application
-and fixture previews. No new mock breadth/depth or acceptance is required.
+Historical recipe. GEN-173 removed the mock entry and command. See the
+[journey workflow](workflows/journey.md) for the current real-app and fixture routes.
 
 Run `pnpm dev:mock`, then open `http://127.0.0.1:5177/mock.html`.
 The current mock uses the same screens as real mode: send, inspect work/plan/tasks,
@@ -145,7 +146,7 @@ notifications, zero old Item notifications and zero timeline invalidations.
   duplicate-root handling and restart checks on the final R1 binary.
 - Real [main captures](../artifacts/native/2026-11-13T23-37-11.766Z/ui-parity/main/result.json)
   and [approval captures](../artifacts/native/2026-11-13T23-37-42.944Z/ui-parity/approval/result.json)
-  pass. [Calibration](design/mock-first-calibration.md) records comparison and
+  pass. [Calibration](archive/mock-first-calibration.md) records comparison and
   differences in scenario data, separately from owner acceptance.
 - UI types/build, lint, touched-file format, docs and whitespace pass.
   Repository `pnpm format:check` still flags the unchanged
@@ -171,7 +172,7 @@ answerability; its late response cannot change the interrupted outcome.
 - [Affected real approval flow](../artifacts/native/2026-11-13T23-58-23.062Z/ui-parity/approval/result.json)
   passes on the same binary. Questions/progress stay absent without capability.
 - UI types/build, lint, touched-file formatting, docs and whitespace pass.
-  Independent visual comparison has no open findings; [limits and captures](design/mock-first-calibration.md#j03j05-breadth-comparison).
+  Independent visual comparison has no open findings; [limits and captures](archive/mock-first-calibration.md#j03j05-breadth-comparison).
 
 This is breadth, not mock-complete or real-connected evidence for questions,
 plans or usage. Unconfirmed operations, expired/uncertain questions, restart
@@ -198,7 +199,7 @@ move failure/recovery and unsupported continuation are reachable in Mock tools.
   passes on binary `b5a4638dc77d7680db3c28709506e00669c9e2afe060864a1cff89bcc9caa347`.
   Later changes affect mock adoption title mapping and new pending fixture exports only.
 - UI types/build, lint, touched-file format, docs and whitespace pass. Existing
-  indexed-detail cost remains bounded. [Visual comparison](design/mock-first-calibration.md#j02-breadth-comparison)
+  indexed-detail cost remains bounded. [Visual comparison](archive/mock-first-calibration.md#j02-breadth-comparison)
   is separate from owner acceptance and real move support.
 
 Retained failed attempts: 00:10 invalid descendant selector; 00:10:50 Rename
@@ -252,7 +253,7 @@ mode semantics pending the owner/provider evidence.
 - Independent Sol xhigh code/design review found three issues: lost confirmed
   guidance, stale empty-queue pause and enabled Resume while work was active.
   All are source-fixed and behavior-verified; final visual comparison is recorded
-  in [calibration](design/mock-first-calibration.md#j04-breadth-comparison).
+  in [calibration](archive/mock-first-calibration.md#j04-breadth-comparison).
 - Failed native attempts retained: [00:44:07](../artifacts/native/2026-11-14T00-44-07.761Z/results.json)
   (menu driver needed keyboard opening), [00:44:40](../artifacts/native/2026-11-14T00-44-40.804Z/results.json)
   (test read transcript text for an action notice outside that region). The
@@ -306,7 +307,7 @@ the interrupted Turn's settings and cannot overlap another Session in its worksp
   corrected without weakening product assertions.
 
 Pending composites: `history-edge` loading/retry and `recovery-notice`
-manual/blocked countdown. [Visual comparison](design/mock-first-calibration.md#j06-breadth-comparison)
+manual/blocked countdown. [Visual comparison](archive/mock-first-calibration.md#j06-breadth-comparison)
 separates structure from exact parity. Physical scrolling/input, narrow layouts,
 motion sequences and unmatched failure fixture pairs remain unverified. The
 countdown setting is currently a Mock scenario control; J10 will connect General
@@ -342,7 +343,7 @@ Claude steering is unavailable in this mock profile. PC-06–PC-08 remain provis
   The deletion regression [failed on the old binary](../artifacts/native/2026-11-14T01-27-44.624Z/mock/providers/result.json)
   (`ready` instead of `missing`); both behaviors pass in the final native walk.
   No open product findings remain. Root and independent visual inspection are
-  recorded in [calibration](design/mock-first-calibration.md#j01-breadth-comparison).
+  recorded in [calibration](archive/mock-first-calibration.md#j01-breadth-comparison).
 - Affected real `pnpm test:native --built --ui-parity --case main`
   [passed](../artifacts/native/2026-11-14T01-26-43.231Z/ui-parity/main/result.json) on the combined
   binary above. The later fix touches mock development tools only. Real mode
@@ -396,7 +397,7 @@ new baseline and never reconstructs earlier Turns. No Revert action is connected
   on the final source/captures; no open P1/P2 findings remain.
 - UI type/build, lint, touched formatting and whitespace pass. Root inspected
   scope, binary, untracked, capture-failure, pending-fixture and narrow captures;
-  [calibration](design/mock-first-calibration.md#j08-breadth-comparison) separates
+  [calibration](archive/mock-first-calibration.md#j08-breadth-comparison) separates
   these observations from owner acceptance.
 
 This is simulated workspace state, not real Git or attribution evidence. Actual
@@ -501,7 +502,7 @@ the selected Session workspace and capture the saved editor preference.
 - UI type/build, lint, touched formatting and whitespace pass. Root inspected
   saved cards, image/document previews, error/preparation, narrow preview, editor
   feedback and pending fixture captures. Independent review opened all fifteen
-  app state pairs and seven fixture pairs. [Calibration](design/mock-first-calibration.md#j07-breadth-comparison)
+  app state pairs and seven fixture pairs. [Calibration](archive/mock-first-calibration.md#j07-breadth-comparison)
   records framing and viewport limits separately from owner acceptance.
 
 Files are simulated samples; drop/paste reads metadata only. Actual OS chooser,
@@ -717,7 +718,7 @@ pass with process and staging cleanup. The C1 run leaves unselected C2–C6
 unverified; it is not an aggregate Codex pass. The new real flow verifies no work
 before Send, a failed refresh preserving the draft, current-version acknowledgement
 while an invalid workspace stays refused, retry and a subsequent successful Turn.
-[Visual comparison](design/mock-first-calibration.md#j01-real-default-provider-comparison)
+[Visual comparison](archive/mock-first-calibration.md#j01-real-default-provider-comparison)
 is partial: independent review found no unlisted difference; missing states and
 owner acceptance remain open.
 
@@ -784,7 +785,7 @@ incorrectly expected medium instead of the scripted provider's actual low defaul
 The assertion now compares the UI to the stored Turn's exact selection; required
 capture semantics and all other assertions are unchanged.
 
-[Visual comparison](design/mock-first-calibration.md#j04-real-queue-comparison)
+[Visual comparison](archive/mock-first-calibration.md#j04-real-queue-comparison)
 retains capability/data differences and missing exact references. Independent Sol xhigh `queue_integration_review` found no concrete code defect or
 unlisted visual difference on HEAD `6889129` plus tracked UI diff
 `f5e3bfacff597a2be79271e7d29a036635e081038ad8cb30a0dff8dd9c2d55c3`;
@@ -827,7 +828,7 @@ Independent Sol xhigh `queue_integration_review` closed R5-J05-R1 and found no
 new concrete code defect or unlisted visual difference in the combined slice.
 Reviewed tracked source diff: `fad6a4f48ffeb3993cb58251baafe2c8e618f68e7debd6828406214716051e6b`;
 new real source: `ffcfd59ed157b4ba77904c89371fde467c2bb163467aa6cb1283474a122778e0`.
-[Visual comparison](design/mock-first-calibration.md#j05-real-question-comparison)
+[Visual comparison](archive/mock-first-calibration.md#j05-real-question-comparison)
 keeps unmatched data/capabilities and physical/motion gaps explicit.
 
 On combined native binary
@@ -2564,7 +2565,7 @@ Independent strict review found stream/snapshot identity, mixed answers, provide
 naming and recorder/evidence issues; all were corrected, with no confirmed finding
 remaining at `ffc4ea5`. The reviewer did not run models. Settled fixture/native
 captures and independent design review are recorded in the
-[UI checkpoint](design/ui-implementation-checkpoint.md#gen-15-provider-selection).
+[UI checkpoint](archive/ui-implementation-checkpoint-before-gen-130.md#gen-15-provider-selection).
 Hidden-window evidence does not verify physical focus, native material or motion
 timing. Shared baseline and owner visual acceptance remain pending.
 
@@ -2641,7 +2642,7 @@ stale cross-provider draft commands and interrupted-plan recovery; final focused
 rechecks report no actionable findings. Independent fixture/native review found
 and then closed the confusing Claude retained-mode label. Ordinary and 760px
 light/dark, full/reduced still captures agree in the affected controls; see the
-[checkpoint](design/ui-implementation-checkpoint.md#gen-15-and-gen-19-work-mode-controls).
+[checkpoint](archive/ui-implementation-checkpoint-before-gen-130.md#gen-15-and-gen-19-work-mode-controls).
 The fixture baseline remains provisional. Physical keyboard focus outside WebDriver, actual motion,
 OS window material and owner visual acceptance were not established by hidden
 still captures. Provider restrictions beyond the named cases (MDM deployment,
@@ -2734,7 +2735,7 @@ This review did not run a fresh native, live provider or physical-input suite.
 | Area | Findings and implementation handoff |
 | --- | --- |
 | Workspace Changes | [GEN-93](https://linear.app/gencberke/issue/GEN-93) has urgent priority for enforcing the Git conversion boundary. [GEN-95](https://linear.app/gencberke/issue/GEN-95) covers directory binding and non-directory paths. [GEN-96](https://linear.app/gencberke/issue/GEN-96) covers exact per-file patches, file-type changes and parser-compatible headers. [GEN-99](https://linear.app/gencberke/issue/GEN-99) tracks the large status output limit. [Implementation plan](plans/changes-read-boundary.md). |
-| Paged history | [GEN-94](https://linear.app/gencberke/issue/GEN-94) covers exact UTF-8 text. [GEN-98](https://linear.app/gencberke/issue/GEN-98) covers anchor and overflow recovery. [GEN-97](https://linear.app/gencberke/issue/GEN-97) covers live file revisions and edge Retry. [GEN-100](https://linear.app/gencberke/issue/GEN-100) covers unclaimed ready body leases. [Implementation plan](plans/history-recovery.md). |
+| Paged history | [GEN-94](https://linear.app/gencberke/issue/GEN-94) covers exact UTF-8 text. [GEN-98](https://linear.app/gencberke/issue/GEN-98) covers anchor and overflow recovery. [GEN-97](https://linear.app/gencberke/issue/GEN-97) covers live file revisions and edge Retry. [GEN-100](https://linear.app/gencberke/issue/GEN-100) covers unclaimed ready body leases. [Original implementation plan](archive/history-recovery-2026-11-21.md). |
 
 The findings apply to the pinned revision. Each fix requires its own
 affected checks on the changed source before technical closure.

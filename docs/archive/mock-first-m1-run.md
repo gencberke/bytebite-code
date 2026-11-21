@@ -524,7 +524,7 @@ historical mock choices, not pending M1 owner decisions. Other choices remain op
 
 | ID    | Provisional choice                                                                                          | Alternatives and reason                                                                                                                                                                                 | Affected work / reversal                                                                                                                                                                                                             |
 | ----- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| PC-01 | Use product checkpoint `0b2c1e7` as the working visual baseline. Fixture revision approval remains pending. | Wait for an owner-pinned revision, or use the historically suggested `7665f69`; neither has a confirmed approval identity. The checkpoint preserves the exact existing state without delaying the mock. | All journeys. [Fixture register](../design/mock-first-baseline.md). On owner selection, compare the affected states against that revision, list differences and reopen review; never rewrite the approved reference to make a match. |
+| PC-01 | Use product checkpoint `0b2c1e7` as the working visual baseline. Fixture revision approval remains pending. | Wait for an owner-pinned revision, or use the historically suggested `7665f69`; neither has a confirmed approval identity. The checkpoint preserves the exact existing state without delaying the mock. | All journeys. [Fixture register](mock-first-baseline.md). On owner selection, compare the affected states against that revision, list differences and reopen review; never rewrite the approved reference to make a match. |
 
 | PC-02 | A cancellable mock question closes its Request and lets the simulated Turn finalize; Stop interrupts the Turn separately. | Some providers may require cancellation to terminate work or may offer no cancellation. Capability and adapter evidence must decide actual availability. | J05 breadth only. Replace the source cancellation mapping and replay the journey after provider evidence; keep the existing QuestionCard and do not imply that cancelling granted an approval. |
 
@@ -585,7 +585,7 @@ historical mock choices, not pending M1 owner decisions. Other choices remain op
   Real aggregate matches the before baseline with physical PJ2/PJ5/PJ6 gaps.
   UI types/build, lint, touched formatting, docs and whitespace pass; unchanged
   fixture-gallery formatting still prevents repository format:check passing.
-- **Visual record:** [calibration](../design/mock-first-calibration.md).
+- **Visual record:** [calibration](mock-first-calibration.md).
   No owner acceptance or fixture approval is claimed.
 - **R0 review:** independent document continuation review passed at `bc31d07`;
   the board-link correction was applied.

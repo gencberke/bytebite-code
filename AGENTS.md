@@ -98,7 +98,7 @@ table below when the change grows past that.
 | Trigger | Required reading for that task |
 | --- | --- |
 | Start, pause, hand off or finish a task; file new work | [Tracking](docs/workflows/tracking.md) and the Linear issue. |
-| Build or integrate a journey; advance design or engine separately | [Journey workflow](docs/workflows/journey.md), the journey table at the top of the [journey record](docs/journeys.md) (the rest is history), the issue's linked plan and affected dossier. |
+| Build or integrate a journey; advance design or engine separately | [Journey workflow](docs/workflows/journey.md), the issue's linked plan and the affected [journey dossier](docs/reference/README.md#m1-journey-dossiers). |
 | Change engine, host or app structure | [Planned structure changes](docs/architecture.md#planned-structure-changes) and the invariants above them. |
 | Change product scope, behavior or terms | Relevant [product](docs/product.md), [glossary](docs/glossary.md), [roadmap](docs/roadmap.md), inventory and decisions via the [map](docs/README.md); affected domain spec. |
 | Implement engine behavior | [Engine workflow](docs/workflows/engine-slice.md), affected [spec](docs/specs/README.md), relevant [architecture](docs/architecture.md) boundaries. |

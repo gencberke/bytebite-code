@@ -1,6 +1,15 @@
 # History text and recovery
 
-Status: queued
+Archived 2026-11-21. This is the original assignment and review context from
+the GEN-13 findings on `7196ca5`. It grants no current work or test authority.
+The behavior lives in the [paged history contract](../specs/paged-history-contract.md).
+The four issues record the completed fixes and their verification limits:
+[GEN-94](https://linear.app/gencberke/issue/GEN-94),
+[GEN-97](https://linear.app/gencberke/issue/GEN-97),
+[GEN-98](https://linear.app/gencberke/issue/GEN-98) and
+[GEN-100](https://linear.app/gencberke/issue/GEN-100).
+
+Original plan status: queued.
 
 Preserve the reader's visible history after a gap, and keep text and patches
 exact across paging, refresh and Copy. Use the existing

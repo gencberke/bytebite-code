@@ -14,20 +14,21 @@ Implemented identifies a domain with an accepted implementation baseline, not a 
 | [Codex](codex.md) | implemented | Setup, protocol, approvals, version policy and C/L obligations. |
 | [Claude Code](claude-code.md) | agreed (D-44); built and connected, owner acceptance pending ([GEN-15](https://linear.app/gencberke/issue/GEN-15)) | Native CLI over stream-JSON with stdio approvals, one runtime per Turn, verification order, runtime modes and capability table. |
 | [Turn progress](turn-progress.md) | draft, engine and adapters implemented | Proposed Plans, task progress, provider-reported Turn usage and latest context. |
-| [Message attachments](message-attachments.md) | agreed; engine scope | Preparation, original bytes and message ownership, queued inputs, and native provider blocks. |
+| [Message attachments](message-attachments.md) | implemented | Pick, drop, paste, preparation, message ownership, queued inputs and saved previews. Includes the accepted physical Finder drop (GEN-143). |
 | [Durable history](durable-history.md) | implemented | Completed content, transactions, migration and H obligations. Accepted at schema v4; the current source is schema v9. |
-| [Settings storage](settings-storage.md) | draft, provisional engine foundation | Schema v5 settings table and key-agnostic read/write seam. Appearance is connected. Session view and editor have typed saved values. |
-| [Editor links](editor-links.md) | draft, host operation implemented | Saved editor choice, Session file resolution, positioned launch and failure feedback. |
-| [Local error log](local-error-log.md) | draft, recorder and host read built | Classified application errors, bounded on-device retention and the Settings read action. |
+| [Settings storage](settings-storage.md) | implemented for connected settings | Schema v5 settings table, key-agnostic read/write seam and saved desktop preferences. |
+| [Editor links](editor-links.md) | implemented | Saved editor choice, Session file resolution and failure feedback. The native case covers System open and Retry. Installed VS Code and Cursor positioning remains unverified. |
+| [Local error log](local-error-log.md) | implemented | Classified application errors, bounded on-device retention and the General settings viewer, including native Retry and focus restoration. |
 | [Provider registry](provider-registry.md) | implemented in the engine | Built-in and named instances, directory-bound continuation and runtime ownership. |
-| [Passive provider checks](provider-checks.md) | draft, provisional engine foundation | Startup, workspace, retry, instance fencing and check failures, connected for Codex and Claude; profile edits recheck the affected binding. |
+| [Passive provider checks](provider-checks.md) | implemented for passive checks | Startup, workspace, Retry and instance fencing for built-in and named Codex and Claude instances. Installed checks cover readiness. |
 | [Session continuation](session-continuation.md) | implemented | Fresh-runtime resume, ownership recovery and T/LT obligations. |
-| [Queued messages](queued-messages-draft.md) | draft; add, remove, resume and dispatch are built and connected | FIFO, automatic holds, restart and dispatch failure. The desktop offers Resume for held work (D-51). Editing and reordering are outside M1 (D-39). |
-| [Question Requests](question-requests-draft.md) | agreed for blocking Codex and Claude questions | Question shapes, Answer and Stop, answer correlation, and uncertain delivery. |
+| [Queued messages](queued-messages-draft.md) | implemented | FIFO, automatic holds, restart, Resume, captured next-message settings and Codex Default steering. Editing and reordering are outside M1 (D-39). |
+| [Question Requests](question-requests-draft.md) | implemented for supported blocking Codex and Claude questions | Question shapes, Answer and Stop, answer correlation, and uncertain delivery. |
 | [Git capture](git-capture.md) | draft, provisional standalone foundation | Repository detection, capture and diff; not connected to Turn settlement or Revert. |
-| [Current workspace Changes](workspace-changes.md) | draft; connected source and selected native flow verified | Read-only staged/unstaged/untracked Git query, Pierre panel and refresh/retry/copy. The owner accepted the panel in scope on 2026-11-15; no Turn/checkpoint scope or Git write. |
+| [Current workspace Changes](workspace-changes.md) | implemented for the accepted panel scope | Read-only staged/unstaged/untracked Git query, Pierre panel and refresh/retry/copy. The owner accepted the scoped panel on 2026-11-15 and the redesigned fixture/app pairs on 2026-11-20. |
 | [Projects and Sessions](projects-and-sessions.md) | agreed for managed launch | Project and Session organization, managed workspaces, separate title model and PJ obligations. |
-| [Paged history](paged-history.md) | draft; built and verified in the real app, accepted by the owner in scope on 2026-11-15 ([GEN-11](https://linear.app/gencberke/issue/GEN-11)) | [Completion evidence](../journeys.md#a4-foundation-completion) records all 15 native PH1–PH9 cases, bounded real-store reads and measured cache/RSS/CPU limits. Fixture identity, physical-input/motion timing and owner acceptance remain open under the [recovery plan](../archive/architecture-recovery-2026-11-15.md). |
+| [Paged history](paged-history.md) | implemented for the accepted history foundation | Bounded reads, complete retained content, Retry and reading position, accepted in scope on 2026-11-15 ([GEN-11](https://linear.app/gencberke/issue/GEN-11)). The spec records fixture and physical verification limits. |
+| [Paged history contract](paged-history-contract.md) | implemented for the accepted history foundation | Generated engine–UI wire, bounded pages and text ranges, event reconciliation and read errors. |
 
 Original package-era [walking skeleton](../archive/specs/walking-skeleton.md), [first Codex Turn](../archive/specs/first-codex-turn.md), [durable history](../archive/specs/durable-history.md) and [Session foundation](../archive/specs/session-foundation.md) are historical records, not current specifications.
 
@@ -39,7 +40,7 @@ Status is `draft` (being written), `agreed` (settled and ready to implement: the
 # <Domain>
 
 Status: draft | agreed | implemented
-Source: <reference repo> at <commit>, <paths read>
+Upstream reference (read-only): <reference repo> at <commit>, <paths in that repo>
 
 ## Purpose
 What this domain is responsible for, in two or three sentences, and what it is not.

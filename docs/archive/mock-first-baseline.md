@@ -3,22 +3,22 @@
 This register is history: it predates the GEN-63 UI system pass and the
 2026-11-20 redesign ([D-53](../decisions.md#d-53-capys-frame-and-a-tone-based-design-system)).
 The current working revision is named in the
-[checkpoint](ui-implementation-checkpoint.md), the rules are in the
-[style guide](STYLEGUIDE.md).
+[checkpoint](../design/ui-implementation-checkpoint.md), the rules are in the
+[style guide](../design/STYLEGUIDE.md).
 
 Working revision: `0b2c1e79371260b101d9bf5bf71d806b987c17e9` (2026-11-14).
-This is PC-01 in the [archived recovery plan](../archive/architecture-recovery-2026-11-15.md#pending-owner-choices-and-delivery-gates),
+This is PC-01 in the [archived recovery plan](architecture-recovery-2026-11-15.md#pending-owner-choices-and-delivery-gates),
 not an owner-approved fixture revision. The historical checkpoint mentions
 `7665f69` as a possible owner-reviewed set, explicitly unconfirmed. No exact
 revision/export approval is inferred from that statement.
 
-The existing [surface decisions](surfaces.md) remain in force. **Pending revision
+The existing [surface decisions](../design/surfaces.md) remain in force. **Pending revision
 identity** below asks the owner to pin the exported state at this checkpoint;
 it neither revokes earlier surface decisions nor claims a new approval. New
 journey composites are listed for owner review on their Linear issue (the standing queue is [GEN-30](https://linear.app/gencberke/issue/GEN-30)).
 No fixture was edited for this register or to make an app capture match.
 
-The [2026-11-13 parity record](ui-implementation-checkpoint.md) retains its own
+The [historical parity record](ui-implementation-checkpoint-before-gen-130.md) retains its own
 build and captures. These are historical comparisons, not acceptance of a newly
 built app. New comparisons identify commit, scenario, profile, theme and viewport.
 

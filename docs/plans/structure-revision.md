@@ -15,6 +15,12 @@ owns sizing. Structure sub-issues stay under
 The earlier contents of this file, a research scan at `5ae29b7`, are in Git
 history at `c8183ce`. What still holds is folded in below.
 
+Use the [architecture summary](../architecture.md#planned-structure-changes)
+for the current boundaries, [order and ownership](#order-and-ownership) for
+the agreed sequence and [implementation review](#implementation-review) for
+the recorded outcomes. The source observations below describe the start of the
+round. Current assignments and remaining work are in Linear.
+
 ## What the owner asked for
 
 - M1 hardened: reliable and fast in single-Session daily use.
@@ -27,11 +33,11 @@ history at `c8183ce`. What still holds is folded in below.
 
 ## What the source shows
 
-Scanned read-only on 2026-11-20 at `c8183ce`; the fixes that landed afterwards,
+Starting assessment, scanned read-only on 2026-11-20 at `c8183ce`; the fixes that landed afterwards,
 up to `8f408ec`, are reflected where they changed a statement. The critique
 reread the source at `1e55528`. Items marked "lead" were rechecked by the lead
-session. Nothing was measured: every statement about speed is presumed until
-the measurement workstream has numbers.
+session. Speed observations in this assessment predate the
+[recorded baseline](https://linear.app/gencberke/issue/GEN-62).
 
 ### Known defects
 
@@ -645,9 +651,9 @@ and release performance still need their own evidence.
   [GEN-101](https://linear.app/gencberke/issue/GEN-101) and
   [GEN-106](https://linear.app/gencberke/issue/GEN-106) (`7af47fd`).
   The measurement build (`98cae9d`) and the baseline harness
-  (`b16b6cf`..`af27e49`, `pnpm native:measure`) landed; the recorded
-  baseline is next. GEN-106's native settled waits and port check landed
-  (`861a320`); its ten-run series runs after the baseline, now that
+  (`b16b6cf`..`af27e49`, `pnpm native:measure`) landed before the baseline
+  below. GEN-106's native settled waits and port check landed
+  (`861a320`); its ten-run series followed the baseline after
   [GEN-160](https://linear.app/gencberke/issue/GEN-160), the middle of a
   long tool run that never loaded, is fixed (`6377233`, `746e69e`). It was
   found with [GEN-159](https://linear.app/gencberke/issue/GEN-159) (older

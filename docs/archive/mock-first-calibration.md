@@ -8,7 +8,7 @@ remains a provisional choice ([GEN-30](https://linear.app/gencberke/issue/GEN-30
 **History.** This calibration predates the GEN-63 UI system pass and the
 2026-11-20 redesign ([D-53](../decisions.md#d-53-capys-frame-and-a-tone-based-design-system)).
 It is no guide to today's look; the current working revision is named in the
-[checkpoint](ui-implementation-checkpoint.md).
+[checkpoint](../design/ui-implementation-checkpoint.md).
 
 All captures use native WebKit at 1280 × 850 CSS pixels, light/dark, reduced
 motion. Native screenshots include the host chrome strip. The completion owner

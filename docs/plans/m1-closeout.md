@@ -46,7 +46,7 @@ In this order. Sizes: small is up to half a day, medium about a day, large more.
 
 | # | Result | Issue | Gap at the starting assessment | Size |
 | --- | --- | --- | --- | --- |
-| 1 | Start a Session without a Project | [GEN-18](https://linear.app/gencberke/issue/GEN-18) | No `workspaces` part, so the launch never offers the managed target. The engine now refuses a chosen folder without a Project (`crates/sphyrna-engine/src/setup.rs:125-127`), so a projectless start is closed in the ordinary build. Native cases set `SPHYRNA_WORKSPACE` and do not cover it | Small to medium |
+| 1 | Start a Session without a Project | [GEN-18](https://linear.app/gencberke/issue/GEN-18) | Starting gap before GEN-18: no `workspaces` part, so launch never offered the managed target. The engine's [draft target check](../../crates/sphyrna-engine/src/draft.rs) requires a Project for a chosen folder in the ordinary build. Projectless launch uses a managed workspace. The `SPHYRNA_WORKSPACE` override in native cases bypasses that ordinary-build refusal | Small to medium |
 | 2 | Change model and effort for the next message in a saved Session | [GEN-19](https://linear.app/gencberke/issue/GEN-19) | `real-source/work-control-source.ts` reports `canConfigureSelection: false` and refuses a selection; nothing sends `configureSessionModel` | Small |
 | 3 | Steer a working Turn or a queued message, where the provider can | GEN-19 | The same file reports `canSteer: false` and has no `steer` or `steerQueued`; nothing sends `steerTurn` or `steerQueuedMessage`. Claude and Codex Plan do not steer | Small to medium |
 | 4 | Task list, token usage and context ring | [GEN-22](https://linear.app/gencberke/issue/GEN-22) | `real-source/conversation-source.ts` always returns `progress: {}`; `TurnOverview.progress` is never mapped. Plan cards are connected | Small to medium |
@@ -135,7 +135,8 @@ owns the order after the assembled feature review.
 - Editor lookup reads the host's own `PATH`
   (`apps/desktop/src-tauri/src/editor.rs:39-41`), which a Dock launch does not
   have; provider discovery already uses the discovered path.
-- The production build includes the mock and fixture pages.
+- The [desktop Vite build](../../apps/desktop/vite.config.ts) includes the app and
+  fixture gallery. GEN-173 removed the mock entry.
 
 Owner choices before the first install: the app name and bundle identifier
 (the rename in [GEN-124](https://linear.app/gencberke/issue/GEN-124) would move

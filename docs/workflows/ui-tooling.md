@@ -16,12 +16,14 @@ and motion choices. Both local servers bind to loopback and may choose another
 port if one is occupied. Restart Cosmos after adding a new fixture directory if
 the running server does not discover it.
 
-The Cosmos adapters cover a selection of the gallery's fixture modules (not yet
-`session-tabs`, `side-panel` or `ui/controls`) and render the original gallery
-fixtures, including the gallery frame and its declared width. The small adapter repeats the gallery's frame styles; keep them
-in sync if the gallery frame changes. Explicitly pending additions are left in
-the gallery for their existing review; displaying a working reference in Cosmos
-does not approve it.
+Cosmos adapters currently import 26 of the gallery's 45 fixture modules and
+explicitly select exports from them. Modules without an adapter include
+`session-tabs/session-tab-strip`, `side-panel/panel-tools` and `ui/controls`.
+The adapters render the original gallery fixtures with the gallery frame and its
+declared width. Keep the adapter's frame styles in sync with the gallery.
+Pending additions stay in the gallery for review under the existing
+[parity workflow](ui-parity.md).
+
 The earlier ApplicationSettings pilot remains available and is pending owner
 review. The separate **application-settings / Interactive** preview renders the
 real Settings components with local state. Change switches and selects, choose a
@@ -48,11 +50,12 @@ inputs](https://reactcosmos.org/docs/fixtures/fixture-inputs) documentation.
 
 `pnpm --dir apps/desktop check:cosmos` typechecks Cosmos separately and runs the
 selected SDK checks. `pnpm --dir apps/desktop test:ui-patterns` runs only the
-SDK tests. They exercise the actual ApplicationSettings switch and its local
-callback using a simulated DOM, plus a missing-name negative control and the
-dialog Close tooltip's focus rule. Add a
-specific pattern check only when the component and test state fit; there is no
-whole-app or mandatory aggregate gate.
+SDK tests. The desktop component suite also runs those tests as part of
+`pnpm check` and `pnpm check --quick`. Cosmos typechecking is a separate
+command. The SDK tests exercise the actual ApplicationSettings switch and its
+local callback using a simulated DOM, plus a missing-name negative control and
+the dialog Close tooltip's focus rule. Add a specific pattern check only when
+the component and test state fit.
 
 A regression in the dialog check does not fail by itself: the render never
 settles, and memory keeps growing until the machine runs short

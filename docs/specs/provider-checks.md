@@ -1,12 +1,15 @@
 # Passive provider checks
 
-Status: draft; E3 is a provisional engine and host slice, not an accepted UI
-or complete provider-settings journey. D-39 requires automatic checks at
-startup and on relevant settings changes, with explanations and retry. Sources:
+Status: implemented for passive checks. Built-in and named Codex and Claude
+instances check at startup and on relevant settings changes, with explanations
+and Retry.
+
+Sources:
 [D-39](../decisions.md#d-39-m1-mock-coverage-and-owner-refinements), the
-[Codex spec](codex.md), [provider registry](provider-registry.md), and the J01
-research dossier, which compared T3 Code at
-`bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41` without running it.
+[Codex spec](codex.md), [provider registry](provider-registry.md), and the
+[J01 research dossier](../reference/journey-j01-providers-findings.md).
+Upstream reference: T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`,
+studied from source.
 
 ## Startup and results
 
@@ -127,11 +130,11 @@ checks. A profile edit that selects a different driver
 or configuration directory starts with an empty catalog. See the
 [registry](provider-registry.md) for the Session and restart rules.
 
-## Provisional default Codex presentation
+## Settings presentation
 
-R5 connects the default Codex check to the shared provider source and Settings
-composite. The real connection applies provider-check updates under its existing
-snapshot/event sequence and reconnect fences. Settings exposes actual checking,
+The shared provider source supplies check results to Settings for both drivers
+and their named profiles. The real connection applies provider-check updates
+under its existing snapshot/event sequence and reconnect fences. Settings exposes actual checking,
 ready, older, incompatible and failed results with retry. Errors show their
 actual explanation.
 A result not yet checked is labelled Not checked. The adapters' explicit
@@ -148,10 +151,16 @@ rechecks the chosen provider when the workspace is already confirmed. A saved
 Session can configure its next model and options through the engine. Provider
 success does not validate an invalid workspace.
 
-[Journey evidence](../journeys.md#r5-j01-automatic-provider-state) records the native
-flow and independent code/design review. Visual coverage remains partial and
-owner acceptance is pending. The provider Settings view still needs to connect profile management and
-verify provider-specific failure feedback.
+The [GEN-16 result](https://linear.app/gencberke/issue/GEN-16) records the
+scripted native profile lifecycle. The
+[GEN-17 result](https://linear.app/gencberke/issue/GEN-17) records startup
+checks for named profiles, a scripted named Claude sign-in failure and Retry,
+and installed Codex and Claude passive and workspace-readiness checks without
+model prompts. Those installed checks cover readiness. The installed daily
+workflow has its own acceptance scope in
+[GEN-29](https://linear.app/gencberke/issue/GEN-29).
+The [earlier default Codex slice](../journeys.md#r5-j01-automatic-provider-state)
+records the initial native flow and independent reviews.
 
 ## Provider updates
 

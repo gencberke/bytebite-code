@@ -11,6 +11,20 @@ checkout may need a transfer or rerun. The recorded result and build identity
 remain useful provenance; absence is never a fresh pass. A later correction is
 a dated annotation or successor link, not silent rewriting of an observation.
 
+## Plans archived 2026-11-21
+
+- [History text and recovery](history-recovery-2026-11-21.md): GEN-13 findings,
+  original assignment and links to the verified results for all four fixes.
+
+## Earlier UI baselines and comparisons
+
+- [UI comparisons before the GEN-130 baseline](ui-implementation-checkpoint-before-gen-130.md):
+  dated fixture/app comparisons and their original limits. The approved
+  revision is in the [current checkpoint](../design/ui-implementation-checkpoint.md).
+- [Mock-first fixture register](mock-first-baseline.md) and
+  [pilot calibration](mock-first-calibration.md): the earlier provisional
+  baseline and mock/real captures.
+
 ## Plans archived 2026-11-20
 
 Finished or superseded plans from the M1 work, kept with their original context:

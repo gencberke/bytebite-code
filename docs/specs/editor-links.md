@@ -1,12 +1,13 @@
 # Editor links
 
-Status: implemented with pending native and owner review. General saves the
-preferred editor and file links in a saved Session call the host operation.
+Status: implemented. General saves the preferred editor, and file links in a
+saved Session use it. The native System open and Retry passed. Positioning in
+installed VS Code and Cursor remains unverified.
 
 Source: [GEN-24](https://linear.app/gencberke/issue/GEN-24),
 [GEN-119](https://linear.app/gencberke/issue/GEN-119),
-[attachment and editor link research](../reference/journey-j07-attachments-findings.md),
-and T3 Code `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`
+[attachment and editor link research](../reference/journey-j07-attachments-findings.md).
+Upstream references include T3 Code `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`
 (`packages/contracts/src/editor.ts`, `packages/shared/src/editor.ts`,
 `apps/server/src/process/externalLauncher.ts`).
 [VS Code's argument parser](https://github.com/microsoft/vscode/blob/main/src/vs/base/common/extpath.ts)
@@ -69,4 +70,5 @@ The host process tests exercise scripted launchers with exact argument capture
 and without opening an editor. The engine test reopens the real store and checks
 the Session workspace and saved choice. The focused desktop case exercises a
 real System open, missing file recovery through Retry, and position limitation
-feedback. Installed named editors and owner review remain separate evidence.
+feedback. The named-editor launch tests capture the arguments, while installed
+VS Code and Cursor positioning remains outside the native case.

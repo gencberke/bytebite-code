@@ -67,7 +67,8 @@ sandbox. Claude Plan labels the effective permission as Plan and explains the
 saved execution permission inside the menu. Selecting an execution permission
 leaves Claude Plan. The existing Plan button and ⇧⌘P shortcut use the same
 configuration command. The work-mode fixtures were accepted with the
-baseline on 2026-11-20 (GEN-19); comparison evidence is in the [checkpoint](ui-implementation-checkpoint.md#gen-15-and-gen-19-work-mode-controls).
+baseline on 2026-11-20. See the [GEN-130 comparison](https://linear.app/gencberke/issue/GEN-130)
+and the [GEN-19 behavior result](https://linear.app/gencberke/issue/GEN-19).
 
 ## Paging interactions and visual drafts
 

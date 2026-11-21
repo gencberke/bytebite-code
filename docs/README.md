@@ -11,7 +11,7 @@ file, not every document in a category.
 | Product scope, terms, delivery order | [Product](product.md), [glossary](glossary.md), [roadmap](roadmap.md), [capability inventory](reference/t3code-inventory.md) |
 | Tasks, their state, blockers and owner decisions | Linear, under [tracking](workflows/tracking.md) |
 | Where things stand and checkout constraints | [Status](status.md) |
-| Journey definitions; evidence up to 2026-11-20 (closed, later evidence is in each issue's result) | [Journey record](journeys.md) |
+| Journey research and historical delivery evidence | [Journey dossiers](reference/README.md#m1-journey-dossiers), [closed journey record](journeys.md). Later evidence is in each issue's result. |
 | Old codes (A4, R5, U-17, PC-05…) | [Old identifier map](backlog.md#old-identifiers) |
 | Agreed behavior / technical boundaries | Domain [specs](specs/README.md) / [architecture](architecture.md) |
 | Open code structure changes | [Planned structure changes](architecture.md#planned-structure-changes), tracked under GEN-55 |
@@ -36,20 +36,21 @@ Run from the repository root. Test selection and commands live in testing.
 | Command | Use |
 | --- | --- |
 | `pnpm install` | Install pinned workspace dependencies. |
-| `pnpm check` | Run every static, app, engine and native check and report each result; see [testing](testing.md#command-routes). Opens test windows. |
-| `pnpm check --quick` | The same without the native app run: no windows, a few minutes, safe beside other work. Not a full pass. |
+| `pnpm docs:check` | Validate documentation navigation, anchors and lifecycle. Pair with a whitespace check for docs-only changes. |
+| `pnpm check` | Run the aggregate quality, app and engine checks plus the default deterministic native run. Opens test windows and needs the owner's word. See [testing](testing.md#command-routes) for coverage and results. |
+| `pnpm check --quick` | Run the aggregate's 15 non-window checks, including the normal host compile. Omits the native app build and run. |
 | `pnpm test:engine --suite <target> [--test <name>]` | Run one staged engine suite/test; unknown or ambiguous selections fail. |
 | `pnpm check:rust-boundaries` | Reject forbidden Rust normal/build dependency paths. |
-| `pnpm test:tooling` | Check boundary and engine-selector behavior. |
+| `pnpm test:tooling` | Test Rust boundary checks, engine test selection, aggregate outcomes, and native runner argument, fixture-pair and measurement tooling. |
 | `pnpm test:app` | Check controller, history and source ordering and reset behavior on the real source. |
-| `pnpm --dir apps/desktop test` | Run the rendered-component tests (`apps/desktop/tests/*.test.tsx`). |
+| `pnpm --dir apps/desktop test` | Run the rendered-component tests, including the selected UI SDK pattern checks (`apps/desktop/tests/*.test.tsx`). |
 | `pnpm dev` | Build the runtime launcher and run the ordinary native app (`tauri dev`); providers are detected at runtime. |
 | `pnpm --dir apps/desktop fixtures` | Open the design fixture gallery. |
 | `pnpm check:ui` | Reject class names that break the mechanical rules of the [style guide](design/STYLEGUIDE.md#verifying-ui-work). |
 | `node scripts/ui-capture.mjs --out <folder>` | Needs a desktop Vite server already running at `--origin` (default `http://127.0.0.1:5179`, which no package script serves): start `pnpm --dir apps/desktop exec vite --host 127.0.0.1 --port 5179 --strictPort`, or point `--origin` at another running server. Capture every fixture state, light and dark, for before/after pictures of a UI change; `--palettes neutral,warm,cool` adds the color themes. |
 | `pnpm --dir apps/desktop cosmos` | Open opt-in interactive component previews; see [UI tooling](workflows/ui-tooling.md). |
-| `pnpm --dir apps/desktop check:cosmos` | Typecheck previews and run selected SDK pattern checks. |
-| `pnpm --dir apps/desktop test:ui-patterns` | Run the selected UI SDK pattern checks. |
+| `pnpm --dir apps/desktop check:cosmos` | Typecheck previews and run selected SDK pattern checks. Run separately from the aggregate for Cosmos typechecking. |
+| `pnpm --dir apps/desktop test:ui-patterns` | Run only the selected UI SDK pattern checks, also covered by the rendered-component suite. |
 | `pnpm contracts` / `pnpm contracts:check` | Generate Rust-derived UI types / reject stale output. |
 
 Project settings for agents: `.claude/settings.json` (Claude Code) and

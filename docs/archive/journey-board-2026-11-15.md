@@ -84,20 +84,20 @@ commit or live-run permission is renewed.
 
 ## Owner review queue
 
-1. PC-01: pin the working fixture revision; see the [complete fixture register](../design/mock-first-baseline.md).
+1. PC-01: pin the working fixture revision; see the [complete fixture register](mock-first-baseline.md).
 2. Walk the supported real journeys against their fixture design references.
    The original mock/captures remain historical reference; accepting the mock is
    no longer a delivery gate. J09 and J02 move remain deferred previews.
    Review the pending conversation-artifacts finalizing/usage-unavailable designs
-   and PC-02 question cancellation, plus PC-14 outcome-less Codex question closure; see [comparison](../design/mock-first-calibration.md#j03j05-breadth-comparison).
-3. Review J02 managed launch and workspace/title notices. Project-adoption and PC-03/PC-04 are deferred beyond M1 (D-41). [Comparison](../design/mock-first-calibration.md#j02-breadth-comparison).
-4. Review J04 queue/steering receipts and current/next modes (PC-05); [comparison](../design/mock-first-calibration.md#j04-breadth-comparison).
-5. Review J06 top-edge loading/retry, the three pending retained-output Loading/Retry/Ready fixtures and manual/countdown recovery composites. [A4 completion](../journeys.md#a4-foundation-completion) records actual failure/resync/Retry, independent comparison and remaining acceptance. Broader recovery and owner acceptance remain open; [earlier comparison](../design/mock-first-calibration.md#j06-breadth-comparison). Automatic continuation remains off by default, with the agreed 10-second countdown.
-6. Review J01 provider management and PC-06–PC-08 (stable instance identity, app-run version acknowledgement and stale catalogs), including the pending real default-provider view without unsupported management actions and its Not checked state; [comparison](../design/mock-first-calibration.md#j01-breadth-comparison).
-7. Review J08 baseline/scope and failed-capture notices, binary/loading file states; [comparison](../design/mock-first-calibration.md#j08-breadth-comparison).
-8. Review J10 General contents, autosave/failure, log viewer and narrow Settings; PC-09–PC-12 cover background work, saving, editor choices and log access. [Comparison](../design/mock-first-calibration.md#j10-breadth-comparison).
-9. Review J07 selection/preparation, saved previews and editor failure feedback; PC-13 covers preparation blocking. [Comparison](../design/mock-first-calibration.md#j07-breadth-comparison).
-10. J09 preview/progress/unavailable designs remain a deferred reference, not an M1 review gate. Its shared narrow composer wrap still belongs to normal conversation review; [comparison](../design/mock-first-calibration.md#j09-breadth-comparison). D-41 closes C3 by deferral.
+   and PC-02 question cancellation, plus PC-14 outcome-less Codex question closure; see [comparison](mock-first-calibration.md#j03j05-breadth-comparison).
+3. Review J02 managed launch and workspace/title notices. Project-adoption and PC-03/PC-04 are deferred beyond M1 (D-41). [Comparison](mock-first-calibration.md#j02-breadth-comparison).
+4. Review J04 queue/steering receipts and current/next modes (PC-05); [comparison](mock-first-calibration.md#j04-breadth-comparison).
+5. Review J06 top-edge loading/retry, the three pending retained-output Loading/Retry/Ready fixtures and manual/countdown recovery composites. [A4 completion](../journeys.md#a4-foundation-completion) records actual failure/resync/Retry, independent comparison and remaining acceptance. Broader recovery and owner acceptance remain open; [earlier comparison](mock-first-calibration.md#j06-breadth-comparison). Automatic continuation remains off by default, with the agreed 10-second countdown.
+6. Review J01 provider management and PC-06–PC-08 (stable instance identity, app-run version acknowledgement and stale catalogs), including the pending real default-provider view without unsupported management actions and its Not checked state; [comparison](mock-first-calibration.md#j01-breadth-comparison).
+7. Review J08 baseline/scope and failed-capture notices, binary/loading file states; [comparison](mock-first-calibration.md#j08-breadth-comparison).
+8. Review J10 General contents, autosave/failure, log viewer and narrow Settings; PC-09–PC-12 cover background work, saving, editor choices and log access. [Comparison](mock-first-calibration.md#j10-breadth-comparison).
+9. Review J07 selection/preparation, saved previews and editor failure feedback; PC-13 covers preparation blocking. [Comparison](mock-first-calibration.md#j07-breadth-comparison).
+10. J09 preview/progress/unavailable designs remain a deferred reference, not an M1 review gate. Its shared narrow composer wrap still belongs to normal conversation review; [comparison](mock-first-calibration.md#j09-breadth-comparison). D-41 closes C3 by deferral.
 11. A4 command-output Copy success/failure/drop-notice fixtures are pending. Review the [large-content native/fixture comparison](../journeys.md#a4-large-messages-and-command-output); existing approved fixture definitions remain unchanged.
 
 New pending composites and other provisional choices will be linked here as they

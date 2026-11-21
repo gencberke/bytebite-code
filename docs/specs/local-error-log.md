@@ -1,13 +1,13 @@
 # Local error log
 
-Status: implemented in the host and General settings. Native verification
-and owner acceptance of the viewer are pending.
+Status: implemented in the host and General settings. The assembled native
+case verified empty, warning, error and Retry states and focus restoration.
 
 Source: [GEN-27](https://linear.app/gencberke/issue/GEN-27),
 [GEN-127](https://linear.app/gencberke/issue/GEN-127),
 [X15](../reference/t3code-inventory.md), [Settings research](../reference/journey-j10-settings-findings.md),
-and [PC-12](../archive/mock-first-m1-run.md#provisional-choices-awaiting-the-owner).
-T3 Code `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`,
+and the historical [PC-12 choice](../archive/mock-first-m1-run.md#provisional-choices-awaiting-the-owner).
+Upstream reference: T3 Code `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`,
 `apps/web/src/components/settings/DiagnosticsSettings.tsx`, provides log
 access and error feedback. PC-12 supplies the in-app reader for this slice.
 
@@ -70,5 +70,6 @@ provider check and Turn failures, and a failed recovery of a saved runtime.
 They reopen the log and check both files and rendered output for excluded
 input. Focused file checks cover rotation, the view bound, a redirected
 destination and retry after repair. The desktop case uses a real provider check
-and disposable log files to exercise the assembled interaction. Pending fixtures
-capture empty, warning and failed reads.
+and disposable log files to exercise the assembled interaction. The
+[GEN-27 result](https://linear.app/gencberke/issue/GEN-27) records the viewer
+states exercised, Retry after repair and focus restoration.

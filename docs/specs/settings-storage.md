@@ -1,16 +1,11 @@
 # Settings storage
 
-Status: draft. The settings mechanism and the `sessionView` data contract are
-implemented. `appearance` and `sidePanels` are connected end to end. The desktop settings
-source connects `sessionView`, `general.autoContinue`, `titleModel` and `editor` to the same
-store. The [mock-first plan](../archive/mock-first-m1-run.md)
-authorizes the storage foundation; individual settings and their meaning remain
-to be specified by the relevant journeys. This is not owner acceptance of the
-UI-facing contract.
-
-D-42 update, 2026-11-14: the [recovery plan](../archive/architecture-recovery-2026-11-15.md)
-owns current sequencing. Links to the former mock-first assignment below retain
-historical scope/evidence only, not current execution or acceptance authority.
+Status: implemented for the connected settings. The settings mechanism and
+the `sessionView` data contract are implemented. `appearance` and `sidePanels`
+are connected end to end. The desktop settings source connects `sessionView`,
+`general.autoContinue`, `titleModel` and `editor` to the same store.
+[GEN-25](https://linear.app/gencberke/issue/GEN-25) records the native
+General and Session view persistence and failure recovery cases.
 
 ## Purpose and boundary
 
@@ -113,11 +108,10 @@ or enforce that restriction on arbitrary values.
 
 ## Integration and open choices
 
-The generic key/value seam is provisional. Each setting's owning journey must
+The engine uses the generic key/value seam. Each setting's owning journey must
 define its key, value validation, default, behavior, applicable secrets boundary
-and UI before it is connected. A typed whole-settings contract is an alternative;
-the seam can be replaced or constrained during integration without changing the
-stored values.
+and UI before it is connected. A typed whole-settings contract was considered
+as an alternative to this seam.
 
 The global title model is defined with its consumer in
 [GEN-26](https://linear.app/gencberke/issue/GEN-26). Automatic restart continuation

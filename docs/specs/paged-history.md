@@ -1,23 +1,22 @@
 # Paged history
 
-Status: draft technical specification; the history foundation (A4) was
-technically verified on the assembled application, 2026-11-15. The [completion record](../journeys.md#a4-foundation-completion)
-pins all 15 native PH1–PH9 cases, engine/controller checks and actual resource
-measurements. Pending fixture identity, physical-input/motion timing and owner
-acceptance remain separate; this status does not invent design approval. The owner
-clarified the intended UI after rejecting the first visual drafts (D-38): open
-with the latest 2–3 Turns, then load an older Turn when scrolling to the top,
-with a small top-edge loading indicator and a stable reading position. The
-implementation default is three initial Turns and one older Turn per request.
-The remaining technical proposal is not blanket owner approval or a code dispatch.
-Source: inventory O18 and S1–S4; D-24–D-27, D-30, D-32–D-34;
-[session lifecycle](session-lifecycle.md), [session-continuation.md](session-continuation.md), [projects-and-sessions.md](projects-and-sessions.md);
-T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, paths and differences
-recorded in [t3code-history-paging-findings.md](../reference/t3code-history-paging-findings.md).
+Status: implemented for the history foundation accepted by the owner on
+2026-11-15 ([GEN-11](https://linear.app/gencberke/issue/GEN-11)). The
+[completion record](../journeys.md#a4-foundation-completion) pins all 15
+native PH1–PH9 cases, engine/controller checks and resource measurements.
+That acceptance covers the delivered behavior and scoped appearance.
+See [remaining verification](#remaining-verification) for its limits.
 
-D-42 update, 2026-11-14: the [recovery plan](../archive/architecture-recovery-2026-11-15.md)
-owns current sequencing. Links to the former mock-first assignment below retain
-historical scope/evidence only, not current execution or acceptance authority.
+The owner clarified the intended UI after rejecting the first visual drafts
+(D-38). Open with the latest 2–3 Turns, then load an older Turn when scrolling
+to the top, with a small top-edge loading indicator and a stable reading position. The
+implementation default is three initial Turns and one older Turn per request.
+
+Sources include inventory O18 and S1–S4, D-24–D-27, D-30, D-32–D-34, and the
+[Session lifecycle](session-lifecycle.md), [Session continuation](session-continuation.md)
+and [Projects and Sessions](projects-and-sessions.md) specs. The paths and
+differences for upstream T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`
+are recorded in the [paging research](../reference/t3code-history-paging-findings.md).
 
 ## Purpose
 
@@ -33,9 +32,9 @@ full-detail lazy-loading release. Disk retention, automatic deletion, history
 search, provider context compaction, new providers and conversation controls are
 excluded. Paging Sphyrna history never changes what the provider receives on resume.
 
-The wire contract lives in [paged-history contract](paged-history-contract.md); ownership and delivery
-order live in [paged-history brief](../plans/paged-history-brief.md). Existing runtime behavior remains the
-authority until this extension is implemented and verified.
+The [paged-history contract](paged-history-contract.md) defines the wire and
+ownership boundaries. The [paged-history brief](../plans/paged-history-brief.md)
+records the original implementation plan.
 
 ## Entities
 
@@ -80,8 +79,8 @@ authority until this extension is implemented and verified.
 The [replacement draft](../design/paging-states.md) shows this single flow.
 The rejected eight-state preview does not authorize manual Previous/Next controls
 inside messages/diffs, a copy workflow/limit, or new approval/resync UI. Existing
-controls retain their behavior; the detailed engine read/memory proposal below
-still needs reconciliation before implementation.
+controls retain their behavior. The [wire contract](paged-history-contract.md)
+describes bounded reads and resident history.
 
 The main history page contains Turn overviews rather than whole Turns. This
 preserves the existing user-message / folded work / outcome / answer structure,
@@ -99,8 +98,8 @@ loaded. Exact visuals and wording belong to the UI responsibility's fixtures and
 - Read current Session control state independently of historical pages.
 - Read latest, older, newer or anchor-centered Turn-overview pages.
 - Read bounded Item, Request and changed-file descriptor pages within their
-  explicit parent. Internal text reads remain a technical proposal; they do not
-  authorize a new visible content navigator.
+  explicit parent. Read large text in bounded ranges within the ordinary
+  content presentation.
 - Live list/control updates continue regardless of history coverage. Historical
   entity updates carry bounded metadata and content revisions; a large completed
   body is not embedded in an event. Loaded current text may still receive
@@ -200,7 +199,7 @@ fixture setup only. Exact checks/ownership are in [paged-history brief](../plans
 | --- | --- |
 | PH1 | Native launch with many completed Sessions: summaries and recovery are correct, unopened body and receipt rows are not decoded. Automatic provider checks at startup retain their own traffic; selecting or reading history causes no additional provider/version traffic. Selecting a long Session reads only the latest bounded window. |
 | PH2 | Native older/newer paging: all IDs/order/content reachable exactly once; overlap deduplicates by ID; prepending and eviction preserve the visible anchor during live output. Repeated traversals do not accumulate history. |
-| PH3 | Native huge Turn and huge Item: internal reads remain bounded and retained content remains reachable within the ordinary presentation. Include multi-byte UTF-8 and the existing output-drop marker. The detailed large-body mechanism is draft; no manual body-part UI is approved. |
+| PH3 | Native huge Turn and huge Item: internal reads remain bounded and retained content remains reachable within the ordinary presentation. Include multi-byte UTF-8 and the existing output-drop marker. Manual body navigation is outside the scope of this check. |
 | PH4 | Native live update plus forced delayed page/body reads: newer data wins, unknown unloaded fragments do not throw, no gap/duplicate after reads. Headless scheduling forces exact snapshot/delta/trim/settlement races. |
 | PH5 | Native selection, resync and removal races: stale responses cannot replace another Session or resurrect a deleted one; resync restores the anchor and pending approval accurately. Exercise actual `resyncRequired`, not fabricated entity state. |
 | PH6 | Native controls while viewing old pages: Send resumes the original conversation once, Stop targets the current Turn, and a pending approval answers once with its full subject; historical receipts never become answerable. |
@@ -222,8 +221,8 @@ output control for its complete retained value, including the existing dropped-
 byte notice. The Codex adapter's retained-tail policy remains 8 MiB; this does not
 promise recovery of bytes already dropped under that policy or arbitrary-size
 Markdown rendering. The history foundation completion record adds multi-body pressure, Retry,
-full retained clipboard content and PH3/PH4/resource evidence. Fixture/owner
-acceptance remains open; serialized cache accounting is not process RSS.
+full retained clipboard content and PH3/PH4/resource evidence. The resource
+measurements report serialized cache accounting and process RSS separately.
 
 ## Differences from the reference
 
@@ -233,14 +232,19 @@ not add T3's HTTP transport, event log/replay, client-version negotiation, fork
 ancestry, separate command-output service or full-snapshot fallback. Use the
 existing local connection and engine ownership boundaries.
 
-## Open questions and next gate
+## Remaining verification
 
-The top-edge loading interaction is clarified; the replacement visual is still
-for review. D-38's clarification withdraws the prior draft's body-navigation,
-clipboard and semantic-render-index expansion from the active proposal. The
-technical contract remains draft pending the recorded design/owner acceptance.
-The current history foundation source keeps ordinary presentation, materialized content leases and
-bounded replacement construction; it adds no manual body navigator. Implementation
-review is still required for the combined cutover. Multi-MiB WebKit rendering
+The [GEN-11 acceptance](https://linear.app/gencberke/issue/GEN-11) covers the
+Retry row above the composer and preservation of the open output through
+failure and recovery. It leaves fixture identity for the initial and resync
+states, including narrow, focus and hover captures, physical input, actual
+screen-reader speech and motion timing outside its verification. The
+[shared fixture baseline](../design/ui-implementation-checkpoint.md) has its
+own approval record. D-38 withdrew the prior draft's body-navigation,
+clipboard and semantic-render-index expansion.
+The current history foundation source keeps ordinary presentation, materialized
+content leases and bounded replacement construction. The
+[independent implementation review](https://linear.app/gencberke/issue/GEN-13)
+records the reviewed revision and its separate findings. Multi-MiB WebKit rendering
 cost is measured separately under [GEN-35](https://linear.app/gencberke/issue/GEN-35), without an agreed performance target or
 arbitrary giant-message renderer.

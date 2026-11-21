@@ -1,10 +1,15 @@
 # Message attachments
 
-Status: agreed. The engine and protocol acceptance cover locally prepared
-attachments. The desktop connects native pick, drop, paste and previews.
-Native acceptance and owner review remain part of [GEN-23](https://linear.app/gencberke/issue/GEN-23).
-Source: D-39, D-50, O21, [J07 findings](../reference/journey-j07-attachments-findings.md),
-and T3 Code `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`,
+Status: implemented. The desktop connects native pick, drop, paste and
+previews. The [GEN-23 result](https://linear.app/gencberke/issue/GEN-23) records
+both providers' native cases, the real picker and macOS paste. The first Finder
+attempt did not establish the native drop origin. The owner accepted the
+[GEN-143 physical retry](https://linear.app/gencberke/issue/GEN-143), which
+matched the host path and filename, sent the file once and reopened its saved
+preview after relaunch.
+
+Source: D-39, D-50, O21 and [J07 findings](../reference/journey-j07-attachments-findings.md).
+Upstream reference: T3 Code `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`,
 `apps/server/src/orchestration-v2/AttachmentClaims.ts`,
 `ThreadMessageIntake.ts`, `Adapters/CodexAdapterV2.ts` and
 `Adapters/ClaudeAdapterV2.ts` in the same directory.

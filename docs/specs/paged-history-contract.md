@@ -1,18 +1,12 @@
 # Paged history: engine–UI contract
 
-Status: draft; the history foundation (A4) was technically verified on the
-assembled generated Rust wire, host and shared consumer, 2026-11-15. The
+Status: implemented for the generated Rust wire, host and shared consumer
+of the history foundation accepted on 2026-11-15
+([GEN-11](https://linear.app/gencberke/issue/GEN-11)). The
 [completion record](../journeys.md#a4-foundation-completion) pins the PH1–PH9
-native/read-path evidence and measured limits. Pending fixture identity,
-physical-input/motion timing and owner acceptance remain open. The owner clarified ordinary upward
-conversation loading after rejecting the first visual drafts (D-38). The latest
-three Turns open initially; the top edge loads one older Turn with a small
-indicator. The current source implements the generated seam, while this draft is not
-blanket approval of nested body UX or complete delivered behavior.
-
-D-42 update, 2026-11-14: the [recovery plan](../archive/architecture-recovery-2026-11-15.md)
-owns current sequencing. Links to the former mock-first assignment below retain
-historical scope/evidence only, not current execution or acceptance authority.
+native/read-path evidence and measured limits. The
+[paged history spec](paged-history.md#remaining-verification) records the
+acceptance scope and fixture and physical verification limits.
 
 ## Ownership and compatibility
 
@@ -86,10 +80,10 @@ variant is exposed. Empty valid content returns an explicit empty complete chunk
 `SessionControl` contains `epoch`, `sequence`, `sessionId`, the current
 `SessionSummary`, `latestTurn` as a `TurnOverview` or null, `runtimePresent` (including
 cleanup), and the current pending `ApprovalRequest` records. Existing global
-setup, storage and runtime-recovery state remains in `Snapshot`. Null represents
-an actually empty mock Session after breadth Revert; the real store still requires
-and validates its latest Turn before returning a non-null overview. It does not
-turn corrupt real history into a valid empty Session.
+setup, storage and runtime-recovery state remains in `Snapshot`. The wire
+shape permits a null latest Turn. The desktop's real store requires and
+validates a latest Turn, and reports missing or inconsistent history as an
+error.
 
 `SessionSummary.pendingQuestions` is the authoritative pending-question subset
 of `pendingRequests`. The global sidebar uses that count without background
@@ -144,9 +138,8 @@ original option array or create a new historical inspection surface. Historical
 options are never actionable. The engine preserves the complete original Request;
 the bounded historical projection is not a rewritten durable record.
 
-Reconciliation for the question implementation of the last mock-first round
-(R5, 2026-11-14, still draft):
-`HistoryRequest` also carries `isQuestion`, `questionCount` and `hasAnswers`.
+For question receipts, `HistoryRequest` also carries `isQuestion`,
+`questionCount` and `hasAnswers`.
 The latter means the original answer array contains at least one entry; an
 expired or cancelled question without answers must not acquire invented skipped
 answers. `HistoryQuestionAnswer` has an opaque part id/position, optional header,
@@ -284,14 +277,13 @@ as it comes into view. T3 Code, which has no history pages, renders a group's
 deferred work when it is expanded; loading the gap only once it is in view
 keeps the same result while retention stays bounded.
 
-The former eight-state preview was rejected. Manual body Previous/Next controls,
-copy progress/cancel/16 MiB limits, and a new semantic render/clipboard API are
-withdrawn from this active draft. Existing copy and approval behavior is not
-redesigned by history paging. Internal nested/text-read definitions above remain
-technical proposals: preserve the normal content presentation and reconcile the
-large-body/rendering boundary before implementation, without treating a raw byte
-slice as an independent Markdown document or diff hunk. No specific semantic
-index, parser replacement or new dependency is agreed here.
+The owner rejected the former eight-state preview. D-38 withdrew manual body
+Previous/Next controls, copy progress/cancel/16 MiB limits and a new semantic
+render/clipboard API. History paging preserves existing copy and approval
+behavior. Bounded nested and text reads serve the normal content presentation.
+A raw byte slice cannot be treated as an independent Markdown document or diff
+hunk. Choices of semantic index, parser replacement and dependencies are
+outside this contract.
 
 ## Live updates and consistent reads
 

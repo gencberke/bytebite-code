@@ -37,9 +37,11 @@ Harness Bridge's inspected `drivers/claude.rs`, `drivers/codex.rs`, `drivers/acp
 
 ## Harness Bridge
 
-The useful boundary is explicit: [`NativeProtocol`](../../../harness-bridge/crates/hb-adapters/src/drivers/mod.rs) is a pure state machine; the runner owns I/O and processes. `begin`, `feed`, `accept_checkpoint`, `interrupt` and `steer` return native outbound messages and worker events. This permits adapting protocol logic while retaining Sphyrna's existing runtime owner.
+The source paths in this section are relative to the inspected Harness Bridge checkout.
 
-The [Claude driver](../../../harness-bridge/crates/hb-adapters/src/drivers/claude.rs) validates UUIDs, uses `--resume` for an explicit stored native identity, verifies emitted Session and user-message identities, checks model selection, and gates prompt submission on a durably accepted checkpoint. [`Lifecycle`](../../../harness-bridge/crates/hb-adapters/src/workers.rs) supplies the passive `auth status --json` command and interpretation; [`resolve_binary`](../../../harness-bridge/crates/hb-adapters/src/resolve.rs) resolves installed executables without a shell. These are the strongest immediate reuse candidates. Its verified Claude worker version is the installed `2.1.311`.
+The useful boundary is explicit: `NativeProtocol` (`crates/hb-adapters/src/drivers/mod.rs`) is a pure state machine; the runner owns I/O and processes. `begin`, `feed`, `accept_checkpoint`, `interrupt` and `steer` return native outbound messages and worker events. This permits adapting protocol logic while retaining Sphyrna's existing runtime owner.
+
+The Claude driver (`crates/hb-adapters/src/drivers/claude.rs`) validates UUIDs, uses `--resume` for an explicit stored native identity, verifies emitted Session and user-message identities, checks model selection, and gates prompt submission on a durably accepted checkpoint. `Lifecycle` (`crates/hb-adapters/src/workers.rs`) supplies the passive `auth status --json` command and interpretation; `resolve_binary` (`crates/hb-adapters/src/resolve.rs`) resolves installed executables without a shell. These are the strongest immediate reuse candidates. Its verified Claude worker version is the installed `2.1.311`.
 
 Worker policy and event shape prevent direct use as Sphyrna's interactive adapter:
 
@@ -50,7 +52,7 @@ Worker policy and event shape prevent direct use as Sphyrna's interactive adapte
 
 Consequently a wrapper translating existing worker events cannot recover the missing timeline or interactive requests. The useful work is adapting the native protocol and adding the Sphyrna event/answer seam. Keep the bridge's current public worker contract unchanged unless its own product needs that extension.
 
-For M2, [`hb-core::Store`](../../../harness-bridge/crates/hb-core/src/store/mod.rs), job/session/delivery records, explicit followups and request replay provide substantial existing delegation behavior. They do not replace Sphyrna's Project/Session/Turn/Item store. Reusing the standalone bridge through MCP would expose jobs/results; displaying those as first-class child Sessions needs an app-owned mapping. The bridge's host hooks, delivery wakeups, retention and worker permission defaults must not be inherited without that design. Its documented configuration-race and parent-scope limits also remain limits; see sibling `docs/mimari.md`, section 13.
+For M2, `hb-core::Store` (`crates/hb-core/src/store/mod.rs`), job/session/delivery records, explicit followups and request replay provide substantial existing delegation behavior. They do not replace Sphyrna's Project/Session/Turn/Item store. Reusing the standalone bridge through MCP would expose jobs/results; displaying those as first-class child Sessions needs an app-owned mapping. The bridge's host hooks, delivery wakeups, retention and worker permission defaults must not be inherited without that design. Its documented configuration-race and parent-scope limits also remain limits; see `docs/mimari.md`, section 13.
 
 ## Rust wire SDKs
 

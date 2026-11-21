@@ -1,8 +1,13 @@
 # Current workspace Changes
 
-Status: draft; D-43 query/panel connected and selected native behavior verified,
-2026-11-14. Pending fixture/owner acceptance and exact evidence remain on the
-[journey record](../journeys.md#a3-current-uncommitted-workspace-changes).
+Status: implemented for the D-43 query and panel. The owner accepted the
+scoped behavior and appearance on 2026-11-15
+([GEN-12](https://linear.app/gencberke/issue/GEN-12)). The redesigned Changes
+fixture/app pairs were approved on 2026-11-20
+([GEN-130](https://linear.app/gencberke/issue/GEN-130)). Actual screen-reader
+speech was outside the recorded verification. The
+[journey record](../journeys.md#a3-current-uncommitted-workspace-changes)
+retains the initial verification.
 
 ## Purpose and boundary
 
@@ -76,9 +81,9 @@ while opening the resolved path.
 
 ## Application and UI
 
-A selected-Session cache is independent of history and the legacy mock
-TurnCapture source. Open/reopen, Refresh and relevant terminal work trigger a
-read. Coalesce overlapping reads with one trailing refresh. Selection, removal,
+A selected-Session cache is independent of history. Open/reopen, Refresh and
+relevant terminal work trigger a read. Coalesce overlapping reads with one
+trailing refresh. Selection, removal,
 resync/epoch replacement and disposal fence stale responses.
 
 The real Changes panel has no Turn scope, checkpoint notice, Initialize Git or
@@ -93,7 +98,7 @@ Omit the aggregate line count when some entries have unknown/limited counts.
 Unavailable file counts are also omitted from the disclosure's accessible text;
 unknown counts must not be announced as zero.
 Loading, clean, no Git, unavailable, error/retry and partial/binary/large/conflict
-states use the existing composites/tokens; new states remain pending fixtures.
+states use the existing composites and tokens.
 
 External changes are refreshed on request or reopen, rather than continuously
 watched. Configured clean/process filters (including an unused global filter)

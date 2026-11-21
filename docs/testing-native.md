@@ -193,12 +193,16 @@ Quit Sphyrna through the native application menu during a running Codex Turn. Th
 visible macOS test session and permission for native keyboard or Accessibility
 input respectively. Routine teardown uses an acceptance-only shutdown command.
 
-`pnpm test:native --ui-parity --case appearance` changes Motion through the real
-Settings page, checks the working indicator, and verifies the saved choice after
-Quit and restart. It also checks the disabled transparency controls and captures
-the corresponding real and fixture states in light and dark. Only the external
-provider is scripted. Hidden captures do not establish physical input or animation
-timing, and the provisional transparency note still needs owner acceptance.
+`pnpm test:native --ui-parity --case appearance` checks the Full default, the
+working indicator in System, Full and Reduced, and the saved choice after
+Quit and restart. The native Motion run with macOS Reduce motion on is recorded
+in [GEN-142](https://linear.app/gencberke/issue/GEN-142). The case also checks
+the disabled transparency controls in the opaque state and captures the app
+and fixture in light and dark. The owner accepted the color themes and
+transparency, including the explanatory note, on 2026-11-20
+([GEN-47](https://linear.app/gencberke/issue/GEN-47) and
+[GEN-130](https://linear.app/gencberke/issue/GEN-130)). The provider is scripted.
+Physical input and animation timing require evidence beyond the hidden captures.
 
 ## First assembled history and message flow
 
@@ -605,11 +609,21 @@ numbers, not a baseline.
 
 ## Evidence limits
 
-Current unresolved verification work is tracked in Linear ([GEN-36](https://linear.app/gencberke/issue/GEN-36), [GEN-28](https://linear.app/gencberke/issue/GEN-28); old codes in the [identifier map](backlog.md#old-identifiers)), including
-cold-build flakiness, ordinary-binary/GUI-launch coverage, late-output settling,
-and physical-input/visual parity. The [archived test record](archive/testing-evidence-2026-11-13.md)
+The engine's late-output regression now waits for the run to end, checks that
+the peer wrote its late text, and verifies that the settled Items are unchanged.
+The native A2 case checks visible Stop and Interrupted through the test adapter,
+which stops reading at the terminal frame. The one-off cold-build failure
+didn't recur in the focused reruns. The store-lock failure fixed in
+[GEN-90](https://linear.app/gencberke/issue/GEN-90) is a plausible explanation
+for it, still unconfirmed ([GEN-36](https://linear.app/gencberke/issue/GEN-36)).
+
+Ordinary installed-app and Finder-launch coverage is tracked in
+[GEN-28](https://linear.app/gencberke/issue/GEN-28). See
+[physical fixture acceptance](#physical-fixture-acceptance-still-required) for
+physical-input requirements and the [parity checkpoint](design/ui-implementation-checkpoint.md)
+for visual evidence. The [archived test record](archive/testing-evidence-2026-11-13.md)
 retains exact historical failures, corrections, hashes and hardening results.
-A source fix or a later passing run does not erase the recorded failed attempt.
+Keep failed attempts alongside later fixes and passing runs.
 
 ## Session foundation acceptance
 
@@ -853,7 +867,9 @@ binary/large files, exact OS clipboard, manual/reopen/settled-work refresh,
 Session switching/restart and distinct no-Git/unavailable/error/Retry/clean states.
 It compares index bytes, HEAD and refs around a product read. Only the external
 Codex provider is scripted; test fixture Git setup writes no user repository.
-`--case workspace-fixtures --ui-parity` captures the pending composites separately.
+`--case workspace-fixtures --ui-parity` captures the workspace Changes fixtures
+separately. See [surfaces](design/surfaces.md#planned-surfaces-and-choices) for
+the scope of the approved baseline.
 Adjacent `--codex --case C2-file` protects the shared Pierre provider-card path.
 Use `--built` only when the recorded binary matches the current product source.
 
@@ -868,7 +884,7 @@ The workspace case applies OS clipboard patches in a second disposable
 repository. It checks executable and symlink modes, file/directory replacements
 one row at a time, and both sections of a tracked file changing to a symlink.
 It exercises custom diff prefixes and compares both rendered lines with the
-pending `trackedTypeChange` fixture. It also checks
+`trackedTypeChange` fixture. It also checks
 that unavailable counts do not say zero in accessible disclosure text. The
 focused rendered-content regression is
 `pnpm --dir apps/desktop exec tsx --tsconfig tsconfig.app.json --test tests/changed-file-counts.test.tsx`.

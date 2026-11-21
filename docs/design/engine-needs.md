@@ -2,7 +2,11 @@
 
 This is the data and capability needs list for UI composites. What each surface looks like is in [surfaces](surfaces.md) and the [style guide](STYLEGUIDE.md); the connected scope and parity evidence are in [the checkpoint](ui-implementation-checkpoint.md); open work is tracked in Linear ([tracking](../workflows/tracking.md)). The engine track checks these needs when writing a spec or contract; the UI track updates them as surfaces change.
 
-It is a list of needs, not a contract. Contracts are Rust types in the contracts crate and their TypeScript is generated ([architecture.md](../architecture.md), "UI and engine seam"). Each surface's view types are in its `apps/desktop/src/components/<feature>/<feature>-view.ts`; a mapping module turns contracts into those view types (roadmap U3). The engine does not have to match the view types field by field. Formatting (relative times, sizes, "2m") stays on the UI side unless a row says otherwise.
+Rust types in the contracts crate define the engine contract and generate the
+TypeScript consumed by the app. A feature mapping turns contracts into the view
+types its composites need (`components/<feature>/<feature>-view.ts`).
+Formatting such as relative times and sizes stays on the UI side unless a row
+says otherwise. See [UI and engine seam](../architecture.md#ui-and-engine-seam).
 
 Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.md). M1 to M3 are the milestones in [roadmap.md](../roadmap.md).
 
@@ -33,7 +37,7 @@ Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
 | Turns | Per turn: its user message, Items in order, status (working, stopping, completed, interrupted, failed), duration, model and reported usage coverage. | The settled Turn bar shows complete, partial or unavailable usage. A real Finalizing state needs an explicit provider phase. |
-| User message | Text, attachments, time, delivery: sending, sent or failed. | |
+| User message | Text, attachments, time, delivery: sending, sent or failed. | Saved and queued messages carry `MessageAttachment` metadata. Preview reads require the Session ID, either an Item ID or a queue entry ID, and the attachment ID. See [the attachment contract](../specs/message-attachments.md#host-and-ui-connection). |
 | Assistant message | Markdown text, streamed while it arrives. | The UI fades in newly arrived text. Streaming text is live-only until explicit Item completion; completed content is saved under D-24 and [durable-history.md](../specs/durable-history.md). |
 | Reasoning | Text and a label such as "Thought for 12s", when the provider shares it. | Shown hidden, folded or open by the X20 setting, which is UI-side. |
 | Tool calls | Per call: kind (command, read, list, search, edit, web, mcp, other), verb, target, status (running, succeeded, failed, interrupted, declined, outcome unconfirmed), exit code, duration, command, output. Consecutive calls group into a run with a summary sentence. | Connected mapping groups adjacent calls and keeps per-Item streaming subscriptions; parity evidence is in [ui-implementation-checkpoint.md](ui-implementation-checkpoint.md). |
@@ -41,7 +45,7 @@ Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.
 | Tasks and plans | A task list (pending, in progress, done) and a plan in markdown, when the provider sends them. | Session control supplies the running dock; paged Turn progress supplies saved task lists. Plans stay Items. |
 | Notices | Model change, provider error with raw details, interrupted turn. | |
 | Interrupted turn | Whether the turn can continue, and with the auto-continue setting on, the time it will continue. | Answer 19, O10. The engine continues; the notice only counts down. |
-| File references | Nothing extra: references are parsed from the reply's markdown. Opening one is a command, open file at line in the preferred editor. | CL11, X21; needs the shell. |
+| File references | The UI parses links from reply Markdown and sends the saved Session ID, path and optional line and column to the host's `open_editor` operation. | CL11, X21. General saves the editor choice. System opens the file without positioning and explains the limitation. See [editor links](../specs/editor-links.md). |
 
 A failed Turn can include one bounded provider process excerpt. The outcome
 notice keeps it under Details and saved history retains it with its Turn.
@@ -71,7 +75,7 @@ notice keeps it under Details and saved history retains it with its Turn.
 | Plan mode | Catalog support and next-message Plan selection. | Connected. Claude Plan overrides its effective permission while retaining the execution choice; Codex Plan keeps the selected sandbox. Durable plan cards remain visible in folded history. |
 | Models | Per provider instance: models with labels and effort levels (with the default). | The model and effort picker configures the next message in a new or saved Session. The setup contract carries no model description. |
 | Context usage | Latest Turn context used in tokens and its window size when reported. | The composer shows the known count. It shows a percentage only with a reported window size (P15). |
-| Attachments | Accept images and files; per attachment a status (pending, ready, unavailable) and a preview for images. | O21. |
+| Attachments | Pick, drop or paste supported files, prepare them with visible status, and preview prepared content. Send or Queue waits for captured preparations and keeps the draft if one fails. | O21. Connected through host preparation and preview reads and the `submitAttachedMessage` command. Supported formats, limits and text-only steering are in the [attachment spec](../specs/message-attachments.md). See [GEN-23](https://linear.app/gencberke/issue/GEN-23) and the [physical Finder drop](https://linear.app/gencberke/issue/GEN-143). |
 | Skills | The provider's skills: id, token ("/code-review"), label, description, scope; and a loading state. | P18. Sphyrna's own `/` commands are not chosen yet. |
 
 ## New session
@@ -117,7 +121,7 @@ update indicator when there is an update state to report.
 | Resource usage | CPU and memory of Sphyrna and the provider processes it runs, in total and per live session. | X16, moved from M3 to M2 by D-39; measurement still needs a spec. |
 | Usage | Per provider: plan and its usage limits (a 5-hour and a weekly window), the used share and when each resets. | Pending design; no engine source ([GEN-113](https://linear.app/gencberke/issue/GEN-113)). |
 | Keep computer awake | Mode (on, agent, off) and whether it is active now; setting the mode. | R7/M2 (D-39); needs a shell/engine capability and lifecycle spec. |
-| Provider updates | Per provider instance: installed and newest version; whether Sphyrna can run the update or only the command the user runs (`brew upgrade --cask codex`); the update's state (available, running, finished, failed, still on the old version after updating) with the installer's latest line while it runs and its output after a failure; an update action for every updatable instance, a retry, and dismissing a failed or still-outdated notice. Sending to an instance is refused while its update runs. | P6, M1 (D-54, [GEN-80](https://linear.app/gencberke/issue/GEN-80)). Designed and owner approved in [GEN-137](https://linear.app/gencberke/issue/GEN-137): `ProviderUpdateIndicator` and the provider row's update block. |
+| Provider updates | Per-instance versions, progress and result, with Update, Retry, Dismiss or a copyable manual command where available. An update covers the provider kind. Existing Turns can finish while that provider refuses new messages and holds previously queued work. | P6, M1 (D-54). The status indicator and provider rows use the `ProviderUpdates` snapshot/event payload and `updateProviders`, `dismissProviderUpdate` and `setProviderUpdateChecks` commands. See the [provider updates spec](../specs/provider-checks.md#provider-updates) for installer and Update all eligibility and [GEN-80](https://linear.app/gencberke/issue/GEN-80) for native evidence. |
 
 ## Settings
 
@@ -128,10 +132,10 @@ update indicator when there is an update state to report.
 | Stored settings | Sidebar view and activity order, keep running when the window closes, auto-continue, theme, color theme, motion, transparency (sidebar, conversation and Glass composer switches, an amount and a material), each Session's side panel (`sidePanels`), detail levels, notifications. | Some are UI-only; where they are stored is the engine's or the shell's call. |
 | Provider instances | Each instance has a status and a Check again action. Named profiles can be added, edited or removed. | [Provider registry](../specs/provider-registry.md) and [provider checks](../specs/provider-checks.md) cover management and automatic checks. A known-broken version keeps the composer's draft available. |
 | Title generation | One global provider-instance/model selection; generating, fallback and manually renamed title states. | X13/D-39: separate from the coding conversation; first-message fallback and manual rename are preserved. |
-| Editor and local logs | Preferred editor, actionable file/line-open failures and access to logs. | General settings connects the [editor preference](../specs/settings-storage.md#defined-keys) and [local error log](../specs/local-error-log.md). |
+| Editor and local logs | Preferred editor, actionable file/line-open failures and access to logs. | General settings connects the [editor preference and host operation](../specs/editor-links.md#preference-and-request) and the [local error log](../specs/local-error-log.md). |
 
 ## Window
 
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
-| Window bar (overlay title bar) | The window draws no title bar of its own; the macOS traffic lights sit on the 36 px window bar, which reserves their inset and is the drag region. Session tabs are view state and need nothing stored. | PAR-1. The host configuration sets the overlay title bar, hidden title and traffic-light position (`src-tauri/tauri.conf.json`); how it looks in the running app has not been compared. Host-owned. |
+| Window bar (overlay title bar) | The macOS traffic lights sit on the 36 px app window bar, which reserves their inset and provides drag regions. Session tabs are view state. | The host configures the overlay, hidden title and traffic-light position. The owner accepted the window chrome fixture/app pairs in [GEN-130](https://linear.app/gencberke/issue/GEN-130). Those comparisons establish appearance. Physical window dragging still needs evidence ([GEN-32](https://linear.app/gencberke/issue/GEN-32)). |

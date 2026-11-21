@@ -21,8 +21,7 @@ is the GEN-13 review of main `7196ca5` and the
    invalid paths before worktree reads, using directory-only descriptors.
    Keep the final binding checks and preserve valid generic query callers.
    Own the Changes entry point in the checkpoint crate, the engine wrapper
-   when needed, and focused regression tests. This bounded step can run while
-   GEN-93's design is being verified.
+   when needed, and focused regression tests.
 3. [GEN-96](https://linear.app/gencberke/issue/GEN-96) owns per-row parsing and
    copy. Match the exact path and layer when pathspecs include descendants.
    Pin parser-compatible headers and retain each patch section for that path,
@@ -100,6 +99,13 @@ Git and filesystem reads, refresh, patch display and copy. The dated
 [review record](../journeys.md#gen-13-independent-foundation-review--2026-11-18)
 links the findings. GEN-93 changed the reviewed Git read path on 2026-11-20
 (self-checked only, no independent review).
+
+The GEN-95 fix landed in `07b9db2`. Its
+[result](https://linear.app/gencberke/issue/GEN-95) records focused binding
+regressions and the native Changes flow. The
+[verification record](../journeys.md#history-text-and-workspace-binding-fixes)
+pins the earlier assembled tree, including its uncommitted changes. Linux and
+atomic repository replacement were outside that verification.
 
 2026-11-20, GPT-6 / Codex, lead chat `01a1f7ce-328c-7112-be5d-ed3bf59547c0`:
 reviewed GEN-96's assembled per-row producer (`working_changes.rs` blob

@@ -1,9 +1,10 @@
 # Journey development
 
 Owner-agreed method (D-42, superseding the mandatory mock-first sequence of
-D-40). The [journey record](../journeys.md) defines the journeys and holds the
-evidence up to 2026-11-20; later evidence is the issue's result (D-49). Tasks
-and their state are in Linear ([tracking](tracking.md)).
+D-40). Find each journey and its research in the [dossier index](../reference/README.md#m1-journey-dossiers).
+[Status](../status.md) summarizes the current app, and Linear owns tasks and
+their state ([tracking](tracking.md)). The [journey record](../journeys.md)
+holds historical observations. Later evidence is the issue's result (D-49).
 
 ## The journey loop
 
