@@ -11,7 +11,10 @@ export function appearanceSettingsValue(value: AppearancePreferences): Appearanc
     translucentComposer: value.translucentComposer,
     transparency: value.transparency,
     material: value.material,
-    motion: value.motion
+    motion: value.motion,
+    font: value.font,
+    uiFontSize: value.uiFontSize,
+    codeFontSize: value.codeFontSize
   }
 }
 
@@ -25,6 +28,9 @@ export function appearanceFromSettings(value: AppearanceSettingsValue): Appearan
     translucentComposer: value.translucentComposer,
     transparency: value.transparency,
     material: value.material,
-    motion: value.motion
+    motion: value.motion,
+    font: value.font,
+    uiFontSize: value.uiFontSize,
+    codeFontSize: value.codeFontSize
   }
 }

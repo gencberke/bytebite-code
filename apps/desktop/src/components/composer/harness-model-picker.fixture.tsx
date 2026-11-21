@@ -46,11 +46,11 @@ function PickerState({ layout, locked, title }: { layout: HarnessLayout; locked?
         }}
       />
       <div className="flex items-start gap-2">
-        <div className="composer-capsule">
+        <div className="composer-track">
           <RuntimeModePicker modes={runtimeModes} modeId="auto" onModeChange={() => {}} />
           <InteractionModeToggle planning={false} onPlanningChange={() => {}} />
         </div>
-        <div className="composer-capsule">
+        <div className="composer-track">
           <HarnessModelChip harness={harness} model={model.label} effort="Medium" />
           {locked ? <ContextUsageRing usage={contextUsage} showPercentage /> : null}
         </div>

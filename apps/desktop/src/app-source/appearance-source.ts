@@ -24,15 +24,25 @@ export const defaultAppearance: AppearancePreferences = {
   translucentComposer: false,
   transparency: 'medium',
   material: 'frosted',
-  motion: 'full'
+  motion: 'full',
+  font: 'system',
+  uiFontSize: 14,
+  codeFontSize: 12
 }
+
+/** Interface and code type sizes in pixels, as `UI_FONT_SIZES` and `CODE_FONT_SIZES` in the contracts. */
+export const uiFontSizes = [13, 14, 15, 16] as const
+export const codeFontSizes = [12, 13, 14] as const
 
 const choices = {
   mode: ['system', 'light', 'dark'],
   colorTheme: ['neutral', 'warm', 'cool'],
   transparency: ['low', 'medium', 'high'],
   material: ['frosted', 'liquidGlass'],
-  motion: ['system', 'full', 'reduced']
+  motion: ['system', 'full', 'reduced'],
+  font: ['system', 'geist'],
+  uiFontSize: uiFontSizes,
+  codeFontSize: codeFontSizes
 } as const
 
 /**
@@ -43,7 +53,16 @@ export function appearanceFromSetting(value: unknown): AppearancePreferences {
   const result = { ...defaultAppearance }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return result
   const stored = value as Record<string, unknown>
-  for (const key of ['mode', 'colorTheme', 'transparency', 'material', 'motion'] as const) {
+  for (const key of [
+    'mode',
+    'colorTheme',
+    'transparency',
+    'material',
+    'motion',
+    'font',
+    'uiFontSize',
+    'codeFontSize'
+  ] as const) {
     const field = stored[key]
     if ((choices[key] as readonly unknown[]).includes(field)) Object.assign(result, { [key]: field })
   }

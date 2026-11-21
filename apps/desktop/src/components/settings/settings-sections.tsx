@@ -122,7 +122,22 @@ export type AppearanceSettingsValue = {
   translucentComposer: boolean
   transparency: TransparencyLevel
   material: WindowMaterialSetting
+  /** The sans face, interface size and code size; every text size follows them (D-59). */
+  font: FontSetting
+  uiFontSize: number
+  codeFontSize: number
 }
+
+export type FontSetting = 'system' | 'geist'
+
+const fontChoices: ChoiceView<FontSetting>[] = [
+  { value: 'system', label: 'System' },
+  { value: 'geist', label: 'Geist' }
+]
+const sizeChoices = (sizes: readonly number[]): ChoiceView<string>[] =>
+  sizes.map((size) => ({ value: String(size), label: String(size) }))
+const uiSizeChoices = sizeChoices([13, 14, 15, 16])
+const codeSizeChoices = sizeChoices([12, 13, 14])
 
 /** The native material behind translucent surfaces (GEN-47). */
 export type WindowMaterialSetting = 'frosted' | 'liquidGlass'
@@ -182,6 +197,35 @@ export function AppearanceSettings({
             value={value.motion}
             choices={motionChoices}
             onValueChange={(motion) => onValueChange({ ...value, motion })}
+          />
+        </SettingsRow>
+      </SettingsGroup>
+      <SettingsGroup title="Text">
+        <SettingsRow label="Font" description="System uses the macOS interface face, SF Pro.">
+          <SettingsChoice
+            label="Font"
+            value={value.font}
+            choices={fontChoices}
+            onValueChange={(font) => onValueChange({ ...value, font })}
+          />
+        </SettingsRow>
+        <SettingsRow
+          label="Interface size"
+          description="The sidebar, the conversation and the controls, in pixels. Every text size follows it."
+        >
+          <SettingsChoice
+            label="Interface size"
+            value={String(value.uiFontSize)}
+            choices={uiSizeChoices}
+            onValueChange={(size) => onValueChange({ ...value, uiFontSize: Number(size) })}
+          />
+        </SettingsRow>
+        <SettingsRow label="Code size" description="Code blocks, diffs and command output, in pixels.">
+          <SettingsChoice
+            label="Code size"
+            value={String(value.codeFontSize)}
+            choices={codeSizeChoices}
+            onValueChange={(size) => onValueChange({ ...value, codeFontSize: Number(size) })}
           />
         </SettingsRow>
       </SettingsGroup>

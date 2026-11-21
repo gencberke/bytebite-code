@@ -10,7 +10,10 @@ const saved = {
   translucentComposer: true,
   transparency: 'high',
   material: 'liquidGlass',
-  motion: 'reduced'
+  motion: 'reduced',
+  font: 'geist',
+  uiFontSize: 15,
+  codeFontSize: 13
 }
 const receipt = (command, patch = {}) => ({
   commandId: command.commandId,
@@ -38,7 +41,16 @@ test('a saved value from another version keeps the fields it can read and defaul
   const source = appearanceSource(
     async (command) => receipt(command),
     async () =>
-      snapshot(4, { ...saved, colorTheme: 'sepia', transparency: 7, material: 'mica', motion: 'slow', extra: true }),
+      snapshot(4, {
+        ...saved,
+        colorTheme: 'sepia',
+        transparency: 7,
+        material: 'mica',
+        motion: 'slow',
+        uiFontSize: 30,
+        codeFontSize: '13',
+        extra: true
+      }),
     commandId
   )
   await source.load()
@@ -47,7 +59,9 @@ test('a saved value from another version keeps the fields it can read and defaul
     colorTheme: 'neutral',
     transparency: 'medium',
     material: 'frosted',
-    motion: 'full'
+    motion: 'full',
+    uiFontSize: 14,
+    codeFontSize: 12
   })
   assert.deepEqual(source.read().draft, source.read().committed)
 })

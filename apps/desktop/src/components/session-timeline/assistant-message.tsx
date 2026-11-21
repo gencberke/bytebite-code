@@ -16,7 +16,7 @@ export function AssistantMessage({ message, showControls, streaming = false }: A
   const text = usePacedText(message.text, streaming)
   return (
     <div data-slot="assistant-message" className="flex flex-col gap-1">
-      <ChatMarkdown text={text} fadeWords={streaming} className="text-sm leading-relaxed text-chat-foreground" />
+      <ChatMarkdown text={text} fadeWords={streaming} className="text-sm text-chat-foreground" />
       {showControls && !streaming && (
         <div className="-ml-1 flex items-center gap-1 text-xs text-chat-foreground-faint">
           <CopyButton text={message.text} label="Copy reply" />

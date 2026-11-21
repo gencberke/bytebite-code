@@ -1,6 +1,7 @@
 mod attached_input;
 mod compatibility;
 mod mcp_approval;
+mod model_name;
 mod request;
 mod runtime;
 mod stream;
@@ -260,10 +261,12 @@ fn models(init: &Value) -> Result<Vec<ModelInfo>, String> {
             };
             Ok(ModelInfo {
                 id: id.into(),
-                label: m["displayName"]
-                    .as_str()
-                    .ok_or("Claude model missing display name")?
-                    .into(),
+                label: model_name::model_name(
+                    m["displayName"]
+                        .as_str()
+                        .ok_or("Claude model missing display name")?,
+                    m["resolvedModel"].as_str(),
+                ),
                 efforts,
                 default_effort,
                 is_default: id == "default",

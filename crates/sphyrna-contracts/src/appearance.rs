@@ -55,9 +55,26 @@ pub enum MotionPreference {
     Reduced,
 }
 
+/// The sans face for the interface and the conversation. `System` is the platform face (SF Pro on
+/// macOS), the default since D-59; `Geist` is the earlier face.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum InterfaceFont {
+    #[default]
+    System,
+    Geist,
+}
+
+/// The interface type size in pixels: every text size derives from it (D-59).
+pub const UI_FONT_SIZES: std::ops::RangeInclusive<u8> = 13..=16;
+/// The size of code, diffs and command output in pixels.
+pub const CODE_FONT_SIZES: std::ops::RangeInclusive<u8> = 12..=14;
+const DEFAULT_UI_FONT_SIZE: u8 = 14;
+const DEFAULT_CODE_FONT_SIZE: u8 = 12;
+
 /// The owner's appearance choices. Missing or unknown fields fall back to their defaults, so a
 /// value saved by another version never blocks startup.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppearancePreferences {
     pub mode: AppearanceMode,
@@ -70,6 +87,29 @@ pub struct AppearancePreferences {
     pub transparency: TransparencyLevel,
     pub material: WindowMaterial,
     pub motion: MotionPreference,
+    pub font: InterfaceFont,
+    /// One of [`UI_FONT_SIZES`].
+    pub ui_font_size: u8,
+    /// One of [`CODE_FONT_SIZES`].
+    pub code_font_size: u8,
+}
+
+impl Default for AppearancePreferences {
+    fn default() -> Self {
+        Self {
+            mode: AppearanceMode::default(),
+            color_theme: ColorTheme::default(),
+            translucent_sidebar: false,
+            translucent_conversation: false,
+            translucent_composer: false,
+            transparency: TransparencyLevel::default(),
+            material: WindowMaterial::default(),
+            motion: MotionPreference::default(),
+            font: InterfaceFont::default(),
+            ui_font_size: DEFAULT_UI_FONT_SIZE,
+            code_font_size: DEFAULT_CODE_FONT_SIZE,
+        }
+    }
 }
 
 impl AppearancePreferences {
@@ -103,6 +143,21 @@ impl AppearancePreferences {
         }
         if let Some(Ok(motion)) = field("motion").map(serde_json::from_value) {
             preferences.motion = motion;
+        }
+        if let Some(Ok(font)) = field("font").map(serde_json::from_value) {
+            preferences.font = font;
+        }
+        if let Some(size) = field("uiFontSize")
+            .and_then(|value| serde_json::from_value::<u8>(value).ok())
+            .filter(|size| UI_FONT_SIZES.contains(size))
+        {
+            preferences.ui_font_size = size;
+        }
+        if let Some(size) = field("codeFontSize")
+            .and_then(|value| serde_json::from_value::<u8>(value).ok())
+            .filter(|size| CODE_FONT_SIZES.contains(size))
+        {
+            preferences.code_font_size = size;
         }
         preferences
     }
@@ -140,6 +195,20 @@ mod tests {
         assert_eq!(
             AppearancePreferences::from_setting(&json!("dark")),
             AppearancePreferences::default()
+        );
+    }
+
+    #[test]
+    fn type_sizes_outside_their_range_keep_the_default() {
+        let stored = json!({"font": "geist", "uiFontSize": 16, "codeFontSize": 20});
+        let preferences = AppearancePreferences::from_setting(&stored);
+        assert_eq!(preferences.font, InterfaceFont::Geist);
+        assert_eq!(preferences.ui_font_size, 16);
+        assert_eq!(preferences.code_font_size, 12);
+        let defaults = AppearancePreferences::from_setting(&json!({"uiFontSize": 9.5}));
+        assert_eq!(
+            (defaults.font, defaults.ui_font_size),
+            (InterfaceFont::System, 14)
         );
     }
 

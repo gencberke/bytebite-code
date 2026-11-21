@@ -1201,6 +1201,7 @@ pub fn typescript() -> String {
         TransparencyLevel::decl(&config),
         WindowMaterial::decl(&config),
         MotionPreference::decl(&config),
+        InterfaceFont::decl(&config),
         AppearancePreferences::decl(&config),
         ReasoningDetail::decl(&config),
         ToolDetail::decl(&config),

@@ -1,4 +1,4 @@
-// Geist is the sans face named by --app-font-family in styles/main.css.
+// Geist is the optional sans face (Appearance → Font); the default is the system face (D-59).
 import '@fontsource/geist/400.css'
 import '@fontsource/geist/500.css'
 import '@fontsource/geist/600.css'

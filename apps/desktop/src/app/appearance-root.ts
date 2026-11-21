@@ -6,7 +6,8 @@ const systemDark = () => window.matchMedia('(prefers-color-scheme: dark)')
 /**
  * Puts the appearance on the root element, where the tokens in main.css read it: `.dark` for the
  * mode, `data-palette` for the color theme and `data-motion` for Full or Reduced motion (the
- * motion-safe / motion-reduce variants and `motionReduced()` honor it). In System mode the host
+ * motion-safe / motion-reduce variants and `motionReduced()` honor it), `data-font` and the two
+ * type sizes. In System mode the host
  * leaves the window's theme to the system, so the webview's color-scheme query follows it; System
  * motion likewise leaves it to the system's reduced-motion setting.
  */
@@ -19,6 +20,11 @@ export function applyAppearance(root: HTMLElement, value: AppearancePreferences,
   else delete root.dataset.windowMaterial
   if (value.motion === 'system') delete root.dataset.motion
   else root.dataset.motion = value.motion
+  // Every text size derives from these two (main.css, Typography; D-59).
+  if (value.font === 'system') delete root.dataset.font
+  else root.dataset.font = value.font
+  root.style.setProperty('--ui-font-size', `${value.uiFontSize}px`)
+  root.style.setProperty('--code-font-size', `${value.codeFontSize}px`)
 }
 
 /** Keeps the root element in step with the source and with the system's light or dark. */

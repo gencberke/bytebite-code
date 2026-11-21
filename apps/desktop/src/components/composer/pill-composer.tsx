@@ -38,14 +38,14 @@ export function PillComposer({ turn = 'idle', draft: initialDraft = '', placehol
   }, [draft])
 
   return (
-    <div data-slot="pill-composer" className="flex flex-col gap-2">
-      <div className="flex min-h-14 items-end gap-2 rounded-composer p-2 surface-glass transition-control focus-field-within">
+    <div data-slot="pill-composer" className="flex flex-col gap-1.5">
+      <div className="flex items-end gap-2 rounded-composer p-composer-inset surface-glass transition-control focus-field-within">
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
               variant="ghost"
               aria-label="Attach file"
-              className="size-10 rounded-full bg-accent p-0 hover:bg-accent-pressed"
+              className="size-control-lg rounded-full bg-accent p-0 hover:bg-accent-pressed"
             >
               <Plus className="size-5" />
             </Button>
@@ -61,11 +61,11 @@ export function PillComposer({ turn = 'idle', draft: initialDraft = '', placehol
           placeholder={placeholder ?? (turn === 'idle' ? 'Ask anything' : 'Queue a message')}
           onChange={(event) => setDraft(event.target.value)}
           // ui-check-ignore bare-outline-none: the bar shows the focus (focus-field-within)
-          className="max-h-42 min-w-0 flex-1 resize-none bg-transparent px-1 py-2 text-sm leading-6 text-chat-foreground-strong outline-none placeholder:truncate placeholder:text-chat-foreground-faint"
+          className="max-h-42 min-h-control-lg min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-sm leading-6 text-chat-foreground-strong outline-none placeholder:truncate placeholder:text-chat-foreground-faint"
         />
         <SendCircle turn={turn} hasDraft={draft.trim().length > 0} onSend={() => setDraft('')} />
       </div>
-      <div className="flex items-center justify-between gap-2 px-2">
+      <div className="flex items-center justify-between gap-2 px-1.5">
         <Capsule className="[&_button]:min-w-0 [&_button]:shrink">{leading}</Capsule>
         <Capsule className="shrink-0">{trailing}</Capsule>
       </div>
@@ -73,25 +73,9 @@ export function PillComposer({ turn = 'idle', draft: initialDraft = '', placehol
   )
 }
 
-/**
- * A track that groups chips: a tint one step off the canvas, padded so its chips sit concentric.
- * For the design preview it restyles whatever buttons it holds (the existing pickers' outline or xs
- * triggers) into one 32px round chip, so the real pickers keep their menus unchanged. Adopting
- * the design would give the pickers a chip trigger of their own instead.
- */
+/** A track of chips under the bar: plain icon and text, no frame (D-59; `composer-track`). */
 function Capsule({ children, className }: { children: ReactNode; className?: string }) {
-  return (
-    <div
-      className={cn(
-        'flex min-w-0 items-center gap-0.5 rounded-full bg-inset p-1',
-        className,
-        '[&_button]:h-control-md [&_button]:gap-1.5 [&_button]:rounded-full [&_button]:border-0 [&_button]:px-3[&_button]:text-row [&_button]:font-normal [&_button]:shadow-none',
-        '[&_button]:not-hover:not-data-[state=open]:not-aria-expanded:bg-transparent'
-      )}
-    >
-      {children}
-    </div>
-  )
+  return <div className={cn('composer-track min-w-0', className)}>{children}</div>
 }
 
 /** A capsule chip that only shows a fact, such as the project or the branch of a running session. */
@@ -155,7 +139,7 @@ function SendCircle({ turn, hasDraft, onSend }: { turn: ComposerTurnState; hasDr
       aria-label={working ? 'Stop the agent' : 'Send'}
       disabled={!working && !hasDraft}
       onClick={working ? undefined : onSend}
-      className="size-10 rounded-full p-0"
+      className="size-control-lg rounded-full p-0"
     >
       {working ? <Square className="size-3.5 fill-current" /> : <ArrowUp className="size-5" />}
     </Button>

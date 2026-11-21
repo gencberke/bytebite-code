@@ -1213,3 +1213,47 @@ what a person sees (crate and binary names, the repository, the documents).
 
 Why: a rename after the first install would move the user's store, so the name
 is settled before anything is installed.
+
+## D-59: Readable type and one Appearance system, after Codex Desktop
+
+Status: accepted
+
+Owner, 2026-11-22, after a study of how Codex Desktop reaches its readability
+([GEN-196](https://linear.app/gencberke/issue/GEN-196)). Codex was read from
+its installed app: system face, a 14px interface size, chat at 14/21px, white
+text on a #181818 dark surface, themes that bundle accent, background, text and
+contrast, and one translucent-sidebar switch.
+
+1. **Type** ([GEN-197](https://linear.app/gencberke/issue/GEN-197)). The system
+   face (SF Pro) replaces Geist as the default; Geist stays a choice. The
+   interface size is 14px, so sidebar rows and the conversation share one size;
+   prose runs at line height 1.5. Dark-mode reading text sits close to white.
+   Appearance offers the face, an interface size (13–16px) and a code size
+   (12–14px); every text size derives from them. This replaces D-53's fixed
+   four sizes with a base-relative scale.
+2. **Composer** ([GEN-198](https://linear.app/gencberke/issue/GEN-198)). The
+   pill keeps its shape but is lower; the controls below it lose their capsule
+   and sit as plain icon and text, and keep their labels when there is room.
+   This revises D-57's capsules.
+3. **Transparency and Settings**
+   ([GEN-199](https://linear.app/gencberke/issue/GEN-199)). One choice for the
+   whole app: Off, Translucent or Liquid Glass, replacing the per-surface
+   switches, Amount and Material. Settings opens as a smaller window over the
+   app with the app blurred behind it and previews every change live; the rule
+   that Settings stays opaque is withdrawn. Large areas use the native window
+   material; CSS blur stays on small surfaces.
+4. **Themes** ([GEN-200](https://linear.app/gencberke/issue/GEN-200)). A theme
+   sets background tone, text and a restrained accent for light and dark:
+   Neutral (default), Warm, Cool, Midnight, Forest and Graphite, with a
+   Standard/High contrast choice. A slight tone step between the chrome and the
+   conversation panel stays and follows one rule in every theme.
+5. **Navigation** ([GEN-201](https://linear.app/gencberke/issue/GEN-201)). Back
+   and forward buttons beside the sidebar toggle, with ⌘[ and ⌘].
+
+Not changed: the status-bar readouts stay out of M1 (resource use and Keep awake
+in M2, the usage dashboard in M3); reading provider usage limits is engine work
+of its own, modeled on T3 Code.
+
+Why: the owner found the app harder to read than Codex. Size, face and text
+color explain most of the difference, and one Appearance model removes settings
+that could not be previewed.

@@ -28,6 +28,13 @@ appear. The 960×640 launch canvas and working composer were compared in light
 and dark. The icon was compared with the Apple and Finder renders. The native
 result awaits owner acceptance on [GEN-188](https://linear.app/gencberke/issue/GEN-188).
 
+**Readable type and frameless composer controls (2026-11-22).** [D-59](../decisions.md#d-59-readable-type-and-one-appearance-system-after-codex-desktop)
+revises the composer fixtures in place: `composer/pill-composer` and
+`composer/composer` show the 46px bar and frameless controls, and every fixture
+uses the system face at the 14px interface size. These revisions await owner
+acceptance on [GEN-197](https://linear.app/gencberke/issue/GEN-197) and
+[GEN-198](https://linear.app/gencberke/issue/GEN-198).
+
 Launch provider checks and setup failures still use `new-session/launch-connection`.
 The old Connection details states retired under
 [GEN-140](https://linear.app/gencberke/issue/GEN-140).

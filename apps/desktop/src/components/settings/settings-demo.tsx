@@ -38,7 +38,10 @@ export function SettingsDemo({
     translucentConversation: false,
     translucentComposer: false,
     transparency: 'medium',
-    material: 'frosted'
+    material: 'frosted',
+    font: 'system',
+    uiFontSize: 14,
+    codeFontSize: 12
   })
   const [detail, setDetail] = useState<TimelineDetail>(defaultTimelineDetail)
   const [notifications, setNotifications] = useState<NotificationSettingsValue>({

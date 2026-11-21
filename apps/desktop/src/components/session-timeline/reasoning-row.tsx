@@ -21,7 +21,7 @@ export function ReasoningRow({ reasoning, defaultExpanded }: { reasoning: Reason
       {expanded && (
         <ChatMarkdown
           text={reasoning.text}
-          className="max-h-80 overflow-y-auto pt-1 pl-6 text-sm leading-relaxed text-chat-foreground-faint"
+          className="max-h-80 overflow-y-auto pt-1 pl-6 text-sm text-chat-foreground-faint"
         />
       )}
     </div>

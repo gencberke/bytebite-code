@@ -111,28 +111,32 @@ The session view is the product's main surface and has its own token family (`ch
 
 The conversation's content uses three sizes and no others. Controls inside the session view (buttons, pickers, menu rows) keep the interface size from [Typography](#typography).
 
-| Step             | Size | Use for                                                         |
-| ---------------- | ---- | --------------------------------------------------------------- |
-| `text-sm`        | 14px | Anything read: message prose, activity rows, cards, composer    |
-| `text-xs`        | 12px | Labels, timestamps, counters, captions, badges, secondary lines |
-| `text-chat-code` | 12px | Code blocks, diffs, commands, tool output (mono)                |
+| Step             | Size (at the default 14px)   | Use for                                                         |
+| ---------------- | ---------------------------- | --------------------------------------------------------------- |
+| `text-sm`        | the interface size, 14px     | Anything read: message prose, activity rows, cards, composer    |
+| `text-xs`        | two smaller, 12px            | Labels, timestamps, counters, captions, badges, secondary lines |
+| `text-chat-code` | the code size, 12px          | Code blocks, diffs, commands, tool output (mono)                |
+
+Prose keeps the type's own line height (1.5); do not loosen it with `leading-relaxed`.
 
 ## Typography
 
-One family, few sizes, two weights: hierarchy comes from the text color steps and weight, not from size.
+One family, few sizes, two weights: hierarchy comes from the text color steps and weight, not from size. Every size derives from two Appearance settings (D-59): the interface size (13–16px, 14 by default, `--ui-font-size`) and the code size (12–14px, 12 by default, `--code-font-size`). Changing them scales every surface together, so never write a size in pixels or rem.
 
-| Role                                                                                        | Size              | Weight                           |
-| ------------------------------------------------------------------------------------------- | ----------------- | -------------------------------- |
-| Interface text: rows, tabs, menus, buttons, fields, card and dialog titles, settings labels | `text-row` 13px   | normal; emphasis `font-medium`   |
-| Meta: times, model, counts, the project on an Activity card, captions, badges, paths        | `text-xs` 12px    | normal, in a secondary text step |
-| Reading: message prose, activity rows and cards in the conversation, the composer           | `text-sm` 14px    | normal                           |
-| The title of an empty surface, including New session        | `text-title` 20px | medium                           |
+| Role                                                                                        | Size                           | Weight                           |
+| ------------------------------------------------------------------------------------------- | ------------------------------ | -------------------------------- |
+| Interface text: rows, tabs, menus, buttons, fields, card and dialog titles, settings labels | `text-row`, the base           | normal; emphasis `font-medium`   |
+| Reading: message prose, activity rows and cards in the conversation, the composer           | `text-sm`, the base            | normal                           |
+| Meta: times, model, counts, the project on an Activity card, captions, badges, paths        | `text-xs`, two pixels smaller  | normal, in a secondary text step |
+| The title of an empty surface, including New session                                        | `text-title`, six pixels larger | medium                          |
 
-- Sans is Geist. Mono is `var(--font-mono)` for paths, code, commands and anything literal, at `text-chat-code` (12px) in the conversation and `text-xs` elsewhere; never for interface text.
-- Body letter-spacing is set globally on `body`; do not override per component.
-- Category labels (sidebar sections, panel titles) use `text-label`: 13px medium, in sentence case like a heading. Nothing sets letter-spacing.
+- Sans is the system face (SF Pro on macOS) by default; Appearance → Font offers Geist, which adds a little tracking. Mono is `var(--font-mono)` for paths, code, commands and anything literal, at `text-chat-code` in the conversation and `text-xs` elsewhere; never for interface text.
+- `text-row` and `text-sm` are the same size; they stay two names because they are two roles (interface and reading) with different line heights.
+- Letter-spacing is set globally on `body` from the chosen face; do not override per component.
+- Category labels (sidebar sections, panel titles) use `text-label`: the base size, medium, in sentence case like a heading. Nothing sets letter-spacing.
 - Two weights: normal and medium. Emphasis an author wrote (Markdown bold and headings in a message) keeps its semibold, marked `ui-check-ignore font-weight`; it is content, not interface.
-- No other sizes: not 11 or 10px, not `text-base`. A dialog title is `text-row font-medium`. The New session greeting uses one 20px title below the hammerhead.
+- No other sizes: not `text-base`, `text-lg` or fixed pixels. A dialog title is `text-row font-medium`. The New session greeting uses one title below the hammerhead.
+- In dark mode reading text sits close to white (`--chat-foreground-mix` 94%): readability comes first, quiet comes from the secondary steps.
 
 ## Radius and elevation
 
@@ -141,12 +145,15 @@ One family, few sizes, two weights: hierarchy comes from the text color steps an
 - Three elevation levels: (1) tone, the default: a surface sits one step off the one beneath it ([Surfaces](#surfaces)); (2) `shadow-xs` with an edge for controls (outline buttons, fields) and raised cards; (3) `shadow-floating` for popovers, menus and dialogs. One card may come forward while it is in use, between (2) and (3): the composer holding the draft (`--elevation-lifted`, through `focus-field-within`). A dialog dims and softly blurs the app behind it (`bg-scrim backdrop-blur-xs`). Nothing else adds a shadow.
 - Two layers: `z-10` inside a surface, `z-50` for floating surfaces.
 
-The rounded message bar has a 28px radius and 8px padding. A single-line
-draft gives it a 56px height; the placeholder stays on that one line and is cut
-at the bar's edge. Attach and Send or Stop have 40px circular targets. Below the
-bar, 32px chips sit in capsules with 4px padding on one row. When their labels
-no longer fit, every chip drops to its leading icon (the label stays its
-accessible name); only at the narrowest do the icons wrap.
+The rounded message bar has a 28px radius and 4px padding inside its 1px
+border. A single-line draft gives it a 46px height; the placeholder stays on
+that one line and is cut at the bar's edge. Attach and Send or Stop have 36px
+circular targets (`size-control-lg`). Below the bar the controls sit as plain
+icon and text with no frame (`composer-track`, D-59): 28px chips in the faint
+text step that wash and brighten on hover or while their menu is open. When
+their labels no longer fit, every chip drops to its leading icon (the label
+stays its accessible name), and the labels return as soon as they fit again;
+only at the narrowest do the icons wrap.
 The same geometry applies on the launch canvas and in a Session.
 
 ## Controls

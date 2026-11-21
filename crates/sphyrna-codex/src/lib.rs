@@ -3,6 +3,7 @@ mod attached_input;
 mod mcp_approval;
 #[cfg(feature = "measure")]
 mod measurement;
+mod model_name;
 mod question;
 pub use sphyrna_runtime::ExecutableSearch;
 mod compatibility;
@@ -496,7 +497,7 @@ impl Provider for CodexProvider {
                     }
                     models.push(ModelInfo {
                         id: str_field(m, "model")?.into(),
-                        label: str_field(m, "displayName")?.into(),
+                        label: model_name::model_name(str_field(m, "displayName")?),
                         efforts: m["supportedReasoningEfforts"]
                             .as_array()
                             .ok_or("Codex efforts are invalid")?
