@@ -293,6 +293,51 @@ export function readError(
   return { code, message, sessionId, entityId }
 }
 
+/** The header fields of a history page: who answers it and for which parent collection. */
+export type HistoryPageHeader = Pick<
+  HistoryPage<unknown>,
+  'epoch' | 'sequence' | 'sessionId' | 'parentId' | 'collectionRevision'
+>
+
+/** A bounded page of up to `size` of `entries` (ordered by position), as the host pages them. */
+export function historyPage<T extends { id: string; position: number }>(
+  header: HistoryPageHeader,
+  entries: T[],
+  window: HistoryWindow,
+  size: number
+): HistoryPage<T> {
+  const sorted = entries.toSorted((a, b) => a.position - b.position)
+  const count = sorted.length
+  let start = 0
+  let end = Math.min(size, count)
+  if (window.kind === 'latest') {
+    end = count
+    start = Math.max(0, count - size)
+  } else if (window.kind === 'before') {
+    const cursor = Number(window.cursor)
+    end = sorted.filter((entry) => entry.position < cursor).length
+    start = Math.max(0, end - size)
+  } else if (window.kind === 'after') {
+    const cursor = Number(window.cursor)
+    start = sorted.filter((entry) => entry.position <= cursor).length
+    end = Math.min(count, start + size)
+  } else if (window.kind === 'around') {
+    const index = sorted.findIndex((entry) => entry.id === window.anchorId)
+    if (index < 0) throw readError('entityNotFound', 'History entry not found', header.sessionId, window.anchorId)
+    start = Math.max(0, Math.min(index - Math.floor((size - 1) / 2), count - size))
+    end = Math.min(count, start + size)
+  }
+  const slice = sorted.slice(start, end)
+  return {
+    ...header,
+    entries: slice,
+    beforeCursor: slice.length ? String(slice[0].position) : null,
+    afterCursor: slice.length ? String(slice.at(-1).position) : null,
+    hasOlder: start > 0,
+    hasNewer: end < count
+  }
+}
+
 type Tracker = { running: number; maximum: number }
 
 /**
@@ -608,7 +653,6 @@ export class ScriptedEngine implements EngineTransport {
     }
   }
 
-  /** A bounded page of `entries` (ordered by position), as the host pages them. */
   private page<T extends { id: string; position: number }>(
     sessionId: string,
     parentId: string | null,
@@ -616,39 +660,7 @@ export class ScriptedEngine implements EngineTransport {
     window: HistoryWindow,
     size: number
   ): HistoryPage<T> {
-    const sorted = entries.toSorted((a, b) => a.position - b.position)
-    const count = sorted.length
-    let start = 0
-    let end = Math.min(size, count)
-    if (window.kind === 'latest') {
-      end = count
-      start = Math.max(0, count - size)
-    } else if (window.kind === 'before') {
-      const cursor = Number(window.cursor)
-      end = sorted.filter((entry) => entry.position < cursor).length
-      start = Math.max(0, end - size)
-    } else if (window.kind === 'after') {
-      const cursor = Number(window.cursor)
-      start = sorted.filter((entry) => entry.position <= cursor).length
-      end = Math.min(count, start + size)
-    } else if (window.kind === 'around') {
-      const index = sorted.findIndex((entry) => entry.id === window.anchorId)
-      if (index < 0) throw readError('entityNotFound', 'History entry not found', sessionId, window.anchorId)
-      start = Math.max(0, Math.min(index - Math.floor((size - 1) / 2), count - size))
-      end = Math.min(count, start + size)
-    }
-    const slice = sorted.slice(start, end)
-    return {
-      epoch: this.snapshot.epoch,
-      sequence: this.snapshot.sequence,
-      sessionId,
-      parentId,
-      collectionRevision: null,
-      entries: slice,
-      beforeCursor: slice.length ? String(slice[0].position) : null,
-      afterCursor: slice.length ? String(slice.at(-1).position) : null,
-      hasOlder: start > 0,
-      hasNewer: end < count
-    }
+    const { epoch, sequence } = this.snapshot
+    return historyPage({ epoch, sequence, sessionId, parentId, collectionRevision: null }, entries, window, size)
   }
 }

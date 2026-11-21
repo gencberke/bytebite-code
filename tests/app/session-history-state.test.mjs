@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { SessionHistoryState } from '../../../apps/desktop/src/app/session-history-state.ts'
-import { HistoryCacheBudget, HistoryReadPool } from '../../../apps/desktop/src/app/history-cache-budget.ts'
-import { partialWire } from '../wire-fixture.ts'
-/** @import { HistoryReader } from '../../../apps/desktop/src/app-source/history-reader.ts' */
-/** @import { HistoryItem, HistoryPage, ItemKind, HistoryRequest, HistoryTextChunk, HistoryTextValue, TurnOverview } from '../../../apps/desktop/src/generated/contracts.ts' */
+import { SessionHistoryState } from '../../apps/desktop/src/app/session-history-state.ts'
+import { HistoryCacheBudget, HistoryReadPool } from '../../apps/desktop/src/app/history-cache-budget.ts'
+import { partialWire } from './wire-fixture.ts'
+import { historyItem, workItem } from './scripted-engine-connection.ts'
+import { historyRequest, questionAnswer, ScriptedHistoryReader } from './scripted-history-reader.ts'
+/** @import { HistoryReader } from '../../apps/desktop/src/app-source/history-reader.ts' */
+/** @import { HistoryItem, HistoryPage, ItemKind, HistoryRequest, HistoryTextChunk, HistoryTextValue, TurnOverview } from '../../apps/desktop/src/generated/contracts.ts' */
 
 // The reader is private to the class; these tests replace its reads directly.
 const readerOf = (state) => /** @type {HistoryReader} */ (state.reader)
@@ -132,17 +134,17 @@ test('selection retirement releases all retained history while delayed reads kee
   assert.equal(state.text.text(ref, '0', '6'), undefined)
 })
 
-test('the shared selected-view consumer reads real mock pages while current controls stay at the live end', async () => {
-  const { MockWorld } = await import('../../../apps/desktop/src/mock/mock-world.ts')
-  const { createMockHistoryReader } = await import('../../../apps/desktop/src/mock/history-reader.ts')
-  const world = new MockWorld(81, 'ready', 'm1')
-  const session = [...world.sessions.values()][0]
-  const reader = createMockHistoryReader(world)
+test('the shared selected-view consumer reads paged history while current controls stay at the live end', async () => {
+  const reader = new ScriptedHistoryReader()
+  const session = { id: 'session' }
+  // Each user message is longer than its preview, so showing it takes a text read.
+  for (const turn of reader.addSession(session.id, { turns: 5 }))
+    reader.setText(turn.userMessage.text.textRef.id, `message of ${turn.id} `.repeat(60))
   const errors = []
   const budget = new HistoryCacheBudget()
   const state = new SessionHistoryState(
     reader,
-    world.snapshot().epoch,
+    reader.epoch,
     session.id,
     budget,
     new HistoryReadPool(),
@@ -161,15 +163,13 @@ test('the shared selected-view consumer reads real mock pages while current cont
   state.turns.retain([older.id])
   assert.equal(state.turns.entries().length, 1)
   assert.equal(state.control.read().latestTurn.id, current)
-  // The world's sequence is private; the test reads it to stamp the descriptor.
-  state.text.descriptor(older.userMessage.text, /** @type {any} */ (world).sequence)
+  state.text.descriptor(older.userMessage.text, reader.sequence)
   if (!older.userMessage.text.complete) await state.text.request(older.userMessage.text.textRef, { kind: 'head' })
-  const original = session.items.find((item) => item.id === older.userMessage.id).text
+  const original = reader.body(older.userMessage.text.textRef.id)
   assert.equal(state.text.text(older.userMessage.text.textRef, '0', String(Buffer.byteLength(original))), original)
   assert.deepEqual(errors, [])
   state.close()
   assert.deepEqual(budget.usage(), { bytes: 0, entries: 0 })
-  world.close()
 })
 
 test('R6 reports either failed read immediately while the independent read remains pending', async () => {
@@ -397,28 +397,15 @@ test('each nested collection delegates its exact parent and request updates stay
 })
 
 test('explicit child releases retire only the matching page and cancel late reads', async () => {
-  const { MockWorld } = await import('../../../apps/desktop/src/mock/mock-world.ts')
-  const { createMockHistoryReader } = await import('../../../apps/desktop/src/mock/history-reader.ts')
-  const world = new MockWorld(161, 'ready', 'm1')
-  const session = [...world.sessions.values()][0]
-  const turnId = session.turns.at(-1).id
-  const base = createMockHistoryReader(world)
-  let release
-  const gate = new Promise((resolve) => {
-    release = resolve
-  })
-  /** @type {HistoryReader} */
-  const reader = {
-    ...base,
-    async items(...args) {
-      const result = await base.items(...args)
-      await gate
-      return result
-    }
-  }
+  const reader = new ScriptedHistoryReader()
+  const session = { id: 'session' }
+  const latest = reader.addSession(session.id, { turns: 2 }).at(-1)
+  const turnId = latest.id
+  reader.history.items.set(turnId, [latest.userMessage, historyItem(session.id, turnId, 'answer', 1)])
+  const itemReads = reader.hold('items')
   const view = new SessionHistoryState(
     reader,
-    world.snapshot().epoch,
+    reader.epoch,
     session.id,
     new HistoryCacheBudget(),
     new HistoryReadPool(),
@@ -439,7 +426,7 @@ test('explicit child releases retire only the matching page and cancel late read
   assert.notEqual(view.items(turnId, 'all'), old)
   assert.equal(view.items(turnId, 'notices'), other)
   assert.equal(view.requests(turnId), requests)
-  release()
+  itemReads.release()
   assert.equal(await delayed, false)
   assert.deepEqual(old.entries(), [])
   view.releaseRequests(turnId)
@@ -456,52 +443,23 @@ test('explicit child releases retire only the matching page and cancel late read
   assert.notEqual(view.changes(turnId, 'item'), changes)
   assert.equal(view.childRevision(), 0, 'explicit unmount release does not cause a remount broadcast')
   view.close()
-  world.close()
 })
 
 test('file refresh retains its page, fences a delayed revision and removes deleted files', async () => {
-  const { MockWorld } = await import('../../../apps/desktop/src/mock/mock-world.ts')
-  const { createMockHistoryReader } = await import('../../../apps/desktop/src/mock/history-reader.ts')
-  const world = new MockWorld(162, 'ready', 'm1')
-  const session = [...world.sessions.values()][0],
-    turnId = session.turns.at(-1).id
-  const item = session.items.find((entry) => entry.turnId === turnId)
-  item.work = {
-    title: 'edit',
-    status: 'succeeded',
-    output: '',
-    outputDroppedBytes: 0,
-    changes: [
-      { path: 'kept', change: 'modify', diff: '+zero' },
-      { path: 'removed', change: 'modify', diff: '+old' }
-    ]
-  }
-  const base = createMockHistoryReader(world)
-  let release,
-    sequence = world.snapshot().sequence,
-    calls = 0,
-    fail = false
-  const gate = new Promise((resolve) => {
-    release = resolve
-  })
-  /** @type {HistoryReader} */
-  const reader = {
-    ...base,
-    async changes(...args) {
-      const result = await base.changes(...args)
-      const capturedSequence = sequence
-      const call = ++calls
-      // The real store preserves file IDs across a descriptor revision.
-      result.entries = result.entries.map((entry) => ({ ...entry, id: `file-${entry.position}` }))
-      result.sequence = capturedSequence
-      if (call === 2) await gate
-      if (fail) throw new Error('file refresh failed')
-      return result
-    }
-  }
+  const reader = new ScriptedHistoryReader()
+  const session = { id: 'session' }
+  const turnId = reader.addSession(session.id).at(-1).id
+  const item = workItem(session.id, turnId, 'edit', 1)
+  reader.history.items.set(turnId, [item])
+  // Like the real store, the reader keeps file IDs across a file-list revision.
+  reader.setChanges(item.id, [
+    { path: 'kept', change: 'modify', diff: '+zero' },
+    { path: 'removed', change: 'modify', diff: '+old' }
+  ])
+  const secondRead = reader.hold((call) => call.method === 'changes' && reader.callsOf('changes').length === 2)
   const view = new SessionHistoryState(
     reader,
-    world.snapshot().epoch,
+    reader.epoch,
     session.id,
     new HistoryCacheBudget(),
     new HistoryReadPool(),
@@ -509,20 +467,27 @@ test('file refresh retains its page, fences a delayed revision and removes delet
     () => {},
     () => {}
   )
+  const off = reader.listen((sequence, update) => view.event(sequence, update))
+  /** @param {{ path: string, change: string, diff: string }[]} files */
+  const changeFiles = (files) => {
+    reader.setChanges(item.id, files)
+    reader.emit({ kind: 'itemChanged', sessionId: session.id, item: reader.item(item.id) })
+  }
   const page = view.changes(turnId, item.id)
   await page.request({ kind: 'first' })
   assert.deepEqual(
     page.entries().map((row) => row.diff.preview),
     ['+zero', '+old']
   )
-  item.work.changes[0].diff = '+one'
-  view.event(++sequence, { kind: 'itemChanged', sessionId: session.id, item: base.project.item(session.id, item.id) })
+  changeFiles([
+    { path: 'kept', change: 'modify', diff: '+one' },
+    { path: 'removed', change: 'modify', diff: '+old' }
+  ])
   await setImmediate()
   assert.equal(view.changes(turnId, item.id), page)
   assert.equal(page.refreshing().pending, true)
   assert.equal(page.entries()[0].diff.preview, '+zero')
-  item.work.changes = [{ path: 'kept', change: 'modify', diff: '+two' }]
-  view.event(++sequence, { kind: 'itemChanged', sessionId: session.id, item: base.project.item(session.id, item.id) })
+  changeFiles([{ path: 'kept', change: 'modify', diff: '+two' }])
   for (let i = 0; i < 30 && page.refreshing().pending; i++) await setImmediate()
   assert.equal(page.refreshing().error, undefined)
   assert.deepEqual(
@@ -530,91 +495,74 @@ test('file refresh retains its page, fences a delayed revision and removes delet
     ['+two']
   )
   assert.equal(page.entries()[0].id, 'file-0')
-  release()
+  secondRead.release()
   await setImmediate()
   assert.deepEqual(
     page.entries().map((row) => row.diff.preview),
     ['+two']
   )
-  item.work.changes[0].diff = '+three'
-  fail = true
-  view.event(++sequence, { kind: 'itemChanged', sessionId: session.id, item: base.project.item(session.id, item.id) })
+  const stopFailing = reader.fail('changes', new Error('file refresh failed'))
+  changeFiles([{ path: 'kept', change: 'modify', diff: '+three' }])
   for (let i = 0; i < 30 && page.refreshing().pending; i++) await setImmediate()
   assert.match(page.refreshing().error, /file refresh failed/)
   assert.equal(page.entries()[0].diff.preview, '+two')
-  fail = false
+  stopFailing()
   assert.equal(await page.retryRefresh(), true)
   assert.equal(page.entries()[0].diff.preview, '+three')
+  off()
   view.close()
-  world.close()
 })
 
 test('question replacement invalidates its nested pages, leaving other request pages intact', async () => {
-  const { MockWorld } = await import('../../../apps/desktop/src/mock/mock-world.ts')
-  const { createMockHistoryReader } = await import('../../../apps/desktop/src/mock/history-reader.ts')
-  const world = new MockWorld(163, 'ready', 'm1')
-  const started = await world.submit({
-    kind: 'startSession',
-    commandId: 'start',
-    text: 'test',
-    expectedDraftRevision: null
-  })
-  world.conversation.ask(started.sessionId, started.turnId)
-  const question = world.conversation.read().questions.at(-1)
-  const base = createMockHistoryReader(world)
-  let release
-  const gate = new Promise((resolve) => {
-    release = resolve
-  })
-  /** @type {HistoryReader} */
-  const reader = {
-    ...base,
-    async questions(...args) {
-      const result = await base.questions(...args)
-      await gate
-      return result
-    }
-  }
+  const reader = new ScriptedHistoryReader()
+  const sessionId = 'session'
+  const turnId = reader.addSession(sessionId, { status: 'working' }).at(-1).id
+  const question = { id: 'question-request', questions: [{ id: 'first' }, { id: 'second' }] }
+  const asked = historyRequest(turnId, question.id, 0, { isQuestion: true, questionCount: question.questions.length })
+  reader.history.requests.set(turnId, [asked])
+  // Like the host, an unanswered question Request shows no answers.
+  reader.history.questions.set(question.id, [])
+  const questionReads = reader.hold('questions')
   const view = new SessionHistoryState(
     reader,
-    world.snapshot().epoch,
-    started.sessionId,
+    reader.epoch,
+    sessionId,
     new HistoryCacheBudget(),
     new HistoryReadPool(),
     () => {},
     () => {},
     () => {}
   )
-  const page = view.questions(started.turnId, question.id)
-  const selections = view.selections(started.turnId, question.id, question.questions[0].id)
-  const other = view.questions(started.turnId, 'other')
+  const page = view.questions(turnId, question.id)
+  const selections = view.selections(turnId, question.id, question.questions[0].id)
+  const other = view.questions(turnId, 'other')
   const pending = page.request({ kind: 'first' })
   await setImmediate()
-  const off = world.listen((batch) => {
-    for (const event of batch) view.event(event.sequence, event.update)
-  })
-  const answers = question.questions.map((q) => ({
-    questionId: q.id,
-    optionIds: q.optional ? [] : [q.options[0].id],
-    text: ''
-  }))
-  assert.equal((await world.conversation.answer(question.id, answers, 'answer')).accepted, true)
+  const off = reader.listen((sequence, update) => view.event(sequence, update))
+  // The answer resolves the Request and makes its answered questions readable.
+  reader.history.questions.set(
+    question.id,
+    question.questions.map((entry, position) => questionAnswer(question.id, entry.id, position, { selectionCount: 1 }))
+  )
+  /** @type {HistoryRequest} */
+  const answered = { ...asked, status: 'resolved', responseSubmitted: true, hasAnswers: true }
+  reader.history.requests.set(turnId, [answered])
+  reader.emit({ kind: 'requestChanged', sessionId, request: null, history: answered })
   assert.ok(view.childRevision() > 0)
-  const currentQuestions = view.questions(started.turnId, question.id)
-  const currentSelections = view.selections(started.turnId, question.id, question.questions[0].id)
+  const currentQuestions = view.questions(turnId, question.id)
+  const currentSelections = view.selections(turnId, question.id, question.questions[0].id)
   assert.notEqual(currentQuestions, page)
   assert.notEqual(currentSelections, selections)
-  view.releaseQuestions(started.turnId, question.id, page)
-  view.releaseSelections(started.turnId, question.id, question.questions[0].id, selections)
-  assert.equal(view.questions(started.turnId, question.id), currentQuestions)
-  assert.equal(view.selections(started.turnId, question.id, question.questions[0].id), currentSelections)
-  assert.equal(view.questions(started.turnId, 'other'), other)
-  release()
+  view.releaseQuestions(turnId, question.id, page)
+  view.releaseSelections(turnId, question.id, question.questions[0].id, selections)
+  assert.equal(view.questions(turnId, question.id), currentQuestions)
+  assert.equal(view.selections(turnId, question.id, question.questions[0].id), currentSelections)
+  assert.equal(view.questions(turnId, 'other'), other)
+  questionReads.release()
   assert.equal(await pending, false)
   assert.deepEqual(page.entries(), [])
-  assert.equal(await view.questions(started.turnId, question.id).request({ kind: 'first' }), true)
-  assert.equal(view.questions(started.turnId, question.id).entries().length, question.questions.length)
+  assert.equal(await view.questions(turnId, question.id).request({ kind: 'first' }), true)
+  assert.equal(view.questions(turnId, question.id).entries().length, question.questions.length)
   off()
   view.close()
-  world.close()
 })

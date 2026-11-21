@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict'
-import { MockWorld } from '../apps/desktop/src/mock/mock-world.ts'
-import { createMockHistoryReader } from '../apps/desktop/src/mock/history-reader.ts'
 import { SessionHistoryState } from '../apps/desktop/src/app/session-history-state.ts'
 import {
   HistoryCacheBudget,
@@ -9,49 +7,43 @@ import {
   HISTORY_CACHE_ENTRIES,
   historyEncodedBytes
 } from '../apps/desktop/src/app/history-cache-budget.ts'
+import { historyItem, turnOverview } from './app/scripted-engine-connection.ts'
+import { ScriptedHistoryReader } from './app/scripted-history-reader.ts'
 
 // Data-path regression only; native N3 owns the actual UI/rendering evidence.
-const world = new MockWorld(131, 'ready', 'm1')
-const session = [...world.sessions.values()][0]
-const oldest = session.turns[0]
-const template = session.items.find((item) => item.turnId === oldest.id)
+const reader = new ScriptedHistoryReader()
+const session = { id: 'session' }
+const turns = reader.addSession(session.id, { turns: 6 })
+for (const turn of turns)
+  reader.history.items.set(turn.id, [turn.userMessage, historyItem(session.id, turn.id, `${turn.id}-answer`, 1)])
+// The oldest Turn holds 1,000 cold Items that opening the latest history must not read.
+const oldest = turns[0]
 for (let i = 0; i < 1000; i++) {
-  session.items.push({
-    ...template,
-    id: `cold-${i}`,
-    position: 10000 + i,
-    kind: 'assistantMessage',
-    text: 'h'.repeat(2048)
-  })
+  const item = historyItem(session.id, oldest.id, `cold-${i}`, 10000 + i)
+  reader.setText(item.text.textRef.id, 'h'.repeat(2048))
+  reader.history.items.get(oldest.id).push(item)
 }
-const retainedTurn = session.turns.at(-1)
-const retainedItem = session.items.find((item) => item.turnId === retainedTurn.id && item.kind === 'userMessage')
-retainedItem.text = 'retained historical content '.repeat(80)
-const receipt = await world.submit({
-  kind: 'sendMessage',
-  commandId: 'stream-cost',
-  sessionId: session.id,
-  text: 'start'
+const retainedTurn = turns.at(-1)
+const retainedItem = retainedTurn.userMessage
+reader.setText(retainedItem.text.textRef.id, 'retained historical content '.repeat(80))
+// A message was accepted 400 ms ago: its working Turn is streaming an answer.
+const receipt = { turnId: 'stream-cost' }
+const activeTurn = turnOverview(session.id, receipt.turnId, retainedTurn.position + 1, 'working', {
+  itemCount: 2,
+  hasUnfinishedContent: true,
+  hasUnfinishedMessageContent: true
 })
-assert.equal(receipt.accepted, true)
-world.clock.advance(400)
-const activeItem = session.items.find((item) => item.turnId === receipt.turnId && item.kind === 'assistantMessage')
-assert.ok(activeItem)
-const base = createMockHistoryReader(world)
-const loadedItemParents = []
-const reader = {
-  ...base,
-  async items(id, turnId, collection, window) {
-    loadedItemParents.push(turnId)
-    return base.items(id, turnId, collection, window)
-  }
-}
+const activeItem = historyItem(session.id, activeTurn.id, `${activeTurn.id}-answer`, 1, { completed: false })
+reader.setText(activeItem.text.textRef.id, 'The streamed answer so far')
+reader.history.items.set(activeTurn.id, [activeTurn.userMessage, activeItem])
+reader.changeTurn(activeTurn)
+const loadedItemParents = () => reader.callsOf('items').map((call) => call.args[1])
 const budget = new HistoryCacheBudget(),
   errors = []
 let controlNotifications = 0
 const view = new SessionHistoryState(
   reader,
-  world.snapshot().epoch,
+  reader.epoch,
   session.id,
   budget,
   new HistoryReadPool(),
@@ -66,17 +58,17 @@ try {
   assert.equal(view.turns.entries().length, 3)
   assert.ok(view.turns.windows()[0].hasOlder)
   assert.ok(!view.turns.entries().some((turn) => turn.id === oldest.id))
-  assert.deepEqual(loadedItemParents, [])
+  assert.deepEqual(loadedItemParents(), [])
   const retained = view.turns.entries().find((turn) => turn.id === retainedTurn.id).userMessage.text
-  const oldLease = view.ordinaryText.acquire(retained, world.snapshot().sequence)
+  const oldLease = view.ordinaryText.acquire(retained, reader.sequence)
   while (oldLease.read().pending) await new Promise((resolve) => setImmediate(resolve))
-  assert.equal(oldLease.read().text, retainedItem.text)
+  assert.equal(oldLease.read().text, reader.body(retainedItem.text.textRef.id))
   const activePage = view.items(receipt.turnId, 'all')
   await activePage.request({ kind: 'first' })
-  assert.deepEqual(loadedItemParents, [receipt.turnId])
+  assert.deepEqual(loadedItemParents(), [receipt.turnId])
   let active = activePage.entry(activeItem.id).text
-  const initialText = activeItem.text
-  view.text.descriptor(active, world.snapshot().sequence)
+  const initialText = reader.body(activeItem.text.textRef.id)
+  view.text.descriptor(active, reader.sequence)
   let oldNotifications = 0,
     activeNotifications = 0,
     turnNotifications = 0
@@ -85,7 +77,7 @@ try {
   const offTurns = view.turns.subscribe(() => turnNotifications++)
   controlNotifications = 0
   let full = initialText
-  let sequence = world.snapshot().sequence
+  let sequence = reader.sequence
   const start = performance.now()
   for (let i = 0; i < 300; i++) {
     const fragment = 'd'.repeat(32)
@@ -115,7 +107,7 @@ try {
   assert.equal(activeNotifications, 300)
   assert.equal(turnNotifications, 0)
   assert.equal(controlNotifications, 0)
-  assert.equal(oldLease.read().text, retainedItem.text)
+  assert.equal(oldLease.read().text, reader.body(retainedItem.text.textRef.id))
   assert.deepEqual(activePage.entry(activeItem.id).text, active)
   assert.equal(view.text.current(active.textRef.id).textRef.revision, active.textRef.revision)
   view.event(sequence - 300, {
@@ -158,7 +150,6 @@ try {
   oldLease.close()
 } finally {
   view.close()
-  world.close()
 }
 assert.deepEqual(budget.usage(), { bytes: 0, entries: 0 })
 
