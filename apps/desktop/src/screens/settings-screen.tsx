@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore } from 'react'
-import type { SessionController, SessionControllerState } from '@/app/session-controller'
+import type { SessionController } from '@/app/session-controller'
 import { SettingsPage } from '@/components/settings/settings-page'
 import { ProviderManagement } from '@/components/settings/provider-management'
 import { ApplicationSettings, SettingsSaveStatus } from '@/components/settings/application-settings'
@@ -38,14 +38,12 @@ function SettingsDiagnostics({ source }: { source: DiagnosticsSource }) {
 
 export function SettingsScreen({
   controller,
-  state,
   page,
   onPageChange,
   onClose,
   updateRequests
 }: {
   controller: SessionController
-  state: SessionControllerState
   page: SettingsPageId
   onPageChange(page: SettingsPageId): void
   onClose(): void
@@ -54,6 +52,7 @@ export function SettingsScreen({
 }) {
   const source = controller.source.providers!
   const providers = useProviders(source)
+  const { sessions } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
   const updates = providers?.updates
   useSyncExternalStore(updateRequests.subscribe, updateRequests.read)
   const checkProvider = (id: string) => void controller.workAction(() => source.recheck(id, controller.commandId()))
@@ -134,7 +133,7 @@ export function SettingsScreen({
         <ProviderManagement
           namedProfiles={source.namedProfiles}
           instances={(providers?.instances ?? []).map((instance) =>
-            providerEntry(instance, state.snapshot?.sessions ?? [], updates, updateRequests.updatePending(instance.id))
+            providerEntry(instance, sessions, updates, updateRequests.updatePending(instance.id))
           )}
           onSave={
             source.create && source.edit

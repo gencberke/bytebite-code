@@ -2,12 +2,16 @@ import { attachmentTargetKey } from '../app-source/attachment-source.ts'
 import { ComposerFlow, type ComposerSendMode } from './composer-flow.ts'
 import type {
   Command,
+  DraftState,
   Project,
   RestartContinuation,
   SessionControl,
+  SessionSummary,
   Snapshot,
+  StorageState,
   HistoryTextValue,
-  HistoryWindow
+  HistoryWindow,
+  TurnOverview
 } from '../generated/contracts'
 import { SessionHistoryState } from './session-history-state.ts'
 import { HistoryCacheBudget, HistoryReadPool } from './history-cache-budget.ts'
@@ -15,7 +19,9 @@ import type { PlatformSource } from '../app-source/platform-source'
 import type { SessionConnection, SessionSource } from '../app-source/session-source'
 import type { SendBlock } from './send-block'
 import type { ConversationState, QuestionAnswer, QuestionRequest } from '../app-source/conversation-source'
-import type { WorkControlState, WorkOptions } from '../app-source/work-control-source'
+import { isConfiguring } from '../app-source/work-control-source.ts'
+import type { SessionWorkControl, WorkControlState, WorkOptions } from '../app-source/work-control-source'
+import { ViewStore } from './view-store.ts'
 import type { CommandReceipt } from '../generated/contracts'
 import type { WorkspaceChangesState } from '../app-source/workspace-changes-source'
 import type { EditorTarget } from '../app-source/editor-source'
@@ -43,6 +49,56 @@ export type SessionControllerState = {
   questionDrafts: Record<string, QuestionDraft>
 }
 
+/** What the sidebar and the tab strip list. */
+export type SidebarView = { sessions: SessionSummary[]; projects: Project[] }
+
+/** What the app frame reads: the selection, the snapshot-wide state and the draft's target. */
+export type FrameView = {
+  selected?: string
+  selectionPending: boolean
+  connected: boolean
+  setup?: DraftState | null
+  storage?: StorageState | null
+  runtimeRecoveryError?: string | null
+  draftProjectId: string | null
+  workspaceDraft: { value: string; checked: boolean }
+  /** The ids of the existing Sessions, in snapshot order. */
+  sessionIds: string[]
+}
+
+/** The selected Session's live record: what its timeline, docks and side panel read. */
+export type SelectedSessionView = {
+  selected?: string
+  selectionPending: boolean
+  control?: SessionControl
+  timeline?: SessionHistoryState
+  /** Counts the history view's changes, so its readers render each one. */
+  timelineRevision: number
+  historyRead?: { pending: boolean; error?: string }
+  conversation?: ConversationState
+  /** The selected Session's work control. */
+  work?: SessionWorkControl
+  workspaceChanges?: WorkspaceChangesState
+  questionDrafts: Record<string, QuestionDraft>
+  /** The composer or action error of the target in view, else the app-wide error. */
+  error?: string
+  block?: SendBlock
+  restartContinuation?: RestartContinuation
+}
+
+/** What the composer reads besides its own drafts and attachments. */
+export type ComposerView = {
+  selected?: string
+  session?: SessionSummary
+  turn?: TurnOverview
+  work?: SessionWorkControl
+  workDraft?: WorkControlState['draft']
+  workDraftCatalog?: WorkControlState['draftCatalog']
+  configuring: boolean
+  context?: ConversationState['progress'][string]['context']
+  block?: SendBlock
+}
+
 const sessionTarget = (id: string): AttachmentTarget => ({ kind: 'session', id })
 
 /** A typed missing-entity read error for this Session's requested entity. */
@@ -59,9 +115,27 @@ function missingEntity(error: unknown, sessionId: string, entityId: string) {
   )
 }
 
-/** Application-lifetime ordering and drafts over the Session source. */
+/**
+ * Application-lifetime ordering and drafts over the Session source. It is the one owner of
+ * selection, configure and history ordering; the narrow views below are what it publishes, so
+ * each part of the screen subscribes only to what it reads.
+ */
 export class SessionController {
   readonly composer: ComposerFlow
+  readonly sidebar = new ViewStore<SidebarView>({ sessions: [], projects: [] })
+  readonly frame = new ViewStore<FrameView>({
+    selectionPending: true,
+    connected: false,
+    draftProjectId: null,
+    workspaceDraft: { value: '', checked: true },
+    sessionIds: []
+  })
+  readonly selectedSession = new ViewStore<SelectedSessionView>({
+    selectionPending: true,
+    timelineRevision: 0,
+    questionDrafts: {}
+  })
+  readonly composerView = new ViewStore<ComposerView>({ configuring: false })
   private state: SessionControllerState = {
     draftProjectId: null,
     workspaceDraft: { value: '', checked: true },
@@ -87,6 +161,9 @@ export class SessionController {
   private stopConversation?: () => void
   private stopWorkControl?: () => void
   private stopWorkspaceChanges?: () => void
+  private stopProviders?: () => void
+  private stopComposer?: () => void
+  private timelineRevision = 0
   private currentHistory?: SessionHistoryState
   private historyAnchor?: string
   private historyItemAnchor?: string
@@ -154,6 +231,10 @@ export class SessionController {
     this.stopWorkspaceChanges = source.workspaceChanges?.subscribe(() =>
       this.update({ workspaceChanges: source.workspaceChanges?.read() })
     )
+    // The send block reads providers and the composer's sending state.
+    this.stopProviders = source.providers?.subscribe(() => this.publish())
+    this.stopComposer = this.composer.subscribe(() => this.publish())
+    this.publish()
     // A renderer start selects the draft; navigating/remounting a screen never reconnects.
     void this.select()
   }
@@ -222,6 +303,7 @@ export class SessionController {
     if (previous && previous !== this.state.timeline) previous.close()
     const changed = () => {
       if (this.closed || this.currentHistory !== view) return
+      this.timelineRevision++
       const control = view.control.read()
       if (
         control?.sequence !== this.state.control?.sequence ||
@@ -452,6 +534,53 @@ export class SessionController {
     if (this.closed) return
     this.state = { ...this.state, ...value }
     for (const notify of this.listeners) notify()
+    this.publish()
+  }
+  /** Publishes the narrow views of the current state; each notifies only when its data changed. */
+  private publish() {
+    if (this.closed) return
+    const { snapshot, selected, selectionPending, control, workControl, conversation } = this.state
+    this.sidebar.publish({ sessions: snapshot?.sessions ?? [], projects: snapshot?.projects ?? [] })
+    this.frame.publish({
+      selected,
+      selectionPending,
+      connected: !!snapshot,
+      setup: snapshot?.draft,
+      storage: snapshot?.storage,
+      runtimeRecoveryError: snapshot?.runtimeRecoveryError,
+      draftProjectId: this.state.draftProjectId,
+      workspaceDraft: this.state.workspaceDraft,
+      sessionIds: snapshot?.sessions.map((row) => row.id) ?? []
+    })
+    const block = this.block
+    const work = selected ? workControl?.sessions[selected] : undefined
+    this.selectedSession.publish({
+      selected,
+      selectionPending,
+      control,
+      timeline: this.state.timeline,
+      timelineRevision: this.timelineRevision,
+      historyRead: this.state.historyRead,
+      conversation,
+      work,
+      workspaceChanges: this.state.workspaceChanges,
+      questionDrafts: this.state.questionDrafts,
+      error: this.composerStatus.error ?? this.actionError,
+      block,
+      restartContinuation: this.restartContinuation
+    })
+    const turn = control?.latestTurn ?? undefined
+    this.composerView.publish({
+      selected,
+      session: control?.summary,
+      turn,
+      work,
+      workDraft: workControl?.draft,
+      workDraftCatalog: workControl?.draftCatalog,
+      configuring: isConfiguring(workControl, selected),
+      context: turn ? conversation?.progress[turn.id]?.context : undefined,
+      block
+    })
   }
   /** A newer app-wide error replaces the errors of the target in view, so the latest error is the one shown. */
   setError = (error?: string) => {
@@ -899,6 +1028,8 @@ export class SessionController {
     this.closed = true
     this.clearHistory()
     this.composer.close()
+    this.stopComposer?.()
+    this.stopProviders?.()
     this.stopWorkspaceChanges?.()
     this.stopWorkControl?.()
     this.stopConversation?.()
@@ -906,5 +1037,9 @@ export class SessionController {
     this.configureGeneration++
     this.connection.close()
     this.listeners.clear()
+    this.sidebar.close()
+    this.frame.close()
+    this.selectedSession.close()
+    this.composerView.close()
   }
 }

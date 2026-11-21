@@ -104,7 +104,7 @@ still present. The installer ran zero times.
 
 | Observation | Where |
 | --- | --- |
-| One controller with one listener list; any change re-renders the whole Session screen, Settings included | `apps/desktop/src/app/session-controller.ts:402`, `screens/session-screen.tsx:89` (lead) |
+| One controller with one listener list; any change re-renders the whole Session screen, Settings included. Done under [GEN-175](https://linear.app/gencberke/issue/GEN-175): the controller publishes narrow views (sidebar, frame, selected Session, composer) and the screen's parts each subscribe to theirs | `app/session-controller.ts`, `app/view-store.ts`, `screens/session-screen.tsx` |
 | Each streamed fragment recomputes the byte cost of every resident row and re-sorts the rows of its page | `app/history-page-state.ts:236-249` (lead) |
 | Live detail exists only for the selected Session; events of other Sessions are dropped apart from summary fields | `app/session-history-state.ts:380`, `app/session-control-state.ts:152` (lead) |
 | App-wide single slots: two error slots, `sending`, `configuring`, the Changes panel's Session, the revert operation | `app/composer-flow.ts:17-23`, `real-source/work-control-source.ts:84` |
