@@ -717,11 +717,18 @@ and release performance still need their own evidence.
   items (`6ead703`, `a696b4e`) and
   [GEN-104](https://linear.app/gencberke/issue/GEN-104)'s three Claude Stop
   cases and named list of flows that need a person (`8176af1`) landed.
-  Still to come, all on an unlocked screen: the native cases that need
-  animation frames (GEN-97's, GEN-101's C1 and F2, GEN-104's CS7–CS9 and
-  PJ5, GEN-89's N7, the paged-history suite without the old evidence
-  folder, GEN-176's chat cases), GEN-176's paired measurement, then round
-  close.
+  On the unlocked screen of 2026-11-21 those native cases passed, and
+  GEN-36, GEN-89, GEN-97, GEN-101, GEN-102 and GEN-104 closed. F2 first
+  exposed an F-case rule older than the D-39 startup check (`79a3bb8`);
+  A2's late-output claim was narrowed to what it observes (`92a13e8`); CS8
+  still passed with a peer that leaves its child alive. GEN-175 waits In
+  Review for the side-panel restore after the Session parity pairs passed.
+  GEN-176's paired measurement (`artifacts/measure/2026-11-21T09-15-47.867Z`)
+  cut the longest streaming frame from 15,043 to 249 ms (small fragments)
+  and 294 to 246 ms (large), still over the 50 ms budget; a WebContent
+  sample puts the rest in style and layout forced by scroll following,
+  filed as [GEN-178](https://linear.app/gencberke/issue/GEN-178). Still to
+  come: round close (full check, full native run, repeated measurements).
 - **Last review:** the four defects closed on the assembled tree at
   `3c4465c`, each with a regression test that failed before its fix:
   [GEN-150](https://linear.app/gencberke/issue/GEN-150) (`e92f766`; a first
