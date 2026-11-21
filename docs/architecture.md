@@ -140,18 +140,19 @@ The architecture plan of 2026-11-14 found the structure problems below. It was
 first scheduled after M1, then replaced by decision D-42: rebuild the
 foundation, then narrow each boundary as the first step of the feature that
 needs it. The foundation is done. The table includes the implemented boundaries
-and remaining measurement work. Current state and order are tracked under
+and the remaining work. Current state and order are tracked under
 [GEN-55](https://linear.app/gencberke/issue/GEN-55).
 
 | Change | Today | Issue | Do it before |
 | --- | --- | --- | --- |
 | Check import boundaries in lint | Done. `eslint.config.mjs` rejects the UI import boundaries (components, mock and real source); Rust dependency boundaries are checked separately by `pnpm check:rust-boundaries` | [GEN-56](https://linear.app/gencberke/issue/GEN-56) | Any time; cheapest first |
-| Settings and providers own their state | Settings and diagnostics subscribe through their own sources. The timeline follows committed display choices. Provider presentation subscribes directly and admission reads the provider source synchronously. Installer progress publishes through the provider source. | [GEN-57](https://linear.app/gencberke/issue/GEN-57) | Provider management, General settings |
-| Composer owns draft, send and attachments | The composer flow owns drafts, send feedback and attachment intake. Selection and the ordering of first-message receipts remain in the controller. | [GEN-58](https://linear.app/gencberke/issue/GEN-58) | Attachments |
+| Settings and providers own their state | Done. Settings and diagnostics subscribe through their own sources. The timeline follows committed display choices. Provider presentation subscribes directly and admission reads the provider source synchronously. Installer progress publishes through the provider source. | [GEN-57](https://linear.app/gencberke/issue/GEN-57) | Provider management, General settings |
+| Composer owns draft, send and attachments | Done. The composer flow (`app/composer-flow.ts`) owns drafts, send feedback and attachment intake. Selection and the ordering of first-message receipts remain in the controller until GEN-175. | [GEN-58](https://linear.app/gencberke/issue/GEN-58) | Attachments |
 | Provider interface without test providers | Done. `sphyrna-provider` holds only the interface; the fake provider and the scripted Claude peer live in `sphyrna-provider-test-support`, the scripted Codex peer is a binary of `sphyrna-codex`; Codex and Claude use `sphyrna-runtime` for owned processes | [GEN-59](https://linear.app/gencberke/issue/GEN-59) | Claude Code |
 | Queue rules decide from explicit inputs (pilot) | Done. Queue commands and queued-head preparation produce owned proposals in `sphyrna-queue`; the engine retains admission, commit and execution | [GEN-60](https://linear.app/gencberke/issue/GEN-60) | Steer and queue editing |
 | Run one engine test; map changes to checks | Done for the runner: it selects a Cargo suite or one exact test, rejects ambiguous/empty selections and preserves staging/cleanup. Nothing maps a change to its checks automatically; the [testing policy](testing.md#select-checks-by-change-impact) selects them | [GEN-61](https://linear.app/gencberke/issue/GEN-61) | Any time |
 | Measure before optimizing | Open. The release route, the `measure` build and the baseline harness (`pnpm native:measure`) exist; the recorded baseline is pending | [GEN-62](https://linear.app/gencberke/issue/GEN-62) | After the first hardening fixes and before performance changes |
+| Narrow UI stores and a smaller Session screen | Open. Split the UI state into narrow stores (sidebar and snapshot, the selected Session's view, composer, settings) and make the Session screen smaller | [GEN-175](https://linear.app/gencberke/issue/GEN-175) | M2 orchestration work that adds per-Session UI |
 
 The [original proposal](archive/architecture-transition-proposal-2026-11-14.md)
 preserves the reasoning, risks and measurement workloads. Connecting checkpoint
@@ -340,7 +341,7 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | Module | Owns | Reads | Writes directly |
 | --- | --- | --- | --- |
 | `lib.rs` | `State`, the lock, the command function, running the version check and its fences, `transition`/`publish`, effects, shutdown and its ordering, stopping all live work | everything | everything |
-| `admission` | Whether new work may start: each obstacle's words and what a first message, follow-up, restart continuation or queue head does with it (refuse, keep a failed Turn, pause or wait) | setup, fences, recovery state, the updating gate | nothing |
+| `admission` | Whether new work may start: each obstacle's words and what a first message, follow-up, restart continuation or queue head does with it (refuse, keep a failed Turn, pause or wait) | draft, fences, recovery state, the updating gate | nothing |
 | `session_state` | One Session's loaded detail and its Turn/Item/Request indexes | its own Session | its own Session |
 | `session_live` | A Session's live resources and stopping that Session's live work (`SessionLive::stop`), used by stop-all and shutdown | live handles | live handles |
 | `continuation` | Building a follow-up Turn (`SendMessage`, continue) | sessions, runtimes, finishing Sessions, recovery state | nothing; proposes changes |
@@ -351,14 +352,14 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `restart_continuation` | Restart offers, their countdown and automatic continuation | sessions, settings, providers, closing | Session restart offers, restart readiness |
 | `session_title` | Generated Session titles and their jobs | sessions, settings, providers | Session title jobs, finishing title jobs |
 | `organization` | Projects, Session order, pin and delete | sessions, projects, runtimes, recovery state | nothing; proposes changes |
-| `setup` | The draft target, model choice and draft inspection | setup, projects, providers, provider checks | setup generation, draft model/effort |
-| `provider_checks` | Provider checks, startup checks, version observation | providers, checks, setup, fences, recovery state | check jobs, check fences, startup waiter |
+| `draft` | The draft target, model choice and draft inspection | draft, projects, providers, provider checks | draft generation, draft model/effort |
+| `provider_checks` | Provider checks, startup checks, version observation | providers, checks, draft, fences, recovery state | check jobs, check fences, startup waiter |
 | `provider_maintenance` | Provider update notices, probes, installs and the updating gate | providers, checks, maintenance, settings | maintenance, check jobs and fences |
-| `provider_profiles` | Named provider profiles and their binding revisions | providers, fences | check fences, setup generation |
+| `provider_profiles` | Named provider profiles and their binding revisions | providers, fences | check fences, draft generation |
 | `provider_registry` | Provider instances, adapters and profile bindings | its own registry | its own registry |
 | `provider_ingest` | Turning provider events into entity changes | sessions, Session runtimes, providers | Session runtimes (usage, start) and answer permits, via `transition` otherwise |
 | `attachments`, `attachment_content` | Attachment intake, storage rows and prepared content | sessions, providers, closing | its own rows inside the commit |
-| `managed_workspace` | Engine-created workspace folders for first messages | setup, providers | nothing |
+| `managed_workspace` | Engine-created workspace folders for first messages | draft, providers | nothing |
 | `directory_identity` | Whether a saved directory is unchanged | nothing | nothing |
 | `live_fragments` | Splitting live text fragments into published pieces | nothing | nothing |
 | `history_store` | The SQLite connection, schema, migrations, commits and receipts | the store | SQLite |
@@ -368,6 +369,115 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `session_preview`, `workspace_changes`, `editor` | Session preview text, workspace change reads, opening an editor | sessions, settings, store | nothing |
 | `local_errors` | The classified local error log | nothing | its own log file |
 | `measurement`, `measurement_store` | Measurement builds only (`measure` feature) | lock timing | its own output |
+
+### Other crate module maps
+
+One line per source module, read from its code. Each crate's `lib.rs` holds
+its public entry and the modules listed after it.
+
+**`sphyrna-contracts`** (types shared by engine and UI; TypeScript is generated from them)
+
+| Module | Owns |
+| --- | --- |
+| `lib.rs` | Ids, entities, commands, events, snapshots, the stored `Session` record and `SessionSummary`, `DraftState`; `typescript()` |
+| `appearance`, `session_view`, `editor` | Saved preference values and their settings keys |
+| `attachments` | Message attachment kinds, inputs and prepared content |
+| `history` | Bounded read-only projections of saved Session history |
+| `turn_progress` | Turn tasks and provider-reported usage |
+| `workspace_changes` | The workspace Changes snapshot and file changes |
+| `local_errors` | The local error log snapshot |
+| `bin/generate-contracts` | Writes or checks `apps/desktop/src/generated/contracts.ts` |
+
+**`sphyrna-provider`** (the provider interface, no implementations)
+
+| Module | Owns |
+| --- | --- |
+| `lib.rs` | The `Provider` and `RuntimeRegistry` traits, start requests and controls |
+| `protocol` | `ProviderEvent` and the outcomes a provider reports |
+| `compatibility` | Version policy: compatibility floor and known-broken ranges |
+| `maintenance` | An adapter-proven install target and the installer interface |
+| `title` | The shared title request, prompt, schema and limits |
+| `attached_input` | The text block every adapter sends for an attached document |
+
+**`sphyrna-runtime`** (owned provider processes and their discovery)
+
+| Module | Owns |
+| --- | --- |
+| `lib.rs` | macOS runtime ownership through a private launchd job; owned spawns, probes and cleanup |
+| `executable_search` | Where to look for a provider CLI |
+| `shell_path` | Background discovery of the login shell's PATH |
+| `probe` | Running an owned, bounded noninteractive probe |
+| `jsonl_transport` | Reading and writing bounded JSON lines |
+| `stderr_tail` | A bounded tail of a process's stderr |
+| `provider_installation` | Which installer owns a provider's executable |
+| `bin/sphyrna-runtime-launcher` | The launcher binary for owned jobs |
+
+**`sphyrna-codex`** (the Codex adapter, `CodexProvider`)
+
+| Module | Owns |
+| --- | --- |
+| `lib.rs` | `CodexProvider`: executable choice, version check, provider messages |
+| `turn_run` | One Turn on a spawned app-server: startup, control loop, terminal report |
+| `runtime` | The app-server process, its JSON-RPC and logging sink |
+| `approval`, `mcp_approval`, `question` | Turning native approval, MCP elicitation and question requests into Requests and answers |
+| `steering` | Sending steers and settling their responses |
+| `tool_activity` | MCP and web tool work items |
+| `turn_progress` | Task progress and Turn usage |
+| `title`, `title_configuration` | Generated titles and whether Codex's config allows isolated titles |
+| `compatibility` | Codex's version policy |
+| `attached_input` | Codex's content for attachments |
+| `measurement` | Measurement builds only: the app-server start line |
+| `bin/sphyrna-scripted-codex` | A scripted Codex peer for tests |
+
+**`sphyrna-claude`** (the Claude Code adapter, `ClaudeProvider`)
+
+| Module | Owns |
+| --- | --- |
+| `lib.rs` | `ClaudeProvider` and its Turn handling |
+| `runtime` | The Claude CLI process |
+| `stream` | Correlating streamed assistant messages and snapshots |
+| `request`, `mcp_approval` | Pending approvals, MCP elicitations and questions, and their answers |
+| `turn_progress` | Task progress and Turn usage |
+| `title` | Generated titles |
+| `compatibility` | Claude Code's version policy |
+| `attached_input` | Claude's content blocks for attachments |
+
+**`sphyrna-provider-test-support`** (test providers)
+
+| Module | Owns |
+| --- | --- |
+| `lib.rs` | `PeerCommand`, the commands sent to a scripted peer |
+| `process` | `ProcessProvider`, a provider that runs a peer process |
+| `bin/sphyrna-fake-provider` | The scripted fake provider |
+| `bin/sphyrna-scripted-claude` | A scripted Claude peer for tests |
+
+**`sphyrna-checkpoint`** (Git snapshots and workspace Changes reads; not connected to Turns)
+
+| Module | Owns |
+| --- | --- |
+| `lib.rs` | Repository detection, checkpoints, baselines and restoring a handle from its hidden ref |
+| `capture`, `workspace`, `workspace_scan` | Capturing a checkpoint: hashing entries and finding special files Git omits |
+| `object_store` | Publishing staged objects and a unique ref without following symlinks |
+| `git_process` | Git subprocesses for capture |
+| `repository_identity` | Binding worktree and Git directories before any operation |
+| `path_spelling` | A selected path's spelling on disk |
+| `working_changes` | Current Git state for workspace Changes |
+| `git_read`, `read_context` | Bounded read-only Git subprocesses with a private configuration |
+| `working_file` | Reading untracked entries without following symlinks |
+
+**`sphyrna-queue`** has one module, `lib.rs`: queue proposals from explicit
+values; the engine owns observation, commit and execution.
+
+**`apps/desktop/src-tauri/src`** (the Tauri host)
+
+| Module | Owns |
+| --- | --- |
+| `main.rs` | Starting the engine, the Tauri commands the renderer calls, and quit with its stop limit |
+| `named_provider` | Creating a Codex or Claude provider from a provider profile |
+| `attachment_commands` | Picking, dropping and preparing attachment files |
+| `editor` | Finding and launching the chosen editor |
+| `window_appearance` | Native light or dark and the window material |
+| `measurement` | Measurement builds only: aggregates for the WebView |
 
 ## UI and engine seam
 

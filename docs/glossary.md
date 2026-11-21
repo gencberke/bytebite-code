@@ -14,6 +14,7 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Managed workspace | A folder Sphyrna creates for a Session started without a Project. | [D-39](decisions.md#d-39-m1-mock-coverage-and-owner-refinements). |
 | Worktree       | A separate Git checkout a session can use instead of the project's main checkout.                          |                                                                                       |
 | Session        | The durable conversation and work history in a project or directly in a folder. It outlives any provider process. | T3 Code calls this a Thread (D-15). |
+| Draft | The New session before its first message: the workspace or Project, provider instance, model, effort and work modes chosen for it, plus the composer text. The engine holds its settings (`DraftState`, with a work-mode revision a first message must match); the composer holds its text. | Not "setup", which means provider setup. [Session lifecycle](specs/session-lifecycle.md). |
 | Turn           | One user-to-agent cycle: a user message, the agent's work, and the follow-up work that settles it.        | T3 Code's contracts call this a Run. Sphyrna uses Turn (D-12). |
 | Attempt        | One execution of a turn by a provider. A turn gets a new attempt when it is retried or restarted.         | T3 Code: RunAttempt.                                                                  |
 | Item           | One entry in a session's timeline: user message, assistant message, reasoning, tool call, command, file change, approval request, checkpoint, notice, error. | T3 Code: TurnItem.                              |
@@ -65,6 +66,7 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Outbox effect   | A recorded side effect in the reference architecture. Sphyrna does not retain process-bound effect intents (D-27). |
 | Command receipt | A durable record of a command's result, so a retried command is not applied twice.                         |
 | Snapshot        | Current state of a session or of the session list, with the sequence number it is valid at.                  |
+| Session summary | What the snapshot sends to the UI for each Session (`SessionSummary`). The stored Session record (`Session`) is what the engine keeps and must still read from older saves; history is read by page, through neither. |
 | Session control state | Current latest-Turn, runtime and actionable-Request state, independent of the visible historical page. Bounded-history control contract; acceptance state is recorded separately. |
 | History page | A bounded ordered read of Turn overviews or a Turn's Items/Requests, with explicit coverage and older/newer boundaries. |
 | Turn overview | Bounded Turn metadata and authoritative message references/counts used without loading all of its work. |
