@@ -421,7 +421,9 @@ application-local directory. C6 and C6-menu retain runtime-cleanup assertions an
 expect restored interrupted history rather than an empty relaunch.
 
 H1 restores exact completed content/IDs/order/approval receipt after Quit,
-relaunch and renderer reload with both CLI/workspace missing. H2 completes one
+relaunch and renderer reload with the workspace missing, while the installed
+scripted provider records no start, resume or answer after the startup check;
+a further relaunch with the CLI missing shows the same history. H2 completes one
 message then streams a distinct unfinished message/output; SIGKILL targets the
 actual private-fixture host PID. SQL payloads and database bytes must omit those
 fragments, recovery must preserve the completed Item, and a second relaunch must

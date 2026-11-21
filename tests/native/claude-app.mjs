@@ -120,7 +120,7 @@ export class ClaudeApp extends CodexApp {
     ]
     for (const pid of pids) await until(() => !alive(pid), `owned Claude process ${pid} gone`, 10000)
     this.result.ownedPids = pids
-    this.result.processCleanup = 'verified'
+    this.result.processCleanup = pids.length ? 'verified' : 'none recorded'
   }
   async terminal(expected) {
     await until(

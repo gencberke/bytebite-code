@@ -69,6 +69,11 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       assert.ok(app.result.discoveryExecutable.includes(app.executable))
       await closeProviders(app)
       const passive = await jsonLines(join(app.control, 'peer.jsonl'))
+      // Absence of a start means something only if the peer journaled the passive reads it did receive.
+      assert.ok(
+        passive.some((r) => r.stage === 'received' && r.value.id === 'sphyrna:config'),
+        'the peer journal recorded the passive config read'
+      )
       assert.equal(
         passive.some((r) => r.stage === 'turn-started' || r.value.method === 'thread/start'),
         false
@@ -101,11 +106,9 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
         (await jsonLines(join(app.control, 'peer.jsonl'))).filter((r) => r.stage === 'turn-started').length,
         1
       )
-      assert.ok(
-        (await app.records())
-          .filter((r) => r.direction === 'spawn')
-          .every((r) => r.message.executable === app.executable)
-      )
+      const spawns = (await app.records()).filter((r) => r.direction === 'spawn')
+      assert.ok(spawns.length > 0, 'the adapter recorded at least one provider launch')
+      assert.ok(spawns.every((r) => r.message.executable === app.executable))
       app.result.fileEffects = {
         ordinary: await readFile(join(app.workspace, 'ordinary.txt'), 'utf8'),
         discoveredExecutable: app.executable,
@@ -418,7 +421,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     assert.equal(await app.text(), STREAMED_CHUNKS[0])
     assert.equal(await app.browser.$('[data-work-status="running"]').isExisting(), false)
     await until(() => !alive(peer), 'exited provider child reaped', 10000)
-    await app.gone()
+    await app.gone({ required: true })
     app.result.assertions.push(
       `Provider exit ${SILENT_EXIT_CODE} without a terminal event shows a visible failure naming the exit; partial text retained; child gone`
     )

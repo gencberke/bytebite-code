@@ -418,7 +418,12 @@ export async function workspaceChanges(app) {
   } finally {
     await rename(hiddenWorkspace, app.workspace)
   }
+  // The unavailable state also lists no files, so Retry is shown by the clean state replacing it.
   await panel(app).$('button=Retry').click()
+  await until(async () => {
+    const text = await panel(app).getText()
+    return text.includes('No changes to display') && !text.includes('Workspace folder is unavailable.')
+  }, 'Retry re-reads the restored folder as clean')
   await loaded(app, 0)
   await applyCopiedPatches(app)
   app.result.assertions.push(

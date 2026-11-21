@@ -377,16 +377,21 @@ export class CodexApp {
   async records() {
     return jsonLines(join(this.trace, 'codex.jsonl'))
   }
-  async gone() {
+  /**
+   * Waits until every owned provider process the trace recorded has exited. With `required`,
+   * an empty trace fails: a case that asserts a child is gone must first see it recorded.
+   */
+  async gone({ required = false } = {}) {
     const records = await this.records()
     const pids = [
       ...new Set(
         records.filter((r) => r.direction === 'spawn' || r.direction === 'owned-child').map((r) => r.message.pid)
       )
     ]
+    if (required) assert.ok(pids.length > 0, 'no owned Codex process was recorded, so none can be shown gone')
     for (const pid of pids) await until(() => !alive(pid), `owned Codex process ${pid} gone`, 10000)
     this.result.ownedPids = pids
-    this.result.processCleanup = 'verified'
+    this.result.processCleanup = pids.length ? 'verified' : 'none recorded'
   }
   async close() {
     if (!this.browser) return

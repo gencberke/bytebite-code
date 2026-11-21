@@ -274,17 +274,20 @@ export async function runUiFocusAcceptance({ service, binary, run, only }) {
             disclosure,
             keyboard ? 'Collapsed by Space; focus retained' : 'Pointer collapse with focus retained'
           )
-          const tool = section.$('[data-slot="tool-run"] > button')
-          await focusEvidence('tool-focus', tool, section)
-          if (keyboard) await browser.keys('Enter')
+          const tool = section.$('[data-slot="tool-run"] > span > button[aria-expanded]')
+          // The tool disclosure's own focus decides how it is driven, not the reasoning row's.
+          const toolKeyboard = await focusEvidence('tool-focus', tool, section)
+          assert.equal(await tool.getAttribute('aria-expanded'), 'false')
+          if (toolKeyboard) await browser.keys('Enter')
           else await tool.click()
           assert.equal(await tool.getAttribute('aria-expanded'), 'true')
+          assert.ok(await focused(tool))
           await capture(
             'tool-expanded',
             tool,
-            keyboard ? 'Tool calls displayed by keyboard disclosure' : 'Tool calls displayed by pointer disclosure'
+            toolKeyboard ? 'Tool calls displayed by keyboard disclosure' : 'Tool calls displayed by pointer disclosure'
           )
-          if (keyboard) await browser.keys('Space')
+          if (toolKeyboard) await browser.keys('Space')
           else await tool.click()
           assert.equal(await tool.getAttribute('aria-expanded'), 'false')
           assert.ok(await focused(tool))

@@ -177,9 +177,43 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     const before = await saveStore(app, 'completed-store')
     assert.equal(before.history.sessions[0].requests[0].status, 'resolved')
     await app.close()
-    const records = await app.records()
-    // The restored projection must stand alone even when both inputs disappear.
+    // The restored projection must stand alone without its workspace. The scripted provider stays
+    // installed and journaling, so a start, resume or answer replay while reading history is seen.
     await rm(app.workspace, { recursive: true })
+    const replays = async () =>
+      (await jsonLines(join(app.control, 'peer.jsonl'))).filter((r) =>
+        ['conversation-started', 'conversation-resume', 'turn-started', 'answer'].includes(r.stage)
+      )
+    const original = await replays()
+    assert.equal(original.filter((r) => r.stage === 'turn-started').length, 1, 'the provider recorded the Turn')
+    assert.equal(original.filter((r) => r.stage === 'answer').length, 1, 'the provider recorded the answer')
+    const noReplay = async () =>
+      assert.deepEqual(
+        await replays(),
+        original,
+        'reading restored history sends the provider no start, resume or answer'
+      )
+    const prior = await app.records()
+    await app.open()
+    const records = await passiveStartup(app, prior)
+    await app.selectSession()
+    assert.deepEqual(await app.identity(), identity)
+    assert.equal(await app.text(), text)
+    assert.equal(await app.browser.$('[data-slot="request-receipt"]').getText(), receipt)
+    assert.equal(await app.state(), 'completed')
+    await noNewProvider(app, records)
+    await noReplay()
+    await app.browser.refresh()
+    await app.selectSession()
+    await app.browser.$('[data-turn-status="completed"]').waitForExist()
+    assert.deepEqual(await app.identity(), identity)
+    assert.equal(await app.text(), text)
+    await noNewProvider(app, records)
+    await noReplay()
+    await app.appearance('restored-history')
+    assert.deepEqual((await saveStore(app, 'restored-store')).history.sessions, before.history.sessions)
+    // An unavailable CLI must not hide history either; replay was observed above, with the CLI present.
+    await app.close()
     app.executable = join(app.output, 'absent-codex')
     await app.open()
     await app.selectSession()
@@ -187,17 +221,9 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     assert.equal(await app.text(), text)
     assert.equal(await app.browser.$('[data-slot="request-receipt"]').getText(), receipt)
     assert.equal(await app.state(), 'completed')
-    await noNewProvider(app, records)
-    await app.browser.refresh()
-    await app.selectSession()
-    await app.browser.$('[data-turn-status="completed"]').waitForExist()
-    assert.deepEqual(await app.identity(), identity)
-    assert.equal(await app.text(), text)
-    await noNewProvider(app, records)
-    await app.appearance('restored-history')
-    assert.deepEqual((await saveStore(app, 'restored-store')).history.sessions, before.history.sessions)
+    await noReplay()
     app.result.assertions.push(
-      'Completed messages/work/settled approval receipt preserve IDs, order, text, selection and outcome after Quit/relaunch/reload without CLI/workspace or provider contact'
+      'Completed messages/work/settled approval receipt preserve IDs, order, text, selection and outcome after Quit/relaunch/reload without the workspace, with the installed provider recording no start, resume or answer, and after a relaunch without the CLI'
     )
   })
   await scenario('H2', 'history-crash', async (app) => {
