@@ -1,4 +1,4 @@
-import { createContext, useContext, type ComponentProps, type ReactNode } from 'react'
+import { createContext, memo, useContext, useMemo, useRef, type ComponentProps, type ReactNode } from 'react'
 import Markdown, { defaultUrlTransform, type Components, type UrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { cn } from '@/lib/class-names'
@@ -10,6 +10,12 @@ import {
   parsePathWithLine,
   type FileReference
 } from './file-reference'
+import {
+  advanceMarkdownBlocks,
+  markdownBlockGroups,
+  MARKDOWN_BLOCK_GROUP,
+  type MarkdownBlocks
+} from './markdown-blocks'
 import { rehypeWordSpans } from './rehype-word-spans'
 
 // Headings stay inside the chat type scale (STYLEGUIDE, Chat surface): weight and
@@ -54,8 +60,11 @@ const components: Components = {
     </div>
   ),
   th: ({ node: _node, ...props }) => (
-    // ui-check-ignore font-weight: an author's Markdown emphasis
-    <th className="border-b border-chat-code-border px-3 py-1.5 text-left font-semibold text-chat-foreground-strong" {...props} />
+    <th
+      // ui-check-ignore font-weight: an author's Markdown emphasis
+      className="border-b border-chat-code-border px-3 py-1.5 text-left font-semibold text-chat-foreground-strong"
+      {...props}
+    />
   ),
   td: ({ node: _node, ...props }) => <td className="px-3 py-1.5" {...props} />,
   pre: ({ children }) => <>{children}</>,
@@ -90,7 +99,8 @@ const chatUrlTransform: UrlTransform = (url, key, node) => {
 
 const InsideFileLink = createContext(false)
 
-const linkClass = 'break-words text-chat-link underline decoration-chat-link/40 underline-offset-4 hover:decoration-chat-link'
+const linkClass =
+  'break-words text-chat-link underline decoration-chat-link/40 underline-offset-4 hover:decoration-chat-link'
 
 /** A file reference in a reply (X21): opens the file at its line in the user's editor (CL11). */
 function FileLink({ reference, children }: { reference: FileReference; children: ReactNode }) {
@@ -125,18 +135,98 @@ type ChatMarkdownProps = {
   fadeWords?: boolean
 }
 
-/** Renders message markdown (GitHub flavored) with the chat tokens. */
-export function ChatMarkdown({ text, className, fadeWords }: ChatMarkdownProps) {
+const remarkPlugins = [remarkGfm]
+const fadePlugins = [rehypeWordSpans]
+const noPlugins: typeof fadePlugins = []
+
+function MarkdownSource({ text, fadeWords }: { text: string; fadeWords?: boolean }) {
+  return (
+    <Markdown
+      remarkPlugins={remarkPlugins}
+      rehypePlugins={fadeWords ? fadePlugins : noPlugins}
+      components={components}
+      urlTransform={chatUrlTransform}
+    >
+      {text}
+    </Markdown>
+  )
+}
+
+/**
+ * The whole text rendered as one document. Settled messages render this way, and so does
+ * streamed text whose meaning crosses blocks (reference-style links, footnotes).
+ */
+export function ChatMarkdownDocument({ text, className, fadeWords }: ChatMarkdownProps) {
   return (
     <div data-slot="chat-markdown" className={cn('min-w-0 break-words', fadeWords && wordFade, className)}>
-      <Markdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={fadeWords ? [rehypeWordSpans] : []}
-        components={components}
-        urlTransform={chatUrlTransform}
-      >
-        {text}
-      </Markdown>
+      <MarkdownSource text={text} fadeWords={fadeWords} />
+    </div>
+  )
+}
+
+/**
+ * One top-level block, rendered again only when its own text changes. The newline before
+ * it is the one a whole-document render puts between top-level blocks, so both give the same DOM.
+ */
+const MarkdownBlock = memo(function MarkdownBlock({
+  text,
+  fadeWords,
+  separated
+}: {
+  text: string
+  fadeWords?: boolean
+  separated: boolean
+}) {
+  return (
+    <>
+      {separated && '\n'}
+      <MarkdownSource text={text} fadeWords={fadeWords} />
+    </>
+  )
+})
+
+/** A run of blocks by position; a group whose blocks did not change is skipped as a whole. */
+const MarkdownBlockGroup = memo(function MarkdownBlockGroup({
+  blocks,
+  first,
+  fadeWords
+}: {
+  blocks: string[]
+  first: number
+  fadeWords?: boolean
+}) {
+  return blocks.map((text, index) => (
+    <MarkdownBlock key={first + index} text={text} fadeWords={fadeWords} separated={first + index > 0} />
+  ))
+})
+
+/**
+ * Streamed text, block by block: each update parses only the blocks that can still change
+ * and renders only blocks whose text changed, so its cost does not grow with the message.
+ */
+function StreamedMarkdown({ text, fadeWords }: { text: string; fadeWords?: boolean }) {
+  // Each state is derived from the one before it and its own source only, so a render React
+  // discards leaves nothing wrong behind: text that does not extend it starts again.
+  const blocks = useRef<MarkdownBlocks | undefined>(undefined)
+  blocks.current = advanceMarkdownBlocks(blocks.current, text)
+  const current = blocks.current
+  const groups = useMemo(() => markdownBlockGroups(current), [current])
+  return groups.map((group, index) => (
+    <MarkdownBlockGroup key={index} blocks={group} first={index * MARKDOWN_BLOCK_GROUP} fadeWords={fadeWords} />
+  ))
+}
+
+/**
+ * Renders message markdown (GitHub flavored) with the chat tokens. Once a message has
+ * streamed it keeps rendering block by block, which gives the same DOM as one document.
+ */
+export function ChatMarkdown({ text, className, fadeWords }: ChatMarkdownProps) {
+  const streamed = useRef(false)
+  if (fadeWords) streamed.current = true
+  if (!streamed.current) return <ChatMarkdownDocument text={text} className={className} />
+  return (
+    <div data-slot="chat-markdown" className={cn('min-w-0 break-words', fadeWords && wordFade, className)}>
+      <StreamedMarkdown text={text} fadeWords={fadeWords} />
     </div>
   )
 }

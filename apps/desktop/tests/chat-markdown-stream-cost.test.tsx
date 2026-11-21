@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import type { ComponentType } from 'react'
+import { JSDOM } from 'jsdom'
+import { advanceMarkdownBlocks, type MarkdownBlocks } from '../src/components/session-timeline/markdown-blocks'
+
+/**
+ * Streaming into a long message costs the same per fragment as streaming into a short one
+ * (GEN-176). Markdown work is read from React's commits through the DevTools hook: every
+ * render of react-markdown's `Markdown` parses the text it is given.
+ */
+type Fiber = {
+  tag: number
+  type: unknown
+  flags: number
+  memoizedProps: Record<string, unknown> | null
+  child: Fiber | null
+  sibling: Fiber | null
+}
+const PERFORMED_WORK = 1
+const FUNCTION_TAGS = new Set([0, 11, 14, 15])
+const FRAGMENTS = 60
+
+const prefix = (paragraphs: number) =>
+  Array.from(
+    { length: paragraphs },
+    (_, index) => `Paragraph ${index} explains the **reader** and its buffer.\n\n`
+  ).join('')
+// Words with a paragraph break every tenth fragment, so blocks keep closing and opening.
+const fragment = (index: number) => (index % 10 === 9 ? ' end.\n\nNext' : ` word${index}`)
+
+/** Characters handed to the Markdown parser per streamed fragment, after the prefix has rendered. */
+const scannedPerFragment = (paragraphs: number) => {
+  let text = prefix(paragraphs)
+  let blocks: MarkdownBlocks | undefined = advanceMarkdownBlocks(undefined, text)
+  let scanned = 0
+  for (let index = 0; index < FRAGMENTS; index++) {
+    text += fragment(index)
+    scanned += text.length - blocks.openStart
+    blocks = advanceMarkdownBlocks(blocks, text)
+  }
+  return scanned / FRAGMENTS
+}
+
+test('per-fragment Markdown work does not grow with the message length', async () => {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
+  const window = dom.window
+  let previous = new Set<Fiber>()
+  let parsed = 0
+  const hook = {
+    supportsFiber: true,
+    isDisabled: false,
+    renderers: new Map(),
+    inject: () => 1,
+    checkDCE() {},
+    onScheduleFiberRoot() {},
+    onCommitFiberUnmount() {},
+    onPostCommitFiberRoot() {},
+    onCommitFiberRoot(_id: number, root: { current: Fiber }) {
+      const seen = new Set<Fiber>()
+      const stack: Fiber[] = root.current.child ? [root.current.child] : []
+      while (stack.length) {
+        const fiber = stack.pop()!
+        if (fiber.sibling) stack.push(fiber.sibling)
+        if (fiber.child) stack.push(fiber.child)
+        if (!FUNCTION_TAGS.has(fiber.tag)) continue
+        seen.add(fiber)
+        if (previous.has(fiber) || !(fiber.flags & PERFORMED_WORK)) continue
+        if ((fiber.type as { name?: string } | undefined)?.name !== 'Markdown') continue
+        parsed += String(fiber.memoizedProps?.children ?? '').length
+      }
+      previous = seen
+    }
+  }
+  const globals = new Map<string, unknown>([
+    ['window', window],
+    ['document', window.document],
+    ['navigator', window.navigator],
+    ['HTMLElement', window.HTMLElement],
+    ['IS_REACT_ACT_ENVIRONMENT', true],
+    ['__REACT_DEVTOOLS_GLOBAL_HOOK__', hook]
+  ])
+  const saved = new Map<string, PropertyDescriptor | undefined>()
+  for (const [name, value] of globals) {
+    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+  const React = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { ChatMarkdown, ChatMarkdownDocument } = await import('../src/components/session-timeline/chat-markdown')
+  const container = window.document.getElementById('root')!
+
+  type Props = { text: string; fadeWords?: boolean }
+  const renderedPerFragment = async (Component: ComponentType<Props>, paragraphs: number) => {
+    const root = createRoot(container)
+    let text = prefix(paragraphs)
+    await React.act(async () => root.render(<Component text={text} fadeWords />))
+    parsed = 0
+    for (let index = 0; index < FRAGMENTS; index++) {
+      text += fragment(index)
+      await React.act(async () => root.render(<Component text={text} fadeWords />))
+    }
+    await React.act(async () => root.unmount())
+    return parsed / FRAGMENTS
+  }
+
+  try {
+    const short = 20,
+      long = 400
+    const blocks = {
+      short: await renderedPerFragment(ChatMarkdown, short),
+      long: await renderedPerFragment(ChatMarkdown, long)
+    }
+    const whole = {
+      short: await renderedPerFragment(ChatMarkdownDocument, short),
+      long: await renderedPerFragment(ChatMarkdownDocument, long)
+    }
+    const scanned = { short: scannedPerFragment(short), long: scannedPerFragment(long) }
+    console.log(JSON.stringify({ test: 'markdown characters parsed per fragment', blocks, scanned, whole }))
+
+    // The measure sees the cost: one document parses the whole message for every fragment.
+    assert.ok(whole.long > whole.short * 10, `the whole-document render grows (${whole.short} → ${whole.long})`)
+    // Block by block, rendering and finding blocks both parse only the blocks that can still change
+    // (the long prefix's paragraph numbers are a few digits wider, hence the small allowance).
+    const same = (short: number, long: number) => Math.abs(long - short) <= 8
+    assert.ok(same(blocks.short, blocks.long), `rendered characters per fragment (${blocks.short} → ${blocks.long})`)
+    assert.ok(same(scanned.short, scanned.long), `scanned characters per fragment (${scanned.short} → ${scanned.long})`)
+    assert.ok(blocks.long < 200, `a fragment renders only the open block (${blocks.long} characters)`)
+  } finally {
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+    window.close()
+  }
+})

@@ -221,6 +221,9 @@ A streamed fragment re-renders only its own row: the collection around it render
 again only when its rows, windows or refresh state change, or a row's other values
 (such as its status) change, and the page's charged cost moves by that row's size
 change, so per-fragment work does not grow with the resident page (GEN-170).
+Streamed fragments render their row at most once per animation frame, and the row's
+Markdown parses only its blocks that can still change, so per-fragment work does not
+grow with the message either; any other change to the row renders at once (GEN-176).
 
 If replacement admission fails, retain the last validated body and its matching
 dropped-byte notice, show local Retry and withhold Copy until the current body is
