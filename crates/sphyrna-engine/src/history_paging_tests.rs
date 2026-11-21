@@ -397,6 +397,21 @@ fn submitted_question_receipts_are_bounded_and_keep_exact_answers() {
 }
 
 #[test]
+fn saved_completed_item_reuses_the_original_body() {
+    use std::borrow::Borrow;
+
+    let completed = item(
+        "session",
+        "turn",
+        1,
+        ItemKind::AssistantMessage,
+        "🦀 answer\n".repeat(10_000),
+    );
+    let saved = super::history_store::saved_item(&completed);
+    assert!(std::ptr::eq(Borrow::<Item>::borrow(&saved), &completed));
+}
+
+#[test]
 fn unfinished_bodies_never_reach_the_new_chunk_tables() {
     let mut store = HistoryStore::memory().unwrap();
     let (session, _, _) = populated(&mut store);
@@ -430,8 +445,8 @@ fn unfinished_bodies_never_reach_the_new_chunk_tables() {
         )
         .unwrap();
     assert_eq!(
-        super::history_canonical::item(&store.connection, &unfinished.id).unwrap(),
-        super::history_store::saved_item(&unfinished)
+        &super::history_canonical::item(&store.connection, &unfinished.id).unwrap(),
+        super::history_store::saved_item(&unfinished).as_ref()
     );
     let parts: i64 = store
         .connection

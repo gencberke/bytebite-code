@@ -94,7 +94,7 @@ impl SessionState {
         self.detail.turns.clear();
         self.detail.turns.push(turn);
     }
-    pub fn item(&mut self, item: Item) {
+    pub fn item(&mut self, item: &Item) {
         self.next_item = self.next_item.max(u64::from(item.position) + 1);
         if item.completed && item.kind == ItemKind::AssistantMessage {
             self.completed_assistant_position =
@@ -103,7 +103,7 @@ impl SessionState {
         // TextCompleted can replace the unreferenced assistant while preserving
         // its Work. Keep that provider-owned value only until the Turn settles.
         let preserve_work = item.completed
-            && item.kind == sphyrna_contracts::ItemKind::AssistantMessage
+            && item.kind == ItemKind::AssistantMessage
             && item.work.is_some()
             && item.provider_reference.as_deref().is_none_or(str::is_empty);
         if item.completed {
@@ -122,10 +122,10 @@ impl SessionState {
             if item.completed && !preserve_work {
                 self.detail.items.remove(index);
             } else {
-                self.detail.items[index] = item;
+                self.detail.items[index] = item.clone();
             }
         } else if !item.completed || preserve_work {
-            self.detail.items.push(item);
+            self.detail.items.push(item.clone());
         }
         self.reindex_items();
     }

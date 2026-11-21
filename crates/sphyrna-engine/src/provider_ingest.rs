@@ -664,7 +664,23 @@ fn referenced_item(
     preserve_work: bool,
 ) -> Result<Option<Item>, String> {
     if let Some(item) = existing_item(session, turn_id, reference) {
-        return Ok(Some(item.clone()));
+        return Ok(Some(Item {
+            attachments: item.attachments.clone(),
+            position: item.position,
+            completed: item.completed,
+            id: item.id.clone(),
+            session_id: item.session_id.clone(),
+            turn_id: item.turn_id.clone(),
+            kind: item.kind,
+            text: String::new(),
+            created_at_ms: item.created_at_ms,
+            provider_reference: item.provider_reference.clone(),
+            work: if preserve_work {
+                item.work.clone()
+            } else {
+                None
+            },
+        }));
     }
     let Some(saved) = saved else { return Ok(None) };
     if !saved.completed {

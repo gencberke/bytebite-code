@@ -308,7 +308,7 @@ impl State {
                 .sessions
                 .get_mut(session_id)
                 .ok_or("Session is missing")?
-                .item(item.clone()),
+                .item(item),
             EntityUpdate::RequestChanged {
                 session_id,
                 request,

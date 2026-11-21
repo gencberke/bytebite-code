@@ -2,10 +2,11 @@
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use sphyrna_contracts::{
-    CommandReceipt, EntityUpdate, Item, ItemKind, Project, Session, SessionSummary, Setting,
-    TurnStatus,
+    CommandReceipt, EntityUpdate, FileChange, Item, ItemKind, Project, Session, SessionSummary,
+    Setting, TurnStatus, WorkItem,
 };
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet, hash_map::RandomState},
     fs::{File, OpenOptions},
     path::{Path, PathBuf},
@@ -18,20 +19,39 @@ pub(super) struct SavedHistory {
     pub sessions: Vec<Session>,
 }
 
-// This is the only serialization path for Items, including migration.
-pub(super) fn saved_item(item: &Item) -> Item {
-    let mut item = item.clone();
-    if !item.completed {
-        item.text.clear();
-        if let Some(work) = &mut item.work {
-            work.output.clear();
-            work.output_dropped_bytes = 0;
-            for change in &mut work.changes {
-                change.diff.clear();
-            }
-        }
+// Completed bodies are already durable as supplied. For unfinished Items, build
+// the saved form without copying the transient text, output or diffs.
+pub(super) fn saved_item(item: &Item) -> Cow<'_, Item> {
+    if item.completed {
+        return Cow::Borrowed(item);
     }
-    item
+    Cow::Owned(Item {
+        attachments: item.attachments.clone(),
+        position: item.position,
+        completed: false,
+        id: item.id.clone(),
+        session_id: item.session_id.clone(),
+        turn_id: item.turn_id.clone(),
+        kind: item.kind,
+        text: String::new(),
+        created_at_ms: item.created_at_ms,
+        provider_reference: item.provider_reference.clone(),
+        work: item.work.as_ref().map(|work| WorkItem {
+            title: work.title.clone(),
+            status: work.status,
+            output: String::new(),
+            output_dropped_bytes: 0,
+            changes: work
+                .changes
+                .iter()
+                .map(|change| FileChange {
+                    path: change.path.clone(),
+                    change: change.change.clone(),
+                    diff: String::new(),
+                })
+                .collect(),
+        }),
+    })
 }
 
 pub(super) struct HistoryStore {
