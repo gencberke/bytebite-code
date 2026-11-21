@@ -762,15 +762,51 @@ and release performance still need their own evidence.
   unverified, as before. Release measurements, five runs of every workload
   on the same code (`artifacts/measure/2026-11-21T10-51-31.495Z`): usable
   window 532–795 ms median on the large stores (one first-run outlier of
-  1,982 ms), Sphyrna's share of a send about 45 ms, answer and Stop shown in
-  5–7 ms, streaming median frame 17 ms with only the GEN-179 settle frame
-  over budget, and WebContent memory after a 5 MiB output at 2.3 times its
-  start, over the 1.1 budget ([GEN-35](https://linear.app/gencberke/issue/GEN-35)).
+  1,982 ms), Sphyrna's share of a send about 45 ms, answer and Stop reflected
+  in the DOM within 5–7 ms (the measure reads the DOM update; the next
+  animation frame came 8–20 ms after the click, and no per-action frame time
+  is recorded, so the 100 ms budget holds but "shown" means the DOM),
+  streaming median frame 17 ms with only the GEN-179 settle over budget (one
+  frame of 319–332 ms in nine runs; in the fifth small-fragment run it came as
+  two consecutive frames of 84 and 243 ms at the same point, which the record
+  cannot prove share its cause), and WebContent memory after a 5 MiB output
+  at 2.3 times its start, over the 1.1 budget ([GEN-35](https://linear.app/gencberke/issue/GEN-35)).
   Lock hold stays under the 50 ms maximum in every workload. Its 99th
   percentile is over 5 ms only at startup (6.4 ms median, one 45.6 ms run)
   and in the stream (4.7 ms median, up to 7.1 ms). In both, the percentile is
   a single store open or completion commit in a small sample. The lead reads
   this as no case for splitting the single lock.
+- **Plan implementation review (2026-11-21, `a29a5cc..9af9a72`, GPT-6 /
+  Codex):** findings open. Three defects to close before M1 acceptance:
+  Queue after an unconfirmed Steer resent the Steer
+  ([GEN-183](https://linear.app/gencberke/issue/GEN-183)), an accepted update
+  could start its installer after a refused write or Quit
+  ([GEN-184](https://linear.app/gencberke/issue/GEN-184)), and an approval
+  write could begin after Stop was accepted
+  ([GEN-185](https://linear.app/gencberke/issue/GEN-185)). Product findings
+  went to their issues (GEN-175 settings after reconnect and silent refusals,
+  GEN-181 Queue moving the reader, GEN-154 `Working` after a refused write,
+  GEN-149 the cleanup warning after a successful install,
+  [GEN-186](https://linear.app/gencberke/issue/GEN-186) repeated blocking
+  cleanup). Report corrections: the three-Session controls check runs two
+  answers and a Stop but not the history read in progress or the per-Session
+  error and queue checks the acceptance scenario asks for
+  ([GEN-187](https://linear.app/gencberke/issue/GEN-187)); the frame and
+  control figures above are restated as measured. The quick check, T1–T8 and
+  paged-history records match the final tree, but the release measurement is
+  of the product code before GEN-181 and the full run stopped at 15 of 16, so
+  the full native evidence for the acceptance build that
+  [GEN-148](https://linear.app/gencberke/issue/GEN-148) asks for is still open.
+  Closed the same day, each with a regression test that fails without its
+  fix: GEN-183 (`60c8af0`, which also keeps a queued message from moving the
+  reader), GEN-184 (`08a8b31`), GEN-185 (`3c52762`), GEN-186 (`f3a71d4`),
+  settings after reconnect and Settings refusals (`7a6c1b2`), the working line
+  after a refused write (`b92c4fc`) and the install note (`d4397af`). Quick
+  check 15/15 (`artifacts/check/2026-11-21T12-40-20.172Z`); on a fresh
+  debug build, native `provider-updates`, `application-settings`, `approval`,
+  `question-lifecycle` and C1–C6 passed (`artifacts/native/2026-11-21T12-45-33.890Z`
+  to `12-46-34.415Z`). GEN-187 and
+  GEN-148's full native evidence remain open.
 - **Last review:** the four defects closed on the assembled tree at
   `3c4465c`, each with a regression test that failed before its fix:
   [GEN-150](https://linear.app/gencberke/issue/GEN-150) (`e92f766`; a first
