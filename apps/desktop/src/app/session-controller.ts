@@ -549,7 +549,7 @@ export class SessionController {
   /** Publishes the narrow views of the current state; each notifies only when its data changed. */
   private publish() {
     if (this.closed) return
-    const { snapshot, selected, selectionPending, control, workControl, conversation } = this.state
+    const { snapshot, selected, selectionPending, control, timeline, workControl, conversation } = this.state
     this.sidebar.publish({ sessions: snapshot?.sessions ?? [], projects: snapshot?.projects ?? [] })
     this.frame.publish({
       selected,
@@ -564,11 +564,19 @@ export class SessionController {
     })
     const block = this.block
     const work = selected ? workControl?.sessions[selected] : undefined
+    const previous = this.selectedSession.read()
+    const currentControl = control?.sessionId === selected && control?.epoch === snapshot?.epoch ? control : undefined
+    // The stream gap clears actionable controls, but the same frozen transcript still shows saved status.
+    const workEndedUnsaved =
+      snapshot?.storage?.fault === 'writeFailed' &&
+      (currentControl
+        ? !currentControl.runtimePresent
+        : previous.selected === selected && previous.timeline === timeline && previous.workEndedUnsaved)
     this.selectedSession.publish({
       selected,
       selectionPending,
       control,
-      timeline: this.state.timeline,
+      timeline,
       timelineRevision: this.timelineRevision,
       latestRequest: this.latestRequest,
       historyRead: this.state.historyRead,
@@ -579,7 +587,7 @@ export class SessionController {
       error: this.composerStatus.error ?? this.actionError,
       block,
       restartContinuation: this.restartContinuation,
-      workEndedUnsaved: snapshot?.storage?.fault === 'writeFailed' && control?.runtimePresent === false
+      workEndedUnsaved
     })
     const turn = control?.latestTurn ?? undefined
     this.composerView.publish({

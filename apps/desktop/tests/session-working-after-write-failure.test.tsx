@@ -9,6 +9,7 @@ import type {
   EngineUpdate,
   SessionControl,
   SessionSummary,
+  Snapshot,
   TurnStatus
 } from '../src/generated/contracts'
 
@@ -20,6 +21,10 @@ type Harness = {
       options?: { turns?: number; status?: TurnStatus; summary?: Partial<SessionSummary> }
     ): unknown
     emit(update: EngineUpdate): void
+    resync(): void
+    hold(command: string): { release(): void }
+    fail(command: string, error: Error): () => void
+    snapshot: Snapshot
     controls: Map<string, Partial<Pick<SessionControl, 'runtimePresent' | 'pendingRequests'>>>
   }
   openRealController(engine: unknown): Promise<{ controller: SessionController; close(): void }>
@@ -88,6 +93,8 @@ test('saving stopped leaves the saved Turn readable without claiming that work o
   const { ScriptedEngine, openRealController } = (await import(harnessUrl)) as Harness
   const engine = new ScriptedEngine()
   engine.addSession('open', { turns: 1, status: 'working', summary: { title: 'Open Session' } })
+  engine.addSession('other', { turns: 1, status: 'working', summary: { title: 'Other Session' } })
+  engine.controls.set('other', { runtimePresent: true })
   const approval: ApprovalRequest = {
     id: 'approval-1',
     turnId: 'open-t1',
@@ -145,10 +152,10 @@ test('saving stopped leaves the saved Turn readable without claiming that work o
     assert.ok(container.querySelector('[aria-label="Approval request"]'))
 
     await React.act(async () => {
-      engine.emit({
-        kind: 'storageChanged',
-        storage: { path: '/store', error: 'The disk refused the write.', fault: 'writeFailed' }
-      })
+      const storage = { path: '/store', error: 'The disk refused the write.', fault: 'writeFailed' } as const
+      engine.snapshot = { ...engine.snapshot, storage }
+      engine.controls.set('open', { runtimePresent: false })
+      engine.emit({ kind: 'storageChanged', storage })
       engine.emit({ kind: 'sessionControlChanged', sessionId: 'open', runtimePresent: false })
     })
     await flush()
@@ -165,6 +172,47 @@ test('saving stopped leaves the saved Turn readable without claiming that work o
       for (const subscriber of subscribers) subscriber()
     })
     assert.equal(bar().textContent, 'Working')
+
+    const reconnect = engine.hold('connect')
+    const stopFailing = engine.fail('connect', new Error('Reconnect failed'))
+    try {
+      await React.act(async () => engine.resync())
+      await flush()
+      assert.equal(bar().textContent, 'Working', 'the saved bar stays static during reconnect')
+      assert.equal(turn().querySelector('[data-slot="turn-activity-line"]'), null)
+
+      await React.act(async () => reconnect.release())
+      await flush()
+      assert.match(container.textContent ?? '', /Reconnect failed/)
+      assert.equal(bar().textContent, 'Working', 'the saved bar stays static after reconnect fails')
+      assert.equal(turn().querySelector('[data-slot="turn-activity-line"]'), null)
+    } finally {
+      reconnect.release()
+      stopFailing()
+    }
+
+    await React.act(async () => engine.resync())
+    await flush()
+    assert.equal(bar().textContent, 'Working', 'a refreshed control still reports that the runtime is gone')
+    assert.equal(turn().querySelector('[data-slot="turn-activity-line"]'), null)
+
+    await React.act(async () => app.controller.select('other'))
+    await flush()
+    assert.ok(container.querySelector('[data-turn-id="other-t1"] [data-slot="turn-activity-line"]'))
+
+    await React.act(async () => app.controller.select('open'))
+    await flush()
+    assert.equal(bar().textContent, 'Working')
+
+    await React.act(async () => {
+      engine.snapshot = { ...engine.snapshot, epoch: 'epoch-2', storage: null }
+      engine.controls.set('open', { runtimePresent: true })
+      engine.resync()
+    })
+    await flush()
+    assert.doesNotMatch(container.textContent ?? '', /Saving stopped/i)
+    assert.match(bar().textContent ?? '', /Working for /)
+    assert.ok(turn().querySelector('[data-slot="turn-activity-line"]'))
   } finally {
     await React.act(async () => root.unmount())
     app.close()
