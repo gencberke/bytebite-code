@@ -13,6 +13,7 @@ import { HistoryReceipts } from './history-receipts'
 export function HistoryTurn({
   history,
   turn,
+  active,
   now,
   modelLabel,
   tokensLabel,
@@ -23,6 +24,7 @@ export function HistoryTurn({
 }: {
   history: SessionHistoryState
   turn: TurnOverview
+  active: boolean
   now: number
   modelLabel(id: string): string
   tokensLabel?: string
@@ -32,10 +34,11 @@ export function HistoryTurn({
   kept?: ReactNode
 }) {
   const sequence = history.turns.sequenceFor(turn.id) ?? 0
-  const active = turn.status === 'working' || turn.status === 'stopping'
+  const unsettled = turn.status === 'working' || turn.status === 'stopping'
   const model = useHistoryText(history, turn.modelId, sequence)
   const error = useHistoryText(history, turn.error ?? turn.modelId, sequence, !!turn.error)
-  const seconds = Math.max(0, Math.floor(((turn.settledAtMs ?? now) - turn.startedAtMs) / 1000))
+  const end = turn.settledAtMs ?? (unsettled && !active ? undefined : now)
+  const seconds = end === undefined ? undefined : Math.max(0, Math.floor((end - turn.startedAtMs) / 1000))
   return (
     <div data-session-id={history.scope.sessionId} data-turn-id={turn.id} data-turn-status={turn.status}>
       <SessionTurn
@@ -50,13 +53,13 @@ export function HistoryTurn({
         }
         bar={{
           status: turn.status,
-          durationLabel: turnDurationLabel(seconds),
+          durationLabel: seconds === undefined ? undefined : turnDurationLabel(seconds),
           model: model.text === undefined ? undefined : modelLabel(model.text),
           tokensLabel
         }}
         work={
           <>
-            <HistoryWork history={history} turn={turn} />
+            <HistoryWork history={history} turn={turn} active={active} />
             {workFooter}
           </>
         }
@@ -67,7 +70,7 @@ export function HistoryTurn({
             <HistoryNotices history={history} turn={turn} />
             <HistoryReceipts history={history} turn={turn} />
             {kept}
-            {active ? null : (
+            {unsettled ? null : (
               <HistoryContent view={error} onRetry={error.retry}>
                 <TurnOutcomeNotice
                   status={turn.status === 'working' || turn.status === 'stopping' ? 'completed' : turn.status}

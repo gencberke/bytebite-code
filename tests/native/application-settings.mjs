@@ -92,6 +92,9 @@ export async function applicationSettings(app, capture) {
   await outputIsOpen()
 
   await app.close()
+  const originalScenario = app.scenario
+  // The first launch supplies saved tool output; the next uses the same store and a peer awaiting approval.
+  app.scenario = 'approval-command'
   await app.open()
   await openHistory(session, turn)
   await openTurn()
@@ -100,6 +103,24 @@ export async function applicationSettings(app, capture) {
   await status('saved')
   assert.equal(await auto().getAttribute('aria-checked'), 'true')
   await capture.narrow()
+  await closeSettings()
+
+  const waitingPrompt = 'Keep this saved message while its command waits for approval'
+  await app.newSession()
+  await app.setup()
+  await app.send(waitingPrompt)
+  await app.approval()
+  const { session: waitingSession, turn: waitingTurn } = await app.identity()
+  assert.notEqual(waitingSession, session)
+  const waiting = () =>
+    app.browser.$(`[data-session-id="${waitingSession}"][data-turn-id="${waitingTurn}"][data-turn-status="working"]`)
+  const awaiting = () => waiting().$('[data-slot="awaiting-request-row"]')
+  const waitingBar = () => waiting().$('[data-slot="turn-bar"]')
+  await awaiting().waitForDisplayed()
+  assert.match(await awaiting().getText(), /Awaiting approval/)
+  assert.match(await waitingBar().getText(), /^Working for /)
+  await app.capture('settings-before-write-fault')
+
   await navigate('Session view')
   await assertChoice('Tool calls', 'Open')
   await assertChoice('Command output', 'Open')
@@ -140,6 +161,16 @@ export async function applicationSettings(app, capture) {
   const message = app.browser.$('textarea[aria-label="Message"]')
   assert.equal(await message.getProperty('readOnly'), true)
   assert.equal(await message.getAttribute('placeholder'), 'Saving stopped. Restart Sphyrna to send')
+  await until(
+    async () =>
+      (await waitingBar().getText()) === 'Working' &&
+      !(await awaiting().isExisting()) &&
+      !(await app.browser.$('[aria-label="Approval request"]').isExisting()),
+    'unsaved runtime end shows only the saved Turn status'
+  )
+  assert.equal(await waitingBar().$('.text-shimmer').isExisting(), false)
+  assert.equal(await waiting().$('[data-slot="turn-activity-line"]').isExisting(), false)
+  assert.ok((await waiting().getText()).includes(waitingPrompt))
   await app.capture('settings-storage-fault')
 
   // Committed history stays readable while the write fault latches. Leaving the Session
@@ -154,6 +185,7 @@ export async function applicationSettings(app, capture) {
 
   // The write fault latches until the engine reopens; relaunch before making another edit.
   await app.close()
+  app.scenario = originalScenario
   await app.open()
   await openHistory(session, turn)
   await openTurn()
@@ -171,6 +203,6 @@ export async function applicationSettings(app, capture) {
   await openTurn()
   await runIs(false)
   app.result.assertions.push(
-    'General and Session view autosave through the real engine and survive Quit and relaunch. A SQLite write fault leaves the draft and performs no settings write on save or Retry. History reports the fault until relaunch, yet the original Turn reopens from saved history with the last committed detail choice before relaunch. After relaunch a new save changes the rendered Turn.'
+    'General and Session view autosave through the real engine and survive Quit and relaunch. A SQLite write fault leaves the draft and performs no settings write on save or Retry. The waiting Turn keeps its saved message and status while its approval, live activity, and elapsed timer disappear. The original Turn reopens with the last committed detail choice before relaunch. After relaunch a new save changes the rendered Turn.'
   )
 }

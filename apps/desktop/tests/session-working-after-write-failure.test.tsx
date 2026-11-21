@@ -4,7 +4,13 @@ import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { JSDOM } from 'jsdom'
 import type { SessionController } from '../src/app/session-controller'
-import type { EngineUpdate, SessionControl, SessionSummary, TurnStatus } from '../src/generated/contracts'
+import type {
+  ApprovalRequest,
+  EngineUpdate,
+  SessionControl,
+  SessionSummary,
+  TurnStatus
+} from '../src/generated/contracts'
 
 // The real source over a scripted engine (tests/app); typed here only as far as this test uses it.
 type Harness = {
@@ -14,7 +20,7 @@ type Harness = {
       options?: { turns?: number; status?: TurnStatus; summary?: Partial<SessionSummary> }
     ): unknown
     emit(update: EngineUpdate): void
-    controls: Map<string, Partial<Pick<SessionControl, 'runtimePresent'>>>
+    controls: Map<string, Partial<Pick<SessionControl, 'runtimePresent' | 'pendingRequests'>>>
   }
   openRealController(engine: unknown): Promise<{ controller: SessionController; close(): void }>
   sessionSummary(id: string, patch?: Partial<SessionSummary>): SessionSummary
@@ -29,12 +35,7 @@ registerHooks({
   }
 })
 
-/**
- * A refused write stops the Session's work, but the Turn's saved status can no longer change
- * from `working`. Once the runtime is gone the timeline must not still say the Turn works
- * (GEN-154, plan review of 9af9a72).
- */
-test('a Turn whose runtime ended after saving stopped no longer shows as working', async () => {
+test('saving stopped leaves the saved Turn readable without claiming that work or an approval is still live', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
   const window = dom.window
   class ResizeObserverStub {
@@ -58,6 +59,7 @@ test('a Turn whose runtime ended after saving stopped no longer shows as working
     ['document', window.document],
     ['navigator', window.navigator],
     ['HTMLElement', window.HTMLElement],
+    ['HTMLButtonElement', window.HTMLButtonElement],
     ['Element', window.Element],
     ['Node', window.Node],
     ['KeyboardEvent', window.KeyboardEvent],
@@ -81,23 +83,56 @@ test('a Turn whose runtime ended after saving stopped no longer shows as working
   const { createRoot } = await import('react-dom/client')
   const { SessionScreen } = await import('../src/screens/session-screen')
   const { TooltipProvider } = await import('../src/components/ui/tooltip')
+  const { PresentationClock } = await import('../src/lib/presentation-clock')
 
   const { ScriptedEngine, openRealController } = (await import(harnessUrl)) as Harness
   const engine = new ScriptedEngine()
   engine.addSession('open', { turns: 1, status: 'working', summary: { title: 'Open Session' } })
-  engine.controls.set('open', { runtimePresent: true })
+  const approval: ApprovalRequest = {
+    id: 'approval-1',
+    turnId: 'open-t1',
+    providerReference: 'request-1',
+    itemId: null,
+    title: 'Permission to run',
+    subject: 'Read the test result',
+    isCommand: false,
+    reason: '',
+    scope: '',
+    details: '',
+    options: [{ id: 'once', label: 'Run once', detail: '' }],
+    status: 'pending',
+    selectedOption: null,
+    responseSubmitted: false,
+    uncertain: false,
+    question: null
+  }
+  engine.controls.set('open', { runtimePresent: true, pendingRequests: [approval] })
   const app = await openRealController(engine)
   const container = window.document.getElementById('root')!
   const root = createRoot(container)
   const flush = async () => {
     for (let round = 0; round < 20; round++) await React.act(() => setImmediate())
   }
-  const activity = () => container.querySelector('[data-turn-id="open-t1"] [data-slot="turn-activity-line"]')
+  let now = 10_001
+  const subscribers = new Set<() => void>()
+  const clock = {
+    now: () => now,
+    subscribe(listener: () => void) {
+      subscribers.add(listener)
+      return () => {
+        subscribers.delete(listener)
+      }
+    }
+  }
+  const turn = () => container.querySelector('[data-turn-id="open-t1"]')!
+  const bar = () => turn().querySelector('[data-slot="turn-bar"]')!
   try {
     await React.act(async () => {
       root.render(
         <TooltipProvider>
-          <SessionScreen controller={app.controller} />
+          <PresentationClock.Provider value={clock}>
+            <SessionScreen controller={app.controller} />
+          </PresentationClock.Provider>
         </TooltipProvider>
       )
     })
@@ -105,7 +140,9 @@ test('a Turn whose runtime ended after saving stopped no longer shows as working
       await app.controller.select('open')
     })
     await flush()
-    assert.match(activity()?.textContent ?? '', /Working/, 'a running Turn shows that it works')
+    assert.match(turn().textContent ?? '', /Awaiting approval:.*Read the test result/)
+    assert.match(bar().textContent ?? '', /Working for 10s/)
+    assert.ok(container.querySelector('[aria-label="Approval request"]'))
 
     await React.act(async () => {
       engine.emit({
@@ -116,8 +153,18 @@ test('a Turn whose runtime ended after saving stopped no longer shows as working
     })
     await flush()
     assert.match(container.textContent ?? '', /Saving stopped/i)
-    // Compare text, never a DOM node: a failing assertion would try to print the whole document.
-    assert.equal(activity()?.textContent ?? null, null, 'the stopped Turn no longer says it works')
+    assert.equal(Boolean(container.querySelector('[aria-label="Approval request"]')), false)
+    assert.doesNotMatch(turn().textContent ?? '', /Awaiting approval/)
+    assert.equal(Boolean(turn().querySelector('[data-slot="turn-activity-line"]')), false)
+    assert.equal(turn().getAttribute('data-turn-status'), 'working')
+    assert.equal(bar().textContent, 'Working')
+    assert.equal(Boolean(bar().querySelector('.text-shimmer')), false)
+
+    await React.act(async () => {
+      now += 60_000
+      for (const subscriber of subscribers) subscriber()
+    })
+    assert.equal(bar().textContent, 'Working')
   } finally {
     await React.act(async () => root.unmount())
     app.close()

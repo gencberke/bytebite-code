@@ -100,7 +100,8 @@ export function OpenSessionDock({
               </div>
             ))
         : null}
-      {activeTasks &&
+      {!view.workEndedUnsaved &&
+      activeTasks &&
       (turn?.status === 'working' || turn?.status === 'stopping') &&
       !questions.some((q) => q.status === 'pending') ? (
         <DockedTaskList key={turn.id} list={activeTasks} />

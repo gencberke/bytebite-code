@@ -47,13 +47,14 @@ export function OpenSessionTimeline({
       {notices}
       {session && managed && !session.projectId ? <WorkspaceSessionNotice workspace={session.workspace} /> : null}
       {view.timeline?.turns.entries().map((row) => {
-        // A Turn saved as working whose runtime ended after saving stopped is not shown as working.
+        // Saved status can outlive the runtime after a write fault.
         const active = (row.status === 'working' || row.status === 'stopping') && !view.workEndedUnsaved
-        const pending =
-          view.control?.pendingRequests.filter((request) => request.turnId === row.id && !request.question) ?? []
-        const pendingQuestions = questions.filter(
-          (request) => request.turnId === row.id && request.status === 'pending'
-        )
+        const pending = view.workEndedUnsaved
+          ? []
+          : (view.control?.pendingRequests.filter((request) => request.turnId === row.id && !request.question) ?? [])
+        const pendingQuestions = view.workEndedUnsaved
+          ? []
+          : questions.filter((request) => request.turnId === row.id && request.status === 'pending')
         const artifacts = { tasks: active ? undefined : turnTaskList(row.progress?.tasks) }
         const recovery = restartContinuation?.turnId === row.id ? restartContinuation : undefined
         return (
@@ -61,6 +62,7 @@ export function OpenSessionTimeline({
             key={row.id}
             history={view.timeline!}
             turn={row}
+            active={active}
             now={now}
             modelLabel={modelLabel}
             tokensLabel={turnTokensLabel(row.progress?.usage)}

@@ -273,8 +273,16 @@ const LiveTool = memo(function LiveTool({
   return <Tool history={history} item={row.value} sequence={row.sequence} active={active} />
 })
 
-export function HistoryWork({ history, turn }: { history: SessionHistoryState; turn: TurnOverview }) {
-  const active = turn.status === 'working' || turn.status === 'stopping'
+export function HistoryWork({
+  history,
+  turn,
+  active
+}: {
+  history: SessionHistoryState
+  turn: TurnOverview
+  active: boolean
+}) {
+  const unsettled = turn.status === 'working' || turn.status === 'stopping'
   const page = useHistoryChild(
     history,
     `items:${turn.id}`,
@@ -282,8 +290,8 @@ export function HistoryWork({ history, turn }: { history: SessionHistoryState; t
     (expected) => history.releaseItems(turn.id, 'all', expected)
   )
   return (
-    <HistoryCollection page={page} first={active ? 'latest' : 'first'}>
-      {(rows) => <WorkRows history={history} turn={turn} page={page} rows={rows} />}
+    <HistoryCollection page={page} first={unsettled ? 'latest' : 'first'}>
+      {(rows) => <WorkRows history={history} turn={turn} page={page} rows={rows} active={active} />}
     </HistoryCollection>
   )
 }
@@ -293,14 +301,15 @@ function WorkRows({
   history,
   turn,
   page,
-  rows
+  rows,
+  active
 }: {
   history: SessionHistoryState
   turn: TurnOverview
   page: HistoryPageState<HistoryItem>
   rows: HistoryItem[]
+  active: boolean
 }) {
-  const active = turn.status === 'working' || turn.status === 'stopping'
   const previous = useRef<Array<{ key: string; first: number; last: number }>>([])
   const groups: HistoryItem[][] = []
   let adjacentTools = false

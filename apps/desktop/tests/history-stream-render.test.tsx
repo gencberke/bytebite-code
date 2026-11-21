@@ -172,7 +172,7 @@ test('streaming into one message renders that message and nothing around it', as
           composer={null}
           timeline={
             <div data-turn-id="turn">
-              <HistoryWork history={history} turn={turn} />
+              <HistoryWork history={history} turn={turn} active />
             </div>
           }
         />
