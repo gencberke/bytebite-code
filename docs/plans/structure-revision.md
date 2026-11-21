@@ -857,3 +857,21 @@ and release performance still need their own evidence.
   three-Session test gap. The full native run (GEN-148), installed-app
   acceptance (GEN-29), and the recorded frame and memory budgets
   (GEN-179, GEN-35) keep their own checks.
+- **Release 0.1.0 evidence (2026-11-21, `5b75a44`, Claude Opus 5.5 /
+  Claude Code), at the owner's word:** the full native run
+  (`artifacts/native/2026-11-21T17-15-10.084Z`) passed codex, history,
+  foundation, paged-history, continuation, controls, claude and the test
+  adapter. Closeout passed except one `provider-update-outdated` popover that
+  did not open after Settings closed; the four provider-update cases passed
+  alone (`artifacts/native/2026-11-21T17-28-15.789Z`). Projects stays
+  unverified for the folder chooser, `attachments-native-pick` for the
+  picker, and WM-Codex and WM-Claude still cannot raise their hidden window
+  ([GEN-189](https://linear.app/gencberke/issue/GEN-189)). Release
+  measurements, five runs each (`artifacts/measure/2026-11-21T17-33-08.140Z`):
+  usable window 501 and 678 ms median on the large stores, Sphyrna's share of
+  a send 48–52 ms, answer and Stop shown in 5–6 ms, lock hold 99th
+  percentile within 5 ms except the stream (5.5 ms median, as before), lock
+  hold maximum within 50 ms except one memory run at 56 ms (median 27.6 ms).
+  Still over budget, as before: the streaming settle frame (317–318 ms
+  median, GEN-179) and WebContent memory after a 5 MiB output at 2.4 times
+  its start (GEN-35).

@@ -132,6 +132,14 @@ Three tests and two fixtures match the old name and change with it
    owner's waiting reviews. Then tag `v0.1.0` and push it, at the owner's
    word.
 
+State on 2026-11-21: steps 1–4 are done. The full native run and the
+release measurements on `5b75a44` are recorded in the
+[structure revision](structure-revision.md#implementation-review). The package
+built from `5b75a44` passed its checks and is installed as
+`/Applications/ByteBite Code.app`, not yet launched, so the owner's first
+launch opens the first run on an empty store. The installed-app checks of
+step 5 and acceptance wait for that launch.
+
 Steps 2 and 3 touch different files and may run side by side; `tests/native`
 and `scripts/` have one writer at a time.
 
