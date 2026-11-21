@@ -247,6 +247,8 @@ new terminal suffix in the same pass while existing blocks keep their positions.
 Cross-block references still use a whole-document parse (GEN-179).
 Each layout settle uses the same scroll geometry to classify movement and
 follow the end. Following a viewport already at the end needs no scroll call.
+Turn duration ticks update the bar that displays elapsed time. A recorded
+duration stays fixed, and a clock tick alone leaves transcript layout untouched.
 
 If replacement admission fails, retain the last validated body and its matching
 dropped-byte notice, show local Retry and withhold Copy until the current body is

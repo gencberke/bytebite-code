@@ -24,7 +24,6 @@ export function OpenSessionTimeline({
   view,
   notices,
   managed,
-  now,
   modelLabel,
   questions,
   block,
@@ -34,7 +33,6 @@ export function OpenSessionTimeline({
   view: SelectedSessionView
   notices: ReactNode
   managed: boolean
-  now: number
   modelLabel: ModelLabel
   questions: SessionQuestions
   block: ReturnType<typeof shownBlock>
@@ -63,7 +61,6 @@ export function OpenSessionTimeline({
             history={view.timeline!}
             turn={row}
             active={active}
-            now={now}
             modelLabel={modelLabel}
             tokensLabel={turnTokensLabel(row.progress?.usage)}
             attachments={savedMessageAttachments(row.userMessage)}

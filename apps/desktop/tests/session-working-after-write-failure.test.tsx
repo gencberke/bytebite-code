@@ -43,6 +43,15 @@ registerHooks({
 test('saving stopped leaves the saved Turn readable without claiming that work or an approval is still live', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
   const window = dom.window
+  const scrollHeight = Object.getOwnPropertyDescriptor(window.Element.prototype, 'scrollHeight')!
+  let heightReads = 0
+  Object.defineProperty(window.Element.prototype, 'scrollHeight', {
+    ...scrollHeight,
+    get: function (this: Element) {
+      if (this.getAttribute('data-slot') === 'history-scroll') heightReads++
+      return scrollHeight.get!.call(this)
+    }
+  })
   class ResizeObserverStub {
     observe() {}
     unobserve() {}
@@ -94,6 +103,7 @@ test('saving stopped leaves the saved Turn readable without claiming that work o
   const engine = new ScriptedEngine()
   engine.addSession('open', { turns: 1, status: 'working', summary: { title: 'Open Session' } })
   engine.addSession('other', { turns: 1, status: 'working', summary: { title: 'Other Session' } })
+  engine.addSession('saved', { turns: 3, status: 'completed', summary: { title: 'Saved Session' } })
   engine.controls.set('other', { runtimePresent: true })
   const approval: ApprovalRequest = {
     id: 'approval-1',
@@ -133,6 +143,11 @@ test('saving stopped leaves the saved Turn readable without claiming that work o
   }
   const turn = () => container.querySelector('[data-turn-id="open-t1"]')!
   const bar = () => turn().querySelector('[data-slot="turn-bar"]')!
+  const tick = (elapsed: number) =>
+    React.act(async () => {
+      now += elapsed
+      for (const subscriber of subscribers) subscriber()
+    })
   try {
     await React.act(async () => {
       root.render(
@@ -150,6 +165,10 @@ test('saving stopped leaves the saved Turn readable without claiming that work o
     assert.match(turn().textContent ?? '', /Awaiting approval:.*Read the test result/)
     assert.match(bar().textContent ?? '', /Working for 10s/)
     assert.ok(container.querySelector('[aria-label="Approval request"]'))
+    const activeHeightReads = heightReads
+    await tick(1000)
+    assert.match(bar().textContent ?? '', /Working for 11s/)
+    assert.equal(heightReads, activeHeightReads, 'the changing Turn duration leaves transcript geometry alone')
 
     await React.act(async () => {
       const storage = { path: '/store', error: 'The disk refused the write.', fault: 'writeFailed' } as const
@@ -167,11 +186,10 @@ test('saving stopped leaves the saved Turn readable without claiming that work o
     assert.equal(bar().textContent, 'Working')
     assert.equal(Boolean(bar().querySelector('.text-shimmer')), false)
 
-    await React.act(async () => {
-      now += 60_000
-      for (const subscriber of subscribers) subscriber()
-    })
+    const frozenHeightReads = heightReads
+    await tick(60_000)
     assert.equal(bar().textContent, 'Working')
+    assert.equal(heightReads, frozenHeightReads, 'a frozen transcript does not measure scrolling on ticks')
 
     const reconnect = engine.hold('connect')
     const stopFailing = engine.fail('connect', new Error('Reconnect failed'))
@@ -213,6 +231,15 @@ test('saving stopped leaves the saved Turn readable without claiming that work o
     assert.doesNotMatch(container.textContent ?? '', /Saving stopped/i)
     assert.match(bar().textContent ?? '', /Working for /)
     assert.ok(turn().querySelector('[data-slot="turn-activity-line"]'))
+    await React.act(async () => app.controller.select('saved'))
+    await flush()
+    assert.match(
+      container.querySelector('[data-turn-id="saved-t1"] [data-slot="turn-bar"]')?.textContent ?? '',
+      /Worked for 0s/
+    )
+    const savedHeightReads = heightReads
+    for (let second = 0; second < 5; second++) await tick(1000)
+    assert.equal(heightReads, savedHeightReads, 'settled history does no transcript layout work across five ticks')
   } finally {
     await React.act(async () => root.unmount())
     app.close()

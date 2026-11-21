@@ -45,8 +45,10 @@ export type ToolRunView = {
 
 export type TurnBarView = {
   status: 'working' | 'stopping' | 'completed' | 'interrupted' | 'failed'
-  /** "12s", "1m 2s". Absent if saving stopped before the Turn's end was recorded. */
+  /** A preformatted duration, such as "12s" or "1m 2s". */
   durationLabel?: string
+  /** Timestamp-based duration. A Turn without a recorded end can show a live elapsed time. */
+  duration?: { startedAtMs: number; settledAtMs: number | null }
   /** Shown after the turn settles. */
   model?: string
   tokensLabel?: string

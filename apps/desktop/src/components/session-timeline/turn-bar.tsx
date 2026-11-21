@@ -1,7 +1,9 @@
 import { ChevronRight } from 'lucide-react'
 import { RowButton } from '@/components/ui/row-button'
 import { cn } from '@/lib/class-names'
+import { usePresentationTime } from '@/lib/presentation-clock'
 import type { TurnBarView } from './timeline-view'
+import { turnDurationLabel } from './turn-wording'
 
 const statusText: Record<TurnBarView['status'], readonly [label: string, beforeDuration: string]> = {
   working: ['Working', 'for'],
@@ -25,8 +27,13 @@ type TurnBarProps = {
  */
 export function TurnBar({ bar, expanded, onToggle }: TurnBarProps) {
   const settled = bar.status !== 'working' && bar.status !== 'stopping'
+  const { duration } = bar
+  const now = usePresentationTime('tick', duration?.settledAtMs === null)
+  const durationLabel = duration
+    ? turnDurationLabel(Math.max(0, Math.floor(((duration.settledAtMs ?? now) - duration.startedAtMs) / 1000)))
+    : bar.durationLabel
   const [label, beforeDuration] = statusText[bar.status]
-  const parts = [bar.durationLabel ? `${label} ${beforeDuration} ${bar.durationLabel}` : label]
+  const parts = [durationLabel ? `${label} ${beforeDuration} ${durationLabel}` : label]
   if (settled && bar.model) parts.push(bar.model)
   if (settled && bar.tokensLabel) parts.push(bar.tokensLabel)
   const text = parts.join(' · ')
@@ -40,7 +47,7 @@ export function TurnBar({ bar, expanded, onToggle }: TurnBarProps) {
     return (
       <div data-slot="turn-bar" className={className}>
         {rule}
-        <span className={cn('min-w-0 truncate', !settled && bar.durationLabel && 'text-shimmer')}>{text}</span>
+        <span className={cn('min-w-0 truncate', !settled && durationLabel && 'text-shimmer')}>{text}</span>
         {rule}
       </div>
     )

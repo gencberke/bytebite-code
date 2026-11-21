@@ -61,6 +61,7 @@ test('settlement moves the authoritative reply beneath kept content with its bod
   const { createRoot } = await import('react-dom/client')
   const { HistoryTurn } = await import('../src/screens/history-turn')
   const { TooltipProvider } = await import('../src/components/ui/tooltip')
+  const { PresentationClock } = await import('../src/lib/presentation-clock')
   const { SessionHistoryState } = await import('../src/app/session-history-state')
   const { HistoryCacheBudget, HistoryReadPool } = await import('../src/app/history-cache-budget')
 
@@ -125,19 +126,21 @@ test('settlement moves the authoritative reply beneath kept content with its bod
   const replacement = newHistory('new epoch')
   const container = document.getElementById('root')!
   const root = createRoot(container)
+  const clock = { now: () => 1000, subscribe: () => () => {} }
   const show = async (value: TurnOverview, selected = history) =>
     React.act(async () => {
       root.render(
         <React.StrictMode>
           <TooltipProvider>
-            <HistoryTurn
-              history={selected}
-              turn={value}
-              active={value.status === 'working'}
-              now={1000}
-              modelLabel={(id) => id}
-              kept={<div data-kept>Kept content</div>}
-            />
+            <PresentationClock.Provider value={clock}>
+              <HistoryTurn
+                history={selected}
+                turn={value}
+                active={value.status === 'working'}
+                modelLabel={(id) => id}
+                kept={<div data-kept>Kept content</div>}
+              />
+            </PresentationClock.Provider>
           </TooltipProvider>
         </React.StrictMode>
       )
