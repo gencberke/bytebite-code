@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type ReactElement,
   type ReactNode
 } from 'react'
 import Markdown, { defaultUrlTransform, type Components, type UrlTransform } from 'react-markdown'
@@ -167,6 +168,11 @@ const MarkdownSource = memo(function MarkdownSource({ text, runs }: { text: stri
   )
 })
 
+/** Render the prepared terminal tail, keeping the same owner if its source changes. */
+const TerminalMarkdown = memo(function TerminalMarkdown({ text, markup }: { text: string; markup?: ReactElement }) {
+  return markup ?? Markdown({ children: text, remarkPlugins, components, urlTransform: chatUrlTransform })
+})
+
 /**
  * The whole text rendered as one document. Settled messages render this way, and so does
  * streamed text whose meaning crosses blocks (reference-style links, footnotes).
@@ -255,23 +261,25 @@ function StreamedMarkdown({ text, fadeWords }: { text: string; fadeWords?: boole
   // discards leaves nothing wrong behind: text that does not extend it starts again.
   const blocks = useRef<MarkdownBlocks | undefined>(undefined)
   const committed = useRef<{ blocks: MarkdownBlocks; tailFrom?: number } | undefined>(undefined)
-  blocks.current = advanceMarkdownBlocks(blocks.current, text)
-  const current = blocks.current
-  const groups = useMemo(() => markdownBlockGroups(current), [current])
   const before = committed.current
-  let tailFrom: number | undefined
-  if (
+  const firstNew =
     !fadeWords &&
     before &&
     !before.blocks.whole &&
-    !current.whole &&
-    (current === before.blocks || text.startsWith(before.blocks.source))
-  ) {
-    // Parse a terminal burst as one document. Existing block owners, including the
-    // last open paragraph, still receive their own text at the same positions.
-    const firstNew = before.tailFrom ?? before.blocks.sealedCount + before.blocks.open.length
-    if (firstNew + 1 < current.sealedCount + current.open.length) tailFrom = firstNew
-  }
+    (text === before.blocks.source || text.startsWith(before.blocks.source))
+      ? (before.tailFrom ?? before.blocks.sealedCount + before.blocks.open.length)
+      : undefined
+  blocks.current = advanceMarkdownBlocks(
+    blocks.current,
+    text,
+    firstNew === undefined ? undefined : { firstBlock: firstNew, components, urlTransform: chatUrlTransform }
+  )
+  const current = blocks.current
+  const groups = useMemo(() => markdownBlockGroups(current), [current])
+  const tailFrom =
+    firstNew !== undefined && !current.whole && firstNew + 1 < current.sealedCount + current.open.length
+      ? firstNew
+      : undefined
   useLayoutEffect(() => {
     committed.current = { blocks: current, tailFrom }
   }, [current, tailFrom])
@@ -287,7 +295,10 @@ function StreamedMarkdown({ text, fadeWords }: { text: string; fadeWords?: boole
       {settled && (
         <>
           {'\n'}
-          <MarkdownSource text={settled.tail} />
+          <TerminalMarkdown
+            text={settled.tail}
+            markup={current.terminalTail?.firstBlock === tailFrom ? current.terminalTail?.markup : undefined}
+          />
         </>
       )}
     </>

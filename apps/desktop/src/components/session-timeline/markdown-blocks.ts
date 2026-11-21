@@ -1,5 +1,6 @@
-import Markdown from 'react-markdown'
+import Markdown, { type Components, type UrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import type { ReactElement } from 'react'
 
 /** How many blocks render as one memoized group, so an update re-renders one group, not every block. */
 export const MARKDOWN_BLOCK_GROUP = 64
@@ -27,6 +28,8 @@ export type MarkdownBlocks = {
   openStart: number
   /** The blocks from `openStart` on: the last block, and before it one whose end is not settled yet. */
   open: string[]
+  /** The previously unmounted terminal blocks, rendered by the boundary parse. */
+  terminalTail?: { firstBlock: number; markup: ReactElement }
 }
 
 type MdastNode = {
@@ -34,36 +37,50 @@ type MdastNode = {
   position?: { start: { offset?: number } }
   children?: MdastNode[]
 }
-type Found = { offsets: number[]; crossing: boolean }
+type Found = { offsets: number[]; crossing: boolean; renderedTail: boolean }
+type TailRender = { firstBlock: number; components: Components; urlTransform: UrlTransform }
 
 const crossingTypes = new Set(['definition', 'footnoteDefinition'])
 
-/** Records where each top-level block starts and whether any node's meaning crosses blocks; renders nothing. */
-function captureTopLevelBlocks(found: Found) {
+/** Capture block boundaries and keep only an eligible terminal tail for the HTML pass. */
+function captureTopLevelBlocks(found: Found, text: string, firstBlock?: number) {
   return (tree: MdastNode) => {
-    const stack = [...(tree.children ?? [])]
-    for (const child of tree.children ?? []) found.offsets.push(child.position?.start.offset ?? 0)
+    const children = tree.children ?? []
+    const stack = [...children]
+    let firstTailNode: number | undefined
+    for (const [index, child] of children.entries()) {
+      const offset = child.position?.start.offset ?? 0
+      // Keep a block's indentation along with its source.
+      const start = offset > 0 ? text.lastIndexOf('\n', offset - 1) + 1 : 0
+      if (start === found.offsets.at(-1)) continue
+      if (found.offsets.length === firstBlock) firstTailNode = index
+      found.offsets.push(start)
+    }
     while (stack.length && !found.crossing) {
       const node = stack.pop()!
       if (crossingTypes.has(node.type)) found.crossing = true
       if (node.children) stack.push(...node.children)
     }
-    // Only the block structure is needed: skip building HTML and React elements.
-    tree.children = []
+    found.renderedTail =
+      !found.crossing &&
+      firstBlock !== undefined &&
+      firstTailNode !== undefined &&
+      found.offsets.length > firstBlock + 1
+    // Ordinary updates need only the boundaries. Existing terminal blocks keep their own DOM owners.
+    tree.children = found.renderedTail ? children.slice(firstTailNode) : []
   }
 }
 
 /** Line starts of the top-level blocks in `text`, from react-markdown's own parser (remark with GFM). */
-function topLevelBlocks(text: string): Found {
-  const found: Found = { offsets: [], crossing: false }
-  Markdown({ children: text, remarkPlugins: [remarkGfm, [captureTopLevelBlocks, found]] })
-  const starts: number[] = []
-  for (const offset of found.offsets) {
-    // A block starts at the beginning of its line, so it keeps its own indentation.
-    const start = offset > 0 ? text.lastIndexOf('\n', offset - 1) + 1 : 0
-    if (start !== starts.at(-1)) starts.push(start)
-  }
-  return { offsets: starts, crossing: found.crossing }
+function topLevelBlocks(text: string, tail?: TailRender) {
+  const found: Found = { offsets: [], crossing: false, renderedTail: false }
+  const markup = Markdown({
+    children: text,
+    remarkPlugins: [remarkGfm, [captureTopLevelBlocks, found, text, tail?.firstBlock]],
+    components: tail?.components,
+    urlTransform: tail?.urlTransform
+  })
+  return { offsets: found.offsets, crossing: found.crossing, markup: found.renderedTail ? markup : undefined }
 }
 
 /** Appends to an array shared with earlier states, copying first if another state already extended it. */
@@ -92,13 +109,22 @@ const empty: MarkdownBlocks = {
  * until then that line could still turn into something that joins the block before it
  * (`2` becoming the list item `2.`). Blocks once closed by a complete line never reopen.
  */
-export function advanceMarkdownBlocks(previous: MarkdownBlocks | undefined, text: string): MarkdownBlocks {
+export function advanceMarkdownBlocks(
+  previous: MarkdownBlocks | undefined,
+  text: string,
+  terminal?: TailRender
+): MarkdownBlocks {
   if (previous && previous.source === text) return previous
   const extending = previous !== undefined && text.startsWith(previous.source)
   if (extending && previous.whole) return { ...previous, source: text, open: [text] }
   const base = extending ? previous : { ...empty, sealed: [], groups: [] }
   const tail = text.slice(base.openStart)
-  const found = topLevelBlocks(tail)
+  const found = topLevelBlocks(
+    tail,
+    terminal && terminal.firstBlock >= base.sealedCount
+      ? { ...terminal, firstBlock: terminal.firstBlock - base.sealedCount }
+      : undefined
+  )
   if (found.crossing) return { ...empty, source: text, whole: true, open: [text] }
 
   const starts = found.offsets.map((offset) => base.openStart + offset)
@@ -126,7 +152,17 @@ export function advanceMarkdownBlocks(previous: MarkdownBlocks | undefined, text
     groups = append(groups, groupCount, added)
     groupCount = fullGroups
   }
-  return { source: text, whole: false, sealed, sealedCount, groups, groupCount, openStart: starts[openFrom]!, open }
+  return {
+    source: text,
+    whole: false,
+    sealed,
+    sealedCount,
+    groups,
+    groupCount,
+    openStart: starts[openFrom]!,
+    open,
+    terminalTail: terminal && found.markup ? { firstBlock: terminal.firstBlock, markup: found.markup } : undefined
+  }
 }
 
 /**

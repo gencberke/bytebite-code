@@ -44,6 +44,12 @@ type Anchor = {
   turnOffset: number
 }
 
+function scrollGeometry(element: HTMLElement) {
+  const height = element.scrollHeight
+  const client = element.clientHeight
+  return { height, client, maximum: Math.max(0, height - client), top: element.scrollTop }
+}
+
 /** Shared conversation scroll: live following and stable anchors are independent of page residency. */
 export function SessionView({ timeline, dock, composer, history, latestRequest }: SessionViewProps) {
   const scroller = useRef<HTMLDivElement>(null)
@@ -150,69 +156,75 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
     if (!following.current) rememberAnchor()
     history.onLoadInView()
   }, [rememberAnchor])
-  const recordGeometryClamp = useCallback((element: HTMLElement) => {
-    const changed =
-      previousGeometry.current.height !== element.scrollHeight ||
-      previousGeometry.current.client !== element.clientHeight
-    const maximum = Math.max(0, element.scrollHeight - element.clientHeight)
-    if (!changed || previousTop.current <= maximum || Math.abs(element.scrollTop - maximum) > 0.5) return false
+  const recordGeometryClamp = useCallback(({ top, maximum, height, client }: ReturnType<typeof scrollGeometry>) => {
+    const changed = previousGeometry.current.height !== height || previousGeometry.current.client !== client
+    if (!changed || previousTop.current <= maximum || Math.abs(top - maximum) > 0.5) return false
     // Collapsing content can clamp scrollTop before the next layout callback.
     // Preserve reader intent and mark that movement before child residency reads.
-    previousTop.current = element.scrollTop
-    automaticTop.current = element.scrollTop
-    traceHistoryLayout('clamp', { top: element.scrollTop, maximum })
+    previousTop.current = top
+    automaticTop.current = top
+    traceHistoryLayout('clamp', { top, maximum })
     return true
   }, [])
+  const acceptScroll = useCallback(
+    (geometry: ReturnType<typeof scrollGeometry>) => {
+      if (recordGeometryClamp(geometry)) return
+      const history = latestHistory.current
+      const { top, maximum } = geometry
+      const upward = top < previousTop.current
+      const downward = top > previousTop.current
+      traceHistoryLayout('scroll', {
+        top,
+        previousTop: previousTop.current,
+        automatic: automaticTop.current,
+        following: following.current,
+        anchor: anchor.current
+      })
+      // Anchor restoration already records its offset, independently of follow.
+      if (!upward && !downward) return
+      automaticTop.current = undefined
+      previousTop.current = top
+      const distance = maximum - top
+      following.current = distance <= FOLLOW_THRESHOLD
+      setAwayFromEnd(!following.current)
+      if (!following.current) rememberAnchor()
+      reportViewport()
+      if (upward && top <= EDGE_THRESHOLD && !history?.error) loadOlder()
+      if (downward && distance <= EDGE_THRESHOLD && !history?.newerError) history?.onLoadNewer?.()
+    },
+    [rememberAnchor, reportViewport, loadOlder, recordGeometryClamp]
+  )
   const onScroll = useCallback(() => {
     const element = scroller.current
-    if (!element) return
-    if (recordGeometryClamp(element)) return
-    const history = latestHistory.current
-    const upward = element.scrollTop < previousTop.current
-    const downward = element.scrollTop > previousTop.current
-    traceHistoryLayout('scroll', {
-      top: element.scrollTop,
-      previousTop: previousTop.current,
-      automatic: automaticTop.current,
-      following: following.current,
-      anchor: anchor.current
-    })
-    // Anchor restoration already records its offset, independently of follow.
-    if (!upward && !downward) return
-    automaticTop.current = undefined
-    previousTop.current = element.scrollTop
-    const distance = element.scrollHeight - element.scrollTop - element.clientHeight
-    following.current = distance <= FOLLOW_THRESHOLD
-    setAwayFromEnd(!following.current)
-    if (!following.current) rememberAnchor()
-    reportViewport()
-    if (upward && element.scrollTop <= EDGE_THRESHOLD && !history?.error) loadOlder()
-    if (downward && distance <= EDGE_THRESHOLD && !history?.newerError) history?.onLoadNewer?.()
-  }, [rememberAnchor, reportViewport, loadOlder, recordGeometryClamp])
-  const scrollToEnd = useCallback((smooth: boolean) => {
-    const element = scroller.current
-    if (!element) return
-    const previous = element.scrollTop
-    traceHistoryLayout('follow', {
-      top: previous,
-      previousTop: previousTop.current,
-      height: element.scrollHeight,
-      client: element.clientHeight
-    })
-    element.scrollTo({ top: element.scrollHeight, behavior: smooth && !motionReduced() ? 'smooth' : 'auto' })
-    if ((!smooth || motionReduced()) && element.scrollTop !== previous) {
-      previousTop.current = element.scrollTop
-      automaticTop.current = element.scrollTop
-    }
-  }, [])
+    if (element) acceptScroll(scrollGeometry(element))
+  }, [acceptScroll])
+  const scrollToEnd = useCallback(
+    (element: HTMLElement, geometry: ReturnType<typeof scrollGeometry>, smooth = false) => {
+      const { top, maximum, height, client } = geometry
+      // Several nested rows can settle in the same commit. Leave an already pinned viewport alone.
+      if (!smooth && Math.abs(top - maximum) <= 0.5) return
+      traceHistoryLayout('follow', { top, previousTop: previousTop.current, height, client })
+      const animate = smooth && !motionReduced()
+      element.scrollTo({ top: height, behavior: animate ? 'smooth' : 'auto' })
+      if (!animate && element.scrollTop !== top) {
+        previousTop.current = element.scrollTop
+        automaticTop.current = element.scrollTop
+      }
+    },
+    []
+  )
   /** Jump to latest: read the latest Turns when they are not loaded, then follow the end. */
   const jumpToLatest = useCallback(() => {
     following.current = true
     anchor.current = undefined
     setAwayFromEnd(false)
     const latest = latestHistory.current
-    if (latest?.onLatest) void latest.onLatest().then(() => scrollToEnd(false))
-    else scrollToEnd(true)
+    const scroll = (smooth: boolean) => {
+      const element = scroller.current
+      if (element) scrollToEnd(element, scrollGeometry(element), smooth)
+    }
+    if (latest?.onLatest) void latest.onLatest().then(() => scroll(false))
+    else scroll(true)
   }, [scrollToEnd])
   // A send of the user's own returns the view to the latest Turn; a view already following
   // the loaded end shows the new Turn by following it.
@@ -225,24 +237,19 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
   const settleLayout = useCallback(() => {
     const element = scroller.current
     if (!element) return
-    recordGeometryClamp(element)
-    const unchangedGeometry =
-      previousGeometry.current.height === element.scrollHeight &&
-      previousGeometry.current.client === element.clientHeight
-    const maximum = Math.max(0, element.scrollHeight - element.clientHeight)
-    const unprocessedUpward = element.scrollTop < Math.min(previousTop.current, maximum)
+    const geometry = scrollGeometry(element)
+    const { top, height, client, maximum } = geometry
+    recordGeometryClamp(geometry)
+    const unchangedGeometry = previousGeometry.current.height === height && previousGeometry.current.client === client
+    const unprocessedUpward = top < Math.min(previousTop.current, maximum)
     // WebKit may commit layout before delivering a native scroll event. Accept
     // that movement first; a height-change clamp is geometry, not reader input.
-    if (
-      element.scrollTop !== previousTop.current &&
-      automaticTop.current !== element.scrollTop &&
-      (unchangedGeometry || unprocessedUpward)
-    )
-      onScroll()
-    if (following.current) scrollToEnd(false)
+    if (top !== previousTop.current && automaticTop.current !== top && (unchangedGeometry || unprocessedUpward))
+      acceptScroll(geometry)
+    if (following.current) scrollToEnd(element, geometry)
     else restoreAnchor()
     previousGeometry.current = { height: element.scrollHeight, client: element.clientHeight }
-  }, [onScroll, restoreAnchor, scrollToEnd, recordGeometryClamp])
+  }, [acceptScroll, restoreAnchor, scrollToEnd, recordGeometryClamp])
   const layout = useMemo(
     () => ({
       settle: settleLayout,
