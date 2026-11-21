@@ -178,7 +178,9 @@ run as part of the deterministic suite.
 
 Use `pnpm test:native --ui-parity --case composer-design` to open the live
 launch controls, select a Project, check a narrow window, send a message and
-stop its Turn with both side panels open at the 800px minimum. The case pairs
+stop its Turn with both side panels open at the 800px minimum. There the run
+controls must drop to one row of icons with a one-line empty draft, and the
+window bar over the sidebar must hold its toggle and the Activity view toggle. The case pairs
 the launch canvas and working composer with the approved designs in light and
 dark and captures the launch glow in the Warm and Cool palettes.
 
