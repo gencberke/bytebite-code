@@ -56,6 +56,8 @@ export function SettingsScreen({
   const { sessions } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
   const updates = providers?.updates
   useSyncExternalStore(updateRequests.subscribe, updateRequests.read)
+  // The controller owns action errors; a refusal arriving while Settings is open renders here.
+  const actionError = useSyncExternalStore(controller.subscribe, () => controller.actionError)
   const checkProvider = (id: string) => void controller.workAction(() => source.recheck(id, controller.commandId()))
   const settings = controller.source.settings
   const settingsState = useSettingsPart(settings)
@@ -172,7 +174,7 @@ export function SettingsScreen({
           }
         />
       ) : null}
-      {controller.actionError ? <ActionErrorNotice error={controller.actionError} /> : null}
+      {actionError ? <ActionErrorNotice error={actionError} /> : null}
     </SettingsPage>
   )
 }

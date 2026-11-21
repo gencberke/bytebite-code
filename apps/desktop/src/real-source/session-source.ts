@@ -133,8 +133,15 @@ export function createRealSessionSource(): SessionSource & {
     captureAttachedDraft,
     connect(observer) {
       if (closed) throw new Error('Session source is closed.')
+      // Settings are reread once the renewed stream is in place, so a change accepted in the gap
+      // is in the read and every later change arrives as an event.
+      let rereadSettings = false
       const connection = connectEngine(
         (snapshot) => {
+          if (rereadSettings) {
+            rereadSettings = false
+            void settingsStore.load()
+          }
           fixtureFolder ??= Boolean(
             import.meta.env?.VITE_SPHYRNA_ACCEPTANCE === '1' && snapshot.draft?.workspace && !snapshot.draft.projectId
           )
@@ -155,7 +162,7 @@ export function createRealSessionSource(): SessionSource & {
           workspaceChanges.event(event)
         },
         () => {
-          void settingsStore.load()
+          rereadSettings = true
           conversation.resync()
           workspaceChanges.resync()
           observer.resync()

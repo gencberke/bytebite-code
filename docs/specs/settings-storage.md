@@ -71,8 +71,11 @@ or enforce that restriction on arbitrary values.
     refused edits with new command ids. Serialize saves. After an uncertain
     response, Retry replays the same command id to resolve its receipt before
     sending newer edits. Accepted writes, including no-ops, reconcile through a
-    sequence-fenced settings read. A startup read failure remains visible and
-    retryable, separate from a missing key.
+    sequence-fenced settings read. After a renewed connection, settings are
+    read again once the renewed stream's snapshot arrives, so a change accepted
+    between the two streams is in that read (GEN-175). A refusal shows in the
+    open Settings screen when it arrives. A startup read failure remains
+    visible and retryable, separate from a missing key.
     When SQLite rejects a write and the engine enters its storage-error state,
     writing can succeed again after storage recovers and the engine reopens.
   - Source: the existing
