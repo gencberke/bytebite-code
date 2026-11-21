@@ -165,7 +165,7 @@ test('saving stopped leaves the saved Turn readable without claiming that work o
     assert.equal(Boolean(turn().querySelector('[data-slot="turn-activity-line"]')), false)
     assert.equal(turn().getAttribute('data-turn-status'), 'working')
     assert.equal(bar().textContent, 'Working')
-    assert.equal(Boolean(bar().querySelector('.text-shimmer')), false)
+    assert.equal(Boolean(bar().querySelector('.text-breathe')), false)
 
     await React.act(async () => {
       now += 60_000

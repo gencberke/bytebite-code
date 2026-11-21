@@ -180,7 +180,7 @@ expand the implementation scope above.
   the hammerhead in the Capy revision, and the landing that carried the other one
   retired on 2026-11-20, GEN-130); the
   composer comes forward while it holds focus; a working Turn's "Working for …"
-  line carries one soft shimmer; a dialog dims and softly blurs the app behind it;
+  line breathes softly; a dialog dims and softly blurs the app behind it;
   keys are drawn as keycaps (palette footer). The
   [style guide](STYLEGUIDE.md) owns how they are built.
 - New worktree opens a searchable base-branch submenu, current branch first and

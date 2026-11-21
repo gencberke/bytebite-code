@@ -40,7 +40,7 @@ export function TurnBar({ bar, expanded, onToggle }: TurnBarProps) {
     return (
       <div data-slot="turn-bar" className={className}>
         {rule}
-        <span className={cn('min-w-0 truncate', !settled && bar.durationLabel && 'text-shimmer')}>{text}</span>
+        <span className={cn('min-w-0 truncate', !settled && bar.durationLabel && 'text-breathe')}>{text}</span>
         {rule}
       </div>
     )

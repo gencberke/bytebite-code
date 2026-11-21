@@ -194,7 +194,7 @@ The washes are translucent, so one value reads the same on the canvas, a card, a
 - Three durations: `--motion-fast` (120ms) for state feedback, `--motion-base` (160ms) for floating surfaces arriving, `--motion-slow` (240ms) for dialogs and panels. Three curves: `--motion-ease`, `ease-out` for entering, `ease-settle` for a small overshoot (a switch thumb).
 - State changes use `transition-control`. One named property (`transition-colors`, `transition-opacity`) is fine; `transition-all` is not.
 - Menus, popovers and tooltips arrive with `floating-motion`, from the side they are anchored to. Dialogs use `dialog-motion` over `backdrop-motion`.
-- A turn at work shimmers once: `text-shimmer` passes a soft light over its "Working for 12s" bar. The working line at the turn's end carries the sidebar's ring instead and no shimmer (D-55). One shimmer per turn, never on a line that has a spinner or ring, never for decoration.
+- A turn at work breathes once: `text-breathe` slowly dims and returns its "Working for 12s" bar. The working line at the turn's end carries the sidebar's ring instead (D-55). One per turn, never on a line that has a spinner or ring, never for decoration. Continuous motion moves only opacity or transform: a moving gradient repaints every frame and cost a quarter of a core in the transparent window (GEN-193).
 - Reduced motion is honored per element: the recipes do it themselves, anything else uses `motion-safe:` or `motion-reduce:`.
 
 ## Surfaces

@@ -168,7 +168,7 @@ export async function applicationSettings(app, capture) {
       !(await app.browser.$('[aria-label="Approval request"]').isExisting()),
     'unsaved runtime end shows only the saved Turn status'
   )
-  assert.equal(await waitingBar().$('.text-shimmer').isExisting(), false)
+  assert.equal(await waitingBar().$('.text-breathe').isExisting(), false)
   assert.equal(await waiting().$('[data-slot="turn-activity-line"]').isExisting(), false)
   assert.ok((await waiting().getText()).includes(waitingPrompt))
   await app.capture('settings-storage-fault')
