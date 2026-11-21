@@ -11,8 +11,8 @@ function endOfWord(text: string, index: number): number {
 
 /**
  * Reveals streamed text at a steady pace instead of in the bursts it arrives in.
- * Settled text, text that is not an extension of what is shown, and reduced motion
- * all show the full text at once.
+ * Settled text, text that is not an extension of what is shown, reduced motion and a
+ * hidden window (which draws no frames to pace over) all show the full text at once.
  */
 export function usePacedText(text: string, streaming: boolean): string {
   const [shown, setShown] = useState(streaming ? 0 : text.length)
@@ -22,7 +22,7 @@ export function usePacedText(text: string, streaming: boolean): string {
   useEffect(() => {
     const extendsPrevious = text.startsWith(previousText.current.slice(0, shownRef.current))
     previousText.current = text
-    if (!streaming || !extendsPrevious || motionReduced()) {
+    if (!streaming || !extendsPrevious || motionReduced() || document.hidden) {
       shownRef.current = text.length
       setShown(text.length)
       return
