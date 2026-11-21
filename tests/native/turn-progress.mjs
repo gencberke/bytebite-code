@@ -108,14 +108,19 @@ export async function claudeTurnProgress(app, capture) {
   const savedSession = app.browser.$(`[data-session-row-id="${session}"] [role="button"]`)
   await savedSession.waitForDisplayed()
   await savedSession.click()
-  await until(async () => (await app.browser.$$('[data-turn-status]')).length === 3, 'latest three saved Turns')
-  await settled(app, 0, '15 tokens reported (partial)')
-  await settled(app, 1, 'Usage not reported')
-  await app.browser.execute(() => {
-    const history = document.querySelector('[data-slot="history-scroll"]')
-    history.scrollTo({ top: 0, behavior: 'instant' })
-    history.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }))
-  })
+  // The first page is the latest three Turns. While the view still sits at its top edge,
+  // before its content settles, that edge loads the oldest Turn on its own (GEN-159); the
+  // reader's scroll loads it otherwise. Either way all four reports are checked below.
+  await until(async () => (await app.browser.$$('[data-turn-status]')).length >= 3, 'latest saved Turns')
+  if ((await app.browser.$$('[data-turn-status]')).length === 3) {
+    await settled(app, 0, '15 tokens reported (partial)')
+    await settled(app, 1, 'Usage not reported')
+    await app.browser.execute(() => {
+      const history = document.querySelector('[data-slot="history-scroll"]')
+      history.scrollTo({ top: 0, behavior: 'instant' })
+      history.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }))
+    })
+  }
   await until(async () => (await app.browser.$$('[data-turn-status]')).length === 4, 'older Turn page loaded')
   const reports = await Promise.all(
     ['55 tokens', '15 tokens reported (partial)', 'Usage not reported'].map((label, position) =>

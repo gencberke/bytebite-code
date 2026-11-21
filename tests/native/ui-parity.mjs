@@ -700,7 +700,18 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         await browser.url(
           new URL(`/fixtures.html?file=components/${file}&state=${state}&bare=1&motion=reduced`, origin).href
         )
-        await browser.$('[data-fixture-state="ready"] [data-fixture-root]').waitForExist({ timeout: 15000 })
+        // Native navigation may return while the previous fixture's document is still loaded; a
+        // capture step run there would be lost with it. Wait for the requested state's document.
+        await until(
+          () =>
+            browser.execute(
+              (state) =>
+                new URLSearchParams(location.search).get('state') === state &&
+                Boolean(document.querySelector('[data-fixture-state="ready"] [data-fixture-root]')),
+              state
+            ),
+          `${name} fixture rendered`
+        )
         if (selection === 'local-error-log') {
           const expected = {
             connectedLogEmpty: 'No errors recorded.',
